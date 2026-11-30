@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Board updates a panel in place at each refresh (#1935, part 1 of #1930): the shared setters (parts/app-text.js
-// setText, setAttr, toggle) write only a value that differs, and a panel on the list below keeps each row node it
+// The Board updates a panel in place at each refresh (#1935, part 1 of #1930): the shared setters (setText and setAttr
+// in parts/app-parts.js, toggle in parts/app-text.js) write only a value that differs, and a panel on the list below keeps each row node it
 // already has, shows the new text in it, adds and takes out only the rows that came or left, and calls no
 // replaceChildren on its body or on a kept row. Bug it catches: each 15 s refresh rebuilt a panel's rows, so the page
 // jumped, flashed and lost open folds while the owner read it. Later parts of #1930 add their panels to PANELS.
@@ -656,8 +656,8 @@ test('a polled refresh that changes the values of every panel keeps the page scr
 // ---- Belt's inner scroll through a round that takes its first card off. Belt's body is cut to a box height; its
 // content is 200 px a card, and the scroll it can have is the content less the box. Before the round the box is
 // 200 px, with room for the reader's 120 px. The round takes a card off: in the old box there is no room left, so the
-// browser cuts the scroll to 0 as the draws end; arrange() then cuts the body to 50 px (each write of its maxHeight),
-// and 150 px of scroll fits again.
+// browser cuts the scroll to 0 as the draws end; arrange() then cuts the body to 50 px (its write of a maxHeight other
+// than the box's 200px: a value that did not change is not written, #1972), and 150 px of scroll fits again.
 const CARD_PX = 200;
 function clamped(w) {
   const p = panel(w, 'belt'), body = p.querySelector('.panel-body');
@@ -667,7 +667,7 @@ function clamped(w) {
   const cut = (v) => { inner = Math.min(Math.max(0, v), room()); return inner; };
   Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => cut(inner), set: (v) => { cut(v); } });
   const style = body.style;
-  let max = style.maxHeight;
+  let max = '200px';
   Object.defineProperty(style, 'maxHeight', { configurable: true, get: () => max, set: (v) => { max = v; box = 50; } });
   body.scrollTop = 120;
   assert.equal(body.scrollTop, 120, 'the reader scrolled 120 px inside Belt');

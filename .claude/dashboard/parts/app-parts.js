@@ -280,10 +280,29 @@
     Array.from(o.attributes).forEach(({ name }) => { if (!mine(name) && !f.hasAttribute(name)) o.removeAttribute(name); });
     Array.from(f.attributes).forEach(({ name, value }) => { if (!(fold && name === 'open') && o.getAttribute(name) !== value) o.setAttribute(name, value); });
   }
+  // Setters that write only a value that differs, as attrs() does for a patched tree: a panel's refresh (ctx.setText,
+  // ctx.setAttr) and the Board's own draws (the panel frame, the tabs, the head line, the step track, a tip) write
+  // through them, so a refresh with the same value leaves the node, its selection and its tip as they are; each write,
+  // of the same value too, makes the browser work out that part's style again (#1972). setText: the node's text.
+  // setAttr: one attribute, taken off with null or undefined. setHidden: hidden when on is true, else shown. setStyle:
+  // one style property, '' (or null) takes it off. setData: one dataset key, taken off with null or undefined.
+  function setText(node, s) { const t = String(s ?? ''); if (node.textContent !== t) node.textContent = t; }
+  function setAttr(node, k, v) {
+    if (v === null || v === undefined) { if (node.hasAttribute(k)) node.removeAttribute(k); return; }
+    const t = String(v);
+    if (node.getAttribute(k) !== t) node.setAttribute(k, t);
+  }
+  function setHidden(node, on) { if (node.hidden !== Boolean(on)) node.hidden = Boolean(on); }
+  function setStyle(node, k, v) { const t = String(v ?? ''); if (node.style[k] !== t) node.style[k] = t; }
+  function setData(node, k, v) {
+    if (v === null || v === undefined) { if (k in node.dataset) delete node.dataset[k]; return; }
+    const t = String(v);
+    if (node.dataset[k] !== t) node.dataset[k] = t;
+  }
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, earlierLine, marked, renew, patch, patchRow };
+    return { textParts, earlierLine, marked, renew, patch, patchRow, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

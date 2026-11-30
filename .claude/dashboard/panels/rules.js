@@ -784,16 +784,16 @@
     },
   }));
   // The setup, drawn on each draw of the head whichever tab is shown (drawOnboard shows it on the Rules tab only): the
-  // part the Rules tab drew already is not taken again. A part not read hides it.
+  // part the Rules tab drew already, or a copy of it (same read, same content), is not taken again. A part not read hides it.
   window.DASH_APP.overlay({
     part: PART,
     draw(d, ctx) {
       // With the project choice shown (no ?project= and more than one project), the project left in ?repo= is not
       // the one in view: no setup opens over the choice.
       S.choosing = ctx.picking;
-      if (!d || ctx.picking()) { if (OB.box) { OB.open = false; OB.box.hidden = true; OB.line.hidden = true; } return; }
-      // A project picked under Show since (the same part, another project of it) is taken: the setup is for it.
-      if (S.raw && S.raw[0] === d && S.raw[2] === ctx.project(d).repo) { drawOnboard(); return; }
+      if (!d || ctx.picking()) { if (OB.box) { OB.open = false; ctx.setHidden(OB.box, true); ctx.setHidden(OB.line, true); } return; }
+      // The part drawn, or a copy of it (#1972: taken, it drew every Rules panel again), draws the setup alone; another project of it (Show since) is taken.
+      if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(); return; }
       take(d, ctx, null, false);
     },
   });

@@ -75,7 +75,7 @@
     panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh, refusal,
     restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab, shownAgain, since,
     skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
-    trackDetail, trackShell, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf, wireTips;
+    trackDetail, trackShell, unread, verdictSaid, wantOf, watchMotion, watchPanel, watchView, when, widthsOf, wireTips;
 
   const now = () => Date.now();
   const byId = (id) => doc.getElementById(id);
@@ -336,16 +336,15 @@
     }
     TABS.forEach(([t, name]) => {
       const b = byId(`tab-${t}`), on = t === tab, n = attention(t);
-      b.setAttribute('aria-selected', String(on));
-      b.tabIndex = on ? 0 : -1;
+      // Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.
+      app.setAttr(b, 'aria-selected', on); app.setAttr(b, 'tabindex', on ? 0 : -1);
       const count = b.querySelector('.tab-count');
       // Part of the tab's words, "Overview · 4", so the count is read on every tab.
-      count.textContent = n ? `· ${n}` : '';
-      count.hidden = !n;
-      b.setAttribute('aria-label', !n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
+      app.setText(count, n ? `· ${n}` : '');
+      app.setHidden(count, !n);
+      app.setAttr(b, 'aria-label', !n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
     });
-    grid.setAttribute('role', 'tabpanel');
-    grid.setAttribute('aria-labelledby', `tab-${tab}`);
+    app.setAttr(grid, 'role', 'tabpanel'); app.setAttr(grid, 'aria-labelledby', `tab-${tab}`);
     showTab();  // after the counts: they change the tabs' widths
   }
 
@@ -445,10 +444,7 @@
     });
     grip.addEventListener('keydown', (e) => lengthKey(p, e));
     grip.addEventListener('pointerdown', (e) => lengthDrag(p, e));
-    if (typeof window.ResizeObserver === 'function') {
-      const ro = new window.ResizeObserver(() => { if (el.isConnected) arrangeSoon(); });
-      ro.observe(head); ro.observe(body);
-    }
+    watchPanel(p, head);
     p.ctx = {
       h, chip, submitter, icon, tip, unread,
       // Call before a panel draws a part again; the function it returns puts the keyboard back on a name drawn anew
@@ -459,7 +455,7 @@
       },
       get retry() { return retryText(); }, restartButton: restartHere, faults: panelFaults, get machine() { return machineWord(); }, get answerer() { return answerer(); }, details, since, clock, when, stamp, dur, took, money, modelName, findings, survived, loopEnd, judged, reviewChip, verdictSaid, output, issueLink, depRef, list, post, fresh, motion, state: stateBlock, track, trackDetail, trackShell, earlierTip, testProgress, fixNow,
       param, params, pickRepo, project, now, tag, behind, setTab, restart, goTo, panelHref: (id) => panelHref(id), failure, failureLine, failureShort, twice, undoLine, text: findingText,
-      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
+      pausedSaid, refusal, depPicked, setText: (...a) => app.setText(...a), marked: (...a) => app.marked(...a), renew: (...a) => app.renew(...a), patch: (...a) => app.patch(...a), patchRow: (...a) => app.patchRow(...a),setAttr: (...a) => app.setAttr(...a), setHidden: (...a) => app.setHidden(...a), toggle: (...a) => app.toggleClass(...a), copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts: (...a) => app.textParts(...a),
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
@@ -769,7 +765,7 @@
       refusal, restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab,
       shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle,
       took, tool, track, trackDetail, trackShell, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
-      wireTips } = app);
+      watchPanel, wireTips } = app);
     binds.forEach((f) => f());
   }
   // A panel file's parts (parts/<file>-*.js, panels/index.js DASH_PARTS): part() keeps each by its name as it loads,

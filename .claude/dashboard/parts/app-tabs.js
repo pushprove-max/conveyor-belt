@@ -7,9 +7,9 @@
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, icon, idsOf,
-    modules, now, panels, partOf, restart, say, tabOf, twice, when;
+    modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
   const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
-    icon, idsOf, modules, now, panels, partOf, restart, say, tabOf, twice, when } = app);
+    icon, idsOf, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
   // The Control tab's parts are on Overview now: an old address to it opens Overview.
@@ -233,7 +233,8 @@
     say(`${TABS.find((x) => x[0] === t)[1]} tab`);
   }
   function tip(el, text) {
-    if (text) { el.title = text; el.dataset.tip = text; } else { el.removeAttribute('title'); delete el.dataset.tip; }
+    // Written only when it differs: a draw sets the same tip again on each refresh (the head's tiles, a card's steps).
+    setAttr(el, 'title', text || null); setData(el, 'tip', text || null);
     if (el === app.tipAt) { if (text) openTip(el); else closeTip(); }
     return el;
   }
@@ -248,20 +249,21 @@
     app.tipAt = null;
     tipBox().hidden = true;
   }
+  // Each value written only when it differs: a draw that sets an open tip's item to the same tip (tip()) opens it again.
   function openTip(el) {
     const box = tipBox();
-    box.textContent = el.dataset.tip;
-    box.hidden = false;
+    setText(box, el.dataset.tip);
+    setHidden(box, false);
     placeTip(el);
-    el.setAttribute('aria-describedby', box.id);
+    setAttr(el, 'aria-describedby', box.id);
     app.tipAt = el;
   }
   // Under the item, inside the window's width. arrange() places it again, as a draw can move a kept item (a new row
   // above it).
   function placeTip(el) {
     const box = tipBox(), r = el.getBoundingClientRect(), room = doc.documentElement.clientWidth;
-    box.style.left = `${Math.max(8, Math.min(r.left, room - box.offsetWidth - 8)) + window.scrollX}px`;
-    box.style.top = `${r.bottom + 4 + window.scrollY}px`;
+    setStyle(box, 'left', `${Math.max(8, Math.min(r.left, room - box.offsetWidth - 8)) + window.scrollX}px`);
+    setStyle(box, 'top', `${r.bottom + 4 + window.scrollY}px`);
   }
   function wireTips() {
     doc.addEventListener('click', (e) => {

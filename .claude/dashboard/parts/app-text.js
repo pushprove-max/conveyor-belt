@@ -6,9 +6,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ago, chip, form, goTo, h, modules, now, num, param, params, parse, projectOnly, redrawAll, stamp;
+  let app, ago, chip, form, goTo, h, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp;
   const bindNames = () => ({ ago, chip, form, goTo, h, modules, now, num, param, params, parse, projectOnly, redrawAll,
-    stamp } = app);
+    setData, stamp } = app);
   const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null);
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
@@ -700,18 +700,11 @@
       for (let i = f + 1; i < nodes.length; i += 1) if (nodes[i - 1].nextSibling !== nodes[i]) parent.insertBefore(nodes[i], nodes[i - 1].nextSibling);
       for (let i = f - 1; i >= 0; i -= 1) if (nodes[i].nextSibling !== nodes[i + 1]) parent.insertBefore(nodes[i], nodes[i + 1]);
     }
-    parent.dataset.filled = '1';
+    setData(parent, 'filled', '1');
     return added;
   }
-  // The setters a panel's refresh changes a node it keeps with (ctx.setText, ctx.setAttr, ctx.toggle): each writes
-  // only when the value differs, so a refresh with the same value leaves the node, its selection and its tip as they
-  // are. setAttr with null or undefined takes the attribute off; toggle puts the class on when on is true, else off.
-  function setText(node, s) { const t = String(s ?? ''); if (node.textContent !== t) node.textContent = t; }
-  function setAttr(node, k, v) {
-    if (v === null || v === undefined) { if (node.hasAttribute(k)) node.removeAttribute(k); return; }
-    const t = String(v);
-    if (node.getAttribute(k) !== t) node.setAttribute(k, t);
-  }
+  // A class a panel's refresh changes on a node it keeps with (ctx.toggle), written only when it differs: on when on is
+  // true, else off. The other setters of a refresh (ctx.setText, ctx.setAttr and the rest) are in parts/app-parts.js.
   function toggle(node, cls, on) { if (node.classList.contains(cls) !== Boolean(on)) node.classList.toggle(cls, Boolean(on)); }
   // ---- what the owner set that a reload keeps: list lengths, Needs-you drafts, the Board filter ----
   // Kept in sessionStorage (this tab only, until it closes), read once at start: a page that reloads itself on a new
@@ -790,7 +783,7 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, since, list, setText, setAttr, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
+    return { keep, PAGE, pageOf, rowsAbove, took, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

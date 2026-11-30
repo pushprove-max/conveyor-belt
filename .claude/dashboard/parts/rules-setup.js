@@ -634,16 +634,17 @@
       OB.box.hidden = true;
     }
     // On the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
-    if (window.DASH_APP.tab !== 'rules') { OB.line.hidden = true; OB.box.hidden = true; return; }
+    // Each head draw runs this: the line and the box are written only when they change (ctx.setHidden).
+    if (window.DASH_APP.tab !== 'rules') { S.ctx.setHidden(OB.line, true); S.ctx.setHidden(OB.box, true); return; }
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
-    OB.line.hidden = !todo.length;
+    S.ctx.setHidden(OB.line, !todo.length);
     if (!todo.length) { if (OB.open) onbClose(false); return; }
     const setUp = onbSetUp(c), open = OB.line.querySelector('button');
-    OB.line.querySelector('span').textContent = setUp
-      ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.';
-    open.textContent = setUp ? 'Review' : 'Set up';
-    open.setAttribute('aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
-    if (OB.open) { OB.box.hidden = false; onbDraw(); return; }
+    S.ctx.setText(OB.line.querySelector('span'), setUp
+      ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.');
+    S.ctx.setText(open, setUp ? 'Review' : 'Set up');
+    S.ctx.setAttr(open, 'aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
+    if (OB.open) { S.ctx.setHidden(OB.box, false); onbDraw(); return; }
     if (OB.later.has(S.d.repo) || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false;
     onbDraw();

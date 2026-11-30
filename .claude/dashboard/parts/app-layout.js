@@ -7,10 +7,10 @@
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, SNAP, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
     drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf, readHistory,
-    redrawAll, refit, rowsAbove, stored, tick;
+    redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick;
   const bindNames = () => ({ FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, SNAP, STORE_KEY, TABS, TIME_SENT_KEY, byId,
     doc, drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf,
-    readHistory, redrawAll, refit, rowsAbove, stored, tick } = app);
+    readHistory, redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick } = app);
 
   // ---- the layout: each tab's order, widths, lengths, collapsed and hidden panels; density, theme, time and date ----
   const tabOf = (id) => modules.get(id).tab;
@@ -232,33 +232,34 @@
   }
   function clipApply(p, { want, open, n, limit, total, listCtl, cut, max, past }) {
     p.body.classList.toggle('scrolls', cut);
-    p.body.style.maxHeight = max;
-    p.el.dataset.rows = String(n);
-    p.el.dataset.length = String(want);
-    p.showAll.dataset.lists = '';
+    // Each value is written only when it differs (setText and the others): a draw that changes nothing writes nothing.
+    setStyle(p.body, 'maxHeight', max);
+    setData(p.el, 'rows', n);
+    setData(p.el, 'length', want);
     if (total !== null) {
-      p.rowsNote.textContent = open && limit < total ? `${limit} of ${total}` : '';
+      setText(p.rowsNote, open && limit < total ? `${limit} of ${total}` : '');
       // Cut at its edge with every list shown whole: the foot's Show all is then the one that shows the rest; a list
       // shown past its first page (clipPlan's past): Show fewer.
       const [word, label, lists] = past ? ['Show fewer', `Show the first ${past.dataset.step} rows`, '1'] : ['Show all', `Show all ${total} rows`, ''];
-      p.showAll.hidden = !past && (!cut || listCtl);
-      p.showAll.textContent = word;
-      p.showAll.setAttribute('aria-label', `${label} of ${p.mod.title}`);
-      p.showAll.dataset.lists = lists;
-      p.foot.hidden = !p.rowsNote.textContent && p.showAll.hidden;
+      setHidden(p.showAll, !past && (!cut || listCtl));
+      setText(p.showAll, word);
+      setAttr(p.showAll, 'aria-label', `${label} of ${p.mod.title}`);
+      setData(p.showAll, 'lists', lists);
+      setHidden(p.foot, !p.rowsNote.textContent && p.showAll.hidden);
     } else {
       const more = want === 'all' && p.mod.rows !== 'all' && n > p.mod.rows;
-      p.rowsNote.textContent = cut ? `${limit} of ${n}` : more ? `All ${n}` : '';
-      p.showAll.hidden = !cut && !more;
-      p.showAll.textContent = cut ? 'Show all' : 'Show fewer';
-      p.showAll.setAttribute('aria-label', cut ? `Show all ${n} rows of ${p.mod.title}` : `Show the first ${p.mod.rows} rows of ${p.mod.title}`);
-      p.foot.hidden = !cut && !more;
+      setText(p.rowsNote, cut ? `${limit} of ${n}` : more ? `All ${n}` : '');
+      setHidden(p.showAll, !cut && !more);
+      setText(p.showAll, cut ? 'Show all' : 'Show fewer');
+      setAttr(p.showAll, 'aria-label', cut ? `Show all ${n} rows of ${p.mod.title}` : `Show the first ${p.mod.rows} rows of ${p.mod.title}`);
+      setData(p.showAll, 'lists', '');
+      setHidden(p.foot, !cut && !more);
     }
-    p.grip.hidden = !open || n === 0;
-    p.grip.setAttribute('aria-valuemin', '1');
-    p.grip.setAttribute('aria-valuemax', String(Math.max(1, n)));
-    p.grip.setAttribute('aria-valuenow', String(Math.max(1, limit)));
-    p.grip.setAttribute('aria-valuetext', `${limit} of ${n} rows shown`);
+    setHidden(p.grip, !open || n === 0);
+    setAttr(p.grip, 'aria-valuemin', '1');
+    setAttr(p.grip, 'aria-valuemax', Math.max(1, n));
+    setAttr(p.grip, 'aria-valuenow', Math.max(1, limit));
+    setAttr(p.grip, 'aria-valuetext', `${limit} of ${n} rows shown`);
   }
   function setLength(p, v, message) {
     const id = p.mod.id, l = app.layouts[tabOf(id)];
@@ -336,8 +337,10 @@
     }, 0);
     const natural = Math.max(box.height || 0, reach);
     p.natural = natural;
-    return { id: p.mod.id, w, h:Math.max(1, Math.ceil((natural + gap) / ROW_PX)) };
+    return kept(p, w, gap);
   }
+  // Panel p as pack() takes it at the height it was measured at last (natural).
+  const kept = (p, w, gap) => ({ id: p.mod.id, w, h: Math.max(1, Math.ceil((p.natural + gap) / ROW_PX)) });
   // Places every panel of the tab in view: measured at its own height, packed, and grown to fill where pack says.
   // A refresh that only changes panels' heights keeps each panel in the column it had, so the panel being read does
   // not jump to another column. The panels are placed anew when the first data comes, and when the tab, the column
@@ -348,40 +351,66 @@
     app.arranging = true;
     try {
       const cols = columns(), gap = app.prefs.density === 'compact' ? 12 : 16;
-      app.grid.dataset.cols = String(cols);
+      setData(app.grid, 'cols', cols);
       const vis = shown().map((id) => panels.get(id));
       const key = JSON.stringify([app.loaded, app.tab, cols, app.prefs.density, lay(), vis.map((p) => p.mod.id)]);
-      const at = app.placed && app.placed.key === key ? app.placed.cols : new Map();
-      // Each round reads every panel, or writes to every panel, never one panel's read after another's write: a read
+      const same = Boolean(app.placed && app.placed.key === key), at = same ? app.placed.cols : new Map();
+      // Each round reads every panel it measures, or writes to them, never one panel's read after another's write: a read
       // after a write lays the page out again, so measuring the panels one by one laid it out once a panel, each
       // refresh, and a scroll stuttered (#562).
       const cuts = vis.map((p) => {
-        p.el.style.minHeight = '';
         // At its new width first (a resize of the window, a change of columns or of its width setting wraps its rows
         // anew), then cut to its length again: the rows' heights, so the body's height and its count, are measured
         // at the width it is drawn at.
-        const w = spanOf(lay().sizes[p.mod.id], cols);
-        if (p.el.dataset.w !== `${w}/${cols}`) { p.el.dataset.w = `${w}/${cols}`; p.el.style.gridColumn = `span ${w}`; p.el.style.gridRow = ''; }
+        const w = spanOf(lay().sizes[p.mod.id], cols), wide = p.el.dataset.w !== `${w}/${cols}`;
+        if (wide) { p.el.dataset.w = `${w}/${cols}`; p.el.style.gridColumn = `span ${w}`; p.el.style.gridRow = ''; }
         const c = clipPlan(p);
         p.body.classList.toggle('scrolls', c.cut);
-        return { p, w, c };
+        return { p, w, c, wide };
       });
       cuts.forEach(({ p, c }) => clipMeasure(p, c));
-      cuts.forEach(({ p, c }) => clipApply(p, c));
-      const items = cuts.map(({ p, w }) => packItem(p, w, gap));
+      cuts.forEach((x) => {
+        const { p, c } = x, cut = JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past)]);
+        clipApply(p, c);
+        // Measured again (its packed height taken off: packItem measures it without) only when its height can have
+        // changed since it was measured: a new layout (key), width or cut, a write to what it shows (changed, or the
+        // records not yet given to its observer; with no MutationObserver, each draw: renders) or a resize of its head
+        // or body (resized; both watchPanel). Any other panel keeps its height (natural) and its packed height: taken
+        // off and put back at each update of another panel, it was written for nothing (#1972).
+        const wrote = p.seen ? p.changed || p.shows(p.seen.takeRecords()) : p.measured !== p.renders;
+        x.again = !same || x.wide || p.resized || wrote || p.cut !== cut;
+        p.cut = cut;
+        if (x.again) { setStyle(p.el, 'minHeight', ''); p.resized = false; p.changed = false; p.measured = p.renders; }
+      });
+      const items = cuts.map(({ p, w, again }) => (again ? packItem(p, w, gap) : kept(p, w, gap)));
       const out = pack(items, cols, at);
       app.placed = { key, cols: new Map(out.map((x) => [x.id, x.col])) };
       out.forEach((at) => {
         const p = panels.get(at.id);
-        p.el.style.gridColumn = `${at.col + 1} / span ${at.w}`;
-        p.el.style.gridRow = `${at.row + 1} / span ${at.h}`;
-        p.el.dataset.col = String(at.col); p.el.dataset.row = String(at.row); p.el.dataset.span = String(at.h);
+        setStyle(p.el, 'gridColumn', `${at.col + 1} / span ${at.w}`); setStyle(p.el, 'gridRow', `${at.row + 1} / span ${at.h}`);
+        setData(p.el, 'col', at.col); setData(p.el, 'row', at.row); setData(p.el, 'span', at.h);
         const fill = at.h * ROW_PX - gap;
-        p.el.style.minHeight = fill > p.natural + 1 ? `${fill}px` : '';
+        setStyle(p.el, 'minHeight', fill > p.natural + 1 ? `${fill}px` : '');
       });
       // An open tip follows its item to where this draw put it.
       if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt);
     } finally { app.arranging = false; }
+  }
+  // What makes arrange() measure panel p again, from app.js's panel(): resized, its head or body resized (a
+  // ResizeObserver, which lays the tab out again); changed, a write to what it shows (a MutationObserver). A draw that
+  // wrote nothing leaves its height as it was. What arrange() writes itself (the panel's place and data, its body's
+  // cut, its foot and its grip) is not counted. p.shows(records) is true for a write that counts.
+  function watchPanel(p, head) {
+    const { el, body, foot, grip } = p;
+    if (typeof window.ResizeObserver === 'function') {
+      const ro = new window.ResizeObserver(() => { p.resized = true; if (el.isConnected) arrangeSoon(); });
+      ro.observe(head); ro.observe(body);
+    }
+    p.shows = (ms) => ms.some((m) => !((m.type === 'attributes' && (m.target === el || m.target === body)) || foot.contains(m.target) || grip.contains(m.target)));
+    if (typeof window.MutationObserver === 'function') {
+      p.seen = new window.MutationObserver((ms) => { if (p.shows(ms)) p.changed = true; });
+      p.seen.observe(el, { subtree: true, childList: true, characterData: true, attributes: true });
+    }
   }
   // Once a frame, when a panel's content changed its height.
   function arrangeSoon() {
@@ -395,6 +424,6 @@
     app = given;
     app.bind(bindNames);
     return { wantOf, setLength, tabOf, partOf, arrangeSoon, idsOf, say, applyLayout, arrange, widthsOf, save, lay,
-      flip, change, move, toggle, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack };
+      flip, change, move, toggle, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack, watchPanel };
   });
 })();

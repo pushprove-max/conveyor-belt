@@ -25,24 +25,28 @@ function watchLayout(w) {
 }
 
 // Bug it catches: the grid wrote one panel's size and read the next one's height, one panel at a time, so the browser
-// laid out the page once a panel at each refresh.
+// laid out the page once a panel at each refresh. A round measures only the panels whose content changed (#1972: the
+// others keep their height), so the refresh changes two panels: both are read in one run.
 test('a grid layout round reads every panel\'s height before it writes any panel\'s place or height', () => {
   const w = boot();
   const data = full();
   deliver(w, data);
+  // Each panel's place taken off, so the round has places to write: a place that did not change is not written (#1972).
+  for (const el of w.document.querySelectorAll('.panel')) el.style.gridRow = '';
   const log = watchLayout(w);
   data.panels.needs.data.cards.blocked[0].reason = 'tests failed three times';
+  data.panels.declined.data.lines[0].finding = '[P1] b.txt:2 another finding';
   next(w, data);
   for (const f of w.frames.splice(0)) f();
-  const shown = Array.from(w.document.querySelectorAll('.panel'), (p) => p.id).filter((id) => !w.document.getElementById(id).hidden);
-  // Each run of panel reads with no write between them: one round reads all the panels in one run.
+  const changed = ['panel-declined', 'panel-needs'];
+  // Each run of panel reads with no write between them: one round reads all the panels it measures in one run.
   const runs = [];
   log.forEach(([kind, id], i) => {
     if (kind !== 'read') return;
     if (i > 0 && log[i - 1][0] === 'read') runs[runs.length - 1].push(id); else runs.push([id]);
   });
   assert.ok(runs.length > 0, 'the refresh laid the grid out');
-  for (const run of runs) assert.deepEqual(run.slice().sort(), shown.slice().sort(), 'every shown panel is read in one run, with no write between two reads');
+  for (const run of runs) assert.deepEqual(run.slice().sort(), changed, 'both changed panels are read in one run, with no write between two reads');
   const lastRead = log.map((x) => x[0]).lastIndexOf('read');
   assert.ok(log.slice(lastRead).some(([kind, k]) => kind === 'write' && k === 'gridRow'), 'the panels are placed after they are all read');
 });
