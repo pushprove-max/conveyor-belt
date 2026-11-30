@@ -1353,6 +1353,7 @@
 {"area": "cmd-release-prep", "test": "releasereuse.test.sh"}
 {"area": "cmd-release-prep", "test": "fullreuse.test.sh"}
 {"area": "cmd-release-prep", "test": "releaseanyway.test.sh"}
+{"area": "cmd-release-prep", "test": "releaseprivate.test.sh"}
 {"area": "cmd-release-prep", "test": "releasealone.test.sh"}
 {"area": "cmd-release-prep", "test": "releasefixes.test.sh"}
 {"area": "cmd-release-prep", "test": "inheritedfds.test.sh"}

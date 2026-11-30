@@ -437,7 +437,8 @@ t_cutpass() {
   loop release --help | grep -q 'Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat' \
     || fail "the help does not say only the owner decides a release"
 }
-# The privacy check, in one run: a private text in a tracked file from before the last release, which no commit since
+# The privacy check, in one run, with the pack's privacy.mode public (#1956: private skips the tracked files and
+# commits, releaseprivate.test.sh): a private text in a tracked file from before the last release, which no commit since
 # it touches; one added and removed again since the last release, still found by the commit that added it (h).
 # Bug: a GitHub web edit's Signed-off-by trailer, which holds the commit's own author email, refused the release. A
 # sign-off (A) or co-author (D) trailer with the commit's own author or committer email is not a hit; a sign-off with
@@ -447,6 +448,7 @@ t_cutpass() {
 # text are no hits.
 t_cutprivacy() {
   local O h b c e AT=@; local m=dev${AT}mail.io o=other${AT}mail.io; cutsetup true "someone${AT}gmail.com"
+  tune '.privacy.mode = "public"' || fail "the fixture could not be made"
   echo "someone${AT}gmail.com" > "$R/new.txt" && git -C "$R" add new.txt && git -C "$R" commit -qm add && h=$(git -C "$R" rev-parse HEAD) \
     && git -C "$R" rm -q new.txt && git -C "$R" commit -qm remove || fail "the fixture could not be made"
   com() { GIT_COMMITTER_EMAIL=$1 git -C "$R" commit -q --allow-empty --author="dev <$m>" -m x -m "$2" && git -C "$R" rev-parse HEAD; } # <committer> <body>
@@ -474,9 +476,10 @@ t_cutstatusother() {
 # --allow-commit: hits in pushed commits (a, b) the owner keeps, as only a history rewrite could remove them.
 # Bugs: no way to release over them; a named commit passes over a hit in one not named (b), or one not on origin/main
 # (x, a commit main does not hold) is passed over too; the release does not keep which commits it passed over, and who
-# said so; --allow-commit is taken with no --by.
+# said so; --allow-commit is taken with no --by. The pack has no privacy.mode, so the commits are checked (#1956).
 t_cutallow() {
   local O a b x out AT=@; cutsetup true
+  tune 'del(.privacy)' || fail "the fixture could not be made"
   a=$(git -C "$R" commit -q --allow-empty -m "fix: ask someone${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && b=$(git -C "$R" commit -q --allow-empty -m "fix: ask other${AT}gmail.com" && git -C "$R" rev-parse HEAD) \
     && x=$(git -C "$R" commit-tree -p "$b" -m "side: someone${AT}gmail.com" "$b^{tree}") \

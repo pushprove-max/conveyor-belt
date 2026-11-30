@@ -30,7 +30,7 @@
 # - docs/releases/<version>.md is on that commit, is not empty, and passes the notes style check (tools/notes-check.sh);
 # - the privacy check (privacy/check.sh, with the host file's terms file, as gh_write() runs it) finds nothing in the
 #   tracked files, nor in the changes since the newest tag: each commit's message and added lines, so a hit a later
-#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage).
+#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage). With the pack's privacy.mode private, not in the tracked files or commits, which are not published, but still in the release notes.
 #   With --allow-commit <sha> (any number) --by <who>, the owner's choice: a hit in a named commit already on the
 #   remote's default branch is passed over (printed before the release; the record's allowed is {by, commits}); a
 #   named commit not on it is refused;
@@ -593,7 +593,7 @@ releaseprep() { # <version>
 }
 RELBY='' RELANY='' RELALLOW=() # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them
 release() { # <version>
-  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov=''
+  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt
   local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -639,10 +639,10 @@ release() { # <version>
     elif ! git merge-base --is-ancestor "$f" "$at"; then why+=("--allow-commit $a: ${f:0:12} is not on ${at#refs/remotes/}, so its hits are not passed over")
     else allow+=("$f"); fi
   done
-  terms=$(termsfile)
+  terms=$(termsfile); packget privacy.mode pmode || why+=("the pack's privacy.mode cannot be read, so the privacy check cannot be made") # private: the tracked files and commits are not published, so they are not checked; the notes (the GitHub release's body) still are
   if [ -z "$terms" ] && termsnamed; then why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
-  else
-    out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
+  elif [ "$pmode" = private ]; then nt=$(git show "$sha:$notes" 2>/dev/null) && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) && why+=("the privacy check finds something in the release notes, $notes, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
+  else out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
       || why+=("the privacy check finds something in the tracked files, or cannot read one: $(head -n 5 <<<"$out" | paste -sd ';' -)")
     if [ -n "$last" ]; then
       while read -r c; do

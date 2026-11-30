@@ -1621,7 +1621,8 @@ Before the engine or the Board writes to GitHub, the privacy check (`conveyor/pr
 looks for email addresses, home paths, access tokens and keys, and every word of your terms
 file, when you have one. An address at `example.com`, `example.org` or `example.net` and a home path of the user `dev`
 are not hits: they are names kept for examples. In `public` mode, the default, a hit posts nothing, and the state folder's `privacy` folder keeps the text. In
-`private` mode, a hit is only a warning and Conveyor posts the text. `gh-write <gh arguments>` runs a `gh` write
+`private` mode, a hit is only a warning and Conveyor posts the text. In `private` mode, `conveyor.sh release` does
+not check the tracked files or the commits, but a hit in the release notes still stops it. `gh-write <gh arguments>` runs a `gh` write
 through the same check. Before the privacy check, Conveyor refuses to file an issue whose body has no `## Done when`
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
