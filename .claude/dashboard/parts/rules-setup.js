@@ -265,7 +265,12 @@
     // the rule p does not hold is this project's own value here (onbDefault's record is c), and its own row sends the
     // value that goes with p's (onbPresetPair). So onbCopyOf's check of a pair the source picked on together reads that
     // value. Skip the Test step has no such row: this project's value stays, and the check keeps p's rule unoffered.
+    // A test rule p holds is p's value here: its own row sends it (Skip the Test step On with p's Only the Test step
+    // runs tests Off, which onbLead sends first), so the check does not read this project's value of it. Only a value
+    // the engine takes (Test step on or solo, the others true or false) is p's: with another, this project's stays.
     ['teststep', 'teststeponly'].forEach((x) => { const v = x === k || own(r, x) ? undefined : onbPresetPair(x, r, c); if (v !== undefined && v !== null) src.rules[x] = v; });
+    const ok = (x, v) => (x === 'teststep' ? v === 'on' || v === 'solo' : typeof v === 'boolean');
+    ['teststep', 'teststeponly', 'testskip'].forEach((x) => { if (x !== k && own(r, x) && ok(x, r[x])) src.rules[x] = r[x]; });
     ['pushCheck', 'landAs', 'prMerge'].forEach((x) => { if (own(to, x) && to[x] === null) src[x] = null; });
     return onbCopyOf(k, src, c, d);
   }
