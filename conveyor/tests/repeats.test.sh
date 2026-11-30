@@ -131,6 +131,36 @@ t_repeatyes() {
   [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three blocks for the owner's yes of each form filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
 }
 
+# A session that changed nothing and said why in its last reply is blocked by nochange() (lib/followups.sh) with that
+# reply: its cause is the one the reply names, one a card, and the owner answers it on the card. Bug it catches: the
+# signature's 60 characters held only the reason's fixed start, so 23 cards that stopped for 23 different causes
+# filed one repeat issue that named no cause; a main-red fix card's block, whose cases on main come before its reply,
+# still counted so. A session that ended with no reply still counts: that is no cause of its own.
+t_repeatnochange() {
+  setup '[]'
+  local i c
+  echo OPEN > "$STUB/state"
+  mkdir -p "$T/$CASE/cards"
+  # A Claude session's output: one result event with <reply>, or with none.
+  for i in 1 2 3; do jq -cn --arg r "I changed nothing. Cause $i: the issue asks for a choice only the owner can make." '{type: "result", result: $r}' > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
+  for i in 7 8 9; do : > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
+  engine_once 'for i in 1 2 3; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+    && [ "$(rpfiled)" = 0 ] || fail "nochange() on cards 1 to 3, each with its own reply, failed or filed: $(cat "$T/$CASE/block.out" "$STUB/filed" 2>&1)"
+  # A main-red fix card (issue 0) whose cases still fail on main, as nochange() blocks it after redproof(): its cases, then its reply.
+  engine_once 'for i in 4 5 6; do c=c20261101T000000-x-$i
+      block "$c" 0 "$CARDS/$c" "$NOCHANGE$NCRED\`tests/case$i.test.sh\` still fails on main.$(nckept "$c")$NCREPLY I changed nothing. Cause $i: its own." || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+    && [ "$(rpfiled)" = 0 ] || fail "three main-red no-change blocks, each with its own cases and reply, failed or filed: $(cat "$T/$CASE/block.out" "$STUB/filed" 2>&1)"
+  engine_once 'for i in 7 8 9; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+    || fail "nochange() on cards 7 to 9, with no reply: $(cat "$T/$CASE/block.out")"
+  for c in 1 3; do
+    jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | grep -qF "Its last reply: I changed nothing. Cause $c:" \
+      || fail "card $c was not blocked with its reply: $(jq -c 'select(.step == "blocked")' "$ST/cards.jsonl")"
+  done
+  [ "$(rpfiled)" = 1 ] && jq -r .title "$STUB/filed" | grep -qF '(3 cards in 30 days)' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-9 (issue #9)' \
+    && ! jq -r .body "$STUB/filed" | grep -qE -- '- c20261101T000000-x-[1-6] ' \
+    || fail "three no-change blocks with no reply did not file one issue that names them alone, after six with a reply: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+}
+
 # With REPEAT_OPEN (3) repeat issues open, a fourth signature that reaches the count files nothing; once one of them is
 # closed, its next block files. Bug it catches: repeat issues piled up with no cap.
 t_repeatcap() {

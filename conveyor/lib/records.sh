@@ -477,6 +477,13 @@ yesforms() { # <owner>
   YES="visible to customers or staff: needs $1's yes: "
   LINTYES="lint policy: needs $1's yes: "
 }
+# The first line of the reason a card is blocked with when its session changed nothing and said why (nochange(),
+# lib/followups.sh): NOCHANGE, for a main-red fix card whose cases still fail NCRED and those cases, the sentence of
+# its kept folder (nckept()), NCREPLY and the session's last reply. Its cause is the one that reply names, one a card,
+# so the repeat count (repeatfile(), lib/repeats.sh) leaves it out.
+# shellcheck disable=SC2034 # NOCHANGE, NCRED and NCREPLY are read in lib/followups.sh and lib/repeats.sh
+NOCHANGE='the session made no change, so there is nothing to review.' NCRED=' Its cases on main as it is now: ' NCREPLY=' Its last reply: '
+nckept() { printf " Its session's output and errors are kept in kept/%s/." "$1"; } # <card>
 # One loop and host sample (README.md), appended to SAMPLES; only the loop writes there. Kept to 14 days of
 # minutes. A reading the host does not give is null.
 # wait, while the loop runs or the weekly limit guard pauses it and an issue waits: {"<issue>": <cause>} for the issues

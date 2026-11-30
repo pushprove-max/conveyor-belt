@@ -901,7 +901,8 @@ it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Fla
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
 block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
 The issue names each card, its issue and its cost. Fix the cause once, then close the issue. While it is open, more
-such blocks file nothing. A block that waits for the owner's yes is not counted. At most 3 such issues are open at a
+such blocks file nothing. A block that waits for the owner's yes is not counted. A block of a session that made no
+change and said why in its last reply is not counted: the reply gives the cause of that card. At most 3 such issues are open at a
 time (`conveyor/README.md`, Repeat issues).
 
 The full test suite of this repository, `.conveyor/test-full.sh`, runs each area file under `conveyor/tests/`. It

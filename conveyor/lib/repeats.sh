@@ -7,7 +7,8 @@
 # reopened older one among them) adds nothing; once all its issues are closed, only the blocks after the newest
 # closing count, and the new issue names that closed one. An issue is filed with the built label until it is held. At REPEAT_OPEN open repeat issues nothing is filed: the next block that reaches the count
 # files once one of them is closed. A block for the owner's yes (yesforms(), lib/records.sh) waits for a yes; it is no
-# failure, and is not counted. One writer at a time: a lock of its own, held through the filing, so two cards that
+# failure, and is not counted; nor is a block of a session that changed nothing and said why (NOCHANGE, lib/records.sh),
+# a main-red fix card's whose cases still fail (NCRED) among them: its cause is the one its reply names, one a card. One writer at a time: a lock of its own, held through the filing, so two cards that
 # make the third block at once file one issue.
 REPEAT_DAYS=30 REPEAT_CARDS=3 REPEAT_OPEN=3
 # jq: the signature of a reason: its first line, with card ids, words that hold a /, commit ids (7 to 40 hex
@@ -25,7 +26,8 @@ repeatfile() { # <card> <issue> <the reason of its blocked line>
   local f=${STATE%/*}/repeats.json lock rc=0
   local YES LINTYES; yesforms '*'
   # shellcheck disable=SC2053 # the yes forms as glob patterns: '*' stands for any owner, so an older line's owner counts too
-  [[ -n ${3%%$'\n'*} && $3 != $YES* && $3 != $LINTYES* ]] || return 0
+  local l=${3%%$'\n'*} k; k=$(nckept "$1")$NCREPLY
+  [[ -n $l && $3 != $YES* && $3 != $LINTYES* && $l != "$NOCHANGE$k"* && $l != "$NOCHANGE$NCRED"*"$k"* ]] || return 0
   { exec {lock}>>"$f.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: card $1: the repeat record could not be locked; its block reason is not counted" >&2; return 1; }
   repeatcount "$f" "$1" "$3" || rc=1
   exec {lock}>&-; return $rc
@@ -54,11 +56,15 @@ repeatcount() { # <record file> <card> <reason>
   # each card the archive run moved out, its blocked line among them, which a card shut two days before still has).
   lines=$({ stdb ask lines cards && stdb ask lines retried; } 2>/dev/null) && ended=$(endedrecs 2>/dev/null) \
     || { echo "conveyor: repeated block \"$sig\": the card records could not be read; nothing filed" >&2; return 1; }
-  # Each card's newest blocked line of the signature, within REPEAT_DAYS days and after the closing of its last issue, oldest first.
-  cards=$(jq -cs --arg s "$sig" --arg now "$now" --arg at "$at" --argjson d "$REPEAT_DAYS" --arg repo "${REPO:-}" "$REPEATSIG"'
+  # Each card's newest blocked line of the signature, within REPEAT_DAYS days and after the closing of its last issue,
+  # oldest first; a no-change block with the session's reply (as repeatfile() leaves out) is not one of them.
+  cards=$(jq -cs --arg s "$sig" --arg now "$now" --arg at "$at" --argjson d "$REPEAT_DAYS" --arg repo "${REPO:-}" \
+    --arg nc "$NOCHANGE" --arg red "$NOCHANGE$NCRED" --arg k "$(nckept '@CARD@')$NCREPLY" "$REPEATSIG"'
     ($now | fromdate) as $t | (($at | fromdate?) // 0) as $a
     | [.[] | objects | select(.step == "blocked" and (.reason | type) == "string" and (.repo // $repo) == $repo)
-        | ((.time | fromdate?) // 0) as $e | select($e > $t - $d * 86400 and $e > $a and (.reason | sig) == $s)]
+        | ((.time | fromdate?) // 0) as $e | (.card | tostring) as $c | ($k | split("@CARD@") | join($c)) as $kc
+        | select($e > $t - $d * 86400 and $e > $a and (.reason | sig) == $s
+            and ((.reason | split("\n")[0]) as $l | ($l | startswith($nc + $kc)) or ($l | startswith($red) and contains($kc)) | not))]
     | group_by(.card) | map(max_by(.time)) | sort_by(.time)' <<<"$ended"$'\n'"$lines") || return 1
   [ "$(jq length <<<"$cards")" -ge "$REPEAT_CARDS" ] || return 0
   # The open repeat issues: each issue filed for another signature, a reopened older one among them. One whose state is
