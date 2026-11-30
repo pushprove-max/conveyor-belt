@@ -13,7 +13,8 @@
 # other one is read again with --fresh. A record whose snapshot does not read, or is no JSON object, keeps its line: the
 # watcher marked the idle key reported when it put the wake (lib/reidle.sh putnow), so a line taken out on a guess would
 # never wake again while the project stays idle. A record whose fresh read fails too (past ask's limit, as a long
-# rebuild is) has only a snapshot that can be stale: its line is neither relayed nor lost, but held back (below).
+# rebuild is) has only a snapshot that can be stale: its line is neither relayed nor lost, but held back (below). A line
+# held back so stays held back while its record does not read: no read has shown that project idle.
 # The records are read one after another, and a release can come while a later record is read: as in reidle, no read of
 # another record may come between an idle line's last read and the relay. So only the idle line of the record read
 # last goes now: the last one read idle is read again until it is the last read. Each other idle line is held back:
@@ -24,14 +25,18 @@
 set -u
 exec 7>&-
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || { echo 0; exit 1; }
+# The repos of the lines held back before: such a line was held back as its snapshot could be stale, so a record that
+# does not read now (2 below) holds it back again, in place of keeping it, as no read has shown the project idle.
+held=$(cat "$PENDING"/*.later 2>/dev/null | jq -Rr --arg t ": $IDLETEXT" 'select(endswith($t)) | rtrimstr($t)' 2>/dev/null)
 for f in "$PENDING"/*.later; do [ ! -f "$f" ] || mv -f "$f" "${f%.later}.wake"; done
 # busy <repo>: 0 when its snapshot, built after the last change, is not idle by the watcher's idle test (IDLE); 1 when
 # it is idle; 2 when no snapshot reads; 3 when the one that reads is not shown built after the last change and no
-# fresh one reads.
+# fresh one reads, or when none reads and the repo's line was held back before.
 busy() {
-  local main snap
-  main=$(recmain "$1") && snap=$(ASK_LIMIT=10 ask "$1" "$main" snapshot 2>/dev/null) || return 2
-  jq -e 'type == "object"' <<<"$snap" > /dev/null 2>&1 || return 2
+  local main snap unread=2
+  ! grep -qxF -- "$1" <<<"$held" || unread=3
+  main=$(recmain "$1") && snap=$(ASK_LIMIT=10 ask "$1" "$main" snapshot 2>/dev/null) || return $unread
+  jq -e 'type == "object"' <<<"$snap" > /dev/null 2>&1 || return $unread
   if ! jq -e '.controlNewer == false and .recordsNewer == false' <<<"$snap" > /dev/null 2>&1; then
     snap=$(ask "$1" "$main" snapshot --fresh 2>/dev/null) \
       && jq -e 'type == "object" and .controlNewer != true and .recordsNewer != true' <<<"$snap" > /dev/null 2>&1 || return 3

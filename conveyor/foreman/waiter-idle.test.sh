@@ -131,6 +131,24 @@ snap alpha "$IDLESNAP"; stop; rc=$?
   || fail "for alpha's idle line held back at the stop before and alpha's snapshot now idle, the next stop relayed (exit $rc): $(cat "$T/wake")"
 }
 
+# The line held back as stale (as in t_slow), and at the next stop alpha's record does not read at all (the host is
+# unreachable: the stand-in exits 3). Bug caught: the line, put back in pending, was kept as an unread record's line
+# is, and the stop relayed alpha idle with no read that showed it. It stays held back, and goes when a read shows idle.
+t_heldunread() {
+fixture heldunread
+alphawake; printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$KEPTSNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle wake pending, alpha's kept snapshot idle with controlNewer and its fresh read failed, the stop relayed (exit $rc): $(cat "$T/wake")"
+printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T100100Z-1-b.wake" # a wake of its own, so the stop has one to relay and ends
+rm -f "$SNAPD/alpha" "$SNAPD/alpha.fresh"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle line held back as stale and alpha's snapshot now not read, the next stop relayed (exit $rc): $(cat "$T/wake")"
+snap alpha "$IDLESNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: idle\nalpha: '"$IT" ] \
+  || fail "for alpha's idle line held back twice and alpha's snapshot now idle, the stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
 # F3: alpha's pack is pinned to the engine of 065a7f122^ (e090fb592...), from before controlNewer: its snapshot, kept or
 # --fresh, has recordsNewer and no controlNewer (that engine's snapprint, commands/snapshot.sh). Its kept one has the
 # empty queue built before the release, and its fresh one holds #5. Bug caught: the kept one read as idle, and the stop
@@ -195,7 +213,7 @@ snap alpha "$NEXTSNAP"; snap beta "$IDLESNAP"; stop; rc=$?
   || fail "for one wake of alpha and beta idle and alpha's #3 landed, with alpha's snapshot holding #5 to pick and beta's idle, the stop relayed (exit $rc): $(cat "$T/wake")"
 }
 
-cases=(released kept cap during both slow pinned lock unread two)
+cases=(released kept cap during both slow heldunread pinned lock unread two)
 SEL=${*:-${cases[*]}}
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 for c in $SEL; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
