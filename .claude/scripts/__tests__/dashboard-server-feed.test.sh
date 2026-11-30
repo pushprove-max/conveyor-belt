@@ -127,11 +127,13 @@ check(feed.version == before + 1 and len(built) == 1 and feed.data['updatedAt'] 
 # no rev, so a panel event and the snapshot gave the page nothing but the data to compare.
 R = os.path.join(T, 'revs')
 os.makedirs(R)
-def revs_js(n, panels):
+def write_js(directory, updated, panels):
     # A new file each time (new inode), so the look reads it even in the same clock tick.
-    with open(os.path.join(R, 'data.tmp'), 'w') as f:
-        f.write('window.DASH = %s;\n' % json.dumps({'updatedAt': 'r%d' % n, 'panels': panels}))
-    os.replace(os.path.join(R, 'data.tmp'), os.path.join(R, 'data.js'))
+    with open(os.path.join(directory, 'data.tmp'), 'w') as f:
+        f.write('window.DASH = %s;\n' % json.dumps({'updatedAt': updated, 'panels': panels}))
+    os.replace(os.path.join(directory, 'data.tmp'), os.path.join(directory, 'data.js'))
+def revs_js(n, panels):
+    write_js(R, 'r%d' % n, panels)
     rfeed.look()
     return rfeed.version, rfeed.events
 def sent(events, kind, key=None):
@@ -327,6 +329,113 @@ for q in ('repo=sample&round=../x', 'repo=sample&card=0123456789ab', 'repo=sampl
     ds.Handler.debug(bad)
     check(bad.code == 400, 'debug: /debug?%s is refused: %s' % (q, bad.code))
 check(started == [], 'debug: a refused ask starts no process: %r' % started)
+
+# #1977 D1. Bug: Feed.run() sent a panel event at each look that found data.js changed, so a panel that changed five
+# times in a second was sent five times. Now: 5 changes to one panel within 1 s give at most 2 panel events, the second
+# 1 s after the first, and the last holds the newest data.
+# The feed's real loop runs on a thread: the hold is the time between its looks and its sends, which no direct call of
+# one look shows.
+C = os.path.join(T, 'coalesce')
+os.makedirs(C)
+written = {}  # a.n -> the time.monotonic() its data.js was written
+def coalesce_js(n):
+    write_js(C, 'c%d' % n, {'a': {'n': n}, 'b': 'same'})
+    written[n] = time.monotonic()
+class TimedPage(Page):
+    def write(self, b):
+        Page.write(self, b)
+        self.writes.append((time.monotonic(), b.decode()))
+def panel_events(p):
+    return [(at, json.loads(w.split('data: ', 1)[1])) for at, w in p.writes if w.startswith('event: panel\n')]
+coalesce_js(0)
+cfeed = ds.FEED[0] = ds.Feed(C)
+threading.Thread(target=cfeed.run, daemon=True).start()
+cpage = TimedPage(C)
+cpage.writes = []
+cthreads = [threading.Thread(target=ds.Handler.events, args=(cpage,), daemon=True)]
+for t in cthreads:
+    t.start()
+until(lambda: cpage.events() == ['event: snapshot'], 'coalesce: the page opens with its snapshot')
+start, first_send = time.monotonic(), cfeed.sent['a']  # panel a's last send: the feed's first load
+for n in range(1, 6):
+    coalesce_js(n)
+    time.sleep(0.22)  # each change is seen by its own look (every 0.2 s), as the bug needs, all within 1 s
+check(time.monotonic() - start < 1.2, 'coalesce: the 5 changes took over 1 s; the test machine is too slow to show it')
+until(lambda: any(e['part'] == {'n': 5} for _, e in panel_events(cpage)), 'coalesce: the newest data, a.n = 5, is sent')
+cpage.gone = True
+cthreads[0].join(5)
+sends = panel_events(cpage)
+check(len(sends) <= 2 and sends and sends[-1][1]['id'] == 'a' and sends[-1][1]['part'] == {'n': 5},
+      'coalesce: 5 changes to panel a within 1 s must give at most 2 panel events, the last with a.n = 5: %r'
+      % [e for _, e in sends])
+# Each send comes 1 s after the last one, not sooner, and not later than 1 s after it (or than its data was written,
+# when that is later), with 0.35 s for the feed's look and this machine: a longer gap than 1 s fails here.
+last = first_send
+for at, e in sends:
+    due = max(last + 1.0, written[e['part']['n']])
+    check(last + 0.95 <= at <= due + 0.35,
+          'coalesce: a.n = %d was sent %.2f s after its last send, not 1 s (data written %.2f s after it)'
+          % (e['part']['n'], at - last, written[e['part']['n']] - last))
+    last = at
+
+# The hold by panel, with no clock wait: each panel's gap is its own, a panel removed and back is sent at once, and a
+# release sends only the panels whose gap has ended, each with its newest data. Bug it catches: a hold that keeps one
+# panel's stale text after its gap, or holds a panel that came back.
+H = os.path.join(T, 'hold')
+os.makedirs(H)
+hfeed = ds.Feed(H)
+hfeed.gap = 1.0
+def hold_js(n, panels):
+    write_js(H, 'h%d' % n, panels)
+    hfeed.look()
+    return {k: json.loads(t) for k, t in hfeed.texts.items()}
+def ago(*ids):
+    for k in ids:
+        hfeed.sent[k] -= 1.0
+check(hold_js(1, {'a': 1, 'b': 1, 'c': 1}) == {'a': 1, 'b': 1, 'c': 1}, 'hold: a first load sends every panel')
+check(hold_js(2, {'a': 2, 'b': 2}) == {'a': 1, 'b': 1}, 'hold: a and b changed within 1 s are held, c left: %r' % hfeed.texts)
+check(hold_js(3, {'a': 3, 'b': 2, 'c': 2}) == {'a': 1, 'b': 1, 'c': 2},
+      'hold: c, back after a load without it, is sent at once; a and b stay held: %r' % hfeed.texts)
+v = hfeed.version
+due = hfeed.release()
+check(hfeed.version == v and due is not None and 0 < due <= 1.0, 'hold: no gap has ended, so a release sends nothing: %r' % due)
+ago('a')
+due = hfeed.release()
+check(hfeed.version == v + 1 and json.loads(hfeed.texts['a']) == 3 and json.loads(hfeed.texts['b']) == 1 and due is not None,
+      'hold: a release after a\'s gap sends a with its newest data and keeps b held: %r %r' % (hfeed.texts, due))
+ago('b')
+check(hfeed.release() is None and hfeed.texts == hfeed.read and hfeed.version == v + 2,
+      'hold: a release after b\'s gap sends b, and nothing is held: %r' % hfeed.texts)
+
+# A page that opens while a panel is held. Must stay true: a page gets each panel's data once; the other writer is
+# the feed's release, which ends the hold after the page's snapshot. Bug it catches: the page took the texts last sent
+# as what it had, though its snapshot held the newer data, so the release sent that panel again with the same rev.
+# A page open from before the hold still gets the panel at the release.
+def data_of(p, kind):
+    return [json.loads(e.split('data: ', 1)[1]) for e in p.out.getvalue().decode().split('\n\n') if e.startswith('event: %s\n' % kind)]
+ds.FEED[0] = hfeed
+early, late = Page(H), Page(H)
+hthreads = [threading.Thread(target=ds.Handler.events, args=(early,), daemon=True)]
+for t in hthreads:
+    t.start()
+until(lambda: early.events() == ['event: snapshot'], 'hold_page: the early page opens with its snapshot')
+check(hold_js(4, {'a': 4, 'b': 2, 'c': 2})['a'] == 3, 'hold_page: a, sent just now, is held: %r' % hfeed.texts)
+until(lambda: early.events() == ['event: snapshot', 'event: updated'], 'hold_page: the early page is not sent the held a')
+hthreads.append(threading.Thread(target=ds.Handler.events, args=(late,), daemon=True))
+for t in hthreads[1:]:
+    t.start()
+until(lambda: late.events() == ['event: snapshot'], 'hold_page: the late page opens with its snapshot')
+check(data_of(late, 'snapshot')[0]['panels']['a'] == 4, 'hold_page: the late snapshot has the newest a: %r' % data_of(late, 'snapshot'))
+ago('a')
+due = hfeed.release()  # the hold ends after the late page's snapshot
+until(lambda: len(early.events()) == 3 and len(late.events()) == 2, 'hold_page: both pages see the release')
+check(late.events() == ['event: snapshot', 'event: updated'],
+      'hold_page: a page whose snapshot had a = 4 must not be sent a again at the release: %r' % late.events())
+check(early.events()[2] == 'event: panel' and data_of(early, 'panel') == [{'id': 'a', 'part': 4, 'rev': 4, 'updatedAt': 'h4'}],
+      'hold_page: the page from before the hold is sent a = 4 at the release: %r' % data_of(early, 'panel'))
+early.gone = late.gone = True
+for t in hthreads:
+    t.join(5)
 
 for f in fail:
     print('FAIL: ' + f, file=sys.stderr)
