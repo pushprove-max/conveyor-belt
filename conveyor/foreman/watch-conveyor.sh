@@ -283,7 +283,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]
         else ["\($k)\(if $id == "" then ":" + (tojson | one) else $id end)", $k, $n, "\($k): \($n) \(.title // .reason // tojson)" | one] end),
-    (select($idle) | ["idle", "idle", "", "Conveyor is idle: nothing in flight and nothing to pick"])
+    (select($idle) | ["idle", "idle", "", "'"$IDLETEXT"'"])
   | join("\t")'
 
 # unreported <now>: of the problem lines on stdin (<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>), each card blocked since two polls or more

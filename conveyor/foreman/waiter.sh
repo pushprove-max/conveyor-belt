@@ -216,11 +216,15 @@ ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
 # is taken out of it first (lib.sh pending_fresh): a retry run in the turn would otherwise come back as a blocked wake
 # at its stop, with its old reason. That check counts each wake it removed whole in PENDING_DROPPED, one a watcher put
 # while it ran too: the loop below tells by it a watcher that put a wake the check took out (at that exit, or at a poll
-# while the watcher ran on) from one that exited 0 with nothing put.
+# while the watcher ran on) from one that exited 0 with nothing put. Last an idle line whose project is busy now is taken
+# out (idle-fresh.sh: a `control release` since), counted the same: last, so that no slower read (health's) comes
+# between its read and the relay.
 deliver() {
+  local t
   : > "$ACK"
   live
   pending_fresh
+  t=$(bash "$FHERE/idle-fresh.sh" 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   local text; text=$(pending_run "$ACK") || return 1
   trap '' TERM HUP INT PIPE
   printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending for the next hook's waiter"; stop_all; exit 0; }

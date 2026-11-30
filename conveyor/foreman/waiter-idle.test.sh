@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# The idle wake that a stop relays (waiter.sh deliver, idle-fresh.sh).
+# Bug caught: during a Foreman turn the held waiter leaves alpha's idle wake (reidle, watch-conveyor.sh) in pending.
+# A `control release` of alpha's only held issue then makes it ready to pick, but the next stop relayed the wake as it
+# was put, so the Foreman was told that alpha was idle when it was not. Each case runs a real stop of waiter.sh and
+# checks the text it relays: the relay is what the Foreman reads, and a check of the pending files cannot show it.
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
+unset CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_DIR CONVEYOR_FOREMAN_DOWN CONVEYOR_FOREMAN_END CONVEYOR_FOREMAN_STOP CONVEYOR_FOREMAN_WATCHERS
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+. "$SRC/../lib/reidle.sh" || exit 1
+IT=$IDLETEXT # the idle line's text, as the watcher writes it
+# The stand-in for `conveyor.sh snapshot [--fresh]`: it prints $SNAPD/<repo> (with --fresh, $SNAPD/<repo>.fresh), exit
+# 3 when there is none; then it runs $SNAPD/<repo>.then, if there is one: what happens while that record is read.
+export CONVEYOR_FOREMAN_ASK='s=$SNAPD/$CONVEYOR_REPO; case $CONVEYOR_CMD in snapshot) ;; "snapshot --fresh") s=$s.fresh ;; *) exit 3 ;; esac
+  [ -e "$s" ] || exit 3; cat "$s"; [ ! -e "$SNAPD/$CONVEYOR_REPO.then" ] || . "$SNAPD/$CONVEYOR_REPO.then"'
+IDLESNAP='{"belt": [], "queue": {"next": []}}'
+NEXTSNAP='{"belt": [], "queue": {"next": [{"issue": 5}]}}' # alpha's after the release of its only held issue: #5 to pick
+KEPTSNAP='{"belt": [], "queue": {"next": []}, "controlNewer": true}' # a kept snapshot built before the control record's change
+# fixture <case>: a Foreman of its own in $B/<case>, with a host file of the records alpha and beta, a stand-in for
+# the session's process ($SP), a pending folder and the snapshots' folder.
+fixture() {
+  CASE=$1 T=$B/$1
+  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 SNAPD=$T/snap
+  FD=$CONVEYOR_FOREMAN_DIR
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$FD/pending" "$T/alpha" "$T/beta" "$SNAPD" || exit 1
+  jq -n --arg t "$T" '{records: [{repo: "alpha", main: "\($t)/alpha"}, {repo: "beta", main: "\($t)/beta"}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  trap 'kill $SP 2>/dev/null' EXIT
+}
+# snap <repo> <kept> [<fresh>]: the record's snapshot as read, and as read with --fresh (none when not given).
+snap() { printf '%s\n' "$2" > "$SNAPD/$1"; rm -f "$SNAPD/$1.fresh"; [ $# -lt 3 ] || printf '%s\n' "$3" > "$SNAPD/$1.fresh"; }
+# stop: a stop, the Stop hook to its end, with a watcher that puts nothing; what it relays goes to $T/wake.
+stop() { echo '{}' | CONVEYOR_FOREMAN_WATCHERS='exec sleep 600' bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null; } # sleep: the stand-in watcher, which puts nothing and is stopped by the stop's end
+alphawake() { printf '%s\n' "Conveyor: alpha: idle" "alpha: $IT" > "$FD/pending/20261130T100000Z-1-a.wake"; }
+
+# The proof input: alpha's early idle wake, put alone by reidle, waits in pending; alpha's only held issue is
+# released before the stop. The wake is not relayed; another wake pending then is, as it was put.
+t_released() {
+fixture released
+alphawake; printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$NEXTSNAP"; snap beta "$IDLESNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle wake pending and alpha's snapshot with #5 to pick (a control release), the stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# The release comes while the wake waits, and the stop reads the kept snapshot, built before it: its queue is still
+# empty, but controlNewer says the control record changed since. Bug caught: that kept queue read as idle, so the stop
+# relayed the stale wake; it is read again with --fresh, which holds #5.
+t_kept() {
+fixture kept
+alphawake; printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$KEPTSNAP" "$NEXTSNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
+  || fail "for alpha's idle wake pending, alpha's kept snapshot idle with controlNewer and its fresh one with #5 to pick, the stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# A `control cap` changes the control record and frees no issue: the kept snapshot says controlNewer, and the fresh one
+# is idle. Bug caught: a check that took the line out for controlNewer alone lost the wake for good, as the watcher had
+# marked its key reported when it put it. The wake is relayed as it was put.
+t_cap() {
+fixture cap
+alphawake
+snap alpha "$KEPTSNAP" "$IDLESNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: idle\nalpha: '"$IT" ] \
+  || fail "for alpha's idle wake pending, alpha's kept snapshot idle with controlNewer and its fresh one idle (a control cap), the stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# Both idle wakes wait; alpha is read idle, and alpha's only held issue is released while beta is read (beta's .then).
+# Bug caught: alpha's read was taken as it was, and the stop relayed alpha's wake. Alpha is read again after beta: its
+# kept snapshot then says controlNewer, and the fresh one holds #5.
+t_during() {
+fixture during
+alphawake; printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100100Z-1-b.wake"
+snap alpha "$IDLESNAP"; snap beta "$IDLESNAP"
+printf '%s\n' "printf '%s\\n' '$KEPTSNAP' > \"\$SNAPD/alpha\"; printf '%s\\n' '$NEXTSNAP' > \"\$SNAPD/alpha.fresh\"; rm -f \"\$SNAPD/beta.then\"" > "$SNAPD/beta.then"
+stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: beta: idle\nbeta: '"$IT" ] \
+  || fail "for alpha's and beta's idle wakes pending, alpha read idle and then released while beta was read, the stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+# A read of a kept snapshot that is due starts its rebuild in the background (commands/snapshot.sh), which has the
+# read's open files. Bug caught: the read had the waiter's fd 7 (waiter.lock) open, so the rebuild held the lock after
+# the waiter ended, and the next stop waited on it. Alpha's read notes whether its fd 7 is open: the lock itself cannot
+# show it, as the stop hands it on to the waiter that listens until the next stop.
+t_lock() {
+fixture lock
+alphawake
+snap alpha "$IDLESNAP"; printf '%s\n' "if { : >&7; } 2>/dev/null; then echo open; else echo closed; fi > '$T/fd7'" > "$SNAPD/alpha.then"
+stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/fd7" 2>/dev/null)" = closed ] \
+  || fail "for alpha's idle wake pending, the stop ended $rc and alpha's snapshot read had fd 7 (waiter.lock): $(cat "$T/fd7" 2>/dev/null)"
+}
+
+# A snapshot that does not read (an error, nothing, or no JSON object), or a kept one older than a control change with
+# no fresh one to read, is no proof that the project is busy: beta's idle line stays. Each wake is put again for each.
+t_unread() {
+fixture unread
+local s
+snap alpha "$NEXTSNAP"
+for s in none '' '[]' '{broken' "$KEPTSNAP"; do
+  printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100000Z-1-a.wake"
+  if [ "$s" = none ]; then rm -f "$SNAPD/beta"; else snap beta "$s"; fi
+  stop; rc=$?
+  [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: beta: idle\nbeta: '"$IT" ] \
+    || fail "for beta's idle wake pending and beta's snapshot '$s', the stop relayed (exit $rc): $(cat "$T/wake")"
+  rm -f "$FD"/pending/*
+done
+}
+
+# One wake of two idle projects and a landing (a poll's last wake): alpha, released since, leaves both the wake's
+# first line and its own line; beta, still idle, and the landing stay.
+t_two() {
+fixture two
+printf '%s\n' "Conveyor: alpha: idle; landed: #3 | beta: idle" "alpha: #3 landed as abc" "alpha: $IT" "beta: $IT" > "$FD/pending/20261130T100000Z-1-a.wake"
+snap alpha "$NEXTSNAP"; snap beta "$IDLESNAP"; stop; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: alpha: landed: #3 | beta: idle\nalpha: #3 landed as abc\nbeta: '"$IT" ] \
+  || fail "for one wake of alpha and beta idle and alpha's #3 landed, with alpha's snapshot holding #5 to pick and beta's idle, the stop relayed (exit $rc): $(cat "$T/wake")"
+}
+
+cases=(released kept cap during lock unread two)
+SEL=${*:-${cases[*]}}
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+for c in $SEL; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+st=0
+for c in $SEL; do
+  if [ -e "$B/$c.passed" ]; then echo "ok [$c]"; else cat "$B/$c.out"; echo "FAIL [$c]"; st=1; fi
+done
+exit $st
