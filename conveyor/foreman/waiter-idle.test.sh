@@ -71,22 +71,36 @@ snap alpha "$KEPTSNAP" "$IDLESNAP"; stop; rc=$?
 }
 
 # Both idle wakes wait; alpha is read idle, and alpha's only held issue is released while beta is read (beta's .then
-# writes alpha's snapshot with #5 to pick), after alpha's last read. Bug caught (F1): a stop with beta's read between
-# alpha's last read and the relay relayed alpha's wake. Only the line of the record read last goes; alpha's is held
-# back. The next stop reads the snapshot that release left, alpha busy, and leaves its line out.
+# writes alpha's snapshot with #5 to pick at beta's read number $RELEASEAT of the stop). Bug caught (F1): a stop with
+# beta's read between alpha's last read and the relay relayed alpha's wake. The release comes at beta's first, second
+# and third read in turn, so it also comes after alpha's last read in a check that reads each idle record again (a
+# release at beta's first read only, seen by such a second read of alpha, let that check pass). Only the line of the
+# record read last goes; alpha's is held back. The next stop reads the snapshot left, and leaves alpha's line out
+# when it holds #5.
 t_during() {
 fixture during
-alphawake; printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100100Z-1-b.wake"
-snap alpha "$IDLESNAP"; snap beta "$IDLESNAP"
-printf '%s\n' "printf '%s\\n' '$NEXTSNAP' > \"\$SNAPD/alpha\"" > "$SNAPD/beta.then"
-stop; rc=$?
-[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: beta: idle\nbeta: '"$IT" ] && [ "$(jq -c '.queue.next' "$SNAPD/alpha")" = '[{"issue":5}]' ] \
-  || fail "for alpha's and beta's idle wakes pending, alpha read idle and then released while beta was read, the stop relayed (exit $rc): $(cat "$T/wake"); alpha's snapshot: $(cat "$SNAPD/alpha")"
-rm -f "$SNAPD/beta.then"
-printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T110000Z-1-c.wake"
-stop; rc=$?
-[ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: disk low' ] \
-  || fail "for alpha's idle line held back at the stop before and alpha's snapshot now with #5 to pick, the next stop relayed (exit $rc): $(cat "$T/wake")"
+local n w fired=0
+export RELEASEAT
+printf '%s\n' "$NEXTSNAP" > "$SNAPD/alpha.released"
+printf '%s\n' 'r=$(($(cat "$SNAPD/beta.reads" 2>/dev/null || echo 0) + 1)); echo "$r" > "$SNAPD/beta.reads"' \
+  '[ "$r" != "$RELEASEAT" ] || cat "$SNAPD/alpha.released" > "$SNAPD/alpha"' > "$SNAPD/beta.then"
+for n in 1 2 3; do
+  RELEASEAT=$n
+  rm -f "$FD"/pending/* "$SNAPD/beta.reads"
+  alphawake; printf '%s\n' "Conveyor: beta: idle" "beta: $IT" > "$FD/pending/20261130T100100Z-1-b.wake"
+  snap alpha "$IDLESNAP"; snap beta "$IDLESNAP"
+  stop; rc=$?
+  [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = $'Conveyor: beta: idle\nbeta: '"$IT" ] \
+    || fail "for alpha's and beta's idle wakes pending, alpha read idle and released at beta's read $RELEASEAT, the stop relayed (exit $rc): $(cat "$T/wake"); alpha's snapshot: $(cat "$SNAPD/alpha")"
+  [ "$(jq -c '.queue.next' "$SNAPD/alpha")" = '[{"issue":5}]' ] || continue
+  fired=1 RELEASEAT=0
+  printf '%s\n' 'Alert: disk low' > "$FD/pending/20261130T110000Z-1-c.wake"
+  stop; rc=$?
+  w=$(cat "$T/wake")
+  [ "$rc" = 2 ] && [ "$w" = 'Alert: disk low' ] \
+    || fail "for alpha's idle line held back at the stop before, released at beta's read $n, and alpha's snapshot now with #5 to pick, the next stop relayed (exit $rc): $w"
+done
+[ "$fired" = 1 ] || fail "no stop read beta, so alpha's release never came: beta's reads $(cat "$SNAPD/beta.reads" 2>/dev/null)"
 }
 
 # Both idle wakes wait and both projects stay idle. Bug caught: a line held back was lost, as the watcher marked its
