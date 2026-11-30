@@ -20,15 +20,17 @@ test('Health: each flaky case is one row with its name, count chip and issue lin
     { case: 'd.test', count: 1, issue: null, url: null }];
   const w = boot();
   deliver(w, data);
-  const flaky = Array.from(dd(w, 'Flaky tests').querySelectorAll(':scope > details.output li.output-finding'));
-  assert.deepEqual(flaky.map(row), [['b.test: flaky', '3 times', `${P}/16`], ['c.test: other', '1 time', null], ['d.test', '1 time', null]]);
+  // One line a test file, each with its cases under it (the file lines: dashboard-view.health-flaky).
+  const files = Array.from(dd(w, 'Flaky tests').querySelectorAll(':scope > details.output > ul > li.output-finding'));
+  const flaky = files.flatMap((li) => Array.from(li.querySelectorAll(':scope > ul > li.output-finding')));
+  assert.deepEqual(flaky.map(row), [['flaky', '3 times', `${P}/16`], ['other', '1 time', null], ['No case named: the run named the file only', '1 time', null]]);
   for (const li of flaky) assert.equal(li.querySelector('.output-rows'), null, 'no output box in a row');
   // Bug #437: a flaky case's file was plain text, unlike a declined finding's paths: each is code
   // linked to the file in the record's repository, a case with no issue filed too, and a whole file the run named no
   // case of (d.test: conveyor/lib/testrun.sh notpassed gives the file alone, with no ": ").
   const file = (li) => [li.querySelector('.finding-text code.why-code').textContent, li.querySelector('.finding-text a.finding-file')?.getAttribute('href') ?? null];
   const blob = 'https://github.com/example/sample/blob/HEAD';
-  assert.deepEqual(flaky.map(file), [['b.test', `${blob}/b.test`], ['c.test', `${blob}/c.test`], ['d.test', `${blob}/d.test`]]);
+  assert.deepEqual(files.map(file), [['b.test', `${blob}/b.test`], ['c.test', `${blob}/c.test`], ['d.test', `${blob}/d.test`]]);
 });
 
 test('Health: a one-line git error is a plain sentence, the raw line under a closed "Raw error"; a one-line raw error has no failures list', () => {

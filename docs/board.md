@@ -415,8 +415,16 @@ is.
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
   tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
   code of more than 56 characters shows in its own box.
-- **Flaky tests** in Health lists each test case on its own row under **Show output**. A row shows the name, a count
-  ("3 times") and the issue filed for it, as a link, when there is one.
+- **Flaky tests** in Health shows one line for each test file under **Show output**, with its cases below it. A case
+  of a test runner shows under the runner and under the file that holds the case. Click **Fix failures** on a file
+  line to open that file on the Tests page with its Fix failures preview, as its own **Fix failures** button does.
+  The button shows only on a file that failed in a card's test step: a file that failed only in the pre-push hook, in
+  the nightly run or by a Board user's mark has no failure to fix there. With **Cards with no GitHub issue: Tests page
+  actions** On, the click only opens the file's row: click **Fix failures** there to start the card. Both the button
+  and the link below pick the project of the line. Each case shows its name, a count ("3 times") and the issue filed
+  for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
+  the Tests page does. The row ends with the link **Show the flaky files on the Tests page**: it opens the Tests tab
+  with only the Flaky files shown. An address with `?tab=tests&filter=flaky` opens the same view.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
   folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
   price has no row when a note that says it was filed names the same model: the filed note shows in its place. Fix the

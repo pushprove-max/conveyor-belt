@@ -387,6 +387,23 @@ t_flakysnapkept() {
     || fail "with flaky record $rec and #100201 open, the snapshot does not list all four cases with off as flakyoff() keeps them: $b"
 }
 
+# The snapshot counts a case's entries that a card's test step added (cards), apart from a push's, a nightly run's and
+# a Board user's: Health shows Fix failures on a file only then, as only a card's failed step is one the Tests page
+# can preview a fix for. Bug it catches: Health drew Fix failures for a file flaky only in the pre-push hook, and the
+# Tests page then opened no preview.
+t_flakysnapcards() {
+  setup '[]'; flakymain
+  local at; at=$(jq -rn 'now - 3600 | todate')
+  jq -n --arg at "$at" '{entries: [
+      {case: "b.test: card", source: "card c1", time: $at, card: "c1", issue: null},
+      {case: "b.test: card", source: "nightly", time: $at, note: "flaky in the nightly run"},
+      {case: "c.test", source: "push abc123", time: $at, note: "failed in the pre-push hook, passed alone"},
+      {case: "x.test: one", source: "Board user", time: $at, note: "kept off"}], filed: []}' > "$ST/flaky.json"
+  local b; b=$(loop snapshot --fresh | jq -c '[.flaky[] | [.case, .count, .cards]] | sort_by(.[0])')
+  [ "$b" = '[["b.test: card",2,1],["c.test",1,0],["x.test: one",1,0]]' ] \
+    || fail "with flaky record $(cat "$ST/flaky.json"), the snapshot does not count only the card's entries as cards: $b"
+}
+
 # Three entries from one source are one source: nothing is filed.
 t_flakysame() {
   setup '[]'; flakymain

@@ -252,7 +252,9 @@
 #   false; null when the control record cannot be read. /units leaves out the Test column of a project with it true.
 # flaky: the cases of the flaky-test record (lib/flaky.sh) with entries in the last FLAKY_DAYS days to the health
 #   record's time, or marked off by an older entry the record keeps (FLAKY_KEEP, as flakyoff() reads them all), most
-#   entries first: case, count (the entries in those FLAKY_DAYS days), issue (the one last filed for it, else null),
+#   entries first: case, count (the entries in those FLAKY_DAYS days), cards (how many of those a card's test step
+#   added, with its card: the Health panel's Fix failures shows only then, as only a card's step is a failure the
+#   Tests page can fix; a push's, a nightly run's or a Board user's has none), issue (the one last filed for it, else null),
 #   files (the test files the case counts for, lib/testfiles.sh caseowners: a runner's case, its case file too), closed
 #   (that issue is not among the listed open issues; false with none filed or the open issues not listed: Put back has
 #   no issue to close when true), off (flakyoff() keeps it off card test steps: with an issue filed, while that issue is
@@ -1164,7 +1166,8 @@ snapshot() (
     | map(.[0].case as $c | ([$f[] | select(.case == $c)][-1] // {}) as $l | ($l.issue // null) as $n | (($l.closedAt | strings) // null) as $at
       | ($c | test("^.+?: .+$")) as $one | [.[] | select(.card == null or .note == null)] as $q
       | (($iss[0] | type) == "array" and $n != null and (any($iss[0][]; .number == $n) | not)) as $closed
-      | {case: $c, count: ([.[] | select(((.time | fromdate?) // 0) > $t - $days * 86400)] | length), issue: $n, files: ($c | caseowners), closed: $closed,
+      | [.[] | select(((.time | fromdate?) // 0) > $t - $days * 86400)] as $w
+      | {case: $c, count: ($w | length), cards: ([$w[] | select(.card | strings)] | length), issue: $n, files: ($c | caseowners), closed: $closed,
          off: (if $n == null then $one and $q != [] elif $closed then $one and $at != null and any($q[]; .time > $at) else true end)}
       | select(.count > 0 or .off)) | sort_by(-.count, .case)' "$FLAKY" 2>/dev/null) || fl='[]'
   # The last pass of the test rules, when its burst guard stopped it (testrulespass()).

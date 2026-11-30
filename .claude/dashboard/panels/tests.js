@@ -700,14 +700,11 @@
     const view = ctx.project(d);
     ctx.title(Array.isArray(view.repos) && view.repos.length > 1 && view.repo ? `${which === 'set' ? 'Test settings' : 'Tests'}: ${view.repo}` : null);
     S.ctxs[which] = ctx; if (which === 'set') S.setEl = el; else S.el = el;
-    if (S.raw === d && S.read === read && S.repo === view.repo) {
-      if (S.held) { S.late = true; return; }
-      draw(which);
-      return;
-    }
-    take(d, view, read, ctx);
+    const same = S.raw === d && S.read === read && S.repo === view.repo;
+    if (!same) take(d, view, read, ctx);
+    if (which === 'tests') fromAddress();  // Health's ask in the address (?filter=, ?fixfails=), with its project drawn
     if (S.held) { S.late = true; return; }
-    draw();
+    draw(same ? which : undefined);
   };
   function take(d, view, read, ctx) {
     if (S.repo !== undefined && view.repo !== S.repo) {
@@ -761,7 +758,7 @@
   Object.assign(shared, window.DASH_APP.use('tests-rows', shared));
   const { mutDone, mutAsk, progress, mutNow, send, merge, start, verdictChip, live, box, rowAction, draftIssue,
     draftFix, drafted, draftHollow, draftWaits, draftRun, draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete,
-    noIssue, askIssue, redraft, optsOf, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;
+    noIssue, askIssue, redraft, optsOf, fromAddress, ISSUE_URL, drawSet, drawTests, debugBtn, debugBox } = shared;
   window.DASH_APP.panel({
     id: PART,
     title: 'Tests',
@@ -776,7 +773,8 @@
     // A value saved here waits for a snapshot begun after its answer, though the part be the same as the last.
     same(el, d, ctx) {
       const read = typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null;
-      if (S.pending.size && read !== S.read) render('tests')(el, d, ctx);
+      // Health's ask in the address (fromAddress()) is read on the same part too: back to an unchanged Tests tab.
+      if ((S.pending.size && read !== S.read) || ctx.param('filter') !== null || ctx.param('fixfails') !== null) render('tests')(el, d, ctx);
     },
   });
   // Test settings (#1088): the Tests tab's settings, a panel of their own after the Tests panel, from the same part.

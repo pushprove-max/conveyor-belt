@@ -484,7 +484,8 @@ test('health draws a Flaky tests line: each case with its count and its issue nu
   const dt = panel(w, 'health').querySelector('dt[data-check="Flaky tests"]');
   assert.ok(dt, 'a Flaky tests line');
   const dd = dt.nextElementSibling;
-  assert.match(dd.textContent, /2 cases.*b\.test: flaky3 times#16c\.test: other1 time$/s);
+  // One line a test file (its name, how many cases), its cases under it, each with Keep this case off.
+  assert.match(dd.textContent, /2 cases.*b\.test1 caseflaky3 times#16Keep this case offc\.test1 caseother1 timeKeep this case off$/s);
   const a = dd.querySelector('a.issue');
   assert.equal(a && a.getAttribute('href'), `${P}/16`, 'the issue filed links to it');
   assert.equal(dd.querySelectorAll('.issue').length, 1, 'a case with no issue filed shows none');

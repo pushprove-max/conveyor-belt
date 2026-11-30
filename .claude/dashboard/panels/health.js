@@ -165,25 +165,44 @@ window.DASH_APP.panel({
       if (Array.isArray(r.cycles) && r.cycles.length) check(`Dependency cycles${of}`, ctx.chip(`${r.cycles.length} cycle${r.cycles.length === 1 ? '' : 's'}`, 'bad'),
         plain(r.cycles.map((c) => c.map((n) => `#${n}`).join(' ↔ ')).join('; '))).next = "Break each cycle: take one issue off another's Depends on: line on GitHub.";
       // The cases that failed and then passed in the last 7 days (conveyor/lib/flaky.sh: when run again, or on main in a
-      // file the card did not change): how many on the row's line, and under "Show output" one row each (item): its
-      // name, a chip of how many times, and the
-      // issue filed for it when there is one. A record from before the snapshot gave them has none. A case listed only as
-      // kept off by an older entry (count 0) is the Tests page's, not one of those 7 days.
+      // file the card did not change): how many on the row's line, and under "Show output" one line a test file (item),
+      // with Fix failures (flakyTests()), and its cases under it: each case's name, a chip of how many times, the issue
+      // filed for it as a link when there is one, and Keep this case off (flakyOff()). A record from before the snapshot
+      // gave them has none. A case listed only as kept off by an older entry (count 0) is the Tests page's, not one of
+      // those 7 days. The row ends with a link to the Tests page with only its Flaky files shown.
       if (Array.isArray(r.flaky)) {
         const cases = r.flaky.filter((f) => f && typeof f.case === 'string' && typeof f.count === 'number' && f.count > 0);
         if (cases.length) {
-          const det = h('details', 'output'), list = h('ul', 'output-findings flaky-list');
+          const det = h('details', 'output'), list = h('ul', 'output-findings flaky-list'), byFile = new Map();
           // A case is "<file>: <case>", or the file alone when the run named no case (conveyor/lib/testrun.sh notpassed).
-          // Each keyed by its case: the panel is drawn in place (ctx.patch), each case's row the node it is.
-          list.append(...cases.map((f) => {
-            const li = item(r.repoUrl, f.case, /^(.+?): /.exec(f.case)?.[1] ?? f.case, `${f.count} ${f.count === 1 ? 'time' : 'times'}`, f);
-            li.dataset.key = `flaky:${f.case}`;
+          // It goes under each test file it counts for (files, lib/snapshot.sh: a runner's case under the runner and
+          // the case file that defines it), or under its own file in a snapshot from before files.
+          const own = (f) => /^(.+?): /.exec(f.case)?.[1] ?? f.case;
+          cases.forEach((f) => {
+            const files = Array.isArray(f.files) && f.files.length && f.files.every((x) => typeof x === 'string' && x) ? f.files : [own(f)];
+            new Set(files).forEach((file) => byFile.set(file, [...(byFile.get(file) || []), f]));
+          });
+          // Each keyed by its file or case: the panel is drawn in place (ctx.patch), each row the node it is.
+          list.append(...Array.from(byFile, ([file, fs]) => {
+            const li = item(r.repoUrl, file, file, `${fs.length} ${fs.length === 1 ? 'case' : 'cases'}`, {}), sub = h('ul', 'output-findings flaky-list');
+            li.dataset.key = `flaky-file:${file}`;
+            // Fix failures only where the Tests page has a failure to fix: one a card's test step added (cards,
+            // lib/snapshot.sh); a push's, a nightly run's or a Board user's entry is no failed step of that file.
+            if (fs.some((f) => typeof f.cards === 'number' && f.cards > 0)) li.querySelector('.finding-head').append(flakyTests(r.repo, file, ctx));
+            sub.append(...fs.map((f) => {
+              const named = f.case !== own(f), c = item(r.repoUrl, named ? f.case.slice(own(f).length + 2) : 'No case named: the run named the file only', null, `${f.count} ${f.count === 1 ? 'time' : 'times'}`, f, FLAKY_SAID.get(`${r.repo} ${f.case}`));
+              c.dataset.key = `flaky:${f.case}`;
+              // flaky-off takes "<file>: <case>" only (dashboard_server_control.py): a file alone has no case to keep off.
+              if (named) c.querySelector('.finding-head').append(flakyOff(r.repo, f, ctx));
+              return c;
+            }));
+            li.append(sub);
             return li;
           }));
           det.append(h('summary', null, 'Show output'), list);
           check(`Flaky tests${of}`, ctx.chip(`${cases.length} case${cases.length === 1 ? '' : 's'}`, 'warn'),
             `${cases.length === 1 ? '1 case' : `${cases.length} cases`} failed and then passed in the last 7 days`, det).next =
-            'Fix each case, or the fixture under it. If a case has an issue, fix the case through that issue.';
+            ['Fix each case, or the fixture under it. If a case has an issue, fix the case through that issue.', ' ', flakyTests(r.repo, null, ctx)];
         } else check(`Flaky tests${of}`, ctx.chip('None', 'ok'), 'no case failed and then passed in the last 7 days');
       }
       // The project's last card test runs recorded no test times (untimed: how many; conveyor/lib/views.sh): its test
@@ -486,6 +505,50 @@ function timesButton(repo, ctx) {
       .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
       .then(([ok, said]) => {
         TIMES_SAID.set(repo, ok ? `Done: ${said}` : `Not recorded:${ctx.refusal(said).replace(/\.$/, '')}.`);
+        ctx.redraw();
+      });
+  });
+  return b;
+}
+// The Flaky tests row's ways to the Tests page (parts/tests-actions.js fromAddress()): with a file, its Fix failures
+// button opens that file's row there with the Fix failures preview (?fixfails=<file>), as the row's own button does;
+// with none, the link that shows the Flaky files only (?filter=flaky). Each picks the record's project (?project= and
+// ?repo=, ctx.pickRepo(), as the Machine panel's links do): with Show at every project, Tests shows the project choice.
+function flakyTests(repo, file, ctx) {
+  const ask = file ? { fixfails: file, filter: null } : { filter: 'flaky', fixfails: null };
+  const go = (e) => {
+    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    ctx.params(ask);
+    if (typeof repo === 'string' && repo) ctx.pickRepo(repo);
+    ctx.setTab('tests', true);
+  };
+  if (file) {
+    const b = ctx.h('button', 'btn btn-quiet', 'Fix failures');
+    b.type = 'button'; b.dataset.act = 'flaky-fix'; b.setAttribute('aria-label', `Fix failures: preview an issue for ${file} on the Tests page`);
+    b.addEventListener('click', go);
+    return b;
+  }
+  const a = ctx.h('a', null, 'Show the flaky files on the Tests page');
+  a.href = `index.html?${new URLSearchParams({ tab: 'tests', filter: 'flaky', ...(typeof repo === 'string' && repo ? { project: repo, repo } : {}) })}`;
+  a.dataset.act = 'flaky-tests';
+  a.addEventListener('click', go);
+  return a;
+}
+// Keep this case off (f: a Flaky tests case "<file>: <case>"): POST control flaky-off with the case and why, as the
+// Tests page's Keep a case off sends it; what the Board answered shows under the case (FLAKY_SAID, by project and case).
+const FLAKY_SAID = new Map();
+function flakyOff(repo, f, ctx) {
+  const b = ctx.h('button', 'btn btn-quiet', 'Keep this case off'), k = `${repo} ${f.case}`;
+  b.type = 'button'; b.dataset.act = 'flaky-off'; b.setAttribute('aria-label', `Keep this case off card test steps: ${f.case}`);
+  b.addEventListener('click', () => {
+    b.disabled = true;
+    FLAKY_SAID.delete(k);
+    const why = `It failed and then passed ${f.count} ${f.count === 1 ? 'time' : 'times'} in the last 7 days. Kept off from the Board's Health tab.`;
+    ctx.post('control', { action: 'flaky-off', args: [f.case, why], repo })
+      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
+      .then(([ok, said]) => {
+        FLAKY_SAID.set(k, ok ? `Kept off: ${f.case}.` : `Not kept off:${ctx.refusal(said).replace(/\.$/, '')}.`);
         ctx.redraw();
       });
   });

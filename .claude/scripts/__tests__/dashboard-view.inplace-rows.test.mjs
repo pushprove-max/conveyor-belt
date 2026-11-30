@@ -62,7 +62,7 @@ test('cost and health: when the first row of a list leaves, each row after it st
   const cost = bodyOf(w, 'cost'), health = bodyOf(w, 'health');
   const rows = () => ({
     group: cost.querySelector('table.picks tr[data-group="engine"]'), trial: cost.querySelector('ul.trials > li[data-dropped="engine"]'),
-    flaky: Array.from(health.querySelectorAll('ul.flaky-list > li')).find((li) => li.textContent.includes('b.test.sh')),
+    flaky: Array.from(health.querySelectorAll('details.output > ul.flaky-list > li')).find((li) => li.textContent.includes('b.test.sh')),
   });
   const was = rows();
   assert.ok(was.group && was.trial && was.flaky, `each list draws its second row: ${Object.keys(was).filter((k) => !was[k])}`);
@@ -74,7 +74,7 @@ test('cost and health: when the first row of a list leaves, each row after it st
   for (const k of Object.keys(was)) assert.equal(now[k], was[k], `the ${k} row that stays is the node it was`);
   assert.equal(cost.querySelectorAll('table.picks tr[data-group]').length, 1, 'the group that left is taken out');
   assert.equal(now.group.children[3].textContent, '3', 'the kept group shows its new count');
-  assert.equal(health.querySelectorAll('ul.flaky-list > li').length, 1, 'the flaky case that left is taken out');
+  assert.equal(health.querySelectorAll('details.output > ul.flaky-list > li').length, 1, 'the flaky file line that left is taken out (one line a file, its cases under it)');
 });
 
 // Same bug, on Projects and Foremen's waiting lines.
