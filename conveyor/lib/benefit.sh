@@ -13,11 +13,13 @@
 # which the version before has more copies than the groups surely hold: a group surely holds each copy of a line
 # beyond the number of lines its save took out that the copy can be a typo fix of, `mine`) and that it can be a
 # typo fix of (`near`:
-# each word, a run of letters and digits, or two words written as one, has a word of the other at most two edits
-# away, `typo`: a letter added, taken out or changed, or two next to each other swapped, is one edit, and the same
-# for a digit is two, as a date or a quantity a digit apart may be a typo but two apart is a new one (`owenerr` is
-# `owner`, but `disapproved` is no fix of `approved`, nor `22` of `11`, nor `100` of `10000`), and no word is added
-# or taken out, `fits`; `matched` pairs them). A copy of a line a later save takes out comes out of one group that has it,
+# each word, a run of letters and digits, or two words written as one, has a word of the other with at most one
+# letter or digit added, taken out or changed, or two next to each other swapped, `one`, or with two letters (no
+# digit) taken out and nothing else changed, `two`, where each word, also each of two written as one, keeps its first
+# letter, so no word goes (`owenerr` is `owner`, and `owneerr2026` is `owner, 2026`, but `disapproved` is no fix of
+# `approved`, nor `hr` of `ms`, nor `22` of `11`, nor `100` of `10000`, nor `savings` of `No savings`, nor `observed`
+# of `No observed`, nor `measured` of `unmeasured`), and no word is added or taken out,
+# `fits`; `matched` pairs them). A copy of a line a later save takes out comes out of one group that has it,
 # the one with the fewest yeses first; the group then has one yes for each line left less those that can be paired
 # with a line its save took out (`yeses`), and a group with no yes left is gone. So a quote of a collaborator's line
 # (`> Benefit approved: ...`) is no yes, a `Benefit not approved:` line the owner makes an approval is one, and a
@@ -53,19 +55,20 @@ benefityes() { # <open issues json>
     def pos: [0, .] | max;
     def words: ascii_downcase | [scan("[a-z0-9]+")];
     def forms($k): [splits("\r?\n") | select(norm == $k) | words] | unique;
-    def cost($c): if $c >= 48 and $c <= 57 then 2 else 1 end;
-    def typo($s; $t): ($s | explode) as $x | ($t | explode) as $y
-      | reduce range(1; ($x | length) + 1) as $i ([reduce $y[] as $c ([0]; . + [.[-1] + cost($c)])]; . as $d
-        | . + [reduce range(1; ($y | length) + 1) as $j ([$d[$i - 1][0] + cost($x[$i - 1])]; . as $r
-          | . + [[$d[$i - 1][$j] + cost($x[$i - 1]), $r[$j - 1] + cost($y[$j - 1]),
-              $d[$i - 1][$j - 1] + (if $x[$i - 1] == $y[$j - 1] then 0 else [cost($x[$i - 1]), cost($y[$j - 1])] | max end)]
-            + (if $i > 1 and $j > 1 and $x[$i - 1] == $y[$j - 2] and $x[$i - 2] == $y[$j - 1]
-              then [$d[$i - 2][$j - 2] + ([cost($x[$i - 1]), cost($x[$i - 2])] | max)] else [] end) | min])])
-      | .[-1][-1] <= 2;
+    def one($s; $t): if ($s | length) < ($t | length) then one($t; $s) else ($s | explode) as $x | ($t | explode) as $y
+      | (first(range($y | length) | select($x[.] != $y[.])) // ($y | length)) as $p
+      | if ($x | length) == ($y | length) then $x[$p + 1:] == $y[$p + 1:] or ($x[$p] == $y[$p + 1] and $x[$p + 1] == $y[$p] and $x[$p + 2:] == $y[$p + 2:])
+        else ($x | length) == ($y | length) + 1 and $x[$p + 1:] == $y[$p:] end end;
+    def digits: [explode[] | select(. >= 48 and . <= 57)] | length;
+    def sub($w; $p): ($p | explode) as $y | ($w | length) >= ($y | length) and ($w | digits) == ($p | digits) and $w[:1] == $p[:1]
+      and (reduce ($w | explode[]) as $c (0; if . < ($y | length) and $y[.] == $c then . + 1 else . end)) == ($y | length);
+    def two($s; $t): if ($s | length) < ($t | length) then two($t; $s) else ($s | length) == ($t | length) + 2 and sub($s; $t) end;
+    def two($p; $q; $t): if ($p + $q | length) != ($t | length) + 2 then two($p + $q; $t)
+      else any(range([1, ($p | length) - 2] | max; ([($p | length), ($t | length) - 1] | min) + 1); . as $k | sub($p; $t[:$k]) and sub($q; $t[$k:])) end;
     def fits($a; $b): reduce range($a | length + 1) as $i ([]; . as $m | . + [reduce range($b | length + 1) as $j ([];
-        . + [($i == 0 and $j == 0) or ($i > 0 and $j > 0 and $m[$i - 1][$j - 1] and typo($a[$i - 1]; $b[$j - 1]))
-          or ($i > 1 and $j > 0 and $m[$i - 2][$j - 1] and typo($a[$i - 2] + $a[$i - 1]; $b[$j - 1]))
-          or ($i > 0 and $j > 1 and $m[$i - 1][$j - 2] and typo($a[$i - 1]; $b[$j - 2] + $b[$j - 1]))])]) | .[-1][-1];
+        . + [($i == 0 and $j == 0) or ($i > 0 and $j > 0 and $m[$i - 1][$j - 1] and (one($a[$i - 1]; $b[$j - 1]) or two($a[$i - 1]; $b[$j - 1])))
+          or ($i > 1 and $j > 0 and $m[$i - 2][$j - 1] and (one($a[$i - 2] + $a[$i - 1]; $b[$j - 1]) or two($a[$i - 2]; $a[$i - 1]; $b[$j - 1])))
+          or ($i > 0 and $j > 1 and $m[$i - 1][$j - 2] and (one($a[$i - 1]; $b[$j - 2] + $b[$j - 1]) or two($b[$j - 2]; $b[$j - 1]; $a[$i - 1])))])]) | .[-1][-1];
     def near($x; $y): any($x[]; . as $p | any($y[]; fits($p; .)));
     def matched: . as $adj
       | def aug($i): def go($rs): if $rs == [] then .ok = false

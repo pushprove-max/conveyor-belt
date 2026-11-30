@@ -106,9 +106,10 @@ Rules. To release it, add a `Benefit approved:` line to the issue. Add it as the
 GitHub account that Conveyor uses (the account gh is signed in as). Conveyor reads the edit history of the issue: the
 line releases the issue only when one of these two accounts added it. A line that another person added does not
 release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
-new line counts as a correction of a line that another person wrote when each word differs by at most two letters
-or one digit (a letter or digit added, removed or changed, or two that changed places). So `owenerr` and `owner`
-are the same word, but `disapproved` and `approved` are not, and neither are `11` and `22` or `10000` and `100`. A
+new line counts as a correction of a line that another person wrote when each word differs by at most one letter
+or digit (added, removed or changed, or two that changed places), or by two removed letters that are not the first
+letter of a word. So `owenerr` and `owner` are the same word, but `disapproved` and `approved` are not, and neither
+are `unmeasured` and `measured`, `ms` and `hr`, `11` and `22` or `10000` and `100`. A
 word that is added or removed makes a new line, so a
 `Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
 edits the text after the line is
