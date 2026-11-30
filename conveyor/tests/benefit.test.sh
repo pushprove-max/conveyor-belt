@@ -40,7 +40,10 @@
 # (#50 is a review's proof input; #51 fails when "and" ends the denial of a split-off part); a "caused by" (or
 # "followed by", "led by") phrase after a guarded risk keeps the guard, so a "without" after it does not deny it
 # (#52 at the end of the list, #53 in the middle), even when a word of that phrase or of the last qualifier can be a
-# verb (#69's `caused by stale results after a write has failed`) or is `whether` (#70), but a claim that starts with
+# verb (#69's `caused by stale results after a write has failed`) or is `whether` (#70), and with no cap on its
+# words (#71's six-word `during a retry of a failed write` and #73's `caused by a retry of a failed write` fail when
+# one is capped at five) or with the Foreman's `Guards:` form (#72 fails when the guard needs a space right after
+# `guards`; #71 and #72 are a review's proof inputs), but a claim that starts with
 # `whether` is a question, so the "without" denies the risk (#68 is a review's proof input); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
@@ -122,6 +125,9 @@ benefitcases() {
     68 held $'Write the file first.\n\nNo live case known. Whether this fix prevents data loss caused by write errors remains unclear without a compliance review.'
     69 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by stale results after a write has failed without adding a new security risk.'
     70 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during checks of whether writes succeeded without adding a new security risk.'
+    71 free $'Write the file first.\n\nNo live case known. This fix prevents data loss during a retry of a failed write without adding a new security risk.'
+    72 free $'Write the file first.\n\nNo live case known.\n\nGuards: data loss on restart without adding a new security risk.'
+    73 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a retry of a failed write without adding a new security risk.'
     58 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss.'
     59 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the rule that rejects writes unless the security check passes.'
     60 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads “Write failed because the security check rejected it”.'
