@@ -4,6 +4,8 @@ import type { On } from 'claude-code'
 import { register as loadAgain } from './units'
 import { OLD_MAP_FETCH } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
+// The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
+import { ACTIONS, NEEDS_FIXES } from './fixtures/units-actions'
 
 // The mod asks for one thing, its fetch (a bash run in the main checkout), then reads the Board's limit file for the
 // usage limit and the Research lane's session logs. Each hook below stands for the engine over an in-memory disk; the
@@ -36,15 +38,18 @@ const FULL = snapshot({ needsYou: { waiting: [WAITING], blocked: [] }, belt: [BE
 // units-fetch.sh that runs it, or none (an install older than the check, which takes `stamp` for a whole fetch).
 const KNOWS_STAMP = 'if [ "$mode" = stamp ]; then'
 const NO_STAMP = '#!/usr/bin/env bash'
+// The line of units-fetch.sh that runs one of the Board's actions (`act`): the Actions tab sends nothing through a
+// fetch without it.
+const KNOWS_ACT = 'if [ "$mode" = act ]; then'
 
 // writes: the key of each of the mod's atoms written, in order.
-type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any }
+type World = { files: Map<string, { text: string; at: number }>; reads: string[]; writes: string[]; fetch: string; fetchRc: number; fetchCut?: boolean; boardDir: string | null; runs: { argv: string[]; cwd?: string }[]; status: (string | undefined)[]; toasts: string[]; registered: string[]; opened: string[]; clock: ReturnType<typeof mock.clock>; placed?: boolean; hold?: Promise<void>; run: (argv: readonly string[], cwd?: string) => any; actions: string; needsJs: string }
 
 // env: the session's environment variables the mod reads (none set unless given).
 const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<string, string> = {}, installed = true, env: Record<string, string> = {}): World => {
   const clock = mock.clock(on, { now: NOW })
   mock.env(on, env)
-  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined }
+  const w: World = { files: new Map(), reads: [], writes: [], fetch, fetchRc: 0, boardDir: BOARD, runs: [], status: [], toasts: [], registered: [], opened: [], clock, run: () => undefined, actions: ACTIONS, needsJs: NEEDS_FIXES }
   for (const [p, text] of Object.entries(files)) w.files.set(p, { text, at: NOW - 1000 })
   if (installed) w.files.set(`${MAIN}/.conveyor/project.json`, { text: '', at: 0 })
   const [gitDir, top] = SEATS[seat]
@@ -72,8 +77,11 @@ const world = (on: On, seat: keyof typeof SEATS, fetch: string, files: Record<st
   })
   on('fs.read', (_, e) => {
     w.reads.push(e.path)
-    // The plugin's own fetch script, unless the test wrote one: a script that knows `stamp`.
-    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: KNOWS_STAMP, at: 0 } : undefined)
+    // The plugin's own fetch script, unless the test wrote one: a script that knows `stamp` and `act`. The plugin's
+    // actions.json: w.actions, and its panels/needs.js: w.needsJs (a test has no disk to read the plugin's own from).
+    const f = w.files.get(e.path) ?? (e.path.endsWith('/hooks/units-fetch.sh') ? { text: `${KNOWS_STAMP}\n${KNOWS_ACT}`, at: 0 }
+      : e.path.endsWith('/.claude/dashboard/actions.json') ? { text: w.actions, at: 0 }
+      : e.path.endsWith('/.claude/dashboard/panels/needs.js') ? { text: w.needsJs, at: 0 } : undefined)
     if (!f) throw new Error(`ENOENT ${e.path}`)
     return { value: f.text }
   })
@@ -1759,4 +1767,260 @@ test('with a fresh units-feed.json that holds no records, the 5 s check still ru
   await w.clock.advance(5000)
   await w.clock.settle()
   expect(checks(w).length, 'checks after the first 5 s with a feed file whose records are null').toBeGreaterThan(before)
+})
+
+// The Actions tab (issue 2011): a fixture snapshot of the session's own project, running with a card on the belt, one
+// card that waits for your yes and one blocked, two landed commits not pushed, a full test run and an open pull request.
+const BLOCKED = { card: 'c4-3850', issue: 3850, title: 'Logo upload', reason: 'review 3 was NO-GO', since: ago(90) }
+const ACTING = snapshot({
+  needsYou: { waiting: [WAITING], blocked: [BLOCKED] }, belt: [BELT],
+  health: { state: 'running', loop: true, machine: null, unpushed: [{ card: 'c5-3862', issue: 3862 }, { card: 'c6-3870', issue: 3870 }], landingPr: { number: 2011, cards: 2 } },
+  suites: [{ kind: 'full', sha: 'f1d6', since: ago(130), ended: ago(120), state: 'passed', suiteResult: 'passed' }],
+  control: { mode: 'run' }, fullTest: { command: true, why: null, running: null, last: null },
+})
+const PANE = { title: 'Conveyor', isFocused: true, bodyColumns: 72, placement: 'dock' }
+const mountPane = ($: any, props: Record<string, unknown> = PANE) => $.ui.mount({ plugin: 'conveyor-belt', surface: 'terminal', component: 'Pane', requestId: 'units', props })
+type Found = { key: string | undefined; props: Record<string, unknown>; text: string }
+const buttons = async ($: any) => {
+  const ui = await mountPane($)
+  const all = (await ui.findAll({ type: 'Button' })) as Found[]
+  await ui.unmount()
+  return all
+}
+// A key pressed while the pane has the focus: the Button that holds that hotkey, pressed. false when none holds it.
+const key = async ($: any, k: string) => {
+  const ui = await mountPane($)
+  const b = ((await ui.findAll({ type: 'Button' })) as Found[]).find(x => x.props.hotkey === k)
+  if (b) await ui.press({ key: b.key })
+  await ui.unmount()
+  return !!b
+}
+const acts = (w: World) => w.runs.filter(r => r.argv[0] === 'bash' && r.argv[2] === 'act').map(r => r.argv.slice(3))
+const openActions = async ($: any, on: On) => {
+  const w = world(on, 'main', answer(ACTING))
+  await start($, 'main')
+  await w.clock.settle()
+  return w
+}
+
+// Bug it catches: a pane that drew an action on its Board tab, or no Actions tab, or an Actions tab without one of
+// its three parts for a snapshot that has each.
+test('the pane opens on the Board tab with no action button; 2 shows the Actions tab with CONTROLS, PUSH AND TESTS and NEEDS YOU', async ($, on) => {
+  const w = await openActions($, on)
+  const board = await buttons($)
+  expect(board.map(b => [b.key, b.props.hotkey]), 'the Board tab\'s buttons').toEqual([['tab-actions', '2'], ['details', 'm']])
+  expect(board[0]?.props.label).toBe('Actions · 2 need you')
+  expect(await key($, '2')).toBe(true)
+  const text = await draw($, 'Pane', PANE)
+  for (const part of ['CONTROLS', 'bookstore  running', 'every project', 'PUSH AND TESTS · bookstore', '2 landed, not pushed', 'full test suite', 'passed 2h 0m ago', 'pull request #2011 · 2', 'NEEDS YOU', '#3861 waits for your yes', '#3850 blocked: review 3 was NO-GO']) {
+    expect(text, `the Actions tab for the fixture snapshot shows ${part}`).toContain(part)
+  }
+  const shown = await buttons($)
+  expect(shown.map(b => [b.props.label, b.props.hotkey ?? null]), 'the Actions tab\'s buttons and keys').toEqual([
+    ['Board', '1'], ['Pause after current', 'p'], ['Stop now: requeue 1', 's'], ['Pause all projects', 'a'],
+    ['Push landed', 'l'], ['Push now', 'n'], ['Run full test suite', 't'], ['Merge the pull request', 'g'],
+    ['Approve', null], ['Decline', null], ['Retry', null], ['Hold', null], ['Close', null]])
+  expect(acts(w)).toEqual([])
+  // 1 goes back to the Board tab.
+  expect(await key($, '1')).toBe(true)
+  expect((await buttons($)).map(b => b.key)).toEqual(['tab-actions', 'details'])
+})
+
+// Bug it catches: a two-press action sent on its first press, or a first press never forgotten (a press minutes later
+// stopped the loop with no warning).
+test('s once runs nothing and reads Press s again; s again within 5 s runs act stop; a first press and then 6 s runs nothing', async ($, on) => {
+  const w = await openActions($, on)
+  await key($, '2')
+  expect(await key($, 's')).toBe(true)
+  expect(acts(w), 'commands after one press of s').toEqual([])
+  expect((await buttons($)).map(b => b.props.label)).toContain('Press s again: stop now and requeue 1 card')
+  await w.clock.advance(4000)
+  await key($, 's')
+  await w.clock.settle()
+  expect(acts(w), 'commands after s, then s 4 s later').toEqual([['bookstore', 'stop']])
+  expect(w.runs.find(r => r.argv[2] === 'act')?.cwd).toBe(MAIN)
+  expect(await draw($, 'Pane', PANE)).toContain('Stopped bookstore: 1 card went back to the queue.')
+  // Armed again, then 6 s: the first press is forgotten, and the next press only arms it.
+  await key($, 's')
+  await w.clock.advance(6000)
+  await w.clock.settle()
+  expect((await buttons($)).map(b => b.props.label), 'the buttons 6 s after a first press of s').toContain('Stop now: requeue 1')
+  await key($, 's')
+  await w.clock.settle()
+  expect(acts(w), 'commands after s, 6 s, then s').toEqual([['bookstore', 'stop']])
+})
+
+// Bug it catches: an action key that pressed its button from the Board tab, where no action is drawn.
+test('p on the Board tab runs nothing', async ($, on) => {
+  const w = await openActions($, on)
+  expect(await key($, 'p'), 'a Button with the key p on the Board tab').toBe(false)
+  const ui = await mountPane($)
+  await expect(ui.press({ key: 'pause:bookstore' })).rejects.toThrow()
+  await ui.unmount()
+  expect(acts(w)).toEqual([])
+})
+
+// Bug it catches: a one-press action whose done line has no Undo, or an Undo that sends anything but actions.json's
+// undo for it.
+test('Pause then u runs pause then resume; the line reads Sending… while it is out, and the host\'s answer when refused', async ($, on) => {
+  const w = await openActions($, on)
+  await key($, '2')
+  let release = () => {}
+  w.hold = new Promise<void>(r => { release = r })
+  expect(await key($, 'p')).toBe(true)
+  expect(await draw($, 'Pane', PANE), 'the line while pause is out').toContain('Sending…')
+  release()
+  w.hold = undefined
+  await w.clock.settle()
+  expect(await draw($, 'Pane', PANE)).toContain('Paused bookstore after current: the cards in progress finish.')
+  expect(await key($, 'u')).toBe(true)
+  await w.clock.settle()
+  expect(acts(w), 'commands after p, then u').toEqual([['bookstore', 'pause'], ['bookstore', 'resume']])
+  expect(await draw($, 'Pane', PANE)).toContain('Undone.')
+  // A refused action: its line gives the host's answer.
+  w.fetchRc = 2
+  w.fetch = 'control_cli.py: conveyor/host.json has no record bookstore; nothing changed'
+  await key($, 'p')
+  await w.clock.settle()
+  expect(await draw($, 'Pane', PANE)).toContain('Not done: control_cli.py: conveyor/host.json has no record bookstore; nothing changed')
+})
+
+// Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge.
+test('at 30 columns each tab and each button is on a line of its own', async ($, on) => {
+  await openActions($, on)
+  const narrow = { ...PANE, bodyColumns: 30 }
+  const ui = await mountPane($, narrow)
+  const rows = (await ui.findAll({ type: 'Box' })) as { props: Record<string, unknown>; children: unknown[] }[]
+  const tabs = rows.find(b => JSON.stringify(b.children).includes('tab-actions'))
+  expect(tabs?.props.flexDirection).toBe('column')
+  await ui.press({ key: 'tab-actions' })
+  await ui.unmount()
+  const ui2 = await mountPane($, narrow)
+  const boxes = (await ui2.findAll({ type: 'Box' })) as { props: Record<string, unknown>; children: unknown[] }[]
+  const line = boxes.filter(b => JSON.stringify(b.children).includes('pause:bookstore')).at(-1)
+  expect(line?.props.flexDirection, 'the CONTROLS line of bookstore at 30 columns').toBe('column')
+  await ui2.unmount()
+})
+
+// Bug it catches: a key that pressed another project's button, or a CONTROLS line for one project only. bakery, the
+// session's own, is paused and gadgetlab runs (TWO_PROJECTS); neither snapshot gives the machine's pause.
+test('with two projects, the keys press the own project\'s buttons only; another project\'s take a click and send its name', async ($, on) => {
+  // Each record's control mode (bakery paused, gadgetlab running), and bakery's full test suite.
+  const w = world(on, 'main', TWO_PROJECTS.replace('"cost":{"today":1.5}}', '"cost":{"today":1.5},"control":{"mode":"pause"},"fullTest":{"command":true,"running":null}}')
+    .replace('"cost":{"today":2}}', '"cost":{"today":2},"control":{"mode":"run"}}'))
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const shown = await buttons($)
+  expect(shown.filter(b => b.key !== 'tab-board').map(b => [b.key, b.props.label, b.props.hotkey ?? null]), 'the CONTROLS buttons of bakery (own, paused) and gadgetlab (running)').toEqual([
+    ['resume:bakery', 'Resume', 'p'], ['stop:bakery', 'Stop now: requeue 1', 's'],
+    ['pause:gadgetlab', 'Pause after current', null], ['stop:gadgetlab', 'Stop now: requeue 1', null], ['full-test', 'Run full test suite', 't']])
+  expect(await drawWide($)).toContain('every projectits state is not read')
+  const ui = await mountPane($)
+  await ui.press({ key: 'pause:gadgetlab' })
+  await ui.unmount()
+  await w.clock.settle()
+  expect(acts(w)).toEqual([['gadgetlab', 'pause']])
+  // Its Undo takes a click: u is the own project's.
+  const undo = (await buttons($)).find(b => b.key === 'undo:loop:gadgetlab')
+  expect(undo?.props.label, 'gadgetlab\'s Undo after its Pause').toBe('Undo')
+  expect(undo?.props.hotkey, 'the hotkey of gadgetlab\'s Undo').toBeUndefined()
+  expect(await key($, 'u')).toBe(false)
+})
+
+// Bug it catches: an actions.json line of a shape the pane does not know (here stop with 3 presses, or a second entry
+// on one line) read anyway, so a press did what the file never said. Each is refused with its line, and no action is offered.
+test('an actions.json line of another shape is refused with its line number, and the Actions tab offers no action', async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  for (const [bad, n] of [[ACTIONS.replace('"presses": 2, "undo": null, "key": "s"', '"presses": 3, "undo": null, "key": "s"'), 4],
+    [ACTIONS.replace('"key": "p"},\n  {"id": "resume"', '"key": "p"}, {"id": "resume"'), 2], ['', 1]] as const) {
+    w.actions = bad
+    await start($, 'main')
+    await w.clock.settle()
+    await key($, '2')
+    const text = await drawWide($)
+    expect(text, `the Actions tab for actions.json:\n${bad}`).toContain(`units: .claude/dashboard/actions.json line ${n} `)
+    expect((await buttons($)).map(b => b.key), `the buttons for actions.json:\n${bad}`).toEqual(['tab-board'])
+    await key($, '1')
+  }
+})
+
+// A project in run mode whose picks low disk space holds (its state), with a card that has filed the slices of its
+// split (Stop now leaves it running), a full test run under way, and a landed card whose push failed twice.
+const SPARED = snapshot({
+  needsYou: { waiting: [], blocked: [{ card: 'c7-3871', issue: 3871, title: 'Price list', reason: 'push: the pre-push hook failed', since: ago(30), push: true }] },
+  belt: [BELT, { ...BELT, card: 'c8-3880', issue: 3880, title: 'Split parent', split: { result: 'split', slices: 2, filed: [3881, 3882] } }],
+  health: { state: 'paused: free disk 3.1 GB under the 5 GB floor', loop: true, machine: null, unpushed: [{ card: 'c7-3871', issue: 3871 }] },
+  control: { mode: 'run' }, fullTest: { command: true, why: null, running: { since: ago(2), sha: 'a1b2c3d4e5f6', how: 'run' }, last: null },
+})
+// Bugs it catches, each as the Board has it: Pause and Stop now hidden when low disk space pauses the picks (the
+// state, not the control mode, read); Stop now counting a card the engine leaves running; Push landed and Run full
+// test suite offered while a full run holds the lock (the host refuses them); Retry, Hold and Close offered on a landed
+// card whose push failed (Close would close its issue before the push).
+test('the Actions tab offers what the Board does: the control mode, Stop now\'s count, a full run under way, a failed push', async ($, on) => {
+  world(on, 'main', answer(SPARED))
+  await start($, 'main')
+  await key($, '2')
+  expect((await buttons($)).map(b => b.props.label), 'the Actions tab\'s buttons for the snapshot\n' + SPARED).toEqual([
+    'Board', 'Pause after current', 'Stop now: requeue 1', 'Pause all projects', 'Push now'])
+  const text = await drawWide($)
+  expect(text, 'the failed push\'s line').toContain('#3871 push failed: push: the pre-push hook failed')
+  expect(text).toContain('Conveyor pushes again by itself')
+  expect(text, 'the full test suite\'s line while a run is under way').toContain('full test suite')
+})
+
+// Bug it catches: an action that removes its row (Queue here; Hold and Close do the same) lost its done line and its
+// Undo as soon as the next snapshot no longer listed the row.
+test('Queue\'s done line and its Undo stay after the next snapshot drops the held change; u sends hold', async ($, on) => {
+  const held = snapshot({ needsYou: { waiting: [], blocked: [], pipeline: [{ issue: 3890, title: 'Deploy step change' }] }, control: { mode: 'run' } })
+  const w = world(on, 'main', answer(held))
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const ui = await mountPane($)
+  await ui.press({ key: 'release:bookstore/#3890' })
+  await ui.unmount()
+  await w.clock.settle()
+  expect(acts(w), 'commands after Queue on #3890').toEqual([['bookstore', 'release', '3890']])
+  w.fetch = answer(snapshot({ control: { mode: 'run' } }))
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  const text = await drawWide($)
+  expect(text, 'the NEEDS YOU section after the snapshot without #3890').toContain('#3890 held pipeline change: Deploy step change')
+  expect(text).toContain('Queued: #3890 leaves Needs you in about a minute.')
+  expect((await buttons($)).map(b => b.key), 'the buttons after the snapshot without #3890').toContain('undo:pipeline:bookstore/#3890')
+  expect(await key($, 'u'), 'a Button with the key u after Queue').toBe(true)
+  await w.clock.settle()
+  expect(acts(w), 'commands after Queue, a new snapshot, then u').toEqual([['bookstore', 'release', '3890'], ['bookstore', 'hold', '3890']])
+})
+
+// Bug it catches: Fix offered from a copy of the Board's FIXES (a fix the Board adds or drops never reached the pane),
+// or a FIXES block of another shape read anyway. Fix comes from panels/needs.js; a broken block names its line and
+// offers no Fix, while Retry still shows.
+test('Fix is offered for a reason in panels/needs.js FIXES and sends fix with its arguments; a FIXES line of another shape is refused with its line', async ($, on) => {
+  const kept = { card: 'c4-3850', issue: 3850, title: 'Logo upload', reason: 'worktree: the kept patch of card c4-3850 could not be taken out of the worktree', since: ago(90) }
+  const w = world(on, 'main', answer(snapshot({ needsYou: { waiting: [], blocked: [kept] }, control: { mode: 'run' } })))
+  // The refused shapes first: a FIXES block that reads is kept for the load.
+  for (const [bad, n] of [[NEEDS_FIXES.replace("    ['--fresh'], (n)", "    ['--fresh'] (n)"), 3], [NEEDS_FIXES.replace('const FIXES = [', 'const FIXES = [\n  // a comment'), 2]] as const) {
+    w.needsJs = bad
+    await start($, 'main')
+    await w.clock.settle()
+    await key($, '2')
+    expect(await drawWide($), `the Actions tab for needs.js:\n${bad}`).toContain(`units: .claude/dashboard/panels/needs.js line ${n} `)
+    const keys = (await buttons($)).map(b => b.key)
+    expect(keys, `the buttons for needs.js:\n${bad}`).not.toContain('fix:bookstore/c4-3850')
+    expect(keys).toContain('retry:bookstore/c4-3850')
+    await key($, '1')
+  }
+  w.needsJs = NEEDS_FIXES
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  for (let i = 0; i < 2; i++) {
+    const ui = await mountPane($)
+    await ui.press({ key: 'fix:bookstore/c4-3850' })
+    await ui.unmount()
+    await w.clock.settle()
+  }
+  expect(acts(w), 'commands after two clicks of Fix on #3850').toEqual([['bookstore', 'fix', '3850', '--fresh']])
 })

@@ -2,8 +2,8 @@
 
 The plugin's `hooks/units.tsx` (registered by `hooks/index.tsx`, the hooks module `hooks/hooks.json` names under `modules`) shows Conveyor's board in
 two places: `/units` and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
-lands. It only reads; it writes no file. It comes with the plugin: there is nothing else to
-install.
+lands. The pane sends the actions you press on its Actions tab, and writes no file. It comes with the plugin: there
+is nothing else to install.
 
 It registers nothing outside a checkout with Conveyor's project settings (`.conveyor/project.json` in the main
 checkout), so other projects on the profile are unaffected. In such a project it shows every project of the machine's
@@ -259,6 +259,10 @@ A word wider than the pane breaks between whole characters.
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
+- **The tabs**, under the count band: `Board` and `Actions`. The pane opens on Board in each session. Click a tab, or
+  press `1` (Board) or `2` (Actions) while the pane has the focus. When cards need you, the Actions tab shows how
+  many: `Actions · 2 need you`. When the two tabs do not fit on one line, each goes on a line of its own. Board shows
+  the parts below. Actions shows the [Actions tab](#the-actions-tab).
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
@@ -334,6 +338,47 @@ A word wider than the pane breaks between whole characters.
 A section with nothing to show has one dim line: `nothing on the belt`, `nothing waiting`, `nothing landed today`.
 The pane and `/units` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
 ([Settings](#settings)).
+
+### The Actions tab
+
+The Actions tab has the actions of the Board's Overview, in three parts:
+
+- **CONTROLS**: one line for each project of the host file, with its state. The buttons follow the project's
+  control mode, as on the Board. A project set to run has `[ Pause after current ]` and `[ Stop now: requeue 3 ]`,
+  also when its picks are held, for example by low disk space. The number is the cards in progress that go back to
+  the queue. A card that Stop now leaves running is not in it. A paused project has `[ Resume ]` and Stop now. A
+  stopped project has `[ Resume ]` only. The last line, `every project`, has `[ Pause all projects ]`, or
+  `[ Resume all projects ]` when the machine is paused.
+- **PUSH AND TESTS · bookstore**, for the session's own project: the count of landed cards not pushed, with
+  `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the last result
+  of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
+  full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
+- **NEEDS YOU**: one line for each card that needs you, with the buttons the Board gives it. A blocked card has
+  `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
+  its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
+  A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
+  pipeline change has `[ Queue ]` and `[ Close ]`.
+
+When a line does not fit the pane, each part of it goes on a line of its own.
+
+Each press sends the same command as the Board's button. The file `.claude/dashboard/actions.json` sets which actions
+take two presses, the Undo of each action and its key:
+
+- Stop now, Push landed, Push now, Run full test suite, Merge, Retry, Retry fresh, Fix, Close, Approve and Decline
+  take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button
+  with no key reads `Click again: ...`. After 5 seconds with no second press, the button forgets the first press.
+- Pause, Resume, Pause all projects, Resume all projects, Hold and Queue take one press. The line that says it was
+  done has `[ Undo ]`. The key `u` presses the newest Undo, when it is of the session's own project.
+- While the action is sent, the line shows `Sending…`. Then it shows what was done, or `Not done:` and the answer of
+  the build machine. When the action takes the card off the list (Hold, Queue or Close), its line stays with its
+  answer and its `[ Undo ]`.
+
+The keys work only on the Actions tab, while the pane has the focus, and only for the session's own project: `p`
+Pause or Resume, `s` Stop now, `a` Pause all projects, `l` Push landed, `n` Push now, `t` Run full test suite, `g`
+Merge and `u` Undo. Another project's buttons and the buttons of a card take a click. When
+`.claude/dashboard/actions.json` cannot be read, the tab shows a line that names the line of the file that is wrong,
+and no buttons. When the Board's list of fixes in `.claude/dashboard/panels/needs.js` cannot be read, the tab shows
+a line that names the line, and no `[ Fix ]`.
 
 ## In Claude Desktop
 

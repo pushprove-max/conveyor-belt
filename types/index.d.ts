@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The band /conveyor-belt:auto draws (hooks/auto.tsx), as `conveyor.sh auto band` prints it.
 export type AutoBand = { scope: 'full' | 'narrow' | 'off'; since: string | null; count: number }
+// One line's answer on the /units pane's Actions tab, and the Undo it offers (hooks/actions.ts Act).
+export type PaneAct = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string }
+export type PaneSaid = { text: string; sending?: boolean; undo?: PaneAct | null; lead?: string; section?: string }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -13,6 +16,9 @@ declare module 'claude-code' {
       frame: number
       details: boolean
       now: number
+      // The pane's tab and the Actions tab's presses (hooks/units-actions.tsx).
+      tab: 'board' | 'actions'
+      presses: { armed: { addr: string; at: number } | null; said: Record<string, PaneSaid>; undoRow: string | null }
     }
   }
 }

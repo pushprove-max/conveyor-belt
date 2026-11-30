@@ -2,7 +2,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneModel, parseFetch, parseLimit, parseStream, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { actionsEl, tabsEl } from './units-actions'
+import type { Tab } from './units-actions'
+import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, setClock } from './elements'
 import type { Line } from './elements'
 import type { Fetched, Research, Seen, State } from './sources'
@@ -10,13 +12,16 @@ import type { Fetched, Research, Seen, State } from './sources'
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/units` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
 // reads it all, and the dashboard collector's live feed, when it is fresh, gives the board as it changes; with no
-// feed, a short check every few seconds starts the fetch as soon as a record changes; the mod
-// writes nothing: its only state is atoms (what the views draw).
+// feed, a short check every few seconds starts the fetch as soon as a record changes. The pane's Actions tab sends the
+// actions pressed there (units-actions.tsx); the mod writes no file: its only state is atoms (what the views draw).
 const state = atom({ plugin: 'conveyor-belt', key: 'state' } as const, null)
 // The belt mark's turn: only the motion clock writes it, never the poll, so a poll keeps the turn.
 const frame = atom({ plugin: 'conveyor-belt', key: 'frame' } as const, 0)
 // The pane's Machine details: opened and closed by its Button (a click, or `m` while the pane has the focus).
 const details = atom({ plugin: 'conveyor-belt', key: 'details' } as const, false)
+// The pane's tab, Board or Actions (hooks/units-actions.tsx): picked by a click or by 1 or 2 while the pane has the
+// focus; 'board' at the start of each session, never saved.
+const tab = atom({ plugin: 'conveyor-belt', key: 'tab' } as const, 'board' as Tab)
 // The time the views count from while the board stands still: the second's clock writes it alone, so a running
 // step's seconds count on with no new state or toast check. A newer state's own `now` wins.
 const clockNow = atom({ plugin: 'conveyor-belt', key: 'now' } as const, 0)
@@ -672,9 +677,19 @@ export const register: Register = (on, options) => {
     const f = await read($, frame)
     const open = (await read($, details)) === true
     const flip = () => { void update($, details, v => !v).catch(() => undefined) }
+    const now = await drawnAt($, s)
+    const { top, rest } = paneParts(now, w, f, open)
+    const lines = (ls: Line[], k: string) => ls.map((l, i) => <Box key={`${k}${i}`} flexDirection="row">{l.length ? draw(Text, l, `${k}${i}`, Button, flip) : <Text> </Text>}</Box>)
+    // The tabs, under the count band, only with a board: with no snapshot there is no count band and nothing to act on.
+    const snap = now.snap
+    const cur = snap ? await read($, tab) : 'board'
+    const pick = (t: Tab) => { void update($, tab, () => t).catch(() => undefined) }
+    const ctx = { main: main ?? '', fetch: () => fetchPath($, main ?? '') }
     return (
       <Box flexDirection="column">
-        {paneModel(await drawnAt($, s), w, f, open).map((l, i) => <Box key={`p${i}`} flexDirection="row">{l.length ? draw(Text, l, `p${i}`, Button, flip) : <Text> </Text>}</Box>)}
+        {lines(top, 't')}
+        {snap ? tabsEl({ Box, Text, Button }, snap, cur, w, pick) : null}
+        {snap && cur === 'actions' ? await actionsEl($, { Box, Text, Button }, snap, now.now, w, ctx) : lines(rest, 'p')}
       </Box>
     )
   }).catch(($, e, next) => next(e))
