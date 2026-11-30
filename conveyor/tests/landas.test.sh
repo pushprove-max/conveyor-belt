@@ -104,7 +104,7 @@ EOF
 # waiting for its issue to close (Push failed once the wait ends), when it closes only when the owner merges. Issue 1965: its pushedCards entry did not name the pull request (pr), so /units could not draw it as waiting in it.
 # The pack sets pr; cards 1 and 2 land and push, then card 3. Their issues are open, as they are until the merge.
 t_landpr() {
-  local o sha body want
+  local o sha body want out
   setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-01),$(issue 3 2026-01-01)]"; la_prstub
   tune '.push.landAs = "pr"'
   o=$(git -C "$T/$CASE/origin" rev-parse main)
@@ -121,6 +121,10 @@ t_landpr() {
   # Card 1 has none: with card 2's two, a count fixed at any one value fails one of these checks.
   [ "$(awk '/^## / {p = ($0 == "## #1 T1")} p && /^- Fix rounds:/' <<<"$body")" = '- Fix rounds: 0' ] || fail "card 1's part of the body does not give its zero fix rounds: $body"
   [ "$(loop snapshot --fresh | jq -c '[[.belt[] | select(.issue == 1 or .issue == 2) | .issue], [.pushedCards[] | select(.issue == 1 or .issue == 2) | .pr]]')" = '[[],[7,7]]' ] || fail "a card pushed into the pull request is on the belt, waiting for its issue, or its pushedCards entry does not name pull request 7: $(loop snapshot --fresh | jq -c '{belt: (.belt | map({issue, state})), pushedCards}')"
+  # Review of issue 1965: with the pull request open past midnight, landed (today's) no longer lists card 1, so /units
+  # drew its Fix, skipped (no fix round), as done, with no title. Its pushedCards entry gives its landed entry instead.
+  out=$(CONVEYOR_NOW=$(($(date +%s) + 86400)) loop snapshot --fresh | jq -c '[([.landed[] | select(.issue == 1)] | length), (.pushedCards[] | select(.issue == 1) | .landed | [.card, .title, .track.steps[2].state])]')
+  [ "$out" = '[0,["c1","T1","skipped"]]' ] || fail "the next day, the pushedCards entry of card 1 in #7 does not give its landed entry (card, title, Fix skipped): $out"
   la_eng atorigin "$sha" || fail "the commit pushed to conveyor/landing does not count as pushed: the loop would push it again"
   la_land 3; la_eng push c3 3 || fail "the third push failed"
   [ "$(cat "$STUB"/pr.* | jq -s length)" = 1 ] || fail "a second pull request was opened while one was open"
@@ -245,6 +249,10 @@ t_prclosed() {
   [ "$(grep -o '^Closes #[0-9]*' <<<"$body" | paste -sd ' ')" = 'Closes #1 Closes #2 Closes #3' ] \
     || fail "the push of card 3 into #7, reopened, dropped card 2, pushed into #8 closed unmerged: $body"
   [ "$(loop health | jq -c '[.landingPr.number, .landingPr.cards]')" = '[7,3]' ] || fail "health does not count card 2 in #7: $(loop health | jq -c .landingPr)"
+  # Review of issue 1965: /units drew no row for card 2, carried into #7 (its pushed line names #8), as it read only the
+  # pushed lines that name #7. health names it in carried, and its pushedCards entry gives its landed entry.
+  body=$(loop snapshot --fresh | jq -c '[.health.landingPr.carried, [.pushedCards[] | select(.landed != null) | [.card, .pr, .landed.card]] | sort]')
+  [ "$body" = '[["c2"],[["c1",7,"c1"],["c2",8,"c2"],["c3",7,"c3"]]]' ] || fail "the snapshot does not give card 2, carried into #7 from #8, as a card of #7: $body"
   echo OPEN > "$STUB/state.2"
   body=$(loop pr merge 2>&1) || fail "pr merge failed: $body"
   grep -qx 2 "$STUB/closed" 2>/dev/null || fail "the merge of #7 left issue 2, carried from #8, open: $(cat "$STUB/closed" 2>&1)"

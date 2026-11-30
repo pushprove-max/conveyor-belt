@@ -264,8 +264,10 @@ A word wider than the pane breaks between whole characters.
   Review, Fix, Test, Land, Push; a project with the rule Skip the Test step on has no `T` column), its overall time (`Age`), its cost and, last, its short title (`Title`; a review follow-up shows its finding there, as the file's name and line and the finding's text, with no `[P1]` or `[E2]` tag; a fix card of a red main shows its name, `Main is red (<commit>)`). The title
   uses the remaining width of the row, and a title that is too long ends in `…`. A step shows `▶` while it runs,
   `‖` while the card waits for another card, `✓` when it is done, `✗` when it failed and `·` when the card did not get to it (Fix after a GO, too). A dim
-  legend is under the table. With the rule Land as set to `pr`, each card pushed into the open landing pull request has
-  a row after the cards on the belt, with `‖` in its `P` column, until the pull request is merged. A card on the belt in
+  legend is under the table. With the rule Land as set to `pr`, each card in the open landing pull request has a row
+  after the cards on the belt, with `‖` in its `P` column, until the pull request is merged. This includes a card that
+  the pull request took over from one closed unmerged. The row shows the card's steps, title and cost, also on the days
+  after the card landed. When Conveyor has no record of those steps, they show `·`. A card on the belt in
   Push has not been pushed yet, and still shows `▶`. The header counts the cards in the pull request after the slots,
   `bookstore · 1/4 slots · 21 wait for PR #1962`, and does not count them as building. Each project with cards on the belt has its own matrix. Each other project of the
   machine has one dim line with its name, its slots and its waiting count. `Cost` is shown when the ID, the steps and

@@ -83,7 +83,7 @@ export type Live = { action: string; turns: number | null; lastOutputAt: number 
 // notPriced, how many are not (null and 0 from a snapshot that does not give them); estimate, true when a step is
 // priced as an estimate (its usage was read only in part, or not at all).
 export type Priced = { usd: number | null; usdKnown: number | null; notPriced: number; estimate: boolean }
-// waits: on a row of a card pushed into the open landing pull request of Land as pr (prRowsOf(): such a card is off
+// waits: on a row of a card in the open landing pull request of Land as pr (prRowsOf(): such a card is off
 // the belt), "Waiting for pull request #<n> to merge"; else absent.
 export type Belt = Card & Times & Priced & { step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null; waits?: string | null }
 // room: why the machine holds it back ("waiting for a machine slot: ..."), "" when it does not. release: the version
@@ -346,24 +346,32 @@ const pushOf =(repo: string, h: any): Push => {
     last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log) } : null,
   }
 }
-// The open landing pull request of Land as pr, the snapshot's health.landingPr ({number, url, merge, cards}, null with
-// none open; the Board's Merge reads it): its number when it is an object with a whole number above 0 and no merged
-// time, with its card count (cards, a whole number, else 0), else null (none, or a shape not read).
-const landingPrOf = (h: any): { number: number; cards: number } | null => {
+// The open landing pull request of Land as pr, the snapshot's health.landingPr ({number, url, merge, cards, carried},
+// null with none open; the Board's Merge reads it): its number when it is an object with a whole number above 0 and no
+// merged time, with its card count (cards, a whole number, else 0) and the ids of the cards it carried from one closed
+// unmerged (carried: none given, from an older engine, is []), else null (none, or a shape not read: carried that is
+// not a list of ids).
+const landingPrOf = (h: any): { number: number; cards: number; carried: string[] } | null => {
   const p = h?.landingPr
+  const carried = p?.carried ?? []
   return p && typeof p === 'object' && Number.isInteger(p.number) && p.number > 0 && (p.merged ?? null) === null
-    ? { number: p.number, cards: Number.isInteger(p.cards) && p.cards > 0 ? p.cards : 0 } : null
+    && Array.isArray(carried) && carried.every((c: unknown) => typeof c === 'string' && c !== '')
+    ? { number: p.number, cards: Number.isInteger(p.cards) && p.cards > 0 ? p.cards : 0, carried } : null
 }
 // The cards whose commit waits in that pull request until the owner merges it: the snapshot's pushedCards whose pushed
-// line names it (pr). They are off the belt (a card on it in Push still owes its push), so each is a row of its own at
-// step push, its Push waiting (‖), with the title, times and track of its landed entry when landed lists it.
-const prRowsOf = (j: any, n: number, card: (x: any) => Card): Belt[] => {
-  const seen = new Set<string>()
-  return (Array.isArray(j.pushedCards) ? j.pushedCards : []).filter((p: any) => p && typeof p === 'object' && p.pr === n && one(p.card) && !seen.has(p.card) && seen.add(p.card))
+// line names it (pr), or that it carried from one closed unmerged (their pushed line names that one). They are off the
+// belt (a card on it in Push still owes its push), so each is a row of its own at step push, its Push waiting (‖),
+// with the title, times, cost and track of its landed entry: the one landed lists (today's), else the one the
+// snapshot gives in the pushedCards entry (landed). With no track, the steps before Push are not known, so not drawn as done.
+const prRowsOf = (j: any, pr: { number: number; carried: string[] }, card: (x: any) => Card): Belt[] => {
+  const seen = new Set<string>(), n = pr.number
+  return (Array.isArray(j.pushedCards) ? j.pushedCards : []).filter((p: any) => p && typeof p === 'object' && (p.pr === n || pr.carried.includes(p.card)) && one(p.card) && !seen.has(p.card) && seen.add(p.card))
     .map((p: any): Belt => {
-      const l = j.landed.find((x: any) => x.card === p.card) ?? {}, t = trackOf(l.track)
-      return { ...card({ ...l, card: p.card, issue: p.issue }), ...timesOf(l), step: 'push', review: null, of: null, stepAt: null, model: null, tokens: null, ...pricedOf(l), reading: false, atEnd: false,
-        parent: parentOf(l), umbrella: umbrellaOf(l), reviews: [], track: t && t.steps.length === STEP_NAMES.length ? { ...t, steps: t.steps.map((st, i) => (i === 5 ? { ...st, state: 'now' as const } : st)) } : null,
+      const l = j.landed.find((x: any) => x.card === p.card) ?? (p.landed && typeof p.landed === 'object' && p.landed.card === p.card ? p.landed : {})
+      const t = trackOf(l.track) ?? trackOf({ steps: STEP_NAMES.map(name => ({ name, state: 'todo' })) }), priced = pricedOf(l)
+      return { ...card({ ...l, card: p.card, issue: p.issue }), ...timesOf(l), step: 'push', review: null, of: null, stepAt: null, model: null, tokens: null, ...priced,
+        reading: priced.usd !== null || priced.usdKnown !== null, atEnd: false,
+        parent: parentOf(l), umbrella: umbrellaOf(l), reviews: [], track: t && { ...t, steps: t.steps.map((st, i) => (i === 5 ? { ...st, state: 'now' as const } : st)) },
         metrics: null, live: null, waitsOn: null, waits: `Waiting for pull request #${n} to merge` }
     })
 }
@@ -384,7 +392,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
     return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman }
   })
-  const lp = landingPrOf(j.health), pr = lp && { ...lp, rows: prRowsOf(j, lp.number, card) }
+  const lp = landingPrOf(j.health), pr = lp && { ...lp, rows: prRowsOf(j, lp, card) }
   return {
     loop: { repo, state: one(j.health?.state), reason: one(j.health?.reason), loop: typeof j.health?.loop === 'boolean' ? j.health.loop : null, building: num(j.health?.building),
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
