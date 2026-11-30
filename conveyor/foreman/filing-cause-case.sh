@@ -15,7 +15,9 @@
 # character, as in `$(printf x)` or `$((1 + 2))`, up to its own `)`: subend; or a backquote part) is made x, as it is
 # part of one word, so `case $(printf x) in` has its word and then `in`. redirand(q, i): 1 when the `&` at i of q is
 # part of a redirection (`2>&1`, `<&0`, `&>x`): the character after it is `>` or the one before it is `<` or `>`, with
-# line continuations taken out, as Bash joins `2>\<newline>&1` into `2>&1`.
+# line continuations taken out, as Bash joins `2>\<newline>&1` into `2>&1`. redirbar(q, i): 1 when the `|` at i of q is
+# the `|` of a `>|` redirection (`2>|x`, `>\<newline>|x` too): the character before it is `>`. In both, that `<` or
+# `>` is no escaped one (unesc: an even run of backslashes before it), as `\>|` and `\>&` are a word, then a `|` or `&`.
 # shellcheck disable=SC2034 # read by the awk programs of filing-cause.sh
 FC_CASE='function subend(t, i,  j, n, ch, dp, z) {
   n = length(t); dp = 0
@@ -54,7 +56,11 @@ function opencase(t,  a, i, n, k, s, x, pv) {
   return k }
 function redirand(q, i,  j) {
   for (j = i + 1; substr(q, j, 2) == "\\\n"; j += 2); if (substr(q, j, 1) == ">") return 1
-  for (j = i - 1; j > 2 && substr(q, j - 1, 2) == "\\\n"; j -= 2); return substr(q, j, 1) ~ /[<>]/ }'
+  for (j = i - 1; j > 2 && substr(q, j - 1, 2) == "\\\n"; j -= 2); return substr(q, j, 1) ~ /[<>]/ && unesc(q, j) }
+function redirbar(q, i,  j) {
+  for (j = i - 1; j > 2 && substr(q, j - 1, 2) == "\\\n"; j -= 2); return substr(q, j, 1) == ">" && unesc(q, j) }
+function unesc(q, j,  n) {
+  for (n = 0; j - n > 1 && substr(q, j - n - 1, 1) == "\\"; n++); return n % 2 == 0 }'
 # pipe_start <text> <at>: the place (in bytes) where the command that gives the command at <at> its stdin starts, printed:
 # the command right before it in its pipeline, or the command at <at> itself when no command does. The text
 # is the command with its here-document bodies and comments made spaces and its quoted text made x (unquoted of

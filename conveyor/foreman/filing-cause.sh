@@ -383,7 +383,7 @@ shell_word() {
 # `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
 # gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
 # when more than one does or one beside a match at a start (`... | xargs gh api ...; gh api ...`); the text whole when
-# no command does. A command ends at an unquoted `;`, `&`, `|` or newline (a `&` of a redirection, `2>&1`, `<&0` or `&>x`, ends none), or at the `)` or backquote that closes
+# no command does. A command ends at an unquoted `;`, `&`, `|` or newline (a `&` of a redirection, `2>&1`, `<&0` or `&>x`, ends none, nor does the `|` of `>|`, `2>|x`), or at the `)` or backquote that closes
 # the `(` or backquote it is in; a `$(...)` or a backquote
 # part in it (`--body "$(cat x.md)"`, `--title "`printf x`"`) is part of it. The words of a nested part are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
@@ -393,7 +393,7 @@ shell_word() {
 # The body options are read in this command only: a `--body-file`, a `$(cat <file>)` or a `< file` in a later
 # command (`; printf '%s' --body-file good.md`) is no body of the issue. The text has its comments made spaces and its
 # line continuations taken out (j of filing_part), or kept (one outside a quote is no character of a word, as Bash reads
-# it); the ends are found outside quotes (unquoted, which keeps the length). A `&` of a redirection (`2>&1`, `<&3`, `&>x`) ends nothing, as in pipe_start: `--body-file - < good.md 2>&1 <<BAD` is one command. With a second argument `at`, the place (in
+# it); the ends are found outside quotes (unquoted, which keeps the length). A `&` of a redirection (`2>&1`, `<&3`, `&>x`) ends nothing, as in pipe_start, and nor does the `|` of `>|` (redirbar): `--body-file - < good.md 2>&1 <<BAD` and `--body-file - < good.md 2>|/dev/null <<BAD` are one command each. With a second argument `at`, the place (in
 # bytes) and the length of the command are printed, `<place> <length>`, in place of its text, and a backquote part
 # is read as a `$(...)` is, not as an end.
 filing_cmd() {
@@ -446,7 +446,7 @@ filing_cmd() {
         if (ch == "`" && k[d] == "`") { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
         if (ch == "(" || ch == "`") { t[d] = t[d] c; b[++d] = i + 1; p[d] = i + 1; t[d] = ""; k[d] = ch; continue }
         if (ch == ")" && k[d] == "(" && !opencase(substr(q, p[d], i - p[d]))) { print b[d] - 1, i - b[d], t[d]; d--; t[d] = t[d] c; continue }
-        if (ch ~ /[;&|\n)]/ && !(ch == "&" && substr(q, i - 1, 1) != "&" && redirand(q, i))) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
+        if (ch ~ /[;&|\n)]/ && !(ch == "&" && substr(q, i - 1, 1) != "&" && redirand(q, i)) && !(ch == "|" && redirbar(q, i))) { print b[d] - 1, i - b[d], t[d]; b[d] = i + 1; t[d] = ""; continue }
         t[d] = t[d] c }
       for (; d >= 0; d--) print b[d] - 1, n + 1 - b[d], t[d] }')
   [ -n "$best" ] || best=$ex

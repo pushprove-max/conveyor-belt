@@ -281,8 +281,29 @@ out=$(hook "$vt")
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
   || fail "a piped body that a title word's vertical tab and '3< bad.md' replace was not refused; command: $(printf '%q' "$vt"); output: $out"
 }
+# Bash gives stdin only the last redirection of the filing command, and gh files that one; the review's proofs.
+# Bug caught (F1): filing_cmd ended the filing command at the `|` of `2>|`, also when a line continuation splits
+# `2>` and `|`, so a later `<<BAD` was no redirection of it: the hook read good.md, or the piped here-document, and gh
+# filed `It breaks.`. One `< good.md` with a `2>|` is still read. Bug caught (F2): `0>&3` copies fd 3 (bad.md) to
+# stdin, yet only `< good.md` was counted. Bug caught (F3): the attached `-b$'...'` was missed, so its Cause was read
+# from the here-string that the later `<<EOF` replaces, when gh files only the `-b` body, which has none.
+t_stdinlast() {
+case_ stdinlast
+printf '%s\n' "$C"$'\n## Done when\n- The form saves.' > "$M/good.md" && printf 'It breaks.\n' > "$M/bad.md" || fail "the body files were not made"
+stdinref "$G --body-file - < good.md 2>|/dev/null <<BAD"$'\nIt breaks.\nBAD' '< good.md, <<BAD'
+stdinref "$G --body-file - < good.md 2>\\"$'\n''|/dev/null <<BAD'$'\nIt breaks.\nBAD' '< good.md, <<BAD'
+refused "cat <<EOF | $G --body-file - 2>|/dev/null <<BAD"$'\n'"$C"$'\nEOF\nIt breaks.\nBAD'
+passes "$G --body-file - < good.md 2>|/dev/null"
+# An escaped `>` is part of a word: `\>|` and `\>&` end the filing command, so the later `cat < good.md` is no body.
+refused "cat <<<'It breaks.' | $G --body-file - --title \\>| cat < good.md"
+refused "cat <<<'It breaks.' | $G --body-file - --title \\>& cat < good.md"
+passes "cat <<<'It breaks.' | $G --body-file - --title \\\\>|/dev/null < good.md"
+stdinref "exec 3<bad.md; $G --body-file - < good.md 0>&3" '< good.md, 0>&3'
+refused "$G -b\$'Benefit: The form works.\\n## Done when\\n- It saves.' <<EOF <<< \$'\\n## Cause\\nThe cache is stale.\\n'"$'\nUnused\nEOF'
+}
 
 cases=(inline subvar heredoc semi own earlier titledoc piped)
+cases=(inline subvar heredoc semi own earlier piped stdinlast)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
