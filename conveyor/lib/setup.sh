@@ -930,7 +930,7 @@ timesadd() { # <health json>
 # conveyor.sh test-settings record-times: the plan of timesplan() run, as an admin's pack change the Board's Tests page
 # makes: a report or a wrapped command saved in the pack (packset()), or the held card of a card or any plan filed
 # (testcard(): no GitHub issue; held until `control release`). With no plan (no test command), or a card of that title
-# and body already waiting, it says so and changes nothing.
+# (and, for an any plan, that body) already waiting, it says so and changes nothing.
 recordtimes() {
   local p k t
   [ $# = 0 ] || { echo "usage: conveyor.sh test-settings record-times" >&2; return 2; }
@@ -941,7 +941,8 @@ recordtimes() {
     wrap) testsettings cpu-time "$(jq -r .file <<<"$p")" ;;
     card | any) t=$(jq -r .title <<<"$p")
       # Every any plan has the same title: its body names the test command, so a card for an old command does not block one for the current command.
-      if jq -e --arg t "$t" --arg b "$(jq -r .body <<<"$p")" 'any(.cards[]?; .title == $t and .body == $b and .card == null)' "$TACARDS" >/dev/null 2>&1; then
+      # A card plan's title names its script; its body names the engine's own folder (timinghint()), so only the title is compared.
+      if jq -e --arg k "$k" --arg t "$t" --arg b "$(jq -r .body <<<"$p")" 'any(.cards[]?; .title == $t and ($k != "any" or .body == $b) and .card == null)' "$TACARDS" >/dev/null 2>&1; then
         echo "conveyor: test-settings record-times: the held card \"$t\" is waiting already; nothing changed" >&2; return 1
       fi
       mkdir -p "$TESTACTS" || { echo "conveyor: test-settings record-times: the test actions' folder could not be made; no card filed" >&2; return 1; }
