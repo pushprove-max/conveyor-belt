@@ -4,7 +4,7 @@
 # Engine cases: the lean settings (lib/lean.sh): setup --lean-settings yes writing Claude Code's three settings and
 # Serena's web dashboard off, each with a backup, and doctor's line; a key the user set kept; --lean-settings no
 # taking away only what still holds Conveyor's value, in the files it wrote (a link pointed elsewhere since not
-# followed again); a record an older engine wrote refused while it names a key written; a settings file that is not JSON left as it is. An engine
+# followed again, a link put at a recorded file refused); a record an older engine wrote refused while it names a key written; a settings file that is not JSON left as it is. An engine
 # update writing again only the keys never written is install.test.sh's t_leaninstall.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -100,6 +100,33 @@ t_leanlink() {
     || fail "leanset no did not undo the files the links led to when Conveyor wrote them: $(cat "$d/a.json" "$d/a.yml"); $(cat "$T/$CASE/lean.out")"
   [ "$(readlink "$CLAUDE_CONFIG_DIR/settings.json")" = "$d/b.json" ] && [ "$(readlink "$SERENA_HOME/serena_config.yml")" = "$d/b.yml" ] \
     || fail "leanset no replaced the user's links: $(ls -l "$CLAUDE_CONFIG_DIR" "$SERENA_HOME")"
+}
+# Bug (follow-up of #1825): the record names the files the links led to (a.json, a.yml), but the undo followed links
+# again from those names. After the user moved a.json and a.yml aside and put links to b.json and b.yml at their
+# paths, no took the user's own skillListingMaxDescChars 400 from b.json and turned b.yml's dashboard on. A recorded
+# name that is now a link is not the file Conveyor wrote: the update, the undo and doctor change and read no file.
+t_leanlinktarget() {
+  local d=$T/$CASE/dots r f
+  leanhome; mkdir -p "$d" "$SERENA_HOME" || fail "the case's folders were not made"; r=$XDG_DATA_HOME/conveyor/lean-settings.json
+  echo '{"theme": "dark"}' > "$d/a.json"; echo 'web_dashboard: true' > "$d/a.yml"
+  ln -s "$d/a.json" "$CLAUDE_CONFIG_DIR/settings.json" && ln -s "$d/a.yml" "$SERENA_HOME/serena_config.yml" || fail "the links were not made"
+  leanrun leanset yes; [ "$RC" = 0 ] || fail "leanset yes, through the links, exited $RC: $(cat "$T/$CASE/lean.out")"
+  echo '{"skillListingMaxDescChars": 400}' > "$d/b.json"; echo 'web_dashboard: false' > "$d/b.yml"
+  mv "$d/a.json" "$d/a.json.moved" && mv "$d/a.yml" "$d/a.yml.moved" && ln -s "$d/b.json" "$d/a.json" && ln -s "$d/b.yml" "$d/a.yml" \
+    || fail "the saved files were not replaced with links"
+  cp "$r" "$T/$CASE/rec"; for f in a.json.moved a.yml.moved b.json b.yml; do cp "$d/$f" "$T/$CASE/was.$f"; done
+  leanrun leansettings
+  [ "$RC" != 0 ] && grep -qF "the lean settings' record $r names the claude file $d/a.json, which is now a link to $d/b.json" "$T/$CASE/lean.out" \
+    || fail "leansettings, on a record whose saved file is now a link, did not refuse and name it (exit $RC): $(cat "$T/$CASE/lean.out")"
+  leanrun leanset no
+  [ "$RC" != 0 ] && grep -qF "the lean settings were not changed; to undo them" "$T/$CASE/lean.out" \
+    || fail "leanset no, on a record whose saved file is now a link, did not refuse (exit $RC): $(cat "$T/$CASE/lean.out")"
+  for f in a.json.moved a.yml.moved b.json b.yml; do cmp -s "$d/$f" "$T/$CASE/was.$f" || fail "the update or the undo followed a link at a saved name and changed $d/$f: $(cat "$d/$f"); $(cat "$T/$CASE/lean.out")"; done
+  cmp -s "$r" "$T/$CASE/rec" && [ "$(readlink "$d/a.json")" = "$d/b.json" ] && [ "$(readlink "$d/a.yml")" = "$d/b.yml" ] \
+    || fail "the update or the undo changed the record or replaced the user's links: $(cat "$r"); $(ls -l "$d")"
+  leanrun leandoctor
+  grep -qF "Claude settings: not read, the record $r names a file that is now a link; Serena config: not read" "$T/$CASE/lean.out" \
+    || fail "leandoctor, on a record whose saved files are now links, read the files they lead to: $(cat "$T/$CASE/lean.out")"
 }
 # Bug (follow-up of #1825): the older engine's record names each file by its link's own name, and the update that
 # installs this engine runs the older engine's lean.sh, which keeps that record. After the user pointed the links at
