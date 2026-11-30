@@ -1296,10 +1296,10 @@ capnow() { # [the control record, when the caller has read it]
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz top=0 p='' open=''
+  local c a=${1:-} f=. new x o ag es bx sz top=0 p='' open='' lw=()
   c=$(ctl) || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1326,21 +1326,28 @@ control() { # [action [arguments]]
     # `lanes edit <array>` (the Board's Lanes edits and their Undo, drawn from a snapshot, at most the cap shown): Card 1
     # first, each item a lane to save or null for a lane it leaves as the record holds it, read here under the lock, as
     # is each lane past the array: a `control lanes` saved after that snapshot, or a lane past the cap shown, is never
-    # dropped. Only the lanes changed are sent, so an edit is never longer than the whole list.
+    # dropped. Only the lanes changed are sent, so an edit is never longer than the whole list. `lanes edit <array> from
+    # <lanes>` (the Board's Undo of an edit) changes them only while the record holds those lanes, as above.
     lanes) if [ "${1:-}" = lend ]; then [ $# = 2 ] && [[ $2 =~ ^(on|off)$ ]] || { bad; return; }; f='.laneLend = ($v[1] == "on")'
-      elif [ "${1:-}" = edit ]; then [ $# = 2 ] || { bad; return; }
-        jq -se --argjson k "$LANEKINDS" --argjson m "$LANESMAX" 'length == 1 and (.[0] | type == "array" and length >= 1 and length <= $m and all(. == null or (type == "array" and all(type == "string" and IN($k[])) and length == (unique | length))))' <<<"$2" >/dev/null 2>&1 \
-          || { echo "conveyor: control lanes edit: \"$2\" is not a JSON array of 1 to $LANESMAX items, each null (a lane kept) or an array of kinds with none twice, of $(jq -r 'join(", ")' <<<"$LANEKINDS"); nothing changed" >&2; return 2; }
-        f='($v[1] | fromjson) as $e | (.lanes // []) as $r | .lanes = [range([($e | length), ($r | length)] | max) as $i | ($e[$i] // $r[$i] // [])]'
-      else { [ $# = 1 ] || { [ $# = 3 ] && [ "$2" = from ]; }; } || { bad; return; }
-        for x in "$1" ${3+"$3"}; do
+      else
+        if [ "${1:-}" = edit ]; then { [ $# = 2 ] || { [ $# = 4 ] && [ "$3" = from ]; }; } || { bad; return; }
+          jq -se --argjson k "$LANEKINDS" --argjson m "$LANESMAX" 'length == 1 and (.[0] | type == "array" and length >= 1 and length <= $m and all(. == null or (type == "array" and all(type == "string" and IN($k[])) and length == (unique | length))))' <<<"$2" >/dev/null 2>&1 \
+            || { echo "conveyor: control lanes edit: \"$2\" is not a JSON array of 1 to $LANESMAX items, each null (a lane kept) or an array of kinds with none twice, of $(jq -r 'join(", ")' <<<"$LANEKINDS"); nothing changed" >&2; return 2; }
+          f='($v[1] | fromjson) as $e | (.lanes // []) as $r | .lanes = [range([($e | length), ($r | length)] | max) as $i | ($e[$i] // $r[$i] // [])]'
+          [ $# = 2 ] || lw=("$4")
+        else { [ $# = 1 ] || { [ $# = 3 ] && [ "$2" = from ]; }; } || { bad; return; }
+          f='.lanes = ($v[0] | fromjson)'
+          lw=("$1"); [ $# = 1 ] || lw+=("$3")
+        fi
+        # lw: each whole list of lanes named, the one saved and the one after from (the last argument).
+        for x in "${lw[@]}"; do
           jq -se --argjson k "$LANEKINDS" --argjson m "$LANESMAX" 'length == 1 and (.[0] | type == "array" and length <= $m and all(type == "array" and all(type == "string" and IN($k[])) and length == (unique | length)))' <<<"$x" >/dev/null 2>&1 \
             || { echo "conveyor: control lanes: \"$x\" is not a JSON array of at most $LANESMAX lanes, each an array of kinds with none twice, of $(jq -r 'join(", ")' <<<"$LANEKINDS"); nothing changed" >&2; return 2; }
         done
-        if [ $# = 3 ] && ! jq -e --argjson w "$3" '(.lanes // []) == $w' <<<"$c" >/dev/null; then
-          echo "conveyor: control lanes from: the lanes are $(jq -c '.lanes // []' <<<"$c") now, not $3: they changed since; nothing changed" >&2; return 2
+        if [ $# -ge 3 ] && ! jq -e --argjson w "${!#}" '(.lanes // []) == $w' <<<"$c" >/dev/null; then
+          echo "conveyor: control lanes from: the lanes are $(jq -c '.lanes // []' <<<"$c") now, not ${!#}: they changed since; nothing changed" >&2; return 2
         fi
-        f='.lanes = ($v[0] | fromjson)'; fi ;;
+      fi ;;
     guard) [ $# = 1 ] && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }; f='.guard = ($v[0] | if . == "off" then null else tonumber end)' ;;
     # atonce: the most test files a parallel release suite runs at once (suiteAtOnce; relatonce() caps it at the test slots).
     atonce) [ $# = 1 ] || { bad; return; }

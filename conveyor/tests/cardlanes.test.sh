@@ -169,6 +169,29 @@ t_lanesedit() {
   [ "$(lanes)" = '[["test"]]' ] || fail "a refused control lanes edit changed the lanes: $(lanes)"
 }
 
+# Bug: the Rules tab's Undo of a Lanes edit (`lanes edit`) was sent as `lanes edit from <lanes>`, with its lanes lost,
+# as the host took `from` only after a whole list. The Undo is `lanes edit <list> from <the lanes its edit left>`: the
+# host saves it only while it holds those lanes, so a `control lanes` saved since (Card 1 to red) is not overwritten.
+t_laneseditfrom() {
+  setup '[]'
+  local out x
+  # shellcheck disable=SC2329 # called below
+  lanes() { jq -c .lanes "$ST/control.json"; }
+  loop control cap 2 > /dev/null && loop control lanes '[["issue"],[],["test"]]' > /dev/null || fail "cap 2 and the lanes were refused"
+  loop control lanes '[["red"],[],["test"]]' > /dev/null || fail "control lanes after the Board's edit was refused"
+  out=$(loop control lanes edit '[[],null]' from '[["issue"],[],["test"]]' 2>&1); [ $? = 2 ] && grep -q 'they changed since; nothing changed' <<<"$out" \
+    || fail "control lanes edit '[[],null]' from '[[\"issue\"],[],[\"test\"]]' over [[\"red\"],[],[\"test\"]] was not refused: $out"
+  [ "$(lanes)" = '[["red"],[],["test"]]' ] || fail "a refused lanes edit from changed the lanes: $(lanes)"
+  loop control lanes edit '[[],null]' from '[["red"],[],["test"]]' > /dev/null && [ "$(lanes)" = '[[],[],["test"]]' ] \
+    || fail "control lanes edit '[[],null]' from the lanes held did not save Card 1 and keep Card 3: $(lanes)"
+  out=$(loop control lanes edit '[[]]' from '[["nope"]]' 2>&1); [ $? = 2 ] || fail "control lanes edit '[[]]' from '[[\"nope\"]]' was not refused: $out"
+  for x in 'edit [[]] from not-json' 'edit [[]] from' 'edit [[]] to [[]]' 'edit [[]] from [[]] [[]]'; do
+    # shellcheck disable=SC2086 # each word is one argument
+    out=$(loop control lanes $x 2>&1); [ $? = 2 ] || fail "control lanes $x was not refused: $out"
+  done
+  [ "$(lanes)" = '[[],[],["test"]]' ] || fail "a refused lanes edit from changed the lanes: $(lanes)"
+}
+
 # Bug: every place on the belt took the next card of any kind. With Card 1 held, the free Card 2 runs test fixes, then
 # release fixes: the flaky-test issue #6 starts on it before the older #5 and the release fix #7. With the order
 # turned round, #7 starts there. Each picked line names its lane and kind, and passes the record check.

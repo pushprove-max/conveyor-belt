@@ -31,6 +31,8 @@ const lane = (w, n) => act(row(w), `lane-${n}`);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 // A change sends a lane for each card at once, Card 1 first: the lanes it changes, null for each other (`lanes edit`).
 const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
+// Its Undo sends the lanes it changes back, from the lanes the host answered the change with (`lanes edit ... from`).
+const undoSent = (edit, held) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit), 'from', JSON.stringify(held)], repo: 'sample' }];
 // Each lane's kinds as shown, in order, with their numbers: ["1 Test fixes", ...] a lane.
 const shown = (w) => Array.from(row(w).querySelectorAll('.lanes-lane'), (l) => Array.from(l.querySelectorAll('.lanes-body .lanes-tok'),
   (t) => `${t.querySelector('.lanes-rank').textContent} ${t.children[1].textContent}`));
@@ -105,7 +107,7 @@ test('Rules lanes: Undo of a lower cap puts back the lanes it dropped', async ()
 test('Rules lanes: an edit and its Undo send only the lanes they change', async () => {
   const w = shownWith(2, [['issue'], [], ['test'], [], ['red']]);
   assert.deepEqual(await sent(w, () => act(row(w), 'lane-1-issue-off').click()), lanesSent([[], null]), 'Taking GitHub issues off Card 1 at cap 2 sends Card 1 open and keeps the rest');
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), lanesSent([['issue'], null]),
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [['issue'], [], ['test'], [], ['red']]),
     'Undo of it sends Card 1 as it was and keeps the rest');
 });
 
@@ -116,7 +118,7 @@ test('Rules lanes: an edit and its Undo send only the lanes they change', async 
 test('Rules lanes: a starting shape sends every lane drawn, and its Undo only the lanes it changed', async () => {
   const w = shownWith(2, [['issue'], []]);
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], []]), 'All open at cap 2 sends both lanes open, Card 2 too');
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), lanesSent([['issue'], null]),
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [['issue'], []]),
     'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it');
 });
 
@@ -153,17 +155,15 @@ test('Rules lanes: at 9 cards at once, 9 lanes, Card 9 with its kinds, and a cha
 
 // Bug this guards: at 2 cards at once with lanes saved past them (`control lanes` keeps them, and raising Cards at once
 // brings them back), a change sent only the 2 lanes shown, and its Undo the same 2: Card 3's Test fixes were erased.
-// The lanes past those shown are sent as the record holds them, with only known kinds, each once, and no open lanes
-// after the last with kinds.
+// The change and its Undo send no lane past those shown (`lanes edit`), so the host keeps each as its record has it.
 test('Rules lanes: at 2 cards at once, a change and its Undo keep the lanes saved past them', async () => {
-  const w = shownWith(2, [[], [], ['test', 'nope', 'test'], ['red'], []]);
+  const w = shownWith(2, [[], [], ['test'], ['red']]);
   assert.equal(row(w).querySelectorAll('.lanes-lane').length, 2, 'a lane for each card at once');
   act(row(w), 'lanes-kind-issue').click();
-  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test'], ['red']]), 'GitHub issues on Card 1 keeps Card 3 and Card 4');
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'lanes', args: [JSON.stringify([[], [], ['test'], ['red']]), 'from', JSON.stringify([[], [], ['test', 'nope', 'test'], ['red'], []])], repo: 'sample' }],
-    'Undo puts back the lanes as they were, Card 3 and Card 4 with them, from the lanes the host answered with');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], [], ['test'], ['red']]), 'All open opens the 2 lanes shown alone');
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], null]), 'GitHub issues on Card 1 keeps Card 3 and Card 4');
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([[], null], [[], [], ['test'], ['red']]),
+    'Undo puts back Card 1 as it was and keeps Card 3 and Card 4, from the lanes the host answered with');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], []]), 'All open opens the 2 lanes shown alone');
 });
 
 // Bug this guards: both Undos of a Lanes change sent the lanes kept when the change was made, so after `control lanes`
@@ -173,7 +173,7 @@ test('Rules lanes: Undo of a Lanes change sends nothing once the lanes changed a
   const left = data(2, [['issue'], [], ['test']]).panels.rules.data.control;
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(left)) };
   act(row(w), 'lanes-kind-issue').click();
-  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test']]), 'GitHub issues on Card 1 at cap 2');
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], null]), 'GitHub issues on Card 1 at cap 2');
   const last = () => rulesP(w).querySelector('.rules-last [data-act="undo"]');
   assert.ok(last(), 'Last change here has its Undo while the lanes are those the change left');
   next(w, data(2, [['issue'], [], ['red']]));
@@ -186,8 +186,8 @@ test('Rules lanes: Undo of a Lanes change sends nothing once the lanes changed a
 });
 
 // Bug this guards: the Board had not read the `control lanes` saved after the change yet, so its own check passed and
-// Undo sent `[[],[],["test"]]` whole. It now sends them `from` the lanes the change left, which the host checks under
-// its lock (t_lanesfrom), and shows the host's refusal.
+// Undo sent Card 1 back over them. It now sends it `from` the lanes the change left, which the host checks under
+// its lock (t_laneseditfrom), and shows the host's refusal.
 test('Rules lanes: Undo of a Lanes change before the Board reads a later change sends the lanes it left', async () => {
   const w = shownWith(2, [[], [], ['test']]);
   const left = data(2, [['issue'], [], ['test']]).panels.rules.data.control;
@@ -196,10 +196,10 @@ test('Rules lanes: Undo of a Lanes change before the Board reads a later change 
   await sent(w, () => lane(w, 1).click());
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control lanes from: the lanes are [["issue"],[],["red"]] now, not [["issue"],[],["test"]]: they changed since; nothing changed') };
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'lanes', args: ['[[],[],["test"]]', 'from', '[["issue"],[],["test"]]'], repo: 'sample' }], 'the note\'s Undo names the lanes the change left');
+    undoSent([[], null], [['issue'], [], ['test']]), 'the note\'s Undo names the lanes the change left');
   assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not done: .*they changed since/, 'and shows the host\'s refusal');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-last'), 'undo').click()),
-    [{ action: 'lanes', args: ['[[],[],["test"]]', 'from', '[["issue"],[],["test"]]'], repo: 'sample' }], 'so does the Undo in Last change here');
+    undoSent([[], null], [['issue'], [], ['test']]), 'so does the Undo in Last change here');
 });
 
 // Bug this guards: with no record in the host's answer, the lanes the change left are not known, so an Undo could
@@ -208,7 +208,7 @@ test('Rules lanes: Undo of a Lanes change answered with no record sends nothing'
   const w = shownWith(2, [[], [], ['test']]);
   w.reply = { ok: true, status: 200, text: () => Promise.resolve('saved') };
   act(row(w), 'lanes-kind-issue').click();
-  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], [], ['test']]), 'GitHub issues on Card 1 at cap 2');
+  assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], null]), 'GitHub issues on Card 1 at cap 2');
   assert.equal(rulesP(w).querySelector('.rules-last [data-act="undo"]'), null, 'Last change here shows no Undo');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [], 'the note\'s Undo sends nothing');
 });

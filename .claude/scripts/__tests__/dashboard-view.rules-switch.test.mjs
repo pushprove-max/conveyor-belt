@@ -82,7 +82,8 @@ test('Rules: the done line\'s Undo kept after another project is picked does not
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'rule-P2').click()), [{ action: 'rules', args: ['P2=on'], repo: 'sample' }]);
   pickProject(w, 'widgetshop'); // the one project picker, in the machine head (issue 408)
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [], 'nothing is sent to sample');
-  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there.');
+  // The refused Undo stays on the line, for when sample is picked again.
+  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo');
 });
 
 // Bug (issue 448): an Undo that turns no Build choice off, kept after another project is picked, was sent to the first
@@ -98,7 +99,8 @@ test('Rules: the done line\'s Undo of a guard change kept after another project 
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'guard-95').click()), [{ action: 'guard', args: ['95'], repo: 'sample' }]);
   pickProject(w, 'widgetshop');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [], 'nothing is sent to sample');
-  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there.');
+  // The refused Undo stays on the line, for when sample is picked again.
+  assert.equal(rulesP(w).querySelector('.rules-note').textContent, 'Not done: that Undo is for sample; pick it to undo the change there. Undo');
 });
 
 // Bug: "Last change here" showed only once a change was made, as grey small print, with no way back. It is a line of
@@ -151,7 +153,7 @@ test('Rules: no switch says "(set)"; the choice in force is the pressed one', ()
   for (const b of tog) assert.doesNotMatch(`${b.textContent} ${b.getAttribute('aria-label')}`, /\(set\)/, b.dataset.act);
   assert.doesNotMatch(ruled(w).textContent, /\(set\)/);
   const on = tog.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.act);
-  assert.deepEqual(on.filter((a) => /^(judge|start|dep-guard|push|visible)-/.test(a)), ['judge-on', 'start-held', 'dep-guard-off', 'push-off', 'push-check-on', 'visible-off']);
+  assert.deepEqual(on.filter((a) => /^(judge|start|dep-guard|push|visible)-/.test(a)), ['judge-on', 'start-held', 'start-outside-held', 'dep-guard-off', 'push-off', 'push-check-on', 'visible-off']);
 });
 
 // Bug: Never build and the judge's always-accepted kinds were free-text boxes whose only hint was grey example text.

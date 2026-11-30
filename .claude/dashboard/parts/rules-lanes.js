@@ -238,13 +238,14 @@
   // lanesHeld: whether that Undo stands now. lanesStill: go when it stands, else a note on why it sends nothing.
   // lanesFrom: the steps with each lanes list sent as `lanes <list> from <those lanes>`, so the host changes nothing
   // when the lanes changed since, even when the Board has not read that change yet (`control lanes ... from`).
+  // An edit's Undo keeps its form: `lanes edit <list> from <those lanes>` (`control lanes edit ... from`).
   const isLanes = (s) => Array.isArray(s) && s[0] === 'lanes' && Array.isArray(s[1]) && s[1][0] !== 'lend';
   const setsLanes = (u) => Array.isArray(u) && u.some(isLanes);
   const lanesText = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.lanes) ? JSON.stringify(rec.lanes) : null);
   const lanesLeft = (steps, rec) => (setsLanes(steps) ? lanesText(rec) : undefined);
   const lanesFrom = (steps, rec) => {
     const held = lanesLeft(steps, rec);
-    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? ['lanes', [s[1][0], 'from', held]] : s)) : steps;
+    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? ['lanes', s[1].slice(0, s[1][0] === 'edit' ? 2 : 1).concat(['from', held])] : s)) : steps;
   };
   const lanesHeld = (steps, held) => !setsLanes(steps) || (typeof held === 'string' && held === lanesText(ctl()));
   const lanesStill = (steps, held, go) => () => {
