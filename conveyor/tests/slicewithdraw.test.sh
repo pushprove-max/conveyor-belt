@@ -3,6 +3,7 @@
 # timeout: 120
 # Engine cases: the withdrawal of the slices of a split that could not be filed whole (splitfile(), splitwithdraw(),
 # lib/slices.sh), when the close of some fails. Each case calls the engine function with gh_write replaced; no card runs.
+# grownagain, big and GROWN are slices.test.sh's: the runner sources every case file into one shell.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -77,6 +78,27 @@ t_slicewithdrawlostlate() {
   [ "$RC" = 2 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
     && [ "$(cat "$T/$CASE/run.out")" = 'slice 2 was not filed: conveyor: gh timed out; no open issue shows slice 2 yet, but GitHub may still save it: it may be open' ] \
     || fail "splitfile c1-7 #7 '$sl', slice 2's create timed out and GitHub saved it as #100102 after the lookup: the exit is not 2 or the reason does not say slice 2 may be open (exit $RC, closed $(cat "$STUB/closed" 2>/dev/null), filed $(jq -sc 'map(.number)' "$STUB/filed" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}
+# gh_write and splitlost() as in t_slicewithdrawlostlate: the first create times out once sent, and GitHub saves it
+# only after the lookup has read the open issues.
+LATE='gh_write() { if [ "$1 $2" = "issue create" ]; then "$GHGATE"; local a=("$@"); declare -p a > "$STUB/late"; echo "conveyor: gh timed out" >&2; return 124; fi; gh "$@"; }
+    eval "real_$(declare -f splitlost)"; splitlost() { real_splitlost "$@"; local r=$?; . "$STUB/late"; gh "${a[@]}" >/dev/null; return "$r"; }; '
+# The same for c7's grown slice (growcheck(), GROWN: src/s1.sh and src/s2.sh), saved late as #100101: c7 is blocked.
+# Then the owner sets the rule Off and retries #7 (the real `retry`, which moves c7's lines to the retried records):
+# c8 keeps the whole change, and growbeside() blocks it, naming #100101. Bug it catches (review of the late-save fix):
+# a grown line with no filed slices (growstop()'s) read as a finished filing, so c8 built src/s1.sh and src/s2.sh
+# beside the open #100101.
+t_slicewithdrawlostretry() {
+  grownagain '' "$LATE"
+  [ "$RC" = 1 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101]' ] && [ "$(st 'select(.card == "c7") | .step' | tail -n 1)" = blocked ] \
+    || fail "growcheck c7 7, its slice's create timed out and GitHub saved it as #100101 after the lookup: c7 not blocked (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+  loop control rules split=off > /dev/null || fail "control rules split=off failed"
+  loop retry 7 > "$STUB/retry.out" 2>&1 && [ -z "$(st 'select(.card == "c7") | .step')" ] || fail "retry 7 failed or left c7's lines in the card records: $(cat "$STUB/retry.out" "$ST/cards.jsonl")"
+  # c8's worktree holds the whole change again, as the retry applies c7's kept patch (block() moved c7's worktree).
+  FXWT=$T/$CASE/cards/c8; git -C "$R" worktree add -q --detach "$FXWT" && (cd "$FXWT" && eval "$FIVE") && git -C "$FXWT" add -A || fail "c8's change could not be staged"
+  fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 1 ] && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100101 (src/s1.sh, src/s2.sh)' \
+    || fail "growcheck c8 7 under Off, after c7 was blocked with #100101 saved late and open: c8 not blocked naming #100101 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 # With the pack's privacy.mode public, slice 2 quotes a home path, so gh_write() refuses it before gh runs; no open issue
 # shows it, and #100101 closes. Bug caught (review E1): a create that failed with no match in the open issues was taken
