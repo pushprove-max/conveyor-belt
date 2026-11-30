@@ -228,14 +228,16 @@ test('Model prices: Change this price of a fast mode seat, after a refresh, open
 });
 
 test('Lanes: the Undo of a lower cap, its step pressed after a refresh, puts back the lanes now', async () => {
-  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]);
-  answer(w, e);
+  const w = boot({ tab: 'rules' }), d = lanesData([[], [], ['test']]), e = lanesData([[], [], ['test', 'red']]), cut = lanesData([[], []]);
+  cut.panels.rules.data.control.cap = 2;
+  answer(w, cut);  // as `control cap 2` answers: the lanes past the cap cut
   deliver(w, d);
   next(w, e);
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    // The lanes go back from those the host answered the cap with (`lanes ... from`), so a later change is not overwritten.
-    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: [JSON.stringify([[], [], ['test', 'red']]), 'from', JSON.stringify([[], [], ['test', 'red']])], repo: 'sample' }], 'Undo puts back the lanes of the refresh');
+    // Card 3 goes back as the refresh drew it, from the lanes the host answered the cap with (`lanes edit ... from`),
+    // so a later change is not overwritten.
+    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: ['edit', JSON.stringify([null, null, ['test', 'red']]), 'from', JSON.stringify([[], []])], repo: 'sample' }], 'Undo puts back the lanes of the refresh');
 });
 
 test('All open issues: Select all shown, after a refresh with as many issues, selects the issues now', () => {

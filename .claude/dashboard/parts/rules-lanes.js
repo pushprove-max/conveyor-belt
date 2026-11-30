@@ -226,10 +226,12 @@
     el.append(row('lanes', 'Lanes', 'what kinds of card each card at once may run; a lane with no kinds runs every kind', lanesView(c, capNow)));
   }
   // Cards at once set to `to` ('off': the default, CAP0) from `back`, the cap in force (rulesCap(), parts/rules-rows.js).
-  // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes.
+  // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes alone, null
+  // for each lane kept (`lanes edit`): a whole list sent beside its `from` list went over the Board's control body
+  // limit (MAX_CONTROL_BODY, dashboard_server_base.py) at 100 lanes of every kind.
   function capSend(c, back, to) {
-    const was = list(c.lanes), undo = [['cap', [back]]];
-    if (was.length > (to === 'off' ? CAP0 : Number(to))) undo.push(['lanes', [JSON.stringify(was)]]);
+    const was = list(c.lanes), undo = [['cap', [back]]], keep = to === 'off' ? CAP0 : Number(to);
+    if (was.length > keep) undo.push(['lanes', ['edit', JSON.stringify(Array(keep).fill(null).concat(was.slice(keep)))]]);
     return run([['cap', [to]]], words('cap', [to]), null, undo);
   }
   // An Undo that sends a list of lanes (a Lanes change's, or a lower cap's) stands only while the record holds the

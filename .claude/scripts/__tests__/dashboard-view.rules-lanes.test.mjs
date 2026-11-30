@@ -92,13 +92,29 @@ test('Rules lanes: up, down, × and drops change a lane\'s kinds and their order
 });
 
 // Bug this guards: lowering Cards at once dropped Card 3's kinds, and its Undo put back only the cap: Card 3 came
-// back open.
+// back open. The host answers the cap as `control cap` does, with the lanes past it cut ([[], []]): the Undo's `from`
+// is that answer, not the lanes drawn before the cap, which the host would refuse.
 test('Rules lanes: Undo of a lower cap puts back the lanes it dropped', async () => {
   const w = shownWith(3, [[], [], ['test', 'red']]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: [JSON.stringify([[], [], ['test', 'red']]), 'from', JSON.stringify([[], [], ['test', 'red']])], repo: 'sample' }],
-    'Undo sends the cap, then the lanes as they were, from the lanes the host answered with');
+    [{ action: 'cap', args: ['3'], repo: 'sample' }, ...undoSent([null, null, ['test', 'red']], [[], []])],
+    'Undo sends the cap, then the lane it cut, from the lanes the host answered with');
+});
+
+// Bug this guards: at 100 lanes of every kind, the Undo of Cards at once lowered to 99 sent the 100 lanes and the 99
+// left beside them, over the Board's control body limit (MAX_CONTROL_BODY, dashboard_server_base.py: 8192 bytes): the
+// server answered 413 and Card 100 stayed open.
+test('Rules lanes: at 100 lanes of every kind, the Undo of a lower cap sends the cut lane alone, within the body limit', async () => {
+  const all = ['issue', 'followup', 'test', 'red', 'release', 'hand', 'heal'], lanes = Array.from({ length: 100 }, () => all.slice());
+  const w = shownWith(100, lanes);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(99, lanes.slice(0, 99)).panels.rules.data.control)) };
+  assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['99'], repo: 'sample' }]);
+  const posts = await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click());
+  assert.deepEqual(posts, [{ action: 'cap', args: ['100'], repo: 'sample' }, ...undoSent([...Array(99).fill(null), all], lanes.slice(0, 99))],
+    'Undo sends the cap, then Card 100 alone, from the 99 lanes the host answered with');
+  posts.forEach((p) => assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(p))}`));
 });
 
 // Bug this guards: at cap 2 with more lanes saved (`control lanes`), an edit sent only the two lanes drawn, and

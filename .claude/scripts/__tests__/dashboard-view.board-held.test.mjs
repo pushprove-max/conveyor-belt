@@ -418,9 +418,13 @@ test('the Board: a part that differs only in readAt draws nothing while no answe
   const d = full(); d.panels.board.data.readAt = iso(T0 - 25000);
   deliver(w, d);
   const sel = board(w).querySelector('.board-viewbar select');
+  // A choice the user has on in the open list, not picked yet (no change event): a draw sets the select back to the
+  // filter in force (put(), parts/board-rows.js), as the same select stays through a draw in place.
+  sel.value = 'P1';
   const again = clone(d); again.updatedAt = iso(T0); again.panels.board.data.readAt = iso(T0 - 5000);
   next(w, again);
   assert.equal(board(w).querySelector('.board-viewbar select'), sel, 'the same select, not one drawn again');
+  assert.equal(sel.value, 'P1', 'nothing drawn: the choice the user has on stays');
   const changed = clone(again); changed.panels.board.data.readAt = iso(T0 - 1000);
   const gone = changed.panels.board.data.queue.pop().issue;
   assert.ok(inCol(w, 'queue').includes(gone), `#${gone} is in the Queue before the change`);
