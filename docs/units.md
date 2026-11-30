@@ -21,7 +21,8 @@ right-aligned and the title is what gives way.
   reset (`weekly limit 94% · resets 1d 18h`) and the counts on the belt and queued. In a narrow view, the dollars
   today or their gap can take a line of their own between these two lines
   ([Estimates and gaps](#estimates-and-gaps)). While the loop runs with a builder
-  cap, the `ON THE BELT` head gives the cards on the belt and the cap. It also gives a card that lands or has landed,
+  cap, the `ON THE BELT` head gives the cards on the belt and the cap. The count is never below the cards on the belt
+  that the cap counts, even when the loop's last count is lower. It also gives a card that lands or has landed,
   which the cap does not count (`ON THE BELT (2 of 7, 1 landing not counted)`). When the snapshot is older than the
   card records or the loop's own count, the head gives the count the loop gives now. When the loop gives no count, the
   head gives the snapshot's count, or else the cards on the belt that the cap counts. With no card on the belt and no
@@ -251,7 +252,7 @@ A word wider than the pane breaks between whole characters.
   the test map line and the weekly limit.
 - The old-engine line and the whole-suite line, when there is one (while it runs, a second line with its counts, or the progress of the pass that runs failed cases again, when it has some), and the cards that need you, one line each. Then `FOREMAN HAS IT`, one line for each card that the Foreman works on, with its note. `NEEDS YOU` in the count band does not count these cards.
 - **BUILD MATRIX**: on the right, the project and its slots in use against the builder cap (`bookstore · 3/4
-  slots`; the same count as the `ON THE BELT` head when the snapshot is older). When cards on the belt wait and do
+  slots`; the same count as the `ON THE BELT` head). When cards on the belt wait and do
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4
   slots · 2 waiting`. With no waiting card, the header has no waiting count. In a narrow pane where the count does not
   fit, the header, the dim line of each other project and the legend show no waiting count and no `‖ waiting`. One row for each card on the belt: the issue (`#486`; a part of a parent issue `#636 of #647`). A card with no issue shows its kind and its parent:
