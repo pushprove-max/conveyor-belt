@@ -148,12 +148,13 @@ t_teststeponlypack() {
 # and this project's docs rule, word for word as the issue gives them (#1900).
 SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these five. Fix what you find; that is part of the issue.
   1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
-  2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment.
+  2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.
   3. Every caller and every sibling of each shared function you changed is still right and covered.
   4. Each doc, comment and rule text that names what you changed is still true.
   5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.'
 ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
 GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
+TESTKEPT='- Change an existing test only when the issue changes the behaviour it protects, or asks for that test to change or go. Never delete, skip or weaken one so that it passes.'
 DOCSRULE='- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
   change.'
 # The build prompt cardopen() makes (cardprompt() with the rules of cardrules()), for a card of issue 7, to $T/$CASE/prompt.
@@ -181,6 +182,11 @@ t_selfcheck() {
   [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
     || fail "the build prompt does not hold the odd-data and the gate-reader rules once each: $(grep -nE 'Paged, background|guards a gate' "$T/$CASE/prompt")"
   [ "$(promptholds "$DOCSRULE")" = 1 ] || fail "with this project's pack, the build prompt does not hold the docs-in-the-same-change rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
+  # Bug (#1953): "never weaken an existing test" was only in this project's pack, so cards in other projects never got
+  # it; and with it in both, this project read it twice. The core gives it once (t_selfchecknopack shares the core
+  # text), and this pack no longer repeats it.
+  [ "$(promptholds "$TESTKEPT")" = 1 ] || fail "with this project's pack, the build prompt does not hold the keep-existing-tests rule once: $(grep -n 'weaken' "$T/$CASE/prompt")"
+  [ "$(grep -ciF 'weaken' "$T/$CASE/prompt")" = 1 ] || fail "with this project's pack, the build prompt gives the weaken rule more than once: $(grep -n 'weaken' "$T/$CASE/prompt")"
 }
 
 # Bug it catches: the self-check sat in a paragraph the rule Only the Test step runs tests leaves out, or was given
@@ -200,8 +206,8 @@ t_selfchecknopack() {
   setup "[]"
   rm "$R/.conveyor/card-rules.md" || fail "the test pack's card rules could not be removed"
   selfprompt
-  [ "$(promptholds "$SELFCHECK")" = 1 ] && [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
-    || fail "a pack with no card rules of its own does not get the self-check and the two review rules: $(cat "$T/$CASE/prompt")"
+  [ "$(promptholds "$SELFCHECK")" = 1 ] && [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] && [ "$(promptholds "$TESTKEPT")" = 1 ] \
+    || fail "a pack with no card rules of its own does not get the self-check, the two review rules and the keep-existing-tests rule: $(cat "$T/$CASE/prompt")"
   ! grep -qF 'A change to what a user sees' "$T/$CASE/prompt" || fail "a pack with no card rules of its own gets this project's docs rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
 }
 

@@ -310,12 +310,14 @@ Read the change from three angles, in this one review:
   a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue.
-Five checks hold on every review:
+Six checks hold on every review:
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
   the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
   no behaviour can be run (a stylesheet rule in a test with no layout) is not.
+- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it
+  protects, or asks for that test to change or go.
 - unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
   the issue does not ask for) is a P1 finding.
 - a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is
@@ -607,8 +609,7 @@ NONELINKED='no test file is linked to the files the change touches, so no test r
 CARDLINKED=5
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 LINKED='the change adds or changes no test file, so the card ran <n> of the <all> test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs.'
-# Added to LINKED when the pack's changed-tests command selects <k> of those <n> (testlist.sh selfirst()), which ran
-# before the rest.
+# Added to LINKED when the pack's changed-tests command selects <k> of those <n> (testlist.sh selfirst()), which ran first.
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 SELLINKED=' The test command selects <k> of the files that ran for the change, and they ran first.'
 # Added to LINKED when the links (testlist.sh changelinks()) ran <k> linked files past those <n>.
