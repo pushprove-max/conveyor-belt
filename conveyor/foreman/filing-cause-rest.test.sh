@@ -58,7 +58,8 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # after a good one started no part of its own (filing_parts), so the good post's part hid it. Bug caught (fix E1): the
 # `&` of `&>/dev/null` or `2>&1` was read as the end of the command (files.jq, filing_parts), so such a post was not
 # read or only `$GOOD` was. Bug caught (fix E2): a `curl` given as an option's value (`--user-agent 'curl'`) started a
-# part, which cut the body from the target, so the post passed.
+# part, which cut the body from the target, so the post passed. Bug caught (self-heal): a backslash and newline before
+# `--expand-url` put `curl` and the option in two parts of files.jq's cmds, so the post skipped the checks.
 t_refused() {
   local c out dw='\n\n## Done when\n- The row shows.' sp="--variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues"
   case_ refused
@@ -105,6 +106,8 @@ t_refused() {
     "curl --netrc --variable 'u=$U' --expand-url '{{u:trim}}' --json '{\"title\":\"example\"}'" \
     "curl --netrc --variable 'v=$U' --expand-url '{{u}}' --json '{\"title\":\"example\"}'" \
     "curl --netrc $sp --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "curl --netrc $sp \\
+  --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
     "$GOOD && curl --netrc $sp --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
     "curl --netrc $sp &>/dev/null --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
     "$GOOD && curl --netrc $sp 2>&1 &>/dev/null --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
