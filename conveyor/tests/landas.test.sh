@@ -101,7 +101,7 @@ EOF
 # without each card's D<n> lines or its fix rounds (card 2 has two, card 1 none), or with the tests of its last test line (a
 # reused pass names none, a later run that selected no case or no file none) in place of the run that ran them, or only the files and
 # cases of its last run (a later run reruns only what changed) in place of those of all its runs; and a card pushed into the pull request shown on the Board's belt as
-# waiting for its issue to close (Push failed once the wait ends), when it closes only when the owner merges.
+# waiting for its issue to close (Push failed once the wait ends), when it closes only when the owner merges. Issue 1965: its pushedCards entry did not name the pull request (pr), so /units could not draw it as waiting in it.
 # The pack sets pr; cards 1 and 2 land and push, then card 3. Their issues are open, as they are until the merge.
 t_landpr() {
   local o sha body want
@@ -120,7 +120,7 @@ t_landpr() {
   [ "$(awk '/^## / {p = ($0 == "## #2 T2")} p && NF' <<<"$body")" = "$(grep . <<<"$want")" ] || fail "card 2's part of the body is not its Done-when lines, its fix rounds and the tests it ran: $body"
   # Card 1 has none: with card 2's two, a count fixed at any one value fails one of these checks.
   [ "$(awk '/^## / {p = ($0 == "## #1 T1")} p && /^- Fix rounds:/' <<<"$body")" = '- Fix rounds: 0' ] || fail "card 1's part of the body does not give its zero fix rounds: $body"
-  [ "$(loop snapshot --fresh | jq -c '[.belt[] | select(.issue == 1 or .issue == 2) | .issue]')" = '[]' ] || fail "a card pushed into the pull request is on the belt, waiting for its issue: $(loop snapshot --fresh | jq -c '.belt | map({issue, state})')"
+  [ "$(loop snapshot --fresh | jq -c '[[.belt[] | select(.issue == 1 or .issue == 2) | .issue], [.pushedCards[] | select(.issue == 1 or .issue == 2) | .pr]]')" = '[[],[7,7]]' ] || fail "a card pushed into the pull request is on the belt, waiting for its issue, or its pushedCards entry does not name pull request 7: $(loop snapshot --fresh | jq -c '{belt: (.belt | map({issue, state})), pushedCards}')"
   la_eng atorigin "$sha" || fail "the commit pushed to conveyor/landing does not count as pushed: the loop would push it again"
   la_land 3; la_eng push c3 3 || fail "the third push failed"
   [ "$(cat "$STUB"/pr.* | jq -s length)" = 1 ] || fail "a second pull request was opened while one was open"

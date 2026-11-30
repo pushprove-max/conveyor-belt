@@ -226,7 +226,7 @@
 #   the newest SNAPKEEP of those rows, newest first, and past them the newest row of each lane's change (lanekeys), so a
 #   lane left as it was is told its change landed however many land after it.
 # pushedCards: every card whose commit was pushed on a day of the 7 days to today, whenever it landed (metrics.cards
-#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above). The Foreman's watcher wakes on an awaited issue's push
+#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting). The Foreman's watcher wakes on an awaited issue's push
 #   from it (#4042), and names its commit from sha: landed holds only today's landings (metrics.cards' sha, each card's
 #   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push: the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.
@@ -1625,7 +1625,7 @@ snapshot() (
        branches: ([$c[] | select(.x.branch != null and (.step | IN("landed", "closed")) and .x.blockedAt == null)] | group_by([.issue, .title])
          | map(max_by(.x.endAt) | {card, issue, title, step, time: .x.endAt})),
        pushedCards: [$c[] | (.x.log | map(select(.step == "pushed")) | last) as $p | select($p != null and ($p.time | day) >= $since)
-         | {card, issue, sha, time: $p.time, day: ($p.time | day)}],
+         | {card, issue, sha, time: $p.time, day: ($p.time | day)} + (if ($p.pr | type) == "number" then {pr: $p.pr} else {} end)],
        health: $h,
        testSlots: $ts,
        testSkip: ($control.rules.testskip | if type == "boolean" then . else null end),
