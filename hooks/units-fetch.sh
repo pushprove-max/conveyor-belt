@@ -287,10 +287,12 @@ fi
 # cut as units_snap in .claude/scripts/dashboard_stream.py, less its testMap: here the testmap line above gives it):
 # the rest, the Tests page's history above all, grows without end and made the fetch too slow and too big to read. A snapshot that jq cannot cut prints null, as a failed one does.
 # Of metrics it keeps rates.h24, rates.d7 and projection, each window (and its prev) less costly, stepSec and
-# totals.perLanded, and rates less heat: the METRICS lines draw none of those.
+# totals.perLanded, and rates less heat: the METRICS lines draw none of those. Of control it keeps order, the pins that
+# put the follow-up cards to build next in pick order.
 view='def win: if type == "object" then del(.costly, .stepSec) | if (.totals | type) == "object" then .totals |= del(.perLanded) else . end
     | if (.prev | type) == "object" then .prev |= win else . end else . end;
-  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards")))
+  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control")))
+  | if (.control | type) == "object" then .control |= with_entries(select(.key == "order")) else . end
   | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection")))
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end

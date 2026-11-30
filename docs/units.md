@@ -20,14 +20,22 @@ right-aligned and the title is what gives way.
   both, the host gives way, and when it is narrower still, a gap shows as `+` after the dollars); then the weekly limit with its
   reset (`weekly limit 94% · resets 1d 18h`) and the counts on the belt and queued. In a narrow view, the dollars
   today or their gap can take a line of their own between these two lines
-  ([Estimates and gaps](#estimates-and-gaps)). While the loop runs with a builder
+  ([Estimates and gaps](#estimates-and-gaps)). With an open follow-up card or issue, the follow-ups figures come
+  after the counts: `follow-ups 6 (2 on the belt · 2 queued · 1 held)`. The first figure is every open follow-up,
+  the follow-up issues in the queue among them. `queued` is the follow-up cards with no GitHub issue that Conveyor
+  can pick now, and `held` is those that you hold. A card that a rule skips, or that waits on an open issue or a
+  release, is in neither. A card on the belt that the queue still lists counts once, on the belt. When the figures
+  do not fit beside the weekly limit, they go on a line of their own under the head, and wrap between whole figures.
+  With no follow-up, they do not show. While the loop runs with a builder
   cap, the `ON THE BELT` head gives the cards on the belt and the cap. The count is never below the cards on the belt
   that the cap counts, even when the loop's last count is lower. It also gives a card that lands or has landed,
   which the cap does not count (`ON THE BELT (2 of 7, 1 landing not counted)`). When the snapshot is older than the
   card records or the loop's own count, the head gives the count the loop gives now. When the loop gives no count, the
   head gives the snapshot's count, or else the cards on the belt that the cap counts. With no card on the belt and no
   count from the loop or the snapshot, the head shows `ON THE BELT` with no count. The Board uses the loop's count only when the snapshot is older than the card records. With more than
-  one project, each project's count follows its name (`ON THE BELT (bakery 1 of 3 · gadgetlab 1)`). In `/units` a
+  one project, each project's count follows its name (`ON THE BELT (bakery 1 of 3 · gadgetlab 1)`). When follow-up
+  cards are on the belt, their count follows (`ON THE BELT (3 of 7) · 2 follow-ups`). A card that landed and waits
+  for its push is not in it. In `/units` a
   dim line under the head gives how many findings the review's judge declined today (`judge declined 3 findings today`), from the
   snapshot's declined list (its `declined` and `declinedRest` lines by the judge, by this machine's day, each line
   once).
@@ -160,7 +168,11 @@ right-aligned and the title is what gives way.
   main is still ahead of the remote after it, the line says so (`main is still 1 commit ahead of the remote`). The
   log is in the state folder ([Push](cards.md#push)).
 - **QUEUE**: `next 5 of 9`: the next five, numbered, the title cut to fit, the priority right-aligned (with
-  `follow-up` and `retried`); the issues that wait on another; then the held-back line (`held back: 1 P0 · 1 P1`),
+  `follow-up` and `retried`); the issues that wait on another; the count of cards with no GitHub issue. With a
+  follow-up card to build next or held, `· follow-up cards: 2 to build next · 1 held` follows, then the next five
+  follow-up cards to build, numbered in the order Conveyor picks them (a card you pinned first). Each row shows the
+  words of the card's finding, with no level tag and no file, and its level right-aligned. With more than five,
+  `+2 more follow-up cards` follows. Then the held-back line (`held back: 1 P0 · 1 P1`),
   which goes on to more lines when it does not fit, so no count is lost. A reason too wide for one line goes on to
   more lines at its spaces, so no part of it is lost. A word wider than the line breaks between whole characters.
   With the rule "Push on landing" Off, `landed, not pushed:` follows, with each open issue whose card landed and
@@ -245,6 +257,8 @@ A word wider than the pane breaks between whole characters.
   that the loop can pick now. `WAITING` counts the issues that wait on another card.
   When the line is wider than the pane, the dots lose their spaces. When it is still too wide, the band wraps to two
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
+  With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
+  (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
@@ -301,7 +315,8 @@ A word wider than the pane breaks between whole characters.
   waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
   GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and
   nothing waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the
-  issues`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
+  issues`. Then the count of cards with no GitHub issue, and the follow-up cards to build next, as under QUEUE in
+  `/units`. The held-back line follows. Such issues count there as `bad Depends on` (`held back: 1 bad Depends on ·
   96 held`), together, and the text of the line does not show. When its counts do not fit on one line, they go on
   to more lines, so none is lost. A reason too wide for one line goes on to more lines at its spaces. A word wider
   than the line breaks between whole characters.

@@ -4,6 +4,8 @@
 // the Board's usage limit. This module parses those texts and turns them into the lines each view draws; it reads nothing itself.
 import { C, clockOf, cols, fitWidth, fmtSec, fmtStep, gauge, plain, resetIn, since, spread, tokens, usd, workMark } from './elements'
 import type { Line, Seg } from './elements'
+// The Board's one source of a card's pick place and of the open follow-ups (followups()): it sets DASH_FOLLOWUPS.
+import '../.claude/dashboard/parts/app-followups.js'
 
 // Where the session sits, from `git rev-parse --git-dir --git-common-dir --show-toplevel`: the views are on by default
 // in main, where the Foreman runs, off in every other worktree (a card's, a lane's).
@@ -144,7 +146,7 @@ export type Push = {
 }
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs.
-export type Snap = { own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[] }
+export type Snap = { own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; cardsReady?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
 export type Research = { state: 'none' } | { state: 'ok'; lastAt: number | null }
 // projectedPct: the limit file's projection.projectedPct, the used percent the limit reaches at the reset at the rates of
@@ -312,7 +314,23 @@ const heldCounts =(skipped: unknown, holding: unknown): Record<string, number> =
   if (n > 0) out.held = n
   return out
 }
-type Rec = { loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null }
+// The open follow-ups of a record, as the Board counts them (followups() of .claude/dashboard/parts/app-followups.js),
+// of the snapshot's belt, its queue.cards in the control record's order (control.order, which the fetch and the feed
+// keep) and its queued issues (queue.next and queue.order): belt, held and issues by their count, and next, the cards to
+// build next, in pick order.
+export type FollowCard = { repo: string; card: string; title: string; priority: string }
+export type Followups = { belt: number; next: FollowCard[]; held: number; issues: number }
+type FollowLists = { belt: unknown; cards: unknown; order: unknown; queue: unknown[] }
+const boardFollowups = (globalThis as unknown as { DASH_FOLLOWUPS: { followups: (l: FollowLists) => Record<'belt' | 'next' | 'held' | 'issues', any[]> } }).DASH_FOLLOWUPS.followups
+const followupsOf = (j: any, repo: string): Followups => {
+  const list = (l: unknown): unknown[] => (Array.isArray(l) ? l : [])
+  const f = boardFollowups({ belt: j.belt, cards: j.queue?.cards, order: j.control?.order, queue: [...list(j.queue?.next), ...list(j.queue?.order)] })
+  return {
+    belt: f.belt.length, issues: f.issues.length, held: f.held.length,
+    next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
+  }
+}
+type Rec = { loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; cardsReady: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const STEP_KINDS = ['build', 'review', 'judge', 'fix'] as const
@@ -422,6 +440,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // Of those, the ones pick takes now: not held, waiting for nothing and skipped by no rule.
     cardsReady: (Array.isArray(j.queue.cards) ? j.queue.cards : []).filter((x: any) => x && typeof x === 'object' && x.held !== true
       && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && (x.rule ?? null) === null).length,
+    followups: followupsOf(j, repo),
     // The issues skipped for a Depends on: line with no #N, by number; one with no number shows in the count only.
     badDeps: (Array.isArray(j.queue.skipped) ? j.queue.skipped : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null && BAD_DEPS_RULE.test(one(x.rule)))
       .map((x: any): Ref => ({ repo, issue: num(x.issue) as number, title: one(x.title) })),
@@ -577,6 +596,8 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       badDeps: recs.flatMap(r => r.badDeps),
       cards: recs.reduce((n, r) => n + r.cards, 0),
       cardsReady: recs.reduce((n, r) => n + r.cardsReady, 0),
+      followups: { belt: recs.reduce((n, r) => n + r.followups.belt, 0), next: recs.flatMap(r => r.followups.next),
+        held: recs.reduce((n, r) => n + r.followups.held, 0), issues: recs.reduce((n, r) => n + r.followups.issues, 0) },
       deploy: recs.flatMap(r => r.deploy),
       unpushed: recs.flatMap(r => r.unpushed.map(issue => ({ repo: r.loop.repo, issue }))),
       pushes: recs.map(r => r.push).filter(p => p.running || p.last),
@@ -623,10 +644,15 @@ const KINDS: [RegExp, (m: RegExpExecArray) => string][] = [
 ]
 // A finding's title without its tags ([P1], [E2], [cleanup]), the place cut to the file's base name and the line:
 // "[P2] [E1] conveyor/lib/auto.sh:239 The build host can ..." reads "auto.sh:239 The build host can ...". Any other title is kept.
-const findingTitle = (title: string): string => {
+// findingParts: its place ('' when it names none) and its words apart.
+const findingParts = (title: string): { place: string; words: string } => {
   const bare = title.replace(/^(?:\[(?:P[0-3]|[A-Za-z]+[0-9]+|cleanup)\]\s*)+/, '')
   const m = /^(\S+?):(\d+(?:-\d+)?)\s+(.+)$/.exec(bare)
-  return m ? `${m[1]?.split('/').pop()}:${m[2]} ${m[3]}` : bare
+  return m ? { place: `${m[1]?.split('/').pop()}:${m[2]}`, words: m[3] ?? '' } : { place: '', words: bare }
+}
+const findingTitle = (title: string): string => {
+  const f = findingParts(title)
+  return f.place ? `${f.place} ${f.words}` : f.words
 }
 const kindOf = (c: Ref): { id: string; title: string } | null => {
   for (const [re, id] of KINDS) { const m = re.exec(c.name ?? ''); if (m) return { id: id(m), title: findingTitle(c.title) } }
@@ -1030,17 +1056,26 @@ const beltCounts = (snap: Snap): string[] => {
   return [snap.loops[0] ? one(snap.loops[0]) : `${snap.belt.length}`]
 }
 // The head of ON THE BELT with its counts in brackets, wrapped at the width when they do not fit on one line.
+// After the counts, the follow-up cards among them (followupsOf()): `· 2 follow-ups`; none without one.
 const beltHead = (snap: Snap, w: number): Line[] => {
-  const p = beltCounts(snap)
-  if (!p.length) return [head('ON THE BELT', 0)]
-  const t = ` (${p.join(' · ')})`
+  const p = beltCounts(snap), fu = snap.followups?.belt ? [count(snap.followups.belt, 'follow-up')] : []
+  if (!p.length) return [[...head('ON THE BELT', 0), ...fu.map((x): Seg => ({ t: ` · ${x}`, c: C.head }))]]
+  const t = ` (${p.join(' · ')})${fu.map(x => ` · ${x}`).join('')}`
   if (cols(`ON THE BELT${t}`) <= w) return [[{ t: 'ON THE BELT', c: C.head, b: true }, { t, c: C.head }]]
-  return wrapParts(p.map((x, i) => `${i ? '' : 'ON THE BELT ('}${x}${i === p.length - 1 ? ')' : ''}`), w, '', ' · ', { c: C.head })
+  return wrapParts([...p.map((x, i) => `${i ? '' : 'ON THE BELT ('}${x}${i === p.length - 1 ? ')' : ''}`), ...fu], w, '', ' · ', { c: C.head })
+}
+// The head's follow-ups figures (followupsOf()), every follow-up counted once, the follow-up issues queued among them:
+// `follow-ups 6 (2 on the belt · 2 queued · 1 held)`, as parts to wrap whole; none without one.
+const followParts = (snap: Snap): string[] => {
+  const f = snap.followups
+  const all = f ? f.belt + f.next.length + f.held + f.issues : 0
+  return f && all ? [`follow-ups ${all} (${f.belt} on the belt`, `${f.next.length} queued`, `${f.held} held)`] : []
 }
 const loopSegs = (snap: Snap): Seg[] => (loopText(snap) ? [{ t: ' · ' }, { t: loopText(snap), c: C.you, b: true }] : [])
 
 // The head: CONVEYOR, today's cost and the host (the cost on a line of its own, or its gap on one, when the width
-// is short: headerModel); then the weekly limit with its reset, and the counts on the belt and queued.
+// is short: headerModel); then the weekly limit with its reset, and the counts on the belt and queued, and the
+// follow-ups figures (followParts()).
 const queuedText = (snap: Snap) => (snap.queue === null ? 'queue not read' : `${snap.queue.length}${snap.queueMore ? '+' : ''} queued`)
 const limitLine = (s: State): Line => {
   const r = s.limit ? resetIn(s.limit.resetsAt, s.now) : ''
@@ -1048,7 +1083,7 @@ const limitLine = (s: State): Line => {
     : [{ t: 'weekly limit not read', d: true }]
 }
 export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
-  const limit = limitLine(s)
+  const limit = limitLine(s), counts = `${snap.belt.length} on belt · ${queuedText(snap)}`, fu = followParts(snap)
   // A board is only drawn from a snapshot the host just gave: the host named here answered. The day's dollars stay where
   // the host and they do not both fit beside CONVEYOR and a loop that is not picking (spread() drops a right part that
   // is too wide): alone, then in the short form (`$4.10+`) with the host and alone. When not even that fits beside them,
@@ -1065,7 +1100,11 @@ export const headerModel = (s: State, snap: Snap, w: number): Line[] => {
     spread(left, fits ? day : null, w),
     ...(fits ? [] : [spread([], day, w)]),
     ...dayGap,
-    spread(limit, [{ t: `${snap.belt.length} on belt · ${queuedText(snap)}`, d: true }], w),
+    // The follow-ups figures after the counts where the limit stays whole beside them; else on lines of their own
+    // under the head, wrapped between whole figures.
+    ...(fu.length && cols(plain(limit)) + cols(`${counts} · ${fu.join(' · ')}`) + 2 > w
+      ? [spread(limit, [{ t: counts, d: true }], w), ...wrapParts(fu, w, '')]
+      : [spread(limit, [{ t: [counts, ...fu].join(' · '), d: true }], w)]),
   ]
 }
 
@@ -1313,8 +1352,9 @@ const NEXT = 5
 // machine holds back says why, with the figure that held it: wrapped at its words, as the figure is last. One the
 // release limit keeps off the belt says `waits for release <version>` under it.
 // The follow-up and retried flags sit beside the priority when the title keeps 6 columns of room; else they go under the row.
+const prioSeg = (p: string): Seg => ({ t: p || 'P3', c: p === 'P0' || p === 'P1' ? C.you : undefined, d: !(p === 'P0' || p === 'P1') })
 const readyRows = (snap: Snap, w: number): Line[] => (snap.queue ?? []).slice(0, NEXT).flatMap((q, i): Line[] => {
-  const prio: Seg = { t: q.priority || 'P3', c: q.priority === 'P0' || q.priority === 'P1' ? C.you : undefined, d: !(q.priority === 'P0' || q.priority === 'P1') }
+  const prio = prioSeg(q.priority)
   const flags = [...(q.followup ? ['follow-up'] : []), ...(q.retried ? ['retried'] : [])].join(' · ')
   const beside = !flags || cols(` ${i + 1} `) + cols(`${q.repo}#${q.issue} `) + (q.parent ? cols(` ↳ #${q.parent}`) : 0) + 6 + 2 + cols(`${prio.t} · ${flags}`) <= w
   return [titled(q, [{ t: ` ${i + 1} `, d: true }], beside && flags ? [prio, { t: ` · ${flags}`, d: true }] : [prio], w, false),
@@ -1344,8 +1384,23 @@ export const queueModel = (snap: Snap, w: number): Line[] => {
     }),
     ...(snap.waits.length > NEXT ? [empty(`and ${snap.waits.length - NEXT} more waiting`)] : []),
     ...cardLines(snap, w, ' '),
+    ...followRows(snap, w, ' '),
     ...heldLines(snap, w, ' '),
     ...unpushedLines(snap, w, ' '),
+  ]
+}
+// Of the cards with no GitHub issue, the follow-up cards (followupsOf()): how many are to build next and held, then
+// the next five to build, numbered in pick order, each the finding's words only (no level tag, no place), cut to fit,
+// with its level right-aligned; then how many more. None without a follow-up card to build next or held. lead: as
+// cardLines()'s, ' ' in /units and '' in the pane.
+const followRows = (snap: Snap, w: number, lead: string): Line[] => {
+  const f = snap.followups
+  if (!f || !(f.next.length + f.held)) return []
+  const more = f.next.length - NEXT
+  return [
+    ...wrapParts(['· follow-up cards:', `${f.next.length} to build next`, `· ${f.held} held`], w, lead, ' '),
+    ...f.next.slice(0, NEXT).map((x, i) => spread([{ t: `${lead}  ${i + 1} `, d: true }, { t: findingParts(x.title).words, c: C.name }], prioSeg(x.priority), w)),
+    ...(more > 0 ? [[{ t: `${lead} +${more} more follow-up ${more === 1 ? 'card' : 'cards'}`, d: true }] as Line] : []),
   ]
 }
 
@@ -1579,7 +1634,7 @@ export const ageNotes = (s: State): string[] =>
 const notesOf = (s: State): string[] => [...s.notes, ...ageNotes(s)]
 export const tableText = (s: State, w: number): string => (s.snap ? board(s, s.snap, w, false, 0) : [noteLine(s), ...foremanModel(s, w), ...engineModel(s, w), ...testMapModel(s, w)]).map(plain).join('\n')
 
-// The side pane, the Build matrix layout (#497): the head, the count band, the Foreman's state, Machine details (one
+// The side pane, the Build matrix layout (#497): the head, the count band and the follow-ups figures, the Foreman's state, Machine details (one
 // toggle line until it is opened), then BUILD MATRIX, WORKER ACTIVITY, PICK ORDER and LANDED TODAY, each a table that
 // scans. A line that would wrap is cut at the width; a note (a fetch error, a record not read) wraps at its spaces,
 // and a word in it wider than the pane (a host file path) breaks between whole characters (pieces).
@@ -1861,6 +1916,8 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     rule(w),
     ...countBand([{ t: `${snap.belt.length} ON BELT`, b: true }, { t: `${ready} READY`, b: true }, { t: `${counts.waiting} WAITING`, b: true },
       { t: `${snap.needs.length} NEEDS YOU`, b: true, ...(snap.needs.length ? { c: C.you } : {}) }], w),
+    // The follow-ups figures, as /units gives them after its counts (followParts()), on lines of their own.
+    ...wrapParts(followParts(snap), w, ''),
     rule(w),
     ...(status.length || bugs ? [spread(status, bugs, w)] : []),
     // Machine details: the waiter, the watchers, the plugin problems' file, the test map and the weekly limit.
@@ -1878,6 +1935,7 @@ const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean
     ...activityModel(s, snap, w, frame), [],
     ...pickModel(snap, w),
     ...cardLines(snap, w, ''),
+    ...followRows(snap, w, ''),
     ...heldLines(snap, w, ''),
     ...unpushedLines(snap, w, ''),
     ...pushLines(s, snap, w, ''),

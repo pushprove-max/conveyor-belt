@@ -8,24 +8,11 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, issues, ctl, lanes, relength, shape;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-  // The open follow-up cards of the Board part, each counted once, by its card id or its issue number: belt, the cards
-  // on the belt (building and in review, with followup: with or without a GitHub issue, but not one that landed and
-  // waits for its push); next, the queued cards with no GitHub issue (the part's cards, cardKind followup) that can
-  // start, and held, the held ones that could start once the owner releases them, in pick order; issues, the follow-up
-  // issues in Queue. A card, held or not, that a rule skips (rule), that waits on an open issue (waitsFor) or that
-  // waits for a release is in neither: pick passes it over (readyCards(), parts/rules-produce.js). A card on the belt that the queue still lists counts on the
-  // belt only.
+  // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which /units uses too): of the
+  // cards on the belt (building and in review), of the part's cards in the control record's order, and of the issues
+  // in Queue.
   function followups() {
-    const seen = new Set(), keys = (x) => [typeof x.card === 'string' && x.card ? `card:${x.card}` : null, Number.isInteger(x.issue) && x.issue > 0 ? `issue:${x.issue}` : null].filter(Boolean);
-    const once = (x) => { const k = keys(x); if (!k.length || k.some((y) => seen.has(y))) return false; k.forEach((y) => seen.add(y)); return true; };
-    const obj = (x) => x && typeof x === 'object';
-    const belt = issues(S.d.building).concat(issues(S.d.review)).filter((x) => obj(x) && x.followup === true && x.landed !== true).filter(once);
-    const ready = (x) => !x.rule && !issues(x.waitsFor).length && !x.release;
-    // Pick takes a card placed by the control record's order first (control.place, parts/app-pins.js).
-    const order = issues((ctl() || {}).order), place = (x) => window.DASH_APP.control.place(order, x);
-    const cards = issues(S.d.cards).filter((x) => obj(x) && x.cardKind === 'followup' && ready(x)).map((x, i) => [x, place(x), i]).sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] < b[1] ? -1 : 1)).map(([x]) => x).filter(once);
-    const queue = lanes().queue;
-    return { belt, next: cards.filter((x) => x.held !== true), held: cards.filter((x) => x.held === true), issues: issues(queue).filter((x) => x.followup === true).filter(once) };
+    return window.DASH_FOLLOWUPS.followups({ belt: issues(S.d.building).concat(issues(S.d.review)), cards: S.d.cards, order: (ctl() || {}).order, queue: lanes().queue });
   }
   const queued = (f) => f.next.length + f.held.length + f.issues.length;
   // The Queue head's chip: the queued follow-ups, cards and issues, and how many of them are held; null with none.

@@ -29,11 +29,14 @@ DRAWN = {'health': {'state': 'ok'}, 'needsYou': {'waiting': [], 'blocked': []}, 
          'testSkip': True,
          # Bug: the feed dropped pushedCards, so /units drew no row for a card of the open landing pull request that its
          # header counted (prRowsOf() in hooks/sources.ts reads the list).
-         'pushedCards': [{'card': 'c1', 'pr': 7}]}
+         'pushedCards': [{'card': 'c1', 'pr': 7}],
+         # Bug (#2004, review): the feed dropped control, so /units put a pinned follow-up card to build next after
+         # the others. Of control the feed keeps order alone: /units reads no more of it (SNAP's mode and start).
+         'control': {'order': ['c9-y', 3]}}
 SNAP = dict(DRAWN, testMap=dict(DRAWN['testMap'], tool='c8', notMapped=[{'file': f'n{i}', 'why': 'z' * 200} for i in range(50)]), recordsNow={'building': 1, 'waitingCount': 3, 'running': 2, 'landed': 1, 'blocked': [{'card': 'c1'}], 'waiting': [], 'started': [{'card': 'c2'}]},
             tests=[{'file': f'f{i}', 'log': 'x' * 1000} for i in range(4200)], testActions=[{'a': 'y' * 1000}] * 300,
             declined=[{'id': 'a', 'by': 'judge', 'time': 't1', 'why': 'long'}, {'id': 'b', 'by': 'owner', 'time': 't2'}], declinedRest=[],
-            open={'umbrellas': [{'issue': 2}], 'held': [], 'issues': list(range(500))})
+            open={'umbrellas': [{'issue': 2}], 'held': [], 'issues': list(range(500))}, control={'mode': 'run', 'start': 'top', 'order': ['c9-y', 3]})
 
 
 def read(out, name):
