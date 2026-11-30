@@ -277,8 +277,8 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
         elif $k == "shutDeps" then ["shutDeps\($id)", "dependency cannot land", $n, .reason // "" | one]
         elif $k == "engines" then ["engines\($id)", "engine update not taken", "", "the plugin commit \(.commit // "") was not taken: \(.reason // "")" | one]
         elif $k == "testRules" then ["testRules\($id)", "test issues held", "", "the test rules matched \(.matched) files, over the cap of \(.cap) a day, so they filed none" | one]
-        elif $k == "prices" then (.models | arrays | map(tostring)) as $m | ["prices:\($m | join(","))", "models with no price", "",
-          "\($m | length) models the belt runs or offers have no price: \($m | join(", ")); add them on the Board, Rules, Model prices" | one]
+        elif $k == "prices" then (.models | arrays | map(tostring) | select(. != [])) as $m | ($m | length) as $c | "\($c) models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias" as $h | " (conveyor.sh prices missing lists them)" as $w
+          | def names($i): if $i == 0 then $h + $w elif $i == $c then "\($h): \($m | join(", "))" else "\($h): \($m[0:$i] | join(", ")) and \($c - $i) more\($w)" end; ([range(1; $c + 1) | select(names(.) | gsub("\\s+"; " ") | length <= 240)] | last // 0) as $n | ["prices:\($m | join(","))", "models with no price", "", names($n) | one] # advice first, then whole names that fit in 240 characters (#2008)
         elif $k == "unserved" then ["unserved:\(.kind)", "kind no lane takes", "", "no lane takes \(.kind) cards: \(.count) queued (Rules, Lanes)" | one]
         elif $k == "tests" then ["tests:\(.issue)", "tests failing on main", $n,
           "the whole test fails on main (\(if $n == "" then "no issue filed" else $n end)): \(.cases | if type == "array" then map(tostring) | join(", ") else "no case named" end)" | one]

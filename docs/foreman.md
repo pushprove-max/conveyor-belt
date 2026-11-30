@@ -165,7 +165,9 @@ see only that project. It shows:
   does not start the notes card while the belt is paused. To let the card start, run `conveyor.sh control resume`.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
-  A `dependency cannot land` line also wakes the Foreman.
+  A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
+  them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
+  `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
