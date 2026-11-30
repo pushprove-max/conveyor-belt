@@ -3,7 +3,7 @@
 // each rule's choices one segmented control. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, record, css, cases, STORE } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, record, css, cases, STORE, expand } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
@@ -113,7 +113,8 @@ test('Queue forecast: Next up shows a ready card pinned by its id before an olde
   d.panels.rules.data.cards = [a, b].map((card, i) => ({ card, title: `Card ${i}`, kind: 'Card', priority: null, created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null }));
   d.panels.rules.data.control.order = [b];
   deliver(w, d);
-  const rows = Array.from(w.document.querySelectorAll('.rules-produce .rules-next[data-card]'), (x) => x.dataset.card);
+  // Queue forecast starts closed and a closed panel is not drawn, so the case opens it, as the owner does.
+  const rows = Array.from(expand(w, 'rules-produce').querySelectorAll('.rules-produce .rules-next[data-card]'), (x) => x.dataset.card);
   assert.deepEqual(rows, [b, a], `cards [${a}, ${b}] with order [${b}]: Next up's cards`);
 });
 

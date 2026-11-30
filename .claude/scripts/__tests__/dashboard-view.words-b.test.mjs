@@ -4,7 +4,7 @@
 // that part shows its data, the notes under the pause controls show at each width, and the head line's tiles with
 // their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, bootOpen, deliver, next, settle, full, panel, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, bootOpen, deliver, next, settle, full, panel, expand, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -243,7 +243,11 @@ const noPartData = (tab) => () => {
   Object.assign(d.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
   const w = boot({ tab });
   deliver(w, d);
-  for (const [id, text] of PART_HELP[tab]) assert.ok(!lines(w, id).includes(text), `#panel-${id} (${panel(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
+  for (const [id, text] of PART_HELP[tab]) {
+    // All open issues starts closed and a closed panel is not drawn: open each panel, or an undrawn body passes.
+    assert.ok(Number(expand(w, id).dataset.renders) > 0, `#panel-${id} is drawn`);
+    assert.ok(!lines(w, id).includes(text), `#panel-${id} (${panel(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
+  }
 };
 test('Overview: a part with no data (no snapshot behind, no open issue, no blocked card) has no help line', noPartData('overview'));
 test('Rules: the Foremen that could not be read have no help line', noPartData('rules'));
