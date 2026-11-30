@@ -1383,7 +1383,8 @@ the text changed before Conveyor read it, your release and the `Depends on: #N` 
 place. Each pick then reads the place again, also after you add your yes: the place is the newest version with the
 kept text, and no place when a version after it was deleted. Until Conveyor has a place, no line counts. If the
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no
-line counts. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
+line counts. When the edit history grows past 100 versions after Conveyor keeps the place, or Conveyor cannot read
+it whole, no line counts, and the run's output says why. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
 removes a copy of your line, also a copy that was in the text you released, your copies still count while the text has that many copies. When a version is deleted
 from the edit history, Conveyor reads it and the next version as one save. If only someone else saved them, your copies
