@@ -379,7 +379,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Parallel landing.** Overlapping cards review in parallel and land via stacked rebases and failure-isolating batches.
 - **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
 - **Done-when checks.** Conveyor verifies every `## Done when` item before review and handles already-done outcomes.
-- **Lint gates.** Lint runs ratchet past existing warnings, check file length, and require approval for policy changes.
+- **Lint gates.** Lint runs ratchet past existing warnings and check file length. With the rule Lint check on, a change of lint policy needs your yes.
 - **Push modes.** Hold commits for manual push, push on landing, batch pushes after combined tests, or use a rolling pull request.
 - **Issue-free cards.** Run internal card kinds without GitHub issues and file them on GitHub later.
 - **Code search.** Sessions use `ast-grep` for syntax search and optional Serena symbol search.
@@ -427,7 +427,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 
 - **Card guards.** Guard hooks block unsafe git commands, direct shell writes to code, uncapped Node heaps, unauthorized MCP tools, and service restarts.
 - **Privacy checks.** Conveyor scans GitHub writes, commits, and releases for secrets, emails, home paths, and custom terms, blocking leaks and masking local records.
-- **Owner approvals.** Changes to pipeline or lint policy files always pause for owner approval. With **Approve visible changes** on (off by default), visible changes pause with optional screenshots until you approve them. A follow-up inherits its parent's approval when the review says the parent's approval covers the change.
+- **Owner approvals.** A change to the owner-approved pipeline files pauses for your approval, and so does a change of lint policy while Lint check is on. With **Approve visible changes** on (off by default), visible changes pause with optional screenshots until you approve them. A follow-up inherits its parent's approval when the review says the parent's approval covers the change.
 - **Author trust rules.** Set Queue or Held defaults for you and collaborators, while outside issues start held and re-hold on edits.
 - **Needs-you webhooks.** Send a short HTTPS alert without code or machine names when a card stops in Needs you.
 
