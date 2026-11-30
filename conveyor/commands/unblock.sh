@@ -25,11 +25,13 @@ unheld() { # <issue> <entry> <its released time as JSON, null for none>
 unblock() { # <issue>
   local was m r
   was=$(ctl | jq -r --argjson n "$1" '.held | index($n) != null') && r=$(ctl | jq -c --arg n "$1" '.released[$n]') || { echo "conveyor: cannot read the control record; nothing changed" >&2; return 1; }
-  m=$(movedlocked movedheld "$1") || return 1
+  # A withdrawal's note of the issue (splitunnote(), lib/control.sh) goes only once the retry is taken.
+  m=$(CONVEYOR_HOLDBY=unblock movedlocked movedheld "$1") || return 1
   # The hold is taken off as it was put on: held alone, and the issue's entry in moved.json (the Board's history) as it
   # was, with the owner's release time the hold took out (released). A release would also mark the issue as released for good (startSeen), so an outside issue no one approved yet
   # would never be held for the owner's yes, and would date a move to Held that never stood.
   retry "$1" >/dev/null || { [ "$was" = true ] || movedlocked unheld "$1" "$m" "$r"; return 1; }
+  splitunnote "$1"
   echo "conveyor: issue #$1 is held and its card is off the belt; its kept work is kept. Release it to build it again: conveyor.sh control release $1"
 }
 locked unblock "$2"

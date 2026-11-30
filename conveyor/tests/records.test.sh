@@ -130,14 +130,22 @@ t_unblockhold() {
   setup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-01-02))"; S=$ST; mkdir -p "$S/kept/c0-7"
   echo two >> "$R/a.txt"; git -C "$R" diff > "$S/kept/c0-7/c0-7.patch"; git -C "$R" reset -q --hard
   landed 7 | jq -c '.step = "blocked" | .result = "blocked" | .kept = "kept/c0-7" | .reason = "build: it failed"' >> "$S/cards.jsonl"
+  # #10 is blocked too, and a withdrawal held and noted it: the note goes once the retry is taken, so the hold is the
+  # owner's (splitmine(), lib/grow.sh). Bug caught: an unblock that took the note away only when its hold was new left
+  # the withdrawal's note on #10, held before, so the next card that kept it released it.
+  landed 10 | jq -c '.step = "blocked" | .result = "blocked" | .reason = "build: it failed"' >> "$S/cards.jsonl"
+  jq -c '.held += [10]' "$S/control.json" > "$S/control.new" && mv -f "$S/control.new" "$S/control.json"
+  printf '{"10": "2026-01-01T00:00:00Z"}\n' > "$S/split-held.json"
   loop unblock 7 --hold >/dev/null || fail "unblock 7 --hold exited non-zero"
-  [ "$(jq -c .held "$S/control.json")" = '[7]' ] || fail "the issue is not held: $(jq -c .held "$S/control.json")"
+  [ "$(jq -c .held "$S/control.json")" = '[7,10]' ] || fail "the issue is not held: $(jq -c .held "$S/control.json")"
+  loop unblock 10 --hold >/dev/null || fail "unblock 10 --hold, #10 held by a withdrawal, exited non-zero"
+  [ "$(jq -c . "$S/split-held.json")" = '{}' ] || fail "unblock 10 --hold, taken, left the withdrawal's note of #10: $(cat "$S/split-held.json")"
   ! grep -q '"issue":7,' "$S/cards.jsonl" && grep -q '"step":"blocked"' "$S/retried.jsonl" || fail "the blocked card did not leave the card records for the retried file"
   [ -s "$S/kept/c0-7/c0-7.patch" ] || fail "the kept patch went: $(ls -R "$S/kept")"
   # Refused (no blocked card): no hold is left, and a hold set before stays.
   loop unblock 9 --hold >/dev/null 2>&1 && fail "unblock of #9, which has no card, exited 0"
   loop control hold 8 >/dev/null; loop unblock 8 --hold >/dev/null 2>&1
-  [ "$(jq -c .held "$S/control.json")" = '[7,8]' ] || fail "a refused unblock changed the holds: $(jq -c .held "$S/control.json")"
+  [ "$(jq -c .held "$S/control.json")" = '[7,8,10]' ] || fail "a refused unblock changed the holds: $(jq -c .held "$S/control.json")"
   # #1676: the hold a refused `unblock 9 --hold` takes back is a dropped hold, logged as unblock's, not the owner's.
   [ "$(jq -sc 'map({issue, by})' "$S/holds-dropped.jsonl" 2>&1)" = '[{"issue":9,"by":"unblock: its retry was refused"}]' ] \
     || fail "unblock 9 --hold, refused, did not log its hold of #9 dropped by unblock: $(cat "$S/holds-dropped.jsonl" 2>&1)"

@@ -1664,9 +1664,10 @@ control() { # [action [arguments]]
   # A hold this drops is logged as the release's (holdlog): CONVEYOR_RELEASEBY's, else the owner's.
   ctlput "$c" "$new" "$([ "$a" = release ] && echo "${CONVEYOR_RELEASEBY:-owner}" || echo "control $a")" || return 1
   # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
-  # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh). Bug: an owner's hold of such a slice was dropped by the
-  # card that kept it.
-  [ "$a" != hold ] || [ "${CONVEYOR_HOLDBY:-}" = withdrawal ] || splitunnote "$@"
+  # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh), nor unblock's before its retry is taken
+  # (CONVEYOR_HOLDBY=unblock: commands/unblock.sh takes the note away then). Bugs: an owner's hold of such a slice was
+  # dropped by the card that kept it; a refused unblock took the note away, so the slice stayed held for good.
+  [ "$a" != hold ] || [[ ${CONVEYOR_HOLDBY:-} =~ ^(withdrawal|unblock)$ ]] || splitunnote "$@"
   # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
   # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
