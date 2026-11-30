@@ -298,7 +298,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Queue forecast.** The Queue forecast panel on the Overview tab counts ready, waiting, held and skipped work and lists what builds next in pick order. Check the queue's dollar forecast and weekly-limit warning, or open waiting cards to inspect dependencies and press Queue anyway.
+**Queue forecast.** The Queue forecast panel on the Overview tab counts ready, waiting, held and skipped work and lists what builds next in pick order. Check the queue's dollar forecast and weekly-limit warning, or open a waiting card to see the issues it waits on.
 
 [Docs](docs/board.md#queued-cards-with-no-github-issue)
 
