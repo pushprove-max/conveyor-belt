@@ -500,8 +500,8 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
   s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh)
-  # No list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
-  [ -n "$issues" ] || { echo wait; return 0; }
+  [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
+  ! ghwait > /dev/null || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets; the next turn asks again
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
   # read first (pickrel(), below), then the queue (lanequeue()); each card below is passed over unless a free lane
   # starts its kind (LANETAKE), and the issues' kinds are kept by number (ik). LANEOF is the lane each kind starts on.

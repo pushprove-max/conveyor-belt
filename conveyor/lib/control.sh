@@ -182,6 +182,8 @@ state() { # <control record> <percent> [<free KB>]
   if [ "$s" = day ]; then if daywhy "$1" >/dev/null; then s="paused by daily limit"; else s=running; fi; fi
   printf '%s\n' "$s"
 }
+# GitHub's limit used up: the time it resets, which the pick waits for (ghwait()) and health names as its reason.
+. "$HERE/lib/ghlimit.sh" || return 1
 # The line that says the usage guard holds back the picks, with its reading and when picks resume; nothing unless the
 # state (state(), above) is "paused by guard". The loop log (guardtell(), below) and health's guard.said, which
 # `foreman status` prints (watch-conveyor.sh STATUS), both take it from here.

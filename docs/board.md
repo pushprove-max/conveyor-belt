@@ -109,6 +109,11 @@ the note under **Pause all projects** say what the button does, at each width.
     shows **Paused by guard**. A line under it shows the guard, the reading and when picks resume: "Paused by the
     weekly-limit guard at 50%: the weekly reading is 62%. Picks resume when the weekly reading falls under 50%, or when
     you raise or turn off "Pause at the weekly Claude limit" in Rules."
+    When GitHub refuses to give a card its issue because the GitHub limit of the account is used up, the card goes back
+    to the queue. It is not blocked, so you do not retry it. The state stays **Running**, with the reason beside it:
+    "GitHub's limit for this account is used up; picking again at <time>". Conveyor starts no new card before that
+    time, which is when GitHub resets the limit. The card's brief uses the issue text that the pick read, so a card asks
+    GitHub for its issue only when that text is not there.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The

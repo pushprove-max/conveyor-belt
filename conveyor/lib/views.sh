@@ -577,6 +577,8 @@ health() {
   [ "$st" != paused ] || why=$(jq -r '.signin // ""' <<<"$c")
   # A loop the daily dollar limit paused says what was spent of it (daywhy(), lib/records.sh).
   [ "$st" != "paused by daily limit" ] || why=$(daywhy "$c") || why=''
+  # A running loop whose pick waits for GitHub's limit to reset (ghwait(), lib/ghlimit.sh) says so, and until when.
+  [ "$st" != running ] || why=$(ghwait 2>/dev/null) || why=''
   if [ "$loop" = true ] && said=$(jq -ce 'select(.state == "control record unreadable" and (.pid | type == "number")) | {pid, reason}' "$SAYS" 2>/dev/null) \
     && kill -0 "$(jq -r .pid <<<"$said")" 2>/dev/null; then st='control record unreadable'; why=$(jq -r '.reason // ""' <<<"$said"); fi
   gs=$(guardhold "$st" "$(jq -r '.guard // empty' <<<"$c")" "$(jq -r '.pct // empty' <<<"$r")") # guard.said (guardhold(), lib/control.sh)

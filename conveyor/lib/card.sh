@@ -334,15 +334,15 @@ cardtree() {
 }
 # The issue a card is built and reviewed against, as gh prints it. A card of issue 0 (no GitHub issue): its local record stands in, a branch's (branchissue()), a main-red fix card's (redissue()) or a Tests page card's
 # (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() above); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries it once.
-# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since (relbody(), lib/pick.sh).
+# A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since (relbody(), lib/pick.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh).
 cardissueof() { # <card> <issue> <branch or ""> <tip>
-  if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(gh issue view "$2" --json number,title,body,labels,milestone) && relbody "$2" "$v"; fi
+  if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(ghissue "$2") && relbody "$2" "$v"; fi
 }
 # The worktree's dependencies and the brief (sprompt), with the resume of a retried card (resumeplan()). go: ''.
 cardopen() {
   # Its issue's retried lines, read by prior() and carried(), kept in this shell (stdb, lib/records.sh).
   [ "$n" = 0 ] || stdb ask issue retried "$n" >/dev/null 2>&1 || :
-  issue=$(cardissueof "$c" "$n" "$br" "$tip") || issue=''
+  issue=$(cardissueof "$c" "$n" "$br" "$tip") || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" || return 0; issue=''; } # 3: GitHub's limit refused the read: the card is given back, not blocked (ghback(), lib/ghlimit.sh)
   # The control record's rule "visible changes need the owner's yes" (yesrule()), as the card starts. Off, nothing below
   # waits for or asks for a `Visible change approved:` line: no condition, section or inherited yes is held to, the
   # brief and the review leave the approval out (but for a follow-up's inherited yes, below), and a visible change lands as any change does.
