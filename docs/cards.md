@@ -182,6 +182,15 @@ timed work, and for limit cases for text the change cuts or converts. A fix to a
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. These
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
 
+The card rules also keep each project's tests fast, hermetic and pool-safe. A test runs a module in its own
+language's test runner, not through a shell loop. It reads no host file outside the repository or `$TMPDIR`, and
+imports no helper from another test file. A test that reads the clock, the network or host state is marked
+`noCache: true` with a reason. A test restores the working folder, env, globals and timers, and stops its background
+children, before it ends. It uses stage fixtures and direct calls in place of end-to-end replays, and an event
+barrier or a virtual clock in place of a `sleep` poll. The review gives a P2 finding for a test that breaks one of
+these rules where the fast way exists, unless a comment shows that only the slow path catches the bug. An end-to-end
+transition, CLI smoke or watchdog test stays, with a one-line comment that says why.
+
 When ast-grep is installed ([Setup](setup.md)), a build or fix session can run `ast-grep` by its name, with Claude
 Code, Codex or OpenCode. The card rules tell it to use `ast-grep run` to find definitions, callers and code patterns,
 and text search for strings, comments and docs. The brief of a build session lists the files that define and call each
@@ -784,7 +793,8 @@ the check cannot be made. That blocks the card, not the action.
 
 A test that a card adds or changes must check its behaviour directly. Some tests run other test files or the suite
 runner, run the real loop, or poll a real process until a condition holds. Such a test needs a comment beside it that
-says what a direct check cannot show. The reviewer raises a test with no such comment as a P3 finding.
+says what a direct check cannot show. The reviewer raises a test with no such comment as a P3 finding, or as a P2
+finding when the test also breaks one of the fast test rules (see Build).
 
 A project lists what it knowingly lives with under the heading `## Accepted limits` in its own `README.md`. Every
 card's reviewer reads that section and does not raise what it lists.
