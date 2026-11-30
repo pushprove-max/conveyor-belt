@@ -56,4 +56,8 @@ for w in 'conveyor/conveyor.test.sh <case>' '.conveyor/test-changed.sh` at most 
 done
 grep -qF "read the last Test step's result" "$T/rules.on" \
   || { echo "not ok - with the rule Only the Test step runs tests on, this project's card rules do not say to read the last Test step's result"; rc=1; }
+# Issue #1964. Bug it catches: the Board line covered only a finding, a reason and code, so a card drew the Done-when
+# items as plain text of its own (#1963) and not with the Board's shared text part.
+rule "$T/rules" 'A Board change shows every text the Board draws' 'a Done-when item' "a builder's or reviewer's line" \
+  '`DASH_APP.text.fill` in `parts/app-text.js`' '`findingEl()`' '`panels/declined.js`' '`.why-block`' 'code spans'
 exit $rc

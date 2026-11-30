@@ -410,7 +410,7 @@ Accept a finding only when all of these hold. One rule holds at every level, P0 
 <rare>
 A finding that a test does not check what its name, its comment or the issue'"'"'s Done-when says it checks (it passes
 with the behaviour broken) is a real defect at its level: "only a test gap" and "hypothetical" are no reason to
-decline it.
+decline it. <reuse> "It works" and "only a copy" are no reason to decline it.
 A decline reason starts with its kind, then a colon and why: `claim wrong` (its claim is wrong about the code),
 `cannot happen` (its proof cannot happen with what the project really runs), `fixed` (the defect is already fixed on
 main), `rare case` (only where the rule above allows it), `not this change` or `other`.
@@ -439,7 +439,7 @@ praise and no hedging. Keep the form that these instructions give each line. Do 
 commands, settings and functions.'
 # JUDGE as the judge is given it: <rare> is its decline rule, by the control record's judgeRare (`control judge rare
 # <level>...`, `control judge rare none`): with no level (the default, or a record that cannot be read), "rare case" is
-# no reason to decline at any level; else it is one at the levels named, and at those only.
+# no reason to decline at any level; else it is one at the levels named, and at those only. <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh).
 judgeprompt() {
   local l r
   l=$(ctl 2>/dev/null | jq -r '.judgeRare // [] | if length < 2 then join("") else "\(.[:-1] | join(", ")) and \(last)" end' 2>/dev/null) || l=''
@@ -455,7 +455,7 @@ only rarely. The reason says which of these, and why; a rare-case reason starts 
 \"rare case\" is no reason to decline: an unusual input, timing or setup that the project really runs is not one. A P3
 is minor by its level: do not decline it because it causes no wrong result."
   fi
-  printf '%s' "${JUDGE/<rare>/"$r"}"
+  r=${JUDGE/<rare>/"$r"}; printf '%s' "${r/<reuse>/"$REUSECHECK"}"
 }
 # What the reviewer is told, after REVIEW, when the judge is on and always accepts some kinds.
 KINDS='The project always accepts a finding of one of these kinds: <kinds>. A finding of one of them names its kind in

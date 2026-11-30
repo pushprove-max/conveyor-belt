@@ -192,6 +192,10 @@ t_judgebackmeaning() {
   grep -qF 'A finding marked `[E<n>]` is the same finding back after its fix' <<<"$p" \
     && grep -qF 'A finding you accepted before is declined now only when the fix made it untrue: the reason starts with `other` and says what the fix changed' <<<"$p" \
     || fail "the judge's prompt does not say what [E<n>] means: $(grep -n 'E<n>\|accepted before' "$STUB/judge-asked")"
+  # Bug caught (#1964): the judge was not given the reuse check the reviewer is, so it could decline a P2 finding that a
+  # change copies a shared helper as "it works".
+  grep -qF 'A change that writes its own copy of a helper, parser, formatter, style or fact the project already has, in place of using it, is a P2 finding that names the existing one by file and line' <<<"$p" \
+    || fail "the judge's prompt for c7's review (a.txt:2 wrong word) lacks the reuse check: $(grep -n 'copy of a helper' "$STUB/judge-asked")"
 }
 
 # What the judge's message and folder hold (#1381). Bugs: the judge is given a copy of the writing method (ste80.md) it

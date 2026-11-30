@@ -31,9 +31,10 @@
 - No browser tests, by the owner's order of 2026-11-14: no test starts a real or headless browser (Chromium, Chrome,
   playwright, puppeteer), and no Done-when asks for one. The Board's layout is not tested; its tests use jsdom.
   `.conveyor/no-browser-tests.sh` fails any test run that adds one.
-- A Board change shows a finding, a reason or code through the Board's shared finding layout (`findingEl()` in
-  `panels/declined.js`, the text parts of `parts/app-text.js`) and its existing parts (badges, pills, chips, code
-  spans), never as plain text of its own: text in backticks shows as a code span, never with its backticks.
+- A Board change shows every text the Board draws (a finding, a reason, code, a Done-when item, a builder's or
+  reviewer's line) through the Board's shared text parts (`DASH_APP.text.fill` in `parts/app-text.js`, `findingEl()`
+  in `panels/declined.js`) and its existing parts (badges, pills, chips, `.why-block`, code spans), never as plain
+  text of its own: text in backticks shows as a code span, never with its backticks.
 - To find a bash function of the engine, its callers and its tests, run `bash .conveyor/where.sh <function>` before you
   grep.
 - A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same

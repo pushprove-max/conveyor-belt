@@ -277,9 +277,9 @@ each time, no filler and no hedging. Keep the form these instructions give each 
 Proof: ...` for a finding, `F<n> ACCEPT: ...` or `F<n> DECLINE: ...` for a decision. Do not change the names of
 files, commands, settings and functions.'
 # The review prompt, with the pack's owner, product paths and realistic-proof bar put in their places by names().
-# Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW,
-# card()) is given FIXREVIEW in its place.
+# Its first sentence (REVIEWHEAD) asks for a review of the whole staged change; the review of a fix alone (FIXREVIEW, card()) is given FIXREVIEW in its place. REUSECHECK is its one reuse check, the judge's too (JUDGE's <reuse>, judgeprompt() in lib/review.sh).
 REVIEWHEAD='Review the staged change in this worktree (`git diff --cached`) against the issue below.'
+REUSECHECK='A change that writes its own copy of a helper, parser, formatter, style or fact the project already has, in place of using it, is a P2 finding that names the existing one by file and line.'
 # shellcheck disable=SC2034 # used in lib/card.sh and lib/review.sh
 FIXREVIEW='Review the fix of the last review'"'"'s findings, not the whole staged change: the rest of the change passed
 its earlier review. The fix'"'"'s diff and the findings it was told to fix are under `# This review follows a fix`
@@ -310,14 +310,14 @@ Read the change from three angles, in this one review:
   a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue.
-Six checks hold on every review:
+Seven checks hold on every review:
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
   the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
   no behaviour can be run (a stylesheet rule in a test with no layout) is not.
-- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it
-  protects, or asks for that test to change or go.
+- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.
+- '"$REUSECHECK"'
 - unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
   the issue does not ask for) is a P1 finding.
 - a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is

@@ -146,12 +146,13 @@ t_teststeponlypack() {
 
 # The self-check block and the two review rules (odd data and timing, gate readers) every build and fix prompt holds,
 # and this project's docs rule, word for word as the issue gives them (#1900).
-SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these five. Fix what you find; that is part of the issue.
+SELFCHECK='- Before you end, read your staged change once as the reviewer will, and check these six. Fix what you find; that is part of the issue.
   1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
   2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.
   3. Every caller and every sibling of each shared function you changed is still right and covered.
   4. Each doc, comment and rule text that names what you changed is still true.
-  5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.'
+  5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.
+  6. Reuse: no copy of a helper, format, style or fact the project has.'
 ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
 GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
 TESTKEPT='- Change an existing test only when the issue changes the behaviour it protects, or asks for that test to change or go. Never delete, skip or weaken one so that it passes.'
@@ -172,13 +173,13 @@ promptholds() { # <text>
 
 # Bug (#1900): the reviewer checked each change against rules the build and fix sessions were never given (odd data
 # and timing cases, gate readers as allowlists, docs in the same change), so first reviews found what the builder could
-# have checked. With this project's pack, the build prompt holds the five-point self-check once, the odd-data and
+# have checked. With this project's pack, the build prompt holds the six-point self-check once, the odd-data and
 # gate-reader rules, and the project's docs rule.
 t_selfcheck() {
   setup "[]"
   cp "$SRC/../.conveyor/card-rules.md" "$R/.conveyor/card-rules.md" || fail "the pack's card rules could not be copied"
   selfprompt
-  [ "$(promptholds "$SELFCHECK")" = 1 ] || fail "the build prompt does not hold the five-point self-check once: $(grep -n 'Before you end, read' "$T/$CASE/prompt")"
+  [ "$(promptholds "$SELFCHECK")" = 1 ] || fail "the build prompt does not hold the six-point self-check once: $(grep -n 'Before you end, read' "$T/$CASE/prompt")"
   [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] \
     || fail "the build prompt does not hold the odd-data and the gate-reader rules once each: $(grep -nE 'Paged, background|guards a gate' "$T/$CASE/prompt")"
   [ "$(promptholds "$DOCSRULE")" = 1 ] || fail "with this project's pack, the build prompt does not hold the docs-in-the-same-change rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
@@ -187,6 +188,25 @@ t_selfcheck() {
   # text), and this pack no longer repeats it.
   [ "$(promptholds "$TESTKEPT")" = 1 ] || fail "with this project's pack, the build prompt does not hold the keep-existing-tests rule once: $(grep -n 'weaken' "$T/$CASE/prompt")"
   [ "$(grep -ciF 'weaken' "$T/$CASE/prompt")" = 1 ] || fail "with this project's pack, the build prompt gives the weaken rule more than once: $(grep -n 'weaken' "$T/$CASE/prompt")"
+}
+
+# Bug (#1964): a build session wrote its own copy of a helper the project already had (the Board's Done-when items
+# drawn as plain text, not with its shared text part), as only one project's pack named reuse, and only for the Board.
+# The core rules give the reuse line, so each session that writes a change reads it in any project: the build, a fix,
+# a test fix and a fit onto main. The fixture project is the test pack, with card rules of its own, not this one.
+REUSE="- Before you write anything, find and use the project's helper, parser, formatter, style or data source for it. Read a fact from its one source. Add one only if none exists, by its siblings."
+t_reuserule() {
+  local s
+  setup "[]"
+  [ -s "$R/.conveyor/card-rules.md" ] && ! grep -qF 'DASH_APP' "$R/.conveyor/card-rules.md" \
+    || fail "the fixture project is not a project of its own with card rules of its own"
+  fx_in 'r=$(cardrules "{\"title\": \"t\", \"body\": \"\"}") && p=$(cardprompt c7 HDR "$r" BRIEF) && d=$T/$CASE \
+    && printf "%s" "$p" > "$d/build" && fixprompt "$p" "E1 a finding" > "$d/fix" \
+    && testfixprompt "$p" "$d/wt" 1 > "$d/testfix" && rebaseprompt "$p" "$d/wt" "a conflict" abc123 > "$d/fit"'
+  [ "$RC" = 0 ] || fail "the session prompts could not be made: $(cat "$T/$CASE/run.out")"
+  for s in build fix testfix fit; do
+    [ "$(grep -cxF -- "$REUSE" "$T/$CASE/$s")" = 1 ] || fail "the $s session's prompt does not hold the reuse line once: $(grep -n 'by its siblings' "$T/$CASE/$s")"
+  done
 }
 
 # Bug it catches: the self-check sat in a paragraph the rule Only the Test step runs tests leaves out, or was given
