@@ -120,7 +120,7 @@ checkedunknown() { # <checked file> <sum>
 # lines, and the next check names them again. With none named, stdin passes as it is.
 skipunknown() {
   local m all pick nums drop
-  m=$({ read -r _; read -r m; echo "$m"; } < "$STATE.checked" 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
+  m=$({ { read -r _; read -r m; echo "$m"; } < "$STATE.checked"; } 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
     && [ "$(cksum < "$HERE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'

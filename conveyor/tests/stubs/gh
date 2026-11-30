@@ -89,6 +89,15 @@ case $2 in
         parent: ([$s[] | select(.[1] == $n) | {number: .[0], repository: {nameWithOwner: "o/r"}}] | first),
         subIssues: {nodes: [$s[] | select(.[0] == $n) | {number: .[1], state: (if .[1] | IN($open[]) then "OPEN" else "CLOSED" end), repository: {nameWithOwner: "o/r"}}]}}),
         pageInfo: {hasNextPage: false, endCursor: null}}}}}' ;;
+      # The bodies of review follow-ups' parents (lib/partwait.sh parentbodies()), each `i<n>: issue(number: <n>) { body }`
+      # the question names, as gh issue view <n> --json body gives it above; an issue with $STUB/body-fail.<n> is null,
+      # with GitHub's NOT_FOUND error and gh's exit 1, the others still answered.
+      *'{ body }'*) rc=0; b='{}'
+        for n in $(printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$'); do
+          if [ -e "$STUB/body-fail.$n" ]; then rc=1; b=$(jq -c --arg n "$n" '.["i\($n)"] = null' <<<"$b")
+          else b=$(issues | jq -c --argjson s "$b" --argjson n "$n" --rawfile t <(cat "$STUB/body.$n" 2>/dev/null) '$s + {"i\($n)": first((.[] | select(.number == $n) | {body}), {body: $t})}'); fi
+        done
+        jq -c --argjson rc "$rc" '{data: {repository: .}} + (if $rc == 1 then {errors: [{type: "NOT_FOUND"}]} else {} end)' <<<"$b"; exit "$rc" ;;
       *) [ ! -f "$STUB/labelled" ] || cat "$STUB/labelled" ;; esac ;;
   # gh api .../issues/<p>/sub_issues -F sub_issue_id=<id>: "<p> <part>" added to $STUB/subs (the part's id is
   # 6488700000 + its number, as gh api graphql's fullDatabaseId gives it, above).
