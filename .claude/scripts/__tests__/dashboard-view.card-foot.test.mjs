@@ -184,7 +184,7 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   data.panels.board.data.landed[0].doneWhen = { items: 5, met: 1, failed: ['D3: no line, see `lib/b.sh:3`', 'D4: met, with no evidence'] };
   w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
     { n: 1, text: 'the `a.sh` case', builder: 'D1 met: `lib/t.test.sh:12` case `one` passes. It prints ok.', reviewer: 'holds' },
-    { n: 2, text: 'the second thing', builder: 'D2 not met [likely]: no test of `b.sh` yet', reviewer: 'D2 has no proof.' },
+    { n: 2, text: 'the second thing', builder: 'D2 not met [likely]: no test of `b.sh` yet', reviewer: 'D2 has no proof. No case runs `b.sh`.' },
     { n: 3, text: 'the third thing', builder: null, reviewer: null },
     { n: 4, text: 'the fourth thing', builder: 'D4 met: none', reviewer: null },
     { n: 5, text: 'the fifth thing', builder: 'D6 met: the line of another item', reviewer: null }] }) };
@@ -198,10 +198,10 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   for (let i = 0; i < 5; i += 1) await settle();
   assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], "the card's own items are asked for, once");
   const items = () => Array.from(det().querySelectorAll('.board-donewhen-items > li'), dwParts);
-  const given = 'donewhen items of c5-7: D1 met with backticks and holds, D2 not met [likely], D3 with no builder line, D4 met: none (failed), D5 with a D6 line';
+  const given = 'donewhen items of c5-7: D1 met with backticks and holds, D2 not met [likely] with a two-sentence reviewer finding with a code span, D3 with no builder line, D4 met: none (failed), D5 with a D6 line';
   const want = [
     ['D1', 'the a.sh case', 'Builder', 'Met', 'lib/t.test.sh:12 case one passes.', 'It prints ok.', 'Reviewer', 'Evidence holds'],
-    ['D2', 'the second thing', 'Builder', 'Not met', '[likely] no test of b.sh yet', 'Reviewer', 'D2 has no proof.'],
+    ['D2', 'the second thing', 'Builder', 'Not met', '[likely] no test of b.sh yet', 'Reviewer', 'D2 has no proof.', 'No case runs b.sh.'],
     ['D3', 'the third thing', 'Builder'],
     ['D4', 'the fourth thing', 'Builder', 'Met', 'none'],
     ['D5', 'the fifth thing', 'Builder', 'D6 met: the line of another item']];
@@ -211,6 +211,12 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   assert.deepEqual(Array.from(d1.querySelectorAll('code'), (c) => [c.textContent, c.closest('a') && c.closest('a').href]),
     [['lib/t.test.sh:12', 'https://github.com/example/sample/blob/HEAD/lib/t.test.sh#L12'], ['one', null]], `D1's builder code spans and their links, for ${given}`);
   assert.equal(d1.querySelectorAll('.dw-line').length, 2, `D1's builder line: one .dw-line a sentence, for ${given}`);
+  // Catches a reviewer's finding drawn as one plain line, not by fill: its sentences and code span are its own parts.
+  const d2Reviewer = blocks[1].querySelectorAll('.dw-row')[1];
+  assert.deepEqual([d2Reviewer.querySelectorAll('.dw-line').length, Array.from(d2Reviewer.querySelectorAll('code'), (c) => c.textContent)], [2, ['b.sh']], `D2's Reviewer row: one .dw-line a sentence and b.sh a code span, for ${given}`);
+  // Catches Met, Not met or Evidence holds drawn as text, not as a pill: each pill with its tone, in order.
+  assert.deepEqual(blocks.map((b) => Array.from(b.querySelectorAll('.chip.chip-ok, .chip.chip-warn'), (c) => [c.classList.contains('chip-ok') ? 'ok' : 'warn', c.textContent])),
+    [[['ok', 'Met'], ['ok', 'Evidence holds']], [['warn', 'Not met']], [], [['ok', 'Met']], []], `each block's pills, for ${given}`);
   assert.ok(!det().textContent.includes('`'), `no backtick in the drawn list: "${det().textContent}", for ${given}`);
   assert.deepEqual(blocks.map((b) => ['dw-ok', 'dw-warn', 'dw-none'].filter((c) => b.classList.contains(c))),
     [['dw-ok'], ['dw-warn'], ['dw-none'], ['dw-warn'], ['dw-none']], `each block's rule class, for ${given}`);
@@ -232,7 +238,11 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
     let room = 375;
     for (let e = b.parentElement; e && e !== w.document.documentElement; e = e.parentElement) room -= sides(e);
     assert.ok(sides(b) <= room, `the padding and border of ${at} (${sides(b)}px) fit in the ${room}px its card leaves it, for ${given}`);
-    for (let e = b.parentElement; e !== card; e = e.parentElement) assert.equal(w.getComputedStyle(e).width || 'auto', 'auto', `a list round ${at} has no set width, for ${given}`);
+    // A set min-width (the 500px of a list wider than a 375px card) counts as a set width: unset or 0 is none.
+    for (let e = b.parentElement; e !== card; e = e.parentElement) {
+      const es = w.getComputedStyle(e);
+      assert.deepEqual([es.width || 'auto', ['', '0px'].includes(es.minWidth) ? 'auto' : es.minWidth], ['auto', 'auto'], `a list round ${at} (${e.className}) has no set width or min-width, for ${given}`);
+    }
     for (const r of b.querySelectorAll('.dw-row')) assert.notEqual(w.getComputedStyle(r).display, 'grid', `a row of ${at} stacks at 375px, for ${given}`);
   }
   assert.equal(w.getComputedStyle(d1.querySelector('code')).overflowWrap, 'anywhere', `a code span of D1 wraps, for ${given}`);
@@ -255,4 +265,14 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   next(w, moved);
   for (let i = 0; i < 5; i += 1) await settle();
   assert.equal(w.donewhenAsks.length, 2, 'an open line of a card whose time moved is read again');
+  // Catches a fully met check (failed: []) drawn as a plain line that does not open: it opens to its items too.
+  const allMet = clone(moved);
+  allMet.panels.board.data.landed[0].doneWhen = { items: 5, met: 5, failed: [] };
+  next(w, allMet);
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.ok(det(), 'the Landed today row of sample/c5-7 with doneWhen {items: 5, met: 5, failed: []} has a Done-when line that opens');
+  assert.equal(det().querySelector('summary').textContent, 'Done when: 5 of 5 met', 'doneWhen {items: 5, met: 5, failed: []}: its summary');
+  assert.equal(det().querySelector('.board-donewhen-list'), null, 'doneWhen {items: 5, met: 5, failed: []}: no failed list');
+  assert.equal(w.donewhenAsks.length, 3, 'doneWhen {items: 5, met: 5, failed: []}: the open line reads the new check');
+  assert.deepEqual(items().map((x) => x[0]), ['D1', 'D2', 'D3', 'D4', 'D5'], 'doneWhen {items: 5, met: 5, failed: []}: each item shows');
 });
