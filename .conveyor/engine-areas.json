@@ -813,6 +813,7 @@
 {"area": "slices", "test": "slicesrelbody.test.sh"}
 {"area": "slices", "test": "slicesgrownedit.test.sh"}
 {"area": "slices", "test": "slicesgrownforged.test.sh"}
+{"area": "slices", "test": "slicesgrownlintbeside.test.sh"}
 {"area": "slices", "test": "slicedefaults.test.sh"}
 {"area": "slices", "test": "parts.test.sh"}
 {"area": "slices", "test": "testcards.test.sh"}
