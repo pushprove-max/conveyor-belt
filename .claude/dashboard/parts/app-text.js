@@ -248,8 +248,8 @@
     for (const p of s.matchAll(PROOF)) if (p[0][0] !== '`') return { at: p.index, label: p[0] };
     return { at: -1, label: '' };
   }
-  const findingText = { sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a) };
-
+  // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
+  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -299,14 +299,8 @@
     const accepted = kinds(false), outside = kinds(true);
     folded.forEach((x) => {
       if (!x.text.trim()) return;
-      const mark = judgedLine(x.text), { out, no, judged } = mark;
-      const row = h('li', 'output-finding'), m = FINDING.exec(judged ? judged[1] : x.text), times = x.n > 1 ? ` ×${x.n}` : '';
+      const { mark, m, at, sentence, proof } = findingOf(x.text), { out, no, judged } = mark, row = h('li', 'output-finding'), times = x.n > 1 ? ` ×${x.n}` : '';
       if (!m) { row.append(h('p', 'finding-text', x.text + times)); list.append(row); return; }
-      let rest = m[3];
-      const at = /^(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S)/.exec(rest);
-      if (at) rest = rest.slice(at[0].length);
-      const { at: cut, label } = proofAt(rest);
-      const sentence = (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof = cut < 0 ? '' : rest.slice(cut + label.length).trim();
       const kind = judged ? (out ? outside.get(out[1].trim()) : null) : accepted.get(x.text.trim());
       const fold = h('details', 'finding-fold'), head = h('summary', 'finding-head');
       head.append(...findingChips(m[1], m[2], mark, kind), firstSentence(sentence, times, repoUrl, known));
@@ -317,6 +311,12 @@
       list.append(row);
     });
     return list;
+  }
+  // A review line as findingRows reads it: its judge mark (judgedLine), FINDING match m (null: not a finding), place at, sentence and proof.
+  function findingOf(text) {
+    const mark = judgedLine(text), m = FINDING.exec(mark.judged ? mark.judged[1] : text), at = m && /^(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S)/.exec(m[3]);
+    const rest = m ? m[3].slice(at ? at[0].length : 0) : '', { at: cut, label } = proofAt(rest);
+    return { mark, m, at, sentence: (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof: cut < 0 ? '' : rest.slice(cut + label.length).trim() };
   }
   // A finding's first sentence for its summary (findingRows), with "…" when the sentence has more after it, and its
   // count (times, " ×N" for a line said N times in a row).

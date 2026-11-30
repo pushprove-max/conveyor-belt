@@ -662,6 +662,26 @@ summary.tl-review { cursor: pointer; }
 }
 .reviews { display: grid; gap: var(--sp-1); margin-top: var(--sp-2); list-style: none; font-size: var(--fs-sm); }
 .review { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+/* A finished review line as a fold (parts/belt-reviews.js): its summary is the line with the ▸/▾ mark, and opened it
+   takes the row's whole width for its findings, each a Done-when item's block (.dw-item). A finding the judge kept off
+   the card's fixes (dw-none) is dimmed but for its Judge row. On a phone each row's label is over its text and the
+   place is a line of its own under the claim; from 701px the label is a 6.5em column. */
+.review-fold { min-width: 0; max-width: 100%; }
+.review-fold[open] { flex-basis: 100%; }
+.review-fold > summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); cursor: pointer; list-style: none; }
+.review-fold > summary::-webkit-details-marker { display: none; }
+.review-fold > summary::before { content: "▸"; color: var(--muted); flex: none; }
+.review-fold[open] > summary::before { content: "▾"; }
+.review-findings { color: var(--text); font-size: var(--fs-sm); }
+.review-findings .dw-head { flex-wrap: wrap; }
+.review-findings .dw-head > .finding-at { flex: none; margin: 0; }
+.review-findings .dw-item.dw-none > :not([data-row="Judge"]) { opacity: 0.7; }
+@media (min-width: 701px) { .review-findings .dw-row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: var(--sp-2); } }
+@media (max-width: 700px) {
+  .review-fold > summary { min-height: 44px; }
+  .review-findings .dw-row { display: block; }
+  .review-findings .dw-head > .finding-at { flex-basis: 100%; }
+}
 .parent { font-size: var(--fs-sm); color: var(--muted); }
 /* A blocked card, in Needs you: the step it failed at and how long that step ran. */
 .stopped { margin-top: var(--sp-1); font-size: var(--fs-sm); font-weight: 650; color: var(--bad); }

@@ -263,9 +263,7 @@
     // "Show the time of every step" of an earlier card id (a retry, panels/belt.js): its own steps are one of this card's earlier
     // attempts now, which keeps their open output boxes, and this card's steps take nothing from it.
     const mine = was && was.dataset.card === card ? was.querySelector(':scope > ol.timeline') : null;
-    // The earlier attempts first and this card last: a later filing of a finding replaces an earlier one, as the
-    // engine withdraws the follow-up it filed for a landing it then refused, and the retry files its replacement.
-    const ups = filed || filedOf([...(Array.isArray(earlier) ? earlier : []).map((e) => e && e.track), t]);
+    const ups = filed || filedOf(t, earlier);
     const before = earlierLines(was, earlier, repoUrl, repo, ups, testSkip);
     const all = stepsOf(t).filter((s) => !(testSkip === true && (s.name === 'tests skipped' || (s.name === 'tests' && s.state === 'skipped'))));
     const { bars, wait } = barsOf(t, all);
@@ -329,9 +327,13 @@
     if ((block || last) && retried) why.append(fill(h('div', 'why-text why-full'), retried, repoUrl, known, 'why'));
     return why;
   }
-  // The follow-ups filed for the findings the judge found outside a card's change (a filed line's outside) in the
-  // tracks given, the first first: a Map from the finding to its issue number or follow-up card id, the last filing's.
-  const filedOf = (tracks) => new Map(tracks.flatMap((t) => stepsOf(t)).flatMap((x) => (x.name === 'follow-ups filed' && Array.isArray(x.outside) ? x.outside : []))
+  // The follow-ups filed for the findings the judge found outside a card's change (a filed line's outside), in its
+  // track t and its earlier attempts' (earlier: each with its track): a Map from the finding to its issue number or
+  // follow-up card id, the last filing's. The earlier attempts are read first and this card last: a later filing of a
+  // finding replaces an earlier one, as the engine withdraws the follow-up it filed for a landing it then refused, and
+  // the retry files its replacement.
+  const filedOf = (t, earlier) => new Map([...(Array.isArray(earlier) ? earlier : []).map((e) => e && e.track), t]
+    .flatMap((x) => stepsOf(x)).flatMap((x) => (x.name === 'follow-ups filed' && Array.isArray(x.outside) ? x.outside : []))
     .filter((o) => o && typeof o.finding === 'string' && (typeof o.issue === 'number' || typeof o.issue === 'string')).map((o) => [o.finding, o.issue]));
   // The bars of track t (all: its steps), one a step and one for the set-up steps together, and the queue's wait.
   function barsOf(t, all) {
@@ -716,7 +718,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { track, fixNow, testProgress, earlierTip, trackDetail, trackShell, failure, failureLine, failureShort,
+    return { track, fixNow, testProgress, earlierTip, trackDetail, trackShell, filedOf, failure, failureLine, failureShort,
       fresh };
   });
 })();
