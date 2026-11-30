@@ -24,7 +24,7 @@ test('a fix session is labelled with what started it, its reason on hover, never
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: [...recs, { name: 'tests passed', state: 'done', sec: 60 }, lint,
     { name: 'fix 5', state: 'done', sec: 60, reason: LINT }, { name: 'review 4 (GO)', state: 'done', sec: 60 }] });
   deliver(w, data);
-  const fixes = Array.from(panel(w, 'landed').querySelectorAll('.timeline > li.tl-item .tl-label')).filter((l) => /^(Fix|Build ·)/.test(l.textContent));
+  const fixes = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item .tl-label')).filter((l) => /^(Fix|Build ·)/.test(l.textContent));
   assert.deepEqual(fixes.map((l) => l.textContent), ['Build · reply check fix', 'Fix 1: review findings', 'Fix 2: main changed under it', 'Fix 3: tests failed', 'Fix 4: lint findings'],
     'each fix names what started it, numbered by its Fix round as the strip numbers it (issue 1110): the reply check is Build\'s');
   assert.equal(fixes[4].title, LINT, 'the lint fix: its full reason on hover');

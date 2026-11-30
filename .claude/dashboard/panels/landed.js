@@ -141,7 +141,14 @@ window.DASH_APP.panel({
       // A changed card's row is drawn in place (#1940, ctx.patch): its parts drawn the same stay the nodes they are, so
       // its "Every step", the folds in it and a lint command's name that has the keyboard stay as they are. The card's
       // own lines (.board-foot: DASH_APP.cardFoot, drawn after) stay in the row as they are.
-      if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) parts.push(ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip));
+      // Its steps are drawn only once it is opened (ctx.trackShell, newest: the row's card of the last draw, li.card);
+      // one the owner has open is drawn with them again, and a closed one as its shell, whose steps go until it opens again.
+      li.card = c;
+      const was = li.querySelector(':scope > details.track-detail');
+      if (c.track && (Array.isArray(c.track.records) || Array.isArray(c.track.detail))) {
+        parts.push(was && was.open ? ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip)
+          : ctx.trackShell(c.track, c.card, c.earlier, () => li.card));
+      }
       ctx.patch(li, [...parts, li.querySelector(':scope > .board-foot')]);
       // The card's own lines from the Board: its Done-when check, stalls, split and the seats the Judge picked
       // (panels/board.js, cardFoot).

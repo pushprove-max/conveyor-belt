@@ -116,6 +116,8 @@ test("a landed card's finding opens the lines its own review read, from the serv
   // Needs you's own box shows a blocked card's last output: its places open the card's last review's lines.
   Object.assign(data.panels.needs.data.cards.blocked[0], { tail: '[P2] a.sh:2–3 slow', track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
+  // Landed today draws a card's steps only once its "Show the time of every step" opens.
+  openEvery(w, panel(w, 'landed').querySelector('details.track-detail'));
   const rows = () => Array.from(panel(w, 'landed').querySelectorAll('li.output-finding'));
   // Bug it catches: the test fired its own toggle and jsdom queued one more, so under load the page read the card's lines
   // twice. A reader's toggle is the one jsdom fires on a later turn: wait for that one, as the page's listener runs first.

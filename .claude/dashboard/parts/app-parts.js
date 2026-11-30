@@ -188,6 +188,16 @@
   }
   // The row n (kept by ctx.list) shows its fresh copy f: its attributes, then its parts (patch).
   function patchRow(n, f) { attrs(n, f); return patch(n, Array.from(f.childNodes)); }
+  // n, on the page, shows f (patchRow) after its draw: a fold filled on its first open (trackShell). The parts that
+  // hold n, n too, keep how they were drawn (made, by mark) with f in place of n, so a row kept by renew whose card did
+  // not change stays as it is at the next redraw, with the focus in it.
+  function refill(n, f) {
+    const was = plain(n.cloneNode(true)), now = plain(f.cloneNode(true));
+    for (let x = n; x; x = x.parentElement) if (typeof x.made === 'string') x.made = x.made.replace(was, () => now);
+    patchRow(n, f);
+    if (typeof n.shell === 'string') n.shell = plain(n.cloneNode(false));
+    return n;
+  }
   // The keyed nodes of box that may move to another parent (key -> node): each key once in box and once in nodes. A key
   // twice on either side is matched only among its own siblings, so a key two lists share never takes a row of the other.
   function movable(box, nodes) {
@@ -303,6 +313,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, earlierLine, marked, renew, patch, patchRow, setText, setAttr, setHidden, setStyle, setData };
+    return { textParts, earlierLine, marked, renew, patch, patchRow, refill, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

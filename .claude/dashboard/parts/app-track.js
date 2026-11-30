@@ -6,10 +6,10 @@
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, now, num, output,
-    parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
+    parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
     verdictSaid, when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
-    now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
+    now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
     testFails, tip, took, verdictSaid, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
@@ -485,12 +485,25 @@
   }
   // A closed "Show the time of every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
   // hidden as trackDetail's is, when it has no step and no earlier attempt to show.
-  function trackShell(t, card, earlier) {
+  // newest (panels/landed.js, panels/needs.js): given, the shell draws its steps in itself on its first open, from the
+  // card newest(det) gives then (the row's card of the last draw, as a kept shell's own card can be an older one), and
+  // keeps them when it closes: it opens again with what it drew. A panel draws an open one again as trackDetail, and a
+  // closed one as its shell (it draws its steps again on its next open). The row's record of how it was drawn takes the
+  // steps drawn in it (refill), so a kept row of Needs you that did not change stays as it is.
+  function trackShell(t, card, earlier, newest) {
     const det = h('details', 'track-detail');
     det.append(h('summary', null, 'Show the time of every step'));
     if (typeof card === 'string') det.dataset.card = card;
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;
+    if (typeof newest === 'function') {
+      det.addEventListener('toggle', () => {
+        if (!det.open || det.querySelector(':scope > ol.timeline')) return;
+        const c = newest(det), full = trackDetail(c.track, c.card, null, c.earlier, repoOf(c), c.repo, undefined, c.testSkip);
+        full.open = true;
+        refill(det, full);
+      });
+    }
     return det;
   }
 

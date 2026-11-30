@@ -328,6 +328,8 @@ test("a review step says what the judge made of it, in flight and landed, and on
   // Its reviews line (its rollout lines stand between it and the first line).
   const reviewed = Array.from(landed.querySelectorAll(':scope > .row-meta')).find((p) => p.textContent.startsWith('Review 1:'));
   assert.deepEqual(said(reviewed), LINES, 'each review of a landed card');
+  // Opened first: the landed timeline is drawn only on its first open, and the check below reads it too.
+  openEvery(w, landed.querySelector('details.track-detail'));
   assert.doesNotMatch(panel(w, 'belt').textContent + panel(w, 'landed').textContent, /judge did not run|judge call failed|review had no finding/,
     'a review the judge did not read says nothing of the judge');
   assert.deepEqual(Array.from(landed.querySelectorAll('.tl-item'), (li) => said(li).join('')), SAID, 'each review step of a landed card');

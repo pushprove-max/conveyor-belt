@@ -3,9 +3,11 @@
 // failing tests; and what draws the eye: the steps at phone width, numbers that count, a new Needs you item marked once.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, SEEN, iso, clone, boot, panel, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText } from './dashboard-view.helpers.mjs';
+import { css, T0, SEEN, iso, clone, boot, panel, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// The steps of blocked card c2-13's "Show the time of every step", opened as a reader opens it: Needs you draws them only then.
+const steps13 = (w) => openEvery(w, panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail')).querySelectorAll('.timeline > li');
 
 // Bug: a build, fix or landing that failed took the card off the belt, and the blocked card's row showed
 // neither the step that failed nor how long it ran.
@@ -116,7 +118,7 @@ test("a card's steps show a NO-GO review's findings and the blocked step's sente
   ];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
-  const items = panel(w, 'needs').querySelectorAll('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
+  const items = steps13(w);
   assert.equal(items.length, 2);
   const [review, stopped] = items;
   assert.equal(review.querySelector('details.tl-review-fold').open, false, 'the review is closed until asked for');
@@ -150,7 +152,7 @@ test('a failed Tests step names the failing files and cases, and keeps its outpu
   ];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
-  const [failed, , timed, stopped] = panel(w, 'needs').querySelectorAll('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
+  const [failed, , timed, stopped] = steps13(w);
   assert.equal(failed.querySelector('.test-sum').textContent, '2 of 41 test files failed');
   const rows = Array.from(failed.querySelectorAll('.test-files > li'));
   assert.deepEqual(rows.map((r) => r.querySelector('.test-file-name').textContent), ['conveyor/conveyor.test.sh', 'tests/b.test.sh'], 'one row a failing file, no passing one');
@@ -188,7 +190,7 @@ test('a failed Tests step that stopped at its first failure names the test files
     failures: { of: 2, timeout: null, files: [{ file: 'a.test.sh', cases: [{ name: 'first', line: 'FAIL [first]: broken' }] }], notRun: ['b.test.sh'] } }];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
-  const [failed] = panel(w, 'needs').querySelectorAll('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
+  const [failed] = steps13(w);
   assert.deepEqual(Array.from(failed.querySelectorAll('.test-case-name'), (c) => c.textContent), ['first'], 'the failed case is named, as before');
   const said = failed.querySelector('.test-notrun');
   assert.ok(said, `the step does not name the files not run: ${failed.textContent}`);
@@ -203,7 +205,7 @@ test('a Tests step the project\'s checks failed shows its recorded reason, not a
   const records = [{ name: 'tests failed', state: 'failed', sec: 3, why: 'the project\'s checks failed; no test file ran', failures: { of: 0, timeout: null, files: [{ file: 'bash .conveyor/test-changed.sh', cases: [] }] } }];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
-  const [step] = panel(w, 'needs').querySelectorAll('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
+  const [step] = steps13(w);
   assert.equal(step.querySelector('.test-sum'), null, 'no "test file failed" line');
   assert.equal(step.querySelector('.detail-why').textContent, 'the project\'s checks failed; no test file ran');
 });
@@ -217,7 +219,7 @@ test("a step's reason draws its backticked code as code spans, not as backticks"
   const records = [{ name: 'kept whole: 5 files', state: 'done', sec: 1, why }];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
-  const [step] = panel(w, 'needs').querySelectorAll('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
+  const [step] = steps13(w);
   const said = step.querySelector('.detail-why');
   assert.deepEqual(Array.from(said.querySelectorAll('code.why-code'), (c) => c.textContent), ['lib/a.sh', 'lib/b.sh'], `the code spans of ${why}`);
   assert.equal(said.textContent, why.replaceAll('`', ''), `the reason ${why} is shown whole, with no backticks`);
@@ -237,7 +239,7 @@ test("a URL that names the card is not shortened as its worktree, so different U
       + "'//example.com/?path=/one/c2-13/log'\n'//example.com/?path=/two/c2-13/log'\nsee /tmp/cards/c2-13/log" }];
   Object.assign(data.panels.needs.data.cards.blocked[0], { track: { ...trackOf('++!...', ''), at: null, records } });
   deliver(w, data);
-  const stopped = panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail .timeline > li');
+  const stopped = steps13(w)[0];
   assert.equal(outText(stopped),
     'https://example.com/cards/c2-13/log\nhttps://other.example.com/cards/c2-13/log\n'
       + 'https://example.com/?path=/one/c2-13/log\nhttps://example.com/?path=/two/c2-13/log\n'
