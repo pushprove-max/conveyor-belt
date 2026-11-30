@@ -127,7 +127,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
   local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false wn wb wk=0 gk='' cpu=0 cpt=0
   [ "${6:-}" != codex ] || cx=true
   # rm only when there is a file to remove (#532: most steps have none).
-  [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }
+  [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
   while :; do
     [ -n "$st" ] || { st=$(jq -cn --arg s "$4" --argjson p "$pid" --arg m "${5:-}" --arg e "${7:-}" --arg w "$was" --slurpfile tl <([ "$4" != test ] || cat "$wt.testlist" 2>/dev/null) --arg b "${TEST_BEFORE:-}" '{step: $s, at: (now | todate), last: null, turns: 0, pid: $p}
       + (if $s == "test" then {progress: (now | todate), files: {run: 0, of: null}, tests: null} + (if $tl[0] | type == "object" then {list: $tl[0]} else {} end)
@@ -140,13 +140,13 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     who=''; kill -0 "$pid" 2>/dev/null && wait -n -p who "$pid" "$timer" 2>/dev/null; rc=$?
     kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null
     [ "$who" != "$pid" ] || break
-    kill -0 "$pid" 2>/dev/null || { wait "$pid"; rc=$?; break; }
+    kill -0 "$pid" 2>/dev/null || { wait "$pid" 2> "$f.wait"; rc=$?; break; }
     [ -n "$who" ] || break
     # A card that gave way (giveway()): once a card took its turn, the live record names it (gaveWay: its issue); no jq while it has no claim (#1542).
     [ -s "${out%.live}.claim" ] && new=$(jq -c --argjson st "$st" 'select(.away == true and (.to | type) == "number" and .to != $st.gaveWay) | $st + {gaveWay: .to}' "${out%.live}.claim" 2>/dev/null) \
       && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
     # A guard that failed twice (guardrun.sh) ends the session, as OpenCode and Codex ignore "continue": false: at the look after the one that saw it (gk), as guardrun.sh records the failure before it gives the session the refusal, which the session reads in between.
-    [ "$4" = test ] || [ ! -s "$wt.guardfail" ] || ! awk -F'\t' '++n[$1] == 2 { f = 1 } END { exit !f }' "$wt.guardfail" || { [ -z "$gk" ] && gk=1 || { kill "$pid" 2>/dev/null; wait "$pid"; rc=$?; break; }; }
+    [ "$4" = test ] || [ ! -s "$wt.guardfail" ] || ! awk -F'\t' '++n[$1] == 2 { f = 1 } END { exit !f }' "$wt.guardfail" || { [ -z "$gk" ] && gk=1 || { kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break; }; }
     if [ "$4" = test ]; then
       mapfile -t logs < <(testlogs "${f%.test}")
       mapfile -t outs < <(find "${f%.test}.testlog" -mindepth 2 -maxdepth 2 -type f -path '*.out/*' 2>/dev/null) # the output a run on slots holds of each file (fileeach()), so a count it prints shows live
@@ -253,8 +253,8 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       new=$(jq -c --argjson t "$seen" '.progress = ($t | todate)' <<<"$st") && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
     fi
     [ $((EPOCHSECONDS - seen)) -ge "$STUCK" ] || continue
-    jq -rn --argjson s "$seen" '$s | todate' > "$wt.stalled"; kill "$pid" 2>/dev/null; wait "$pid"; rc=$?; break
-  done
+    jq -rn --argjson s "$seen" '$s | todate' > "$wt.stalled"; kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break
+  done; WAITSAID='' WAITLOST=''; [ ! -e "$f.wait" ] || { WAITSAID=$(head -n 1 "$f.wait"); ! grep -q 'is not a child of this shell' "$f.wait" || WAITLOST=1; rm -f "$f.wait"; } # what the shell's own wait said (<output file>.wait, read and removed), for session1(): WAITSAID, its first line; WAITLOST=1 when it lost the step's exit status ("pid N is not a child of this shell", exit 127); neither when no wait said anything
   # A run given TEST_GIVEN files that ended between two looks (a fast runner that ran more and exited) is counted once more, whole, and file by file (wideeach()): over the count, it is a wide run all the same.
   [ "$4" != test ] || [ -z "${TEST_GIVEN:-}" ] || [ -e "$wt.wide" ] || wideeach "$wt" "$wk" > /dev/null || { mapfile -t logs < <(testlogs "$wt"); wn=$(testprogress "$f" "${logs[@]}" | jq -r --argjson st "$st" '[.run + (.over // 0), .of // $st.list.files // 0] | max' 2>/dev/null); ! [[ $wn =~ ^[0-9]+$ ]] || [ "$wn" -le "$TEST_GIVEN" ] || echo "$wn" > "$wt.wide"; }
   WATCHED=$st; rm -f "$out" "$out.tmp"; return $rc # WATCHED: the last record of the live file, which goes now, for liveusage() in the caller's shell (codexreview()); empty when none was written
@@ -574,7 +574,7 @@ session1() {
   [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
-  local KEEP bp p rid rd='' rt k; slot_keepwords
+  local KEEP bp p rid rd='' rt k wl ws; slot_keepwords
   # A session that stalls (watch()) is ended and runs once more after REVIEW_PAUSE, as a review with no verdict does
   # (reviewed()), on what it left in the worktree; the stalled try is firstTry on the step's line (BOTHTRIES), its output kept (outfirst(), lib/records.sh) when it has no price to read, for outkeep() (apitries() does the same for each try the API refused), and stalls counts the stalls. A second stall fails the step. Each try starts with no guard failure (<worktree>.guardfail): one of the stalled try does not count against the next.
   # A Claude build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, told RESUMEBRIEF, then the brief, as a session that lost its history still needs the task), not run again from nothing: its line has resumed 1. Only an output that holds an answer of the model (an assistant event whose model is not <synthetic>, the name Claude Code gives the note of an API error no model answered) is resumed: a session cut off before its first answer holds no task, so it runs again from nothing, with the brief. A Claude review fix (step fix, seat fix) resumes the card's last Claude session while its cache is warm (fixresume(), lib/claudelast.sh), on the same fix prompt: its line has resumedFix true; a resumed try with no result runs once more fresh (fixlost()), its line resumeLost true and no resumedFix; a resumed try that stalls runs again fresh, its line still resumedFix true. When the step ends, <worktree>.claudelast holds its session (claudelast()).
@@ -582,7 +582,7 @@ session1() {
   while :; do
     sec=$SECONDS; p=$2 rid='' rt=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx=''; }; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "$agent" = claude ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && jq -Rne 'any(inputs | fromjson? | objects; .type == "assistant" and .message.model? != "<synthetic>")' "$1.out" >/dev/null 2>&1 && rid=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null) && [ -n "$rid" ] && p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$2" rd=1
     builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$!
-    watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec))
+    watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID # watch()'s own wait: lost the exit status, and what it said
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }
     # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (read
     # and removed, as a review's is).
@@ -603,8 +603,8 @@ session1() {
   [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent")
   s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guardrun.sh: blocks the card
   [ -z "$s" ] || { [ "$agent" != claude ] || routedone 1; jq -c --arg st "${3:-build}" '{step: $st} + del(.ok)' <<<"$f" > "$1.spent"; printf '%s\n' "$s"; return 1; }
-  # A session whose last result says it succeeded goes on, its usage or stats read or not (unread says why not).
-  if [ $rc = 0 ] && [ "$(jq -r .ok <<<"$f")" = true ]; then [ "$agent" != claude ] || routedone 1; jq -c 'del(.ok)' <<<"$f"; return 0; fi
+  # A session whose last result says it succeeded goes on, its usage or stats read or not (unread says why not), its exit 0 or lost by the shell alone (wl: watch()'s WAITLOST).
+  if { [ $rc = 0 ] || [ -n "$wl" ]; } && [ "$(jq -r .ok <<<"$f")" = true ]; then [ "$agent" != claude ] || routedone 1; jq -c 'del(.ok)' <<<"$f"; return 0; fi
   # A session that failed still spent its tokens and seconds: block() records them.
   jq -c --arg st "${3:-build}" '{step: $st} + del(.ok)' <<<"$f" > "$1.spent"
   [ -z "$x" ] || [ ! -e "$1.stalled" ] || { echo "stalled twice at ${3:-build}: no progress since $(<"$1.stalled")"; return 1; }
@@ -619,7 +619,7 @@ session1() {
     signinstop "${3:-build}"; printf '%s\n' "$NOSTART_WHY"; return 1
   fi
   [ "$agent" != claude ] || routedone 1
-  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n%s\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")" "$(tail -n 60 "$1.err")"; fi; return 1; }
+  [ $rc = 0 ] || { if [ "$agent" = antigravity ]; then agyfailed "$rc" "$1"; else printf 'session failed (%s)\n' "$(exitsaid "$rc" "$BUILD_TIMEOUT")"; [ -z "$ws" ] || printf 'the shell said: %s\n' "$ws"; printf '%s\n' "$(tail -n 60 "$1.err")"; fi; return 1; } # ws: watch()'s own wait, whose words reach no .err
   echo "session ended with an error result, or with no result"; return 1
 }
 # The exit of a session or review as its reason says it: the timeout is named only when the exit is the timeout's (124).

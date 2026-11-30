@@ -513,9 +513,9 @@
     byId('customize-close').addEventListener('click', () => { show(false); open.focus(); });
     doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); open.focus(); } });
   }
-  // On a phone the head's buttons (Account, the feed's restart, Customize) are one Menu button's list (app.css): a tap
-  // opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button in it leaves it open, so the
-  // restart's second click is in reach. Wider, Menu is not shown and the list is the row of buttons.
+  // On a phone the head's buttons (Account, the feed's restart, Customize, User Guide) are one Menu button's list
+  // (app.css): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button in it leaves it
+  // open, so the restart's second click is in reach. Wider, Menu is not shown and the list is the row of buttons.
   function wireMenu() {
     const box = doc.querySelector('.top-actions'), btn = box && box.querySelector('.top-menu');
     if (!btn) return;

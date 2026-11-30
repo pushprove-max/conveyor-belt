@@ -29,7 +29,9 @@ window.DASH_APP.panel({
   empty(el, ctx) { el.append(ctx.state('empty', 'No health reading yet', 'This checkout names no Conveyor host, and the Board read no usage limit.')); },
   error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read Health', message)); },
   render(el, d, ctx) {
-    const h = ctx.h, rows = [];
+    const h = ctx.h, rows = [], steps = window.DASH_APP.use('health-steps', {});  // a Next step's buttons (parts/health-steps.js)
+    // A project's Last push row: Push landed and Push now as the Dashboard code row has them (below), armed apart from that row's and another project's.
+    const lastPair = (r) => window.DASH_APP.pushPair?.(r, ctx, ctx.redraw, `last:${r.repo}`) || null;
     // When the first kept snapshot shown as new turns a minute old: tick draws the panel again then (an equal part
     // that comes again draws nothing).
     let snapOldAt = Infinity;
@@ -140,21 +142,23 @@ window.DASH_APP.panel({
           plain(`Conveyor ${so.commit.slice(0, 12)} on ${ctx.machine} refuses the pack: ${so.refused || 'its check failed'}`)).next =
           `Run conveyor.sh install-service in the project's checkout on ${ctx.machine}. It starts Conveyor again on ${typeof so.project === 'string' && so.project ? `the project's commit ${so.project.slice(0, 12)}` : "the project's commit"}.`;
       }
+      // Each Last push row with landed cards not pushed has the row's Push landed and Push now: the pair greys a button
+      // that cannot work now and says why, so the row does not guess that from the push's state.
+      const pair = r.unpushed.length ? lastPair(r) : null;
       // A failing push: one line of how long and which check, its output under "Show output".
       if (r.pushFailingSince) {
         const e = r.pushError || {}, line = h('span', 'detail');
         line.append('Push failing for ', ctx.since(r.pushFailingSince, ''), typeof e.check === 'string' && e.check ? `: ${e.check} failed` : '');
         // A failed check's fix card (pushError.fix) that leaves the owner nothing to do (needsYou false) keeps it out of Needs you.
         const fx = e.fix && typeof e.fix === 'object' ? e.fix : null;
-        check(`Last push${of}`, ctx.chip('Failing', 'bad'), line, { tail: e.reason }).next = e.kind !== 'check'
+        check(`Last push${of}`, ctx.chip('Failing', 'bad'), line, { tail: e.reason }, pair).next = e.kind !== 'check'
           ? 'Conveyor tries it again by itself. If a retry fails, it shows in Needs you.'
           : fx && fx.needsYou !== true
-            ? (fx.state === 'landed' ? `Conveyor's fix card ${fx.card} landed, and Conveyor pushes it next.`
-              : `Conveyor's fix card ${fx.card || 'for it'} is ${fx.state === 'queued' ? 'queued' : `at ${fx.state}`}. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Push on landing is on. If it is off, use Push now.`)
+            ? (fx.state === 'landed' ? `Conveyor's fix card ${fx.card} landed. Conveyor pushes it next if Push on landing is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`
+              : `Conveyor's fix card ${fx.card || 'for it'} is ${fx.state === 'queued' ? 'queued' : `at ${fx.state}`}. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Push on landing is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`)
             : 'It is in Needs you. The push waits until a fix lands on main, and Conveyor does not try it again before that.';
       } else if (r.unpushed.length) {
-        check(`Last push${of}`, ctx.chip(`${r.unpushed.length} not pushed`, 'warn'), 'oldest landed', ctx.since(r.unpushed[0].since, ' ago')).next =
-          'Conveyor pushes after each landing. If Push on landing is off, Push landed on the Overview tab pushes them.';
+        check(`Last push${of}`, ctx.chip(`${r.unpushed.length} not pushed`, 'warn'), 'oldest landed', ctx.since(r.unpushed[0].since, ' ago'), pair).next = `Conveyor pushes after each landing. If Push on landing is off, ${steps.pushHow(pair) || 'Push landed on the Overview tab pushes them'}.`;
       } else check(`Last push${of}`, ctx.chip('All pushed', 'ok'), r.lastPushAt ? 'pushed' : 'no push recorded', r.lastPushAt ? ctx.since(r.lastPushAt, ' ago') : null);
       if (r.stuck.length) {
         const halted = r.stuck.filter((s) => s && s.stopped && typeof s.stopped === 'object');
@@ -218,7 +222,7 @@ window.DASH_APP.panel({
           : 'Add them to the test command: the section "Test file times" in conveyor/README.md tells how.');
         check(`Test times${of}`, ctx.chip('Not recorded', 'warn'),
           `the last ${r.untimed === 1 ? 'card test run' : `${r.untimed} card test runs`} recorded no test times${rp ? `; the test command runs ${rp.runner}, and Conveyor cannot read its output` : ''}`,
-          TIMES_SAID.get(r.repo)).next = [words, ' ', timesButton(r.repo, ctx)];
+          steps.said(`times:${r.repo}`)).next = [words, ' ', steps.stepButton(ctx, `times:${r.repo}`, 'Record test times', 'record-times', 'test-settings', ['record-times'], r.repo, 'Not recorded')];
       }
       // The cards the rule Split large issues checked (split: {kept, wouldSplit, split}; conveyor/lib/views.sh SPLITM):
       // how many it kept and would split, and the first-review GO rate and fix rounds of each, side by side.
@@ -294,6 +298,8 @@ window.DASH_APP.panel({
       meter.setAttribute('aria-label', says);
       return meter;
     };
+    // Text, not a button: `cap` takes a new cap, not "one lower", so a button built from the cap this draw read could
+    // raise a cap changed since (on the Rules tab, in another window).
     const SLOW = 'lower cards at once on the Rules tab to slow it.';
     // A machine that pays by API (billing "api") has a week of dollars against its weekly spending cap, not a
     // percent. It shows first; the subscription reading shows beside it only when there is one.
@@ -506,22 +512,6 @@ function timesWords(p) {
   }
   if (p.kind === 'any') return 'No plan fits your test command: Record test times files a card that changes it.';
   return null;
-}
-const TIMES_SAID = new Map();
-function timesButton(repo, ctx) {
-  const b = ctx.h('button', 'btn btn-quiet', 'Record test times');
-  b.type = 'button'; b.dataset.act = 'record-times';
-  b.addEventListener('click', () => {
-    b.disabled = true;
-    TIMES_SAID.delete(repo);
-    ctx.post('control', { action: 'test-settings', args: ['record-times'], repo })
-      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the Board answered ${r.status}`]), () => [false, 'the Board did not answer'])
-      .then(([ok, said]) => {
-        TIMES_SAID.set(repo, ok ? `Done: ${said}` : `Not recorded:${ctx.refusal(said).replace(/\.$/, '')}.`);
-        ctx.redraw();
-      });
-  });
-  return b;
 }
 // The Flaky tests row's ways to the Tests page (parts/tests-actions.js fromAddress()): with a file, its Fix failures
 // button opens that file's row there with the Fix failures preview (?fixfails=<file>), as the row's own button does;

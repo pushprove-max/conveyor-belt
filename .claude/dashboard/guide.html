@@ -1,0 +1,1723 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Conveyor user guide</title>
+<style>
+:root {
+  --bg: #ffffff;
+  --bg-soft: #f6f7fb;
+  --bg-code: #f0f2f8;
+  --text: #161822;
+  --text-muted: #52586b;
+  --border: #dfe3ee;
+  --accent: #4f46e5;
+  --accent-soft: #eef0ff;
+  --green: #15803d;
+  --green-soft: #ecfdf3;
+  --amber: #b45309;
+  --amber-soft: #fffbeb;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1118;
+    --bg-soft: #161924;
+    --bg-code: #1d2130;
+    --text: #eef0f6;
+    --text-muted: #a3aac0;
+    --border: #2a3042;
+    --accent: #8b8cf8;
+    --accent-soft: #1f2240;
+    --green: #4ade80;
+    --green-soft: #112a1d;
+    --amber: #fbbf24;
+    --amber-soft: #2b210e;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #0f1118;
+  --bg-soft: #161924;
+  --bg-code: #1d2130;
+  --text: #eef0f6;
+  --text-muted: #a3aac0;
+  --border: #2a3042;
+  --accent: #8b8cf8;
+  --accent-soft: #1f2240;
+  --green: #4ade80;
+  --green-soft: #112a1d;
+  --amber: #fbbf24;
+  --amber-soft: #2b210e;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text);
+}
+
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.brand-tag {
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+}
+
+.top-links {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.theme-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 0.4rem 0.75rem;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.theme-btn:hover {
+  border-color: var(--accent);
+}
+
+.layout {
+  max-width: 1220px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 2.5rem;
+  padding: 2rem 1.5rem 4rem;
+}
+
+.toc {
+  position: sticky;
+  top: 4.5rem;
+  align-self: start;
+  max-height: calc(100vh - 5.5rem);
+  overflow-y: auto;
+  padding: 1rem 1.1rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.toc-title {
+  margin: 0 0 0.65rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.toc ol {
+  margin: 0;
+  padding-left: 1.15rem;
+  font-size: 0.9rem;
+}
+
+.toc li {
+  margin: 0.35rem 0;
+}
+
+.toc a {
+  color: var(--text);
+}
+
+.toc a:hover {
+  color: var(--accent);
+}
+
+main {
+  min-width: 0;
+  max-width: 78ch;
+}
+
+h1 {
+  margin: 0 0 0.75rem;
+  font-size: 2.15rem;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+
+.lead {
+  font-size: 1.1rem;
+  color: var(--text-muted);
+  margin: 0 0 1.75rem;
+}
+
+h2 {
+  margin: 2.75rem 0 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+  font-size: 1.5rem;
+  line-height: 1.3;
+  scroll-margin-top: 4.75rem;
+}
+
+h3 {
+  margin: 1.75rem 0 0.6rem;
+  font-size: 1.15rem;
+  line-height: 1.35;
+  scroll-margin-top: 4.75rem;
+}
+
+p {
+  margin: 0 0 1rem;
+}
+
+ul, ol {
+  margin: 0 0 1.1rem;
+  padding-left: 1.45rem;
+}
+
+li {
+  margin: 0.4rem 0;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  background: var(--bg-code);
+  padding: 0.14em 0.36em;
+  border-radius: 5px;
+}
+
+pre {
+  margin: 0.65rem 0 1.15rem;
+  padding: 0.85rem 1rem;
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+
+pre code {
+  background: transparent;
+  padding: 0;
+  font-size: 0.88rem;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  margin: 0.75rem 0 1.35rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+
+th, td {
+  text-align: left;
+  vertical-align: top;
+  padding: 0.65rem 0.85rem;
+  border-bottom: 1px solid var(--border);
+}
+
+tr:last-child td {
+  border-bottom: 0;
+}
+
+th {
+  background: var(--bg-soft);
+  font-weight: 600;
+}
+
+td pre {
+  margin: 0.25rem 0;
+  padding: 0.45rem 0.65rem;
+}
+
+.note, .warn, .tip {
+  margin: 1rem 0 1.35rem;
+  padding: 0.9rem 1.05rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+}
+
+.note {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+
+.warn {
+  background: var(--amber-soft);
+  border-left-color: var(--amber);
+}
+
+.tip {
+  background: var(--green-soft);
+  border-left-color: var(--green);
+}
+
+.callout-title {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 0.3rem;
+}
+
+.note p:last-child, .warn p:last-child, .tip p:last-child {
+  margin-bottom: 0;
+}
+
+.steps-band {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin: 0.75rem 0 1.3rem;
+}
+
+.step-pill {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.28rem 0.75rem;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.kbd {
+  display: inline-block;
+  min-width: 1.5em;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84em;
+  padding: 0.1rem 0.4rem;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-soft);
+}
+
+footer {
+  margin-top: 3rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 960px) {
+  .layout {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    padding: 1.25rem 1rem 3rem;
+  }
+
+  .toc {
+    position: static;
+    max-height: none;
+  }
+}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64">
+      <defs>
+        <linearGradient id="cv-grad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#8b8cf8"/>
+          <stop offset="1" stop-color="#4ade80"/>
+        </linearGradient>
+      </defs>
+      <rect x="1.5" y="1.5" width="61" height="61" rx="17" fill="#151821" stroke="url(#cv-grad)" stroke-width="3"/>
+      <path d="M42.5 20.5A16 16 0 1 0 42.5 43.5" fill="none" stroke="url(#cv-grad)" stroke-width="7.5" stroke-linecap="round"/>
+      <rect x="35" y="26.5" width="16" height="11" rx="3" fill="#4ade80"/>
+    </svg>
+    <span>Conveyor user guide</span>
+    <span class="brand-tag">Single user, one computer</span>
+  </div>
+  <div class="top-links">
+    <a class="theme-btn" href="index.html">Board</a>
+    <button type="button" id="theme-toggle" class="theme-btn" aria-label="Switch color theme">Switch theme</button>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="toc" aria-label="Table of contents">
+    <p class="toc-title">Contents</p>
+    <ol>
+      <li><a href="#what-you-need">What you need</a></li>
+      <li><a href="#setup">Setup and services</a></li>
+      <li><a href="#starting-the-foreman">Starting the Foreman</a></li>
+      <li><a href="#commands">Slash commands</a></li>
+      <li><a href="#daily-loop">The daily loop</a></li>
+      <li><a href="#foreman">The Foreman session</a></li>
+      <li><a href="#board-and-units">The Board and /units</a></li>
+      <li><a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a></li>
+      <li><a href="#holds-and-approval">Holds and your approval</a></li>
+      <li><a href="#reviews-and-judge">Reviews, the judge, declined findings and follow-ups</a></li>
+      <li><a href="#self-heals-and-docs">The self-heals list and the docs list</a></li>
+      <li><a href="#tests-in-detail">Tests in detail</a></li>
+      <li><a href="#releases">Releases</a></li>
+      <li><a href="#blocked-cards">What to do when a card is blocked</a></li>
+      <li><a href="#common-mistakes">Common mistakes and the rules added because of them</a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <h1>Conveyor user guide</h1>
+    <p class="lead">Conveyor is a Claude Code plugin that turns your GitHub issues into reviewed, tested commits on your default branch. It runs several projects at once on one Mac or Linux computer for one person.</p>
+
+    <p>Each open GitHub issue enters the belt as one card. Conveyor builds each card in a fresh git worktree, checks lint and Done-when items, and sends the change to a second model for review. A judge rules on the findings. Accepted findings loop through Fix, non-harm findings go to the self-heals list or the docs list, and open harm findings at the end become follow-up cards. Conveyor then runs the tests that cover the change and lands one commit on your default branch.</p>
+
+    <p>By default, landed commits wait until you press <strong>Push landed</strong> or <strong>Push now</strong> on the Board. You can also turn on automatic push or send landed cards to one pull request. A card that needs a person stops in <strong>Needs you</strong> with its work kept while other cards keep moving.</p>
+
+    <p>Conveyor runs several projects at once on one machine. The Board and <code>/units</code> show every project's cards together, while each project keeps its own rules, queue and Foreman. You can pause one project, or pause all projects at once.</p>
+
+    <div class="steps-band" aria-label="Card steps">
+      <span class="step-pill">1. Pick</span>
+      <span class="step-pill">2. Build</span>
+      <span class="step-pill">3. Review and judge</span>
+      <span class="step-pill">4. Fix</span>
+      <span class="step-pill">5. Test</span>
+      <span class="step-pill">6. Land</span>
+      <span class="step-pill">7. Push</span>
+    </div>
+
+    <h2 id="what-you-need">What you need</h2>
+    <p>Conveyor runs on macOS and Linux. Setup checks each required program at its minimum version. It installs missing or older tools with Homebrew on macOS, with <code>apt-get</code> or <code>dnf</code> on Linux, and with <code>npm</code> for the Claude Code and Codex CLIs.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Program</th>
+            <th>Minimum version or state</th>
+            <th>What Conveyor uses it for</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>bash</code></td>
+            <td>5.1 or newer</td>
+            <td>Runs the Conveyor engine and its test runner.</td>
+          </tr>
+          <tr>
+            <td><code>jq</code></td>
+            <td>1.8 or newer</td>
+            <td>Reads and writes card records, snapshots and settings. Apple's <code>/usr/bin/jq</code> 1.7.1 is too old.</td>
+          </tr>
+          <tr>
+            <td><code>git</code></td>
+            <td>Installed</td>
+            <td>Creates card worktrees, rebases changes and lands commits.</td>
+          </tr>
+          <tr>
+            <td><code>flock</code></td>
+            <td>Installed (<code>util-linux</code> on Linux)</td>
+            <td>Locks card records and test slots safely.</td>
+          </tr>
+          <tr>
+            <td>Python 3 and <code>venv</code></td>
+            <td>Python 3 (<code>python3-venv</code> on Debian or Ubuntu)</td>
+            <td>Runs the local Board server and holds <code>ast-grep</code> in its virtualenv.</td>
+          </tr>
+          <tr>
+            <td>GitHub CLI (<code>gh</code>)</td>
+            <td>Signed in</td>
+            <td>Reads issues, updates labels and dependencies, and publishes releases.</td>
+          </tr>
+          <tr>
+            <td>Claude Code CLI</td>
+            <td>2.1.322 or newer (2.1.329+ for card guards), signed in</td>
+            <td>Runs card sessions, the Foreman session and <code>/units</code>. On 2.1.329 and newer, a crashed, timed-out or missing guard blocks the tool call.</td>
+          </tr>
+          <tr>
+            <td>Codex CLI</td>
+            <td>Signed in (optional if you remove Codex models)</td>
+            <td>Runs the default second-model reviewer and optional Codex builder models. Without it, the reviewer runs on Claude.</td>
+          </tr>
+          <tr>
+            <td><code>openssl</code></td>
+            <td>OpenSSL 1.1.1+ or macOS LibreSSL</td>
+            <td>Creates the local HTTPS certificate for the Board.</td>
+          </tr>
+          <tr>
+            <td>macOS GNU tools</td>
+            <td>Homebrew <code>coreutils</code>, <code>findutils</code>, <code>gnu-sed</code>, <code>grep</code></td>
+            <td>Provides consistent command options on macOS.</td>
+          </tr>
+          <tr>
+            <td><code>ast-grep</code></td>
+            <td>Installed by setup in the Board virtualenv</td>
+            <td>Lets Claude Code sessions search code by syntax instead of plain text.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Setup checks the first copy of each program on Conveyor's <code>PATH</code>. On macOS, Conveyor, its service and the Board place Homebrew's folders before <code>/usr/bin</code>. A newer copy in another folder does not count. To install the Homebrew packages yourself on macOS, run:</p>
+    <pre><code>brew install bash jq coreutils findutils gnu-sed grep flock</code></pre>
+
+    <h3>Supported CLIs and optional tools</h3>
+    <p>Conveyor runs Builder, Reviewer, Judge and Tests seats across four CLIs: <strong>Claude Code</strong>, <strong>Codex</strong>, <strong>OpenCode</strong> and <strong>Antigravity</strong> (<code>agy</code>). Setup installs Claude Code and Codex. Four optional tools extend Conveyor if you choose them:</p>
+    <ul>
+      <li>OpenCode 1.x lets you assign a seat to an OpenCode model. Setup does not install it. Install it with <code>npm install -g opencode-ai</code>, then sign in with <code>opencode auth login</code> or add provider keys in <code>$HOME/.config/opencode/opencode.json</code>. OpenCode reviews and judge calls are read-only.</li>
+      <li>The Antigravity CLI (<code>agy</code>) lets you assign any of the four seats to a model listed by <code>agy models</code>. Setup does not install it. Sign in once by running <code>agy</code> in a terminal, or set <code>modelProvider</code> to <code>gemini</code> in <code>$HOME/.gemini/antigravity-cli/settings.json</code> with <code>GEMINI_API_KEY</code>. An <code>agy</code> session needs <code>node</code> for card guards through <code>.agents/hooks.json</code>. A project that tracks its own <code>.agents/hooks.json</code> or symlinks <code>.agents</code> cannot run <code>agy</code> sessions. Antigravity reviewer, judge and Tests sessions are read-only.</li>
+      <li>The <code>mattpocock-skills</code> plugin from the official Claude marketplace is read by <code>/conveyor-belt:plan</code>. Setup offers to install it when it is missing.</li>
+      <li>Serena (<code>serena-agent</code>, installed with <code>uv</code>) gives Claude card sessions symbol search without reading whole files. Setup can install it and enable it for Build, Fix and Test fix sessions.</li>
+    </ul>
+
+    <h3>Built-in language support</h3>
+    <p>Conveyor works with any repository whose tests run from the shell. It also includes built-in single-file test runners and coverage-based test maps.</p>
+    <p>When <code>.conveyor/project.json</code> sets no <code>test.fileCommand</code>, Conveyor runs each test file with its built-in runner for JavaScript and TypeScript (<code>node --test</code>, Vitest, Jest, <code>bun test</code>), Python (<code>pytest</code>), Go (<code>go test</code>), Rust (<code>cargo test</code>), Ruby (<code>rspec</code>), Java, Kotlin and Groovy (Gradle or Maven through <code>gradlew</code> or <code>mvnw</code>), C# (<code>dotnet test</code>), Swift (<code>swift test</code>), PHP (PHPUnit), Elixir (<code>mix test</code>), Dart and Flutter (<code>flutter test</code> or <code>dart test</code>), and C and C++ (CTest in a CMake <code>build/</code> folder).</p>
+    <p>Built-in coverage test maps support Node (V8 coverage), Python (<code>coverage.py</code>), Go (<code>go test -coverprofile</code>), Rust (<code>cargo llvm-cov</code>) and Ruby (SimpleCov). Other languages can use a custom <code>test.map</code> file (JSON or area lines like <code>.conveyor/engine-areas.json</code>), <code>.conveyor/test-links.json</code>, or file-name matching.</p>
+
+    <h2 id="setup">Setup and services</h2>
+
+    <h3>Install the plugin</h3>
+    <p>Open Claude Code and run these two commands in order to install the newest published release of Conveyor:</p>
+    <ol>
+      <li>Add the plugin marketplace.</li>
+    </ol>
+    <pre><code>/plugin marketplace add pushprove-max/conveyor-belt</code></pre>
+    <ol start="2">
+      <li>Install the plugin.</li>
+    </ol>
+    <pre><code>/plugin install conveyor-belt@conveyor-belt</code></pre>
+
+    <p>The plugin does nothing in a repository until you run setup there. To update the plugin later, run this command in Claude Code (or turn on auto-update in the plugin menu):</p>
+    <pre><code>/plugin marketplace update conveyor-belt</code></pre>
+
+    <h3>Set up each project</h3>
+    <p>Open Claude Code in a project's main checkout and run:</p>
+    <pre><code>/conveyor-belt:setup</code></pre>
+
+    <p>To run several projects on this computer, run <code>/conveyor-belt:setup</code> in each project's main checkout. Setup adds every project to this machine's host file so the single background service and the Board serve them together. You can run setup again later because it changes only what is missing.</p>
+    <ol>
+      <li>Name who approves a change that customers or staff will see. Then enter your product code path prefixes and your test command.</li>
+      <li>Choose whether to run a first test-speed survey and whether to enable Serena for code search.</li>
+      <li>Choose whether to apply lean settings on this computer. Lean settings disable Claude Code prompt suggestions and away summaries, cap skill descriptions at 400 characters, and disable Serena's web dashboard after backing up your config files.</li>
+      <li>Confirm the test file patterns setup finds from your runner config. Confirm setting <code>test.fileCommand</code> so each card can run its test files alone.</li>
+      <li>Answer yes when setup offers to build the test map. Setup runs your full suite once with your language's coverage tool and writes <code>.conveyor/test-map.json</code>.</li>
+      <li>Choose whether to create a Fast lane worktree for hand edits and a Research lane worktree for read-only exploration.</li>
+      <li>Tell setup how fresh card worktrees get installed dependencies. Link ignored folders such as <code>node_modules</code> or <code>.venv</code> with <code>linkFromMain</code>, or set an install command such as <code>npm ci</code> in <code>worktree.setup</code> if cards edit lockfiles.</li>
+      <li>Configure lint commands, ready linter entries (for <code>shellcheck</code>, <code>ruff</code> or ESLint when their config exists), and an optional file-length limit with <code>.conveyor/size-exempt.txt</code>.</li>
+      <li>Choose a second CLI route (local proxy or provider API key) if setup finds one, or stay on your CLI subscription login. Keep keys in Claude Code settings or in a mode-600 key file, never only in your shell environment, because the background service starts with a bare environment.</li>
+      <li>Accept writing <code>CLAUDE.md</code> and <code>AGENTS.md</code> in your main checkout if either is missing. Say yes when setup offers to commit <code>.conveyor/project.json</code> on your default branch because cards read the pack from there.</li>
+      <li>Answer yes to start Conveyor as this computer's service and yes to start the Board. To start either one later, run <code>/conveyor-belt:setup</code> again and answer yes.</li>
+    </ol>
+
+    <p>Setup writes two configuration files. Your project settings live in <code>.conveyor/project.json</code> (the pack) inside the repository. This computer's settings live in <code>$HOME/.config/conveyor/host.json</code> (the host file). Setup also adds <code>/conveyor/state/</code> to <code>.git/info/exclude</code>, creates the GitHub labels your pack names, and runs Conveyor's doctor check at the end.</p>
+
+    <p>New projects start with every open issue held and new issues set to start held. That prevents the first loop from queueing your entire backlog by surprise.</p>
+
+    <h3>Confirm rules on the Board and check with doctor</h3>
+    <p>After setup finishes, open the Board at <code>https://localhost:&lt;port&gt;/</code> and go to the <strong>Rules</strong> tab. Until you confirm the project rules, the setup wizard sits above the panels. Under <strong>Start from a preset or a project</strong>, pick the defaults, a saved preset or another project on this machine. Review each step, adjust any rule, and click <strong>Finish</strong>.</p>
+
+    <p>Setup installs the newest published release of the engine under <code>$HOME/.local/share/conveyor/versions/&lt;commit&gt;</code>. Shell commands in this guide run that release's <code>conveyor/conveyor.sh</code> from your project checkout (shown here as <code>conveyor.sh</code>). Whenever a tool is missing or something looks wrong, run the doctor check:</p>
+    <pre><code>conveyor.sh doctor</code></pre>
+
+    <p>Doctor prints the active engine commit and checks every required tool at its minimum version, naming what it found and where. It tests CLI sign-ins (including <code>agy</code> when installed), checks each role's route and key location, and checks a sample worktree for missing dependency folders. It also checks whether a Claude reviewer or judge sends back an empty answer. When something needs attention, doctor warns about missing <code>ast-grep</code> or <code>mattpocock-skills</code>, test files with no single-file runner, unlisted <code>models.allowed</code> entries, obsolete host keys (<code>maxLoad</code>, <code>minFreeMemMB</code>, <code>pressure</code>), or a second loop running beside the machine's.</p>
+
+    <h3>How the background services run on macOS and Linux</h3>
+    <p>One background service, <code>conveyor-machine</code>, runs the Conveyor loop for every project in your host file. A second user service runs the local Board. Answer yes in <code>/conveyor-belt:setup</code> to install and start both.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Operating system</th>
+            <th>Conveyor loop service</th>
+            <th>Board service</th>
+            <th>Service manager commands Conveyor uses</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>macOS</td>
+            <td><code>launchd</code> agent (<code>conveyor-machine</code>)</td>
+            <td><code>launchd</code> agent (<code>$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist</code>)</td>
+            <td>Setup runs <code>launchctl</code> bootout and bootstrap. <code>machine-restart</code> runs <code>launchctl</code> kickstart.</td>
+          </tr>
+          <tr>
+            <td>Linux</td>
+            <td><code>systemd</code> user unit (<code>conveyor-machine.service</code>)</td>
+            <td><code>systemd</code> user unit (<code>$HOME/.config/systemd/user/dashboard.service</code>)</td>
+            <td>Setup and <code>machine-restart</code> restart the user unit through <code>systemctl</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="warn">
+      <span class="callout-title">Do not restart the service while cards are running</span>
+      <p>Restarting the service abruptly while a card is in flight stops the card, and Conveyor picks it up again later with its work kept. While a release suite is running, setup and the engine update step refuse to restart the service so they do not kill the release run.</p>
+    </div>
+
+    <p>To restart the service without interrupting any running card, run:</p>
+    <pre><code>conveyor.sh machine-restart</code></pre>
+
+    <p>Conveyor stops picking new cards, waits up to 120 minutes for active cards to finish, restarts the service once, and starts picking again. To cancel a waiting restart, run:</p>
+    <pre><code>conveyor.sh machine-restart --cancel</code></pre>
+
+    <p>To force an immediate restart and requeue active cards with their work kept, run:</p>
+    <pre><code>conveyor.sh machine-restart --now</code></pre>
+
+    <h3>Engine updates</h3>
+    <p>By default, a new pack sets <code>"plugin": {"follow": "releases"}</code> so your project takes each new published <code>vX.Y.Z</code> release automatically about once a minute. You can also follow <code>main</code> with <code>{"follow": "main"}</code>, or pin an exact commit with <code>{"commit": "&lt;full commit id&gt;"}</code>. When a new engine commit arrives, an active card finishes its current step on the old engine. It then continues from its next step on the new engine without re-running passed steps.</p>
+
+    <p>To move the service to a newer engine commit by hand without stopping any running card, follow these steps:</p>
+    <ol>
+      <li>Click <strong>Pause all projects</strong> in the Board's machine head so no new card starts.</li>
+      <li>Wait for running cards to end and restart the service.</li>
+    </ol>
+    <pre><code>conveyor.sh machine-restart</code></pre>
+    <ol start="3">
+      <li>Take the newest engine commit in your project checkout.</li>
+    </ol>
+    <pre><code>conveyor.sh take wait</code></pre>
+    <ol start="4">
+      <li>Update the service definition to the new commit.</li>
+    </ol>
+    <pre><code>conveyor.sh install-service</code></pre>
+    <ol start="5">
+      <li>Resume all projects in the Board's machine head.</li>
+    </ol>
+
+    <h3>Uninstall Conveyor</h3>
+    <p>To remove Conveyor from your computer, follow these steps:</p>
+    <ol>
+      <li>Stop the loop service and delete its unit or agent file. On Linux:</li>
+    </ol>
+    <pre><code>systemctl --user disable --now conveyor-machine.service</code></pre>
+    <p>On macOS:</p>
+    <pre><code>launchctl bootout gui/$(id -u)/conveyor-machine</code></pre>
+    <ol start="2">
+      <li>Stop the Board service and delete its unit or plist file. On Linux:</li>
+    </ol>
+    <pre><code>systemctl --user disable --now dashboard.service</code></pre>
+    <p>On macOS:</p>
+    <pre><code>launchctl bootout gui/$(id -u)/com.conveyor.dashboard</code></pre>
+    <ol start="3">
+      <li>Uninstall the plugin in Claude Code.</li>
+    </ol>
+    <pre><code>/plugin uninstall conveyor-belt@conveyor-belt</code></pre>
+    <ol start="4">
+      <li>Remove installed engine commits and the host file.</li>
+    </ol>
+    <pre><code>chmod -R u+w ~/.local/share/conveyor && rm -rf ~/.local/share/conveyor ~/.config/conveyor</code></pre>
+    <ol start="5">
+      <li>Delete <code>.conveyor/</code>, <code>conveyor/state/</code> and the <code>conveyor-cards</code> folder beside each project checkout.</li>
+    </ol>
+
+    <h2 id="starting-the-foreman">Starting the Foreman</h2>
+    <div class="note">
+      <span class="callout-title">Setup does not start the Foreman</span>
+      <p>The initial setup command installs Conveyor and the Board, but it does not configure or start a Foreman session. Each project keeps its own Foreman. You set up the Foreman once in a project's main checkout and then claim the role in a Claude Code session there.</p>
+    </div>
+
+    <p>Follow these steps to start a project's Foreman:</p>
+    <ol>
+      <li>Open Claude Code in the project's main checkout (not a worktree) and set up the Foreman once.</li>
+    </ol>
+    <pre><code>/conveyor-belt:setup --foreman</code></pre>
+    <p>This configures the Foreman hooks and sets <code>CLAUDE_CODE_PROMPT_CACHE_TTL</code> to <code>1h</code> in <code>.claude/settings.local.json</code> so the Foreman keeps a 1-hour prompt cache. If your session started with a 5-minute cache, restart Claude Code once to get the 1-hour cache.</p>
+    <ol start="2">
+      <li>In a Claude Code session in the main checkout, claim the Foreman role.</li>
+    </ol>
+    <pre><code>/conveyor-belt:foreman</code></pre>
+    <p>The session replies with <code>This session is now the Foreman:</code> and names itself <code>&lt;project&gt; - foreman</code>. It starts its background waiter and watchers, then opens the Board in your default browser at <code>https://localhost:&lt;port&gt;/</code> (starting the Board first if needed).</p>
+
+    <p>The session keeps the Foreman role when you continue it, resume it, or run <code>/clear</code> inside it until you end it or another session takes over. To end the Foreman role in that session, run:</p>
+    <pre><code>/conveyor-belt:foreman off</code></pre>
+
+    <h2 id="commands">Slash commands</h2>
+    <p>Conveyor provides six <code>/conveyor-belt</code> slash commands and the <code>/units</code> view inside Claude Code.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Command</th>
+            <th>Where to run</th>
+            <th>What it does</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><pre><code>/conveyor-belt:setup</code></pre></td>
+            <td>Project checkout</td>
+            <td>Installs missing requirements, writes <code>.conveyor/project.json</code> and the host file, offers a fast lane, research lane and test map, starts the services, and runs the doctor check.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:setup --foreman</code></pre></td>
+            <td>Main checkout</td>
+            <td>Runs setup and configures the Foreman hooks and 1-hour prompt cache.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:setup --survey</code></pre></td>
+            <td>Project checkout</td>
+            <td>Asks whether to file a test-speed survey issue that measures every test file alone and names the slow ones.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:setup --pin</code></pre></td>
+            <td>Project checkout</td>
+            <td>Pins a new project to the current plugin commit instead of following releases.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:foreman</code></pre></td>
+            <td>Main checkout</td>
+            <td>Makes the current Claude Code session the project's Foreman and opens the Board.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:foreman off</code></pre></td>
+            <td>Foreman session</td>
+            <td>Ends the Foreman role for the current session. It stays off after <code>/clear</code>.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:away</code></pre></td>
+            <td>Foreman session</td>
+            <td>Tells the Foreman you are away so it works by your own away rules file named in <code>foreman.away</code> in the host file. Conveyor ships no default away rules.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:review [base] [focus]</code></pre></td>
+            <td>Project checkout or Fast lane</td>
+            <td>Runs one Codex adversarial pass on commits since <code>base</code> (default branch by default), then runs Codex review rounds and fixes until no P0 to P2 finding remains. In the Fast lane, it previews changes without landing.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:plan &lt;what you want to do&gt;</code></pre></td>
+            <td>Project checkout</td>
+            <td>Recommends which skill or ordered skills from <code>mattpocock-skills</code> fit your goal and shows what to type without starting the work. Offers to install the plugin if missing.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:auto on</code></pre></td>
+            <td>Foreman session</td>
+            <td>Turns on Auto mode. The Foreman decides every open decision that has a recommended option by your recorded rulings and profile, except items in <code>auto.reserved</code>.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:auto narrow</code></pre></td>
+            <td>Foreman session</td>
+            <td>Turns on narrow Auto mode. The Foreman decides only formalities where you already gave the same answer before.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:auto off</code></pre></td>
+            <td>Foreman session</td>
+            <td>Turns Auto mode off, returns all decisions to you, and summarizes what Auto decided while it was on.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/conveyor-belt:auto</code></pre></td>
+            <td>Foreman session</td>
+            <td>Prints the current Auto mode status.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/units</code></pre></td>
+            <td>Any session in the project</td>
+            <td>Prints the live belt for every project on this machine, Needs you, queue, metrics, test map, Foreman state and landed cards right in Claude Code.</td>
+          </tr>
+          <tr>
+            <td><pre><code>/units pane on</code></pre><pre><code>/units pane off</code></pre></td>
+            <td>Any session in the project</td>
+            <td>Turns the live <code>Conveyor</code> side pane and its notification toasts on or off for the current session.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="daily-loop">The daily loop</h2>
+    <p>Day-to-day work with Conveyor follows four steps: file, approve, watch and land.</p>
+
+    <h3>Release your first issue</h3>
+    <p>Setup holds every open issue and starts new issues held by default, so Conveyor builds nothing until you release one.</p>
+    <ol>
+      <li>Open the Board's <strong>Overview</strong> tab and find an issue in the <strong>Held (not built)</strong> column of <strong>Held and queued issues</strong>.</li>
+      <li>Press <strong>Queue</strong> on that issue, or drag it to <strong>Queue (builds next)</strong>, to release it.</li>
+      <li>Watch the card in <strong>On the belt</strong> as it moves through Build, Review, Fix and Test until it lands one commit on your default branch. With <strong>Push on landing</strong> Off (the default), the landed card leaves the belt and shows in <strong>Landed today</strong> and <strong>Push and tests</strong>.</li>
+      <li>In <strong>Push and tests</strong>, press <strong>Push landed</strong> to run the full test suite and push the commit. The push closes the GitHub issue.</li>
+    </ol>
+
+    <h3>Writing issues and pushing landed work</h3>
+    <ol>
+      <li>File an issue on GitHub, or ask the Foreman to draft and file it. Include one <code>## Done when</code> section with bulleted outcomes (<code>- &lt;checkable result&gt;</code>) and a <code>Benefit:</code> or <code>Guards:</code> line. For a bug fix, add a <code>## Cause</code> section and a <code>Bug error:</code> line with the exact failure text. When you include a <code>## What to build</code> section, add a <code>## Design</code> section that settles open choices.</li>
+      <li>Approve and release the issue by pressing <strong>Queue</strong> (or dragging it to <strong>Queue (builds next)</strong>) in <strong>Held and queued issues</strong> on Overview.</li>
+      <li>Watch the belt in the <code>/units</code> side pane or in <strong>On the belt</strong> on Overview. Conveyor picks the issue in a free lane, creates a fresh git worktree, builds the change, runs lint and prechecks, and tests changed files before review. A second model reviews the diff, a fix session addresses accepted findings, the Test step verifies the change, and Conveyor lands one commit on your default branch.</li>
+      <li>Push what landed. In <strong>Push and tests</strong>, click <strong>Push landed</strong> to run the full test suite and push when green. For a small change, click <strong>Push now</strong> to push without the full suite: it runs your pre-push hook, and, with <strong>Push after a combined test run</strong> On, the tests its rule names (the linked tests, or all files). On the <strong>Rules</strong> tab under <strong>Landing and push</strong>, you can turn <strong>Push on landing</strong> On, batch pushes with <strong>Push after a combined test run</strong>, or collect landed cards in one pull request from <code>conveyor/landing</code> with <strong>Send landed cards to</strong>.</li>
+    </ol>
+
+    <h3>Large work and optional lanes</h3>
+    <p>Large work fits better as a parent issue with smaller parts than as one huge card. Conveyor supports two ways to break up big issues:</p>
+    <ul>
+      <li>Attach existing smaller issues as GitHub sub-issues of a parent issue, or create held parts in order with <code>Depends on:</code> links between them. Conveyor never builds the parent issue and closes it automatically once all parts land or close.</li>
+      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Which issues to build</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. If a card's diff grows too wide during build, the judge can also keep the core change and split the rest into follow-up slices.</li>
+    </ul>
+
+    <p>To attach existing issues as sub-issues of a parent issue, run:</p>
+    <pre><code>conveyor.sh parts 100 101 102</code></pre>
+
+    <p>When you want to make a quick edit by hand without leaving Conveyor's review and test gates, use the Fast lane. It creates a separate worktree that never pushes directly. You preview with the card reviewer (or <code>/conveyor-belt:review</code>) and land the branch as a regular card:</p>
+    <pre><code>conveyor.sh lane fast create</code></pre>
+    <pre><code>conveyor.sh lane fast review</code></pre>
+    <pre><code>conveyor.sh lane fast land</code></pre>
+    <pre><code>conveyor.sh lane fast reset</code></pre>
+
+    <p>For read-only investigation with no network access, create a Research lane:</p>
+    <pre><code>conveyor.sh lane research create</code></pre>
+
+    <h2 id="foreman">The Foreman session</h2>
+    <p>Each project keeps its own Foreman: a long-running Claude Code session in that project's main checkout. Its watchers monitor the belt in the background and wake the Foreman only when something needs attention.</p>
+
+    <h3>What wakes the Foreman</h3>
+    <ul>
+      <li>A card blocks, waits for your yes on a visible change, or stays blocked 30 minutes after its first wake (then hourly until answered or resolved).</li>
+      <li>A push fails, or a card waits on another card or on a red main longer than <code>foreman.waitWake</code> (10 minutes by default).</li>
+      <li>A process of the engine or a card stops with state <code>T</code>, or the machine fails tests on main with no code change explaining it.</li>
+      <li>A card the Foreman waits on lands, a release or full-test run ends, or the belt stays idle for two polls in a row.</li>
+      <li><code>gh</code> loses sign-in or GitHub fails to answer for three polls in a row.</li>
+    </ul>
+
+    <p>Ordinary step moves (such as Build to Review) do not wake the Foreman. While the Foreman is idle, its waiter sends a short keepalive turn every 50 minutes (up to 10 times) so the 1-hour prompt cache stays warm. If a keepalive misses the cache, keepalives pause until you talk to the Foreman again.</p>
+
+    <h3>Checking whether the Foreman is listening</h3>
+    <p>In <code>/units</code> and its side pane, check the Foreman line under the header (and check <strong>Projects and Foremen</strong> on the Board's Rules tab to see every project's Foreman together). Green <strong>Foreman listening</strong> means this session holds the role and its waiter and four watchers (<code>conveyor</code>, <code>limit</code>, <code>alerts</code>, <code>idle</code>) are running. Amber <strong>Foreman not listening</strong> prints the reason, such as <code>not the Foreman session</code>, <code>waiter starting again</code>, <code>waiter down</code> or <code>watcher down</code>. Sending a message to the Foreman restarts a stopped waiter automatically. Check <code>waiter.log</code> and <code>conveyor-polls.log</code> in the Foreman folder when a wake arrives late.</p>
+
+    <h3>"Foreman has it" notes and Foreman files</h3>
+    <p>When the Foreman starts investigating or fixing a blocked card, it writes a short note on that card. That moves the card out of <strong>NEEDS YOU</strong> and into <strong>FOREMAN HAS IT</strong> on both <code>/units</code> and the Board so you know it is already handled. When the Foreman needs your answer to a picker question, it marks the note with <code>--ask</code> so the card stays in Needs you with <code>Waits for your answer:</code>. Notes clear automatically when the card moves or within 5 minutes if the Foreman session ends.</p>
+
+    <p>The Foreman keeps its state and rules in the <code>foreman</code> folder inside the project's state directory. To print that path, run:</p>
+    <pre><code>conveyor.sh state-dir</code></pre>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>File</th>
+            <th>Purpose</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>state.md</code></td>
+            <td>Open items the Foreman tracks across restarts. Lines starting with <code>- DONE</code> move to a dated archive file at the next start.</td>
+          </tr>
+          <tr>
+            <td><code>rules.md</code></td>
+            <td>Your project-specific Foreman rules, loaded at session start after the built-in rules on working with the owner.</td>
+          </tr>
+          <tr>
+            <td><code>rulings.jsonl</code></td>
+            <td>Log of your past decisions and picker answers. The Foreman checks it before asking the same question twice.</td>
+          </tr>
+          <tr>
+            <td><code>owner-way.md</code></td>
+            <td>Optional written profile of how you decide, built from your ruling log. Auto mode treats items under <code>Never decide; ask</code> and <code>Hard lines</code> as reserved.</td>
+          </tr>
+          <tr>
+            <td><code>plugin-bugs.md</code></td>
+            <td>Problems the Foreman spotted in Conveyor itself. The Board's Health panel shows these with a button to file or dismiss them.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Auto mode and standing approvals</h3>
+    <p>When you want the Foreman to answer routine open decisions while you step away, turn on Auto mode in the Foreman session:</p>
+    <pre><code>/conveyor-belt:auto on</code></pre>
+    <p>To limit Auto mode to formalities you have already answered before, run:</p>
+    <pre><code>/conveyor-belt:auto narrow</code></pre>
+
+    <p>Every decision Auto makes is logged under <code>auto/</code> in the state folder with the question, choice, reason and reversibility. Auto never decides anything matching <code>auto.reserved</code> in your pack or your profile's hard lines. By default, <code>auto.reserved</code> protects production deploys, deletes, new feature flags, security and password settings, configured product values, and licence or consent questions. Auto also never touches visible-change approvals or main-red fix cards.</p>
+
+    <p>For routine steps you always approve even with Auto off, turn on individual standing approval switches on the Board's <strong>Rules</strong> tab under <strong>Done without asking</strong>:</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Standing switch</th>
+            <th>What happens without asking</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Requested fix</strong></td>
+            <td>When you report a bug or ask for a fix, the Foreman files the issue and releases it into the queue at once.</td>
+          </tr>
+          <tr>
+            <td><strong>Review follow-up</strong></td>
+            <td>A review follow-up of a card you approved enters the queue automatically when it only finishes or corrects that card's own change. Pipeline files are included unless a reserved word appears.</td>
+          </tr>
+          <tr>
+            <td><strong>Release check</strong></td>
+            <td>When a check fails in a release you requested, the Foreman files one fix card per failure with <code>Release fix: &lt;version&gt;</code> so the release resumes once they land.</td>
+          </tr>
+          <tr>
+            <td><strong>Fixed block</strong></td>
+            <td>When a landed fix removes the cause of a blocked card, the Foreman adds <code>Depends on: #&lt;fix&gt;</code> and runs a fresh retry.</td>
+          </tr>
+          <tr>
+            <td><strong>Review retry</strong></td>
+            <td>Retries a card blocked by a review finding once automatically without waking the Foreman, skipping cards with <code>auto.reserved</code> words or profile items. With Auto on, a second identical review block lands the kept patch and files the finding as a follow-up.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="board-and-units">The Board and /units</h2>
+    <p>Conveyor gives you two live views of every project running on your machine: a local web page called the Board and a terminal view called <code>/units</code> inside Claude Code.</p>
+
+    <h3>Opening, navigating and pausing projects on the Board</h3>
+    <p>The Board runs locally over HTTPS at <code>https://localhost:&lt;port&gt;/</code>. By default, <strong>No login on this device</strong> is On, so opening it from localhost on your computer logs you in immediately with no password. When you start a Claude Code session in a Conveyor project, the Board opens automatically once per session unless you turn <strong>Open at start</strong> Off in <strong>Customize</strong>.</p>
+
+    <p>The machine bar at the top lets you steer one project or all projects together:</p>
+    <ul>
+      <li>Use <strong>Show</strong> to pick <strong>All projects</strong> or one specific project. With <strong>All projects</strong> selected, cross-project views (such as <strong>On the belt</strong>, <strong>Needs you</strong>, <strong>Landed today</strong>, <strong>Metrics</strong> and <strong>3D View</strong>) show every project's cards together. Single-project panels (<strong>Pause and stop</strong>, <strong>Held and queued issues</strong>, <strong>All open issues</strong>, <strong>Push and tests</strong>, <strong>Queue forecast</strong>, and the <strong>Rules</strong>, <strong>Tests</strong> and <strong>Benchmarks</strong> tabs) prompt you to pick a project first.</li>
+      <li>Use <strong>Pause all projects</strong> in the machine head to pause every project on the machine at once. To pause just one project while others keep building, pick that project and click <strong>Pause &lt;project&gt; after current</strong> (or <strong>Stop now and requeue N cards</strong>) in <strong>Pause and stop</strong>.</li>
+      <li>Open <strong>Projects and Foremen</strong> on the <strong>Rules</strong> tab to see every project's state line, open its Board or rules directly, and check every Foreman together.</li>
+    </ul>
+
+    <p>The top bar also shows live tiles (<strong>Cost today</strong>, <strong>Cost, 7 days</strong>, <strong>Cost per landed card</strong>, <strong>Cards building</strong>, <strong>Waiting to build</strong>, <strong>Landed today</strong> and <strong>Needs you</strong>) and a status chip (<strong>Live</strong>, <strong>Polling</strong>, <strong>Stale</strong>, <strong>No data</strong> or <strong>Feed stopped</strong>). Click <strong>Customize</strong> to show or hide panels (Needs you cannot be hidden), change panel widths, drag panels to reorder them, or switch clock and date formats. If the feed ever stalls, click <strong>Restart the Board's feed</strong> twice.</p>
+
+    <p>Keyboard shortcuts work anywhere outside text fields:</p>
+    <ul>
+      <li>Press <span class="kbd">1</span> to <span class="kbd">6</span> to jump to Overview, 3D View, Rules, Tests, Self-heals or Benchmarks.</li>
+      <li>Press <span class="kbd">n</span> to jump to Needs you.</li>
+      <li>Press <span class="kbd">/</span> to focus the filter in Held and queued issues.</li>
+      <li>Press <span class="kbd">?</span> to open the shortcut list, and <span class="kbd">Escape</span> to close it.</li>
+    </ul>
+
+    <h3>The six tabs of the Board</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Tab</th>
+            <th>What it shows and what you do there</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Overview</strong></td>
+            <td>The live control page. Its 14 panels are <strong>Pause and stop</strong>, <strong>Needs you</strong>, <strong>Health</strong> (system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside, Work now), <strong>On the belt</strong> (active cards, lane tags, steps, model and effort, Done-when progress), <strong>Lanes</strong>, <strong>Held and queued issues</strong> (drag ordering, parent progress bars, <code>Depends on</code> editor), <strong>All open issues</strong>, <strong>Push and tests</strong> (Push landed, Push now, Run full test suite, Merge PR, live push log), <strong>Metrics</strong>, <strong>Cost</strong> (spend by card group, Judge replay), <strong>Landed today</strong> (commits, rollout lines, File on GitHub), <strong>Release</strong>, <strong>Declined findings</strong>, and <strong>Queue forecast</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>3D View</strong></td>
+            <td>Draws the belt as a live 3D factory floor. Cards travel across Build, Review, Fix, Test, Land and Push tracks, with blocked cards and pending approvals in red below. Click any card to inspect its steps, review rounds, reason and cost.</td>
+          </tr>
+          <tr>
+            <td><strong>Rules</strong></td>
+            <td>Holds everything you configure once: the initial repository setup wizard (until finished), <strong>Presets</strong> (save, diff, apply, export, import and undo rule sets), the <strong>Rules</strong> panel across five groups (<strong>Models</strong>, <strong>Limits</strong>, <strong>Which issues to build</strong>, <strong>Landing and push</strong>, <strong>Done without asking</strong>), <strong>Projects and Foremen</strong>, and <strong>Model prices</strong> (built-in prices, custom overrides, aliases and added models).</td>
+          </tr>
+          <tr>
+            <td><strong>Tests</strong></td>
+            <td>Tracks the test map, CPU and clock times per test file against its median, status filter chips, Judge, Optimize and fix actions, Test edits by cards, Removed by Optimize, Recent actions, and Test settings.</td>
+          </tr>
+          <tr>
+            <td><strong>Self-heals</strong></td>
+            <td>Shows non-harm review findings grouped by area with expiry countdown rings, kind filters, a detail panel and Dropped entries. It also holds the Docs list and the Batch sheet for filing combined batch or docs sweep cards.</td>
+          </tr>
+          <tr>
+            <td><strong>Benchmarks</strong></td>
+            <td>Runs and compares SWE-bench Verified evaluations across arms and Conveyor versions. Its seven sub-pages are <strong>Scoreboard</strong>, <strong>Versions</strong> (including <strong>Drift watch</strong> on your own cards), <strong>Compare</strong>, <strong>Live run</strong>, <strong>Task</strong>, <strong>Task map</strong> and <strong>Plan a run</strong>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Metrics and Queue forecast on Overview</h3>
+    <p>The <strong>Metrics</strong> panel tracks pace, spend, cycle time and review quality across two tabs: <strong>7 days</strong> (shown first: today and the previous 6 days, by day) and <strong>24 hours</strong> (the current hour and the previous 23 hours, by hour). Every rate is per running hour, meaning a clock hour where a step ran or a card landed. Idle hours show grey in the trend charts and hourly grid.</p>
+    <p>Metrics shows six rate tiles compared against the previous period, including <strong>Passed first review</strong> (which counts <code>GO</code>, plus <code>NO-GO</code> when the judge accepted no finding). Two trend charts plot cards landed and cost per running hour. Below them come <strong>Cost by step</strong>, <strong>Time in each step, per landed card</strong>, <strong>Per landed card, by model</strong>, <strong>By project</strong>, <strong>Reviews to land</strong>, <strong>Quality and rework</strong>, and the <strong>Slots in use today, by hour</strong> grid. <strong>Projection</strong> uses the last 24 hours' rates to estimate when the queue empties, the day's spend at midnight, the weekly Claude limit at reset, and cards before reset, with a chart of weekly limit use since the last reset. <strong>Most costly cards in the period</strong>, <strong>All numbers</strong> and <strong>Recent cards</strong> follow. A <code>~</code> before dollars marks an estimate.</p>
+
+    <p>The <strong>Queue forecast</strong> panel starts closed to its heading on Overview and shows one project at a time. Open it to see counts of work <strong>ready to build</strong>, <strong>waiting on another card</strong>, held and skipped, counting both GitHub issues and queued cards with no GitHub issue. <strong>Builds next, in this order</strong> lists ready cards in pick order with ready chips, plus the queue's dollar forecast and any weekly-limit warning. Click <strong>waiting on another card</strong> to inspect dependencies (such as <code>waits on #12 (testing), #13 (landed)</code>). Turn <strong>Wait for the issues it depends on</strong> Off there to reveal <strong>Queue anyway</strong> on waiting cards. <strong>Skipped</strong> lists each skipped card with the rule that skipped it.</p>
+
+    <h3>Using /units inside Claude Code</h3>
+    <p>Run <code>/units</code> in any Claude Code session in a Conveyor project to print the live belt for every project in your host file without leaving the terminal:</p>
+    <pre><code>/units</code></pre>
+    <p>It prints the header (day spend, weekly limit and active counts), <strong>METRICS</strong> (24h and 7d rates per running hour and projections, with separate blocks per project when more than one project runs), Foreman state, active whole-suite runs and test map status. Below those, it prints <strong>NEEDS YOU</strong>, <strong>FOREMAN HAS IT</strong>, <strong>ON THE BELT</strong> (each project's count beside its name, six-step track, round verdicts, live command or test bar, push state), <strong>QUEUE</strong>, <strong>LANDED TODAY</strong>, and lane status.</p>
+
+    <p>By default, the <code>Conveyor</code> side pane opens automatically in the main checkout when the terminal is wide enough, and stays off in card and lane worktrees. With the pane on, toast notifications appear whenever a card needs you or lands. The pane shows <strong>BUILD MATRIX</strong> (<code>B R F T L P</code> columns), <strong>WORKER ACTIVITY</strong>, <strong>PICK ORDER</strong>, <strong>LANDED TODAY</strong>, and collapsible <strong>[ Machine details ]</strong> (press <span class="kbd">m</span> to toggle).</p>
+
+    <p>When the Board is running on your computer, <code>/units</code> reads the Board's live feed file so step changes appear within about 2 seconds. A tilde before a dollar figure (such as <code>~$4.12</code>) marks an estimated cost, and a plus sign (<code>$4.10+</code>) marks an unpriced step. Set <code>pane</code> (<code>auto</code>, <code>on</code>, <code>off</code>), <code>time</code> (<code>12-hour</code> or <code>24-hour</code>) and <code>motion</code> (<code>on</code> or <code>off</code>) in Claude Code's plugin settings.</p>
+
+    <p>If you also want a live board card in Claude Desktop's Chat tab (requires Python 3.11 or newer), generate its extension bundle from your project checkout:</p>
+    <pre><code>conveyor.sh setup desktop</code></pre>
+
+    <h2 id="rules-lanes-and-limits">Rules, lanes and cost limits</h2>
+    <p>Each project keeps its own rules on the Board's <strong>Rules</strong> tab. The <strong>Presets</strong> panel above the rules lets you apply built-in or custom presets across projects, diff changes, export or import presets, and undo with one click. Inside the <strong>Rules</strong> panel, use the search box on the left to find any rule across all five groups, and click <strong>Undo</strong> at the top to revert your last change.</p>
+
+    <h3>The five Rules tab groups</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Group</th>
+            <th>What you configure here</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Models</strong></td>
+            <td>Pick the CLI (Claude Code, Codex, OpenCode or Antigravity), model and effort for <strong>Builder</strong>, <strong>Reviewer</strong> and <strong>Judge</strong>. Turn Judge On or Off, set <strong>May decline as a rare case</strong> (P0 to P3 switches) and <strong>Findings the Judge always accepts</strong>, assign separate Claude accounts (<strong>Account</strong> and <strong>Review account</strong>), and check which sessions start with <strong>Serena</strong> (Build, Fix, Test fix, Review, Judge).</td>
+          </tr>
+          <tr>
+            <td><strong>Limits</strong></td>
+            <td>Set <strong>Cards at once</strong> (up to 100), configure <strong>Lanes</strong> (card kinds, starting shapes, idle lending and queue preview), set <strong>Pause at the weekly Claude limit</strong>, set <strong>Test files at once</strong> (parallel release limit, default 2), choose <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>), toggle the test step switches, and check <strong>Reserved cores</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>Which issues to build</strong></td>
+            <td>Filter open issues with <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Follow-up depth</strong> (1 to 5, default 3), <strong>Never build</strong> area labels, and author start rules (<strong>Your issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> always Held). Set <strong>Wait for the issues it depends on</strong>, <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits), <strong>Settings by card group</strong> (Off, Shadow or On, so the judge picks models and runs challenger trials), <strong>Self-heals expiry</strong>, <strong>Automatic docs sweeps</strong>, <strong>Harm batches</strong>, and the dollar limits (<strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong>, <strong>Project daily dollar limit</strong>).</td>
+          </tr>
+          <tr>
+            <td><strong>Landing and push</strong></td>
+            <td>Set <strong>Push on landing</strong>, <strong>Send landed cards to</strong> (<strong>Main</strong> or <strong>Pull request</strong> on <code>conveyor/landing</code>), <strong>Merge PR</strong> (<strong>Button</strong>, <strong>Release</strong> or <strong>Idle</strong>), <strong>Test before a push</strong>, <strong>Push after a combined test run</strong> (<strong>After N landings</strong> or <strong>At (UTC)</strong>, with <strong>Linked files</strong> or <strong>All files</strong>), <strong>Lint check</strong>, and <strong>Approve visible changes</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>Done without asking</strong></td>
+            <td>Toggle the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Review retry</strong>), the five <strong>Cards with no GitHub issue</strong> switches (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>), and <strong>Flaky-test issues start held</strong>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Below the Rules panel, <strong>Model prices</strong> shows per-million-token prices for every seat, models used in the last 30 days, and other models by provider family. You can override prices, map aliases with <strong>This is…</strong>, edit <code>:fast</code> prices, or add custom models. Changes save in your pack's <code>prices</code> field.</p>
+
+    <h3>Lanes on the Rules tab</h3>
+    <p>When <strong>Cards at once</strong> is more than 1, each card slot becomes a lane (<strong>Card 1</strong>, <strong>Card 2</strong>, and so on, up to 100) under <strong>Limits</strong> on the Rules tab. With 1 card at once, the single lane stays open.</p>
+
+    <p>Assign each lane the kinds of card it starts in priority order, or leave it open (no kinds set) to start any kind. By default, every lane is open. You can also apply a starting shape across the visible lanes.</p>
+
+    <p>The seven card kinds are GitHub issues, review follow-ups (no-issue follow-ups, while a follow-up with a GitHub issue counts as a GitHub issue), test fixes (Tests page cards and flaky-test issues), main-red fixes, release fixes (<code>Release fix: &lt;version&gt;</code>), hand branches (land-branch cards), and self-heals batches. A card matching two kinds counts as the last matching kind in this list.</p>
+
+    <ul>
+      <li>A free lane starts the first queued card of its first kind. If none is queued, it checks its second kind, and so on. Cards of the same kind follow queue order. When a card can start on both a typed lane and an open lane, it starts on the typed lane first.</li>
+      <li>By default, <strong>Lends itself to any card</strong> is Off. A typed lane with nothing of its kinds queued stays free, so urgent kinds (such as a test fix) start as soon as they arrive. Turn <strong>Lends itself to any card</strong> On to let an idle typed lane start the next queued card of any kind.</li>
+      <li>While lanes do not lend themselves, no lane starts a queued card whose kind matches no lane (unless an active card waits for it, or it is a main-red fix while all lanes are full). <strong>Needs you</strong> lists that kind with a <strong>No lane</strong> chip, its queued count, and a <strong>View in Lanes</strong> link.</li>
+      <li>The queue preview under <strong>Lanes</strong> shows which lane each queued card will start on. Once picked, a card keeps its lane until it finishes and shows its lane tag (such as <code>Card 2</code>) in the color of its kind in <strong>On the belt</strong>. Lane changes apply to the next card started.</li>
+    </ul>
+
+    <h3>Cost limits and the weekly Claude limit pause</h3>
+    <p>Conveyor gives you three dollar limits on the Rules tab (under <strong>Which issues to build</strong>) plus a weekly Claude usage pause (under <strong>Limits</strong>). Each dollar limit row offers <strong>Off</strong>, preset amounts, and <strong>Other</strong> for any whole dollar amount from 1 to 100000.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Limit</th>
+            <th>Default</th>
+            <th>What it caps and what Conveyor does at the limit</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Card dollar limit</strong></td>
+            <td>$10</td>
+            <td>Caps what one card can spend across its steps, including judge calls in its reviews. Before each build, fix or rebase session, Conveyor checks the total at list prices. At the limit, it does not start the session and stops the card in <strong>Needs you</strong> with its work kept as a patch.</td>
+          </tr>
+          <tr>
+            <td><strong>Issue dollar limit</strong></td>
+            <td>$25</td>
+            <td>Caps what all cards of one GitHub issue can spend together, including earlier retried cards (checked before the card limit). Cards with no GitHub issue have no issue limit. At the limit, Conveyor stops the card in <strong>Needs you</strong> with its work kept.</td>
+          </tr>
+          <tr>
+            <td><strong>Project daily dollar limit</strong></td>
+            <td>Off</td>
+            <td>Caps what the project spends in one local day (from midnight on the Conveyor machine), counting every step that ended today including retried cards. When today's spend reaches 90% or more of the limit, Conveyor starts no new card (no issue, review follow-up or split part) and shows <code>paused by daily limit</code> in Health. Cards already in flight continue and can land. Picks resume the next day, or when you raise the limit or set it to <strong>Off</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>Pause at the weekly Claude limit</strong></td>
+            <td>Off</td>
+            <td>Set in <strong>Limits</strong> as a percentage (with current weekly use beside it). When weekly Claude use reaches that percent, Conveyor starts no new card. <strong>Pause and stop</strong> on Overview shows the <strong>Weekly Claude limit used</strong> bar (or <code>no automatic pause set</code>). Roles routed only through a per-token API or proxy have no usage limit.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Conveyor never kills a step already running, so a card or a project day can pass a dollar limit by one step. If a step has no model price, the card total is unknown and Conveyor skips the card and issue checks (logging a note). To let a card blocked at a card or issue limit continue, raise the limit or turn it <strong>Off</strong> on the Rules tab and click <strong>Retry</strong> in Needs you. To raise the limit for one issue only without changing the project limits, run:</p>
+    <pre><code>conveyor.sh retry 42 --usd 40</code></pre>
+
+    <h2 id="holds-and-approval">Holds and your approval</h2>
+    <p>Conveyor never builds work you have not cleared. Every open issue not currently on the belt sits in <strong>Held (not built)</strong> or <strong>Queue (builds next)</strong> inside <strong>Held and queued issues</strong> on Overview.</p>
+
+    <h3>Why an issue is held</h3>
+    <ul>
+      <li>An issue is in <strong>Held by you</strong> when new issues start held (the default), when the Foreman filed it, or when you hold it on the Board. To let new issues you open enter the queue immediately, change <strong>Your issues start in</strong> to <strong>Queue</strong> on the Rules tab under <strong>Which issues to build</strong>.</li>
+      <li>Collaborators' issues follow <strong>Collaborators' issues start in</strong> (Queue or Held). Outside issues always start held and appear in <strong>Needs you</strong>. Click <strong>Read them</strong> to review them one at a time with <strong>Queue #N</strong>, <strong>Next</strong> or <strong>Stop</strong>. If someone else edits an issue after you released it, Conveyor holds it again and shows <strong>Show the change</strong> so you can read the diff first.</li>
+      <li>An issue is in <strong>Held by a label</strong> when it carries a hold label such as <code>awaiting-deploy</code>. Remove the label on GitHub or click <strong>Remove the label and queue it</strong> on the Board.</li>
+      <li>An issue is in <strong>Skipped by a rule</strong> when its priority (<code>P0</code> to <code>P3</code>), follow-up type or area label is off on the Rules tab, or when it fails Conveyor's built-in <code>no live benefit</code> rule.</li>
+      <li>An issue waits on another issue when its body has a <code>Depends on: #N</code> line. Before picking, Conveyor also asks the builder's cheapest model whether a queued issue edits the same part of a file as an active card or earlier queued issue. If so, Conveyor adds <code>Depends on: #N</code> automatically so the two do not collide.</li>
+    </ul>
+
+    <p>Manage queue order and dependencies directly on the Overview tab:</p>
+    <ul>
+      <li>Drag issues in <strong>Held and queued issues</strong>, use <strong>Move up</strong>, <strong>Move down</strong> or <strong>Unpin</strong>, or click <strong>Order first</strong> in <strong>All open issues</strong> to pin priority items to the front.</li>
+      <li>Use <strong>Depends on…</strong> on any card in Held or Queue to add open issue dependencies or click <strong>×</strong> to remove a wrong automatic dependency.</li>
+      <li><strong>Wait for the issues it depends on</strong> is On by default. To force a waiting card ahead of its open dependencies, turn that guard Off in <strong>Queue forecast</strong> (or on the Rules tab) and click <strong>Queue anyway</strong> in the waiting list.</li>
+    </ul>
+
+    <h3>Approvals that protect high-impact changes</h3>
+    <ul>
+      <li>Changes to files listed in <code>pipelineFiles</code> (files that govern how your project builds, reviews, tests or lands) and changes to <code>lint.policy</code> files (linter configs or <code>.conveyor/size-exempt.txt</code>) stop in <strong>Needs you</strong> for your approval before building or landing.</li>
+      <li>If an issue says no live case is known or no gain was measured, and names no concrete risk (security, compliance, data loss, silent fallback or fail-loud), Conveyor skips it as <code>no live benefit</code>. Add a <code>Benefit approved:</code> line to the issue body from your GitHub account to release it.</li>
+      <li>When <strong>Approve visible changes</strong> is On on the Rules tab (Off by default), Conveyor stops any product-code card that changes what customers or staff see (showing project screenshots above <strong>Approve</strong> if <code>review.screenshots</code> is configured). It waits for a <code>Visible change approved:</code> line on the issue, or on the card when there is no issue. Follow-ups and split parts inherit their parent's approval when the review confirms the change stays within what was approved.</li>
+    </ul>
+
+    <div class="tip">
+      <span class="callout-title">Keep the visible-change approval line plain</span>
+      <p>Write only <code>Visible change approved: &lt;date&gt;</code>, or click <strong>Approve</strong> in Needs you. Extra words such as a description or timestamp make Conveyor read the line as a conditional approval and trigger a re-review instead of landing the kept patch right away. Add extra text only when you want a real condition checked.</p>
+    </div>
+
+    <h3>Cards with no GitHub issue</h3>
+    <p>On the Rules tab under <strong>Done without asking</strong>, <strong>Cards with no GitHub issue</strong> offers five switches so internal work runs without creating GitHub issues: <strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong> and <strong>Split parts</strong>. Held no-issue cards appear in <strong>Held and queued issues</strong> and <strong>Queue forecast</strong>. After a no-issue card lands, its row in <strong>Landed today</strong> keeps its title and <strong>Card text</strong>, and offers <strong>File on GitHub</strong> to file and immediately close a linked issue pointing to the commit. See <a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a> for dollar limits on cards, issues and project days.</p>
+
+    <h2 id="reviews-and-judge">Reviews, the judge, declined findings and follow-ups</h2>
+    <p>A second model (Codex by default, or Claude if Codex is not configured) reviews every card for up to three rounds. One extra round runs after fixing a privacy hit on the last review, a P1 on the last review, or a lint finding at the landing gate.</p>
+
+    <h3>Finding levels and proof rules</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Level</th>
+            <th>Meaning</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>P0</code></td>
+            <td>Breaks <code>main</code>, loses data, or opens a security hole.</td>
+          </tr>
+          <tr>
+            <td><code>P1</code></td>
+            <td>Fails to do what the issue asks, or breaks behaviour the project uses today.</td>
+          </tr>
+          <tr>
+            <td><code>P2</code></td>
+            <td>Real defect with limited effect, including duplicating a helper, parser, style or source of truth the project already has.</td>
+          </tr>
+          <tr>
+            <td><code>P3</code></td>
+            <td>Real but minor defect with no wrong result. Handled like P2 when rule <code>P3</code> is On, or listed as <code>MINOR:</code> when Off.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Every finding must include a proof ending with <code>At &lt;file:line&gt;:</code> and the exact code line in backticks. Conveyor checks that quoted line against the staged diff and marks it <code>match</code>, <code>differs</code> or <code>none</code> so the judge verifies mismatches before accepting them. Set <code>review.proof</code> to <code>real</code> in your pack if every non-security finding must be reproducible with your real config and commands. Unproven claims become <code>UNPROVEN:</code> lines and never block a verdict. List intentional trade-offs under <code>## Accepted limits</code> in your project's <code>README.md</code> so reviewers skip them.</p>
+
+    <p>When a Claude fix session starts within 280 seconds of the previous session on the same model and under 120,000 tokens, Conveyor resumes that session to keep the prompt cache warm. When a finding returns after a fix round, Conveyor tells the next fix not to narrow the same guess. Instead, the fix must record the fact at its source or take the safe path. When a review finds two or more accepted defects in a file a fix changed, or no fewer P0/P1 findings, Conveyor sets <code>sameClass: true</code> so the next fix removes the whole defect class in one change.</p>
+
+    <h3>When the fix loop ends</h3>
+    <p>The review-and-fix loop ends at the first matching condition:</p>
+    <ul>
+      <li><code>go</code>: the review returns <code>GO</code>.</li>
+      <li><code>new-p2</code>: every open finding is new and is P2 or P3, with no P0, P1, repeated finding, or changed-line <code>docs drift</code>, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry.</li>
+      <li><code>repeat</code>: a finding returns after its fix and every P0/P1 returned, or a <code>harm</code> P0/P1 returned.</li>
+      <li><code>max-reviews</code>: the card reached three reviews plus any allowed final extra round.</li>
+      <li><code>rebased</code>, <code>test-fix</code>, <code>lint-fix</code>, or <code>land</code>: single verification reviews after conflict resolution, test fixes, landing-gate lint fixes, or kept-review landings.</li>
+    </ul>
+
+    <p>Only one review finding blocks a card at its last review: a <code>docs drift</code> finding of P0, P1 or P2 on a line that the card itself changed. Every other open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>
+
+    <h3>The judge</h3>
+    <p>The judge is On by default and reads every review with findings before the card acts on them. It runs as its own step (with its own cost line) and classifies each finding as <strong>accepted</strong>, <strong>declined</strong> or <strong>outside</strong>.</p>
+    <ul>
+      <li>Accepted findings are inside the diff or caused by the diff.</li>
+      <li>Outside findings are real defects in existing code that the card did not cause. They never trigger a fix round on the current card. Instead, Conveyor files them as follow-ups (if <code>harm</code>) or puts them on a list when the card lands.</li>
+      <li>Declined findings get a reason starting with one of six kinds: <code>claim wrong</code>, <code>cannot happen</code>, <code>fixed</code> (already fixed on main), <code>rare case</code> (only at levels you allow), <code>not this change</code> or <code>other</code>. Later review rounds are told not to re-raise findings declined as <code>claim wrong</code>, <code>cannot happen</code> or <code>fixed</code> without new proof.</li>
+    </ul>
+
+    <p>Configure the judge's CLI, model, effort, rare-case priority switches (<strong>May decline as a rare case</strong>) and protected kinds (<strong>Findings the Judge always accepts</strong>) on the Board's <strong>Rules</strong> tab under <strong>Models</strong>. Before switching your judge model, open <strong>Judge replay</strong> in the <strong>Cost</strong> panel on Overview, pick a candidate model and effort, click <strong>Estimate the cost</strong>, and click <strong>Run the replay</strong> twice to compare rulings and cost on past findings.</p>
+
+    <h3>Declined findings and follow-ups</h3>
+    <p>Every declined finding appears in the <strong>Declined findings</strong> panel on Overview with who declined it and why. Click <strong>Build this finding (costs a build)</strong> twice to override a decline and file an issue, or click <strong>Dismiss all shown</strong> or <strong>Dismiss all</strong> twice to clear reviewed lines.</p>
+
+    <p>Open <code>harm</code> findings are grouped into follow-ups of up to 8 findings that share the same filing rule (held, standing-released or regular). A finding tagged <code>[cleanup]</code> produces a cleanup follow-up that skips the bug-card failing-test check. Follow-up chains stop at <strong>Follow-up depth</strong> (default 3, range 1 to 5, set on the Rules tab under <strong>Which issues to build</strong>). On a follow-up card, P2 and P3 findings go to the self-heals list instead of spawning endless chains. At the depth cap, only P0 and P1 findings spawn a fresh standalone card.</p>
+
+    <p>When a change requires a manual deployment step such as a migration or new environment variable, the reviewer writes a <code>ROLLOUT:</code> line. The builder can also add a <code>Rollout:</code> commit trailer. Rollout lines do not block the card and appear in the commit message and under <strong>Landed today</strong> on the Board.</p>
+
+    <h2 id="self-heals-and-docs">The self-heals list and the docs list</h2>
+    <p>Besides checking whether a finding is real, the judge classifies every accepted or outside finding by what its failure does, never by how likely it is.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Kind</th>
+            <th>What the failure does</th>
+            <th>Where it goes</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>harm</code></td>
+            <td>Loses or corrupts data, lands wrong code, lets a broken check pass, exposes private text or security holes, or gets the belt stuck until a person acts. Any finding seen in real logs is always <code>harm</code>.</td>
+            <td>Fixed in the card or filed immediately as a follow-up card.</td>
+          </tr>
+          <tr>
+            <td><code>self-heals</code></td>
+            <td>Recovers on its own: a longer wait, a retried step, stale text corrected on the next poll, or extra work with no wrong result.</td>
+            <td>Self-heals list (no fix round on its own, no single follow-up).</td>
+          </tr>
+          <tr>
+            <td><code>cleanup</code></td>
+            <td>Changes nothing about runtime behaviour (unused code, redundant checks, misleading names, stale comments).</td>
+            <td>Self-heals list.</td>
+          </tr>
+          <tr>
+            <td><code>already guarded</code></td>
+            <td>Real concern, but another check at a verified <code>file:line</code> already stops the bad outcome.</td>
+            <td>Self-heals list with the guard's <code>file:line</code>.</td>
+          </tr>
+          <tr>
+            <td><code>docs drift</code></td>
+            <td>A guide or README omits or misstates what the code actually does.</td>
+            <td>Fixed in the card if on a line the card changed (P0 to P2 blocks if left open). Otherwise goes to the Docs list.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>On a non-follow-up card, if every accepted finding in the review is non-harm, the review gives <code>GO</code> and routes the findings straight to their lists. If a <code>harm</code> finding appears beside them, the fix round fixes all of them together.</p>
+
+    <h3>Areas, expiry and batching</h3>
+    <p>Each entry on the self-heals list or docs list gets an area from <code>labels.areaPaths</code> in your pack (falling back to the issue's area label or <strong>No area</strong>). Self-heals entries that nobody batches or sees again expire after <strong>Self-heals expiry</strong> (30 days by default, set on the Rules tab under <strong>Which issues to build</strong>) and move to <strong>Dropped entries</strong>. If a later review finds the same issue again, the clock resets. Entries of kind <code>harm</code> (shown under the <strong>Real bugs</strong> chip) and entries on the Docs list never expire.</p>
+
+    <p>On the Board's <strong>Self-heals</strong> tab, areas with 10 or more entries show <strong>Ready to batch</strong>. Click <strong>Review batch</strong> on an area (or check rows and click <strong>File a batch card</strong>) to open the <strong>Batch sheet</strong>. You can uncheck items, edit the title, pick P2 or P3, promote an entry up to <code>harm</code> if it appeared in real logs, drop entries, and click <strong>File and queue</strong> or <strong>File held</strong>. Conveyor packs at most 10 entries per card, groups nearby lines in the same file (within 40 lines) and linked test files together, and merges duplicates. If you shut a batch card before it lands, its entries return to the list.</p>
+
+    <p>Turn on <strong>Automatic docs sweeps</strong> (at most one docs sweep per area every 24 hours) and <strong>Harm batches</strong> on the Rules tab under <strong>Which issues to build</strong> to let the loop file batch cards automatically. Two shell commands cover one-time maintenance that has no Board button (backfilling areas on existing entries and letting the judge sort existing follow-up and audit issues onto the self-heals list):</p>
+    <pre><code>conveyor.sh heals areas</code></pre>
+    <pre><code>conveyor.sh heals sort</code></pre>
+
+    <h2 id="tests-in-detail">Tests in detail</h2>
+    <p>Fast, trustworthy tests keep the Conveyor loop moving. Conveyor never runs your whole test suite inside a card.</p>
+
+    <h3>The test map</h3>
+    <p>The test map (<code>.conveyor/test-map.json</code>) maps each source file to the test files that execute it. Setup builds the first map by running your full suite once under your language's coverage tool.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Language</th>
+            <th>Coverage tool</th>
+            <th>How Conveyor runs it</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Node / JavaScript / TypeScript</td>
+            <td>V8 coverage (<code>NODE_V8_COVERAGE</code>)</td>
+            <td>One test file at a time.</td>
+          </tr>
+          <tr>
+            <td>Python</td>
+            <td><code>coverage.py</code> with dynamic contexts</td>
+            <td>Whole suite once, one context per test function.</td>
+          </tr>
+          <tr>
+            <td>Go</td>
+            <td><code>go test -coverprofile</code></td>
+            <td>One package at a time.</td>
+          </tr>
+          <tr>
+            <td>Rust</td>
+            <td><code>cargo llvm-cov</code></td>
+            <td>One test binary at a time.</td>
+          </tr>
+          <tr>
+            <td>Ruby</td>
+            <td>SimpleCov</td>
+            <td>One spec file at a time.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>After the first build, the test map updates automatically when a whole test on main (<code>test.main</code>) or a release check runs and the map is older than <code>test.mapAge</code> commits. For Node and Python, Conveyor collects coverage during that pass without running the suite twice. You can also add explicit links in <code>.conveyor/test-links.json</code> (with <code>*</code> wildcards), point <code>test.map</code> at a map your project maintains itself, or set <code>test.map</code> to <code>off</code> to match tests by file name only. To inspect, rebuild or stop a map build at any time, use the <strong>Test map</strong> section at the top of the Board's <strong>Tests</strong> tab (<strong>Build the test map</strong> and <strong>Stop</strong>).</p>
+
+    <h3>How a card picks and runs its tests</h3>
+    <p>Each card runs its chosen test files one file per process using <code>test.fileCommand</code>, or Conveyor's built-in language runner if <code>test.fileCommand</code> is unset. Optional reporters for <code>node:test</code>, pytest, Vitest and Jest stream live test counts as the run progresses. Conveyor picks tests in this order:</p>
+    <ol>
+      <li>Every test file the card adds or edits. For an edited test file on main whose runner supports case selection, Conveyor runs only the added or changed cases unless the diff touches shared helpers or setup.</li>
+      <li>Every test file linked to a changed file in <code>.conveyor/test-links.json</code> (run whole).</li>
+      <li>Up to 5 linked test files from <code>test.command</code> (when <code>test.changed</code> is set), recently failed files, and the test map (or matching names when the map has no entry). A test file past the limit of 5 also runs if its last recorded pass read a file this card changed.</li>
+    </ol>
+
+    <p>When <code>test.fileCommand</code> is set, main is green, and <code>test.checkCommand</code> passes, Conveyor runs the card's changed tests once before its first review. If that run passes and the review returns <code>GO</code> without further edits, the Test step reuses that pass and lands without running tests a second time. When tests fail, Conveyor re-runs the failed cases once before spending a fix session. A card gets up to 3 test-fix rounds before blocking.</p>
+
+    <p>For a bug card that edits product code and tests, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
+
+    <p>Four switches in <strong>Limits</strong> on the Rules tab tune test speed and strictness:</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Rule</th>
+            <th>Default</th>
+            <th>Effect</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Stop a card's tests at the first failure</strong></td>
+            <td>On</td>
+            <td>Stops remaining card tests on the first failing case so fix rounds start sooner. Release suites and main-red fix cards always run every selected case.</td>
+          </tr>
+          <tr>
+            <td><strong>Only the Test step runs tests</strong></td>
+            <td>Off</td>
+            <td>Blocks build and fix sessions from running tests themselves so only Conveyor's Test step runs them.</td>
+          </tr>
+          <tr>
+            <td><strong>Run the Test step</strong></td>
+            <td>On</td>
+            <td>Turning this Off skips the card's Test step and relies on the session's own test runs and pre-push checks. Cannot be turned Off while <strong>Only the Test step runs tests</strong> is On.</td>
+          </tr>
+          <tr>
+            <td><strong>Test step</strong></td>
+            <td>On</td>
+            <td>Setting <strong>Off with 1 card</strong> skips the card Test step only while Cards at once is 1 and no other card landed during the build.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>To prevent false timeouts when your computer is busy, Conveyor computes a load factor from the 1-minute load average divided by your core count (clamped between 1 and 3). It exports this value in <code>CONVEYOR_LOAD_FACTOR</code> and multiplies file <code># timeout:</code> lines, <code>testTimeout</code> and <code>pushTimeout</code> by it.</p>
+
+    <p>If a case still fails after a re-run, Conveyor runs it on main. If it fails on main too, Conveyor checks your <code>test.control</code> files and recent commits to distinguish a broken main from a machine fault. A broken main spawns a priority "Main is red" fix card that can bypass the card cap. A machine fault pauses new picks and wakes the Foreman without blaming main.</p>
+
+    <p>Before each push (when <strong>Test before a push</strong> is On), Conveyor runs the test files linked to every landing since the last push, skipping files whose cached pass is still valid. When <strong>Push after a combined test run</strong> is On, Conveyor batches pushes until N landings accumulate or a UTC time arrives and tests linked or all files together before pushing.</p>
+
+    <h3>Test slots</h3>
+    <p>Every test run across every project on your computer draws from one shared slot pool at <code>/tmp/conveyor-test-slots</code> so parallel cards never fight over the same CPU cores. The pool size defaults to your core count, or <code>testSlots</code> in <code>host.json</code>. On Linux, each test process is pinned to its slot's core. To keep cores free for your own desktop and editor work, set <code>reserveCores</code> in <code>host.json</code>.</p>
+
+    <p>A test run started inside a build or fix session holds at most <code>tunables.sessionTestSlots</code> slots (default 2) so one session cannot starve other cards. Pushes jump to the front of the slot queue so landed commits push promptly. Each test file also gets an isolated temp directory capped at <code>testTmpMB</code> (default 2048 MB) so one runaway test cannot fill your disk.</p>
+
+    <h3>Flaky cases</h3>
+    <p>Conveyor records an entry in <code>flaky.json</code> whenever a test fails and then passes on an immediate re-run with nothing changed. It also adds one when a case fails on a card, passes on main, and belongs to an untouched file. A test stopped only by the overall Test step timeout is not marked flaky. Entries older than 30 days and cases deleted from main drop automatically.</p>
+
+    <p>When the same case collects entries from three different sources within seven days, Conveyor files one GitHub issue titled <code>Flaky test: &lt;case&gt; fails at random</code>. While that issue stays open, card test steps keep the case off so it does not stall unrelated work. Full test suites and releases still run it. If a pre-push hook fails only on test files that pass when run alone, Conveyor pushes the commit and records the files as flaky. It then files or reopens a flaky issue (held if <strong>Flaky-test issues start held</strong> is On in Rules). To quarantine a flaky case yourself, open the test file on the <strong>Tests</strong> tab and use <strong>Keep a case off</strong> in its <strong>More</strong> menu.</p>
+
+    <h3>The Tests tab in full</h3>
+    <p>The Board's <strong>Tests</strong> tab tracks the speed, reliability and usefulness of every test file in your project. At the top sits the <strong>Test map</strong> section, with <strong>Build the test map</strong>, unmapped files and live progress. Below it sit five summary tiles (timed files, slow files, waiting files, and 7-day slot wait and run time), status filter chips with counts, a search box for file paths and case names, and the table of test files.</p>
+
+    <p>By default, files that need a look sort to the top, followed by the highest CPU seconds. Click any column heading to sort by CPU time, median CPU, change against the median, last runs, clock time and clock-to-CPU ratio, runs, <strong>Caught</strong>, <strong>Mutants caught</strong>, or status. <strong>Caught</strong> counts real bugs caught on landed cards that fixed code without changing the test. <strong>Mutants caught</strong> shows results from idle mutation checks that test up to 20 single-line mutations when no card needs a slot.</p>
+
+    <p>Each file shows every status that applies:</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Status</th>
+            <th>What it means</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>Slower than usual</code></td>
+            <td>Recent CPU time rose above the file's median.</td>
+          </tr>
+          <tr>
+            <td><code>Waits</code></td>
+            <td>The last run took more than twice its CPU seconds on the clock because the file sleeps, polls, or waits for a timeout, lock or network.</td>
+          </tr>
+          <tr>
+            <td><code>Flaky</code></td>
+            <td>A case failed and then passed when run again with nothing changed.</td>
+          </tr>
+          <tr>
+            <td><code>Fails often</code></td>
+            <td>2 or more card Test steps failed in the file for a reason outside the card's own change (flaky or main failures). Card catches and build machine faults never count here.</td>
+          </tr>
+          <tr>
+            <td><code>Hollow</code></td>
+            <td>Cases that pass without proving behaviour: <code>mock-echo</code>, <code>text-only</code>, <code>no-assert</code> or <code>defined-only</code> (detected without a model for clear JS/TS cases and replaced when Judge runs).</td>
+          </tr>
+          <tr>
+            <td><code>Proxy checks</code></td>
+            <td>Lines that start other test files, the suite runner, or a poll helper such as <code>wait_until</code>. Point at the chip to see each line and its comment.</td>
+          </tr>
+          <tr>
+            <td><code>Never run</code></td>
+            <td>No run on record (after <strong>Test history starts at</strong>). Shows the reason when known: pattern mismatch, load error or skip markers.</td>
+          </tr>
+          <tr>
+            <td><code>Wall only</code></td>
+            <td>Clock time was recorded, but the test runner report gave no CPU seconds.</td>
+          </tr>
+          <tr>
+            <td><code>Whole suite only</code></td>
+            <td>Marked <code>wholeOnly</code> because it runs other test files. Card Test steps never run it, and it cannot be optimized until it runs alone.</td>
+          </tr>
+          <tr>
+            <td><code>Not timed yet</code></td>
+            <td>No timed run on record yet. These rows sort after timed files.</td>
+          </tr>
+          <tr>
+            <td><code>Never caught anything</code></td>
+            <td>Grey text (not a status chip) on files with 20 or more runs and zero real bugs caught.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Click any file row to open its four tabs. <strong>Overview</strong> shows the state line, Judge verdict chip, primary suggested button and action buttons, six summary tiles, failures list and latest 3 events. <strong>Timeline</strong> lists every run, Optimize card, test edit and Judge run with filter chips. <strong>Judge</strong> shows the full Judge report and failure causes. <strong>Mutation</strong> shows queue position, progress and surviving mutants.</p>
+
+    <p>To judge a file, click <strong>Judge</strong>. Conveyor runs the Tests model in a read-only session to check whether the file tests what it should. Judge flags hollow cases, waits (<code>WAIT:</code>) and proxy checks (<code>DIRECT:</code>), names causes for recent failures, and returns a verdict: <code>speed up</code>, <code>split</code>, <code>merge</code>, <code>delete</code>, <code>stabilise</code> or <code>indirect</code>. After Judge finishes, click <strong>Optimize with this verdict</strong> to open <strong>Optimize</strong> (or <strong>Fix failures</strong> when the verdict is <code>stabilise</code>) prefilled with the verdict.</p>
+
+    <p>Click <strong>Optimize</strong> (or <strong>Optimize again</strong> after a landed Optimize) to open an editable issue preview with the file's numbers, hollow cases, surviving mutants, Judge verdict and a <code>## Done when</code> section. When <strong>Tests page actions</strong> (under <strong>Cards with no GitHub issue</strong> on the Rules tab) is On, clicking starts a no-issue card immediately. An Optimize card speeds up, splits, merges or deletes the file while keeping its coverage. Before review, Conveyor verifies the change against main. Kept files must pass in fewer CPU seconds (<code>stabilise</code> allows up to 1.10x). Splits must stay within the old CPU time plus a start-up allowance per new file, and merges must stay within the combined baseline. Deletes and merges must prove kept coverage with <code>COVERED-BY:</code> lines.</p>
+
+    <p>Every fix button and file action below sits in the open row's Overview or its <strong>More</strong> menu. Bulk checkboxes select up to 20 files at once for <strong>Judge</strong>, <strong>Optimize</strong>, <strong>Run</strong> or <strong>Mutation check</strong>, and at most 3 test actions run concurrently.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Button</th>
+            <th>What it does</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Fix failures</strong></td>
+            <td>Shown on files with flaky or main failures. Files a stabilization card. Before review, Conveyor runs the file alone 10 times in a row on a test slot and blocks the card if any run fails.</td>
+          </tr>
+          <tr>
+            <td><strong>Fix hollow cases</strong></td>
+            <td>Shown on <code>Hollow</code> files. Files a card to add real assertions or delete redundant cases with <code>COVERED-BY:</code> proof, then re-runs Judge's hollow check before review.</td>
+          </tr>
+          <tr>
+            <td><strong>Fix the waiting</strong></td>
+            <td>Shown on <code>Waits</code> files. Files a card to remove or shorten waits. Before review, Conveyor runs the file alone 3 times in a row and requires each run to pass within 2 times its CPU seconds on the clock.</td>
+          </tr>
+          <tr>
+            <td><strong>Rewrite as a direct check</strong></td>
+            <td>Shown when Judge returns <code>indirect</code> (on files not <code>Whole suite only</code>). Converts proxy checks to direct checks while preserving every named case and lowering CPU seconds.</td>
+          </tr>
+          <tr>
+            <td><strong>Split it</strong></td>
+            <td>Shown on the row when Judge returns <code>split</code> (otherwise in <strong>More</strong>, disabled on <code>Whole suite only</code>). Splits a large test file into files under 600 lines each while keeping every case unchanged.</td>
+          </tr>
+          <tr>
+            <td><strong>Make it run alone</strong></td>
+            <td>Shown on <code>Whole suite only</code> files. Removes <code>wholeOnly</code> and verifies the file passes alone through <code>test.fileCommand</code> before review.</td>
+          </tr>
+          <tr>
+            <td><strong>Make it run</strong> / <strong>Delete it</strong></td>
+            <td>Shown on <code>Never run</code> files. Fixes the file or test command so the card runs and passes it, or deletes the file with <code>COVERED-BY:</code> proof for kept cases.</td>
+          </tr>
+          <tr>
+            <td><strong>Record CPU time</strong></td>
+            <td>Shown on <code>Wall only</code> files whose test command is one plain command. Wraps the command in <code>conveyor/tools/testtime.sh</code> so future runs record CPU seconds.</td>
+          </tr>
+          <tr>
+            <td><strong>Run</strong> / <strong>Explain the slowdown</strong> / <strong>Mutation check</strong></td>
+            <td>Runs the file alone on a test slot, asks the Tests model to weigh commits in the slowdown window, or moves the file to the front of the idle mutation queue.</td>
+          </tr>
+          <tr>
+            <td><strong>Debug</strong> (on any failing or flaky case)</td>
+            <td>Starts 1 to 3 debuggers side by side on chosen CLIs, models and efforts in copies of main. Checks each <code>Evidence</code> line against main and offers <strong>File this fix</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>Mark as slow on purpose</strong> / <strong>Keep a case off</strong> / <strong>Close its issue as done</strong></td>
+            <td>In <strong>More</strong>. Exempts an intentionally slow file from auto-file rules, quarantines a flaky case, or closes the file's open issue as done.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Below the table sit three lists and a settings panel. <strong>Test edits by cards</strong> defaults to the <strong>Weakened</strong> filter so you catch landed cards that removed assertions, changed expected values, added skips, raised timeouts or deleted cases. <strong>Removed by Optimize</strong> lists deleted or merged files and where their cases moved, and <strong>Recent actions</strong> lists running, queued and finished test actions. <strong>Test settings</strong> at the bottom configures <strong>Model for Tests actions</strong>, <strong>Test limits</strong> (files slow on purpose), <strong>Test history starts at</strong> (after hardware or test-command changes), and <strong>Auto-file</strong> test rules with a live match preview and filing log.</p>
+
+    <h2 id="releases">Releases</h2>
+    <p>Conveyor tags releases as <code>vX.Y.Z</code>. Raise <code>Z</code> for fixes, <code>Y</code> for new features, and <code>X</code> for breaking changes to project settings or setup. Only you decide when to release. Even in Auto mode, the Foreman runs a release only after you say yes in chat.</p>
+
+    <h3>Releasing from the Board</h3>
+    <p>When your repository has a <code>docs/releases/</code> folder on <code>main</code>, the <strong>Release</strong> panel on Overview guides you through all three steps:</p>
+    <ol>
+      <li>Confirm the version number in the field. If <code>docs/releases/&lt;version&gt;.md</code> is missing on <code>main</code>, click <strong>Draft notes</strong> twice. Conveyor drafts user-facing release notes from issues and commits since the last tag, checks each bullet against its sources, and enforces the notes style (no <code>###</code> headings, issue numbers, commit hashes, internal paths, script names or <code>Closes</code> lines). A valid draft lands automatically as a card with no GitHub issue, even while the belt is paused. If the draft fails the style check, edit it, commit it to <code>main</code>, push it, and run again.</li>
+      <li>Once the notes commit is on <code>main</code> and no other card is open, the suite starts automatically (or click <strong>Run the full test suite</strong> twice). Choose <strong>One by one</strong> (least load) or <strong>In parallel</strong> (faster, up to <strong>Test files at once</strong> in Limits on the Rules tab). When <strong>Release suite runs on</strong> is set to a Namespace Devbox or Linux box over SSH, you can also pick that box or <strong>This machine</strong>. Conveyor reuses passed files from an earlier green run on an ancestor commit when no runner or pack test setting changed. If any case fails, Conveyor waits for load to drop and reruns failed cases together and alone up to 3 times, logging cases that pass alone as flaky.</li>
+      <li>Once the notes are on <code>main</code> and the suite passes on the head of <code>main</code>, click <strong>Release &lt;version&gt;</strong> twice. Conveyor verifies the version, clean checkout, notes style, privacy check and passed suite. It then creates the annotated tag, pushes <code>main</code> and the tag, runs <code>release.after</code> if configured, and publishes the GitHub release.</li>
+    </ol>
+    <p>With <strong>Send landed cards to</strong> Pull request, the landed cards wait in the pull request. With <strong>Merge PR</strong> Button or Idle, the suite waits until the pull request is merged. With <strong>Merge PR</strong> Release, the suite runs on the head of the pull request, and <strong>Release &lt;version&gt;</strong> merges it. The Releases page of the docs (<code>docs/releases.md</code>) has each case.</p>
+
+    <p>Click <strong>Stop</strong> twice at any time to stop a running release suite or cancel a wait for a notes card. If the suite fails for an environment-only reason outside your code, click <strong>Release anyway</strong> twice on the same commit to publish with a "Known test failures" section naming you and the failed cases.</p>
+
+    <h3>Cards during a release and fix cards for a failed suite</h3>
+    <p>From the start of release preparation until the release finishes, cards keep building, reviewing and testing, but no card lands on <code>main</code> and no push runs. That keeps <code>main</code> steady while the suite runs. When the release finishes or stops, waiting cards land in their usual order.</p>
+
+    <p>If the release suite fails, file one fix card per failure with <code>Release fix: &lt;version&gt;</code> in its body (the Foreman does this automatically when <strong>Release check</strong> is On in Done without asking). While a failed release has open fix cards, unrelated queued issues wait (marked <code>waits for release &lt;version&gt;</code>). The loop builds only those fix cards, their follow-ups, and any main-red fix. Once every fix card lands and no card is on the belt, Conveyor restarts the release suite automatically.</p>
+
+    <h3>Privacy override from a shell</h3>
+    <p>If the privacy check flags a commit already pushed to <code>main</code> on GitHub and you choose not to rewrite history, allow that specific commit SHA explicitly from a shell:</p>
+    <pre><code>conveyor.sh release 1.2.0 --allow-commit &lt;sha&gt; --by owner</code></pre>
+
+    <h2 id="blocked-cards">What to do when a card is blocked</h2>
+    <p>When a card cannot continue on its own, Conveyor parks it off the belt and keeps its worktree patch. It posts a comment on the GitHub issue (when the card has review findings, output or a kept patch) and lists the card in <strong>Needs you</strong> on Overview and in <code>/units</code>.</p>
+
+    <p>Read the card in <strong>Needs you</strong> from top to bottom: the one-sentence reason, the first failing finding or test, and the suggested next step above the buttons. Open <strong>The full reason and every step</strong> when you need the full output or earlier reviews.</p>
+
+    <h3>Choosing a recovery action</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Situation</th>
+            <th>Action on the Board or from a shell</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>The kept work is good and just needs another try (review finding, test failure, landing conflict, or interrupted process).</td>
+            <td>Click <strong>Retry</strong> in Needs you.</td>
+          </tr>
+          <tr>
+            <td>The kept patch could not be used (Needs you shows <strong>Fix</strong>) or a blocked split part needs a fresh build.</td>
+            <td>Click <strong>Fix</strong> or <strong>Retry fresh</strong> in Needs you.</td>
+          </tr>
+          <tr>
+            <td>A regular blocked issue went down the wrong path and needs a fresh build from nothing (no <strong>Fix</strong> button shown).</td>
+            <td>Run (kept work is archived under <code>kept-dropped/</code>):<pre><code>conveyor.sh retry 42 --fresh</code></pre></td>
+          </tr>
+          <tr>
+            <td>The card hit its card or issue dollar limit and you want to raise the cap for this one issue only.</td>
+            <td>Raise the limit for this issue:<pre><code>conveyor.sh retry 42 --usd 40</code></pre></td>
+          </tr>
+          <tr>
+            <td>You want the card off Needs you while you think or wait for something else, keeping its work.</td>
+            <td>Click <strong>Hold</strong> in Needs you.</td>
+          </tr>
+          <tr>
+            <td>You want to close a blocked card and its GitHub issue together.</td>
+            <td>Click <strong>Close</strong> in Needs you.</td>
+          </tr>
+          <tr>
+            <td>You want to stop an active card without closing its GitHub issue, or cancel a card with no issue.</td>
+            <td>Run <code>shut</code> (closing an issue on GitHub alone does not stop an active card):<pre><code>conveyor.sh shut 42</code></pre></td>
+          </tr>
+          <tr>
+            <td>A split part's work is already on <code>main</code> so it needs no commit.</td>
+            <td>Mark the split part done so dependent parts unblock:<pre><code>conveyor.sh shut &lt;card id&gt; --done</code></pre></td>
+          </tr>
+          <tr>
+            <td>A blocked split part needs updated Done-when items.</td>
+            <td>Click <strong>Change Done-when</strong> in Needs you, then click <strong>Retry</strong> or <strong>Retry fresh</strong>.</td>
+          </tr>
+          <tr>
+            <td>A blocked review follow-up with no GitHub issue needs a design decision from you.</td>
+            <td>Record your decision on the card and retry:<pre><code>conveyor.sh decide &lt;card id&gt; "Keep the existing key name."</code></pre></td>
+          </tr>
+          <tr>
+            <td>You fixed the issue or split part on a local branch and want Conveyor to review, test and land it.</td>
+            <td>Name the branch as the card ID (to land as that issue or split part) and run:<pre><code>conveyor.sh land-branch &lt;branch&gt;</code></pre></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>System and environment blocks</h3>
+    <p>When a CLI sign-in expires, Conveyor pauses the loop on the first card so later cards do not fail too. Sign in again with the CLI that expired:</p>
+    <pre><code>claude /login</code></pre>
+    <pre><code>codex login</code></pre>
+    <pre><code>gh auth login</code></pre>
+    <p>Then click <strong>Resume</strong> in <strong>Pause and stop</strong> on the Board.</p>
+
+    <p>If Needs you or a Foreman wake reports a stopped engine or card process (state <code>T</code>), resume the listed PIDs:</p>
+    <pre><code>kill -CONT &lt;pids&gt;</code></pre>
+
+    <p>When your computer feels slow or a stray test process lingers, open <strong>Work now</strong> at the foot of <strong>Health</strong> on Overview to see CPU use by card and step and any leftover processes. To trace a specific PID from a shell, run:</p>
+    <pre><code>conveyor.sh why &lt;pid&gt;</code></pre>
+
+    <p>Three other blocks resolve quickly once spotted:</p>
+    <ul>
+      <li>Failing guard hook: if a guard crashes, times out or is missing twice in one session, the card stops and names the guard. Fix the guard script and click <strong>Retry</strong>.</li>
+      <li>Dependency that cannot land: if issue A depends on issue B whose card was shut, Needs you flags the deadlock. Either retry B or remove B in <strong>Depends on…</strong> on A.</li>
+      <li>Kinds no lane takes: if a queued card's kind is not assigned to any lane while idle lending is Off, Needs you shows a <strong>No lane</strong> line with <strong>View in Lanes</strong>. Assign that kind to a lane or turn <strong>Lends itself to any card</strong> On.</li>
+    </ul>
+
+    <p>If three different cards block for the same normalized reason within 30 days, Conveyor files one held issue titled <code>Repeated block: &lt;reason&gt;</code>. The issue lists every affected card and its cost so you can fix the root cause once.</p>
+
+    <h2 id="common-mistakes">Common mistakes and the rules added because of them</h2>
+    <p>These lessons come from daily real-world use of Conveyor on active codebases. Each mistake led to a concrete engine rule, hook or Foreman habit.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Common mistake</th>
+            <th>What goes wrong</th>
+            <th>Rule or habit to follow</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Closing a GitHub issue to stop a running card.</td>
+            <td>Closing the issue does not stop a card that is already building, reviewing or testing.</td>
+            <td>Stop blocked cards with <strong>Close</strong> in Needs you, or stop active cards without closing the issue with:<pre><code>conveyor.sh shut &lt;issue&gt;</code></pre></td>
+          </tr>
+          <tr>
+            <td>Adding extra notes to a <code>Visible change approved:</code> line.</td>
+            <td>Conveyor reads extra words (such as a description or timestamp) as a conditional approval and re-reviews the kept patch instead of landing it.</td>
+            <td>Write only <code>Visible change approved: &lt;date&gt;</code> or click <strong>Approve</strong> in Needs you. Add extra text only when you intend a real condition.</td>
+          </tr>
+          <tr>
+            <td>Parking blocked cards in notes until a fix lands.</td>
+            <td>Blocked cards sit idle in Needs you long after the fix has landed on <code>main</code>.</td>
+            <td>As soon as you file and release a fix card for a block's cause, add <code>Depends on: #&lt;fix&gt;</code> to every blocked issue and retry each one in the same turn.</td>
+          </tr>
+          <tr>
+            <td>Pausing the belt with ad-hoc holds or by stopping the service directly.</td>
+            <td>The Board does not show Paused, and the Board's Resume button cannot undo it.</td>
+            <td>Pause only with <strong>Pause &lt;project&gt; after current</strong> in Pause and stop or <strong>Pause all projects</strong> in the Board's machine head.</td>
+          </tr>
+          <tr>
+            <td>Skipping <code>test.fileCommand</code> and relying on fallback language runners.</td>
+            <td>Fallback runners omit custom loaders or project test configs, causing tests to fail and falsely marking <code>main</code> red.</td>
+            <td>Set <code>test.fileCommand</code> in <code>.conveyor/project.json</code> to a wrapper script that runs one test file with your project's real flags and heap cap.</td>
+          </tr>
+          <tr>
+            <td>Leaving <code>linkFromMain</code> and <code>worktree.setup</code> unset, or linking dependencies when cards edit lockfiles.</td>
+            <td>Fresh card worktrees fail with missing <code>node_modules</code> or <code>.venv</code>, or test against stale linked packages after a lockfile edit.</td>
+            <td>Set <code>linkFromMain</code> for stable dependency folders, or set <code>worktree.setup</code> (such as <code>npm ci</code>) when cards can change lockfiles.</td>
+          </tr>
+          <tr>
+            <td>Filing issues without <code>## Done when</code>, <code>## Cause</code>, <code>## Design</code>, or <code>Benefit:</code>.</td>
+            <td>Split checks fail to map slices, builders guess at ambiguous choices, fix cards patch symptoms, or Conveyor skips the issue as <code>no live benefit</code>.</td>
+            <td>Give every issue one <code>## Done when</code> bullet list and a <code>Benefit:</code> or <code>Guards:</code> line. Add <code>## Cause</code> on fixes and <code>## Design</code> (with <code>Exceptions:</code> for flat doc rules) on new work.</td>
+          </tr>
+          <tr>
+            <td>Reworking rare leftover P2 or P3 review findings endlessly.</td>
+            <td>Cards burn rounds and cost chasing shrinking edge cases instead of landing useful work.</td>
+            <td>Allow at most one rework for a rare leftover P2 or P3 case. If another rare case appears, land the card and file the leftover case as a separate held issue.</td>
+          </tr>
+          <tr>
+            <td>Writing code files through shell commands or running uncapped <code>node --test</code> inside a session.</td>
+            <td>Shell redirects, heredocs and <code>sed -i</code> bypass edit guards, and uncapped Node test runs exhaust memory.</td>
+            <td>Use the Edit tool for code files and pass <code>--max-old-space-size=4096</code> (or your project test script). Card guard hooks enforce both rules automatically.</td>
+          </tr>
+          <tr>
+            <td>Making casual edits to suite runners or pack <code>test</code> settings during unrelated cards.</td>
+            <td>Any change to <code>test</code> settings or suite runner scripts forces the next release to rerun the entire test suite instead of reusing earlier passes.</td>
+            <td>Touch suite runners or pack <code>test</code> settings only when the issue explicitly asks for that change.</td>
+          </tr>
+          <tr>
+            <td>Keeping API keys only in shell startup files (<code>.zshrc</code> or <code>.bashrc</code>).</td>
+            <td>The <code>launchd</code> or <code>systemd</code> service starts with a bare environment, so cards cannot read shell variables and fail before starting.</td>
+            <td>Store API or proxy keys in Claude Code's <code>settings.json</code> <code>env</code> block or in a mode-600 key file, then verify with the doctor check.</td>
+          </tr>
+          <tr>
+            <td>Restarting the background service abruptly during a build or release run.</td>
+            <td>A direct service restart kills in-flight cards and aborts a running release suite.</td>
+            <td>Wait for any release run to end, then restart safely with:<pre><code>conveyor.sh machine-restart</code></pre></td>
+          </tr>
+          <tr>
+            <td>Bypassing a hook or guard refusal by rewording the command.</td>
+            <td>Working around a safety or layering guard puts files in the wrong layer or hides a real defect.</td>
+            <td>Treat every guard refusal as a hard stop. Fix the underlying path, rule or file instead of retrying the command in a different shape.</td>
+          </tr>
+          <tr>
+            <td>Filing overlapping issues at once without declaring dependencies.</td>
+            <td>Two cards edit the same function in parallel and waste a rebuild on landing conflicts.</td>
+            <td>When filing related issues that edit the same function or file, add <code>Depends on: #&lt;earlier&gt;</code> directly to the later issue body.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <footer>
+      <p>Conveyor user guide for one user running one or more projects on one macOS or Linux computer. Run <code>conveyor.sh doctor</code> in a project checkout whenever something looks out of place.</p>
+    </footer>
+  </main>
+</div>
+
+<script>
+(function () {
+  var root = document.documentElement;
+  var btn = document.getElementById('theme-toggle');
+  var key = 'conveyor-guide-theme';
+  function systemTheme() {
+    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  }
+  function currentTheme() {
+    return root.getAttribute('data-theme') || systemTheme();
+  }
+  function render() {
+    var mode = currentTheme();
+    btn.textContent = mode === 'dark' ? 'Light mode' : 'Dark mode';
+  }
+  try {
+    var saved = localStorage.getItem(key);
+    if (saved === 'light' || saved === 'dark') root.setAttribute('data-theme', saved);
+  } catch (e) {}
+  render();
+  btn.addEventListener('click', function () {
+    var next = currentTheme() === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    try { localStorage.setItem(key, next); } catch (e) {}
+    render();
+  });
+})();
+</script>
+</body>
+</html>

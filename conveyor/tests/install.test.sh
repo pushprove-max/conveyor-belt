@@ -319,6 +319,48 @@ t_olderloop() {
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 60 2>&1) && [ "$(jq .cap "$ST/control.json")" = 60 ] \
     || fail "conveyor.sh control cap 60 from older install A, with the live loop on checkout $D/conveyor at B ($(cat "$ST/loop.json")), did not run on that checkout: cap $(jq .cap "$ST/control.json"); it printed: $out"
 }
+# Bug (#2026): conveyor.sh named the commands that run on their own install with `^(|install|...)$`; the macOS regex
+# library refuses the empty alternative, so `[[ =~ ]]` failed, printed a regex error and sent every command, no
+# command and `install` too, to the project's engine. With A installed and the pack on B, whose install is missing:
+# no command prints the usage line and `install` runs on A, while an unlisted command still refuses.
+t_olderrunnames() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  local x=$V/$A/conveyor/conveyor.sh out rc bad
+  unset CONVEYOR_CARDRUN # the case's own commands are not a card's, even when a card runs the tests
+  bash "$D/conveyor/conveyor.sh" install "$A" > /dev/null || fail "the install of A failed"
+  tune --arg c "$B" '.plugin.commit = $c'
+  local older="conveyor: this is Conveyor commit ${A:0:7}, older than ${B:0:7}, which this project runs; nothing changed"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == "usage: conveyor.sh "* ]] \
+    || fail "conveyor.sh with no command, from install A with the pack on B, did not print only the usage line (exit $rc): $out"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" install "$A" 2>&1); rc=$?
+  [ "$rc" = 0 ] && ! grep -qiF -e "$older" -e 'regular expression' <<<"$out" \
+    || fail "conveyor.sh install $A, from install A with the pack on B, did not run on A (exit $rc): $out"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 7 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "$older" ] \
+    || fail "conveyor.sh control cap 7, from install A with the pack on B missing, did not refuse naming both commits (exit $rc): $out"
+  # Linux has no regex library that refuses an empty alternative, as the Mac's does, so no run here can show the
+  # error: this reads every literal `=~` pattern (to its first unescaped space) in each bash file of the plugin, by its
+  # .sh name or its shell line, for one (`(|`, `||`, `|)`, a leading or trailing `|`). A pipe escaped, quoted or in a
+  # bracket expression is literal, so each of those becomes an X first. [=] keeps this file's own patterns out.
+  local f lines=''
+  for f in $(grep -rlI -e '[=]~' "$SRC" "$SRC/../hooks" "$SRC/../.claude/hooks" "$SRC/../.claude/scripts" "$SRC/../shim.sh"); do
+    case $f in *.sh) ;; *) head -1 "$f" | grep -qE '^#!.*\b(ba)?sh\b' || continue ;; esac
+    lines+=$(grep -noE '[=]~ +([^ \\]|\\.)+' "$f" | sed "s|^|$f:|")$'\n'
+  done
+  grep -qF '^(.+)\ \(card\ ' <<<"$lines" && grep -q '/tests/stubs/gh:[0-9]*:' <<<"$lines" && grep -q '/hooks/units-fetch.sh:[0-9]*:' <<<"$lines" \
+    && grep -q '/commands/parts.sh:[0-9]*:' <<<"$lines" || fail "the scan missed a pattern with an escaped space, an extensionless script, hooks/ or a pattern before &&: $lines"
+  # <file>:<line>:<pattern> lines in; the patterns with an empty alternative out, each as <pattern><tab><file>:<line>:
+  emptyalt() {
+    sed -E 's/^([^:]*:[0-9]*:)(.*)/\2\t\1/; s/\\./X/g; s/"[^"]*"/X/g; s/'"'"'[^'"'"']*'"'"'/X/g; s/\[\^?\]?[^]]*\]/X/g' \
+      | grep -E '^[=]~ +\||\(\||\|\||\|\)|\|'$'\t'
+  }
+  bad=$(emptyalt <<<"$lines")
+  [ -z "$bad" ] || fail "these =~ patterns have an empty alternative, which the macOS regex library refuses: $bad"
+  # The check itself: each empty alternative is found; an escaped, quoted or bracketed pipe and a full alternation are not.
+  bad=$(printf 'x:1:=%s\n' '~ ^(|install)$' '~ ^(a|)$' '~ a||b' '~ |a' '~ a|' '~ a\|\|b' '~ [|]x' '~ "(|"x' '~ (^|[^a])x' | emptyalt | cut -f1 | cut -c4-)
+  [ "$bad" = $'^(|install)$\n^(a|)$\na||b\n|a\na|' ] || fail "the empty-alternative check found these of the 9 samples, not the first 5: $bad"
+}
 # Bug (#2018): the pin was read through the older install's own pack check, which refuses a pack field only the
 # pinned engine knows, so the command ran A's code with no pin read. P, a child of B, adds the pack field `probe`; the
 # pack pins P and sets it; no loop runs.
