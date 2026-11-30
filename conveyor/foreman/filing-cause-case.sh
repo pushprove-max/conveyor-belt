@@ -232,7 +232,9 @@ unread_refusal() {
 # `--title "$(cat <<EOF ...)"`, is no text of the body; nor is any with a body file or a stdin that is not piped.
 heredoc_span() {
   local -x LC_ALL=C
-  local t p w='[^][:space:];&|<>]*' nl=$'\n'
+  # a: one character of a word: a backslash pair (`out\ x` is one word to Bash) or any other character but a blank.
+  local t p w='[^][:space:];&|<>]*' nl=$'\n' a='(\\.|[^[:space:]\\])' ti
+  ti="^(($a*[[:space:]]+)*(ask[[:space:]]+$a+|$a*conveyor[.]sh)[[:space:]]+[\"']?testissue[\"']?[[:space:]]+$a+[[:space:]]+$a+[[:space:]]+)($w)"
   t=$(toplevel "${1:$2:$3-$2}")
   if [ "$4" = body ]; then
     [[ $t =~ ^(.*)'<'('\'$nl)*'<' ]] || return 1
@@ -242,7 +244,7 @@ heredoc_span() {
   elif [ -n "$6" ]; then return 1
   else
     t=${t//$'\\\n'/'  '}
-    if [[ $t =~ ^(([^[:space:]]*[[:space:]]+)*(ask[[:space:]]+[^[:space:]]+|[^[:space:]]*conveyor[.]sh)[[:space:]]+[\"\']?testissue[\"\']?[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+)($w) ]]; then
+    if [[ $t =~ $ti ]]; then
       p=$(($2 + ${#BASH_REMATCH[1]})); echo "$p $((p + ${#BASH_REMATCH[-1]}))"
     else p=$(body_word "$t") || return 1; echo "$(($2 + ${p% *})) $(($2 + ${p#* }))"; fi
   fi
@@ -250,7 +252,7 @@ heredoc_span() {
 # body_word <text>: the span `<from> <to>` (places in the text) of the value of the last body option of a gh filing
 # command (`--body X`, `--body=X`, `-b X`, `-bX`, also after `-w`, `-e` or `-h` in one word: `-wbX`), printed; 1 when
 # it has none. The text is the command's words, with its quoted text and its `$(...)` parts made x, so a word ends at
-# a space. Each option word is read as gh reads it: the value of a value option (`--title -billing`, `-t -b`) is no
+# a space that no backslash escapes (`out\ --title` is one word, as to Bash); a lone backslash at the end prints 1. Each option word is read as gh reads it: the value of a value option (`--title -billing`, `-t -b`) is no
 # option, and a word after `--` is none. An option this does not know (it cannot tell whether a value follows) prints
 # 1, so no here-document is read as the body. So does a word in an option's place that is neither an option nor plain
 # (letters, digits and `_./:@%+,=-`, or a `NAME=` assignment): a quote, an expansion or a glob can make it an option to
@@ -259,8 +261,8 @@ heredoc_span() {
 # (`2>"$f"`) prints 1.
 body_word() {
   local -x LC_ALL=C
-  local r=$1 o=0 x n v='' b='' m rd='^[0-9]*(>>|>[|&]|<[&>]|[<>])([A-Za-z0-9_./:@%+,=-]*)$'
-  while [[ $r =~ ^([[:space:]]*)([^[:space:]]+) ]]; do
+  local r=$1 o=0 x n v='' b='' m rd='^[0-9]*(>>|>[|&]|<[&>]|[<>])([A-Za-z0-9_./:@%+,=-]*)$' wd='^([[:space:]]*)((\\.|[^[:space:]\\])+)'
+  while [[ $r =~ $wd ]]; do
     m=${#BASH_REMATCH[0]} o=$((o + ${#BASH_REMATCH[1]})) x=${BASH_REMATCH[2]} n=${#BASH_REMATCH[2]}
     if [ "$v" = body ]; then b="$o $((o + n))" v=''
     elif [ "$v" = value ]; then v=''
@@ -278,5 +280,6 @@ body_word() {
     elif [[ ! $x =~ ^-[weh]+$ ]]; then return 1; fi
     o=$((o + n)) r=${r:m}
   done
+  [[ $r =~ ^[[:space:]]*$ ]] || return 1
   [ -n "$b" ] && echo "$b"
 }

@@ -234,6 +234,12 @@ refused "gh issue create $T --label bug --body \$'It breaks.'"
 # Bug caught (E1): a stderr redirection after the body made body_word refuse the words, so the body's here-document
 # was dropped and a valid issue refused.
 passes "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2>/dev/null'
+# Bug caught (F1): the `|` of `>|` ended the filing command, so the `-bBroken` gh files after `2>|/dev/null` was cut
+# off and the earlier here-document body was checked.
+refused "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2>|/dev/null -bBroken'
+# Bug caught (F2): body_word split the target `out\ --title` (one file name to Bash) at its escaped space, so
+# `-bBroken`, the body gh files, was read as the value of `--title` and the earlier body was checked.
+refused "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2> out\\ --title -bBroken'
 # Bug caught (E2): in a UTF-8 locale the span of the body's `<<EOF` was cut in characters, not bytes, so 40 `é` before
 # it moved the cut past it and the body went to the inline reader, which refused it.
 local u c
@@ -311,8 +317,7 @@ stdinref "exec 3<bad.md; $G --body-file - < good.md 0>&3" '< good.md, 0>&3'
 refused "$G -b\$'Benefit: The form works.\\n## Done when\\n- It saves.' <<EOF <<< \$'\\n## Cause\\nThe cache is stale.\\n'"$'\nUnused\nEOF'
 }
 
-cases=(inline subvar heredoc semi own earlier titledoc piped)
-cases=(inline subvar heredoc semi own earlier piped stdinlast)
+cases=(inline subvar heredoc semi own earlier titledoc piped stdinlast)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

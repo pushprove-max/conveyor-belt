@@ -318,6 +318,12 @@ bw 'gh x --body yy 2>/dev/null' '12 14'
 bw 'gh x --body yy >&2 </dev/null 2>> l.txt' '12 14'
 bw 'gh x --body yy 2> -bzz' '12 14'
 bw 'gh x --body yy 2>"xxx" -bzz' -
+# Bug caught (F2): an escaped blank ended the word, so the `--title` of the target `out\ --title` (one file name to
+# Bash) took `-bzz`, the body gh files, as its value; an escaped blank in an option's value hid it the same way.
+bw 'gh x --body yy 2> out\ --title -bzz' '33 35'
+bw 'gh x --body yy --title a\ -t -bzz' '31 33'
+bw 'gh x --body yy \' -
+span 'ask p testissue t\ "$(cat <<T)" "$(cat <<B)" "$(cat <<C)"' none 0 '' '45 57'
 span 'gh x --body="$(cat <<A)" --title -billing' none 0 '' '12 24'
 local p='cat <<A | gh x --title "$(cat <<T)" --body-file -' got
 got=$(heredoc_span "$p" 10 "${#p}" none 0 -) && [ "$got" = '0 10' ] || fail "heredoc_span of '$p' from 10, piped from 0, printed '$got', not 0 10"
