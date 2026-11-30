@@ -128,13 +128,15 @@ done
 # by strace) lists the tracked files alone: the inputs name every folder that holds a tracked file too, so a file
 # added or deleted anywhere runs the test. Bug it catches: spdx.test.sh, which lists the tracked files so, named no
 # inputs, and nothing selected it for a new hooks/new.sh with no SPDX line, which it fails on. Its exec of
-# `git ls-files -s` (the staged content of each file, which no input names) still gives no inputs line. The process
-# first looks for .git/objects/info/alternates and does not find it, as git 2.56 does. Bug it catches: on a host with
-# that git, the failed lookup counted as a read of Git objects, and the same file named no inputs.
+# `git ls-files -s` (the staged content of each file, which no input names) still gives no inputs line. The `-z`
+# process first looks for .git/objects/info/alternates and does not find it, as git 2.56 does. Bug it catches: on a
+# host with that git, the failed lookup counted as a read of Git objects, and the same file named no inputs. The `-s`
+# process opens the index alone: an alternates line there would refuse the run before its index line is read, and the
+# case would then pass with no check that the index of a `-s` exec is refused.
 for a in '"-z", "--", "*.sh"' '"-s"'; do
   n=ls${a:2:1}
   { cat "$T/trace"; echo "106 execve(\"/usr/bin/git\", [\"git\", \"-C\", \"<root>/hooks/../tools/../conveyor/\"..., \"ls-files\", $a], 0x7ffd0000 /* 20 vars */) = 0"
-    echo '106 openat(AT_FDCWD<<root>>, ".git/objects/info/alternates", O_RDONLY) = -1 ENOENT (No such file or directory)'
+    [ "$n" = lsz ] && echo '106 openat(AT_FDCWD<<root>>, ".git/objects/info/alternates", O_RDONLY) = -1 ENOENT (No such file or directory)'
     echo '106 openat(AT_FDCWD<<root>>, ".git/index", O_RDONLY|O_CLOEXEC) = 3<<root>/.git/index>'; } > "$T/trace.$n"
   got=$(run "$n" "$T/trace.$n")
   if [ "$n" = lsz ]; then
