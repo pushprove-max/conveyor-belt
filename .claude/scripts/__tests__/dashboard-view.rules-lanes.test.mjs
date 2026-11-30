@@ -101,8 +101,21 @@ test('Rules lanes: Undo of a lower cap puts back the lanes it dropped', async ()
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'cap', args: ['3'], repo: 'sample' }, ...undoSent([null, null, ['test', 'red']], [[], []])],
+    [{ action: 'cap', args: ['3', 'keep'], repo: 'sample' }, ...undoSent([null, null, ['test', 'red']], [[], []])],
     'Undo sends the cap, then the lane it cut, from the lanes the host answered with');
+});
+
+// Bug this guards: at cap 3 with [[],[],["test"]], Cards at once lowered to 2, then `control lanes
+// '[[],[],[],["red"]]'` saved before the Board refreshed. The Undo's first step was a bare `cap 3`, which cut the
+// lanes to three and erased Card 4's Main-red fixes before the second step's `from` check refused. The cap now goes
+// with keep, so the host (t_capkeep, conveyor/tests/cardlanes.test.sh) refuses it and nothing more is sent.
+test('Rules lanes: Undo of a lower cap sends its cap with keep, and stops when the host refuses it', async () => {
+  const w = shownWith(3, [[], [], ['test']]);
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
+  assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap 3 keep: it would cut the kinds of Card 4 (control lanes); nothing changed') };
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'cap', args: ['3', 'keep'], repo: 'sample' }],
+    'Undo of cap 2 (from 3), after Card 4 got kinds: the cap goes with keep, and the lanes step is not sent once the host refuses it');
 });
 
 // Bug this guards: at 100 lanes of every kind, the Undo of Cards at once lowered to 99 sent the 100 lanes and the 99
@@ -114,7 +127,7 @@ test('Rules lanes: at 100 lanes of every kind, the Undo of a lower cap sends the
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(99, lanes.slice(0, 99)).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['99'], repo: 'sample' }]);
   const posts = await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click());
-  assert.deepEqual(posts, [{ action: 'cap', args: ['100'], repo: 'sample' }, ...undoSent([...Array(99).fill(null), all], lanes.slice(0, 99))],
+  assert.deepEqual(posts, [{ action: 'cap', args: ['100', 'keep'], repo: 'sample' }, ...undoSent([...Array(99).fill(null), all], lanes.slice(0, 99))],
     'Undo sends the cap, then Card 100 alone, from the 99 lanes the host answered with');
   posts.forEach((p) => assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(p))}`));
 });

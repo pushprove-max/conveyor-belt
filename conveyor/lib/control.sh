@@ -1327,8 +1327,9 @@ control() { # [action [arguments]]
     '') [ $# = 0 ] || { bad; return; } ;;
     pause | resume | stop) [ $# = 0 ] || { bad; return; }; f='.mode = {pause: "pause", resume: "run", stop: "stop"}[$a] | if $a == "resume" then .signin = null else . end' ;;
     # A lower cap drops the lanes past it, their kinds with them (cap off: past the seed's, CAP0); a higher one adds
-    # open lanes, as a lane the record does not list is open. With keep (the Board's setup Next, which reads the lanes
-    # from a snapshot that can be older than the record), a cap that would drop a lane with kinds changes nothing:
+    # open lanes, as a lane the record does not list is open. With keep (the Board's setup Next and its Undo of a
+    # Cards at once change, which read the lanes from a snapshot or an answer that can be older than the record), a
+    # cap that would drop a lane with kinds changes nothing:
     # checked here on the record read under the lock, so a `control lanes` saved after that snapshot is never cut.
     cap) { [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = keep ]; }; } && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }
       if [ $# = 2 ]; then

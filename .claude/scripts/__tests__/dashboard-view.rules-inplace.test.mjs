@@ -237,7 +237,7 @@ test('Lanes: the Undo of a lower cap, its step pressed after a refresh, puts bac
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
     // Card 3 goes back as the refresh drew it, from the lanes the host answered the cap with (`lanes edit ... from`),
     // so a later change is not overwritten.
-    [{ action: 'cap', args: ['3'], repo: 'sample' }, { action: 'lanes', args: ['edit', JSON.stringify([null, null, ['test', 'red']]), 'from', JSON.stringify([[], []])], repo: 'sample' }], 'Undo puts back the lanes of the refresh');
+    [{ action: 'cap', args: ['3', 'keep'], repo: 'sample' }, { action: 'lanes', args: ['edit', JSON.stringify([null, null, ['test', 'red']]), 'from', JSON.stringify([[], []])], repo: 'sample' }], 'Undo puts back the lanes of the refresh');
 });
 
 test('All open issues: Select all shown, after a refresh with as many issues, selects the issues now', () => {

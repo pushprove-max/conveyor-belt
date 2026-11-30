@@ -1243,7 +1243,8 @@ raise the cards at once. A change on Lanes on the Rules tab, and its Undo, keep 
 after a change on the Rules tab, for example with `conveyor.sh control lanes`, its Undo changes no lanes and says why,
 and **Last change here** shows no Undo for it. This is also true when the Board does not show the new lanes yet,
 because the host refuses the Undo. A lower cards at once that cut lanes gets the same check on the lanes its Undo puts
-back. The control record
+back. The Undo of a change to the cards at once changes nothing when the cards at once it puts back would cut a lane
+that has kinds. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
 lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
 wide or less, the lanes stack, one lane to a row.
