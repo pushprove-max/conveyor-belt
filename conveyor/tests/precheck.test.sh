@@ -110,6 +110,25 @@ t_precheckdocsrule() {
     || fail "precheck 7, on a change of lib/r.sh from rules.flakyheld to rules[\"flakyheld\"], listed a docs hit (exit $RC): $out"
 }
 
+# Bug it catches: a change removes the setting test.rules.on but keeps the `on` of each rule, and the `on` that is left
+# hides the removal, so docs/x.md's line 4 that names test.rules.on goes unreported. A change that only splits the line
+# `"on": {` of test.rules.on in two takes no property away and lists nothing.
+t_precheckdocssetting() {
+  local s a='{"properties": {"test": {"properties": {"rules": {"properties": {' \
+    b='  "rules": {"items": {"properties": {' c='    "on": { "type": "boolean" }' d='}}}}}}}}}'
+  prepages; s=$W/conveyor/schema/pack.schema.json; mkdir -p "$W/conveyor/schema" && printf '%s\n' "$a" '  "on": { "type": "boolean" },' "$b" "$c" "$d" > "$s"
+  echo 'Set test.rules.on to start the rules.' >> "$W/docs/x.md"
+  git -C "$W" add -f conveyor/schema docs && git -C "$W" commit -qm schema || fail "the commit of the schema"
+  printf '%s\n' "$a" "$b" "$c" "$d" > "$s"
+  preout
+  [ "$RC" = 1 ] && [ "$out" = "$PDOCS"$'\n''docs/x.md:4: names test.rules.on, which this change removed' ] \
+    || fail "precheck 7, on a change that removes test.rules.on and keeps the per-rule on, did not list docs/x.md:4 alone and exit 1 (exit $RC): $out"
+  printf '%s\n' "$a" '  "on":' '  { "type": "boolean" },' "$b" "$c" "$d" > "$s"
+  preout
+  [ "$RC" = 0 ] && [ "$out" = 'precheck: passed' ] \
+    || fail "precheck 7, on a change that splits the line of test.rules.on in two, listed a docs hit (exit $RC): $out"
+}
+
 # Bug: a failing check, a missing trailer or a Done-when item without its line goes unreported in the session, so the
 # engine finds it after the session and starts a fix session. All three are in this worktree: each must be named.
 t_precheckfail() {

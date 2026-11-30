@@ -232,7 +232,8 @@ Tests:
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
-  `<page>:<line>: names <name>, which this change removed`. It lists a command or pack setting that the change adds
+  `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
+  one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. It lists a command or pack setting that the change adds
   and that no page names as `<name>: no page names it`. A reply line `Docs kept: <page>:<line> <why>` (or
   `Docs kept: <name> <why>`) keeps that hit off the list. It prints each failure and exits 1; with none it prints `precheck: passed`. It exits 2
   when a check cannot run. A session runs it before it ends, so a failure is mended in that session.

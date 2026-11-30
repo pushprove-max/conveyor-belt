@@ -174,7 +174,9 @@ addedmarks() { # <worktree>
 # adds nowhere (renamed when the same hunk adds another function, else removed), a command whose `cmd <name>` line of
 # conveyor/conveyor.sh it removes, renames or adds, a pack setting whose `"<name>": {` property of
 # conveyor/schema/pack.schema.json it removes, renames or adds, and a control rule key `rules.<key>` its removed lines
-# name and its added lines do not. A removed function or setting the index still defines (in another file or place), a
+# name and its added lines do not. A removed setting whose key another property of the index's schema still has (the
+# `on` of each rule) is removed by the dotted name of each property with that key the change takes away
+# (test.rules.on, setgone()), and not removed when it takes none away. A removed function the index still defines, a
 # removed command another `cmd <name>` line of the index's conveyor/conveyor.sh still dispatches (one usage line of three),
 # and a removed rule key that a file of the index other than a Markdown page still names (as `rules["<key>"]`, or
 # where the rule is set), is not removed. The pages are README.md, */README.md and docs/**/*.md of the index, so a
@@ -186,7 +188,7 @@ addedmarks() { # <worktree>
 # A name match can be a false hit (a page that names an old name on purpose, a common word), so a hit never blocks:
 # precheck lists it, and checked() gives it one fix session. Fails when git cannot read the change.
 docdrift() { # <worktree> [<reply file>]
-  local r names pages=() changed p q how k n hits=() kept=''
+  local r names pages=() changed p q how k n ns hits=() kept=''
   names=$(git -C "$1" diff --cached --no-renames --no-color -U0) || return 1
   names=$(awk '
     /^diff --git / { f = ""; inh = 0; next }
@@ -214,23 +216,29 @@ docdrift() { # <worktree> [<reply file>]
   changed=$(git -C "$1" diff --cached --no-renames --name-only -- README.md '*/README.md' 'docs/*.md') || return 1
   [ -z "${2:-}" ] || kept=$(sed -nE 's/^[[:space:]]*(-[[:space:]]+)?`?Docs kept:`?[[:space:]]+`?([^[:space:]`]+)`?[[:space:]]+[^[:space:]].*$/\2/p' "$2")
   while IFS=$'\t' read -r how k n; do
+    ns=("$n")
     # A removed name the index still defines or names (git grep: 0 found, 1 none, else an error) is not removed.
     case $how:$k in
       added:*) r=1 ;;
       *:f) git -C "$1" grep --cached -qE "^[[:space:]]*$n\(\)[[:space:]]*\{" -- '*.sh'; r=$? ;;
-      *:s) git -C "$1" grep --cached -qE "^[[:space:]]*\"$n\"[[:space:]]*:[[:space:]]*\{" -- conveyor/schema/pack.schema.json; r=$? ;;
+      # A setting key another property still has (the `on` of each rule, beside test.rules.on): each property with
+      # that key the change takes away is removed, by its dotted name.
+      *:s) git -C "$1" grep --cached -qE "^[[:space:]]*\"$n\"[[:space:]]*:[[:space:]]*\{" -- conveyor/schema/pack.schema.json; r=$?
+        if [ $r = 0 ]; then q=$(setgone "$1" "$n") || return 1; [ -z "$q" ] || { mapfile -t ns <<<"$q"; r=1; }; fi ;;
       *:r) git -C "$1" grep --cached -qwF -- "${n#rules.}" -- . ':(exclude)*.md'; r=$? ;;
       *:c) git -C "$1" grep --cached -qE "^cmd[[:space:]]+${n}[[:space:]]" -- conveyor/conveyor.sh; r=$? ;;
       *) r=1 ;;
     esac
     [ $r = 1 ] || { [ $r = 0 ] && continue; return 1; }
-    if [ "$how" = added ]; then
-      [ ${#pages[@]} != 0 ] && (cd "$1" && grep -qwF -- "$n" "${pages[@]}") || hits+=("$n"$'\t'"$n: no page names it")
-    elif [ ${#pages[@]} != 0 ]; then
-      while IFS= read -r p; do q=${p#*:}; p=${p%%:*}; ! grep -qxF -- "$p" <<<"$changed" || continue
-        p=$p:${q%%:*}; hits+=("$p"$'\t'"$p: names $n, which this change $how")
-      done < <(cd "$1" && grep -HnwF -- "$n" "${pages[@]}")
-    fi
+    for n in "${ns[@]}"; do
+      if [ "$how" = added ]; then
+        [ ${#pages[@]} != 0 ] && (cd "$1" && grep -qwF -- "$n" "${pages[@]}") || hits+=("$n"$'\t'"$n: no page names it")
+      elif [ ${#pages[@]} != 0 ]; then
+        while IFS= read -r p; do q=${p#*:}; p=${p%%:*}; ! grep -qxF -- "$p" <<<"$changed" || continue
+          p=$p:${q%%:*}; hits+=("$p"$'\t'"$p: names $n, which this change $how")
+        done < <(cd "$1" && grep -HnwF -- "$n" "${pages[@]}")
+      fi
+    done
   done <<<"$names"
   n=0; r=0
   for p in "${hits[@]}"; do
@@ -239,6 +247,15 @@ docdrift() { # <worktree> [<reply file>]
     n=$((n + 1))
   done
   [ $n = 0 ] || echo "and $n more"
+}
+# The dotted names (test.rules.on: the `properties` and `items` steps left out) of the properties keyed <key> that
+# HEAD's conveyor/schema/pack.schema.json has and the index's (the one in use) has not, one a line. Fails when git
+# cannot read either file or either is not JSON.
+setgone() { # <worktree> <key>
+  local a b q='[paths(objects) | select(length > 1 and .[-1] == $k and .[-2] == "properties") | map(tostring | select(. != "properties" and . != "items")) | join(".")]'
+  a=$(git -C "$1" show HEAD:conveyor/schema/pack.schema.json) && a=$(jq -c --arg k "$2" "$q" <<<"$a") || return 1
+  b=$(git -C "$1" show :conveyor/schema/pack.schema.json) && b=$(jq -c --arg k "$2" "$q" <<<"$b") || return 1
+  jq -rn --argjson a "$a" --argjson b "$b" '$a - $b | unique[]'
 }
 # The `Assumed: ` lines of a session's reply (card-core.md's rule for an unclear issue), kept for the review in
 # <worktree>.assumed (reviewseen(), lib/card.sh), after the session (session(), lib/session.sh): each session adds the
