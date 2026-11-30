@@ -30,16 +30,24 @@ packok() { # sets PACK_T and SCHEMA_T to the pack's and the schema's text, and c
   packall || return 1
   PACK_OK=("$PACK_T" "$SCHEMA_T")
 }
+# The commit the project runs, read as plain JSON, never through this engine's check (a pack for newer Conveyor fails
+# that check, and the commit is what names the newer Conveyor): the pack's plugin.commit, or, for a pack with no pin
+# or one that follows main or the releases, the commit taken (ENGINE). Empty when neither names one.
+packruns() {
+  local p
+  p=$(jq -r 'select(.plugin.follow | not) | .plugin.commit | strings' "$PACK" 2>/dev/null)
+  [ -n "$p" ] || p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
+  printf '%s\n' "$p"
+}
 # The line an engine adds to its check's lines <lines> when they name a pack field its schema does not name: the pack
 # may be for newer Conveyor than this one (a service left on an older engine). It names the fields, this engine's
-# commit and the commit the project runs (the pack's plugin.commit, or the commit taken: ENGINE), read as plain JSON
-# (the pack does not pass this engine's check), which the machine's service should run. Nothing for other lines, nor
-# when the project runs this very commit, or names none: the field is then a mistake in the pack.
+# commit and the commit the project runs (packruns()), which the machine's service should run. Nothing for other
+# lines, nor when the project runs this very commit, or names none: the field is then a mistake in the pack.
 packnewer() { # <lines>
   local f p
   f=$(sed -n 's/^conveyor pack: .*: \(\.[^:]*\): not a field of the schema$/\1/p' <<<"$1" | paste -sd, - | sed 's/,/, /g')
   [ -n "$f" ] || return 0
-  p=$(jq -r '.plugin.commit | strings' "$PACK" 2>/dev/null); [ -n "$p" ] || p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
+  p=$(packruns)
   [ -n "$p" ] && [ "$p" != "$OWN" ] || return 0
   echo "conveyor pack: $PACK: this Conveyor ($([ -n "$OWN" ] && echo "commit $OWN" || echo "the code of $HERE")) does not know $f: the pack is for newer Conveyor, commit $p; run conveyor.sh install-service in $MAIN to start the machine's Conveyor on the project's commit"
 }
