@@ -232,7 +232,8 @@ branchkepttip() { # <card> <its lines> <tip now>
 }
 # The body of the entry of TACARDS that land-branch card <card> joined as "Branch: <branch>" set to the body of
 # <issue>, branchissue()'s json, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()
-# (lib/testcardact.sh) adds them. An entry of another name (a split part landed by hand: its body is the part's own)
+# (lib/testcardact.sh) adds them. A line of the old body that the new body holds already (a yes in a commit message,
+# from git again) is kept once, not added a second time: visplan() (lib/card.sh) counts each approval line. An entry of another name (a split part landed by hand: its body is the part's own)
 # stays as it is. From branchback(), which has just made the card's patch from the tip of <issue>. Takes TACARDS.lock itself, but
 # with TACARDSHELD set: testpick() holds it while it gives a card back (retry()), and a second lock of the same file
 # would wait on that one for ever.
@@ -243,7 +244,8 @@ branchrebody() { # <card> <branch> <issue>
   fi
   # The record and the body go to jq on its input: Linux refuses an argument over 128 KiB.
   rec=$(jq -ce '.cards | arrays' "$TACARDS") && printf '%s\n%s\n' "$rec" "$3" | jq -cn --arg c "$1" --arg l "Branch: $2" 'input as $r | input.body as $b | {cards: $r | map(if .card == $c and .label == $l
-      then .body = ([.body // "" | split("\n")[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ($b; sub("\n+\\z"; "") + "\n\n" + $y + "\n"))
+      then .body = ([.body // "" | split("\n")[] | select(test("^Visible change (approved|declined): "))] | reduce .[] as $y ({b: $b, g: [$b | split("\n")[] | sub("\r\\z"; "")]};
+        ([.g | indices([$y | sub("\r\\z"; "")])[]] | first) as $i | if $i == null then .b |= sub("\n+\\z"; "") + "\n\n" + $y + "\n" else .g |= del(.[$i]) end) | .b)
       else . end)}' > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; [ -z "$lock" ] || exec {lock}>&-; echo "conveyor: the record of the cards with no GitHub issue could not be written; the entry of card $1 is unchanged" >&2; return 1; }
   [ -z "$lock" ] || exec {lock}>&-

@@ -211,6 +211,29 @@ t_branchbigbody() {
     || fail "with branch dep's first subject over 128 KiB and its messages ending in Depends on: #7: the title's length, branchback c1-0 (no entry), branchback c2-0 --fresh (its entry Branch: dep, old kept patch), the same for c3-0 with branchrebody() failing and c4-0 with branchissue() failing gave (want $(tr '\n' ',' <<<"$want"); exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Review F1 of #1853's second follow-up. Bug it catches: with the owner's yes in a commit message (as t_branchvisible),
+# the entry's body already holds that `Visible change approved:` line from git. `retry <card id> --fresh`
+# (branchrebody()) kept it from the old body and added it after the new body, which holds it from git again, so each
+# --fresh gave visplan() one more yes than the owner gave. An owner's line that git does not hold (from cardyes()) and
+# one that repeats a git line are still kept once each.
+t_branchfreshyes() {
+  branchsetup; lane dep d.txt dee $'fix(tooling): dep\n\nVisible change approved: Dana, r-1'
+  fx_in 'mkdir -p "$TESTACTS" "$ST/kept/c2-0" && echo oldpatch > "$ST/kept/c2-0/c2-0.patch" || exit 3
+    b=$(branchissue dep "$(git rev-parse dep)" | jq -r .body) || exit 3
+    jq -n --arg b "$b"$'"'"'\n\nVisible change approved: Dana, r-1\n\nVisible change approved: Dana, r-2\n'"'"' "{cards: [{id: \"e1\", card: \"c2-0\", label: \"Branch: dep\", body: \$b}]}" > "$TACARDS" || exit 3
+    lns() { line c2-0 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"}"; line c2-0 0 blocked fail "{\"reason\": \"x\", \"kept\": \"kept/c2-0\"}"; }
+    yes() { jq -c ".cards[0] | [($SEE approvals), (.body | [splits(\"\\n\")] | map(select(startswith(\"Visible change\"))))]" "$TACARDS"; }
+    echo "before $(yes)"
+    for i in 1 2; do
+      git -C "$T/$CASE/lane-dep" commit -q --allow-empty -m "fix(tooling): more $i" || exit 3
+      branchback c2-0 "$(lns)" "$ST/drop$i"; echo "fresh$i $? $(yes)"
+    done'
+  local y='[3,["Visible change approved: Dana, r-1","Visible change approved: Dana, r-1","Visible change approved: Dana, r-2"]]'
+  local want="before $y"$'\n'"fresh1 0 $y"$'\n'"fresh2 0 $y"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "branch dep's commit says Visible change approved: Dana, r-1; its entry's body is that commit's body plus the owner's r-1 (again) and r-2; a commit added and branchback c2-0 --fresh run twice gave (want the same three approvals each time: $(tr '\n' ',' <<<"$want"); exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: `retry <card id> --fresh` of a card given back already (its entry Branch: dep) moved its kept work
 # away before it wrote the new patch, so a write that failed (a full disk: here `git diff` writes a few bytes and
 # fails) left a cut patch in its place under the old body, for the loop to pick. Now the old patch stays, nothing
