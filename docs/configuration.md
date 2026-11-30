@@ -516,6 +516,18 @@ what the cards of the issue spent, says that amount, and does not give the card 
 is not known. At the raised limit, the reason says so, for example `stopped at the dollar limit of issue #12 (raised
 for this issue): its cards spent $31 of $30`.
 
+The rule `dayusd` sets a daily limit: near it, Conveyor starts no new card until the next day, unless you change the limit. Cards already in
+flight go on, so the day's spend can pass the limit. It is a whole number of dollars from 1 to 100000, or
+`off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
+machine that runs Conveyor, from midnight. Today's spend is the cost of the steps of all the project's cards that
+ended today, also the cards that `conveyor.sh retry` took out of the records, at the same list prices as the other
+limits. A step with no price is not counted, and the log of the loop says so.
+
+When today's spend is 90% or more of the daily limit, Conveyor starts no new card: no issue, review follow-up or split
+part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily
+limit`. A card that is already in flight goes on with its sessions and can land. Picks start again the next day, or
+when you raise the limit or set it to `off`.
+
 ## Split large issues
 
 The rule **Split large issues** on the Rules tab sets what Conveyor does with a large issue before it builds it. It
