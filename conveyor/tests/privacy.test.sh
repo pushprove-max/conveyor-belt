@@ -144,6 +144,55 @@ t_privterms() {
   done
 }
 
+# privkeep: a public pack that lands as pr, with a terms file of a comment, a blank line, a term, a term of regex
+# characters and a case-sensitive term in the host file; card 1 landed (la_land, landas.test.sh). privbuild <fields>:
+# card 1's build line, written by record() as dwchecked() (lib/donewhen.sh) writes a session's reply; prints it as kept.
+privkeep() {
+  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr" | .privacy.mode = "public"'
+  export XDG_CONFIG_HOME=$T/$CASE/config; mkdir -p "$XDG_CONFIG_HOME/conveyor"
+  printf '# hosts\n\nbuildbox\nv1.2+\ncase:Zed\n' > "$STUB/terms"; jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  la_land 1
+}
+privbuild() { # <extra fields of the build line>
+  # In a shell loaded as `run` loads one (fx_in), as the build's line is written: termmask() reads privwords() there.
+  PRIVX=$1 fx_in 'record c1 1 build ok "$PRIVX"'; [ "$RC" = 0 ] || fail "card 1's build line could not be written: $1: $(cat "$T/$CASE/run.out")"
+  jq -c 'select(.card == "c1" and .step == "build")' "$ST/cards.jsonl" | tail -n 1
+}
+# Bug (#1988): a card's reply named a term of the host's terms file, the engine kept the line as it was, and every
+# push then failed to update the landing pull request, whose body is made from the kept lines: the privacy check
+# refused it. Each term in the reply's fields is kept as [private], matched as the check matches it: a whole word, any
+# case unless the term starts with case:, its regex characters plain; a field the issue does not name (title) is kept.
+# D3 (bug: the mask and the check differed): a term written as a JSON escape, which gh_write decodes, and a term before
+# a combining accent, which the check's grep reads as a whole word, are each kept as [private] too.
+t_privkept() {
+  local got body want
+  privkeep
+  got=$(privbuild '{"title":"buildbox","doneWhen":{"items":2,"met":2,"failed":[]},"doneLines":["D1 met: on BuildBox, rc=0 (v1.2+)","D2 met: Zed and zed; buildboxes, v1x2+","D3 met: \\u0062uildbox and buildbox́ ok"],"doneWhenItems":[{"n":1,"text":"run on buildbox","said":"on BUILDBOX"}],"reason":"ran on buildbox_2 and buildbox"}')
+  want='{"title":"buildbox","doneLines":["D1 met: on [private], rc=0 ([private])","D2 met: [private] and zed; buildboxes, v1x2+","D3 met: [private] and [private] ok"],"doneWhenItems":[{"n":1,"text":"run on [private]","said":"on [private]"}],"reason":"ran on buildbox_2 and [private]","result":"ok"}'
+  [ "$(jq -c '{title, doneLines, doneWhenItems, reason, result}' <<<"$got")" = "$want" ] || fail "the build line was not kept with each term as [private] and the rest as written: $got"
+  la_eng push c1 1 || fail "the push failed: its pull request body was refused: $(tail -n 2 "$ST/cards.jsonl")"
+  body=$(jq -r .body "$STUB/pr.7" 2>/dev/null) && grep -qF '  - D1 met: on [private], rc=0 ([private])' <<<"$body" \
+    || fail "the pull request body does not carry the kept Done-when line: $body"
+  "$SRC/privacy/check.sh" --terms "$STUB/terms" <<<"$body" || fail "the pull request body made from the kept lines fails the privacy check: $body"
+}
+# Bug (#1988): a blocked card's issue comment (blockcomment(), lib/push.sh) showed the card's reason and last reply as
+# the session wrote them, so a reply that named a term made gh_write refuse the comment. Each term, also one written as
+# a JSON escape, is now [private] in it, as in a kept reply.
+t_privblocked() {
+  privsetup
+  fx_in 'reason="stopped at Zed"; shown="ran on Zed and Zed"; patch=; pfiles=0; pnote=; blockcomment c1 7 "$T/$CASE/wt" "$reason"'
+  [ "$RC" = 0 ] && grep -qF 'stopped at [private]' "$T/$CASE/run.out" && grep -qF 'ran on [private] and [private]' "$T/$CASE/run.out" \
+    || fail "blockcomment with the reason 'stopped at Zed' and the reply 'ran on Zed and \\u005aed' did not show each term as [private] (exit $RC): $(cat "$T/$CASE/run.out")"
+  "$SRC/privacy/check.sh" --terms "$STUB/terms" "$T/$CASE/run.out" \
+    || fail "the comment blockcomment built from the reply 'ran on Zed and \\u005aed' fails the privacy check: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: masking that changes a reply with no term (its spacing, its escapes, a word that only holds a term).
+t_privkeptnone() {
+  local x='{"doneWhen":{"items":1,"met":1,"failed":[]},"doneLines":["D1 met:  two  spaces, \"quotes\", tab\there, café, buildboxes, a\\\\b"],"doneWhenItems":[{"n":1,"text":"t","said":"s"}],"reason":"ok: [x] (y)"}'
+  privkeep
+  [ "$(privbuild "$x" | jq -c '{doneWhen, doneLines, doneWhenItems, reason}')" = "$(jq -c . <<<"$x")" ] || fail "a reply with no term was not kept as written: $(privbuild "$x")"
+}
+
 # A private pack (the test pack's mode): the finding t_privacy holds is posted and filed, with a warning that names no
 # matched text.
 t_privprivate() {

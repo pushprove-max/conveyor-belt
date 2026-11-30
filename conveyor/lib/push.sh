@@ -987,7 +987,7 @@ blockhead() { # <reason>
 # review file there are no findings. It reads block()'s reason, shown, patch, pfiles and pnote (bash's dynamic scope).
 # An issue comment holds at most 65536 characters: the lists stop at a length (the rest is in the kept review).
 blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, its first line>
-  local all hits rest dec n note fence='```' body next kb
+  local all hits rest dec n note fence='```' body next kb tf='' masked
   # jq: a finding (findings()) as one Markdown line; a list of such lines as list items within <room> characters.
   local def='def item: . as $f | ($f.line | sub("^(\\[[^\\]]*\\][[:space:]]*)+"; "")) as $t
       | "**\($f.level)** " + (if $f.at != "" and ($t | startswith($f.at)) then "`\($f.at)`" + $t[($f.at | length):] else $t end);
@@ -1017,7 +1017,13 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   else next="\`conveyor.sh retry $2\` starts the next card on this issue."; fi
   body+=$'\n\n'"**Next:** $next"$'\n\n'"<sub>Card $1"
   [ -z "$patch" ] || body+=" · \`$patch\` · built on $(head -c 7 "${patch%.patch}.base")"
-  printf '%s</sub>' "$body"
+  body+='</sub>'
+  # Each term of the host's terms file made [private] (termmask(), lib/records.sh), as a kept reply is: the reason and
+  # the last reply shown here are a session's own words. Bug: a reply that named a term was shown as it was, and
+  # gh_write refused the comment. Shown as built when there is no terms file or the mask cannot be made.
+  [ ! -e "$HOST" ] || tf=$(termsfile)
+  [ -z "$tf" ] || ! masked=$(jq -n --arg b "$body" '{b: $b}' | termmask "$tf" b 2>/dev/null | jq -je .b) || body=$masked
+  printf '%s' "$body"
 }
 # The closing line for a card that does not land. Its worktree goes, once its change is kept as a patch (a
 # patch that cannot be written leaves the worktree where it is, and the reason says so); its session output, error
