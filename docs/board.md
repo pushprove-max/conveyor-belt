@@ -75,7 +75,7 @@ The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed 
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
 line. **Cost today** and **Needs you** always show. The machine head shows "N of M cards building now".
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
-give its count.
+give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it.
 
 A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
 that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and

@@ -166,7 +166,8 @@ whole() {
 
 # The dashboard's one question, asked over ssh from the machine it runs on (dashboard.sh, conveyor): the cards by
 # end (a card that closed its issue as already fixed is counted with the landed ones; its row's step is "closed"; so
-# is that of a card whose issue was closed while it was blocked, x.blockedAt, which is counted with neither),
+# is that of a card whose issue was closed while it was blocked, x.blockedAt, and of a split umbrella, each counted
+# with neither: landed, jq/metrics.jq),
 # and one row for each open card and each card closed in the last day.
 # A row's step is the one in progress, not the last one recorded. It is named from the lines written when a step
 # ends, the marks apart (start, filed, pushed, issue: README.md): card() starts the next step straight
@@ -204,7 +205,7 @@ rows() { # [records file: the retried file's lines are card records too] [file o
 }
 cards() {
   local out models url n t titles='{}'
-  check && out=$(rows | jq -c '{landed: (map(select((.step | IN("landed", "closed")) and .x.blockedAt == null)) | length), blocked: (map(select(.step == "blocked")) | length),
+  check && out=$(rows | jq -c "$(<"$HERE/jq/metrics.jq")"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
   url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null | sed -nE 's#^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#https://github.com/\3#p' | sed 's/\.git$//')

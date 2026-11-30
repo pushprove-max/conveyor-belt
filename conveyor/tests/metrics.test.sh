@@ -503,6 +503,28 @@ t_metricsshut() {
   [ "$(loop cards | jq -c '[.landed, .blocked]')" = '[0,0]' ] || fail "the cards summary of a card closed while blocked: $(loop cards)"
 }
 
+# Bug it catches: the card that the rule Split large issues ends closed (splitissue(), lib/slices.sh: a split line,
+# then a closed line naming the slices) landed nothing, as its slices build the issue, but each landing count read
+# its closed line as a landing: the window totals, the rates by running hour, the cards summary and its cycle time.
+# A card that closed its issue as already fixed (#9) is still counted landed.
+t_metricssplitclosed() {
+  export TZ=UTC; setup '[]'; S=$ST; mkdir -p "$S"; y=$(date -u -d yesterday +%F)
+  l 8 11:00 picked ok "{\"title\":\"T8\",\"created\":\"${y}T10:00:00Z\"}"; l 8 11:10 split split '{"split":{"mode":"on","hash":"h","why":"two parts","size":{"areas":2,"chars":900,"doneWhen":4,"files":6},"verdict":"split","filed":[20,21]}}'
+  l 8 11:11 closed ok '{"followups":[20,21],"reason":"split into #20, #21 under the rule Split large issues"}'
+  l 9 11:00 picked ok "{\"title\":\"T9\",\"created\":\"${y}T10:00:00Z\"}"; l 9 11:20 closed ok '{"reason":"already fixed on main"}'
+  recok "$S/cards.jsonl" "the split fixture"
+  # The end of the fixture's day, so its cards are of today for Landed today.
+  now=$(date -u -d "${y}T23:59:00Z" +%s)
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the split fixture exited non-zero"
+  [ "$(jq -c '[.metrics.week.landed, .metrics.rates.d7.landed, ([.metrics.cards[] | select(.card == "c8") | .metrics.cycleSec, .metrics.leadSec, .metrics.landSec])]' <<<"$out")" = '[1,1,[null,null,null]]' ] \
+    || fail "a split umbrella's closed line is counted landed: $(jq -c '[.metrics.week, .metrics.rates.d7.landed, (.metrics.cards[] | select(.card == "c8") | .metrics)]' <<<"$out")"
+  [ "$(loop cards | jq -c '.landed')" = 1 ] || fail "the cards summary counts a split umbrella landed: $(loop cards)"
+  # Bugs: the umbrella's row left Landed today, so the Board lost its Split, not built chip; or the tile's count
+  # (landedCount) still counted it.
+  [ "$(jq -c '[.landedCount, [.landed[] | [.card, .step, .split.result]]]' <<<"$out")" = '[1,[["c9","closed",null],["c8","closed","split"]]]' ] \
+    || fail "Landed today of a split umbrella and an already fixed card: $(jq -c '[.landedCount, [.landed[] | [.card, .step, .split]]]' <<<"$out")"
+}
+
 # Issue 1303. Bug it catches: the queue time of a card had no cause recorded, so no change to the wait could be
 # measured. #1 waits two samples with every slot taken (the loop's sample(), the minute's), one with the weekly limit
 # guard pausing the loop (a pause, not a rule on #1: the cause was lost when only a running loop was sampled), then one

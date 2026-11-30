@@ -192,7 +192,8 @@
 # awaitingDeploy: the open issues labelled awaiting-deploy (built, waiting for the owner's deploy), apart from next and
 #   from held, which never count them: issue, title, since (when the label was last added; null when GitHub did not
 #   say), by (who opened it, as on an issue of the queue), lowest number first. null when gh cannot list the issues.
-# landed: the cards that landed today, or closed their issue as already fixed (step says which), newest first: usd
+# landed: the cards that landed today, or closed their issue as already fixed or as the umbrella of a split (step and
+#   split say which), newest first: usd
 #   (with usdKnown, notPriced and estimate, as a belt card's), reviews, the
 #   follow-up issues filed, rounds (the reviews list above; reviews is their number), fixes (its fix rounds: every fix line,
 #   a fix after a failed Done-when check or failed tests too), track, and pushed (false while health lists its commit as unpushed; null for a closed card,
@@ -202,7 +203,7 @@
 #   filed and filedUrl once File on GitHub filed an issue from it (cardissue()).
 #   Its usd, reviews and fixes, and a belt card's usd and tokens, are of every run of its issue (a card `retry` or a
 #   new pick restarted: the runs below, at metrics); rounds and track are of its own run.
-#   landedCount: how many there are, and landedUsd their usd added up (null when one has none), landedEstimate how
+#   landedCount: how many of them landed (a split umbrella landed nothing: landed, jq/metrics.jq), and landedUsd their usd added up (null when one has none), landedEstimate how
 #   many of them have a step priced as an estimate; landed holds the
 #   newest SNAPKEEP of them (below), and any older one still on the belt.
 # declined: the lines of the declined list (DECLINED) the Board's Declined panel shows: not dismissed, not built and at
@@ -367,7 +368,7 @@ CARDRUNS='. as $cs
     | [$cs | map(. + {metrics: cardm($now; $blocks; $st; $sf; $sw; $every; $yes)})] as $all
     | ($all[0] | map(select(.issue != 0)) | group_by(.issue)
         | map(sort_by(.startedAt, .card) | reduce .[] as $k ({run: [], out: []}; .run += [$k] | .out += [{key: $k.card, value: .run}]
-            | if ($k.step | IN("landed", "closed")) and $k.x.blockedAt == null then .run = [] else . end) | .out[])
+            | if $k | landed then .run = [] else . end) | .out[])
         | from_entries) as $runsOf
     | def runsum(f): [.[] | f] | if any(. == null) then null else add end;
       def secsum(f): [.[] | f | numbers] | if length == 0 then null else add end;
@@ -1256,7 +1257,7 @@ snapshot() (
     | $all[1] as $waits | ($h.time | fromdate) as $nowt
     | ($all[0] | map(select(.issue != 0)) | group_by(.issue)
         | map(sort_by(.startedAt, .card) | reduce .[] as $k ({run: [], out: []}; .run += [$k] | .out += [{key: $k.card, value: .run}]
-            | if ($k.step | IN("landed", "closed")) and $k.x.blockedAt == null then .run = [] else . end) | .out[])
+            | if $k | landed then .run = [] else . end) | .out[])
         | from_entries) as $runsOf
     # Keyed by card, so each lookup is one step, not a scan of the list for each card.
     | ([$runsOf[] | .[:-1][] | .card] | map({key: tostring, value: true}) | from_entries) as $laterk
@@ -1332,8 +1333,9 @@ snapshot() (
       ($h.pushError // null | if . == null then null
         else [(.check | strings | "\(.) failed"), (.log | strings | "Log: \(.)"), (.reason // "the push of main failed")] | join(". ") end) as $perr
     | [$all[0][] | .steps[] | select((.time | day) >= $since)] as $steps
-    # A card whose issue was closed while it was blocked (x.blockedAt) landed nothing: it is not among the landed.
-    | [$c[] | select((.step | IN("landed", "closed")) and .x.blockedAt == null and (.x.endAt | day) >= $since)] as $week
+    # A card whose issue was closed while it was blocked (x.blockedAt), or a split umbrella, landed nothing: it is not
+    # among the landed (landed, jq/metrics.jq).
+    | [$c[] | select(landed and (.x.endAt | day) >= $since)] as $week
     # The forecast: the cards in the queue, and the dollars they would take at the median of the cards that
     # landed (null with none priced); no time (a time from past cards is always wrong). pausesAt is the queued issue the
     # guard would pause at: the first one when the reading is at the guard already; else, at the percent of the
@@ -1478,7 +1480,7 @@ snapshot() (
         | ($ps | map(select(.trial == true or .promoted == true)) | last | .choice) as $chc
         | {group: ($ps | last | .group), trial: any($ps[]; .trial == true), promoted: ($ps | last | .promoted == true), by: ($ps | last | .by),
            challenger: $chc,
-           landed: ((.step | IN("landed", "closed")) and .x.blockedAt == null), ended: (.result != "" and (.x.retried | not)),
+           landed: landed, ended: (.result != "" and (.x.retried | not)),
            # Not the spend of a run on another challenger (one the owner replaced before a retry): it does not count for this one.
            end: .x.endAt, usd: ([$rs[] | select((.x.pick | objects | (.trial == true or .promoted == true) and [.choice.model, .choice.effort] != [$chc.model, $chc.effort]) // false | not) | .steps[]
              | if .estimate != null then .usd = null else . end] | usd)}]
@@ -1629,8 +1631,9 @@ snapshot() (
        waitWake: $ww,
        forecast: forecast,
        awaitingDeploy: ($built | if . == null then null else map(. + byof) end),
-       landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | landedrow],
-       branches: ([$c[] | select(.x.branch != null and (.step | IN("landed", "closed")) and .x.blockedAt == null)] | group_by([.issue, .title])
+       # A split umbrella keeps its row (the chip Split, not built of the Board), but not its count: landedCount counts landings.
+       landed: [$c[] | select((landed or (splitroot and .x.blockedAt == null)) and (.x.endAt | day) == $day)] | sort_by(.x.endAt) | reverse | map(landedrow),
+       landedCount: ([$week[] | select((.x.endAt | day) == $day)] | length),       branches: ([$c[] | select(.x.branch != null and landed)] | group_by([.issue, .title])
          | map(max_by(.x.endAt) | {card, issue, title, step, time: .x.endAt})),
        pushedCards: (($h.landingPr | objects // null) as $op
          | [$c[] | (.x.log | map(select(.step == "pushed")) | last) as $p | select($p != null)
@@ -1663,7 +1666,7 @@ snapshot() (
          # blocked, and not retried: a card that `control stop` or `retry` moved out is not open).
          picks: ([$all[0][] | select($laterk[.card | tostring] | not) | (($runsOf[.card] // [.]) | map(.x.pick | objects) | last) as $p
              | select($p != null) | .pick = $p] | group_by(.pick | [.group, .choice.model, .choice.effort])
-           | map(.[0].pick as $p | map(select((.step | IN("landed", "closed")) and .x.blockedAt == null)) as $l
+           | map(.[0].pick as $p | map(select(landed)) as $l
              | {group: $p.group, model: $p.choice.model, effort: $p.choice.effort, cards: length, landed: ($l | length), usd: ([.[].runSteps[]] | usd),
                 estimate: ([.[].runSteps[]] | estimated),
                 firstTry: ($l | map(select(.metrics.runs == 1)) | length), reviews: ($l | map(.runReviews) | add // 0),
@@ -1780,8 +1783,7 @@ snapshot() (
     || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }
   # Past the cut, landed keeps every card still on the belt (the Board puts one landed today in Landed, not Building),
   # and branches the newest row of each lane's change (lanekeys), so a lane left as it was is still told it landed.
-  jq -c --argjson k "$SNAPKEEP" --argjson p "$PUSHKEEP" --argjson lk "$(lanekeys)" --arg hs "$hs" '.landedCount = (.landed | length)
-    | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 90000) as $day
+  jq -c --argjson k "$SNAPKEEP" --argjson p "$PUSHKEEP" --argjson lk "$(lanekeys)" --arg hs "$hs" '((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 90000) as $day
     | .metrics.steps = [.metrics.cards // [] | .[] | {card, issue, steps: [.metrics.timeline // [] | .[] | select((.time | fromdate? // 0) >= $day)
         | {step, time} + ({writes, judgeWrites} | with_entries(select(.value != null)))]} + (if .name then {name} else {} end) | select(.steps != [])]
     | .historySum = (if $hs == "" then null else $hs end)

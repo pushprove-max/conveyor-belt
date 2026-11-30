@@ -10,6 +10,15 @@
     # ($accepted not a number: no judge, or one that failed or is off), the verdict. The one reader of this rule:
     # firstReviewOwn below and Health's split rate (SPLITM, lib/views.sh, which loads this file) call it.
     def ownverdict($accepted): if . == "NO-GO" and ($accepted | type) == "number" then (if $accepted == 0 then "GO" else "NO-GO" end) else . end;
+    # Whether a card row (.) is a split umbrella: the rule Split large issues ends its card closed straight after the
+    # split line that filed its slices (splitcheck(), lib/slices.sh). It landed nothing: its slices build the issue.
+    # (Not named umbrella: the snapshot has a def of that name, lib/snapshot.sh, that would hide this one there.)
+    def splitroot: .step == "closed" and ([.x.log[]? | select(.step != "closed")] | last | .step == "split" and .result == "split");
+    # Whether a card row (.) landed: its last line is landed, or closed as already done on main. A card whose issue was
+    # closed while it was blocked (x.blockedAt) landed nothing, nor did a split umbrella. The one rule of a landing:
+    # totals(), rates(), a card's land, lead and cycle times (cardm()), the cards summary (cards(), lib/views.sh) and the
+    # snapshot's runs of an issue, landed rows, branches and picks (lib/snapshot.sh).
+    def landed: (.step | IN("landed", "closed")) and .x.blockedAt == null and (splitroot | not);
     # The class a blocked line names (block()'s BLOCKCLASS: "proof check" for a check that proves the change, whose
     # reason starts as a failed session's does; api error, stall or timeout for a failed build session, lib/push.sh
     # failclass()) comes first; else the class is read from the reason.
@@ -36,16 +45,16 @@
          # A landing that met a conflict ran until the rebuild began (the start line of the rebuild): those seconds are
          # landing seconds too, added to those of the landing that landed.
          # A card whose issue was closed while it was blocked (x.blockedAt) landed nothing: the time to its closed line
-         # is time waiting on the owner (waitMaxSec), not a landing's, a lead's or a cycle's.
-         landSec: ([$log[] | select($c.x.blockedAt == null and (.step | IN("landed", "closed"))) | .took | numbers] | first
+         # is time waiting on the owner (waitMaxSec), not a landing's, a lead's or a cycle's. Nor is a split umbrella's.
+         landSec: ([$log[] | select($c.x.blockedAt == null and ($c | splitroot | not) and (.step | IN("landed", "closed"))) | .took | numbers] | first
            | if . == null then null else . + ([$log[] | select(.step == "start" and .of == "rebase") | .took | numbers] | add // 0) end),
          pushSec: (([$log[] | select(.step == "pushed")] | first) as $pu | ([$log[] | select(.step == "landed")] | first) as $l
            | if $pu != null and $l != null then ($pu.time | fromdate) - ($l.time | fromdate) else null end),
          waitMaxSec: ([($before | max_by(.end) | select(. != null) | ([(.to // $c.startedAt), $c.startedAt] | min | fromdate) - (.end | fromdate)),
              (if $c.step == "blocked" and ($c.x.retried | not) then $now - ($c.x.endAt | fromdate) else empty end),
              (if $c.x.blockedAt != null then ($c.x.endAt | fromdate) - ($c.x.blockedAt | fromdate) else empty end)] | if length == 0 then null else add end),
-         leadSec: (if ($c.step | IN("landed", "closed")) and $c.x.blockedAt == null and $cr != null then ($c.x.endAt | fromdate) - $cr else null end),
-         cycleSec: (if ($c.step | IN("landed", "closed")) and $c.x.blockedAt == null then ($c.x.endAt | fromdate) - $pk else null end),
+         leadSec: (if ($c | landed) and $cr != null then ($c.x.endAt | fromdate) - $cr else null end),
+         cycleSec: (if $c | landed then ($c.x.endAt | fromdate) - $pk else null end),
          # runSec: the card's pick-up to its end (to now while it is open); fixes and testRuns: its fix and test lines, but for the test line of a step that ran no test (result skipped).
          runSec: ([(($c.x.endAt | if . == null then $now else fromdate end) - $pk), 0] | max),
          fixes: ([$log[] | select(.step == "fix")] | length), testRuns: ([$log[] | select(.step == "test" and .result != "skipped")] | length),
@@ -89,7 +98,7 @@
     def totals($cs; $smp; $pu; $every; $waits; $t0; $t1):
       # A card whose issue was closed while it was blocked (x.blockedAt) landed nothing: it is in cards, not in landed.
       # A landed card's dollars and tokens are those of every run of its issue (runSteps: the runs before a retry too).
-      ($cs | map(select((.step | IN("landed", "closed")) and .x.blockedAt == null))) as $l | ($cs | map(select(.step == "blocked"))) as $b | [$l[] | (.runSteps // .steps)[]] as $ls
+      ($cs | map(select(landed))) as $l | ($cs | map(select(.step == "blocked"))) as $b | [$l[] | (.runSteps // .steps)[]] as $ls
       | def tok: (.tokens.claude // 0) + (.tokens.codex // 0);
       {cards: ($cs | length), landed: ($l | length), blocked: ($b | length),
        leadSec: ([$l[].metrics.leadSec | numbers] | spread), cycleSec: ([$l[].metrics.cycleSec | numbers] | spread),
@@ -158,7 +167,6 @@
       def hstart: floor | . - ((. + ((localtime | mktime) - .)) % 3600);
       def r4: . * 10000 | round / 10000;
       def lday: strflocaltime("%Y-%m-%d");
-      def landed: (.step | IN("landed", "closed")) and .x.blockedAt == null;
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
       | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", fix: "fix"} as $kind
       # Each hour a step from $b to $e ran in, with the share of its seconds in it.
