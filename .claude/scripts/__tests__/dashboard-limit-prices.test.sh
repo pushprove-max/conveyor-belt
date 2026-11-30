@@ -96,6 +96,15 @@ print(json.dumps([[x['usd'], x.get('pricedAs')] for x in s[:-1]] + [s[-1]['usd']
 [ "$got" = '[[12.1, "gemini-4-argon"], [4.575, "gemini-3.8-flash"], [24.2, "claude-opus-5-5"], [12.1, "claude-sonnet-5-5"], [12.1, "gemini-4-carbon"], [24.2, "gemini-4-carbon"], [4.575, "gemini-3.6-flash"], [9.15, "gemini-3.6-flash"], true, true, 4.0]' ] \
   || fail "the agy slugs and dated prices: $got"
 
+# A Claude ID with a dot in its version (claude-opus-5.5, claude-haiku-4.5, also with [1m] or an agy effort) is priced
+# as the dashed ID; a dot not between two digits stays. Another vendor's ID keeps its dot: gpt-4.1 is not priced as
+# gpt-4-1, a model the pack adds here. Bug caught: Claude IDs with a dot in the version left unpriced.
+got=$(python3 -c "import sys, json; sys.path.insert(0, '${LIM%/*}'); import dashboard_limit as d
+d.use_prices({'gpt-4-1': {'input': 1, 'output': 2, 'cacheRead': 0.1}})
+print(json.dumps([d.known(m) for m in ('claude-opus-5.5', 'claude-haiku-4.5', 'claude-opus-5.5[1m]', 'claude-opus-5.5-high', 'claude-opus.5-5', 'gpt-4.1', '')]))")
+[ "$got" = '["claude-opus-5-5", "claude-haiku-4-5", "claude-opus-5-5", "claude-opus-5-5", null, null, null]' ] \
+  || fail "known() of claude-opus-5.5, claude-haiku-4.5, claude-opus-5.5[1m], claude-opus-5.5-high, claude-opus.5-5, gpt-4.1 and '': $got"
+
 # A price the pack sets for a model with a dated change is one rate on every day: an override wins over both of
 # Google's rates. Its own process, as an override stays put in the one it ran in. Bug caught: a step after the
 # change day priced at the built-in new rate over the pack's.
