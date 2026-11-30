@@ -376,7 +376,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   # (tawhen()); with none, this machine's zone and a 12-hour clock.
   local zone="" hours=12-hour
   if [ "${1:-}:${2:-}:$#" = explain:--time:5 ]; then
-    [[ ${#3} -le 64 && $3 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] || { echo "conveyor: \"$3\" is not a time zone; no session started" >&2; return 2; }
+    p_zone "$3" || { echo "conveyor: \"$3\" is not a time zone; no session started" >&2; return 2; }
     [[ $4 = 12-hour || $4 = 24-hour ]] || { echo "conveyor: the Time setting is 12-hour or 24-hour, not \"$4\"; no session started" >&2; return 2; }
     zone=$3 hours=$4; set -- explain "$5"
   fi
