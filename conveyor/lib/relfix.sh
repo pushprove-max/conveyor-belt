@@ -104,17 +104,24 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
 # starts at the kept text's place in the history, RELBODIES/<issue>.rev (relrev()): that version may be deleted since,
 # and any other version, deleted or not, is not a start. No clock is read. History that cannot be read (more than 100
 # versions, a version with no save time, a version with no text that is not deleted, a newest version that is not the
-# text, a first not saved by the author), no kept place (an empty one: the history had more than 100 versions when
-# it was read, relrev()), or a kept place that is past the history or whose version
+# text, a first not saved by the author; said on stderr, also when it grew past 100 since the place was kept), no kept
+# place (an empty one: the history had more than 100 versions when it was read, relrev()), or a kept place that is past the history or whose version
 # still has text that is not the kept text (the owner's copies before the release would count again) adds no line, nor
 # does gh failing (said on stderr): the card then waits for the yes, and the next turn reads again.
 relyes() { # <issue> <the issue json>
-  local q p
+  local q p long="conveyor: #$1: its edit history has more than 100 versions, so no line added since your yes counts"
   [[ $1 =~ ^[0-9]+$ ]] || { echo "conveyor: relyes: '$1' is no issue number" >&2; return 1; }
   p=$(cat "$RELBODIES/$1.rev" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] \
-    || { if [ -z "$p" ] && [ -e "$RELBODIES/$1.rev" ]; then echo "conveyor: #$1: its edit history has more than 100 versions, so no line added since your yes counts" >&2
+    || { if [ -z "$p" ] && [ -e "$RELBODIES/$1.rev" ]; then echo "$long" >&2
       else echo "conveyor: #$1: the place of the text you said yes to in its edit history is not kept, so no line added since counts; release it again" >&2; fi; p=''; }
-  q=$(relhist "$1") || { echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; }
+  if q=$(relhist "$1"); then
+    # A kept place with a history that grew past relhist()'s read since, or that is not whole now: say why no line counts.
+    [ -z "$p" ] || case $(jq -r --arg k "i$1" "$RELVJQ"'(.data.repository[$k]? // null) as $i | ($i.userContentEdits.totalCount? // 0) as $t
+        | if ($t | type) == "number" and $t > 100 then "long" elif relv($i) == null then "part" else "" end' <<<"$q") in
+      long) echo "$long" >&2 ;;
+      part) echo "conveyor: #$1: its edit history could not be read whole, so no line added since your yes counts" >&2 ;;
+    esac
+  else echo "conveyor: #$1: who wrote its approval lines since your yes could not be read (gh api graphql); none is counted" >&2; q='{}'; fi
   jq -c --rawfile b "$RELBODIES/$1.md" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg p "$p" "$RELVJQ"'$r[0] as $r
     | def yes: [splits("\r?\n") | select(startswith("Visible change approved:"))];
     def times($a): [yes[] | select(. == $a)] | length;

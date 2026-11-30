@@ -182,6 +182,26 @@ state() { # <control record> <percent> [<free KB>]
   if [ "$s" = day ]; then if daywhy "$1" >/dev/null; then s="paused by daily limit"; else s=running; fi; fi
   printf '%s\n' "$s"
 }
+# The line that says the usage guard holds back the picks, with its reading and when picks resume; nothing unless the
+# state (state(), above) is "paused by guard". The loop log (guardtell(), below) and health's guard.said, which
+# `foreman status` prints (watch-conveyor.sh STATUS), both take it from here.
+guardhold() { # <state> <guard percent> <reading percent>
+  [ "$1" = "paused by guard" ] || return 0
+  echo "picks held by the usage guard: $3% of $2%; picks resume when the weekly reading falls under $2%, or the guard is set above $3% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)"
+}
+# The loop log's word on the usage guard, at each turn (turnopen(), lib/run.sh), in run()'s own variables (now, guard,
+# pct) and the file GUARDTOLD (there while a hold has been said): one line as the guard starts to hold back the picks
+# (guardhold()) and one as it stops, never at every turn: a hold of hours, its reading going up, is said once. The mark
+# is a file, not a variable, so a loop that restarts on new code (turnrestart(), lib/run.sh), or a `run` after
+# another, does not say the same hold again.
+# shellcheck disable=SC2154 # now, guard and pct are run()'s, set by turnopen() (lib/run.sh)
+guardtell() {
+  if [ "$now" = "paused by guard" ]; then
+    [ -e "$GUARDTOLD" ] || { : > "$GUARDTOLD" 2>/dev/null; echo "conveyor: $(guardhold "$now" "$guard" "$pct")"; }
+  elif [ -e "$GUARDTOLD" ]; then
+    rm -f "$GUARDTOLD"; echo "conveyor: the usage guard no longer holds back the picks${pct:+: the weekly reading is $pct%${guard:+ of $guard%}}"
+  fi
+}
 # The free space of the card folder ($CARDS), in KB, as df -Pk reads it; fails when df gives no number.
 diskfree() {
   local f=''; { read -r _ && read -r _ _ _ f _; } 2>/dev/null < <(df -Pk "$CARDS" 2>/dev/null) || :
@@ -372,12 +392,18 @@ noprice() {
 }
 # noprice()'s look, under its lock.
 noprice_() {
-  local a c p q r ms rs k miss gaps m n u l out x y cli ran since st notes rc=0 noted=() lines=()
+  local a c p q r ms rs k miss gaps m n u l out x y cli ran since st notes gone rc=0 noted=() lines=()
   while IFS=$'\t' read -r n m; do
+    # A close that fails as the issue was deleted (HTTP 410) or is not found (HTTP 404, GraphQL's "Could not resolve to
+    # an issue", gh's "issue was not found", REST's "Not Found"; in any case) can never work: the issue leaves filed all
+    # the same. Any other failure keeps it, a shell's "gh: command not found" among them.
+    gone=''
     out=$(gh_write issue close "$n" --comment "Conveyor no longer files an issue for a model with no price: the price now shows on the Board. While the belt runs or offers \`$m\` with no price, the Board lists it under Rules, Model prices, and Needs you counts it until its price is added there." 2>&1 </dev/null) \
+      || { grep -Eiq 'HTTP 410|was deleted|HTTP 404|could not resolve to an|(issue was|^gh:) not found' <<<"$out" && gone='found gone on GitHub'; } \
       || { echo "conveyor: #$n, the issue for the price of $m, could not be closed: ${out:0:300}" >&2; rc=1; continue; }
     jq -c --argjson n "$n" '.filed |= map(select(type != "object" or .issue != $n))' "$NOPRICE" > "$NOPRICE.new" 2>/dev/null && mv -f "$NOPRICE.new" "$NOPRICE" \
-      || { rm -f "$NOPRICE.new"; echo "conveyor: #$n, the issue for the price of $m, was closed, but $NOPRICE could not be written" >&2; rc=1; continue; }
+      || { rm -f "$NOPRICE.new"; echo "conveyor: #$n, the issue for the price of $m, was ${gone:-closed}, but $NOPRICE could not be written" >&2; rc=1; continue; }
+    [ -z "$gone" ] || { echo "conveyor: #$n, the issue for the price of $m, is gone on GitHub: taken off the list"; continue; }
     echo "conveyor: closed #$n, Model price missing: $m (the Board shows it now)"
   done < <(jq -r '.filed | arrays | .[] | objects | select(.issue | type == "number" and . >= 1 and . == floor) | [.issue, (.model | tostring)] | @tsv' "$NOPRICE" 2>/dev/null)
   modelsallowed a || return 1
@@ -1327,8 +1353,9 @@ control() { # [action [arguments]]
     '') [ $# = 0 ] || { bad; return; } ;;
     pause | resume | stop) [ $# = 0 ] || { bad; return; }; f='.mode = {pause: "pause", resume: "run", stop: "stop"}[$a] | if $a == "resume" then .signin = null else . end' ;;
     # A lower cap drops the lanes past it, their kinds with them (cap off: past the seed's, CAP0); a higher one adds
-    # open lanes, as a lane the record does not list is open. With keep (the Board's setup Next, which reads the lanes
-    # from a snapshot that can be older than the record), a cap that would drop a lane with kinds changes nothing:
+    # open lanes, as a lane the record does not list is open. With keep (the Board's setup Next and its Undo of a
+    # Cards at once change, which read the lanes from a snapshot or an answer that can be older than the record), a
+    # cap that would drop a lane with kinds changes nothing:
     # checked here on the record read under the lock, so a `control lanes` saved after that snapshot is never cut.
     cap) { [ $# = 1 ] || { [ $# = 2 ] && [ "$2" = keep ]; }; } && [[ $1 =~ ^(100|[1-9][0-9]?|off)$ ]] || { bad; return; }
       if [ $# = 2 ]; then
@@ -1664,9 +1691,10 @@ control() { # [action [arguments]]
   # A hold this drops is logged as the release's (holdlog): CONVEYOR_RELEASEBY's, else the owner's.
   ctlput "$c" "$new" "$([ "$a" = release ] && echo "${CONVEYOR_RELEASEBY:-owner}" || echo "control $a")" || return 1
   # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
-  # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh). Bug: an owner's hold of such a slice was dropped by the
-  # card that kept it.
-  [ "$a" != hold ] || [ "${CONVEYOR_HOLDBY:-}" = withdrawal ] || splitunnote "$@"
+  # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh), nor unblock's before its retry is taken
+  # (CONVEYOR_HOLDBY=unblock: commands/unblock.sh takes the note away then). Bugs: an owner's hold of such a slice was
+  # dropped by the card that kept it; a refused unblock took the note away, so the slice stayed held for good.
+  [ "$a" != hold ] || [[ ${CONVEYOR_HOLDBY:-} =~ ^(withdrawal|unblock)$ ]] || splitunnote "$@"
   # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
   # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
@@ -1751,7 +1779,9 @@ depends() ( # <issue> <add|remove> <issue>...
           elif $b == "" then "Depends on: \($t)"
           elif $b | endswith("\n") then $b + "Depends on: \($t)" + $e
           else $b + $e + "Depends on: \($t)" end
-      else [$l[] | if dep then (reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "") | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; ""))) as $d
+      # Another repository named as "repo #N" (deprepo) keeps its # as \u0001 while the #N of this one are taken out.
+      else [$l[] | if dep then (gsub("(?<r>\(deprepo))#"; "\(.r)\u0001") | reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "")
+            | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; "")) | gsub("\u0001"; "#")) as $d
           | if $d == . then . elif $d | test("#[0-9]") then $d else empty end else . end] | join("\n") end' --args "$@") || exit 1
   # With DEPSBODY (a file: overlap(), lib/pick.sh), the body read and the body written, {was, now}, go there: here both
   # the body read, as nothing is written.

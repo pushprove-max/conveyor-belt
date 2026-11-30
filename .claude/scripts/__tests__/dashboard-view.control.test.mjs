@@ -59,11 +59,14 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
   assert.equal(loop(w).querySelector('.board-paused').textContent, line);
   assert.equal(project(w).querySelector('.project-paused').textContent, line);
   assert.equal(act(loop(w), 'resume').textContent, 'Resume sample', 'the button the line names');
-  const g = boot();
-  deliver(g, at('paused by guard', 'run'));
-  const guard = 'Paused by the weekly-limit guard at 90%. Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.';
-  assert.equal(loop(g).querySelector('.board-paused').textContent, guard);
-  assert.equal(project(g).querySelector('.project-paused').textContent, guard);
+  // Bug it catches: at 62% with the guard at 50%, the Board's line gave only the 50% and the manual ways out, not the
+  // reading nor that picks resume once it falls under the guard. Projects has no reading, so it says when picks resume.
+  const g = boot(), gd = at('paused by guard', 'run', 50);
+  gd.panels.board.data.guard = { ...gd.panels.board.data.guard, at: 50, reading: 62 };
+  deliver(g, gd);
+  const back = 'Picks resume when the weekly reading falls under 50%, or when you raise or turn off "Pause at the weekly Claude limit" in Rules.';
+  assert.equal(loop(g).querySelector('.board-paused').textContent, `Paused by the weekly-limit guard at 50%: the weekly reading is 62%. ${back}`, 'Board line at reading 62, guard 50');
+  assert.equal(project(g).querySelector('.project-paused').textContent, `Paused by the weekly-limit guard at 50%. ${back}`, 'Projects line at guard 50, no reading');
   const s = boot();
   deliver(s, at('stopped', 'stop'));
   assert.match(loop(s).querySelector('.board-paused').textContent, /^Stopped by Stop now: the cards in progress went back to the queue\. Resume sample to pick again\.$/);
@@ -73,6 +76,31 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
   deliver(m, d);
   assert.equal(act(head(m), 'machine-resume').textContent, 'Resume all projects');
   assert.equal(head(m).querySelector('.machine-paused').textContent, 'Every project paused by you (Pause all projects). Resume all projects to pick again.');
+});
+
+// Bug it catches: the engine's state "paused by daily limit" had no entry in the Board's states, so This project showed
+// the raw words in a grey chip, and no line said what paused the loop, what was spent or how to pick again.
+test('paused by the daily limit: a warn pill "Paused by daily limit" and a line with today\'s spend and the limit', () => {
+  const day = (spent, dayusd) => {
+    const d = full(), b = d.panels.board.data, p = d.panels.machine.data.projects[0];
+    const rules = dayusd === undefined ? { ...CONTROL.rules } : { ...CONTROL.rules, dayusd };
+    Object.assign(b, { state: 'paused by daily limit', todayUsd: spent, control: { ...CONTROL, rules } });
+    Object.assign(p, { state: 'paused by daily limit', todayUsd: spent, rules });
+    return d;
+  };
+  const pill = (el, sel) => { const c = el.querySelector(sel); return [c.textContent, c.className]; };
+  const w = boot();
+  deliver(w, day(9.2, 10));
+  const line = 'Paused: today\'s spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.';
+  assert.deepEqual(pill(loop(w), '.board-state .chip'), ['Paused by daily limit', 'chip chip-warn'], 'This project, spend 9.2 of 10');
+  assert.equal(loop(w).querySelector('.board-paused').textContent, line, 'This project, spend 9.2 of 10');
+  assert.deepEqual(pill(project(w), '.project-head .chip'), ['Paused by daily limit', 'chip chip-warn'], 'Projects, spend 9.2 of 10');
+  assert.equal(project(w).querySelector('.project-paused').textContent, line, 'Projects, spend 9.2 of 10');
+  // A snapshot with no spend and a record with no limit: the line names no figure rather than "$NaN" or "not priced".
+  next(w, day(null, undefined));
+  const bare = 'Paused: today\'s spend reached 90% of the daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.';
+  assert.equal(loop(w).querySelector('.board-paused').textContent, bare, 'This project, spend null, no dayusd');
+  assert.equal(project(w).querySelector('.project-paused').textContent, bare, 'Projects, spend null, no dayusd');
 });
 
 // Bug (issue 135): a loop that paused itself on an expired sign-in was shown as "Paused by you", with no word of the

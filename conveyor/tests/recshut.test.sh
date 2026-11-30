@@ -482,3 +482,14 @@ t_doneempty() {
   done
   [ ! -e "$STUB/reviews" ] && [ ! -e "$STUB/closed" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$head" ] || fail "a card with no change and no ALREADY-DONE line was reviewed, closed or landed"
 }
+
+# Bug (#2017): the rules make a reply end with its `## Done when` section, so the ALREADY-DONE line comes just before
+# it; nochange() read the reply's last line (a D<n> line) and blocked a card whose issue main already fixes.
+t_donedwlast() {
+  donewt 11 $'I looked.\n\nALREADY-DONE: a.txt line 1 has it\n\n## Done when\n- D1 met: a.txt line 1\n'; echo "$GO" > "$STUB/review.1"
+  fx_in 'cd "$R" && nochange c0-11 11 "$CONVEYOR_CARDS/c0-11" brief'
+  [ "$RC" = 0 ] || fail "nochange exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "closed") | [.result, .reason] | join("|")')" = 'ok|ALREADY-DONE: a.txt line 1 has it' ] && [ -z "$(st 'select(.step == "blocked")')" ] \
+    || fail "a reply with its ALREADY-DONE line before a ## Done when section was not closed as already done: $(st '[.step, .reason] | map(strings) | join(" ")')"
+  [ "$(cat "$STUB/closed")" = 11 ] || fail "issue #11 was not closed: $(cat "$STUB/closed" 2>&1)"
+}

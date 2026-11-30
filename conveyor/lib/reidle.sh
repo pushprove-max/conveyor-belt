@@ -4,6 +4,9 @@
 # snapshot was made (recordsNewer, commands/snapshot.sh): its empty belt can leave out a card begun since (#1032); nor
 # when the control record did (controlNewer): its next can leave out an issue released since (#1961).
 IDLE='def idle: type == "object" and .belt == [] and (.queue.next // null) == [] and .recordsNewer != true and .controlNewer != true;'
+# The idle row's text, "<repo>: " before it in a wake: foreman/idle-fresh.sh finds the line by it to test it again.
+# shellcheck disable=SC2034 # IDLETEXT is read by foreman/watch-conveyor.sh, foreman/idle-fresh.sh and foreman/lib.sh pending_run
+IDLETEXT='Conveyor is idle: nothing in flight and nothing to pick'
 # reidle, for watch-conveyor.sh poll(), with its $RECS, $SEEN, $cur and $sent: for each record, in host-file order,
 # with an idle row in cur not reported yet, the record's snapshot is asked for again. Still idle, the row wakes at once,
 # in a wake of its own (putnow): no read of another record comes between that read and the wake. The reads of the

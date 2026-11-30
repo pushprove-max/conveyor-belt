@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: Apache-2.0
+// The /units pane's Actions tab (hooks/units.tsx draws it): CONTROLS, PUSH AND TESTS and NEEDS YOU, each line with the
+// buttons the Board gives the same thing. A press runs `units-fetch.sh act <repo> <action> [<arg>...]`, which sends the
+// command the Board's server sends for that action (.claude/scripts/control_cli.py). Which actions take a second press,
+// what an action's Undo sends and its key are .claude/dashboard/actions.json's, read by parseActions; the labels are
+// the pane's own, as the Board keeps its own.
+import { fmtSec } from './elements'
+import type { Need, Pipeline, Snap } from './sources'
+
+export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
+// One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
+// acts on, what it reads before a press and after a first one (again), and the line a done press shows.
+export type Act = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string }
+// One line: its address, what it says, its buttons and a dim note after them.
+export type Row = { addr: string; lead: string; acts: Act[]; tail: string }
+export type Section = { title: string; rows: Row[] }
+
+const FILE = '.claude/dashboard/actions.json'
+const NAME = /^[a-z]+(-[a-z]+)*$/
+const KEYS = 'id,key,presses,undo'
+// actions.json in the one form the pane reads: `[`, then one entry a line, {id, presses, undo, key}, each but the last
+// ending in a comma, then `]` (control_cli.py reads it as any JSON list). Any other line, or an entry of any other shape (presses not 1 or 2,
+// an undo or key that is not null or a name, a key that is not one lowercase letter, an id given twice), refuses the
+// whole file with the line that is wrong: no button is then offered.
+export const parseActions = (text: string): { defs: Map<string, Def> } | { error: string } => {
+  const lines = text.replace(/\n$/, '').split('\n')
+  const bad = (i: number, why: string) => ({ error: `units: ${FILE} line ${i + 1} ${why}; the Actions tab offers no action` })
+  if (lines[0] !== '[') return bad(0, 'is not "["')
+  const end = lines.length - 1
+  if (end < 2 || lines[end] !== ']') return bad(end, end < 2 ? 'ends the file with no entry' : 'is not "]"')
+  const defs = new Map<string, Def>()
+  for (let i = 1; i < end; i++) {
+    const l = (lines[i] ?? '').trim()
+    let a: any = null
+    if (/^\{.*\}$/.test(l.replace(/,$/, '')) && l.endsWith(',') === (i < end - 1)) try { a = JSON.parse(l.replace(/,$/, '')) } catch { a = null }
+    const ok = a && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).sort().join() === KEYS
+      && typeof a.id === 'string' && NAME.test(a.id) && !defs.has(a.id) && (a.presses === 1 || a.presses === 2)
+      && (a.undo === null || (typeof a.undo === 'string' && NAME.test(a.undo))) && (a.key === null || (typeof a.key === 'string' && /^[a-z]$/.test(a.key)))
+    if (!ok) return bad(i, 'is not one entry {id, presses, undo, key} of the file\'s form')
+    defs.set(a.id, { id: a.id, presses: a.presses, undo: a.undo, key: a.key })
+  }
+  return { defs }
+}
+
+// A card as the Board's Needs you names it and sends it: its issue, or for a card with no issue (a main-red fix card, a
+// split part) its card id.
+const target = (n: { issue: number; card: string }) => (n.issue > 0 ? String(n.issue) : n.card)
+const named = (n: { issue: number; card: string; name?: string }) => (n.issue > 0 ? `#${n.issue}` : n.name || n.card)
+// The block reasons with a fix Conveyor runs itself, and the arguments Fix adds after the issue.
+export type Fix = [RegExp, string[]]
+const NEEDS = '.claude/dashboard/panels/needs.js'
+// FIXES of the Board's panels/needs.js, read from that file: `const FIXES = [`, then each fix on two lines, `  [/<the
+// reason's pattern>/,` and `    [<its arguments, each in single quotes>], (n) => <what it does>`, then `];`. Any other
+// line in the block, a pattern that does not compile, or a file with no block refuses the whole of it with the line
+// that is wrong: no Fix is then offered.
+export const parseFixes = (text: string): { fixes: Fix[] } | { error: string } => {
+  const lines = text.split('\n')
+  const bad = (i: number, why: string) => ({ error: `units: ${NEEDS} line ${i + 1} ${why}; the Actions tab offers no Fix` })
+  const at = lines.indexOf('const FIXES = [')
+  if (at < 0) return { error: `units: ${NEEDS} has no line "const FIXES = ["; the Actions tab offers no Fix` }
+  const fixes: Fix[] = []
+  for (let i = at + 1; ; i += 2) {
+    if (i >= lines.length) return bad(i - 1, 'ends the file inside FIXES')
+    if (lines[i] === '];') return { fixes }
+    const re = /^ {2}\[\/(.+)\/,$/.exec(lines[i] ?? '')
+    if (!re) return bad(i, 'is not "  [/<pattern>/," of FIXES')
+    const args = /^ {4}\[((?:'[^'\\]*'(?:, '[^'\\]*')*)?)\], \(n\) => /.exec(lines[i + 1] ?? '')
+    if (!args) return bad(i + 1, 'is not "    [<arguments>], (n) => ..." of FIXES')
+    let pattern: RegExp
+    try { pattern = new RegExp(re[1] ?? '') } catch { return bad(i, 'has a pattern that does not compile') }
+    fixes.push([pattern, [...(args[1] ?? '').matchAll(/'([^'\\]*)'/g)].map(m => m[1] ?? '')])
+  }
+}
+// A split part blocked on no sibling (its waitsOn null) also has Retry fresh, as on the Board (panels/needs.js isPart).
+const isPart = (n: Need) => n.issue === 0 && /^Split part of #[1-9][0-9]*$/.test(n.name ?? '') && n.waitsOn === null
+const cards = (n: number) => `${n} ${n === 1 ? 'card' : 'cards'}`
+
+// fixes: FIXES of panels/needs.js (parseFixes), none when it did not read.
+export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[] => {
+  const own = snap.own ?? ''
+  // The session's own project's cards, pushes and suites carry no project name (''); its loop carries it.
+  const recOf = (repo: string) => repo || own
+  const act = (addr: string, id: string, repo: string, label: string, again: string, done: string, args: string[] = []): Act => ({ addr, id, args, repo, label, again, done })
+  const controls: Row[] = snap.loops.map(l => {
+    // The control record's mode, as the Board's bar reads it: run takes Pause, pause and stop take Resume; stop has no
+    // Stop now. A record that does not read (null) offers neither. The state (a guard's or low disk's pause too) is only shown.
+    const mode = l.mode ?? null
+    // Stop now's cost: the cards in progress it sends back to the queue, not those it leaves running (Loop stays).
+    const n = Math.max(0, l.onBelt - (l.stays ?? 0))
+    const acts = [
+      ...(mode === 'run' ? [act(`pause:${l.repo}`, 'pause', l.repo, 'Pause after current', '', `Paused ${l.repo} after current: the cards in progress finish.`)] : []),
+      ...(mode === 'pause' || mode === 'stop' ? [act(`resume:${l.repo}`, 'resume', l.repo, 'Resume', '', `Resumed ${l.repo}: Conveyor picks again.`)] : []),
+      ...(mode === 'run' || mode === 'pause' ? [act(`stop:${l.repo}`, 'stop', l.repo, `Stop now: requeue ${n}`, `stop now and requeue ${cards(n)}`, `Stopped ${l.repo}: ${cards(n)} went back to the queue.`)] : []),
+    ]
+    return { addr: `loop:${l.repo}`, lead: `${l.repo}  ${l.state || 'not read'}`, acts, tail: '' }
+  })
+  // Pause all projects acts on the machine, so it names no project; the host file's record it is sent through is the
+  // session's own, else the first. Its state is the same in every record (health.machine).
+  const via = snap.loops.find(l => l.repo === own) ?? snap.loops[0]
+  if (via) {
+    const paused = via.machinePaused
+    const acts = paused === true ? [act('machine', 'machine-resume', via.repo, 'Resume all projects', '', 'Resumed every project.')]
+      : paused === false ? [act('machine', 'machine-pause', via.repo, 'Pause all projects', '', 'Paused every project: no project starts a new card.')] : []
+    controls.push({ addr: 'machine', lead: 'every project', acts, tail: paused == null ? 'its state is not read' : '' })
+  }
+  const sections: Section[] = [{ title: 'CONTROLS', rows: controls }]
+  const loop = snap.loops.find(l => l.repo === own)
+  if (loop) {
+    const unpushed = snap.pushes?.find(p => recOf(p.repo) === own)?.unpushed ?? 0
+    const last = (snap.suites ?? []).filter(x => recOf(x.repo) === own && x.kind !== 'release').sort((a, b) => (b.since ?? 0) - (a.since ?? 0))[0]
+    const result = !last ? 'no run yet' : last.ended === null ? 'running' : `${last.suiteResult || last.state} ${fmtSec(Math.max(0, Math.round((now - last.ended) / 1000)))} ago`
+    // Push landed and Run full test suite start a full suite run: as on the Board (board-push.js fullOff), only when the
+    // project has one (fullTest.command) and no run holds its lock, and never from an engine that does not say.
+    const full = loop.full?.command === true && !loop.full.running
+    const rows: Row[] = [
+      { addr: 'push', lead: `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
+        ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
+        act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.')] : [] },
+      { addr: 'full-test', lead: 'full test suite', tail: result, acts: full ? [act('full-test', 'full-test', own, 'Run full test suite', 'run the full suite', 'The full test suite started.')] : [] },
+      ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`, tail: '',
+        acts: [act('merge-pr', 'merge-pr', own, 'Merge the pull request', `merge pull request #${loop.landingPr}`, `Merge sent for pull request #${loop.landingPr}.`)] }] : []),
+    ]
+    sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
+  }
+  const card = (x: Need): Row => {
+    const n = { ...x, repo: recOf(x.repo) }
+    const t = named(n), k = `${n.repo}/${n.card}`, args = [target(n)]
+    const left = (word: string) => `${word}: ${t} leaves Needs you in about a minute.`
+    if (n.yes) {
+      return { addr: `need:${k}`, lead: `${t} waits for your yes: ${n.text || 'a visible change'}`, tail: 'a condition or a reason: on the Board', acts: [
+        act(`approve:${k}`, 'approve', n.repo, 'Approve', `approve ${t}`, left('Approved'), args),
+        act(`decline:${k}`, 'decline', n.repo, 'Decline', `decline ${t}`, left('Declined'), args)] }
+    }
+    // A landed card whose push failed: Conveyor pushes it again by itself, and as on the Board it has no button (a
+    // Close would close its issue before it is pushed).
+    if (n.push) return { addr: `need:${k}`, lead: `${t} push failed: ${n.text || 'no reason recorded'}`, tail: 'Conveyor pushes again by itself', acts: [] }
+    const fix = n.issue > 0 ? fixes.find(([re]) => re.test(n.text)) : undefined
+    return { addr: `need:${k}`, lead: `${t} blocked: ${n.text || 'no reason recorded'}`, tail: '', acts: [
+      act(`retry:${k}`, 'retry', n.repo, 'Retry', `retry ${t}`, left('Retried'), args),
+      ...(isPart(n) ? [act(`fresh:${k}`, 'retry-fresh', n.repo, 'Retry fresh', `retry ${t} without its kept work`, left('Retried'), [n.card])] : []),
+      ...(fix ? [act(`fix:${k}`, 'fix', n.repo, 'Fix', `fix ${t}`, left('Fixed'), [...args, ...fix[1]])] : []),
+      ...(n.issue > 0 ? [act(`hold:${k}`, 'unblock', n.repo, 'Hold', '', left('Held'), args)] : []),
+      act(`close:${k}`, 'close', n.repo, 'Close', `close ${t} for good`, left('Closed'), args)] }
+  }
+  // A follow-up held for a finding on a pipeline file: Queue (release) or Close, as on the Board.
+  const held = (x: Pipeline): Row => {
+    const p = { ...x, repo: recOf(x.repo) }
+    const k = `${p.repo}/#${p.issue}`, t = `#${p.issue}`
+    return { addr: `pipeline:${k}`, lead: `${t} held pipeline change: ${p.title}`, tail: '', acts: [
+      act(`release:${k}`, 'release', p.repo, 'Queue', '', `Queued: ${t} leaves Needs you in about a minute.`, [String(p.issue)]),
+      act(`close:${k}`, 'close', p.repo, 'Close', `close ${t} for good`, `Closed: ${t} leaves Needs you in about a minute.`, [String(p.issue)])] }
+  }
+  sections.push({ title: 'NEEDS YOU', rows: [...snap.needs.map(card), ...(snap.pipeline ?? []).map(held)] })
+  return sections
+}

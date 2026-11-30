@@ -25,13 +25,20 @@ case $2 in
     else issues | jq -c ".[:$6]" | fields; fi; fi ;;
   # Another repository's issue (gh issue view <n> --repo <owner/repo> --json state): $STUB/repo.<owner_repo>.<n> holds
   # its state, else CLOSED; with $STUB/repo-fail.<owner_repo>, that repository cannot be read. Each ask is a line <owner/repo>#<n> of $STUB/far-viewed.
-  view) case "$*" in *' --repo '*) k=${5//\//_}; echo "$5#$3" >> "$STUB/far-viewed"; [ ! -e "$STUB/repo-fail.$k" ] || { echo "GraphQL: Could not resolve to a Repository with the name '$5'. (repository)" >&2; exit 1; }
+  # This repository's owner (gh repo view --json owner --jq .owner.login): o, as GraphQL gives it below; with
+  # $STUB/owner-fail, it cannot be read.
+  view) case "$*" in 'repo view '*) [ ! -e "$STUB/owner-fail" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }; echo o ;;
+    *' --repo '*) k=${5//\//_}; echo "$5#$3" >> "$STUB/far-viewed"; [ ! -e "$STUB/repo-fail.$k" ] || { echo "GraphQL: Could not resolve to a Repository with the name '$5'. (repository)" >&2; exit 1; }
       echo "{\"state\":\"$(cat "$STUB/repo.$k.$3" 2>/dev/null || echo CLOSED)\"}" ;;
     *'--json closed'*) echo "$3" >> "$STUB/closed-viewed"; [ ! -e "$STUB/closed-fail" ] || exit 1
       jq -c --argjson n "$3" '{closed: any(.[]; .number == $n)}' "$STUB/closed-issues.json" 2>/dev/null || echo '{"closed":false}' ;;
     # closedAt: $STUB/closedAt.<n>, else "" (a closed issue whose closing time GitHub did not give). $STUB/view-cmd, when
     # there, is sourced first, so a case can pause the read.
     *'--json state'*) [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd"; echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
+    # An issue's body (gh issue view <n> --json body): an open issue's, else $STUB/body.<n>, else "" (an issue not
+    # listed is closed, as above); with $STUB/body-fail.<n>, it cannot be read.
+    *'--json body') [ ! -e "$STUB/body-fail.$3" ] || exit 1
+      issues | jq -c --argjson n "$3" --rawfile b <(cat "$STUB/body.$3" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})' ;;
     *) issues | jq --argjson n "$3" '.[] | select(.number == $n)' ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
   # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o; with it, editor {login}: the issue's editor login, else null) and its parent and sub-issues

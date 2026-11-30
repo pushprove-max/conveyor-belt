@@ -704,7 +704,7 @@ caller_hunt() {
 # and one with no path must read a pipe. Bounded is any path, relative ones
 # resolved against the command's own `cd`, that does not normalize to the
 # filesystem root, a checkout root, a parent of one, or a bare wildcard; a glob
-# is judged again per match (a top-level folder off an old allowlist, a
+# is judged again per folder match (a top-level folder off an old allowlist, a
 # glob and a path after a `cd` were all refused). An unresolved variable is not
 # bounded. The pattern and option values are not paths, so a slash in the
 # pattern proves nothing and `-g '*.ts'` is not an operand.
@@ -715,13 +715,15 @@ GREP_SHORT_VALUED=ABCDdefm
 RG_LONG_VALUED=" --glob --iglob --type --type-not --type-add --type-clear --max-count --context --after-context --before-context --max-depth --maxdepth --threads --sort --sortr --encoding --max-columns --max-filesize --replace --path-separator --pre --pre-glob --ignore-file --colors --color --context-separator --field-match-separator --field-context-separator --dfa-size-limit --regex-size-limit --engine --hyperlink-format "
 GREP_LONG_VALUED=" --include --exclude --exclude-dir --exclude-from --max-count --context --after-context --before-context --devices --directories --label --binary-files --group-separator "
 SEARCH_ROOTS=""
+SEARCH_HOME=""
 SEARCH_WARN=""
 
 root_like() { # $1 = normalized absolute path
   local P=$1 R Q=${1%/*}
   [ "$P" = / ] && return 0
   # Home holds every checkout even when this one lives elsewhere (a Mac /tmp checkout).
-  [ "$P" = "$(p_realpath "$HOME")" ] && return 0
+  [ -n "$SEARCH_HOME" ] || SEARCH_HOME=$(p_realpath "$HOME") # once per hook run, not once per call
+  [ "$P" = "$SEARCH_HOME" ] && return 0
   case "$Q" in *[*?[{]*) return 0 ;; esac
   # A bare wildcard is every entry of its folder: as wide as that folder.
   case "${P##*/}" in *[!*?]*) ;; *) root_like "${Q:-/}"; return ;; esac
@@ -770,7 +772,8 @@ search_bounded() {
   esac
   root_like "$P" && return 1
   case "$P" in *[*?[]*)
-    while IFS= read -r M; do root_like "$(p_realpath "$M")" && return 1; done < <(compgen -G "$P")
+    # Only a folder can be a root, a checkout or a parent of one; a file match is no wider than itself.
+    while IFS= read -r M; do [ -d "$M" ] || continue; root_like "$(p_realpath "$M")" && return 1; done < <(compgen -G "$P")
   esac
   return 0
 }
@@ -1247,6 +1250,26 @@ wr_args() {
     i=$((i + 1))
   done
 }
+# wr_deadline <the duration word after a timeout>: a card session's CLI runs under the engine's timeout, which ends at
+# CONVEYOR_DEADLINE (epoch seconds, conveyor/lib/session.sh builder()); a session that waits on a command whose own
+# timeout ends at or past it is killed there and its card blocks with no result (one started `timeout 7000` on a run
+# in a 3600 s session). Such a timeout is refused, as is a duration the guard cannot read: an allowlist of a number of
+# seconds, minutes (m), hours (h) or days (d) over 0. A timeout in `$( )` is read, as search_text() puts its commands
+# on their own lines of SEARCH_CMD. Accepted gaps: a command run with no timeout, a wait loop and a timeout in script
+# text are not seen.
+wr_deadline() {
+  [ -n "${CONVEYOR_DEADLINE:-}" ] || return 0
+  [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether \`timeout $1\` ends before this session does.
+Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
+  local left=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
+  [[ $1 =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)([smhd]?)$ ]] || { echo "BLOCKED: the guard cannot read the duration \`$1\` of \`timeout $1\`, so it cannot tell whether the command ends before this session does (${left}s left).
+Instead: write the duration as a number of seconds under ${left}, such as \`timeout 600\`." >&2; exit 2; }
+  awk -v n="${BASH_REMATCH[1]}" -v u="${BASH_REMATCH[3]}" -v l="$left" \
+    'BEGIN { s = n * (u == "m" ? 60 : u == "h" ? 3600 : u == "d" ? 86400 : 1); exit !(s > 0 && s < l) }' && return 0
+  echo "BLOCKED: \`timeout $1\` lets the command run until or past the end of this session, which has ${left}s left: the session's own timeout then stops it, and the card blocks with no result.
+Instead: give the command a timeout under ${left}s, or start no more long runs and end with what you know." >&2
+  exit 2
+}
 if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conveyor/project.json" 2>/dev/null); then
   mapfile -t WR_WHOLE < <(jq -r '.test.wholeCommands // [] | .[] | strings' <<<"$WR_PACK" 2>/dev/null)
   WR_CHANGED=$(jq -r '.test.changed // "" | strings' <<<"$WR_PACK" 2>/dev/null)
@@ -1276,7 +1299,7 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
     # the directory, and env -S's text is read as the words it runs. CONVEYOR_SHELL_TEST_CASE names cases only while
     # set and not empty: env -i, or env -u of it, clears it. A wrapper is known by its name, so one named by its path
     # (/bin/bash, /usr/bin/env) is passed over too.
-    WR_I=0; WR_WRAP=''; WR_SB=0
+    WR_I=0; WR_WRAP=''; WR_SB=0; WR_TO=0 # WR_TO: 1 on the word after `timeout` and its options, its duration (wr_deadline)
     while [ $WR_I -lt ${#WR_W[@]} ]; do
       WR_X=${WR_W[WR_I]}; WR_V=${WR_W[WR_I + 1]:-}
       case "$WR_WRAP:$WR_X" in
@@ -1297,8 +1320,9 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
         timeout:-k|timeout:--kill-after|timeout:-s|timeout:--signal|nice:-n|nice:--adjustment|exec:-a|time:-f|time:--format|time:-o|time:--output|bash:-o|bash:-O|bash:+o|bash:+O|bash:--rcfile|bash:--init-file|sh:-o|sh:+o|stdbuf:-i|stdbuf:-o|stdbuf:-e)
           WR_I=$((WR_I + 1)) ;;
         *:[A-Za-z_]*=*|*:-*|*:+*) ;;
-        *) case "${WR_X##*/}" in
-             env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) WR_WRAP=${WR_X##*/} ;;
+        *) [ "$WR_TO" = 0 ] || wr_deadline "$WR_X"; WR_TO=0
+           case "${WR_X##*/}" in
+             env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) WR_WRAP=${WR_X##*/}; [ "$WR_WRAP" != timeout ] || WR_TO=1 ;;
              testbrief.sh) WR_WRAP=testbrief.sh; [ "$(wr_real "$WR_CWD" "$WR_X")" != "$WR_TB" ] || WR_SB=1 ;;
              *) [[ $WR_X =~ ^[0-9.]+[smhd]?$ ]] || break ;;
            esac ;;

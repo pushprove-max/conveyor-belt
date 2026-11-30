@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# control_cli.py, the /units pane's way to the Board's actions (hooks/units-fetch.sh act): for each action of
+# .claude/dashboard/actions.json (each id, and each action an id's Undo sends) it gives the command the Board's server
+# builds for the same body (control_script, or machine_script for the machine's pause and resume), and it refuses a
+# body the server refuses (control_ok), an action the list does not name and a repo the host file has no record of.
+# Bugs it catches: the pane runs a command the Board would not run for the same press (another action, other
+# arguments, another checkout), or runs one the Board refuses; an id added to the list with no command here.
+set -uo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+export XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+PY=$XDG_DATA_HOME/conveyor/board-venv/bin/python3
+"$PY" -c 'import pyotp, segno, cryptography' || { echo "FAIL: the Board's virtualenv $PY lacks its packages: run conveyor.sh setup" >&2; exit 1; }
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
+# One machine: the host file names no ssh target, so the engine is this copy of Conveyor and the machine is steered
+# as CONVEYOR_MAIN's checkout.
+mkdir -p "$T/cfg/conveyor" "$T/main"
+printf '%s\n' '{"records": [{"repo": "alpha", "main": "/srv/alpha"}, {"repo": "beta", "main": "/srv/beta"}]}' > "$T/cfg/conveyor/host.json"
+XDG_CONFIG_HOME=$T/cfg CONVEYOR_MAIN=$T/main "$PY" -I - "$HERE/.." "$T" <<'EOF'
+import contextlib
+import datetime
+import importlib.util
+import io
+import json
+import os
+import sys
+
+SCRIPTS, T = sys.argv[1], sys.argv[2]
+sys.path.insert(0, SCRIPTS)
+import dashboard_server as ds  # noqa: E402
+
+spec = importlib.util.spec_from_file_location('control_cli', os.path.join(SCRIPTS, 'control_cli.py'))
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
+passed = 0
+
+
+def check(case, ok, why=''):
+    global passed
+    if not ok:
+        print('FAIL [%s]: %s' % (case, why), file=sys.stderr)
+        sys.exit(1)
+    passed += 1
+
+
+def run(argv):
+    """control_cli.py's main on argv: (exit status, stdout, stderr)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cli.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+with open(os.path.join(SCRIPTS, '..', 'dashboard', 'actions.json')) as f:
+    acts = json.load(f)
+host, target, main, records = ds.conveyor_host()
+today = datetime.datetime.now(ds.ET).strftime('%Y-%m-%d')
+card = 'c20261130T142444-alpha-0'  # a split part's card id: issue 0
+# Each action as the pane sends it (its arguments) and as the Board posts it: the action and the arguments of its body.
+SENT = {
+    'pause': ([], 'pause', []), 'resume': ([], 'resume', []), 'stop': ([], 'stop', []),
+    'full-test-push': ([], 'full-test', ['push']), 'push-now': ([], 'push-now', []), 'full-test': ([], 'full-test', []),
+    'merge-pr': ([], 'merge-pr', []), 'retry': (['12'], 'retry', ['12']), 'retry-fresh': ([card], 'retry', [card, '--fresh']),
+    'fix': (['12', '--fresh'], 'retry', ['12', '--fresh']), 'unblock': (['12'], 'unblock', ['12']),
+    'close': (['12'], 'close', ['12']), 'approve': (['12', 'after the release'], 'approve', ['12', 'after the release']),
+    'decline': (['12', 'not this one'], 'decline', ['12', 'not this one']), 'release': (['12'], 'release', ['12']),
+    'hold': (['12'], 'hold', ['12']),
+}
+MACHINE = {'machine-pause': 'pause', 'machine-resume': 'resume'}
+names = [a['id'] for a in acts] + [a['undo'] for a in acts if a['undo']]
+for name in dict.fromkeys(names):
+    if name in MACHINE:
+        want = ds.machine_script(MACHINE[name], main, target)
+        check('machine_%s_is_the_machine_route' % name, want.endswith(' machine ' + MACHINE[name]) and want.startswith('CONVEYOR_MAIN=' + T + '/main '), want)
+        rc, out, err = run([name, 'alpha'])
+    else:
+        check('has_a_body_%s' % name, name in SENT, 'actions.json names %s, which this test sends no body for' % name)
+        given, action, args = SENT[name]
+        check('server_takes_%s' % name, ds.control_ok({'action': action, 'args': args, 'repo': 'beta'}), (action, args))
+        want = ds.control_script(action, args, main, today, '/srv/beta', ds.LOCAL)
+        rc, out, err = run([name, 'beta'] + given)
+    check('prints_%s' % name, (rc, out) == (0, want + '\n'), 'control_cli.py %s: exit %s, printed %r, said %r; the server runs %r' % (name, rc, out, err, want))
+
+# Refused as the server refuses it, or as no action of the list: exit 2, nothing printed, the reason said.
+for case, argv in (('server_refuses_retry_of_no_issue', ['retry', 'alpha', 'x']), ('server_refuses_pause_with_args', ['pause', 'alpha', '1']),
+                   ('fix_needs_its_arguments', ['fix', 'alpha', '12']), ('machine_takes_no_args', ['machine-pause', 'alpha', 'x']),
+                   ('not_in_the_list', ['cap', 'alpha', '5']), ('no_such_record', ['pause', 'gamma']), ('no_repo', ['pause'])):
+    if argv[0] in SENT and case.startswith('server_'):
+        check('control_ok_refuses_' + case, not ds.control_ok({'action': argv[0], 'args': argv[2:], 'repo': argv[1]}), argv)
+    rc, out, err = run(argv)
+    check(case, rc == 2 and out == '' and err.strip() != '', 'control_cli.py %s: exit %s, printed %r, said %r' % (' '.join(argv), rc, out, err))
+check('cap_is_a_server_action', ds.control_ok({'action': 'cap', 'args': ['5'], 'repo': 'alpha'}), 'the not-in-the-list case must be one only the list refuses')
+
+# A build machine: the machine is steered as the host's main, which the server's /machine route ran before.
+with open(os.path.join(T, 'cfg', 'conveyor', 'host.json'), 'w') as f:
+    json.dump({'host': 'far', 'ssh': 'me@far', 'main': '/srv/m', 'records': [{'repo': 'alpha', 'main': '/srv/a'}]}, f)
+rc, out, err = run(['machine-pause', 'alpha'])
+check('machine_pause_on_a_build_machine', (rc, out) == (0, 'CONVEYOR_MAIN=/srv/m bash /srv/m/conveyor/conveyor.sh machine pause\n'), (rc, out, err))
+print('control-cli: %d passed' % passed)
+EOF

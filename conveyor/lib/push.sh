@@ -213,11 +213,11 @@ pushone() { # <card> <issue> [<commit>]
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
   mapfile -t got < <(jq -rs --rawfile in <(git rev-list "$sha" --not "${before[@]}" 2>/dev/null) '($in | split("\n") | map(select(. != "")) | INDEX(.)) as $in
     | map(select(.step == "pushed") | .card) as $have | .[] | select(.step == "landed" and $in[.sha] and (.card | IN($have[]) | not)) | "\(.card) \(.issue) \(.sha)"' < <(stdb ask lines cards))
-  # With Land as pr: the pull request is opened or updated before the push counts. When it fails, the push line says
-  # why and the push is owed still (the commit is not written as pushed), so the next push tries the pull request
-  # again. Each card's pushed line names the pull request (pr); no issue is waited on: they close when it is merged.
+  # With Land as pr: LANDING is read where the pull request is opened from (landingat(): git push can exit 0 and leave it
+  # elsewhere), then the pull request is opened or updated. When either fails, the push line says why, and the push is owed
+  # still (no pushed line). Each card's pushed line names the pull request (pr); no issue is waited on: they close at its merge.
   if [ "$la" = pr ]; then
-    m=$(landpr "${got[@]}") || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "the commit is on $REMOTE/$LANDING, but $m" '{sha:$s,reason:$r,sec:$t,kind:"transport"}')"; return; }
+    { m=$(landingat "$sha") && { m=$(landpr "${got[@]}") || { m="the commit is on $REMOTE/$LANDING, but $m"; false; }; }; } || { record "$1" "$2" push fail "$(jq -cn --arg s "$sha" --argjson t "$took" --arg r "$m" --arg l "${plog:-}" '{sha:$s,reason:$r,sec:$t,kind:"transport"} + (if $l == "" then {} else {log: $l} end)')"; return 1; }
     echo "$sha $REMOTE $LANDING" > "$PUSHED"
     for a in "${got[@]}"; do read -r c n s <<<"$a"; record "$c" "$n" pushed ok "{\"sha\":\"$s\",\"sec\":$took,\"head\":\"$sha\",\"pr\":$m$fl}"; done
     return 0
@@ -468,8 +468,9 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # then (prmain()). The issues of the cards in it (those whose pushed line names it, and those it carried
 # from one closed unmerged: $LANDPR's carried) that GitHub still shows open are
 # closed, each with an issue line, and $LANDPR says merged: the next push opens a new pull request (landpr()). A merge
-# GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. Exit 2: no
-# pull request is open; 1: refused, or it could not be asked; 3: merged, but main or an issue was not brought in line
+# GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. With none
+# open and $LANDPR naming one merged, the owner's Merge (button) says that one is already merged, and exit is 0. Exit 2:
+# no pull request is open (for button: and $LANDPR names none merged); 1: refused, or it could not be asked; 3: merged, but main or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
 prmerge() { # <who>
   local lk rc
@@ -480,7 +481,16 @@ mergeone() { # <who>
   local n out sha m mc c i st rc=0
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
-  [ "$n" != 0 ] || { echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2; }
+  # None open, and $LANDPR names one merged (a Merge clicked again before the Board saw the first one's merge): that is
+  # said as done, with when, and by whom: our last merge of it, else GitHub (merged there, prsync()). Only for the
+  # owner's Merge: release must merge the pull request it checked, and $LANDPR can still name an older one merged
+  # while the one it checked was closed unmerged, so release (and idle) keep exit 2.
+  if [ "$n" = 0 ]; then
+    [ "$1" = button ] && m=$(jq -er 'objects | select((.number | numbers) and (.merged | strings)) | "pull request #\(.number) is already merged (\(.merged), by \(
+      if .merge.result == "merged" then {button: "the Merge button", idle: "the loop", release: "the release"}[.merge.by | strings] // .merge.by else "GitHub" end))"' "$LANDPR" 2>/dev/null) \
+      && { echo "conveyor: $m"; return 0; }
+    echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2
+  fi
   # One $LANDPR does not name (reopened, or opened on GitHub, since the last push or sync) has its carried cards worked
   # out before the merge, while origin's default branch still lacks them: after it, their issues are closed too.
   [ "$n" = "$(jq -r 'objects | .number' "$LANDPR" 2>/dev/null)" ] || { c=$(prcarried "$n") && prstate "$n" '.carried = $c' --argjson c "$c"; } \
@@ -535,6 +545,16 @@ prfetch() {
   err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 2>&1 < /dev/null 8>&-) \
     || { echo "the fetch of $REMOTE/$BRANCH failed: ${err:0:600}"; return 1; }
   git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" || { echo "no $REMOTE/$BRANCH was fetched"; return 1; }
+}
+# Whether the remote's LANDING, fetched as prfetch() fetches (push.env, the push time limit), is at <sha>, the commit
+# Land as pr just pushed (pushone()): the pull request is opened from there. Prints why when it is not, or cannot be read.
+landingat() { # <sha>
+  local e err x
+  packget push.env e && mapfile -d '' -t e < <(jq -j 'to_entries[] | "\(.key)=\(.value)\u0000"' <<<"$e") || { echo "could not read $REMOTE/$LANDING after the push: push.env could not be read"; return 1; }
+  err=$(GIT_TERMINAL_PROMPT=0 env "${e[@]}" timeout --kill-after=30 "$PUSH_TIMEOUT" git fetch -q "$REMOTE" "+refs/heads/$LANDING:refs/remotes/$REMOTE/$LANDING" 2>&1 < /dev/null 8>&-) \
+    || { err=$(grep -m 1 . <<<"$err"); echo "could not read $REMOTE/$LANDING after the push: ${err:-git fetch failed with no output}"; return 1; }
+  x=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$LANDING^{commit}") || { echo "could not read $REMOTE/$LANDING after the push: no $REMOTE/$LANDING was fetched"; return 1; }
+  [ "$x" = "$1" ] || { echo "git push exited 0, but $REMOTE/$LANDING is at ${x:0:7}, not ${1:0:7}: the push did not reach the branch the pull request is opened from"; return 1; }
 }
 # Main here brought to origin's default branch after a merge (mergeone()), under the lock (landings move main under it
 # too): a fast-forward when main has nothing origin lacks, the checkout given its diff and main moved by

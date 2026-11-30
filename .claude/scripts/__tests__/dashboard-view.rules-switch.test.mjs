@@ -125,7 +125,7 @@ test('Rules: the last change here is always shown, with Undo that puts the setti
     ['area-on', { action: 'rules', args: ['area:infra=off'] }],
     ['judge-on', { action: 'judge', args: ['off'] }],
     ['start-held', { action: 'start', args: ['queue'] }],
-    ['cards at once-up', { action: 'cap', args: ['off'] }],
+    ['cards at once-up', { action: 'cap', args: ['off', 'keep'] }],
     ['dep-guard-off', { action: 'dep-guard', args: ['on'] }],
   ];
   for (const [a, undo] of undoes) {

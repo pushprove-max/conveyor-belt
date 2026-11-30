@@ -6,8 +6,8 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ago, chip, form, goTo, h, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp;
-  const bindNames = () => ({ ago, chip, form, goTo, h, modules, now, num, param, params, parse, projectOnly, redrawAll,
+  let app, ago, chip, form, goTo, h, helpLine, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp;
+  const bindNames = () => ({ ago, chip, form, goTo, h, helpLine, modules, now, num, param, params, parse, projectOnly, redrawAll,
     setData, stamp } = app);
   const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null);
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
@@ -686,9 +686,9 @@
   // Reuses the node of every item that is still there (by key), so a row keeps its focus, its typed text and the
   // position its marker moves from; new rows come in with the `enter` motion once the list has been filled once.
   // The rows that left go first, and the row that holds the focus never moves (a node moved is blurred): the others
-  // are placed before and after it.
+  // are placed before and after it. A help line among the rows stays (helpLine).
   function list(parent, items, keyOf, make, update) {
-    const old = new Map(Array.from(parent.children).map((n) => [n.dataset.key, n]));
+    const old = new Map(Array.from(parent.children).filter((n) => !helpLine(n)).map((n) => [n.dataset.key, n]));
     const added = [];
     const nodes = items.map((item) => {
       const key = String(keyOf(item));
@@ -703,11 +703,13 @@
     });
     old.forEach((n) => n.remove());
     const a = document.activeElement, f = a ? nodes.findIndex((n) => n.parentNode === parent && n.contains(a)) : -1;
-    if (f < 0) nodes.forEach((node, i) => { if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null); });
+    let at = parent.firstChild; const next = (n) => { let x = n; while (x && helpLine(x)) x = x.nextSibling; return x; };  // own node from n
+    if (f < 0) nodes.forEach((node) => { at = next(at); if (at === node) at = node.nextSibling; else parent.insertBefore(node, at); });
     else {
-      for (let i = f + 1; i < nodes.length; i += 1) if (nodes[i - 1].nextSibling !== nodes[i]) parent.insertBefore(nodes[i], nodes[i - 1].nextSibling);
-      for (let i = f - 1; i >= 0; i -= 1) if (nodes[i].nextSibling !== nodes[i + 1]) parent.insertBefore(nodes[i], nodes[i + 1]);
+      for (let i = f + 1; i < nodes.length; i += 1) { const at = next(nodes[i - 1].nextSibling); if (at !== nodes[i]) parent.insertBefore(nodes[i], at); }
+      for (let i = f - 1; i >= 0; i -= 1) if (next(nodes[i].nextSibling) !== nodes[i + 1]) parent.insertBefore(nodes[i], nodes[i + 1]);
     }
+    nodes.forEach((n) => { if (!added.includes(n)) toggle(n, 'enter', false); });  // a moved row would run it from blank (#2012)
     setData(parent, 'filled', '1');
     return added;
   }

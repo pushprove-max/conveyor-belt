@@ -48,16 +48,29 @@
 # sentence does not end it (#74 is a review's proof input: #42 wrapped before its `when`), but one before a list item
 # does (#75 fails when the item is read as part of the line's denial), and a line that starts with emphasis is no list
 # item (#76 is a review's proof input: #74 with `*when ...*`) but one that starts with a label is a new part (#77 is a
-# review's proof input: a `Guards:` line under `Benefit: Not measured`); a denial before
+# review's proof input: a `Guards:` line under `Benefit: Not measured`), a bold one too (#109 fails when `**Guards:**`
+# joins the line above) but not bold text that goes on past its colon (#111, a review's proof input, fails when
+# `**Security: Check failed**` is cut from the denial above it), and the line under a heading is a new part (#110 fails when `## Benefit: Not measured` joins
+# the sentence under it; #109 and #110 are a review's proof inputs), but no line inside a code fence is a heading or a
+# label (#112 and #113, a review's proof inputs, fail when a fenced `## ...` or `**Security:**` line is cut from the
+# denial above it; #114 fails when the fence's closing line does not end it, so its denial reaches the label after it); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
-# risk at the start denies it (#33's `The security check that runs at startup is not affected`; #73, a review's proof
-# input, fails when a word between "The" and the risk hides the denial; #77 when five words after the denial hide it),
-# but a denial inside that clause does not (#74 and #78, review proof inputs, fail when `never` or `do not` in the
-# clause denies the risk); a part after "and" that says something of its own risk is cut from a denial before it, also
-# with a verb the rule does not list, a `that` clause or a phrase before the verb (#71, #72 and #76, review proof
+# risk at the start denies it (#33's `The security check that runs at startup is not affected`; #83, a review's proof
+# input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it),
+# but a denial inside that clause does not (#84 and #78, review proof inputs, fail when `never` or `do not` in the
+# clause denies the risk; #104 and #108, review proof inputs, when an adverb or a subject before `do not` hides that it
+# is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it); a part after
+# "and" that says something of its own risk is cut from a denial before it, also with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
 # inputs, fail when the join takes the part's own verb for part of a list), while a risk with only a `that` clause
-# stays in the denied list (#75, a review's proof input, fails when the clause cuts it out); a `Benefit approved:` line put first in the
+# stays in the denied list (#85, a review's proof input, fails when the clause cuts it out; #103
+# and #106, review proof inputs, when a clause with its own subject before the verb cuts it out; #105, a review's proof
+# input, fails when the join takes a main verb after the clause's verb as part of the clause); an `unless` or `while`
+# part ends a denial, so the risk it names counts (#88 and #89, review proof inputs, fail when an `unless` or a `while`
+# carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial); a
+# `because` part followed by a `but because` with no comma after it is the reason the sentence denies (#80, a review's
+# proof input, fails when the denial stops at the first `because`), but a `but because` that starts a clause of its own
+# does not deny it (#90, a review's proof input, fails when the comma is not read); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -152,22 +165,102 @@ benefitcases() {
     65 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log the Unicode character U+0022 (") because retrying can cause data loss.'
     66 held $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log a 5" disk because retrying can cause data loss.'
     67 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that the worker\'s queue holds because retrying can cause data loss.'
-    71 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss persists with the old write order.'
-    72 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that starts during a restart is possible.'
-    73 held $'Speed up the cache.\n\nNo live case known. The startup security check that runs at boot is not affected.'
-    74 free $'Fix the write order.\n\nNo live case known. Data loss on disks that never report write errors is possible with the old write order.'
-    75 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that can occur during a restart.'
-    76 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes persists.'
-    77 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected by this cache change.'
+    81 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss persists with the old write order.'
+    82 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that starts during a restart is possible.'
+    83 held $'Speed up the cache.\n\nNo live case known. The startup security check that runs at boot is not affected.'
+    84 free $'Fix the write order.\n\nNo live case known. Data loss on disks that never report write errors is possible with the old write order.'
+    85 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that can occur during a restart.'
+    86 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes persists.'
+    87 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected by this cache change.'
     78 free $'Fix the write order.\n\nNo live case known. Data loss on disks that do not flush still persists.'
+    79 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security checks run.'
+    80 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer expires.'
+    88 free $'Restore the backup.\n\nNo live case known. This fix does not restore the backup unless the primary copy is at risk of data loss.'
+    89 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache while concurrent writes can cause data loss. This fix adds the lock.'
+    90 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss, but because the timer is shared, it leaves the schedule alone.'
   )
+  benefitquotecases
+  benefitclausecases
+}
+# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108).
+benefitclausecases() {
+  cases+=(
+    103 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause.'
+    104 free $'Fix the write order.\n\nNo live case known. Data loss on disks that sometimes do not flush worsens.'
+    105 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused can recur.'
+    106 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that concurrent writes can cause.'
+    107 held $'Speed up the cache.\n\nNo live case known. The security check that runs daily is not affected.'
+    108 free $'Fix the write order.\n\nNo live case known. Data loss on disks that the cache does not flush worsens.'
+  )
+}
+# The cases of quotes and code spans, added to benefitcases' list.
+benefitquotecases() {
+  cases+=(
+    # Bug: a mark, `but` (98) or `not` (99) in a quote or code span cut the sentence or denied a risk outside it (91-99).
+    95 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says ("Write failed.")'
+    96 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after \'Worker\'s write failed.\''
+    97 held $'Speed up the cache.\n\nNo live case known. This change renames the `data.loss` metric.'
+    98 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed. Try again but log the error."'
+    99 free $'Stop the retry.\n\nNo live case known. This fix prevents data loss after the log says "Write failed. Do not retry."'
+    91 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed."'
+    92 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after “Disk full. Write failed.”'
+    93 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss in `os.write`.'
+    # Bug: a code span (100) or quote (101) that wraps before a label was not read as one, so its period hid the reason;
+    # a risk the quote itself denies (102) released the issue.
+    100 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says `Write failed.\nRetry: log the error.`'
+    101 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed.\nRetry: log the error."'
+    102 held $'Speed up the cache.\n\nNo live case known. The log says "No data loss".'
+    94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
+  )
+}
+# The cases of bold labels, headings and code fences, added to benefitcases' list (see #109 to #114 above).
+benefitlinecases() {
+  cases+=(
+    109 free $'Sync the file.\n\nBenefit: Not measured\n**Guards:** This fix prevents data loss.'
+    110 free $'Sync the file.\n\n## Benefit: Not measured\nThis fix prevents data loss.'
+    111 held $'Speed up the cache.\n\nBenefit: Not measured\nThis change does not alter the warning titled\n**Security: Check failed**.'
+    112 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```text\n## This change does not affect\nsecurity.\n```'
+    113 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not alter the warning titled\n**Security:** Check failed.\n~~~'
+    114 free $'Sync the file.\n\nBenefit: Not measured\n\n```\nThis change does not alter\n```\n**Guards:** This fix prevents data loss.'
+  )
+}
+# Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
+# list $1 is not its want, so one run checks every case and the `FAIL [case]:` line names each mismatch.
+benefitmisses() { # <list of [number, rule, before]>
+  local i n want got bad=''
+  for ((i = 0; i < ${#cases[@]}; i += 3)); do
+    n=${cases[i]}
+    case ${cases[i + 1]} in
+      held) want=$(jq -cn --arg w "$why" '[$w, false]') ;;
+      deps) want=$(jq -cn --arg w "$deps" '[$w, false]') ;;
+      before) want='[null,true]' ;;
+      *) want='[null,false]' ;;
+    esac
+    got=$(jq -c --argjson n "$n" 'map(select(.[0] == $n)) | .[0][1:]' <<<"$1")
+    [ "$got" = "$want" ] || bad+="issue #$n with benefitYes ${who[$n]:-true} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; "
+  done
+  printf '%s' "$bad"
+}
+# Bugs: the first mismatch ended t_benefithold, so a case after it (#103 and #104 after #80) was never checked; and the
+# mismatches after the first went on lines of their own, with no `FAIL [case]:` prefix, so the case record lost them.
+t_benefitmisses() {
+  local why='held' deps='deps' bad
+  local -a cases=(1 held 'first body' 2 free 'second body' 3 free 'third body')
+  local -A who=()
+  bad=$(benefitmisses '[[1,null,false],[2,"held",false],[3,null,false]]')
+  [[ $bad == *'issue #1 '* && $bad == *'issue #2 '* ]] || fail "benefitmisses on #1 and #2 both wrong did not name both: $bad"
+  [[ $bad != *'issue #3 '* && $bad != *$'\n'* ]] || fail "benefitmisses named the right #3 or put a mismatch on a line of its own: $bad"
+  bad=$(benefitmisses '[[1,"held",false],[2,null,false],[3,null,false]]')
+  [ -z "$bad" ] || fail "benefitmisses with every case right printed: $bad"
+  bad=$(benefitmisses '[]')
+  [[ $bad == *'issue #1 '*'issue #2 '*'issue #3 '* ]] || fail "benefitmisses on an empty list did not name every case missing: $bad"
 }
 t_benefithold() {
   local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
   local deps='the line "Depends on: # 2 3", not a list of issues in the form #N'
-  local -a cases; benefitcases
+  local -a cases; benefitcases; benefitlinecases
   local -A who=([16]=false [17]=none)
-  local i n want got list=() dup
+  local i list=() dup bad=''
   # The gh stub keeps one issue a number, so a number given twice tests one case's body against the other's want.
   dup=$(for ((i = 0; i < ${#cases[@]}; i += 3)); do echo "${cases[i]}"; done | sort | uniq -d | tr '\n' ' ')
   [ -z "$dup" ] || fail "benefitcases gives these issue numbers to more than one case: $dup"
@@ -177,17 +270,8 @@ t_benefithold() {
   loop control rules visible=on >/dev/null || fail "control rules visible=on was refused"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map([.number, .rule, .before])"'
   local out; out=$(cat "$T/$CASE/run.out")
-  for ((i = 0; i < ${#cases[@]}; i += 3)); do
-    n=${cases[i]}
-    case ${cases[i + 1]} in
-      held) want=$(jq -cn --arg w "$why" '[$w, false]') ;;
-      deps) want=$(jq -cn --arg w "$deps" '[$w, false]') ;;
-      before) want='[null,true]' ;;
-      *) want='[null,false]' ;;
-    esac
-    got=$(jq -c --argjson n "$n" 'map(select(.[0] == $n)) | .[0][1:]' <<<"$out")
-    [ "$got" = "$want" ] || fail "issue #$n with benefitYes ${who[$n]:-true} and the body $(jq -cn --arg b "${cases[i + 2]}" '$b') is not ${cases[i + 1]} ([rule, before]): want $want, got $got; whole list: $out"
-  done
+  bad=$(benefitmisses "$out")
+  [ -z "$bad" ] || fail "${bad}whole list: $out"
   # A run limited by --only to a held issue hears wait, so it polls until the owner's yes comes, not ends.
   # The loop (turnpick) reads only pick's standard output; fx_in puts both streams in run.out, so pick's stderr (the
   # loop log, such as the release limit's reason from rellimit()) goes to pick.err: a wait sent to stderr fails here.
@@ -218,7 +302,20 @@ t_benefithold() {
 # collaborator's `Benefit: No live case known.` (#30), and taking out one of two copies the owner and the account gh
 # is signed in as each added leaves the other its yes (#31); a fix of two typos in one save, one of them in the word
 # `Benefit` of a line that so was no approval line before, gives no yes (#29), nor does a fix of a typo in a line
-# whose first two words a collaborator wrote as one (#34); an approval line the owner puts in place of a
+# whose first two words a collaborator wrote as one (#34), nor a fix that takes two extra letters out of one word,
+# repeats (#35) or not (#38: a typo fix was one letter at most, so two made a new yes); an approval line the owner
+# puts in place of a collaborator's `Benefit disapproved:` line gives a yes, as three letters taken out are no typo
+# fix (#36), and so does a new date or quantity in place of a collaborator's, as a digit changed counts as two
+# letters: two digits changed (#37: `11` to `22`) or taken out (#39: `10000` to `100`) are no typo fix, nor are two
+# letters changed (#41: `ms` to `hr`, which two edits let through) or a short word taken out of two written as one
+# (#42: `No savings` to `savings`), nor a first letter taken out of each of two words, one then joined to the other
+# (#44: `No observed` to `observed`), nor two first letters taken out of one word (#46: `unmeasured` to `measured`),
+# nor a word cut to one letter and joined to the next (#47: `No NNTP` to `NNTP`, `no` cut to `n`); a fix of two
+# doubled first letters gives no yes (#48: `aaowner` to `owner`, which a rule that every word keeps its first letter
+# made a new yes), nor a fix of two doubled letters in a short word (#49: `mmss` to `ms`, which a rule that a word
+# keeps more letters than it loses made a new yes); a fix of two extra letters beside a space put back gives no yes (#43: `owneerr2026` to `owner, 2026`, which one
+# edit let through), nor one beside a space taken out (#45: `overrr head` to `overhead`, which needs the joined-word
+# `two`); an approval line the owner puts in place of a
 # collaborator's `Benefit not approved:` line gives a yes, as a word taken out is no typo fix (#32), and a new line
 # the owner adds in the save that fixes a collaborator's line keeps its yes when the owner takes the fixed line out
 # (#33). And the owner's line does not
@@ -287,7 +384,38 @@ t_benefitowner() {
       v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: Production measurements confirm the gain."),
       v("o"; "\($a)\n\nBenefit approved: Production measurements confirm the gain.")], body: "\($a)\n\nBenefit approved: Production measurements confirm the gain."},
      {number: 34, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefitapproved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
-      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"}]
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 35, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29"},
+     {number: 36, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneerr, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 37, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit disapproved: 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: 2026-11-27"},
+     {number: 38, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: 2026-11-11"), v("o"; "\($a)\n\nBenefit approved: 2026-11-22")],
+      body: "\($a)\n\nBenefit approved: 2026-11-22"},
+     {number: 39, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owenerr, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 40, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 10000 CPU seconds per week."), v("o"; "\($a)\n\nBenefit approved: Saves 100 CPU seconds per week.")],
+      body: "\($a)\n\nBenefit approved: Saves 100 CPU seconds per week."},
+     {number: 41, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 2 ms per run."), v("o"; "\($a)\n\nBenefit approved: Saves 2 hr per run.")],
+      body: "\($a)\n\nBenefit approved: Saves 2 hr per run."},
+     {number: 42, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: No savings measured."), v("o"; "\($a)\n\nBenefit approved: savings measured.")],
+      body: "\($a)\n\nBenefit approved: savings measured."},
+     {number: 43, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneerr2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 44, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: No observed savings."), v("o"; "\($a)\n\nBenefit approved: observed savings.")],
+      body: "\($a)\n\nBenefit approved: observed savings."},
+     {number: 45, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: overrr head"), v("o"; "\($a)\n\nBenefit approved: overhead")],
+      body: "\($a)\n\nBenefit approved: overhead"},
+     {number: 46, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: unmeasured"), v("o"; "\($a)\n\nBenefit approved: measured")],
+      body: "\($a)\n\nBenefit approved: measured"},
+     {number: 47, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: No NNTP traffic measured."), v("o"; "\($a)\n\nBenefit approved: NNTP traffic measured.")],
+      body: "\($a)\n\nBenefit approved: NNTP traffic measured."},
+     {number: 48, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: aaowner, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 49, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 2 mmss per run."), v("o"; "\($a)\n\nBenefit approved: Saves 2 ms per run.")],
+      body: "\($a)\n\nBenefit approved: Saves 2 ms per run."}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'
@@ -296,4 +424,24 @@ t_benefitowner() {
     | "issue #\(.number) opened by \(.author), edits \(.edits // "none" | tojson), body \(.body | tojson), GraphQL text \(.gqlBody // .body | tojson): held want \(.held), got \($got)"' \
     "$STUB/issues.json" 2>&1) || bad="the pick list could not be read: $(cat "$T/$CASE/run.out")"
   [ -z "$bad" ] || fail "$bad"
+}
+# Bug: a backslash-escaped quote mark inside a quote (JSON text in an issue) closed the quote, so the gate read the
+# quote's tail, `because the security check rejected it`, as the reason for the denied act and freed the issue. The
+# first two bodies (a review's proof input, and the same with ' marks) fail when an escaped mark closes the quote;
+# the third fails when an escaped mark opens a quote, which then ends at the real opening mark before `Write`; the
+# fourth fails when an escaped backslash before the real closing mark keeps the quote open.
+t_benefitescaped() {
+  local a=$'Speed up the cache.\n\nNo live case known. This cache fix does not change the JSON warning that '
+  local -a body=("${a}reads \"Write failed with \\\"access denied because the security check rejected it\\\"\"." \
+    "${a}reads 'Write failed with \\'access denied because the security check rejected it\\''." \
+    "${a}logs \\\"test mode\\\" as \"Write failed because the security check rejected an unexpected \\\" character\" or \"Invalid \\\"\"." \
+    $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log "C:\\\\" because retrying can cause data loss.')
+  local -a want=(true true true false)
+  setup '[]'
+  fx_in 'jq -cn --args "$BENEFIT \$ARGS.positional[] | {body: .} | benefitwait" "${body[@]}"'
+  local -a got; mapfile -t got < "$T/$CASE/run.out"
+  local i
+  for i in "${!body[@]}"; do
+    [ "${got[i]:-}" = "${want[i]}" ] || fail "benefitwait on body $(jq -Rn --arg b "${body[i]}" '$b') gave ${got[i]:-nothing} (want ${want[i]}): $(cat "$T/$CASE/run.out")"
+  done
 }

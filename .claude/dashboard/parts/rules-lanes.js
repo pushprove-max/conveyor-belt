@@ -65,7 +65,7 @@
   function queueNow() {
     const order = list((ctl() || {}).order);
     const pin = (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
-    const place = (x) => Math.min(...(list(x.pins).length ? list(x.pins) : [x.card]).map(pin));
+    const place = (x) => window.DASH_APP.control.place(order, x);
     const ready = list(S.d.cards).filter((x) => !x.held && !x.rule && !list(x.waitsFor).length && !x.release).sort((x, y) => place(x) - place(y));
     const out = list(S.d.red).map((x) => ({ ...x, cardKind: 'red' }));
     let k = 0;
@@ -230,9 +230,11 @@
   // Cards at once set to `to` ('off': the default, CAP0) from `back`, the cap in force (rulesCap(), parts/rules-rows.js).
   // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes alone, null
   // for each lane kept (`lanes edit`): a whole list sent beside its `from` list went over the Board's control body
-  // limit (MAX_CONTROL_BODY, dashboard_server_base.py) at 100 lanes of every kind.
+  // limit (MAX_CONTROL_BODY, dashboard_server_base.py) at 100 lanes of every kind. The Undo's cap goes with keep: a
+  // `control lanes` saved since can list lanes with kinds past `back`, and the host then refuses the cap, rather than
+  // cut them before the `lanes ... from` check refuses the second step.
   function capSend(c, back, to) {
-    const was = list(c.lanes), undo = [['cap', [back]]], keep = to === 'off' ? CAP0 : Number(to);
+    const was = list(c.lanes), undo = [['cap', [back, 'keep']]], keep = to === 'off' ? CAP0 : Number(to);
     if (was.length > keep) undo.push(['lanes', ['edit', JSON.stringify(Array(keep).fill(null).concat(was.slice(keep)))]]);
     return run([['cap', [to]]], words('cap', [to]), null, undo);
   }

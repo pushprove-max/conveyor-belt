@@ -14,7 +14,7 @@ FAIL=0
 check() {
   local rc=0
   jq -cn --arg c "$4" --arg d "$T/p" --arg s "$2" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' \
-    | (cd "$T/p" && CONVEYOR_CARD=$3 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > /dev/null 2> "$T/err" || rc=$?
+    | (cd "$T/p" && CONVEYOR_DEADLINE='' CONVEYOR_CARD=$3 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > /dev/null 2> "$T/err" || rc=$?
   if [ "$rc" = "$1" ] && { [ -z "${6:-}" ] || grep -qF "$6" "$T/err"; }; then echo "ok   $4"
   else echo "FAIL $4 (exit $rc, wanted $1${6:+, saying: $6}): $5"; sed 's/^/     /' "$T/err"; FAIL=1; fi
 }

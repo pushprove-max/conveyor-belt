@@ -95,9 +95,20 @@ the note under **Pause all projects** say what the button does, at each width.
   of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
+  The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the Actions tab of the
+  `/units` pane in Claude Code ([The Actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
+    When today's spend reaches 90% of the daily limit (the rule `dayusd`), the state shows **Paused by daily limit**, on
+    **Pause and stop** and on the project's row of **Projects and Foremen**. A line under it shows today's spend and the
+    limit: "Paused: today's spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules
+    tab, or wait for midnight." Cards in progress finish. Conveyor starts no new card until the next day, or until you
+    raise or turn off the limit.
+    When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
+    shows **Paused by guard**. A line under it shows the guard, the reading and when picks resume: "Paused by the
+    weekly-limit guard at 50%: the weekly reading is 62%. Picks resume when the weekly reading falls under 50%, or when
+    you raise or turn off "Pause at the weekly Claude limit" in Rules."
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
@@ -135,6 +146,18 @@ the note under **Pause all projects** say what the button does, at each width.
     columns, each open parent issue is one row: its title, its parts done of all with a bar, and each part being built
     with its step. Open the row to see each part as landed, building, waiting or blocked. A part in Held or Queue has
     **Show its card**. A blocked part is also in Needs you ([Issues](commands.md#issues)).
+  - Follow-up cards: the head of **On the belt** shows a chip such as "2 follow-ups" after its count. It counts the
+    review follow-up cards on the belt, with or without a GitHub issue. A card that landed and waits for its push or
+    for its issue to close is not counted. The head of **Queue (builds next)** shows a chip such as "4 follow-ups, 1
+    held". It counts the queued follow-up cards with no GitHub issue and the follow-up issues in Queue, and says how
+    many of the cards are held. A follow-up card that a rule skips, or that waits on an open issue, is not counted,
+    also when it is held. Under Queue, two groups list the queued follow-up cards with no GitHub issue
+    ([Queued cards with no GitHub issue](#queued-cards-with-no-github-issue)). Under the line of open issues, a
+    second line adds up the follow-up cards: "6 follow-up cards", then "2 on the belt", "2 queued" (the cards with
+    no GitHub issue to build next), "1 held" (those cards that are held) and, when there are any, "1 follow-up issues
+    queued". The line of open issues counts the follow-up issues in its queued figure too, but no card with no
+    GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
+    change these figures. With no follow-up card, the Board shows none of these chips, groups or lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
 - **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
@@ -394,8 +417,16 @@ is.
   one item for each sentence. A shorter next step shows on one line. The same is true for a rule's text on the Rules
   tab and in the setup, for the text under an empty or failed panel, and for a foot line or a hint. In these lists,
   code of more than 56 characters shows in its own box.
-- **Flaky tests** in Health lists each test case on its own row under **Show output**. A row shows the name, a count
-  ("3 times") and the issue filed for it, as a link, when there is one.
+- **Flaky tests** in Health shows one line for each test file under **Show output**, with its cases below it. A case
+  of a test runner shows under the runner and under the file that holds the case. Click **Fix failures** on a file
+  line to open that file on the Tests page with its Fix failures preview, as its own **Fix failures** button does.
+  The button shows only on a file that failed in a card's test step: a file that failed only in the pre-push hook, in
+  the nightly run or by a Board user's mark has no failure to fix there. With **Cards with no GitHub issue: Tests page
+  actions** On, the click only opens the file's row: click **Fix failures** there to start the card. Both the button
+  and the link below pick the project of the line. Each case shows its name, a count ("3 times") and the issue filed
+  for it, as a link, when there is one. Click **Keep this case off** on a case to keep it off card test steps, as **Keep a case off** on
+  the Tests page does. The row ends with the link **Show the flaky files on the Tests page**: it opens the Tests tab
+  with only the Flaky files shown. An address with `?tab=tests&filter=flaky` opens the same view.
 - **Plugin problems** in Health shows when a Foreman noted a problem in Conveyor itself, in `plugin-bugs.md` in its
   folder. Each note is one row: the time, the card and what the Foreman saw. A note about a model with no built-in
   price has no row when a note that says it was filed names the same model: the filed note shows in its place. Fix the
@@ -433,8 +464,10 @@ is.
   command runs only one test file, it wraps that command in `conveyor/tools/testtime.sh`. When the pack sets
   `test.fileCommand`, it wraps that command too. When the test command runs
   a script of your project, it files a held card with no GitHub issue. The card asks to wrap each test file's run
-  in that script, because the script is yours. Release the card when you agree. When no plan applies, the row
-  points to the section "Test file times" in `conveyor/README.md`.
+  in that script, because the script is yours. Release the card when you agree. When no other plan fits the test
+  command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
+  that changes it." The button then files a held card that names the test command. The button shows whenever the row
+  shows.
 - **Records set aside** in Health names each line of the card records that the record check refused, with its line
   number and the field it refused. Each line is in `quarantined.jsonl` in the state folder. When the record is right
   and the check is wrong, fix `conveyor/jq/check.jq` and keep the line: the next record check puts it back in the card
@@ -644,9 +677,12 @@ one control, and the value in force is the selected part.
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
    Off: `conveyor.sh control rules docsweeps=on|off`), **Harm batches** (On or Off: `conveyor.sh control rules
    harmbatch=on|off`; On, the loop files a harm batch card of up to 10 parked harm entries for each area of the
-   Self-heals list with no open harm batch card), **Card dollar limit** and **Issue
-   dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
-   $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
+   Self-heals list with no open harm batch card), **Card dollar limit**, **Issue
+   dollar limit** and **Project daily dollar limit** ([Dollar limits](configuration.md#dollar-limits)). The card and
+   issue limits are Off, $5, $10, $20, $50 or $100. The daily limit is Off, $50, $100, $200, $500 or $1000: near it,
+   no new card starts until the next day, or until you raise the limit or set it to Off. A different limit in force shows as one more choice. To set a different
+   limit, click **Other**, type a whole number of dollars from 1 to 100000 and click **Set**. The row does not send a
+   different value, and shows the range. A click on Off or on an amount closes the field. On a phone, the field and **Set** show under the choices. A main-red fix card is built
    whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
 4. **Landing and push**: **Push on landing**, **Send landed cards to**, **Merge PR**, **Test before a push**, **Push after a
    combined test run**, **Lint check** and **Approve visible changes**.
@@ -890,6 +926,17 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
 - **Skipped** shows each card that a rule skips, with the rule.
 - The Held column of **Held and queued issues** shows the held cards in the group **Held cards with no GitHub
   issue**.
+- Under its issues, the Queue column of **Held and queued issues** shows the review follow-up cards in two open
+  groups: **Follow-up cards to build next (N)**, the cards that are not held and can start, and **Held follow-up
+  cards (N)**, the held ones. A card that a rule skips, or that waits on an open issue, is in neither group, also
+  when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
+  comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
+  A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
+  queued". When the filter hides every issue and follow-up card in Queue, Queue shows "Nothing queued matches the
+  filter". Each row
+  shows the card's finding: its level as a chip, its words, and
+  the file and line at the end. Under it are the card's kind, the project, the **Follow-up** chip and, in the held
+  group, the **Held** chip.
 
 When a list has more than five of these cards, they are one row with their count. Click the row to see them. When the
 Board cannot read these cards, it shows the issues and the line "Conveyor could not read the cards with no GitHub
@@ -1023,8 +1070,8 @@ the state folder ([Push](cards.md#push)).
 **Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge PR says. Beside it are the
 pull request's number, as a link to it on GitHub, and how many cards it holds. Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
-it, the pull request and its button go from Push and tests at once, and a snapshot read before the merge does not
-bring them back. When GitHub refuses the merge (a failed check, a conflict), the
+it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
+shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub refuses the merge (a failed check, a conflict), the
 pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
 
 ## Release

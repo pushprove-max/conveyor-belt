@@ -26,7 +26,8 @@
 # ssh to the host file's ssh target. A record whose snapshot fails prints null; the others still print. how: local or
 # ssh, else why nothing was asked: nofile (no host file; the line then names the two paths looked at) or config (it
 # is not understood).
-# Usage: units-fetch.sh [feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman]. foreman:
+# Usage: units-fetch.sh [feed <units-feed.json> | map <units-feed.json> | fresh <repo>... | stamp | foreman
+# | act <repo> <action> [<arg>...]]. act: one of the Board's actions, run on the host (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
 # with no engine and no host line. /units runs the plugin's own fetch in this mode when the project's engine is older
 # and prints no maphost line (hooks/units.tsx mapOfOwn).
@@ -142,6 +143,28 @@ rssh() { # <seconds> <command> [<ssh option>...]: the command on the build machi
   t=$((t - (SECONDS - s0))); [ "$t" -gt 0 ] || return 124
   timeout -k 2 "$t" ssh -o BatchMode=yes -o ConnectTimeout=5 "$@" "${mux[@]}" "$target" "$c" 2>/dev/null
 }
+# act <repo> <action> [<arg>...]: one action of .claude/dashboard/actions.json, sent as the Board sends it.
+# .claude/scripts/control_cli.py, run with the Board's python (dashboard.sh's BOARD_PY) for this checkout's host file,
+# checks it and prints the command the Board's server runs for it; that command runs here or over ssh (rssh), as the
+# snapshots are asked. Exit 0 with the host's answer on stdout: done. Any other exit: refused or not done, with the
+# reason on stderr: control_cli.py's, or the host's (the last line of the command's stderr, as the Board shows it).
+# The wait is 200 s: the longest the server gives one of these actions (control_timeout: approve and decline).
+if [ "$mode" = act ]; then
+  [ $# -ge 2 ] || { echo 'usage: units-fetch.sh act <repo> <action> [<arg>...]' >&2; exit 2; }
+  [ -e "$cfg" ] && [ "$ok" = 0 ] || { echo 'units-fetch: conveyor/host.json is missing or not understood; nothing changed' >&2; exit 1; }
+  py=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
+  [ -x "$py" ] || { echo "units-fetch: the Board's python $py is not there: run conveyor.sh setup; nothing changed" >&2; exit 1; }
+  repo=$1 act=$2; shift 2
+  c=$(CONVEYOR_MAIN=$here "$py" "${BASH_SOURCE[0]%/*}/../.claude/scripts/control_cli.py" "$act" "$repo" "$@") || exit
+  # The host's shell can be sh: the command goes to bash quoted for any shell, and its stderr is kept apart.
+  w="e=\$(mktemp) || exit 1; o=\$(bash -c '${c//\'/\'\\\'\'}' 2> \"\$e\"); r=\$?; if [ \"\$r\" = 0 ]; then printf '%s\\n' \"\$o\"; else tail -n 1 \"\$e\"; fi; rm -f \"\$e\"; exit \"\$r\""
+  if [ "$remote" = 0 ]; then out=$(timeout -k 2 200 bash -c "$w"); rc=$?
+  else out=$(rssh 200 "$w"); rc=$?; fi
+  [ "$rc" != 0 ] || { printf '%s\n' "$out"; exit 0; }
+  [ "$remote" = 0 ] || [ "$rc" != 255 ] || out="$host did not answer"
+  [ "$rc" != 124 ] || out="$host did not finish in time; the change may or may not have been made"
+  printf '%s\n' "${out:-$host refused it (exit $rc)}" >&2; exit "$rc"
+fi
 # stamp: the short check. For every record, in one command where the snapshots are asked (over ssh by rssh), a
 # checksum of what a card started, a step, a landing or a block changes: the size and last 4 KiB of its cards.jsonl,
 # its control.json and the queue (snapgh/issues), in its state folder (`conveyor.sh state-dir`), and its live records
@@ -264,10 +287,12 @@ fi
 # cut as units_snap in .claude/scripts/dashboard_stream.py, less its testMap: here the testmap line above gives it):
 # the rest, the Tests page's history above all, grows without end and made the fetch too slow and too big to read. A snapshot that jq cannot cut prints null, as a failed one does.
 # Of metrics it keeps rates.h24, rates.d7 and projection, each window (and its prev) less costly, stepSec and
-# totals.perLanded, and rates less heat: the METRICS lines draw none of those.
+# totals.perLanded, and rates less heat: the METRICS lines draw none of those. Of control it keeps order, the pins that
+# put the follow-up cards to build next in pick order.
 view='def win: if type == "object" then del(.costly, .stepSec) | if (.totals | type) == "object" then .totals |= del(.perLanded) else . end
     | if (.prev | type) == "object" then .prev |= win else . end else . end;
-  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards")))
+  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control")))
+  | if (.control | type) == "object" then .control |= with_entries(select(.key == "order")) else . end
   | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection")))
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end

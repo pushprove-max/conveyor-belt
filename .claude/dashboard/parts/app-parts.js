@@ -283,8 +283,12 @@
     const shell = of.filter((i) => sameShell(rest[i], f)), same = shell.find((i) => rest[i].isEqualNode(f));
     return same !== undefined ? same : shell.length ? shell[0] : of[0];
   }
+  // A help line the page puts in a panel (helpLines, parts/app-feed.js): not a node of the panel's own draw, so a list
+  // (list, parts/app-text.js) or a draw in place (place) keeps it where it is and places its own nodes round it (#2012).
+  function helpLine(n) { return n.nodeType === 1 && n.matches('.help-line[data-help]'); }
+  // A help line the page put in box (helpLine) is not one of its old nodes: it stays where it is.
   function place(box, nodes, pool) {
-    const old = Array.from(box.childNodes), own = new Set(nodes.filter((n) => n.parentNode === box)), byKey = new Map(), rest = [], put = new Map();
+    const old = Array.from(box.childNodes).filter((n) => !helpLine(n)), own = new Set(nodes.filter((n) => n.parentNode === box)), byKey = new Map(), rest = [], put = new Map();
     old.forEach((n) => { if (own.has(n)) return; const k = keyOf(n); if (k !== null) byKey.set(k, n); else rest.push(n); });
     const out = nodes.map((f) => {
       if (own.has(f)) return f;
@@ -305,7 +309,8 @@
     const caret = focus && a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
     // A node that moved into another parent of the box (pool) is no longer box's to take out.
     old.forEach((n) => { if (!kept.has(n) && n.parentNode === box) n.remove(); });
-    out.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
+    let at = box.firstChild;
+    out.forEach((n) => { while (at && helpLine(at)) at = at.nextSibling; if (at === n) at = n.nextSibling; else box.insertBefore(n, at); });
     const b = to && to.nodeType === 1 && where >= 0 ? [to, ...to.querySelectorAll('*')][where] : null;
     if (b && b.tagName === a.tagName && !b.disabled && typeof b.focus === 'function') {
       b.focus({ preventScroll: true });
@@ -367,6 +372,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, earlierLine, marked, renew, patch, patchRow, refill, setText, setAttr, setHidden, setStyle, setData };
+    return { textParts, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

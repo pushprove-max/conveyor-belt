@@ -561,12 +561,12 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
   mkdir -p "$PENDING" && f=$(mktemp "$PENDING/.put.XXXXXX") && cat > "$f" \
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
-# pending_run <ack file>: prints every pending wake whole, oldest first, and lists each printed file in <ack file>.
-# 0 when it printed anything.
+# pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
+# With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line (IDLETEXT) it does not name waits.
 pending_run() {
   local f n=0
   for f in "$PENDING"/*.wake; do
-    [ -f "$f" ] || continue
+    [ -f "$f" ] && { [ $# -lt 2 ] || ! grep -qF -- ": ${IDLETEXT:?}" "$f" || grep -qxF -- "$f" <<<"$2"; } || continue
     cat "$f" && printf '%s\n' "$f" >> "$1" && n=$((n + 1))
   done
   [ "$n" -gt 0 ]

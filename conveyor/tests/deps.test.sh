@@ -67,15 +67,42 @@ t_depends() {
 }
 # The forms a Depends on: line takes: several issues, each with its own #, split by spaces or by commas, are waited on
 # each; a line that is not a list of #N (`# 2 3`, `#2 3`) keeps its issue from the pick for good, and the rule it is
-# skipped by names that line. #4 to #8 are older than #2 and #3, so a dependency read as none picks them first.
+# skipped by names that line. #4 to #9 are older than #2 and #3, so a dependency read as none picks them first.
 # Bug caught (#1008): `Depends on: # 2 3` was read as no dependency, and its issue started before #2 and #3 landed.
+# #9's `conveyor-belt #1993oops` catches letters after a #N taken out with it: the line was read as conveyor-belt
+# #1993, never named, and the issue picked once that closed.
 t_dependsforms() {
   setup "$(jq -cs . <(dep "$(issue 4 2026-01-01)" 'Depends on: #2 #3') <(dep "$(issue 5 2026-01-01)" 'Depends on: #2, #3') \
-    <(dep "$(issue 6 2026-01-01)" 'Depends on: # 2 3') <(dep "$(issue 8 2026-01-01)" 'Depends on: #2 3') <(issue 2 2026-01-02) <(issue 3 2026-01-02))"
+    <(dep "$(issue 6 2026-01-01)" 'Depends on: # 2 3') <(dep "$(issue 8 2026-01-01)" 'Depends on: #2 3') \
+    <(dep "$(issue 9 2026-01-01)" 'Depends on: conveyor-belt #1993oops') <(issue 2 2026-01-02) <(issue 3 2026-01-02))"
   drypicks; [ "$p" = '2 3 4 5 ' ] || fail "an issue was picked before both issues its Depends on: line names had landed, or a line that is not a list of #N was taken: $p"
   fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.rule != null) | [.number, .rule])"'
-  [ "$(cat "$T/$CASE/run.out")" = '[[6,"the line \"Depends on: # 2 3\", not a list of issues in the form #N"],[8,"the line \"Depends on: #2 3\", not a list of issues in the form #N"]]' ] \
+  [ "$(cat "$T/$CASE/run.out")" = '[[6,"the line \"Depends on: # 2 3\", not a list of issues in the form #N"],[8,"the line \"Depends on: #2 3\", not a list of issues in the form #N"],[9,"the line \"Depends on: conveyor-belt #1993oops\", not a list of issues in the form #N"]]' ] \
     || fail "an issue with a Depends on: line that is not a list of #N is not skipped by a rule that names the line: $(cat "$T/$CASE/run.out")"
+}
+# Bug: DEPS read only lines that start `Depends on:`, so a line in a near form (no colon, a list item, bold, lower
+# case) gave no wait and no hold, and its issue started at once. Each near form with a #N is now a bad-form line
+# (baddeps), and still no wait (needs); the exact form still waits and is not held; a line that names a #N not at its
+# start, and prose with no #N, are neither; a body with an exact and a near line waits on the one and is held by the other;
+# two spaces between the words (`Depends  on: #12`) is a near form too, not a line that is ignored.
+t_dependsnear() {
+  setup "$(jq -cs . <(dep "$(issue 20 2026-01-01)" 'Depends on #12') <(dep "$(issue 21 2026-01-01)" '- Depends on: #12') \
+    <(dep "$(issue 22 2026-01-01)" '**Depends on:** #12') <(dep "$(issue 23 2026-01-01)" 'depends on: #12') \
+    <(dep "$(issue 24 2026-01-01)" 'Depends on: #12') <(dep "$(issue 25 2026-01-01)" 'This depends on #12 landing') \
+    <(dep "$(issue 26 2026-01-01)" 'Depends on how we ship') <(dep "$(issue 27 2026-01-01)" $'Depends on: #12\n  * depends on #13') \
+    <(dep "$(issue 28 2026-01-01)" 'Depends  on: #12'))"
+  fx_in 'jq -c "$DEPS"'"'"'map([.number, needs, baddeps])'"'"' "$STUB/issues.json"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[20,[],["Depends on #12"]],[21,[],["- Depends on: #12"]],[22,[],["**Depends on:** #12"]],[23,[],["depends on: #12"]],[24,[12],[]],[25,[],[]],[26,[],[]],[27,[12],["* depends on #13"]],[28,[],["Depends  on: #12"]]]' ] \
+    || fail "a Depends on line in a near form was not read as a bad-form line, or another line changed how it reads: $(cat "$T/$CASE/run.out")"
+}
+# Bug: an issue whose Depends on line had no colon was picked at once. #20 is P0 and older than #12, so an issue whose
+# line is ignored is picked first; held, it is not picked even once #12 has landed, and its rule quotes the line.
+t_dependsnearpick() {
+  setup "$(jq -cs . <(dep "$(issue 20 2026-01-01 P0)" 'Depends on #12') <(issue 12 2026-01-02))"
+  drypicks; [ "$p" = '12 ' ] || fail "an issue with the line \"Depends on #12\" was picked: $p"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.rule != null) | [.number, .rule])"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[20,"the line \"Depends on #12\", not a list of issues in the form #N"]]' ] \
+    || fail "an issue with the line \"Depends on #12\" is not held by a rule that quotes the line: $(cat "$T/$CASE/run.out")"
 }
 t_dependsside() {
   # The third waits for both: #12, P0 and so first if it did not wait, is picked only once the last of #10 and #11 has
@@ -152,6 +179,33 @@ t_fardepsfail() {
       reason: "GraphQL: Could not resolve to a Repository with the name '"'other/repo'"'. (repository)"}]' <<<"$out" >/dev/null \
     || fail "Needs you does not name the dependency that cannot be read: $(jq -c .needsYou.farDeps <<<"$out")"
 }
+# `Depends on: conveyor-belt #1993` names #1993 of the repository conveyor-belt of this repository's owner (o, as gh
+# repo view gives it), as `o/conveyor-belt#1993` does: both wait while it is open and are picked once it closes. Bug it
+# catches (issue 2000): the line was read as this repository's #1993, not open here, so the issue was picked at once.
+# #3's `3d-tools #7` catches a name that starts with a digit read as this repository's #7 with a 3 left over, so the
+# line was bad and #3 never picked, even once o/3d-tools#7 closed.
+t_fardepsrepo() {
+  setup "$(jq -cs . <(dep "$(issue 1 2026-01-01 P1)" 'Depends on: conveyor-belt #1993') <(dep "$(issue 2 2026-01-02 P1)" 'Depends on: o/conveyor-belt#1993') \
+    <(dep "$(issue 3 2026-01-03 P1)" 'Depends on: 3d-tools #7'))"
+  echo OPEN > "$STUB/repo.o_conveyor-belt.1993"; echo OPEN > "$STUB/repo.o_3d-tools.7"
+  q() { loop snapshot --fresh | jq -c '[(.queue.order | map(.issue)), (.queue.waiting | map([.issue, .waitsFor]))]'; }
+  [ "$(q)" = '[[],[[1,["conveyor-belt #1993"]],[2,["o/conveyor-belt#1993"]],[3,["3d-tools #7"]]]]' ] \
+    || fail "with o/conveyor-belt#1993 and o/3d-tools#7 open, #1 (conveyor-belt #1993), #2 (o/conveyor-belt#1993) or #3 (3d-tools #7) is queued, or does not wait on it: $(q)"
+  echo CLOSED > "$STUB/repo.o_conveyor-belt.1993"; echo CLOSED > "$STUB/repo.o_3d-tools.7"
+  [ "$(q)" = '[[1,2,3],[]]' ] || fail "o/conveyor-belt#1993 and o/3d-tools#7 closed: #1, #2 and #3 are not all queued: $(q)"
+}
+# The owner of `conveyor-belt #1993` cannot be read: the issue waits, and Needs you names the issue, the line and why.
+# Bug it catches: a failed read taken as closed, so the issue is picked at once, or a wait nobody is told of.
+t_fardepsrepofail() {
+  setup "[$(dep "$(issue 1 2026-01-01 P1)" 'Depends on: conveyor-belt #1993')]"
+  touch "$STUB/owner-fail"
+  out=$(loop snapshot --fresh)
+  [ "$(jq -c '[(.queue.order | map(.issue)), (.queue.waiting | map([.issue, .waitsFor]))]' <<<"$out")" = '[[],[[1,["conveyor-belt #1993"]]]]' ] \
+    || fail "#1 is queued though the owner of conveyor-belt cannot be read, or does not wait on conveyor-belt #1993: $(jq -c .queue <<<"$out")"
+  jq -e '.needsYou.farDeps == [{issue: 1, title: "title 1", ref: "conveyor-belt #1993", line: "Depends on: conveyor-belt #1993",
+      reason: "this repository'"'"'s owner could not be read (gh repo view): HTTP 502: Bad Gateway"}]' <<<"$out" >/dev/null \
+    || fail "Needs you does not name the dependency whose owner cannot be read: $(jq -c .needsYou.farDeps <<<"$out")"
+}
 t_dependsedit() {
   local orig=$'Fix the thing.\n\nIt says more.\n' b
   setup "$(jq -cs --arg b "$orig" '.[0].body = $b' <(issue 12 2026-01-01) <(issue 7 2026-01-01) <(issue 9 2026-01-01) <(dep "$(issue 5 2026-01-01)" 'Depends on: #12') <(issue 3 2026-01-01))"
@@ -179,9 +233,32 @@ t_dependsedit() {
   # A card of the issue that ended (here, blocked) is not running: the dependency is added.
   printf '%s\n' '{"card":"c1-3","issue":3,"step":"blocked","time":"2026-11-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"blocked","sha":"","reason":"x"}' >> "$ST/cards.jsonl"
   loop control depends 3 add 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: #7.' ] || fail "an issue whose card ended was refused: $(body 3)"
-  # Removing #7 leaves another repository's o/r#7 on the line (bug, issue 605: it was cut to "o/r").
-  jq -c 'map(if .number == 3 then .body += ", o/r#7" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
-  loop control depends 3 remove 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: o/r#7.' ] || fail "removing #7 changed o/r#7: $(body 3)"
+  # Removing #7 leaves another repository's o/r#7 and r #7 on the line (bugs: issue 605, it was cut to "o/r"; issue
+  # 2000, "r #7" was cut to "r").
+  jq -c 'map(if .number == 3 then .body += ", o/r#7, r #7" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  loop control depends 3 remove 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: o/r#7, r #7.' ] || fail "removing #7 changed o/r#7 or r #7: $(body 3)"
+}
+# The loop's own issue list (ISSUES) beside the feed's copy (#2005). GitHub's #5 now reads "Depends on: #12"; the
+# loop's list, from before the edit, still has "Depends on: 12". stalefeed builds the snapshot with the feed folder
+# given its copy of GitHub's list (older than ISSUES) or none, as after a failed read, and prints #5's rule holds.
+stalefeed() { # <keep the feed's issues file: 1 or ''>
+  setup "$(jq -cs . <(issue 12 2026-01-01) <(dep "$(issue 5 2026-01-01)" 'Depends on: #12'))"
+  local g=$T/$CASE/feed; mkdir -p "$g"
+  if [ -n "$1" ]; then cp "$STUB/issues.json" "$g/issues"; touch -t 202601010000 "$g/issues"; fi
+  jq -c 'map(if .number == 5 then .body = "body\nDepends on: 12" else . end)' "$STUB/issues.json" > "$ST/issues.json"
+  local out; out=$(CONVEYOR_GITHUB=$g loop snapshot --fresh) || { echo "$out"; return 1; }
+  jq -c '[.open.held // [] | .[] | select(.issue == 5) | .reasons[] | select(.kind == "rule") | .rule]' <<<"$out"
+}
+t_depsstalefeed() {
+  # Bug it catches: with no feed copy (a failed read deleted it) ISSUES was taken however old, so #5 stayed held on the
+  # line its owner had fixed on GitHub, with no word that the issues could not be read.
+  local r; r=$(stalefeed '') || fail "the snapshot with no feed issues file failed: $r"
+  [ "$r" = '[]' ] || fail "with no feed issues file, the old ISSUES copy still holds #5 on its old Depends on: line: $r"
+}
+t_depsnewissues() {
+  # ISSUES newer than a feed copy is still read (a new issue shows at the loop's next pick): the fix keeps that.
+  local r; r=$(stalefeed 1) || fail "the snapshot with an older feed issues file failed: $r"
+  [ "$r" = '["the line \"Depends on: 12\", not a list of issues in the form #N"]' ] || fail "ISSUES, newer than the feed's issues file, was not read: $r"
 }
 t_depguard() {
   setup "$(jq -cs . <(issue 2 2026-01-01 P2) <(dep "$(issue 3 2026-01-02 P1)" 'Depends on: #2') \

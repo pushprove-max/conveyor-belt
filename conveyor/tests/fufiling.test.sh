@@ -511,9 +511,11 @@ ended: h1,h2,h6 mark=yes" ] || fail "turns with no adopted card while a card on 
 # after the card's landed line. What must stay true: no mark while that card can still write, and the turn after it
 # ends marks its entry harm. Bug it catches: a turn between the card's landed line and its write marked the list
 # fixed, and the card's entry stayed self-heals for good. The pause is in the old card, the other writer, as only
-# there can the turn come between its landed line and its write; the poll waits for it to reach that point.
+# there can the turn come between its landed line and its write; the poll waits for it to reach that point. The turn's
+# shell keeps the card records (stdbkeeps, as turnopen() does in a `serve`) before the card is picked. Bug it catches
+# too: the fix read the records the turn kept, saw neither the pick nor the worktree line, and marked the list fixed.
 t_fuparkedland() {
-  local old=$T/$CASE/data/conveyor/versions/old1/conveyor br=c20260101T000000-main-7 w rc
+  local old=$T/$CASE/data/conveyor/versions/old1/conveyor br=c20260101T000000-main-7 w k rc
   setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"')]"; export XDG_DATA_HOME=$T/$CASE/data
   mkdir -p "$old" && cp -a "$SRC/." "$old/" && mkfifo "$STUB/go" \
     && sed -i 's|healscap "$1" "$2" "$a" "$f"|{ : > "$STUB/paused"; read -r _ < "$STUB/go"; healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }|' "$old/lib/followups.sh" \
@@ -522,10 +524,16 @@ t_fuparkedland() {
     || fail "the older install old1 or the branch $br could not be made"
   printf '%s\n' '[P2] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   printf '%s\n' '[P2] [E1] a.txt:1 wrong word, seen again in review 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  # The turn's shell, which keeps the records and then waits for the card's pause, polled: only so can its kept records
+  # be older than the card's pick, as in a `serve` whose turn began before the pick. They hold an ended card's line, as
+  # no records at all are not kept (stdb(), lib/records.sh).
+  # shellcheck disable=SC2016 # the engine shell expands it
+  ( fx_in 'record c20251231T000000-cb-0 0 closed ok && stdbkeeps && : > "$STUB/kept"; wait_until "[ -e \"\$STUB/paused\" ]" || exit 1; futurn ""; echo "paused: mark=$(fumark)"' ) & k=$!
+  wait_until '[ -e "$STUB/kept" ]' || fail "the turn's shell did not keep the records"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$old/conveyor.sh" land-branch "$br" > "$T/$CASE/land.out" 2>&1 & w=$!
-  wait_until '[ -e "$STUB/paused" ]' || { kill "$w"; fail "land-branch $br did not reach its self-heals write: $(cat "$T/$CASE/land.out")"; }
+  wait_until '[ -e "$STUB/paused" ]' || { kill "$w" "$k"; fail "land-branch $br did not reach its self-heals write: $(cat "$T/$CASE/land.out")"; }
   [ "$(st 'select(.step == "landed") | .card' | wc -l)" = 1 ] || fail "land-branch $br stopped before its write with no landed line: $(cat "$T/$CASE/land.out")"
-  fx_in 'futurn ""; echo "paused: mark=$(fumark)"'; out=$(cat "$T/$CASE/run.out")
+  wait "$k"; out=$(cat "$T/$CASE/run.out")
   echo go > "$STUB/go"; wait "$w"; rc=$?
   fx_in 'futurn ""; echo "after: $(jq -r .effect "$SELFHEALS") mark=$(fumark)"'
   [ "$rc" = 0 ] && [ "$out"$'\n'"$(cat "$T/$CASE/run.out")" = "paused: mark=no
@@ -549,4 +557,19 @@ none: mark=yes
 later: self-heals
 conveyor: healsparked was given '', not a count of adopted cards
 no count: rc=2" ] || fail "turns on a list holding the line 'not json', then on no list, then on a list an FUCAP self-heals entry was written to after the fix ran, then healsparked with no count, did not fail with no mark, mark it run with 0, leave the later entry and refuse the call (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# The finding's proof: an older version wrote its mark, an empty file, before a `land-branch` card on that code wrote
+# its parked finding (h1) as self-heals; the loop then upgrades to this code. A mark of one more shape ("1") is no mark
+# either. Bug it catches: the older version's early mark made every turn skip the fix, so h1 stayed self-heals for good.
+t_fuparkedearly() {
+  setup '[]'
+  fx_in 'for m in "" 1; do printf "%s" "$m" > "$HEALSPARKED"; fupe h1 "$FUCAP" self-heals "{}" > "$SELFHEALS"
+      futurn ""; echo "mark \"$m\": $(jq -r .effect "$SELFHEALS") mark=$(cat "$HEALSPARKED")"; done
+    fupe h2 "$FUCAP" self-heals "{}" >> "$SELFHEALS"; futurn ""; echo "later: $(jq -r .effect "$SELFHEALS" | paste -sd, -)"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'conveyor: marked 1 parked findings on the self-heals list as harm
+mark "": harm mark=2
+conveyor: marked 1 parked findings on the self-heals list as harm
+mark "1": harm mark=2
+later: harm,self-heals' ] || fail "turns on a list with an FUCAP self-heals entry and an older mark (empty, then \"1\"), then one after a later such entry, did not mark the entry harm and write the mark 2 each time, then leave the later entry (exit $RC): $(cat "$T/$CASE/run.out")"
 }

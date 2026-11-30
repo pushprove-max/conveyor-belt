@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+// The pick place of a card and the open follow-ups of a snapshot, the one source of both for the Board and for /units:
+// the Board loads this file before the other parts of app.js (DASH_APP.parts), and /units imports it
+// (hooks/sources.ts). It sets DASH_FOLLOWUPS on the global object, as it uses nothing of the page.
+(() => {
+  'use strict';
+  const objs = (l) => (Array.isArray(l) ? l.filter((x) => x && typeof x === 'object') : []);
+  // A card's place in the control record's order (order: `control order`'s pins): the first place of its pins (its
+  // id, its parent issue and that issue's umbrellas: the snapshot's queue.cards), else of its id; Infinity when none
+  // is placed. Pick takes the placed cards first, lowest first, and the rest in record order (testpick(),
+  // conveyor/lib/testaction.sh).
+  function place(order, x) {
+    const at = (p) => { const k = order.indexOf(p); return k < 0 ? Infinity : k; };
+    return Math.min(...(Array.isArray(x.pins) && x.pins.length ? x.pins : [x.card]).map(at));
+  }
+  // The open follow-ups, each counted once, by its card id or its issue number. belt: of the cards on the belt (with or
+  // without a GitHub issue), the follow-ups, but not one that landed and waits for its push. next: of the queued cards
+  // with no GitHub issue (cards: the snapshot's queue.cards), those of cardKind followup that can start, in pick order
+  // (order: the control record's order, place()); held: those of them the owner holds. issues: of the queued issues,
+  // the follow-ups. A card, held or not, that a rule skips (rule), that waits on an open issue (waitsFor) or that waits
+  // for a release is in none: pick passes it over (readyCards(), parts/rules-produce.js). A card on the belt that the
+  // queue still lists counts on the belt only. A list that is not one is empty.
+  function followups(lists) {
+    const seen = new Set(), keys = (x) => [typeof x.card === 'string' && x.card ? `card:${x.card}` : null, Number.isInteger(x.issue) && x.issue > 0 ? `issue:${x.issue}` : null].filter(Boolean);
+    const once = (x) => { const k = keys(x); if (!k.length || k.some((y) => seen.has(y))) return false; k.forEach((y) => seen.add(y)); return true; };
+    const ready = (x) => !x.rule && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && !x.release;
+    const order = Array.isArray(lists.order) ? lists.order : [];
+    const belt = objs(lists.belt).filter((x) => x.followup === true && x.landed !== true).filter(once);
+    const cards = objs(lists.cards).filter((x) => x.cardKind === 'followup' && ready(x)).map((x, i) => [x, place(order, x), i])
+      .sort((a, b) => (a[1] === b[1] ? a[2] - b[2] : a[1] < b[1] ? -1 : 1)).map(([x]) => x).filter(once);
+    return { belt, next: cards.filter((x) => x.held !== true), held: cards.filter((x) => x.held === true), issues: objs(lists.queue).filter((x) => x.followup === true).filter(once) };
+  }
+  globalThis.DASH_FOLLOWUPS = { place, followups };
+})();

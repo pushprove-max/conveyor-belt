@@ -131,6 +131,13 @@ see only that project. It shows:
 - when the snapshot shows the engine stopped and the engine runs now, "the engine (pid <n>) runs". The status reads
   the engine's process state each time it runs, on the machine of the belt (over `ssh` when the host file names a
   host).
+- while the usage guard (`conveyor.sh control guard`, or **Pause at the weekly Claude limit** on the Rules tab) holds
+  back the picks, `picks held by the usage guard: <reading>% of <guard>%; picks resume when the weekly reading falls
+  under <guard>%, or the guard is set above <reading>% or turned off`. The line goes away when picks resume. The loop
+  log says the same line once when the hold starts, and `the usage guard no longer holds back the picks` once when it
+  ends, also when the loop restarts in the hold. The
+  Board shows the hold as the badge **Paused by guard** on the project, with a line that gives the reading and when
+  picks resume.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
@@ -158,7 +165,9 @@ see only that project. It shows:
   does not start the notes card while the belt is paused. To let the card start, run `conveyor.sh control resume`.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
-  A `dependency cannot land` line also wakes the Foreman.
+  A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
+  them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
+  `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
@@ -231,7 +240,12 @@ it up:
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is
-  not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake.
+  not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake. An idle wake
+  that waits for the end of a Foreman turn is checked again before the Foreman gets it. If the project is no longer
+  idle then, the wake leaves out its idle line. When two or more projects wait with an idle line, the Foreman gets
+  one of them at a time: the others come at the next stops, each checked again then. An idle line whose project
+  cannot be shown idle now, for example while its snapshot is built again after a `control release`, waits for the
+  next stop too.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your

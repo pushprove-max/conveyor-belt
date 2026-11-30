@@ -171,3 +171,19 @@ t_startrulerevlong() {
   keep5 "$y" '' 'a history of 101 versions'
   [ -e "$ST/released-bodies/5.rev" ] || fail "relkeep() of #5, its history of 101 versions, kept no empty place, so the pick would ask GitHub again"
 }
+# The review's proof: #5 released with a history GitHub gives whole (its place kept), then the owner's yes makes it 101
+# versions, and GitHub gives 100. Bug: relyes() counted no line and said nothing, so the card waited with no word to
+# the owner. Now no line counts and the history's length is said. A history read but not whole (its first version not
+# saved by the author) is said the same way.
+t_startrulerevgrow() {
+  local l='\n\nVisible change approved: yes'
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen
+  edits5 '[["n5","body of 5"]]'; release5; kept5 0 'the release'
+  yes5 "[[\"n5\",\"body of 5\"],[\"o\",\"body of 5$l\"]]" '""' "o's yes, GitHub giving 101 versions" 101
+  grep -qF '#5: its edit history has more than 100 versions, so no line added since your yes counts' "$T/$CASE/run.out" \
+    || fail "cardissueof c1-5 5, the history grown to 101 versions after the release, did not say why o's yes is not counted: $(cat "$T/$CASE/run.out")"
+  yes5 "[[\"o\",\"body of 5\"],[\"o\",\"body of 5$l\"]]" '""' "o's yes, the first version not saved by the author"
+  grep -qF '#5: its edit history could not be read whole, so no line added since your yes counts' "$T/$CASE/run.out" \
+    || fail "cardissueof c1-5 5, the history's first version not saved by the author, did not say why o's yes is not counted: $(cat "$T/$CASE/run.out")"
+}

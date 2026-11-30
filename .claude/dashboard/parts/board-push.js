@@ -211,8 +211,8 @@
   }
   // Merge: the open pull request of Land as pr (health's landingPr), with its card count and link, whatever the rule
   // Merge PR says. A merge cannot be undone: it acts on a second click. GitHub's reason for a refused merge shows here.
-  // null with no open pull request, and for the one a Merge GitHub took merged (S.merged) while the snapshot is older
-  // than that answer: a second click on it would send a second merge (#1932).
+  // null with no open pull request, and for the one an ok Merge answered for (S.merged) while the data still names it:
+  // a second click on it would send a second merge (#1932, #1998).
   function mergeCtl() {
     const h = S.ctx.h;
     const pr = S.d.landingPr && typeof S.d.landingPr === 'object' && Number.isInteger(S.d.landingPr.number) ? S.d.landingPr : null;
@@ -224,7 +224,7 @@
     const merge = guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
       'Merge the open pull request now, with a merge commit', (b) => {
         const repo = S.d.repo, number = Number(b.dataset.pr);
-        send('merge-pr', [], (at) => { S.merged = { repo, number, at, since: Date.now() }; });
+        send('merge-pr', [], (at) => { S.merged = { repo, number, at }; });
       });
     merge.dataset.pr = String(pr.number);
     box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);

@@ -346,6 +346,8 @@ q '.panels.health.data.records[1] | .loop == false and (.unpushed | length) == 1
 # The Board is the record on host.json's main (sample here), never another record's cards.
 q '.panels.board.data | .repo == "sample" and .state == "paused" and .loop == true and .control.mode == "pause" and .cap == 3 and .guard.at == 90
   and .limit == {pct: 42, from: "loop"} and .modelSettings.builder.choices == ["claude-x"] and .issuesError == null and .reason == "the loop says why"' "the Board's bar: the loop's state and its reason, the control record, the cap, the guard with the loop's own reading, and the model settings"
+# Bug it catches: the Board part gave no cost.today, so the paused-by-daily-limit line could not say today's spend.
+q '.panels.board.data | .todayUsd == 3.75 and .others.widgetshop.todayUsd == 0.5' "the Board part gives each record's own cost.today as todayUsd"
 q '.panels.board.data | [(.held | map([.issue, .url])), (.queue | map([.issue, .priority])), (.skipped | map([.issue, .rule]))]
   == [[[30, "'"$PU"'/30"]], [[20, "P1"]], [[31, "area:infra"]]]' "the Board's Held, Queue and skipped issues come from the record, in pick order, with their links"
 q '.panels.board.data | [(.building | map(.issue)), (.review | map([.issue, .review, .of])), (.waiting | map([.issue, .sentence])), (.blocked | map([.issue, .reason])), (.landed | map([.issue, .usd, .reviews]))]
@@ -848,8 +850,8 @@ q '.panels.board.data | (.building | map([.issue, .step, .waitsOn.issue, .waitsO
 # Time in Building is from the card's pick-up, not the start of its step: the Board sorts that column by it.
 q '.panels.board.data.building[0] | .pickedAt == "'"$PICKED"'" and .stepAt != .pickedAt' "a card in Building carries its pick-up time"
 # A card that gave up its land turn is in Building with the issue it gave way to, so the Board can say so.
-L='[{"card": "c0-9", "issue": 9, "title": "Fits", "step": "fix", "waitsOn": null, "gaveWay": 92, "gaveWayFixing": true, "beyond": "main is red", "stepAt": "'"$(ago 60)"'", "pickedAt": "'"$PICKED"'", "landed": false, "usd": 1, "reading": true},
-  {"card": "c0-10", "issue": 10, "title": "Fitted", "step": "review", "review": 2, "of": 3, "waitsOn": null, "gaveWay": 92, "stepAt": "'"$(ago 60)"'", "pickedAt": "'"$PICKED"'", "landed": false, "usd": 1, "reading": true},
+L='[{"card": "c0-9", "issue": 9, "title": "Fits", "step": "fix", "followup": false, "waitsOn": null, "gaveWay": 92, "gaveWayFixing": true, "beyond": "main is red", "stepAt": "'"$(ago 60)"'", "pickedAt": "'"$PICKED"'", "landed": false, "usd": 1, "reading": true},
+  {"card": "c0-10", "issue": 10, "title": "Fitted", "step": "review", "review": 2, "of": 3, "followup": true, "waitsOn": null, "gaveWay": 92, "stepAt": "'"$(ago 60)"'", "pickedAt": "'"$PICKED"'", "landed": false, "usd": 1, "reading": true},
   {"card": "c0-red", "issue": 0, "title": "Main is red", "step": "review", "review": 1, "of": 3, "waitsOn": null, "stepAt": "'"$(ago 60)"'", "pickedAt": "'"$PICKED"'", "landed": false, "usd": 1, "reading": true}]'
 answer "$(jq -c --argjson l "$L" '.belt += $l' <<<"$P")" "$P_URL" 1794000000 "$C" "$C_URL" 0
 run
@@ -859,6 +861,9 @@ run
 q '[.panels.belt.data.cards[] | select(.issue == 0) | [.card, .url, .repoUrl]] == [["c0-red", null, "'"${PU%/issues}"'"]]' "a belt row of a card with no GitHub issue carries its record's repository address"
 q '.panels.board.data | (.building | map([.issue, .step, .gaveWay])) == [[9, "fix", 92]] and (.review | map(select(.issue == 10) | .gaveWay)) == [92]' "a card that gave way is in Building or Review with the issue it gave way to"
 q '.panels.board.data | (.building | map(.gaveWayFixing)) == [true] and (.review | map(select(.issue == 10) | .gaveWayFixing)) == [false]' "a card that gave way for the fix of its failed tests says so, and one that gave way for another reason does not"
+# Bug (#2004): the Board's Building and Review rows dropped whether the card is a review follow-up (the snapshot's
+# followup), so the Board could not count the follow-up cards on the belt; a row whose record has none has false.
+q '.panels.board.data | (.building | map([.followup, .landed])) == [[false, false]] and (.review | map(select(.card | IN("c0-10", "c0-red")) | [.card, .followup])) == [["c0-10", true], ["c0-red", false]]' "the Board's Building and Review rows say whether each card is a follow-up, and Building whether it landed"
 # Issue 612: a main-red fix in a slot beyond the cap carries why, so the Board can say so; a card in its slot has none.
 q '.panels.board.data | (.building | map(.beyond)) == ["main is red"] and (.review | map(select(.issue == 10) | .beyond)) == [null]' "a card in a slot beyond the cap carries why on the Board, and one in its slot does not"
 # Bug: Stop now's label counted every card in Building and Review as requeued, while the engine's stop (halt() in

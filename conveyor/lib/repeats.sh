@@ -34,7 +34,7 @@ repeatfile() { # <card> <issue> <the reason of its blocked line>
 }
 # Under repeatfile()'s lock: the count of the reason's signature and the filing when it reaches REPEAT_CARDS.
 repeatcount() { # <record file> <card> <reason>
-  local f=$1 rec sig n='' s at='' old='' now lines ended arch cards open=0 m title body out c u usd labels
+  local f=$1 rec sig n='' s at='' old='' now lines tried ended arch archok='' cards open=0 m title body out c u usd labels
   if [ -e "$f" ]; then
     # Only the shape written below is read: another one is said and nothing is filed, as filing on it could file one issue twice.
     rec=$(jq -ce 'select(type == "object" and (.filed | type == "array") and all(.filed[]; type == "object" and (.sig | type == "string") and (.issue | type == "number")))' "$f" 2>/dev/null) \
@@ -54,7 +54,7 @@ repeatcount() { # <record file> <card> <reason>
   now=$(clock)
   # The blocked lines of the live records, the retried lines and the ended list (archive/ended.jsonl: the end lines of
   # each card the archive run moved out, its blocked line among them, which a card shut two days before still has).
-  lines=$({ stdb ask lines cards && stdb ask lines retried; } 2>/dev/null) && ended=$(endedrecs 2>/dev/null) \
+  lines=$(stdb ask lines cards 2>/dev/null) && tried=$(stdb ask lines retried 2>/dev/null) && ended=$(endedrecs 2>/dev/null) \
     || { echo "conveyor: repeated block \"$sig\": the card records could not be read; nothing filed" >&2; return 1; }
   # Each card's newest blocked line of the signature, within REPEAT_DAYS days and after the closing of its last issue,
   # oldest first; a no-change block with the session's reply (as repeatfile() leaves out) is not one of them.
@@ -65,7 +65,7 @@ repeatcount() { # <record file> <card> <reason>
         | ((.time | fromdate?) // 0) as $e | (.card | tostring) as $c | ($k | split("@CARD@") | join($c)) as $kc
         | select($e > $t - $d * 86400 and $e > $a and (.reason | sig) == $s
             and ((.reason | split("\n")[0]) as $l | ($l | startswith($nc + $kc)) or ($l | startswith($red) and contains($kc)) | not))]
-    | group_by(.card) | map(max_by(.time)) | sort_by(.time)' <<<"$ended"$'\n'"$lines") || return 1
+    | group_by(.card) | map(max_by(.time)) | sort_by(.time)' <<<"$ended"$'\n'"$lines"$'\n'"$tried") || return 1
   [ "$(jq length <<<"$cards")" -ge "$REPEAT_CARDS" ] || return 0
   # The open repeat issues: each issue filed for another signature, a reopened older one among them. One whose state is
   # unread may be open, and counts.
@@ -74,14 +74,19 @@ repeatcount() { # <record file> <card> <reason>
   done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig != $s) | .issue] | unique | .[]' <<<"$rec")
   [ "$open" -lt "$REPEAT_OPEN" ] || { echo "conveyor: repeated block \"$sig\": $open repeat issues are open, the most at once; nothing filed until one is closed" >&2; return 0; }
   # Each card's cost, as spent() sums it: its sessions, reviews and judge calls (SPENTSTEPS, lib/records.sh) at list price.
-  # A card of the ended list has its step lines in the archive (archrecs()), not the ended list's copy of its end lines,
-  # which would count its blocked line twice; its cost is not known when the archive could not be read.
+  # A card of the ended list or of the retried file may have its step lines in the archive (archrecs()): an archived
+  # card's build stays there when retry() moves its end lines from the ended list to the retried file (moveout(),
+  # lib/issues.sh). Its archive lines are read, and a live or retried line that is a copy of one (the same step and
+  # time, as usdcheck(), commands/retry.sh, reads them) is not, which would count its blocked line twice; its cost is
+  # not known when the archive could not be read. A card with no such line has all its lines live.
   usd='{}'
   while IFS= read -r c; do
     u=null
-    if ! grep -qF "{\"card\":\"$c\"," <<<"$ended"; then u=$(jq -cs --arg c "$c" "[.[] | objects | select(.card == \$c)] | $SPENTSTEPS" <<<"$lines" 2>/dev/null | stepsusd)
-    elif arch=$(archrecs 2>/dev/null); then
-      u=$(jq -cs --arg c "$c" "[.[] | objects | select(.card == \$c)] | $SPENTSTEPS" <<<"$(grep -F "\"card\":\"$c\"" <<<"$arch")"$'\n'"$lines" 2>/dev/null | stepsusd)
+    if ! grep -qF "\"card\":\"$c\"" <<<"$ended"$'\n'"$tried"; then u=$(jq -cs --arg c "$c" "[.[] | objects | select(.card == \$c)] | $SPENTSTEPS" <<<"$lines" 2>/dev/null | stepsusd)
+    elif [ -n "$archok" ] || { arch=$(archrecs 2>/dev/null) && archok=1; }; then
+      u=$(jq -cn --arg c "$c" --slurpfile a <(grep -F "\"card\":\"$c\"" <<<"$arch") "(\$a | map(objects | select(.card == \$c))) as \$a
+        | (\$a | map(\"\(.step)\t\(.time)\") | INDEX(.)) as \$k
+        | [inputs | objects | select(.card == \$c and \$k[\"\(.step)\t\(.time)\"] == null)] + \$a | $SPENTSTEPS" <<<"$lines"$'\n'"$tried" 2>/dev/null | stepsusd)
     fi
     usd=$(jq -c --arg c "$c" --argjson u "${u:-null}" '.[$c] = $u' <<<"$usd")
   done < <(jq -r '.[].card' <<<"$cards")

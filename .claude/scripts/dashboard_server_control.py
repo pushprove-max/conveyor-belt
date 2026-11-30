@@ -130,8 +130,9 @@ def control_ok(body):
         if any(x.startswith('healsdays=') for x in v):
             d = v[0].removeprefix('healsdays=')
             return n == 1 and d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 4 and int(d) <= 3650
-        # The dollar limits of a card and of an issue go alone too: a whole number from 1 to 100000, or off.
-        if any(x.startswith(('cardusd=', 'issueusd=')) for x in v):
+        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to
+        # 100000, or off.
+        if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
             d = v[0].partition('=')[2]
             return n == 1 and (d == 'off' or (d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 6 and int(d) <= 100000))
         return 1 <= n <= 10 and all(RULE.fullmatch(x) for x in v)
@@ -384,6 +385,12 @@ def machine_ok(body):
     if not isinstance(body, dict):
         return False
     return set(body) == {'action'} and body['action'] in ('pause', 'resume')
+
+
+def machine_script(action, main, target):
+    """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()), steered as this checkout's (board_main(): ValueError when not found) on one machine (no target)."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}'
 
 
 def board_main():
@@ -712,14 +719,14 @@ def control_script(action, args, main, today, record=None, user=None):
     if action in ('approve', 'decline'):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
-        main = record or main
-        n, said = q(args[0]), (args[1] if len(args) > 1 else '')
+        path = f'. {q(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
+        main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
         if globals()['REDCARD'].fullmatch(args[0]):
-            return card_yes_script(action, args[0], said, conv, owner, main, today, user)
+            return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)
         # w: card (a card waiting for the yes) or before (an issue waiting for it before its build).
-        gate = ('w=$(%s health | jq -r --argjson n %s \'if any(.waiting[]; .issue == $n) then "card"'
+        gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'if any(.waiting[]; .issue == $n) then "card"'
                 ' elif any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
-                ' || { echo "conveyor: #%s is not waiting for your yes; nothing changed" >&2; exit 2; }' % (conv, n, args[0]))
+                f' || {{ echo "conveyor: #{args[0]} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
 
         def then(done):  # a card is retried; an issue waiting before its build has no card: it is said what happened
             return '{ if [ "$w" = before ]; then echo %s; else %s retry %s; fi; }' % (q(done), conv, n)

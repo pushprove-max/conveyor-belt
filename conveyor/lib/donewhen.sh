@@ -371,7 +371,7 @@ treeof() { # <worktree>
 }
 # The question a session's reply ends with, when the session changed nothing: its worktree's tree is the one session()
 # kept before it (<worktree>.before), so a fix whose earlier change is still staged counts too. The question is the
-# reply's last paragraph, on one line, cut to 1000 characters, when it ends with a question mark (quote, bracket or
+# reply's last paragraph before a trailing `## Done when` section (the rules end a reply with one), on one line, cut to 1000 characters, when it ends with a question mark (quote, bracket or
 # emphasis marks after it aside). The reply is the last text of the session's stream: a Claude result, a Codex
 # agent_message or the text an OpenCode step wrote (its text parts, in order, one a line, as lastreply() reads it: a
 # step can write its reply in more than one part). Fails when the session made a change, its tree before is not known,
@@ -379,7 +379,7 @@ treeof() { # <worktree>
 asks() { # <worktree>
   local q b
   b=$(cat "$1.before" 2>/dev/null) && [ -n "$b" ] && [ "$(treeof "$1" 2>/dev/null)" = "$b" ] || return 1
-  q=$(lastreply "$1.out" whole | awk 'NF == 0 { b = 1; next } { $1 = $1; p = (b || p == "") ? $0 : p " " $0; b = 0 } END { print p }')
+  q=$(lastreply "$1.out" whole | sed '/^## Done when[[:space:]]*$/,$d' | awk 'NF == 0 { b = 1; next } { $1 = $1; p = (b || p == "") ? $0 : p " " $0; b = 0 } END { print p }')
   [[ $q =~ \?[\"\'\)\*_\`]*$ ]] || return 1
   printf '%s\n' "${q:0:1000}"
 }

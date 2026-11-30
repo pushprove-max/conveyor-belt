@@ -38,11 +38,15 @@ t_packcommityes() {
   [ "$(git -C "$R" log -1 --format=%s main)" = 'Add the Conveyor pack' ] && [ "$(git -C "$R" rev-parse main~1)" = "$HEAD0" ] \
     && [ "$(git -C "$R" diff-tree --no-commit-id --name-only -r main)" = .conveyor/project.json ] || fail "main's commit is not the pack alone: $(git -C "$R" log -1 --stat main)"
   others || fail "the owner's other changes were not left as they were: $(git -C "$R" status --porcelain)"
-  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$HEAD0" ] || fail "the pack was pushed with the push rule off"
+  # Bug (F2 of #2013): the push runs in the background, so origin read at once cannot show a push that yes started: a
+  # push's log is made before its push starts, and origin is read again once the case's later commands have run.
+  ! compgen -G "$ST/pushlogs/*-pack-*.log" > /dev/null || fail "yes started a push with the push rule off: $(ls "$ST/pushlogs"): $out"
   [ "$(loop setup pack-commit)" = 'ok: the pack is committed' ] || fail "a committed pack was asked again"
   tune '.owner.name = "Lee"'
   out=$(loop setup pack-commit yes) && [ "$(git -C "$R" log -1 --format=%s)" = 'Update the Conveyor pack' ] && others \
     || fail "a changed pack was not committed as an update: $out"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$HEAD0" ] && ! compgen -G "$ST/pushlogs/*-pack-*.log" > /dev/null \
+    || fail "the pack was pushed with the push rule off: $out"
 }
 
 # Bug (E1 of #1157): yes committed the pack alone, so the exempt file of its size entry, which setup writes beside the pack
@@ -114,68 +118,79 @@ t_packcommitno() {
     || fail "no changed the checkout: $(git -C "$R" status --porcelain)"
 }
 
-# Bug: the push rule on, the pack's commit stays on this machine.
-t_packcommitpush() {
-  packsetup; local out
-  loop control rules push=on > /dev/null || fail "the push rule was not turned on"
-  out=$(loop setup pack-commit yes) && grep -qx 'conveyor: pushed it to origin main' <<<"$out" \
-    && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$(git -C "$R" rev-parse HEAD)" ] || fail "the pack's commit was not pushed: $out"
-}
-
-# The push rule on and a pre-push hook that takes 30 s (the slow step after the commit; its pid in $STUB/hook.pid),
-# with an engine running: a stand-in for the loop, started as the machine's Conveyor starts one (a process group of
-# its own, holding the run lock, its pid in loop.json), with a card's process under it. E is its pid.
+# The push rule on and a pre-push hook that runs its work under a timeout of its own, as a project's typecheck hook
+# does (GNU timeout puts that work in a process group of its own): the work takes 3 s, then writes $STUB/hook.done.
+# Each process of the hook writes its pid to $STUB/hook.pids. With an engine running: a stand-in for the loop, started
+# as the machine's Conveyor starts one (a process group of its own, holding the run lock, its pid in loop.json), with a
+# card's process under it. E is its pid.
+# PCSID: python3 code that prints the session id of the pid it is given; macOS ps has no sid field.
+PCSID='import os, sys; print(os.getsid(int(sys.argv[1])))'
 pcslowpush() {
   packsetup; loop control rules push=on > /dev/null || fail "the push rule was not turned on"
-  local h; h=$(git -C "$R" rev-parse --path-format=absolute --git-path hooks) && mkdir -p "$h" \
-    && printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 30\n' "$STUB/hook.pid" > "$h/pre-push" && chmod +x "$h/pre-push" || fail "the pre-push hook was not made" # sleep: the slow hook, ended by the push's limit or killed by the case
+  local h w="echo \$\$ \$PPID >> \"$STUB/hook.pids\"; sleep 3; touch \"$STUB/hook.done\"" # sleep: the hook's slow work, which pack-commit must not wait for
+  h=$(git -C "$R" rev-parse --path-format=absolute --git-path hooks) && mkdir -p "$h" \
+    && { echo '#!/bin/sh'; echo "echo \$\$ >> '$STUB/hook.pids'"
+      # $STUB/hook.push: the hook's session, then the name of each process above the push (its parent, $PPID), up to
+      # the first one out of that session
+      echo "s=\$(python3 -c '$PCSID' \$\$); p=\$PPID; up="
+      echo "while q=\$(ps -o ppid= -p \$p | tr -d ' ') && [ \"\${q:-1}\" -gt 1 ]; do c=\$(ps -o comm= -p \$q); up=\"\$up \${c##*/}\"; [ \"\$(python3 -c '$PCSID' \$q)\" = \"\$s\" ] || break; p=\$q; done"
+      echo "echo \"\$s\$up\" > '$STUB/hook.push'"
+      # fixed limit: the project's own timeout in its hook, the shape of the bug, never reached here
+      echo "timeout 20 sh -c '$w'"; } > "$h/pre-push" \
+    && chmod +x "$h/pre-push" || fail "the pre-push hook was not made"
   set -m; ( cd "$R" && exec 9>>"$ST/cards.jsonl.run" && flock 9 && { sleep 600 & wait; } ) & E=$!; set +m # sleep: the card's process under the stand-in, killed by the case
   jq -cn --argjson p "$E" --arg t "$(p_started "$E")" '{pid: $p, started: $t}' > "$ST/loop.json" || fail "loop.json was not written"
 }
 pcended() { local s; s=$(ps -o stat= -p "$1" 2>/dev/null); [ -z "$s" ] || [[ $s == *Z* ]]; } # <pid>: ended (a zombie not yet reaped is ended too)
-
-# Bug (#1106): pack-commit yes pushed with no time limit, so the project's pre-push hook (waiting minutes for a test
-# slot the engine's cards held) kept it running past the Foreman's ask limit after its commit. Its push is now
-# stopped at its own limit (CONVEYOR_PACK_PUSH, 1 s here), hook and all, and it says the commit is made, not pushed.
-t_packcommitslow() {
-  pcslowpush; local out rc s=$SECONDS
-  out=$(CONVEYOR_PACK_PUSH=1 loop setup pack-commit yes 2>&1); rc=$?
-  local took=$((SECONDS - s)) hp; hp=$(cat "$STUB/hook.pid" 2>/dev/null); kill -- "-$E"
-  lim=$(loadlimit 10 30) # under the hook's 30 s
-  [ "$rc" = 1 ] && [ "$took" -lt "$lim" ] || { kill "$hp" 2>/dev/null; fail "pack-commit yes did not end at its push's limit (exit $rc after ${took}s; limit $lim s: 10 s times the load factor $CASE_LOAD): $out"; }
-  grep -qF "the push took more than 1s, so it was stopped; it goes with main's next push" <<<"$out" && grep -q '^conveyor: committed ' <<<"$out" \
-    || fail "it did not say the commit was made and the push stopped: $out"
-  [ "$(git -C "$R" log -1 --format=%s)" = 'Add the Conveyor pack' ] && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$HEAD0" ] \
-    || fail "the commit was not kept, or the push went through"
-  [ -n "$hp" ] && pcended "$hp" || { kill "$hp" 2>/dev/null; fail "the pre-push hook ran on after the push was stopped"; }
+# <rc> <output> of a pack-commit yes under pcslowpush: it exited 0 before the hook's work ended, named the push's log,
+# and the push then went through the hook, which left no process running.
+pcpushed() {
+  local l p s up; [ "$1" = 0 ] && [ ! -e "$STUB/hook.done" ] || fail "pack-commit yes did not return before the pre-push hook's work ended (exit $1): $2"
+  l=$(sed -n 's/^conveyor: committed [0-9a-f]* (\.conveyor\/project\.json); it is being pushed in the background through the pre-push hook: //p' <<<"$2")
+  [[ $l == "$ST"/pushlogs/*-pack-*.log ]] && [ -f "$l" ] || fail "pack-commit yes did not name the push's log: $2"
+  wait_until "[ -e '$STUB/hook.done' ] && [ \"\$(git -C '$T/$CASE/origin' rev-parse main)\" = '$(git -C "$R" rev-parse HEAD)' ]" \
+    || fail "the pack's commit was not pushed through the pre-push hook: $(cat "$l")"
+  # Bugs (F1 of #2013): the hook's 3 s of work end before any limit a case can wait for, and an ask ends its group only
+  # at its limit, so a push run in the caller's session or under a timeout still went through. Both are read here.
+  read -r s up < "$STUB/hook.push" || fail "the pre-push hook did not write its session: $2"
+  [ -n "$s" ] && [ "$s" != "$(python3 -c "$PCSID" $$)" ] || fail "the push ran in the caller's session ($s), so the caller's end can take it with it: $2"
+  [[ " $up " != *' timeout '* ]] || fail "the push ran under a time limit (above it: $up), so a slow pre-push hook has its push stopped: $2"
+  for p in $(cat "$STUB/hook.pids"); do pcended "$p" || { kill "$p" 2>/dev/null; fail "a process of the pre-push hook ($p) ran on after the push"; }; done
 }
 
-# Bug (#1106): `foreman.sh ask <project> setup pack-commit yes` hit its time limit after its commit, and the engine
-# was left stopped (state T). The case runs the real ask: what a direct call of packcommit cannot show is how the ask's
-# own time limit ends its command, and that it leaves no process of the engine stopped. The ask's limit (5 s) is
-# shorter than the hook, so it ends pack-commit in its push. The push runs in a process group of its own (its
-# limit's), which the ask's end does not reach: a push left running kept the ask's output open for the hook's 30 s
-# (the ask returned late) and ran on after it. The records name no sender of the reported stop, so the case checks
-# what is left after the ask: no process of the push, and no stopped one of the engine.
+# Bug: the push rule on, the pack's commit stays on this machine.
+t_packcommitpush() {
+  packsetup; local out
+  loop control rules push=on > /dev/null || fail "the push rule was not turned on"
+  out=$(loop setup pack-commit yes) && grep -q '^conveyor: committed .*it is being pushed in the background' <<<"$out" || fail "pack-commit yes did not say it pushes: $out"
+  wait_until "[ \"\$(git -C '$T/$CASE/origin' rev-parse main)\" = '$(git -C "$R" rev-parse HEAD)' ]" || fail "the pack's commit was not pushed: $out"
+}
+
+# Bug (#2013): pack-commit yes pushed in the foreground under a 30 s limit, so a pre-push hook whose work runs under a
+# timeout of its own (out of reach of that limit) had its push dropped at 30 s, and kept the command waiting. The push
+# now runs in the background, with no limit of its own, and the command returns at once.
+t_packcommitslow() {
+  pcslowpush; local out rc
+  out=$(loop setup pack-commit yes 2>&1); rc=$?
+  pcpushed "$rc" "$out"; kill -- "-$E"
+}
+
+# Bugs (#1106, #2013): `foreman.sh ask <project> setup pack-commit yes` hit its time limit after its commit, in the
+# push, and the engine was left stopped (state T); the push it ran was dropped at the ask's end. The case runs the real
+# ask: what a direct call of packcommit cannot show is that the push, in a session of its own, outlives the ask and
+# holds none of its output open, so the ask returns at once, and that the ask leaves no process of the engine stopped.
 t_packcommitask() {
-  local out rc hp s i=0
+  local out rc st
   R=$T/$CASE/main; mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n --arg m "$R" '{records: [{repo: "main", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the host file was not written"
   pcslowpush
   # The record's own checkout's engine (a pack with no plugin key runs it, as lib.sh ask says): this one.
   mkdir -p "$R/conveyor" && printf '#!/usr/bin/env bash\nexec bash %q "$@"\n' "$SRC/conveyor.sh" > "$R/conveyor/conveyor.sh" || fail "the record's engine was not made"
-  s=$SECONDS
-  out=$(cd "$T/$CASE" && unset CONVEYOR_FOREMAN_ASK CONVEYOR_PACK_PUSH && CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_MAIN=$R ASK_LIMIT=5 \
+  out=$(cd "$T/$CASE" && unset CONVEYOR_FOREMAN_ASK && CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_MAIN=$R ASK_LIMIT=20 \
     bash "$SRC/foreman/foreman.sh" ask main setup pack-commit yes 2>&1); rc=$?
-  local took=$((SECONDS - s)) st; hp=$(cat "$STUB/hook.pid" 2>/dev/null)
-  # The hook is a real process that pack-commit's end tells to stop (TERM): it is given up to 3 s to end.
-  while [ -n "$hp" ] && ! pcended "$hp" && [ $((i++)) -lt 30 ]; do sleep 0.1; done
-  local left=; [ -n "$hp" ] && pcended "$hp" || { left=1; kill "$hp" 2>/dev/null; }
+  pcpushed "$rc" "$out"
   st=$(p_stoppedtree "$E"); kill -CONT -- "-$E" 2>/dev/null; kill -- "-$E"
-  lim=$(loadlimit 9 30) # under the hook's 30 s
-  [ "$rc" = 124 ] && [ "$took" -lt "$lim" ] && grep -q '^conveyor: committed ' <<<"$out" || fail "the ask did not end at its limit after the commit (exit $rc after ${took}s; limit $lim s: 9 s times the load factor $CASE_LOAD): $out"
-  [ -z "$left" ] || fail "the push's pre-push hook ran on after the ask ended"
-  [ -z "$st" ] || fail "the ask's end left the engine's processes stopped (state T): $st"
+  [ -z "$st" ] || fail "the ask left the engine's processes stopped (state T): $st"
 }
 
 # Bug: with another branch checked out, the pack is committed there, or a question is asked.

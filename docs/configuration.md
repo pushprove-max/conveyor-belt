@@ -595,7 +595,9 @@ lines count, so a change made after the split stays, for example `conveyor.sh co
 only quotes the text of a slice, in a code block or a quote, is not held. In all other cases, the issue gets back the place of the slices that the stopped
 card filed in the pick order, and Conveyor holds those slices and then withdraws them. Conveyor blocks the card and does not build the
 issue in these conditions: it cannot read the records that tell if a card stopped in a split, it cannot read the issue, it cannot read those slices, GitHub does not confirm that it closed one of them, or a card
-already took one of them. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
+already took one of them. When the slices are cards in the queue with no GitHub issue, Conveyor takes them out of the
+queue. If one of them is not in the queue, because a card picked it or it landed, Conveyor takes none of them out and
+blocks the card. When a slice of a split is not filed, Conveyor holds all the other slices of that split,
 filed or kept from the stopped card, and then withdraws them. It blocks the card when a card already took one of
 them, or when GitHub does not confirm that it closed one of them. If GitHub does not confirm a close, the slice can
 stay held. When a later card files the split whole and the issue is queued, that card queues such a slice again. A
@@ -1163,7 +1165,7 @@ neither file. After a compact, the start text and the rules reach the session ag
 
 Each project has a control record in its state folder. It holds what the loop builds and in what order, the rules,
 the models of each seat (a seat is the builder, the reviewer or the judge), the judge and the
-accounts. `conveyor.sh control` or the Board's Control and Rules tabs set it. Every value is a setting:
+accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is a setting:
 
 - the number of cards at once (`conveyor.sh control cap`, or Cards at once on the Rules tab),
 - the lanes: the kinds of card that each card at once can start, and in which order (`conveyor.sh control lanes`, or
@@ -1243,7 +1245,8 @@ raise the cards at once. A change on Lanes on the Rules tab, and its Undo, keep 
 after a change on the Rules tab, for example with `conveyor.sh control lanes`, its Undo changes no lanes and says why,
 and **Last change here** shows no Undo for it. This is also true when the Board does not show the new lanes yet,
 because the host refuses the Undo. A lower cards at once that cut lanes gets the same check on the lanes its Undo puts
-back. The control record
+back. The Undo of a change to the cards at once changes nothing when the cards at once it puts back would cut a lane
+that has kinds. The control record
 keeps at most 100 lanes, as many as the highest cap, so each card at once has its lane. With one card at once, the one
 lane is open. On the Rules tab, the lanes fill a row and go on to a new row when they do not fit. On a screen 720 px
 wide or less, the lanes stack, one lane to a row.
@@ -1383,7 +1386,8 @@ the text changed before Conveyor read it, your release and the `Depends on: #N` 
 place. Each pick then reads the place again, also after you add your yes: the place is the newest version with the
 kept text, and no place when a version after it was deleted. Until Conveyor has a place, no line counts. If the
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no
-line counts. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
+line counts. When the edit history grows past 100 versions after Conveyor keeps the place, or Conveyor cannot read
+it whole, no line counts, and the run's output says why. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
 removes a copy of your line, also a copy that was in the text you released, your copies still count while the text has that many copies. When a version is deleted
 from the edit history, Conveyor reads it and the next version as one save. If only someone else saved them, your copies

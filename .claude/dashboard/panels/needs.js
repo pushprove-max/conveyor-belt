@@ -48,7 +48,7 @@ const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.fa
 // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
 // start, the arguments the fix adds to retry after the issue, and what it does. Each here is a kept patch that cannot
 // be used (card(), lib/card.sh): the issue is built again from nothing. A landing conflict has no Fix of its own: Retry already brings
-// the kept patch onto main in one session. A reason not here has no fix Conveyor can run, and shows no Fix.
+// the kept patch onto main in one session. A reason not here has no fix Conveyor can run, and shows no Fix. The /units pane reads this block in this form (hooks/actions.ts parseFixes).
 const FIXES = [
   [/^(worktree: the kept patch of card \S+ could not be taken out of the worktree|review [0-9]+: the engine could not compare the port with the kept patch)/,
     ['--fresh'], (n) => `Fix builds ${n} again from nothing, without its kept work, which Conveyor cannot use. That work moves to kept-dropped/ in the state folder.`],

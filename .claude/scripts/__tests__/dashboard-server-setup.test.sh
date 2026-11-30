@@ -154,6 +154,8 @@ for action, args, want in (('model', ['default'], ['builder']), ('start', ['coll
                            ('start', ['queue'], ['start']), ('rules', ['pushbatchwhen=5', 'pushbatch=on', 'area:x=on'], ['pushbatch', 'never']),
                            # Bug caught: a rules action for What to build (P0 to P3, followups) named no confirmed row.
                            ('rules', ['P1=on', 'followups=off', 'P3=off'], ['build']),
+                           # Bug caught: the Setup box's daily limit (the row Project daily dollar limit) was named never.
+                           ('rules', ['dayusd=off'], ['dayusd']),
                            ('cap', ['3'], ['cap', 'lanes']), ('cap', ['3', 'keep'], ['cap']),
                            ('split-limits', ['doneWhen=4'], ['split-donewhen']), ('standing', ['asked-fix', 'on'], ['standing-asked-fix']),
                            ('suite-machine', ['local'], ['suite']), ('onboarded', ['build'], []), ('prices', ['clear', 'x'], None)):

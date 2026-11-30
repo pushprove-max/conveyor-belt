@@ -79,18 +79,22 @@ test('Control: a merged pull request leaves at the answer, and a snapshot that s
   assert.equal(w.posts.length, 0, 'no second merge-pr was sent');
 });
 
-// Bug this guards (#1932): with no time on the answer, or after the hold, a pull request that is still open (the
-// merge did not happen after all) stayed off the page for good.
-test('Control: with no answer time, the merged pull request comes back after the hold if snapshots still list it', async () => {
+// Bug this guards (#1998): after an ok Merge the row of the merged pull request came back while the data still named
+// it, and each later click got "no pull request ... is open"; the line said "Done" in place of the reply (such as
+// "pull request #12 is already merged"). An ok reply means merged: only data naming another number brings a row back.
+test('Control: an ok Merge hides its pull request while the data still names it, and shows the reply', async () => {
   const w = boot({ tab: 'control' });
   deliver(w, data({ pr: PR }));
-  w.reply = merged(null);
+  w.reply = { ...merged(null), text: () => Promise.resolve('pull request #12 is already merged (2026-11-30T11:49:56Z, by the Merge button)\n') };
   await merge(w);
+  assert.equal(pushP(w).querySelector('.board-note').textContent, 'pull request #12 is already merged (2026-11-30T11:49:56Z, by the Merge button)');
   next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 + 5000).toISOString() });
-  assert.equal(part(w), null, 'within the hold, a snapshot that lists #12 does not bring it back');
+  assert.equal(part(w), null, 'a snapshot that lists #12 does not bring it back');
   w.clock += 180000;
   next(w, { ...data({ pr: PR }), updatedAt: new Date(T0 + 180000).toISOString() });
-  assert.match(part(w).textContent, /#12/, 'after the hold the snapshot\'s word stands');
+  assert.equal(part(w), null, 'nor one that lists #12 after the control hold');
+  next(w, { ...data({ pr: { ...PR, number: 13 } }), updatedAt: new Date(T0 + 185000).toISOString() });
+  assert.match(part(w).textContent, /#13/, 'data naming another number shows its row');
 });
 
 // Bug this guards (#1932 D2): a second click while the merge was out sent a second merge-pr.

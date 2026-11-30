@@ -10,10 +10,17 @@
 # owner's lines (`g`): a save by anyone else leaves none. A save by one of the two that adds lines, of lines that
 # start with `Benefit approved:` and of all lines both, makes a group of them, with one yes for each added line less
 # the most of them that can each be paired with a different line it takes out that may be another person's (of
-# which the version before has more copies than the groups surely hold) and that it can be a typo fix of (`near`:
+# which the version before has more copies than the groups surely hold: a group surely holds each copy of a line
+# beyond the number of lines its save took out that the copy can be a typo fix of, `mine`) and that it can be a
+# typo fix of (`near`:
 # each word, a run of letters and digits, or two words written as one, has a word of the other with at most one
-# letter or digit added, taken out or changed, or two next to each other swapped, `one`, and no word is added or taken
-# out, `fits`; `matched` pairs them). A copy of a line a later save takes out comes out of one group that has it,
+# letter or digit added, taken out or changed, or two next to each other swapped, `one`, or with two letters (no
+# digit) taken out and nothing else changed, `two`, where each word, also each of two written as one, keeps more
+# letters than it loses or loses only doubled letters, and loses a first letter only when it doubles the letter beside
+# it, so no word goes (`owenerr` and `aaowner` are `owner`, `mmss` is `ms`, and `owneerr2026` is `owner, 2026`, but `disapproved` is no fix of
+# `approved`, nor `hr` of `ms`, nor `22` of `11`, nor `100` of `10000`, nor `savings` of `No savings`, nor `observed`
+# of `No observed`, nor `NNTP` of `No NNTP`, nor `measured` of `unmeasured`), and no word is added or taken out,
+# `fits`; `matched` pairs them). A copy of a line a later save takes out comes out of one group that has it,
 # the one with the fewest yeses first; the group then has one yes for each line left less those that can be paired
 # with a line its save took out (`yeses`), and a group with no yes left is gone. So a quote of a collaborator's line
 # (`> Benefit approved: ...`) is no yes, a `Benefit not approved:` line the owner makes an approval is one, and a
@@ -53,10 +60,19 @@ benefityes() { # <open issues json>
       | (first(range($y | length) | select($x[.] != $y[.])) // ($y | length)) as $p
       | if ($x | length) == ($y | length) then $x[$p + 1:] == $y[$p + 1:] or ($x[$p] == $y[$p + 1] and $x[$p + 1] == $y[$p] and $x[$p + 2:] == $y[$p + 2:])
         else ($x | length) == ($y | length) + 1 and $x[$p + 1:] == $y[$p:] end end;
+    def digits: [explode[] | select(. >= 48 and . <= 57)] | length;
+    def squeeze: . as $c | [range(length) | select(. == 0 or $c[.] != $c[. - 1]) | $c[.]];
+    def sub($w; $p): ($w | explode) as $x | ($p | explode) as $y | ($w | length) >= ($y | length) and ($w | digits) == ($p | digits)
+      and (($y | length) > ($x | length) - ($y | length) or ($x | squeeze) == ($y | squeeze))
+      and all(range($x | index($y[:1]) // 0); . as $i | $x[$i] == $x[$i + 1] or ($i > 0 and $x[$i] == $x[$i - 1]))
+      and (reduce ($w | explode[]) as $c (0; if . < ($y | length) and $y[.] == $c then . + 1 else . end)) == ($y | length);
+    def two($s; $t): if ($s | length) < ($t | length) then two($t; $s) else ($s | length) == ($t | length) + 2 and sub($s; $t) end;
+    def two($p; $q; $t): if ($p + $q | length) != ($t | length) + 2 then two($p + $q; $t)
+      else any(range([1, ($p | length) - 2] | max; ([($p | length), ($t | length) - 1] | min) + 1); . as $k | sub($p; $t[:$k]) and sub($q; $t[$k:])) end;
     def fits($a; $b): reduce range($a | length + 1) as $i ([]; . as $m | . + [reduce range($b | length + 1) as $j ([];
-        . + [($i == 0 and $j == 0) or ($i > 0 and $j > 0 and $m[$i - 1][$j - 1] and one($a[$i - 1]; $b[$j - 1]))
-          or ($i > 1 and $j > 0 and $m[$i - 2][$j - 1] and one($a[$i - 2] + $a[$i - 1]; $b[$j - 1]))
-          or ($i > 0 and $j > 1 and $m[$i - 1][$j - 2] and one($a[$i - 1]; $b[$j - 2] + $b[$j - 1]))])]) | .[-1][-1];
+        . + [($i == 0 and $j == 0) or ($i > 0 and $j > 0 and $m[$i - 1][$j - 1] and (one($a[$i - 1]; $b[$j - 1]) or two($a[$i - 1]; $b[$j - 1])))
+          or ($i > 1 and $j > 0 and $m[$i - 2][$j - 1] and (one($a[$i - 2] + $a[$i - 1]; $b[$j - 1]) or two($a[$i - 2]; $a[$i - 1]; $b[$j - 1])))
+          or ($i > 0 and $j > 1 and $m[$i - 1][$j - 2] and (one($a[$i - 1]; $b[$j - 2] + $b[$j - 1]) or two($b[$j - 2]; $b[$j - 1]; $a[$i - 1])))])]) | .[-1][-1];
     def near($x; $y): any($x[]; . as $p | any($y[]; fits($p; .)));
     def matched: . as $adj
       | def aug($i): def go($rs): if $rs == [] then .ok = false
@@ -66,7 +82,7 @@ benefityes() { # <open issues json>
         go($adj[$i]);
       reduce range($adj | length) as $i ({m: {}, n: 0}; .seen = {} | aug($i) | .n += (if .ok then 1 else 0 end)) | .n;
     def yeses: [.k | to_entries[] | .key as $s | range(.value) | $s] as $ks | ($ks | length) - ([$ks[] as $s | .e[$s] // []] | matched);
-    def mine($n): [.[] | [(.k[$n] // 0), .c - ((.k | add // 0) - (.k[$n] // 0))] | min | pos] | add // 0;
+    def mine($n): [.[] | (.k[$n] // 0) - (.e[$n] // [] | length) | pos] | add // 0;
     def drop($rm): reduce ($rm | to_entries[] | select(.value > 0)) as $e (.; . as $g
       | reduce ([range(length)] | sort_by($g[.].c))[] as $i ({g: ., r: $e.value}; ([.g[$i].k[$e.key] // 0, .r] | min) as $t
         | if $t > 0 then .g[$i].k[$e.key] -= $t | .r -= $t else . end)

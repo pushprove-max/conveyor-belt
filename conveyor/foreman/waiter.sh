@@ -68,7 +68,7 @@ SID=$(jq -r '.session_id // empty | strings' <<<"$IN" 2>/dev/null)
 # not say (any other hook, a held waiter, a waiter that moved to a new install).
 AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 0 # reidle.sh: IDLETEXT, for pending_run
 # The session's own SessionStart hook (foreman.sh start), which runs beside this one, may mark it the Foreman or claim
 # it again (the launcher's session, a resume or fork that adopts the mark, a /clear in the Foreman's process, a new
 # session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it (lib.sh
@@ -216,12 +216,19 @@ ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
 # is taken out of it first (lib.sh pending_fresh): a retry run in the turn would otherwise come back as a blocked wake
 # at its stop, with its old reason. That check counts each wake it removed whole in PENDING_DROPPED, one a watcher put
 # while it ran too: the loop below tells by it a watcher that put a wake the check took out (at that exit, or at a poll
-# while the watcher ran on) from one that exited 0 with nothing put.
+# while the watcher ran on) from one that exited 0 with nothing put. Last an idle line whose project is busy now is taken
+# out (idle-fresh.sh: a `control release` since), counted the same: last, so that no slower read (health's) comes
+# between its read and the relay. It holds back for the next stop each idle line but the one of the record it read
+# last, and one whose snapshot it cannot show current. It prints the wakes it listed before its reads: a wake with an
+# idle line that it did not list (put since, or no list as it did not run) waits for the next deliver, which checks it.
 deliver() {
+  local t
   : > "$ACK"
   live
   pending_fresh
-  local text; text=$(pending_run "$ACK") || return 1
+  t=$(bash "$FHERE/idle-fresh.sh" 2>/dev/null)
+  [[ ${t##*$'\n'} =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + ${t##*$'\n'}))
+  local text; text=$(pending_run "$ACK" "$(sed '$d' <<<"$t")") || return 1
   trap '' TERM HUP INT PIPE
   printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending for the next hook's waiter"; stop_all; exit 0; }
   trap - PIPE

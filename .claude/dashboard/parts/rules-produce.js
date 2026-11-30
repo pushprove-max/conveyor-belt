@@ -233,10 +233,9 @@
     const pin = (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
     const before = (x, y) => { const a = pin(x.issue), b = pin(y.issue); return a !== b ? a < b : a === Infinity && ahead(x, y); };
     w.forEach((x) => { const at = next.findIndex((y) => before(x, y)); next.splice(at < 0 ? next.length : at, 0, x); });
-    // A ready card's place in the order (`control order`) is the first place of its pins (its id, its parent issue and
-    // that issue's umbrellas: the snapshot's queue.cards); the placed cards go first, lowest first, and the rest keep
-    // the snapshot's order (testpick(), conveyor/lib/testaction.sh). sort is stable.
-    const place = (x) => Math.min(...(list(x.pins).length ? list(x.pins) : [x.card]).map(pin));
+    // A ready card's place in the order (`control order`, control.place in parts/app-pins.js); the placed cards go
+    // first, lowest first, and the rest keep the snapshot's order. sort is stable.
+    const place = (x) => window.DASH_APP.control.place(order, x);
     const ready = readyCards().slice().sort((x, y) => place(x) - place(y) || 0);
     // Pick takes a ready pinned issue after the cards placed before it, and the other cards after the last ready
     // pinned issue, before the rest (pick(), conveyor/lib/pick.sh).

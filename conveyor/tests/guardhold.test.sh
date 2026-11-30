@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the usage guard's word while it holds back the picks (issue 1999). Bug: with the weekly reading at the
+# guard (`control guard`), the loop picked no new card and said why nowhere: not in its log, not in health (so not in
+# `foreman status`). guardhold() (lib/control.sh) gives the line; the loop log says it once as a hold starts and once as
+# it ends (guardtell(), lib/control.sh, at each turn of the loop), and health gives it as guard.said while the hold stands.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bugs: the loop log had no line naming the guard for a hold, or one at every turn of it, or one more each time the
+# loop restarted (a restart on new code runs run() anew in a new process, turnrestart(), lib/run.sh). The log here is
+# what real `run`s write, one turn each, so each turn is a loop of its own, as after a restart. One hold over five
+# turns (a reading under the guard, at 62, at 70, at 70 with the guard raised to 60, then two under it) logs exactly one
+# start line and one end line; a second hold that ends as the guard is turned off logs one of each too. The start line
+# says picks resume once the guard is set above the reading, not once it is raised at all (a guard of 60 still holds).
+t_guardlog() {
+  local log='' turns='' g line
+  setup "[$(issue 5 2026-01-01)]"
+  tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
+  loop control hold 5 >/dev/null && loop control guard 50 >/dev/null || fail "hold 5 and guard 50 were refused" # nothing to pick: each run is one turn
+  for g in 40 62 70 guard=60 30 30 - 70 off; do
+    case $g in
+      -) log+=$'---\n'; continue ;;
+      guard=*) loop control guard "${g#guard=}" >/dev/null || fail "control guard ${g#guard=} was refused"; turns+=" $g"; continue ;;
+      off) loop control guard off >/dev/null || fail "control guard off was refused" ;;
+      *) echo "{\"seven_day\":{\"utilization\":$g}}" > "$STUB/limit" ;;
+    esac
+    turns+=" $g"
+    log+=$(loop run 2>&1 | grep 'usage guard')$'\n' # loop: the log is what run() writes at its turn; a call of guardtell() alone shows nothing of it
+  done
+  log=$(grep -v '^$' <<<"$log"); one=${log%%$'\n'---*} two=${log#*---$'\n'}
+  line='conveyor: picks held by the usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)'
+  [ "$(sed -n 1p <<<"$one")" = "$line" ] && [ "$(wc -l <<<"$one")" = 2 ] \
+    && [ "$(sed -n 2p <<<"$one")" = "conveyor: the usage guard no longer holds back the picks: the weekly reading is 30% of 60%" ] \
+    || fail "runs at readings and guard changes$turns (guard 50 first) did not log one start line, at 62, and one end line, at 30: $log"
+  line=${line//62%/70%}; [ "$(sed -n 1p <<<"$two")" = "${line//50%/60%}" ] \
+    && [ "$(sed -n 2p <<<"$two")" = "conveyor: the usage guard no longer holds back the picks" ] && [ "$(wc -l <<<"$two")" = 2 ] \
+    || fail "runs at reading 70 under guard 60, then with the guard off, did not log one start line and one end line: $log"
+}
+
+# Bug: health, which `foreman status` reads, did not say the guard held the picks. The reading at the guard gives
+# guard.said, with the reading, the guard and when picks resume; a reading under it gives null.
+t_guardhealth() {
+  setup "[$(issue 5 2026-01-01)]"
+  tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
+  loop control guard 50 >/dev/null || fail "guard 50 was refused"
+  echo '{"seven_day":{"utilization":62}}' > "$STUB/limit"
+  h=$(loop health) || fail "health failed: $h"
+  [ "$(jq -r .state <<<"$h")" = "paused by guard" ] \
+    && jq -er '.guard.said | startswith("picks held by the usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%")' <<<"$h" >/dev/null \
+    || fail "reading 62 at guard 50: no guard line in health: $(jq -c '[.state, .guard]' <<<"$h")"
+  echo '{"seven_day":{"utilization":30}}' > "$STUB/limit"
+  h=$(loop health) || fail "health failed: $h"
+  [ "$(jq -c '[.state, .guard.said]' <<<"$h")" = '["running",null]' ] || fail "reading 30 under guard 50: the guard line stayed: $(jq -c '[.state, .guard]' <<<"$h")"
+}

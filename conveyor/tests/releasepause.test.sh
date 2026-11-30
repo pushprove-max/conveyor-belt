@@ -71,6 +71,25 @@ t_releasepauselimits() {
   rppick 10; [ "$RPOUT" = "$RPX 0 false" ] || fail "paused, at 10 % with a guard of 50, the notes card $RPX was not picked: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: the paused pick judged the usage guard with a reading of the account set before `control account`
+# against the new control record, as its branch returned before the account check. Paused, guard 50, the record waiting
+# on X: given 10 %, read for account first, after the account became second, nothing is picked; given the same 10 %
+# with the record it was read for, X is.
+t_releasepauseacct() {
+  local old now
+  export XDG_CONFIG_HOME=$T/$CASE/config; mkdir -p "$XDG_CONFIG_HOME/conveyor" "$T/$CASE/acct1" "$T/$CASE/acct2"
+  jq -cn --arg a "$T/$CASE/acct1" --arg b "$T/$CASE/acct2" '{accounts: [{name: "first", configDir: $a}, {name: "second", configDir: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  setup '[]'; rpcards; nprec "$RPWAIT"
+  loop control pause > /dev/null && loop control guard 50 > /dev/null && old=$(loop control account first 2>/dev/null) \
+    && now=$(loop control account second 2>/dev/null) || fail "control pause, guard 50, account first or account second was refused"
+  fx_in 'locked pick "" 10 "" "$old"'
+  [ "$RC" = 0 ] && [ -z "$(grep -v '^conveyor:' "$T/$CASE/run.out" | grep -v '^wait$')" ] \
+    || fail "paused, given 10 % read for account first (pick \"\" 10 \"\" '$old') after the account became second, a card was picked: $(cat "$T/$CASE/run.out")"
+  fx_in 'locked pick "" 10 "" "$now"'
+  [ "$RC" = 0 ] && [ "$(grep -v '^conveyor:' "$T/$CASE/run.out")" = "$RPX 0 false" ] \
+    || fail "paused, given 10 % read for account second (pick \"\" 10 \"\" '$now'), the notes card $RPX was not picked: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the paused pick wrote for cards the pause holds before it kept the notes card alone: it gave back a
 # card blocked on its first build (TCRETRY) and blocked a split part that waits on a sibling shut without landing
 # (partshut()). Paused, with the record waiting on X: X is picked, Y keeps its blocked line and is not given back, and

@@ -222,13 +222,16 @@ def rate_at(m, when):
 
 def known(m):
     """The price row a model ID is priced at (the ID, or it with no [1m] and no date at its end, or an agy Gemini or
-    Claude slug with no effort at its end, through the pack's aliases), or None when the table has no row for it."""
+    Claude slug with no effort at its end, through the pack's aliases; a claude- ID is also tried with each dot between
+    two digits as a dash: claude-opus-5.5 is claude-opus-5-5), or None when the table has no row for it."""
     if not isinstance(m, str):
         return None
-    agy = re.sub(r"^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$", r"\1", m)
-    for c in (m, re.sub(r"\[[^]]*\]$", "", m), re.sub(r"-\d{8}$", "", re.sub(r"\[[^]]*\]$", "", m)), agy):
-        if canon(c) in PRICES:
-            return canon(c)
+    prices = globals()["PRICES"]  # dashboard_limit.py's table, run in this namespace: globals() names it for a linter
+    for x in dict.fromkeys((m, re.sub(r"(?<=\d)\.(?=\d)", "-", m) if m.startswith("claude-") else m)):
+        agy = re.sub(r"^((?:gemini|claude)-.+)-(?:low|medium|high|xhigh|max)$", r"\1", x)
+        for c in (x, re.sub(r"\[[^]]*\]$", "", x), re.sub(r"-\d{8}$", "", re.sub(r"\[[^]]*\]$", "", x)), agy):
+            if canon(c) in prices:
+                return canon(c)
     return None
 
 

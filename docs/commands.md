@@ -28,7 +28,14 @@
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
   on still holds it. `owner/repo#N` names an issue of another repository
-  (`gh issue view --repo`). A repository that gh cannot read counts as open, and Needs you names the issue.
+  (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
+  owner. A repository that gh cannot read counts as open, and Needs you names the issue. The line must start with
+  `Depends on:` exactly. A `Depends on:` line that is not a list of `#N`, and a line that names a `#N` and starts with
+  the words `depends on` in any other form, hold the issue until you edit that line on GitHub. Such a line can use a
+  different case, more than one space between the words, no colon or a space before the colon, or start with a `-`,
+  `*` or `+` list mark or with bold (`Depends on #N`, `Depends  on: #N`, `Depends on : #N`, `- Depends on: #N`,
+  `**Depends on:** #N`). `control release` does not release this hold. Conveyor does not read a line that has other
+  text before those words, such as `1. Depends on: #N`, so that issue does not wait.
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.
@@ -215,7 +222,9 @@ Tests:
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
-  ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge.
+  ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
+  request is open and the last one is merged, it says `pull request #<n> is already merged (<time>, by <who>)` and
+  does not fail. `<who>` is the Merge button, the loop, the release, or GitHub when it was merged on GitHub.
 - `lint` runs the pack's lint commands ([Lint](configuration.md#lint)) on the worktree it is called in. It reads the
   worktree as `git add -A` would stage it, so it sees an edit that is not staged and a file that is not tracked. It
   does not stage them and does not change the worktree or its index. It does add the content of the changed files to
@@ -286,6 +295,9 @@ Tests:
     model that the Board does not know, and `prices remove <model>` removes it.
   - `prices name <model> [<name>]` sets or removes the model's display name.
   - `prices alias <model> add|remove <id>` adds or removes another model ID for the model.
+  - `prices missing` prints the models that had no price at the loop's last check, one a line. These are the models
+    that Needs you counts. A price that you add shows in this list only after the loop's next check, but Rules, Model
+    prices can show the price before then. It prints nothing when no model was missing a price at that check.
 - `testrules` sets the test rules that file issues about test files (`conveyor/README.md`, Test rules).
 
 Declined findings:
@@ -364,8 +376,9 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
-  lands" is on, `yes` also pushes the commit. If that push does not end in 30 seconds, it is stopped. The commit
-  stays, and main's next push takes it.
+  lands" is on, `yes` also pushes the commit, through the project's pre-push hook. The push runs in the background,
+  so the command does not wait for the hook. The command names the push's log, in `pushlogs/` in the state folder.
+  If the push fails, the commit stays, and main's next push takes it.
 - `install <commit>` installs that commit read-only.
 - `take`: a project that follows main takes main's newest commit when it passes its check.
 - `wording adversarial|review` prints the review wording.

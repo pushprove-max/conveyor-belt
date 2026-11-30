@@ -22,7 +22,7 @@
 // whose control record has no depGuard), Split large issues (Off, Shadow or On; disabled the same way for a record with
 // no rules.split; under it, a row for each of its four limits in force, for a snapshot with packSplit), Settings by card group (Off, Shadow or On; disabled the same way for a record with no rules.pick; and each
 // seat's allowed models, each with a checkbox and its lowest and highest effort, and Save, for a snapshot with packPick), Self-heals
-// expiry (days), Automatic docs sweeps (On or Off), Card dollar limit and Issue dollar limit (Off or dollars; no row for a record without the limit). Landing
+// expiry (days), Automatic docs sweeps (On or Off), Card, Issue and Project daily dollar limit (Off, dollars or Other; no row for a record without the limit). Landing
 // and push: Push on landing (On or Off; disabled the same way for a record with no rules.push), Send landed cards to (Main or Pull
 // request, the record's landAs or else the pack's; disabled the same way for a record with no landAs), Merge PR
 // (Button, Release or Idle, the record's prMerge or else the pack's; disabled the same way for a record with no
@@ -100,7 +100,7 @@
   const SETS = [
     ['models', 'Models', 'Three roles work on each card: Builder, Reviewer and Judge.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
     ['capacity', 'Limits', 'How many cards and tests run at the same time.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores']],
-    ['picking', 'Which issues to build', 'Choose which issues enter the belt.', ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd']],
+    ['picking', 'Which issues to build', 'Choose which issues enter the belt.', ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'dayusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],
   ];
@@ -200,7 +200,7 @@
     if (!c) return null;
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     if (action === 'rules') {
-      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
+      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
     }
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']];

@@ -54,3 +54,15 @@ t_slicesendedoffmain() {
   grep -qxF 'conveyor: #7 is not closed: each of its slices has a landed line, but the landed commit of sB is not on main (old), so it is read as not landed' "$T/$CASE/run.out" \
     || fail "umbrellas() with sB landed off main (old) did not name #7 and sB in one line: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug caught: slice sA was retried and landed as cR, a later card of its entry, and an older engine trimmed sA's entry,
+# so no entry linked sA to cR, and #7 stayed open for good. cR's picked line names sA as its entry: #7 is closed.
+t_slicesendedretried() {
+  local h; endedsplit; h=$(git -C "$R" rev-parse HEAD)
+  grep -vF '"card":"sA"' "$ST/archive/ended.jsonl" > "$STUB/e.new" && mv "$STUB/e.new" "$ST/archive/ended.jsonl" || fail "sA's lines could not be taken out"
+  { endedline cR 0 picked '{"entry": "sA"}'; endedline cR 0 landed "$(jq -cn --arg h "$h" '{sha: $h}')"
+    endedline sB 0 landed "$(jq -cn --arg h "$h" '{sha: $h}')"; } >> "$ST/archive/ended.jsonl"
+  fx_in 'umbrellas "$(asked)"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] \
+    || fail "umbrellas() left #7 open though sA landed as cR (picked with entry sA) and sB landed (exit $RC): $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
+}

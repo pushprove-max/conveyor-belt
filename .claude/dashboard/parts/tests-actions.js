@@ -9,7 +9,7 @@
     section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING, ta,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
     actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
-    anyIssueUrl, noIssue, draw;
+    anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix;
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
 
@@ -266,10 +266,13 @@
 
   // ---- Recent actions: each kept action and each Optimize issue, newest first, collapsed until opened ----
   // A file named there opens its row: the search and the filter let it show.
-  function goto(file) {
+  function reveal(file) {
     const f = list(tests() && tests().files).find((x) => obj(x) && x.file === file), q = S.query.trim().toLowerCase();
     if (f && ((S.filter !== 'all' && !marks(f).some((m) => m[0] === S.filter)) || !shows(f, q))) { S.filter = 'all'; S.query = ''; }
-    S.open.add(file); S.keep = { act: 'open', file }; draw();
+    S.open.add(file);
+  }
+  function goto(file) {
+    reveal(file); S.keep = { act: 'open', file }; draw();
     const tr = Array.from(S.el.querySelectorAll('.tests-row')).find((r) => r.dataset.file === file);
     if (tr && typeof tr.scrollIntoView === 'function') tr.scrollIntoView({ block: 'nearest' });
     say(`Opened: ${file}`);
@@ -479,6 +482,29 @@
     did.append(h('p', 'board-head', 'What auto-file did'), ul);
     return did;
   }
+  // ---- an ask in the address, from Health's Flaky tests row (panels/health.js flakyTests()) ----
+  // ?filter=<a filter> (all, or a status of MARKS) shows only the files with that status; ?fixfails=<file> opens that
+  // file's row with its Fix failures preview, as the row's own button does (askIssue(draftFix)). Each is read once, for
+  // the project the address names (?repo=, none: the one shown), then cleared from the address; a value this page has
+  // no filter or file for is refused, named in the line.
+  function fromAddress() {
+    const p = S.ctx.param, filter = p('filter'), file = p('fixfails'), repo = p('repo');
+    if ((filter === null && file === null) || S.d.repo === null || !tests() || (repo !== null && repo !== S.d.repo)) return;
+    S.ctx.params({ filter: null, fixfails: null });
+    if (filter !== null) {
+      if (filter === 'all' || MARKS.some(([k]) => k === filter)) S.filter = filter;
+      else say(`Not shown: the address asks for the filter "${filter}", which the Tests page does not have.`);
+    }
+    if (file === null) return;
+    const f = list(tests().files).find((x) => obj(x) && x.file === file && x.removed !== true);
+    if (!f) { say(`Not opened: the Tests page has no test file ${file}.`); return; }
+    reveal(file);
+    if (!fixable(f).length) say(`No Fix failures for ${file}: no failure of it counts that a card's change did not cause.`);
+    // With Cards with no GitHub issue On (noIssue()), askIssue() starts a card at once: an address never does that,
+    // so the row opens and its own Fix failures button is the one press that starts it.
+    else if (noIssue()) say(`Opened: ${file}. Press Fix failures on its row to start a card with no GitHub issue.`);
+    else askIssue(draftFix, f, { act: 'issue-title', file, scroll: true });
+  }
   // The switch, saved as the other settings are: it shows as saved until a snapshot names it.
   function sendRule(key, args, v, said) {
     const was = inForce(key);
@@ -489,8 +515,8 @@
       section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
       copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
-      anyIssueUrl, noIssue, draw } = shared);
+      anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix } = shared);
     return { actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile };
+      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, fromAddress };
   });
 })();

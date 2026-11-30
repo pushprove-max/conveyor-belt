@@ -107,3 +107,24 @@ t_timesplancard() {
   loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "a second record-times filed the card again"
   [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 1 ] || fail "a second record-times filed a second card: $(cat "$T/$CASE/rt.out")"
 }
+
+# Bug it catches: a test command no plan fits (a pipe: no runner report, not one plain command, no script of the
+# project) got no plan, so the Tests page had no Record test times and the owner had only a README pointer. The plan
+# is `any`: record-times files one held card whose body names the test command and the README's section, and leaves the
+# pack as it was; a second action files no second card.
+t_timesplanany() {
+  local before p c='make test 2>&1 | tee test.log'
+  setup '[]'; tune --arg c "$c" '.test.command = $c | del(.test.list) | del(.test.report)'; ct_untimed
+  before=$(cat "$R/.conveyor/project.json")
+  p=$(loop snapshot --fresh | jq -c .health.timesPlan)
+  jq -e --arg c "$c" '.kind == "any" and .command == $c' <<<"$p" > /dev/null || fail "the snapshot's health has no any plan for the command $c: $p"
+  loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 || fail "record-times failed for the command $c: $(cat "$T/$CASE/rt.out")"
+  jq -e --arg c "$c" '.cards | length == 1 and (.[0] | .held == true and .card == null and .file == null
+    and (.body | contains("`" + $c + "`") and contains("\"Test file times\" in conveyor/README.md")))' \
+    "$ST/testactions/cards.json" > /dev/null || fail "no held card naming the command $c and the README section: $(cat "$ST/testactions/cards.json" "$T/$CASE/rt.out")"
+  [ "$(cat "$R/.conveyor/project.json")" = "$before" ] || fail "record-times changed the pack for the command $c"
+  # The guide the card's body points to says what the run above did.
+  pagesays_cputime conveyor/README.md 'When no plan fits it, such as a test command with a pipe, it files a held card with no GitHub issue.' "record-times filed a held card for the command $c"
+  loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "a second record-times filed the card again for the command $c"
+  [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 1 ] || fail "a second record-times filed a second card for the command $c: $(cat "$T/$CASE/rt.out")"
+}

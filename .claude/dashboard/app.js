@@ -205,14 +205,14 @@
   }
 
   // ---- what stops the loop, and dependencies: words the machine head, Projects and the Board share ----
-  // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for
-  // the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the loop paused itself (a sign-in
-  // failure: health's reason, shown beside this line), or null. Nothing for a loop that runs.
-  function pausedSaid(state, name, guard, reason) {
+  // One line for a loop that picks nothing: who paused it and how to start it again. name: the project, or null for the whole machine; guard: the weekly-limit guard's percent, or null; reason: why the
+  // loop paused itself (a sign-in failure: health's reason, shown beside it), or null; day: {spent: the snapshot's cost.today, limit: the rule dayusd, reading: the weekly percent the guard holds against}, a figure not a number left out. Nothing for a loop that runs.
+  function pausedSaid(state, name, guard, reason, day = {}) {
+    if (state === 'paused by daily limit') return `Paused: today's spend${num(day.spent) ? ` ${money(day.spent)}` : ''} reached 90% of the${num(day.limit) && day.limit > 0 ? ` ${money(day.limit)}` : ''} daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.`;
     const resume = name ? `Resume ${name}` : 'Resume all projects';
     if (state === 'paused' && reason) return `Paused by Conveyor for the reason shown. Fix it, then ${resume} to pick again.`;
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
-    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}. Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.`;
+    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you raise or turn off` : 'Raise or turn off'} "Pause at the weekly Claude limit" in Rules${num(guard) ? '' : ' to pick again'}.`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
     return null;
   }
@@ -731,7 +731,7 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-followups.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,

@@ -1,0 +1,19 @@
+[
+  {"id": "pause", "presses": 1, "undo": "resume", "key": "p"},
+  {"id": "resume", "presses": 1, "undo": "pause", "key": "p"},
+  {"id": "stop", "presses": 2, "undo": null, "key": "s"},
+  {"id": "machine-pause", "presses": 1, "undo": "machine-resume", "key": "a"},
+  {"id": "machine-resume", "presses": 1, "undo": "machine-pause", "key": "a"},
+  {"id": "full-test-push", "presses": 2, "undo": null, "key": "l"},
+  {"id": "push-now", "presses": 2, "undo": null, "key": "n"},
+  {"id": "full-test", "presses": 2, "undo": null, "key": "t"},
+  {"id": "merge-pr", "presses": 2, "undo": null, "key": "g"},
+  {"id": "retry", "presses": 2, "undo": null, "key": null},
+  {"id": "retry-fresh", "presses": 2, "undo": null, "key": null},
+  {"id": "fix", "presses": 2, "undo": null, "key": null},
+  {"id": "unblock", "presses": 1, "undo": "release", "key": null},
+  {"id": "close", "presses": 2, "undo": null, "key": null},
+  {"id": "approve", "presses": 2, "undo": null, "key": null},
+  {"id": "decline", "presses": 2, "undo": null, "key": null},
+  {"id": "release", "presses": 1, "undo": "hold", "key": null}
+]

@@ -6,10 +6,10 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, icon, idsOf,
+  let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, helpLine, icon, idsOf,
     follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
   const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
-    icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
+    helpLine, icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
   // The Control tab's parts are on Overview now: an old address to it opens Overview.
@@ -314,7 +314,8 @@
   }
   // While a project's snapshot is behind its card records (a part's behind, [{repo, at}]: its recordsNewer), what a
   // panel shows of that project is as of when the snapshot was made: one line a project under it (el) says so, "As of
-  // <time>, the belt has changed since." The line goes once no project is behind.
+  // <time>, the belt has changed since." The line goes once no project is behind. It is last in el but for the help
+  // lines the page put after it (helpLine), which stay.
   function behind(el, list) {
     const xs = (Array.isArray(list) ? list : []).filter((b) => b && typeof b.repo === 'string');
     let box = el.querySelector(':scope > .behind');
@@ -322,7 +323,9 @@
     const said = xs.map((b) => [b.repo, `As of ${when(b.at)}, the belt has changed since.`]), key = JSON.stringify(said);
     if (!box) { box = h('div', 'behind'); box.setAttribute('role', 'status'); }
     if (box.key !== key) { box.key = key; box.replaceChildren(...said.map(([r, t]) => { const p = h('p', 'hint'); p.append(tag(r), ` ${t}`); return p; })); }
-    if (el.lastElementChild !== box) el.append(box);
+    let last = el.lastElementChild;
+    while (last && last !== box && helpLine(last)) last = last.previousElementSibling;
+    if (last !== box) el.append(box);
   }
   // What needs attention on a tab: each of its panels may say how many things (attention(data) of its module).
   function attention(t) {

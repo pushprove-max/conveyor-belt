@@ -546,3 +546,37 @@ t_nopriceclose() {
   [ ! -e "$STUB/filed" ] && [ ! -e "$STUB/comments" ] || fail "the look filed or commented on another issue"
   [ "$(jq -c .filed "$ST/noprice.json")" = '[]' ] || fail "the closed issues are still on filed: $(jq -c .filed "$ST/noprice.json")"
 }
+# Bug: an issue on filed that was deleted on GitHub (HTTP 410) or is not found there (GraphQL's "Could not resolve to
+# an issue", gh's lowercase "issue was not found") could never be closed, so it stayed on filed, each look asked GitHub
+# to close it again and failed. The look takes each off filed, says so and returns 0; a second look asks GitHub
+# nothing. A close that fails another way (here, GitHub refuses it) still keeps its issue on filed.
+t_nopricegone() {
+  local n
+  setup '[]'; unset CONVEYOR_NOPRICE_CMD
+  jq -n '{filed: [{model: "m", issue: 100203, at: "2026-11-19T08:00:00Z"}, {model: "y", issue: 100205, at: "2026-11-19T08:00:02Z"},
+    {model: "z", issue: 100206, at: "2026-11-19T08:00:03Z"}]}' > "$ST/noprice.json"
+  # stub: each close asked is kept in close-tries; #100203 is deleted on GitHub, #100205 and #100206 are not found
+  # (gh's two messages for that), any other close is refused.
+  { echo 'echo "$3" >> "$STUB/close-tries"'
+    echo '[ "$3" != 100203 ] || { echo "HTTP 410: This issue was deleted (https://api.github.com/repos/o/r/issues/100203)" >&2; exit 1; }'
+    echo '[ "$3" != 100205 ] || { echo "issue was not found but GraphQL reported no error" >&2; exit 1; }'
+    echo '[ "$3" != 100206 ] || { echo "GraphQL: Could not resolve to an issue or pull request with the number of 100206. (repository.issue)" >&2; exit 1; }'
+    echo "echo 'GraphQL: Could not close the issue. (closeIssue)' >&2; exit 1"; } > "$STUB/close-cmd"
+  looks 'noprice'
+  for n in '100203 m' '100205 y' '100206 z'; do
+    grep -qx "conveyor: #${n% *}, the issue for the price of ${n#* }, is gone on GitHub: taken off the list" "$T/$CASE/out" \
+      || fail "the look did not say #${n% *} is gone on GitHub: $(cat "$T/$CASE/out")"
+  done
+  [ "$(jq -c .filed "$ST/noprice.json")" = '[]' ] || fail "an issue gone on GitHub is still on filed: $(jq -c .filed "$ST/noprice.json")"
+  # stub: every gh call of the second look is kept in gh-calls, then passed on to the case's gh stub.
+  mv "$STUB/gh" "$STUB/gh.real" && printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$STUB/gh-calls"' 'exec "$STUB/gh.real" "$@"' > "$STUB/gh" \
+    && chmod +x "$STUB/gh" || fail "the gh call log could not be set"
+  looks "NOPRICE_K='' && noprice"
+  [ ! -e "$STUB/gh-calls" ] || fail "a second look with the same models called GitHub: $(cat "$STUB/gh-calls")"
+  jq '.filed = [{model: "x", issue: 100204, at: "2026-11-19T08:00:01Z"}]' "$ST/noprice.json" > "$ST/np.new" && mv "$ST/np.new" "$ST/noprice.json" \
+    || fail "noprice.json was not written"
+  looks "NOPRICE_K=''; ! noprice"
+  grep -q '#100204, the issue for the price of x, could not be closed: GraphQL: Could not close' "$T/$CASE/out" \
+    && [ "$(jq -c '.filed | map(.issue)' "$ST/noprice.json")" = '[100204]' ] \
+    || fail "a close GitHub refused took #100204 off filed or was not reported: $(jq -c .filed "$ST/noprice.json") $(cat "$T/$CASE/out")"
+}

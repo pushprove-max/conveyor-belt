@@ -477,7 +477,7 @@ for l in "alpha: #41 waits on example/other#3 in another repository, which canno
   "alpha: #43 waits for #44, but the owner shut its card c0-44" \
   "alpha: the plugin commit abc123 was not taken: it failed its check" "alpha: the test rules matched 90 files, over the cap of 20 a day, so they filed none" \
   "alpha: the whole test fails on main (#42): serve, views" \
-  "alpha: 2 models the belt runs or offers have no price: claude-new-9, m; add them on the Board, Rules, Model prices" \
+  "alpha: 2 models the belt runs or offers have no price; add them on the Board (Rules, Model prices) or with conveyor.sh prices add or prices alias: claude-new-9, m" \
   "alpha: no lane takes test cards: 2 queued (Rules, Lanes)"; do
   grep -qxF "$l" <<<"$w" || fail "no line '$l': $w"
 done

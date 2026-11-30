@@ -36,6 +36,25 @@ test('Plan a run, a snapshot whose control guard changed and no run moved: the h
   assert.equal(guard(), 'would reach the guard; the run stops there');
 });
 
+// Bug it guards: a redraw keeps the slider on the page and gives it the handler of the new draw, which wrote the task
+// count, the arms table and Before you start into that draw's copies, off the page: the page and Start stayed at 50.
+test('Plan a run, the slider moved after a redraw (Codex alone ticked): the page and Start follow the new task count', async () => {
+  const w = await opened(BH.study());
+  const range = act(bp(w), 'plan-n');
+  act(bp(w), 'arm-codex-sol').click();
+  assert.equal(act(bp(w), 'plan-n'), range, 'the redraw keeps the slider');
+  range.value = '100'; range.dispatchEvent(new w.Event('input'));
+  const p = page(w);
+  assert.equal(text(p.querySelector('.bench-pn')), '100', 'the task count after slider input 100');
+  assert.equal(text(p.querySelector('.bench-pdet')), 'Shows a difference of 15 tasks (15%) or more', 'the difference after slider input 100');
+  assert.equal(text(p.querySelector('.bench-before .bench-hsub')), '3 arms × 100 tasks', 'Before you start after slider input 100');
+  assert.equal(p.querySelector('.bench-cmd').textContent, 'conveyor.sh bench swe 100 --arm conveyor --arm codex-sol --arm solo', 'the command after slider input 100');
+  w.reply = BH.reply('conveyor: run r20261109T170000-9 started');
+  act(bp(w), 'start').click();
+  const [sent] = w.posts.splice(0);
+  assert.deepEqual(sent.body.args, ['run', '100', '--arm', 'conveyor', '--arm', 'codex-sol', '--arm', 'solo'], 'Start after slider input 100');
+});
+
 // Bug it guards: Start is off while its answer is out (K.B.busy), so the redraw could not give it the focus back and the
 // focus fell to the page's body; the answer's redraw then found no control to focus.
 test('Plan a run, Start pressed from the keyboard: after the answer the focus is on Start again', async () => {

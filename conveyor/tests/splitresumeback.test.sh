@@ -98,6 +98,14 @@ t_splitresumebackownerafter() {
   jq -e '.held | index(100102) != null' "$ST/control.json" > /dev/null \
     || fail "splitcheck c8-7 7, after control hold 100102 once c7-7 was blocked: the owner's hold of the kept #100102 was dropped: $(jq -c .held "$ST/control.json")"
 }
+# The same with `unblock 100102 --hold` in place of the owner's hold: #100102 has no card, so the retry is refused.
+# Bug caught: the refused unblock took the withdrawal's note away, so c8-7 took #100102's hold for the owner's and
+# kept the kept slice held, though a refused unblock changes nothing.
+t_splitresumebackunblock() {
+  backretry '' 'loop unblock 100102 --hold > /dev/null 2>&1 && fail "unblock 100102 --hold, #100102 with no card, exited 0"'
+  jq -e '.held | index(100102) == null' "$ST/control.json" > /dev/null \
+    || fail "splitcheck c8-7 7, after a refused unblock 100102 --hold once c7-7 was blocked: the kept #100102 stays held: $(jq -c .held "$ST/control.json")"
+}
 
 # The same, and the loop picked the kept #100102 (a card of its own starts) before c7-7 runs. Bug caught: a withdrawal
 # that does not ask whether a card took a slice closed #100102, which does not stop that card, and built #7 whole beside

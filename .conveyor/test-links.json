@@ -78,6 +78,7 @@
     "conveyor/tests/portfix.test.sh"
   ],
   "conveyor/tests/landas.test.sh": [
+    "conveyor/tests/landaspush.test.sh",
     "conveyor/tests/mergeclose.test.sh",
     "conveyor/tests/prsync.test.sh",
     "conveyor/tests/pushrule.test.sh"

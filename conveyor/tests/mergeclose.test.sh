@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the issue close after the merge of the landing pull request (lib/push.sh prmerge, mergeone), when
-# GitHub refuses the engine's close. Its cases call la_prstub(), la_land() and la_eng(), defined in landas.test.sh: the
+# GitHub refuses the engine's close, and a merge asked when none is open. Its cases call la_prstub(), la_land() and la_eng(), defined in landas.test.sh: the
 # runner sources every area file. .conveyor/test-links.json links landas.test.sh to this file, so a change to those
 # helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -47,4 +47,46 @@ t_mergeclosedopen() {
   [ "$(mc_issueline | jq -r '.[0]')" = fail ] || fail "prmerge owner (close refused, issue still OPEN): card 1's issue line is not fail: $(mc_issueline)"
   grep -q 'issue #1 was not closed after the merge: .*Could not close the issue' <<<"$err" || fail "prmerge owner (close refused, issue still OPEN) did not give GitHub's reason on stderr: $err"
   ! grep -q 'was not closed' <<<"$out" || fail "prmerge owner (close refused, issue still OPEN) printed the failure on stdout: $out"
+}
+# The merge by <who> (prmerge, as `conveyor.sh pr merge` calls it with button and the release with release) with no
+# pull request open from LANDING and $LANDPR as <json> (empty: no file): prints "<exit>|<stdout>|<stderr>", and fails
+# when a merge was asked of GitHub.
+mc_none() { # <who> <json>
+  local f out rc=0
+  f=$(la_rec eval 'echo "$LANDPR"'); rm -f "$f" "$STUB/pr-calls"
+  [ -z "$2" ] || printf '%s\n' "$2" > "$f"
+  out=$(la_eng prmerge "$1" 2>"$T/$CASE/prmerge.err") || rc=$?
+  ! grep -q '^pr merge' "$STUB/pr-calls" 2>/dev/null || fail "prmerge $1 with \$LANDPR $2 asked GitHub for a merge: $(cat "$STUB/pr-calls")"
+  printf '%s|%s|%s' "$rc" "$out" "$(cat "$T/$CASE/prmerge.err")"
+}
+# Issue 1998. Bug it catches: a Merge click after the owner's first click had merged #1994 found no open pull request
+# and said "nothing merged" with exit 2, so a merge that worked read as a failure; and each of $LANDPR's merged shapes
+# must name who merged it: the Merge button, the loop (idle), the release, or GitHub (merged there: no merge of ours
+# recorded, or our last one refused).
+t_mergealready() {
+  local got t=2026-11-30T11:49:56Z x
+  setup '[]'; la_prstub
+  for x in "button|{\"result\":\"merged\",\"by\":\"button\",\"time\":\"$t\"}|the Merge button" \
+    "idle|{\"result\":\"merged\",\"by\":\"idle\",\"time\":\"$t\"}|the loop" \
+    "release|{\"result\":\"merged\",\"by\":\"release\",\"time\":\"$t\"}|the release" \
+    "null|null|GitHub" \
+    "refused|{\"result\":\"refused\",\"by\":\"button\",\"time\":\"$t\"}|GitHub"; do
+    got=$(mc_none button "{\"number\":1994,\"url\":null,\"merged\":\"$t\",\"closed\":\"$t\",\"merge\":$(cut -d'|' -f2 <<<"$x")}")
+    [ "$got" = "0|conveyor: pull request #1994 is already merged ($t, by $(cut -d'|' -f3 <<<"$x"))|" ] \
+      || fail "prmerge button, no pull request open, \$LANDPR #1994 merged at $t with merge $(cut -d'|' -f1 <<<"$x"): exit|stdout|stderr was $got"
+  done
+}
+# Issue 1998. Bug it catches: a Merge with no open pull request read as success when $LANDPR records none merged (no
+# file, one closed unmerged, one unreadable): nothing was merged, so it must still exit 2 with the message it gave. And
+# the release's merge (prmerge release, release-prep.sh) read a stale $LANDPR, #1994 merged, as its own merge after the
+# pull request it checked, #1995, was closed unmerged before prsync() saw it: the release then tagged with nothing merged.
+t_mergenoneopen() {
+  local got x msg='conveyor: no pull request from conveyor/landing into main is open; nothing merged'
+  setup '[]'; la_prstub
+  jq -n '{number: 1995, head: "conveyor/landing", base: "main", title: "t", body: "b", state: "CLOSED"}' > "$STUB/pr.1995"
+  for x in 'button|' 'button|{"number":1994,"url":null,"merged":null,"closed":"2026-11-30T11:49:56Z","merge":null}' 'button|not json' \
+    'release|{"number":1994,"url":null,"merged":"2026-11-30T11:49:56Z","closed":"2026-11-30T11:49:56Z","merge":{"result":"merged","by":"button","time":"2026-11-30T11:49:56Z"}}'; do
+    got=$(mc_none "${x%%|*}" "${x#*|}")
+    [ "$got" = "2||$msg" ] || fail "prmerge ${x%%|*}, no pull request open (#1995 closed unmerged), \$LANDPR '${x#*|}': exit|stdout|stderr was $got"
+  done
 }

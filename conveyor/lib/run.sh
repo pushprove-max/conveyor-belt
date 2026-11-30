@@ -460,7 +460,7 @@ turnopen() {
   [ -z "$lim" ] || [ "$cap" -le "$lim" ] || cap=$lim
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
   pct=''; [ -z "$guard" ] || pct=$(guardread "$ctl" ask | jq -r '.pct // empty')
-  now=$(DAYNOTE=1 state "$ctl" "$pct") # DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh)
+  now=$(DAYNOTE=1 state "$ctl" "$pct"); guardtell # DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh); guardtell: the guard's hold, in the loop log as it starts and ends (lib/control.sh)
 }
 # The loop's own cards that ended, or stuck, since the last turn, in run()'s own variables (mine, took, kids), then the
 # other open cards whose process is gone (revive()), and with the control record at stop, the loop's own cards. A card

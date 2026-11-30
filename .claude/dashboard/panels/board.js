@@ -62,7 +62,7 @@
   const LONG = 8;       // a Held group longer than this starts closed
   const PAGE = 100;     // a column shows this many cards, then more on a click (the owner's figure for the Board)
   const STATES = {
-    running: ['Running', 'ok'], paused: ['Paused', 'warn'], 'paused by guard': ['Paused by guard', 'warn'],
+    running: ['Running', 'ok'], paused: ['Paused', 'warn'], 'paused by guard': ['Paused by guard', 'warn'], 'paused by daily limit': ['Paused by daily limit', 'warn'],
     stopped: ['Stopped', 'bad'], 'control record unreadable': ['Settings not read', 'bad'],
   };
   const COLS = [['held', 'Held (not built)'], ['queue', 'Queue (builds next)']];
@@ -76,7 +76,7 @@
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(),  // the parents whose row of parts is open
-    merged: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null, since: this clock's}), off the page (mergeCtl)
+    merged: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null}), off the page (mergeCtl)
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer shows at most this long while no snapshot has its mode
 
@@ -206,6 +206,7 @@
   };
   // A panel's line, empty until an action there says something.
   const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
+  const doneText = (action, said) => (action === 'merge-pr' && said ? said : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already)
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time: while an
   // action is out, the board's controls are off and no other is sent, so a second click cannot resend what the first
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
@@ -238,8 +239,7 @@
         if (here) heard(rec, ms); else keepFor(to, rec, ms);
         window.DASH_APP.control.answered(hear, to, rec, ms);
       }
-      // The build machine's own reply is shown only when the action failed.
-      tell('Done. The Board shows it in about a minute.', here && undo ? () => undo(to) : null);
+      tell(doneText(action, said), here && undo ? () => undo(to) : null);
       if (done && here) done(Number.isFinite(at) && at > 0 ? at * 1000 : null);
       return true;
     })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
@@ -356,7 +356,7 @@
     else if (d.commit) S.ctx.tip(chip, `${word}: Conveyor started on its code of commit ${d.commit.slice(0, 7)}`);
     if (st === d.state && d.reason) state.append(h('span', 'board-from', d.reason));
     // Paused or stopped: who did it and how to start it again, in one line.
-    const why = S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null);
+    const why = S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null, { spent: d.todayUsd, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null });
     if (why) state.append(h('span', 'board-paused', why));
     el.append(state);
     // Each control names the project it acts on, and Stop now its cost: how many cards in progress it sends back to
@@ -564,7 +564,7 @@
     else {
       const list = h('ul', 'board-cards');
       list.setAttribute('aria-labelledby', head.id);
-      col.append(list);
+      col.append(list, h('div', 'board-followups'));  // the queued follow-up cards with no issue (followGroups)
     }
     if (key === 'held' || key === 'queue') {
       col.addEventListener('dragover', (e) => {
@@ -650,7 +650,7 @@
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now
     fit();
   }
-  // The Board panel: the row that filters, the split, the tab's line and the columns.
+  // The Board panel: the row that filters, the splits (open issues, follow-ups()), the tab's line and the columns.
   function cards(el, motion) {
     const h = S.ctx.h;
     if (!el.querySelector('.board')) {
@@ -660,9 +660,9 @@
       el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(), board,
         h('p', 'foot', 'Drag a card between Held and Queue, or onto a queued card to put it first. On a card, the arrow keys do the same.'));
     }
-    const before = boxes(el, motion);
+    const before = boxes(el, motion), fu = followups();
     rows(el.querySelector('.board-viewbar'), viewParts());
-    rows(el.querySelector('.board-counts'), [split()]);
+    rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean));
     const pa = el.querySelector('.board-parents'), pf = parents();
     pa.hidden = pf.hidden;
     rows(pa, Array.from(pf.children));
@@ -682,13 +682,16 @@
       } else {
         // The Queue, the one column but Held.
         const list = col.querySelector('.board-cards');
-        const none = () => (filtering() && raw[k] && raw[k].length ? unmatched('li', UNMATCHED[k]) : queueEmpty(raw.held));
-        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()])); lock(list); }, PAGE, old);
+        // "Nothing queued", but not over a follow-up card to build next (soon); filtered, "no match" when one is hidden.
+        const fg = followGroups(fu), soon = fg.some((g) => g.dataset.group === 'followups-next'), listed = (raw[k] || []).length + fu.next.length + fu.held.length;
+        const none = () => (filtering() && listed ? unmatched('li', UNMATCHED[k]) : soon ? null : queueEmpty(raw.held));
+        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()].filter(Boolean))); lock(list); }, PAGE, old);
+        rows(col.querySelector(':scope > .board-followups'), fg); one(col.querySelector('.board-head'), col.querySelector('.board-head > .chip'), queueChip(fu));
       }
       // The group of issues built and waiting for a deploy, under Queue: kept in place too, with Show more over it.
       one(col, col.querySelector(':scope > .board-built'), k === 'queue' ? built() : null);
       if (old && old !== more) old.remove();
-      if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-built'));
+      if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-followups, :scope > .board-built'));
       // Held counts its held cards with no GitHub issue too.
       const n = (got || []).length + cards.shown.length, of = (raw[k] || []).length + cards.all.length;
       S.ctx.setText(col.querySelector('.board-head .panel-count'), n === of ? String(n) : `${n} of ${of}`);
@@ -728,12 +731,12 @@
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
     // A merged pull request stays off until a snapshot begun at or after the merge's answer (with no time, the next)
-    // no longer lists it, or, after CTL_HOLD_MS, until any snapshot: the collector can date a snapshot after the merge
-    // that still read it open (#1932).
+    // no longer lists it. An ok Merge means merged (or merged already), so no time brings it back: the collector can
+    // date a snapshot after the merge that still read it open (#1932), for minutes (#1998).
     const m = S.merged, lp = view.landingPr;
     if (m && m.repo === view.repo) {
       const gone = !(lp && typeof lp === 'object' && lp.number === m.number);
-      if ((gone && (m.at === null || (read !== null && read >= m.at))) || Date.now() - m.since >= CTL_HOLD_MS) S.merged = null;
+      if (gone && (m.at === null || (read !== null && read >= m.at))) S.merged = null;
     }
     if (S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor) { S.turned = true; draw(undefined, true); return; }
     // An answer shows until a snapshot begun at or after it has its mode, or, after CTL_HOLD_MS, until one begun at or
@@ -751,13 +754,10 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
-  Object.assign(shared, window.DASH_APP.use('board-rows', shared));
-  Object.assign(shared, window.DASH_APP.use('board-filters', shared));
-  Object.assign(shared, window.DASH_APP.use('board-push', shared));
-  Object.assign(shared, window.DASH_APP.use('board-cards', shared));
+  ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;
@@ -783,7 +783,7 @@
     // like any other when an answer is still shown or a snapshot was turned away: cap 4 answered, a cap-3
     // snapshot begun before it, then a fresh one equal to that after cap was set back to 3 elsewhere shows 3, and the
     // next raise sends 4. The same snapshot read again changes nothing. So is one while a merged pull request is held
-    // off (S.merged): one begun after the hold still listing it brings it back.
+    // off (S.merged): one begun at or after the merge's answer that no longer lists it ends the hold.
     same(el, d, ctx) {
       const read = readOf(ctx.project(d), ctx);
       if ((S.ctl || S.turned || S.merged) && read !== S.read) render(id)(el, d, ctx);

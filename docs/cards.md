@@ -107,7 +107,12 @@ GitHub account that Conveyor uses (the account gh is signed in as). Conveyor rea
 line releases the issue only when one of these two accounts added it. A line that another person added does not
 release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
 new line counts as a correction of a line that another person wrote when each word differs by at most one letter
-or digit, or by two letters that changed places. A word that is added or removed makes a new line, so a
+or digit (added, removed or changed, or two that changed places), or by two removed letters. When two letters are
+removed, the word keeps more letters than it loses, or it loses only letters that are the same as the letter next to
+them, and it loses a first letter only when that letter is the same as the letter next to it. So `xowner`, `owenerr`,
+`aaowner` and `owner` are the same word, and so are `mmss` and `ms`, but `disapproved` and `approved` are not, and neither are
+`unmeasured` and `measured`, `No NNTP` and `NNTP`, `ms` and `hr`, `11` and `22` or `10000` and `100`. A
+word that is added or removed makes a new line, so a
 `Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
 edits the text after the line is
 added, the issue is held again. A later edit by one of these two accounts, such as a typo fix, does not release it. To
@@ -119,20 +124,33 @@ or `unrelated` before the risk in the same sentence also cancels it across an `o
 change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
 run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
 sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
-a code fence, a rule or a line that starts with a label such as `Guards:` starts a new one. A line that starts with
-emphasis, such as `*when security checks run*.`, does not. An
-`and`, a `but`, a semicolon or a word that gives a reason (`because`, `unless`, `while`, `whereas`, `although`,
-`though`) stops the denial. So `This fix does not retry failed writes because retrying can cause data loss.` and `The
-new worker won't because retrying can cause data loss.` name a risk. The denial does not stop in two cases. A `not`
+a code fence, a rule or a line that starts with a label such as `Guards:` or `**Guards:**` starts a new one. The
+line under a heading also starts a new one. Bold text that goes on past its colon, such as `**Security: Check
+failed**`, is no label, so it stays in the sentence above. Inside a code fence, no line is a heading, a label or a
+list item, so the lines in the fence stay one text. A line that starts with
+emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
+before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
+code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark
+in it ends a sentence, stops or starts a denial, or gives a reason. So `This fix prevents data loss after the log says
+"Write failed. Do not retry."` names a risk, and a code span such as `data.loss` is no risk. An `and`, a `but`, a semicolon outside a quote or a code span or a word that starts a reason or a condition of its own (`because`, `unless`, `while`,
+`whereas`, `although`, `though`) stops the denial. So `This fix does not retry failed writes because retrying can
+cause data loss.`, `The new worker won't because retrying can cause data loss.` and `This fix does not restore the
+backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
 or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
-option not because security is at risk but because the name is misleading.` And a reason inside a `that`, `which` or
-`where` part of what is denied is denied with it: `This change does not alter the steps that run while security
-checks are active.` and `This cache fix does not change the rule that rejects writes unless the security check
-passes.` name no risk. A `because` after such a part still stops the denial: `This fix does not retry writes that
-fail because retrying can cause data loss.` names a risk. A `because` inside a quote does not stop it: `This cache fix
+option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
+denial: `This change does not touch the cache even while security checks run.` names no risk. A `because` part that a
+`but because` follows, with no comma after it, is the reason that the sentence denies: `This job does not run because
+a security check passes but because the timer expires.` names no risk. A `but because` with a comma after it starts a
+new claim, so `This fix does not retry failed writes because retrying can cause data loss, but because the timer is
+shared, it leaves the schedule alone.` names a risk. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
+`This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
+`because` after such a part still stops the denial: `This fix does not retry writes that
+fail because retrying can cause data loss.` names a risk. So a `because` inside a quote does not stop it: `This cache fix
 does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
 is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
-(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. When any other quote mark is in the sentence, the `because`
+(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. A backslash escapes the character after it, as in
+JSON text: `\\` is a backslash, and an escaped quote mark (`\"`) does not start or end a quote but counts as another
+quote mark. When any other quote mark is in the sentence, the `because`
 does not stop the denial, and the issue waits for `Benefit approved:`. An `and` in a list of the things the sentence denies does not stop it: `This
 change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
 the comma is
@@ -1011,10 +1029,15 @@ A push that fails is one of two kinds:
   also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
   the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
-  paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push when a card lands is off. Then they name the fix card, and Needs you shows the
-  hook's last lines. While the fix card is on the belt, the Board's Health tab names it in the Last push row.
+  paused and has not started the fix card, when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the
+  hook's last lines. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
+
+With the rule Land as set to `pr`, Conveyor reads the branch `conveyor/landing` on the remote after `git push` and before
+it opens or updates the pull request. When that branch is not at the pushed commit, for example when a `pushurl` sends
+the push to another repository, the push fails as `transport`. The reason names the commit the branch is at and the
+commit it must hold. Conveyor makes no pull request call, and the push is still owed.
 
 When the pre-push hook fails and its output names test files as failed, Conveyor first runs each of those files
 alone, once, on the same commit, with `test.fileCommand`, as a card's Test step runs a file. When each file passes

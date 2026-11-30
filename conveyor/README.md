@@ -178,7 +178,12 @@ pack's `push.prMerge`; `default` clears it): who merges that pull request ([Merg
 
 `conveyor.sh control dep-guard on|off` sets the dependency guard (`depGuard` in the record; a record saved before it
 reads as on). On, an issue is never picked while an issue its `Depends on:` lines name is open, nor while a follow-up
-filed from one is: a release, the order list and a retry do not change that. Off, `conveyor.sh control force <issue>`
+filed from one is: a release, the order list and a retry do not change that. A review follow-up with no GitHub issue
+waits on each open issue that its parent issue's `Depends on:` lines name. These lines are read at each pick, so a line
+added to the parent after the follow-up was filed holds it too. It also waits while the parent's body cannot be read, or
+while the parent has a `Depends on:` line that is not a list of `#N`. `conveyor.sh foreman status` shows such a wait as
+`waiting: <card> on #<n> (from #<parent>)`, or as `waiting: <card> on the Depends on: lines of #<parent>, which do
+not read`. Off, `conveyor.sh control force <issue>`
 adds the issue to `forced`, and it is picked despite its open dependencies; it leaves `forced` once a card of it has
 landed or its issue is closed. With the guard on, `control force` is refused (exit 2) and changes nothing; a forced
 issue waits again while the guard is on.
@@ -195,7 +200,7 @@ confirmed stays confirmed. A new record has `onboarded` null, and the Board show
 ([Set up a new repository](../docs/board.md#set-up-a-new-repository)). A rule that the list does not name opens the
 setup again, at that rule's step.
 
-`conveyor.sh control depends <issue> add|remove <issue>...` (the Board's "Depends on…", on the Control and Rules tabs)
+`conveyor.sh control depends <issue> add|remove <issue>...` (the Board's "Depends on…", in the Held and queued issues panel on the Overview tab)
 changes the issue's `Depends on:` line on GitHub, through `gh-write`; the control record is not touched. add puts the
 numbers on the body's last `Depends on:` line, or writes `Depends on: #N` at the end of the body; remove takes them off,
 and drops a line left with none; the rest of the body is kept byte for byte. It is refused (exit 2), with nothing
@@ -1090,6 +1095,14 @@ command; other commands still run. The refusal tells the session to narrow to on
 output it has, or to stop and report what it knows. The card's test step still runs the tests before the card lands. Not counted: a command that sets its own EXIT trap, and a test run from a
 script or `bash -c` text.
 
+### The session deadline
+
+A card's build or fix session runs under the pack's `tunables.buildTimeout`. When that time ends, the session stops
+and the card is blocked with no result. So the guard refuses a command whose `timeout` lets it run until the session
+ends or after it, and the refusal gives the seconds left. It also refuses a `timeout` duration it cannot read, such as
+`timeout $T`, and a duration of 0. The guard does not check a command with no `timeout`, a wait loop, or a `timeout`
+in script text.
+
 ### Test file times
 
 Conveyor records the clock seconds and the CPU seconds of each test file it runs, and the Board's Tests page shows
@@ -1133,6 +1146,11 @@ beside it and wraps each file's run, putting the helper's line in that log befor
 ./testtime.sh "$f" -- <the file's command> > "$out" 2>&1; rc=$?
 cat "$out"; grep '^TESTRUN sec' "$out" >> "$CONVEYOR_TEST_LOG/<its log>"
 ```
+
+When the last card test runs recorded no test times, **Record test times** in the Board's Health does what fits your
+test command (`test-settings record-times`, below). When no plan fits it, such as a test command with a pipe, it
+files a held card with no GitHub issue. The card names the test command and asks to change it so that it prints the
+times. Release the card when you agree.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
@@ -1389,8 +1407,9 @@ checks its own value (a UTC time, or `clear`) and changes no pack. The Board sav
   recorded no test times. It sets the pack's `test.report` to the report that `setup` knows for the test command
   (`kind` `report`); or wraps a test command that runs one test file in `conveyor/tools/testtime.sh`, as `cpu-time`
   does (`wrap`); or, for a test command that runs a script of the project, files a held card with no GitHub issue whose
-  body gives the steps to wrap each file's run (`card`). Release the card with `control release <card id>`. With no
-  plan, or the same card waiting, it changes nothing and says so.
+  body gives the steps to wrap each file's run (`card`); or, for any other test command, files a held card with no
+  GitHub issue whose body names the test command and the section "Test file times" (`any`). Release the card with
+  `control release <card id>`. With no test command, or the same card waiting, it changes nothing and says so.
 - `test-settings history-start <UTC time | clear>`: the time, such as `2026-11-21T00:00:00Z`, from which the Tests
   snapshot, the test rules and the facts the Tests judge is given count runs, failed steps and flaky entries. Older
   ones are kept and not counted. `clear` counts every run again.

@@ -18,6 +18,8 @@
     return out;
   }
   window.DASH_APP.control.back = back;
+  // A card's place in the control record's order: place() of parts/app-followups.js, which /units uses too.
+  window.DASH_APP.control.place = window.DASH_FOLLOWUPS.place;
   // A control record one tab of the page was answered with goes to the page's other open tabs as well (BroadcastChannel),
   // where each panel hears it as one from another panel (control.answered): so an Undo there that sends a whole order
   // checks it against the newest pins, not against those of that tab's last snapshot, and a whole order starts from

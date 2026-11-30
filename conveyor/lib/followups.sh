@@ -651,7 +651,8 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
   block "$1" "$2" "$3" "$l$5${4#"$l"}" post
 }
 
-# The session left no change. If its reply ends with an ALREADY-DONE line and the worktree is untouched, one review
+# The session left no change. If its reply ends with an ALREADY-DONE line (its last line before a trailing `## Done
+# when` section, as the rules place it) and the worktree is untouched, one review
 # confirms that main already does what the issue asks, and on its GO the issue is closed with that line and the
 # card's closing line is `closed`. A DONE-OUTSIDE line (the issue asks for no change to a tracked file, and the session
 # did its work outside the repository: records in the state folder, issues filed) goes to one review the same way
@@ -691,7 +692,7 @@ nochange() { # <card> <issue> <worktree> <brief>
     clean "$wt"; return
   fi
   r=$(lastreply "$wt.out" whole)
-  said=$(grep -v '^[[:space:]]*$' <<<"$r" | tail -n 1)
+  said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac
   [ -n "$k" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] \
     || { ncblock "$c" "$n" "$wt" "$NOCHANGE" "$why"; return; }
