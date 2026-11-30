@@ -72,21 +72,22 @@
     return K.table(['', 'Arm', 'State', ['$ / task', 'r'], ['Min / task', 'r'], ['Kept results', 'r']], arms.map((a) => armRow(a, n)), 'bench-planarms', (tr, i) => { tr.dataset.arm = arms[i].name; });
   }
   // The arms and the tasks. The slider changes the figures it moves in place (moved: Before you start), never the
-  // whole page: a page drawn anew would take the slider from under the pointer that drags it.
+  // whole page: a page drawn anew would take the slider from under the pointer that drags it. The handler finds the
+  // figures in the slider's box on the page (at): a redraw keeps the slider and its box and gives the slider the handler
+  // of the new draw (parts/app-parts.js carry), whose own nodes are copies off the page.
   function armsBox(n, moved) {
     const max = K.setSize(), bar = (v) => K.bar(Math.max(0.04, 1 - K.noised(v) / v));
     const s = K.box('Arms', 'Ready arms can start now. The others need a check first (1 small task each).');
-    let tbl = armsTable(n), b = bar(n);
     const range = h('input'), line = h('div', 'bench-row bench-space bench-small'), pn = h('b', 'bench-pn', String(n)), shows = h('span', 'bench-muted bench-pdet', showsSaid(n));
     range.type = 'range'; range.min = '1'; range.max = String(max); range.value = String(n); range.dataset.act = 'plan-n'; range.setAttribute('aria-label', 'Tasks to run');
-    range.addEventListener('input', () => {
-      const v = Math.max(1, Math.min(max, Math.round(Number(range.value)) || 1)), t = armsTable(v), nb = bar(v);
-      K.B.plan.n = v; pn.textContent = String(v); shows.textContent = showsSaid(v);
-      tbl.replaceWith(t); tbl = t; b.replaceWith(nb); b = nb;
-      moved(v);
+    range.addEventListener('input', (e) => {
+      const r = e.currentTarget, at = r.closest('.bench-box'), v = Math.max(1, Math.min(max, Math.round(Number(r.value)) || 1));
+      K.B.plan.n = v; at.querySelector('.bench-pn').textContent = String(v); at.querySelector('.bench-pdet').textContent = showsSaid(v);
+      at.querySelector('.bench-planarms').replaceWith(armsTable(v)); at.querySelector(':scope > .bench-bar').replaceWith(bar(v));
+      moved(v, at);
     });
     line.append(K.add(h('span'), ['Run the first ', pn, ' tasks of the pinned order']), shows);
-    s.append(tbl, h('h3', 'bench-h', 'Tasks'), line, range, b);
+    s.append(armsTable(n), h('h3', 'bench-h', 'Tasks'), line, range, bar(n));
     return s;
   }
   // The smallest and the largest gap between neighbouring Conveyor versions in the last study, each on the tasks both
@@ -199,9 +200,9 @@
     if (!K.hist()) return [top, K.reading('the arms')];
     const p = planOf(), n = Math.max(1, Math.min(K.setSize(), Math.round(K.num(p.n) || 1)));
     p.n = n;
-    let right = before(n);
-    const left = armsBox(n, (v) => { const nb = before(v); right.replaceWith(nb); right = nb; });
-    return [top, K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), K.grid('main', left, right)];
+    // Before you start beside the slider's box on the page (at), not this draw's copy (armsBox).
+    const left = armsBox(n, (v, at) => at.parentElement.querySelector(':scope > .bench-before').replaceWith(before(v)));
+    return [top, K.add(h('div', 'bench-grid bench-g-3'), Object.entries(QS).map(question)), K.grid('main', left, before(n))];
   }
   window.DASH_APP.part('bench-plan', function (shared) {
     K = shared;
