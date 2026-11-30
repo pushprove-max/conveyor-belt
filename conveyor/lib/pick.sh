@@ -496,10 +496,10 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   m=''
   check && c=$(ctl) || return 1
   [ -z "$issues" ] || { adopt "$issues" && rehold "$issues"; } || return 1
-  s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh)
-  # The accounts changed since the loop read the record: its reading is another account's; the next turn reads again.
-  # The same record is not read again: no jq for it (#1542).
+  # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
+  # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
+  s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh)
   # No list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   [ -n "$issues" ] || { echo wait; return 0; }
   # The lanes (above). With a free lane that has kinds, what it starts hangs on the kinds queued: the release limit is
