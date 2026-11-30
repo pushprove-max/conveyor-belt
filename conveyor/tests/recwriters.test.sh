@@ -227,7 +227,8 @@ t_recnochecked() {
   setup "[]"
   rm -f "$ST/cards.jsonl.checked"
   fx_in 'printf "%s\n" "$(qrec 1)" "$(qrec 2)" | skipunknown 2> "$T/$CASE/err"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$(qrec 1; qrec 2)" ] \
+  # cmp, not $(...): command substitution drops trailing newlines, so a blank line added after the records would pass.
+  [ "$RC" = 0 ] && cmp -s <(qrec 1; qrec 2) "$T/$CASE/run.out" \
     || fail "skipunknown with no $ST/cards.jsonl.checked, given the records of c0-1 and c0-2, did not pass them through (exit $RC): $(cat "$T/$CASE/run.out")"
   [ ! -s "$T/$CASE/err" ] || fail "skipunknown with no $ST/cards.jsonl.checked, given the records of c0-1 and c0-2, wrote to stderr: $(cat "$T/$CASE/err")"
 }
