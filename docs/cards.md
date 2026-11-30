@@ -139,7 +139,9 @@ shared, it leaves the schedule alone.` names a risk. And a reason inside a `that
 fail because retrying can cause data loss.` names a risk. A `because` inside a quote does not stop it: `This cache fix
 does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
 is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
-(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. When any other quote mark is in the sentence, the `because`
+(`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. A backslash escapes the character after it, as in
+JSON text: `\\` is a backslash, and an escaped quote mark (`\"`) does not start or end a quote but counts as another
+quote mark. When any other quote mark is in the sentence, the `because`
 does not stop the denial, and the issue waits for `Benefit approved:`. An `and` in a list of the things the sentence denies does not stop it: `This
 change does not address latency and data loss caused by write errors.` names no risk. A comma stops it too, unless
 the comma is

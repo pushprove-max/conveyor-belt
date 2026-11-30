@@ -324,3 +324,23 @@ t_benefitowner() {
     "$STUB/issues.json" 2>&1) || bad="the pick list could not be read: $(cat "$T/$CASE/run.out")"
   [ -z "$bad" ] || fail "$bad"
 }
+# Bug: a backslash-escaped quote mark inside a quote (JSON text in an issue) closed the quote, so the gate read the
+# quote's tail, `because the security check rejected it`, as the reason for the denied act and freed the issue. The
+# first two bodies (a review's proof input, and the same with ' marks) fail when an escaped mark closes the quote;
+# the third fails when an escaped mark opens a quote, which then ends at the real opening mark before `Write`; the
+# fourth fails when an escaped backslash before the real closing mark keeps the quote open.
+t_benefitescaped() {
+  local a=$'Speed up the cache.\n\nNo live case known. This cache fix does not change the JSON warning that '
+  local -a body=("${a}reads \"Write failed with \\\"access denied because the security check rejected it\\\"\"." \
+    "${a}reads 'Write failed with \\'access denied because the security check rejected it\\''." \
+    "${a}logs \\\"test mode\\\" as \"Write failed because the security check rejected an unexpected \\\" character\" or \"Invalid \\\"\"." \
+    $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log "C:\\\\" because retrying can cause data loss.')
+  local -a want=(true true true false)
+  setup '[]'
+  fx_in 'jq -cn --args "$BENEFIT \$ARGS.positional[] | {body: .} | benefitwait" "${body[@]}"'
+  local -a got; mapfile -t got < "$T/$CASE/run.out"
+  local i
+  for i in "${!body[@]}"; do
+    [ "${got[i]:-}" = "${want[i]}" ] || fail "benefitwait on body $(jq -Rn --arg b "${body[i]}" '$b') gave ${got[i]:-nothing} (want ${want[i]}): $(cat "$T/$CASE/run.out")"
+  done
+}
