@@ -464,7 +464,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 # The worktree's tree before the session is kept in <worktree>.before (treeof(), lib/donewhen.sh), so donewhen.sh asks() can tell a
 # session that changed nothing from one that found a change already there.
 # The session runs on the seat named (seat(): fix, the repair of review findings, or testFix, the repair of failed
-# changed tests), else the builder's. With up as its 5th argument it runs one effort level above the seat's (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh).
+# changed tests), else the builder's, at the effort of that seat, each fix round too (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh).
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix]
   local p=$2; newtexts p; usdstop "$1" || return 1
   treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"
