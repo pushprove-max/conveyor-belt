@@ -285,7 +285,7 @@ FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=()
 filing_read() {
   local cmd t p k n d pre='' bo parts=()
   cmd=$(jq -r '.tool_input.command // ""' <<<"$1" 2>/dev/null) || return 1
-  # d: the folder the command runs in, the hook input's cwd (the hook's own folder when it gives none). pre: the parts
+  # d: the folder the command runs in, the hook input's cwd (the hook's own folder when it gives none). pre: the text and parts
   # before this one, whose `cd` commands are read with the part's own (cd_dir): a part may start inside an earlier
   # part's `if`, loop or `{ }` group, where a cd may be skipped. bo: pre as filing_part reads its part (o), with the line
   # break it ends in kept (heredocs drops it), so the `cd` that ends a line before the part stays one word:
@@ -294,7 +294,7 @@ filing_read() {
   t=$(heredocs "$cmd" 0); t=${t//$'\\\n'/}; t=${t//[\"\']/}
   [[ $t =~ (^|[[:space:];\&|])(ask[[:space:]]+[^[:space:]]+|[^[:space:];\&|]*conveyor\.sh)[[:space:]]+testissue([[:space:]]|$) ]] || files "$1" || return 1
   FT_TEXTS=() FT_TIS=() FT_OS=() FT_UNREADS=() FT_DWS=() FT_DWODDS=() FT_STDINS=()
-  mapfile -d '' parts < <(filing_parts "$cmd")
+  mapfile -d '' parts < <(filing_parts "$cmd"); printf -v t '%s' "${parts[@]}"; pre=${cmd:0:${#cmd} - ${#t}}
   # A part with more than one `"$(cat <file>)"` body word is read once for each, so each file is checked alone.
   for p in "${parts[@]}"; do
     k=0 bo=$(heredocs "$pre" 0); [[ $pre != *$'\n' ]] || bo+=$'\n'
@@ -311,7 +311,7 @@ filing_read() {
 # starts at a `gh issue create` (or `new`, with gh's flags before and after `issue`; `issue` or the subcommand may be a word with a `$` or a backquote,
 # as `gh "$noun" "$sub"`; a `$(...)` or backquote part in such a word, as `gh "$(printf %s issue)" create`, is one word
 # with its blanks, with one level of parentheses in it (w); but not the value of `-R` or `--repo`: `gh issue --repo "$repo" list` files none), an `ask <project> testissue` or a curl or
-# wget command or a `gh api` that names an issues list (each post is an issue), or a curl with an `--expand-url` or `--expand-request-target` (whose `{{name}}` parts can name it), that starts a word outside a quote, a comment and a here-document body; text before the second is the first's. The `&` of a redirection (`&>x`, `2>&1`) and the `|` of `>|x` end no command, and nor does the `)` of a `<(...)` or `>(...)`, at any depth, or of a `case` pattern in it, before the issues list or the `--expand-url` (`> >(cat)`, `> >(cat | (cat))`). No part starts in the rest of the command a part starts (up to its `;`, `&`, `|`, newline, `(` or backquote): `--user-agent curl` is a value, not a curl.
+# wget command or a `gh api` that names an issues list (each post is an issue), or a curl with an `--expand-url` or `--expand-request-target` (whose `{{name}}` parts can name it), that starts a word outside a quote, a comment and a here-document body; text before the second is the first's. The first starts at the command's start, or, when it is a curl or wget post inside a `(...)` or backquote part, at its own place (rest_data reads toplevel, which would mask it: `cat > >(echo $(curl ...))` starts at `curl`), and the text before it is then no part's. A nested gh or testissue first part still starts at the command's start, as filing_cmd finds its command in the whole text (`u=\`cd x; gh issue create --body "$(cat b.md)"\``). The `&` of a redirection (`&>x`, `2>&1`) and the `|` of `>|x` end no command, and nor does the `)` of a `<(...)` or `>(...)`, at any depth, or of a `case` pattern in it, before the issues list or the `--expand-url` (`> >(cat)`, `> >(cat | (cat))`). No part starts in the rest of the command a part starts (up to its `;`, `&`, `|`, newline, `(` or backquote): `--user-agent curl` is a value, not a curl.
 # Each issue's sections and labels are read in its own part, so a `## Cause` or a `## Design` in one issue lets no
 # other issue pass. The places are found in the command with its comments made spaces, its bodies made spaces
 # (heredocs 2) and its quoted text made x (unquoted), all of which keep its length in bytes (LC_ALL=C, as in heredocs).
@@ -321,9 +321,9 @@ filing_read() {
 # p[k] is the place in the command where the word part of t's character k starts (its first dropped mark).
 filing_parts() {
   local -x LC_ALL=C
-  local s=$1 at p=0 h
-  h=$(heredocs "$s" 2)
-  while read -r at; do printf '%s\0' "${s:p:at - p}"; p=$at; done < <(unquoted "$h" | FP_H=$h awk "$FC_CASE"'
+  local s=$1 at p=0 h y
+  h=$(heredocs "$s" 2); y=$(toplevel "${h//x/y}")
+  while read -r at; do if [[ $at == f* ]]; then at=${at#f}; [ "${y:at:1}" != x ] || p=$at; continue; fi; printf '%s\0' "${s:p:at - p}"; p=$at; done < <(unquoted "$h" | FP_H=$h awk "$FC_CASE"'
     { s = s (NR > 1 ? "\n" : "") $0 }
     END {
       h = ENVIRON["FP_H"]; q = "\047"; t = ""; n = 0; st = 0
@@ -346,7 +346,7 @@ filing_parts() {
       r = "([^;&|\n)]|[<>]&|&>|>[|]|[<>][(][^()]*[)])*"; f = f "|([^ \t\n;&|]*/)?((curl|wget)|gh(-write)?" v "[ \t]+api)[ \t]" r "repos/[^/ \t\n;&|]+/[^/ \t\n;&|]+/issues([^/A-Za-z0-9_.-]|$)"; f = f "|([^ \t\n;&|]*/)?curl[ \t]" r "[ \t]--expand-(url|request-target)([ \t\n;&|)<>`" M "]|$)"
       for (o = 0; match(substr(t, o + 1), f); o = j) {
         i = o + RSTART; j = i
-        if ((i == 1 || substr(t, i - 1, 1) ~ "[ \t\n;&|(`" M "]") && substr(t, i, RLENGTH) !~ "[ \t](-R|--repo)[ \t]+[^ \t\n;&|]+[ \t\n;&|)" M "]?$") { if (k++) print p[i] - 1; if (match(substr(t, i), "^([^;&|\n()`" M "]|[<>]&|&>|>[|])*") && RLENGTH > 1) j = i + RLENGTH - 1 } } }')
+        if ((i == 1 || substr(t, i - 1, 1) ~ "[ \t\n;&|(`" M "]") && substr(t, i, RLENGTH) !~ "[ \t](-R|--repo)[ \t]+[^ \t\n;&|]+[ \t\n;&|)" M "]?$") { if (k++) print p[i] - 1; else if (substr(t, i, RLENGTH) ~ "^([^ \t\n;&|]*/)?(curl|wget)[ \t]") print "f" (p[i] - 1); if (match(substr(t, i), "^([^;&|\n()`" M "]|[<>]&|&>|>[|])*") && RLENGTH > 1) j = i + RLENGTH - 1 } } }')
   printf '%s\0' "${s:p}"
 }
 # shell_word <text>: the shell word that starts the text, printed as Bash reads it, with its quotes and backslashes taken
