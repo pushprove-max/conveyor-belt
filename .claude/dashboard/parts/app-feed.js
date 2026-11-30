@@ -7,19 +7,20 @@
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, arrange,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
-    faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
+    dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
-    drawTabs, faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
+    drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
     setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
-  function drawnFrom(p, part) {
+  // stale: p was collapsed and not drawn (defer took its head's actions out), so even the same part draws it.
+  function drawnFrom(p, part, stale) {
     // A panel with older entries asks for the history when it is time to read it again, and is drawn again only when a
     // newer history has come; not whole (ctx.whole), so a panel that draws its rows with ctx.list keeps the rows that
     // did not change.
@@ -28,8 +29,10 @@
     p.hist = app.histVer;
     // The model names (modelName) and the project choice (pickKey: another part's project list decides it) are part of
     // what a panel shows: a new alias or name, or a choice that changed, draws it again, whole.
-    const names = namesKey() + pickKey(p.mod), json = JSON.stringify(part === undefined ? null : part) + names;
-    if (p.json === json && !older) {
+    // The part drawn is known by its rev from the live feed (revOf); a part with none (data.js) by its text.
+    const names = namesKey() + pickKey(p.mod), rev = revOf(p, part);
+    const drawn = rev === null ? `json ${JSON.stringify(part === undefined ? null : part)}` : `rev ${rev}`;
+    if (p.drawn === drawn && p.names === names && !older && !stale) {
       if (p.state === 'ready' && !p.note && typeof p.mod.same === 'function') {
         try { p.mod.same(p.body, shownData(p.mod, part.data), p.ctx); } catch { /* the next part that differs draws the panel whole */ }
         helpLines(p, p.state);  // same() can draw the body again, and take a line in it out
@@ -39,10 +42,21 @@
     }
     // Drawn whole (ctx.whole): the first draw, asked for (redrawAll, ctx.redraw), or the model names changed, whatever
     // else changed too.
-    p.whole = p.json === undefined || p.names !== names;
-    p.json = json; p.names = names;
+    p.whole = p.drawn === undefined || p.names !== names;
+    p.drawn = drawn; p.names = names; p.rev = rev;
     return false;
   }
+  // The rev the live feed gave panel p's part (the server raises it at each change of that part), with the count of
+  // the feed's snapshots: a server started again counts its revs from 1, so a rev of another snapshot is another part.
+  // null for a part the feed gave no rev (data.js, a server with no revs) or not the part the page holds for p.
+  function revOf(p, part) {
+    const id = partOf(p.mod.id), last = app.last;
+    if (!last || !(last.revs instanceof Map) || !last.revs.has(id) || last.panels[id] !== part) return null;
+    return `${app.feedSeq}:${last.revs.get(id)}`;
+  }
+  // The revs of a snapshot's panels (revs: {panel id: rev}): only a whole number from 1 is a rev.
+  const revOk = (v) => Number.isInteger(v) && v >= 1;
+  const revsOf = (revs) => new Map(revs && typeof revs === 'object' && !Array.isArray(revs) ? Object.entries(revs).filter(([, v]) => revOk(v)) : []);
   // What is wrong with a panel's part, {state, message, raw}: the state 'error' with what the panel says, or 'ready'.
   function partFault(part) {
     const from = remote() ? 'the build machine' : 'Conveyor', From = remote() ? 'The build machine' : 'Conveyor';
@@ -69,8 +83,19 @@
   // so one equal to a snapshot it turned away is still news to it). A panel that throws shows its own error and takes
   // no other panel with it. It does not cut the panel to its length: each caller runs arrange() or arrangeSoon() after
   // it, which cuts every panel of the tab in one read round and one write round (a cut here laid the page out once a panel).
-  function draw(p, part) {
-    if (drawnFrom(p, part)) return;
+  // A collapsed panel (folded) is not drawn, its first draw and a part that cannot be read too: see defer. The expand
+  // draws it with its latest part (opening: applyLayout), even a part equal to the one it was drawn from last. While it
+  // draws, p.opening is true: a panel file that draws its other panels too (later) draws this one.
+  function draw(p, part, opening) {
+    if (!opening && folded(p)) { defer(p, part); return; }
+    p.opening = !!opening;
+    try { drawNow(p, part); } finally { p.opening = false; }
+  }
+  function drawNow(p, part) {
+    const was = p.dirty;
+    p.dirty = false; p.later = undefined; p.fault = false;
+    if (was && p.mod.id !== 'health') faultsChanged();  // its fault is again its state and note (panelFaults)
+    if (drawnFrom(p, part, was)) return;
     p.renders += 1;
     p.el.dataset.renders = String(p.renders);
     const fault = partFault(part);
@@ -129,11 +154,11 @@
       // A panel that holds one project, with every project shown: the project choice, no project's data. Its state is
       // 'empty', so the next draw of a project builds it whole. The choice is built once for each pickKey: built again
       // for each new snapshot (its read time differs), it would take the keyboard focus off the button that has it.
-      const pick = pickKey(mod);
-      if (state === 'ready' && pick) return drawPick(p, pick);
+      const shown = state === 'ready' ? shownOf(mod, part) : { pick: '', data: null, empty: false };
+      if (shown.pick) return drawPick(p, shown.pick);
       p.pick = '';
-      const data = state === 'ready' ? shownData(mod, withOlder(mod, part.data)) : null;
-      if (state === 'ready' && mod.isEmpty(data)) state = 'empty';
+      const data = shown.data;
+      if (shown.empty) state = 'empty';
       if (state !== 'ready' || p.state !== 'ready') { p.body.replaceChildren(); p.ctx.headActs(); }
       if (state === 'error') {
         mod.error(p.body, message, p.ctx);
@@ -145,10 +170,7 @@
       // An empty panel is given its data too: what it says under its tick may need it (Needs you's retried pushes).
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
       else mod.render(p.body, data, p.ctx);
-      const n = state === 'ready' && mod.count ? mod.count(data) : null;
-      // Written only when it differs: a part that moved only its read time (readAt) draws the panel with the same count.
-      setText(p.count, n === null || n === undefined ? '' : String(n));
-      setHidden(p.count, p.count.textContent === '');
+      putCount(p, state === 'ready' && mod.count ? mod.count(data) : null);
     } catch (e) {
       state = 'error';
       p.ctx.headActs();
@@ -157,6 +179,53 @@
       tip(p.body.querySelector('.state-detail'), details(String((e && e.message) || e)));
     }
     return state;
+  }
+  // Panel p's header count n (none: null). Written only when it differs: a part that moved only its read time (readAt)
+  // draws the panel with the same count.
+  function putCount(p, n) {
+    setText(p.count, n === null || n === undefined ? '' : String(n));
+    setHidden(p.count, p.count.textContent === '');
+  }
+  // What panel mod shows of a part that can be read (partFault 'ready'), for drawBody and defer alike: {pick} the
+  // project choice (pickKey) and no data, or {data} as shown and whether it is empty.
+  function shownOf(mod, part) {
+    const pick = pickKey(mod);
+    if (pick) return { pick, data: null, empty: false };
+    const data = shownData(mod, withOlder(mod, part.data));
+    return { pick: '', data, empty: mod.isEmpty(data) };
+  }
+  // True when panel p is collapsed by its collapse control (its body hidden): its draw waits until it opens. A panel
+  // with no such control is always drawn.
+  function folded(p) {
+    return p.body.hidden && !!(p.tools && p.tools.collapse);
+  }
+  // For a panel file that draws all its panels from one part at a draw of its own (Rules, Tests: ctx.later): true when
+  // panel p is collapsed and not opening, so that draw leaves it out. Not marked yet, it is marked dirty with the part
+  // drawn last (defer), so its expand draws it.
+  function later(p) {
+    if (p.opening || !folded(p)) return false;
+    if (!p.dirty && app.last) defer(p, app.last.panels[partOf(p.mod.id)]);
+    return true;
+  }
+  // A collapsed panel given part: its body is not touched, its first draw and a part that cannot be read too. It is
+  // marked dirty and keeps part for its expand (p.later). Its head count follows part, as drawBody would count it.
+  // Its head's actions are taken out: drawn from an older part, they act on lines it no longer names (Declined's
+  // "Dismiss all (n)" armed at n); the expand draws them again. So is a project its title named (ctx.title): the
+  // project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the note it was
+  // drawn with), so Health still says a collapsed panel cannot be read.
+  function defer(p, part) {
+    const fault = partFault(part).state === 'error', was = p.dirty ? p.fault : (p.state === 'error' || !!p.note);
+    p.dirty = true; p.later = part; p.fault = fault;
+    let n = null;
+    if (!fault) {
+      try {
+        const shown = shownOf(p.mod, part);
+        if (!shown.pick && !shown.empty && p.mod.count) n = p.mod.count(shown.data);
+      } catch { n = null; }
+    }
+    putCount(p, n);
+    p.ctx.headActs(); p.ctx.title(null);
+    if (was !== fault && p.mod.id !== 'health') faultsChanged();
   }
 
   // ---- Customize: show or hide the panels of the tab in view, density, theme, time, date, open at start, restore ----
@@ -478,20 +547,24 @@
   function apply(data) {
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
     app.loaded = true; app.failedLoads = 0;
-    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels) };
+    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels), revs: revsOf(data.revs) };
+    // A panel event the scroll holds (app-hold.js) is older than this snapshot: drawn when the hold ends, it would undo it.
+    dropHeld('panel:');
     app.updatedAt = parse(data.updatedAt);
     title();
     if (doc.hidden) return;
-    if (app.grid) app.grid.setAttribute('aria-busy', 'false');
-    const inner = holdInner();
-    // Only the tab in view is drawn; the other's panels are drawn from this data when it is opened.
-    panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, data.panels[partOf(id)]); });
-    putInner(inner);
-    drawTabs();
-    drawHead();
-    arrange();
-    putCut();
-    status();
+    // While the page scrolls, drawn when the scroll ends (app-hold.js), from the newest data, in one arrange() with the rest.
+    hold('apply', () => {
+      if (app.grid) app.grid.setAttribute('aria-busy', 'false');
+      const inner = holdInner();
+      // Only the tab in view is drawn; the other's panels are drawn from this data when it is opened.
+      panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, data.panels[partOf(id)]); });
+      putInner(inner);
+      drawTabs();
+      drawHead();
+      if (holdArrange()) putCutSoon(); else { arrange(); putCut(); }
+      status();
+    });
   }
   // The Board's browser-tab title has the Overview tab's count of cards stopped for you ("Overview · 2"), so a tab in
   // the background shows it too. The account page (no grid) keeps its own title.
@@ -510,7 +583,11 @@
     if (t !== null) { app.updatedAt = t; app.last.updatedAt = msg.updatedAt; }
     const known = typeof msg.id === 'string'
       && (panels.has(msg.id) || (!app.grid && Object.prototype.hasOwnProperty.call(app.last.panels, msg.id)));
-    if (known) app.last.panels[msg.id] = msg.part;
+    if (known) {
+      app.last.panels[msg.id] = msg.part;
+      // A part with no rev is compared by its text, as a part of data.js is.
+      if (revOk(msg.rev)) app.last.revs.set(msg.id, msg.rev); else app.last.revs.delete(msg.id);
+    }
     title();
     if (doc.hidden) return;
     if (known) {
@@ -546,13 +623,13 @@
     app.feedOpen = open;
     const hp = panels.get('health');
     // Drawn anew when it is next drawn: now, when its tab opens, or when the page is shown again (shownAgain()).
-    if (hp) hp.json = undefined;
+    if (hp) hp.drawn = undefined;
     if (doc.hidden) return;
     status();  // Live or Polling
     if (!app.loaded || !hp) return;
     if (tabOf('health') !== app.tab) return;
-    draw(hp, app.last.panels[partOf('health')]);
-    arrangeSoon();
+    // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
+    hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')]); arrangeSoon(); });
   }
   // The page shown again: drawn once from what it kept while hidden. Only a panel whose part changed while hidden is
   // drawn again (draw() leaves one with the part it drew as it is); a refresh skipped while hidden runs now, once.
@@ -580,8 +657,9 @@
     const read = (fn) => (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } fn(m); };
     es.addEventListener('open', () => feedChanged(true));
     es.addEventListener('snapshot', read((m) => { app.feedSeq += 1; feedChanged(true); apply(m); }));
-    es.addEventListener('panel', read(applyPanel));
-    es.addEventListener('updated', read(applyPanel));
+    const onPanel = (m) => hold(`panel:${m && m.id}`,() => applyPanel(m));
+    es.addEventListener('panel', read(onPanel));
+    es.addEventListener('updated', read(onPanel));
     es.addEventListener('error', () => {
       feedChanged(false);
       // The feed did not open at start: the page draws from data.js now, not at the next refresh.
@@ -703,7 +781,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { goTo, drawCustomize, refit, tick, draw, drawHead, asking, restart, panelHref, buildHead, fitHead,
+    return { goTo, drawCustomize, refit, tick, draw, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
       shownAgain, follow, refresh, watchView, watchMotion, overlay };
   });
 })();

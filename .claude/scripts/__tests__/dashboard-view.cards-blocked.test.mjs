@@ -3,7 +3,7 @@
 // failing tests; and what draws the eye: the steps at phone width, numbers that count, a new Needs you item marked once.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { css, T0, SEEN, iso, clone, boot, panel, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
+import { css, T0, SEEN, iso, clone, boot, panel, expand, deliver, next, settle, P, STEPS, trackOf, counts, full, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // The steps of blocked card c2-13's "Show the time of every step", opened as a reader opens it: Needs you draws them only then.
@@ -251,10 +251,14 @@ test("a URL that names the card is not shortened as its worktree, so different U
 
 test('a number counts from the value shown to the new one', () => {
   const w = boot();
+  expand(w, 'cost');  // collapsed, Cost is not drawn until it opens
   deliver(w, full());
   const figure = () => panel(w, 'cost').querySelector('[data-figure="today"] .num');
   assert.equal(figure().textContent, '$4.25', 'the first value is shown at once');
-  assert.equal(w.frames.length, 0);
+  // The frame the first draw asked for is the layout's own round (each panel measured again at its new width), not a
+  // count: run, it leaves the value as it is.
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(figure().textContent, '$4.25', 'the first value does not count up');
   const data = full();
   data.panels.cost.data.cards.todayUsd = 6.25;
   next(w, data);

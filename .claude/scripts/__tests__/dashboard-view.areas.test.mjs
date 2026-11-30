@@ -21,7 +21,7 @@ function bare() {
 const texts = (sel) => Array.from(sel.options, (o) => o.textContent);
 
 test('Areas: with the prefix "area", the open-issues list and its area filter name the area without the colon', () => {
-  const w = boot();
+  const w = boot({ open: ['rules-issues'] });  // All open issues starts collapsed, and is drawn only when open
   deliver(w, bare());
   const list = panel(w, 'rules-issues');
   assert.match(list.querySelector('.rules-issue[data-issue="76"] .board-from').textContent, /^x$/);

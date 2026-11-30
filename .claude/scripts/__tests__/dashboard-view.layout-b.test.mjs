@@ -5,7 +5,7 @@
 // the Held column; the setup's line is on the Rules tab only. The tab bar and the keys are in
 // dashboard-view.page-tabs.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, expand, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -27,10 +27,13 @@ test('Overview: with a snapshot of one project, the 14 panels in the order of th
   assert.deepEqual(TABLE.map(([id]) => id), OVERVIEW_IDS, 'the shared list is the table');
   assert.deepEqual(order(w), TABLE.map(([id]) => id), 'the panels in the order of the table');
   assert.deepEqual(TABLE.map(([id]) => [id, title(w, id)]), TABLE, 'each heading is the table\'s');
-  assert.doesNotMatch(panel(w, 'rules-produce').querySelector('.panel-body').textContent, /What these rules produce/, 'Queue forecast does not repeat its old name inside');
   const closed = OVERVIEW_IDS.filter((id) => panel(w, id).dataset.collapsed === 'true');
   assert.deepEqual(closed, OVERVIEW_CLOSED, 'the 7 panels marked closed have data-collapsed="true", and no other');
   assert.equal(closed.length, 7);
+  // Queue forecast starts closed and a closed panel is not drawn: open it, or its empty body passes the check below.
+  const body = expand(w, 'rules-produce').querySelector('.panel-body');
+  assert.ok(body.querySelector('.rules-side'), 'Queue forecast, once opened, draws its forecast');
+  assert.doesNotMatch(body.textContent, /What these rules produce/, 'Queue forecast does not repeat its old name inside');
 });
 
 // The kept layout's key has the suffix -2, so each browser starts once from the new defaults. Bug it catches: a layout
@@ -77,7 +80,7 @@ test('the page holds one control with data-act="pause" for the project, in Pause
   assert.deepEqual(pauses().map((b) => b.closest('.panel').dataset.panel), ['board-loop'], 'Overview: the one Pause is in Pause and stop');
   assert.equal(pauses()[0].textContent, 'Pause sample after current');
   tabBtn(w, 'rules').click();
-  const machine = panel(w, 'machine');
+  const machine = expand(w, 'machine');  // collapsed, it is not drawn until it opens
   assert.ok(machine.querySelector('.project[data-project="sample"]'), 'Projects and Foremen draws the project');
   assert.equal(machine.querySelector('[data-act="pause"], [data-act="resume"]'), null, 'Projects and Foremen has no Pause or Resume');
   assert.deepEqual(pauses(), [], 'Rules: no Pause of the project anywhere on the tab');

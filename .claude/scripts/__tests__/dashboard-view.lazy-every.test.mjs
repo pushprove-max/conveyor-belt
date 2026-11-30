@@ -4,7 +4,7 @@
 // each draw though the reader opened none, and a row that drew them on open drew them again at each open, or
 // lost them at the next redraw of the open row, or drew the card as it was before the last snapshot.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, full, trackOf, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, expand, deliver, next, full, trackOf, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const recs = (names) => names.map((name, i) => ({ name, state: 'done', sec: 60, at: iso(T0 - 1800000 + i * 60000) }));
@@ -25,6 +25,7 @@ const blockedSnap = (names, waitingTitle) => {
 
 test('Landed today: a closed row holds no steps; its first open draws them, a later open reuses them, a redraw keeps them', () => {
   const w = boot({ list: ['landed'] }), first = landedSnap(['building', 'landing']), card = first.panels.landed.data.cards[0].card;
+  expand(w, 'landed');  // collapsed, Landed is not drawn until it opens
   deliver(w, first);
   const det = () => panel(w, 'landed').querySelector(`details.track-detail[data-card="${card}"]`);
   assert.equal(det().open, false);

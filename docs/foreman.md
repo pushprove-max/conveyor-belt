@@ -153,6 +153,9 @@ see only that project. It shows:
 - the release or full-test run in progress: its commit, how long it has run, the cases done of all its cases, and the
   failed cases. While a release runs its failed cases again, the line also gives how many of the failed cases are
   done, and what runs now. With no run in progress, it shows how the last run ended.
+- `release: notes card <id> waits for the paused loop` when the belt is paused (`conveyor.sh control pause`) and the
+  release's notes card is still in the queue 2 minutes after `release-prep` added it. An older engine that still runs
+  does not start the notes card while the belt is paused. To let the card start, run `conveyor.sh control resume`.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
   A `dependency cannot land` line also wakes the Foreman.
@@ -238,8 +241,9 @@ An issue that the Foreman files is held until you say yes. While the Foreman fil
 files in starts new issues held, follow-ups too. That is the record of the repository that `-R` or `--repo` names,
 or that a `gh api`, `curl` or `wget` post to an issues list names. Else it is the record of the checkout the command
 runs in, after the `cd` commands before it. The records of other projects do not change. If the command does not
-show where it files, as when its options come from a variable or it runs a script, and the host file has two or more
-records, the filing command does not run. The Foreman is told the part it could not read, and files the issue with
+show where it files, the filing command does not run, also when the host file has only one record. That is so when
+its repository or its subcommand comes from a variable, or when it runs a script. A body from a variable, such as
+`--body="$(cat body.md)"`, does not stop it. The Foreman is told the part it could not read, and files the issue with
 `gh issue create` in the checkout of its project or with `-R <owner>/<name>`. When the last filing in progress ends,
 they start new issues in the queue
 again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing

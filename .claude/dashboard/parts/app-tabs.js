@@ -116,8 +116,9 @@
       histText = text;
       hist = x.panels;
       histVer += 1;
-      // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed.
-      if (!doc.hidden) drawOlder();
+      // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed. While the
+      // page scrolls, it is drawn when the scroll ends (parts/app-hold.js).
+      if (!doc.hidden) app.hold('history', drawOlder);
     }, () => {});
   }
   function withOlder(mod, live) {
@@ -169,7 +170,7 @@
     return el;
   }
   function redrawAll() {
-    panels.forEach((p) => { p.json = undefined; });
+    panels.forEach((p) => { p.drawn = undefined; });
     if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
     // The tabs' marks too: they count the project in view (the Rules tab's mark of a project not set up).
     drawTabs();
@@ -330,13 +331,14 @@
   }
   // Whether a panel of the tab in view, Health aside, could not read or draw its data (an error, or a note over the
   // data it read last). Health's Data row shows its restart then (ctx.faults()), and is drawn again when it changes.
+  // A collapsed panel not drawn yet (dirty: app-feed.js, defer) has its fault in q.fault, from the part it was given.
   let faultsShown = false;
-  const panelFaults = () => Array.from(panels.values()).some((q) => q.mod.id !== 'health' && tabOf(q.mod.id) === app.tab && (q.state === 'error' || !!q.note));
+  const panelFaults = () => Array.from(panels.values()).some((q) => q.mod.id !== 'health' && tabOf(q.mod.id) === app.tab && (q.dirty ? !!q.fault : (q.state === 'error' || !!q.note)));
   function faultsChanged() {
     const f = panelFaults(), hp = panels.get('health');
     if (f === faultsShown) return;
     faultsShown = f;
-    if (hp && hp.state === 'ready' && tabOf('health') === app.tab && app.last) { hp.json = undefined; draw(hp, app.last.panels[partOf('health')]); }
+    if (hp && hp.state === 'ready' && tabOf('health') === app.tab && app.last) { hp.drawn = undefined; draw(hp, app.last.panels[partOf('health')]); }
   }
   const details = (raw) => (raw ? `Details: ${raw}` : '');
   function unread(text, raw) { return tip(h('p', 'warn-note', text), details(raw)); }

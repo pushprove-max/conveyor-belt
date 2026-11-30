@@ -2,11 +2,12 @@
 // The dashboard page with the machine's one Conveyor over two projects: the machine head on every tab, a section a
 // project, each Foreman, and the filter and sort by project on every list. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, clone, boot, deliver, refresh, settle, panel as panelOf, full, tabBtn, act, METRIC_TOTALS, TAB, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, deliver, refresh, settle, expand, full, tabBtn, act, METRIC_TOTALS, TAB, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
-// Projects and Foremen is on the Rules tab, the report panels on Overview: a panel is read on its own tab.
-const panel = (w, id) => { const b = tabBtn(w, TAB(id)); if (b.getAttribute('aria-selected') !== 'true') b.click(); return panelOf(w, id); };
+// Projects and Foremen is on the Rules tab, the report panels on Overview: a panel is read on its own tab, opened
+// (Projects and Foremen and Cost start collapsed, and a collapsed panel is not drawn).
+const panel = (w, id) => { const b = tabBtn(w, TAB(id)); if (b.getAttribute('aria-selected') !== 'true') b.click(); return expand(w, id); };
 
 // Bug: with two projects on one machine the page showed no machine at all: not whether the machine was paused, not
 // its cap nor the slots both projects hold of it, and its pause could only be set by hand in the host file; a mixed

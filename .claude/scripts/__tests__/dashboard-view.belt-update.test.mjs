@@ -160,25 +160,30 @@ test('"Every step" holds no steps while closed, draws them and its earlier attem
   assert.equal(again.querySelector(':scope > details.tl-earlier').open, true, 'reopened, the earlier attempt is still open');
 });
 
-// Bug it catches: each running chip's beat forced a layout of its own (a read of offsetWidth between its class off and on).
-test('one beat of three running chips reads offsetWidth once', () => {
+// Bug it catches: the beat forced a layout each time (a read of offsetWidth between the class off and on) to restart
+// the animation. The restart now comes from a frame in which the style pass saw the class off from every chip.
+test('a beat of three running chips reads no offsetWidth and puts the class back two frames on', () => {
   const w = boot();
   const data = full();
   const cards = data.panels.belt.data.cards;
   cards.push({ ...clone(cards[0]), card: 'c8-64', issue: 64, title: 'Third card' });
   deliver(w, data);
-  const chips = panel(w, 'belt').querySelectorAll('.step6[data-state="now"] .step-chip');
+  const chips = Array.from(panel(w, 'belt').querySelectorAll('.step6[data-state="now"] .step-chip'));
   assert.equal(chips.length, 3);
-  // Each chip beating from an earlier beat: the one read must come with the class off from all, or no beat restarts.
+  // Each chip beating from an earlier beat: the class must be off for one whole frame, or no beat restarts.
   chips.forEach((c) => c.classList.add('beat'));
-  let reads = 0, offAtRead = null;
-  Object.defineProperty(w.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() {
-    reads += 1; offAtRead = Array.from(chips).every((c) => !c.classList.contains('beat')); return 0;
-  } });
+  let reads = 0;
+  Object.defineProperty(w.HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { reads += 1; return 0; } });
+  const frame = () => { for (const f of w.frames.splice(0)) f(); };
+  frame();
   tick(w, 5000);
-  assert.equal(reads, 1, 'one forced layout for the beat');
-  assert.equal(offAtRead, true, 'read with the class off from every chip');
-  assert.ok(Array.from(chips).every((c) => c.classList.contains('beat')), 'every running chip beats');
+  const beats = () => chips.filter((c) => c.classList.contains('beat')).length;
+  assert.equal(beats(), 0, 'past its beat, the tick takes the class off from every chip');
+  frame();
+  assert.equal(beats(), 0, 'still off in the next frame, so its style pass sees it off');
+  frame();
+  assert.equal(beats(), 3, 'back on every running chip in the frame after');
+  assert.equal(reads, 0, 'no forced layout for the beat');
 });
 
 // Bug it catches (issue 1430): when an earlier card left the belt, ctx.list moved the kept card's row into its new place

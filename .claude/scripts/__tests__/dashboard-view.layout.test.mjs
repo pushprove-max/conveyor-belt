@@ -3,7 +3,7 @@
 // reset), a panel's length, how the panels fill the page, and the five-row long lists. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { html, css, read, T0, STORE, iso, clone, OVERVIEW_IDS, OVERVIEW_CLOSED, OVERVIEW_SIZES, BELT3D_IDS, RULES_IDS, TESTS_IDS, TESTS_SIZES, BENCH_IDS, SELFHEALS_IDS, RULES_SIZES, boot, $, panel, state, order, saved, kept,
+import { html, css, read, T0, STORE, iso, clone, OVERVIEW_IDS, OVERVIEW_CLOSED, OVERVIEW_SIZES, BELT3D_IDS, RULES_IDS, TESTS_IDS, TESTS_SIZES, BENCH_IDS, SELFHEALS_IDS, RULES_SIZES, boot, $, panel, expand, state, order, saved, kept,
   settle, deliver, next, later, key, P, CARD_METRICS, full, act, moreText, cases, setSize, hidePanel } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -11,8 +11,11 @@ const test = cases(import.meta.url);
 // ---- reduced motion ----
 test('under reduced motion nothing animates', () => {
   const w = boot({ reducedMotion: true, rects: true });
+  expand(w, 'cost');  // collapsed, Cost is not drawn until it opens
   assert.equal(w.document.documentElement.dataset.motion, 'off');
   deliver(w, full());
+  // The round the first draw queued (each panel measured again at its new width and with its grip shown): no motion.
+  while (w.frames.length) w.frames.shift()();
   const data = full();
   data.panels.cost.data.cards.todayUsd = 9;
   next(w, data);
@@ -201,7 +204,9 @@ test('reordering, resizing, collapsing and hiding persist in the browser and are
   assert.equal(panel(again, 'metrics').querySelector('.panel-body').hidden, true);
   deliver(again, full());
   assert.equal(panel(again, 'metrics').querySelector('.panel-body').hidden, true, 'a collapsed panel stays collapsed when its data arrives');
-  assert.equal(state(again, 'metrics'), 'ready', 'and is drawn, ready for when it is opened');
+  assert.equal(state(again, 'metrics'), 'loading', 'and is not drawn while it is collapsed');
+  expand(again, 'metrics');
+  assert.equal(state(again, 'metrics'), 'ready', 'opened, it is drawn');
 });
 
 test('a hidden panel stays hidden after a refresh, and Customize brings it back', () => {
@@ -450,6 +455,55 @@ test('a resize of the window cuts a panel to its length again at the height its 
   assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23');
 });
 
+// On the belt with 23 cards, each card rowH() px tall from the top of its body (two columns wide: 20 px; one column
+// wide, its rows wrap: 45 px), and its body drawn at its maxHeight. No ResizeObserver: no observer queues a round.
+function beltRows() {
+  const w = boot();
+  const belt = () => panel(w, 'belt'), body = () => belt().querySelector('.panel-body');
+  const rowH = () => (/span 2$/.test(belt().style.gridColumn) ? 20 : 45);
+  const real = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    if (this === body()) { const h = parseFloat(this.style.maxHeight) || 0; return { left: 0, right: 300, width: 300, top: 0, bottom: h, height: h }; }
+    if (this.matches('.rows > li') && body().contains(this)) {
+      const i = Array.from(body().querySelectorAll('.rows > li')).indexOf(this);
+      return { left: 0, right: 300, width: 300, top: i * rowH(), bottom: (i + 1) * rowH(), height: rowH() };
+    }
+    return real.call(this);
+  };
+  deliver(w, beltOf(23));
+  while (w.frames.length) w.frames.shift()();
+  return { w, belt, body, at: (h) => `${Math.max(48, Math.ceil(5 * h + 16))}px` };
+}
+
+// Bug it catches: arrange() reads every panel before it writes any, so a panel given a new width was cut at the height
+// its rows wrapped to at its old width, and stayed so until its observer happened to queue another round.
+test('a panel set to a new width is cut again at the height its rows wrap to at that width', () => {
+  const { w, belt, body, at } = beltRows();
+  assert.equal(body().style.maxHeight, at(20), 'On the belt Wide: cut after its fifth row');
+  const size = belt().querySelector('.tool.size');
+  size.value = 'small';
+  size.dispatchEvent(new w.Event('change'));
+  while (w.frames.length) w.frames.shift()();
+  const input = 'On the belt set from Wide to Small';
+  assert.match(belt().style.gridColumn, /span 1$/, `${input}: one column wide`);
+  assert.equal(body().style.maxHeight, at(45), `${input}: cut after its fifth row at the height its rows wrap to`);
+});
+
+// Bug it catches: a drag of the length grip draws a preview maxHeight; let go at the same row count, arrange() wrote
+// nothing (layout, cut and height as they were), so the preview height stayed drawn in place of the cut.
+test('a length drag let go at the same row count puts the body back at its cut', () => {
+  const { w, belt, body, at } = beltRows();
+  const g = belt().querySelector('.panel-length');
+  g.dispatchEvent(Object.assign(new w.Event('pointerdown', { bubbles: true }), { button: 0, clientY: 500 }));
+  w.document.dispatchEvent(Object.assign(new w.Event('pointermove'), { clientY: 490 }));
+  const input = 'On the belt cut at 5 rows, its grip dragged up 10 px and let go';
+  assert.equal(body().style.maxHeight, `${parseFloat(at(20)) - 10}px`, `${input}: the drag draws its preview`);
+  w.document.dispatchEvent(Object.assign(new w.Event('pointerup'), { clientY: 490 }));
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23', `${input}: still 5 rows`);
+  assert.equal(body().style.maxHeight, at(20), `${input}: the body is back at its cut`);
+});
+
 // ---- the panels fill the page ----
 const { pack } = (() => { const w = boot({ list: [] }); return w.DASH_APP; })();
 // The cells left empty with a panel under them in the same column, each with the largest free block there: one that
@@ -555,7 +609,7 @@ const issueOf = (row) => Number(row.querySelector('.issue').textContent.slice(1)
 
 test('a long list shows five, then five more, then all; a list of four has no control', () => {
   for (const [id, L] of Object.entries(LONG_LISTS)) {
-    const w = boot();
+    const w = boot({ open: [id] });  // a collapsed panel is not drawn until it opens
     const d = full();
     L.fill(d, 12);
     deliver(w, d);
@@ -578,7 +632,7 @@ test('a long list shows five, then five more, then all; a list of four has no co
     act(L.box(w), 'list-all').click();
     assert.equal(L.rows(w).length, 12, `${id}: all twelve`);
     assert.deepEqual(moreText(L.box(w)), [], `${id}: all shown, no control`);
-    const short = boot();
+    const short = boot({ open: [id] });
     const s = full();
     L.fill(s, 4);
     deliver(short, s);
@@ -589,7 +643,7 @@ test('a long list shows five, then five more, then all; a list of four has no co
 
 // Fails if a panel draws a long list whole: every list above shows at most five before a click.
 test('every long list goes through the shared helper: no panel shows more than five of a longer list before a click', () => {
-  const w = boot();
+  const w = boot({ open: Object.keys(LONG_LISTS) });  // a collapsed panel is not drawn until it opens
   const d = full();
   for (const L of Object.values(LONG_LISTS)) L.fill(d, 40);
   deliver(w, d);

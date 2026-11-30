@@ -223,12 +223,49 @@ waitnote() { # <card> <name> <seconds>
   [ -n "$2" ] && [[ $3 =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo "conveyor: waitnote: no name or no seconds for card $1: '$2' '$3'" >&2; return 1; }
   jq -cn --arg n "$2" --argjson s "$3" '{name: $n, sec: $s}' >> "$CARDS/$1.waits"
 }
+# The terms file the host file names (terms; ~/ is the user's home), when it can be read; nothing otherwise. A name
+# with a line break or a NUL byte is never read: the shell drops a NUL byte, and a line break at the end, so another
+# file would be read (bug: "./terms\n" read an empty ./terms, and a public commit carried a term of the file named).
+# A host file of more than one value names no file (bug: the second value's file was read in place of the first's).
+# Here, not in lib/issues.sh with the privacy check that reads it, as line() reads it in every shell that writes a line.
+termsfile() {
+  local t
+  t=$(jq -rs 'select(length == 1) | .[0].terms // empty | select(type != "string" or (test("\n|\u0000") | not))' "$HOST" 2>/dev/null)
+  [[ $t != \~/* ]] || t=$HOME/${t#\~/}
+  [ -r "$t" ] && [ ! -d "$t" ] && printf '%s' "$t"
+}
+# <terms file> <key>...: the one JSON object on standard input, printed with each term of the terms file in each
+# string under the keys (at any depth) made [private]: a card's reply as line() keeps it, a blocked card's issue
+# comment (block(), lib/push.sh). First each match as privacy/check.sh --mask finds it; then each word, or run of
+# words, that the check still flags as a private term when gh_write reads it (privwords(), lib/issues.sh: the check's
+# own grep, on each word and its string escapes decoded) is made [private] whole. Bug: a term written as a JSON escape,
+# or before a combining accent, was left as it was, and gh_write refused the post. Fails when the mask cannot be made.
+termmask() {
+  local m t w tf=$1; shift
+  m=$("$HERE/privacy/check.sh" --terms "$tf" --mask "$@") && [ -n "$m" ] || return 1
+  t=$(jq -r '[.[$ARGS.positional[]] | .. | strings] | join("\n")' --args "$@" <<<"$m") || return 1
+  # privwords() is loaded in each shell that writes a session's reply or a blocked card's comment (lib/issues.sh).
+  [ -n "$t" ] && declare -F privwords >/dev/null || { printf '%s\n' "$m"; return 0; }
+  w=$(privwords "$t") || return 1
+  jq -c --arg w "$w" '[$w | split("\n")[] | select(startswith("private term\t")) | ltrimstr("private term\t")] as $e
+    | ($e | map(select(test("\\s") | not) | {key: ., value: 1}) | from_entries) as $s
+    | def m: reduce ($e[] | select(test("\\s"))) as $r (.; split($r) | join("[private]"))
+        | [scan("\\s+|\\S+") | if $s[.] then "[private]" else . end] | join("");
+      reduce $ARGS.positional[] as $k (.; if has($k) then .[$k] |= walk(if type == "string" then m else . end) else . end)' --args "$@" <<<"$m"
+}
 # One step = one line, of no fixed size (a tail can hold many long lines), appended under the lock (locked, above),
 # so another writer's line never lands inside it.
 line() { # <card> <issue> <step> <result> [extra json]
   # The extra fields come on stdin, not as an argument: a tail of long lines can be more than one argument can hold.
   # A line of the card whose pick card() holds (PICK, PICKCARD: modelpick(), lib/modelpick.sh) carries it.
-  local x=${5:-} p=null w='[]'; [ -n "$x" ] || x='{}'
+  local x=${5:-} p=null w='[]' tf='' m; [ -n "$x" ] || x='{}'
+  # A session's reply is kept with each term of the host's terms file made [private] (termmask()), before the reason
+  # is cut: the pull request body and the comments made from the line then pass the privacy check (#1988: a build
+  # reply named a term, and every push failed to update the landing pull request until its merge). Nothing is masked
+  # when the mask fails (as with fields that are not one object): gh_write's check still refuses the term.
+  [ ! -e "$HOST" ] || tf=$(termsfile)
+  [ -z "$tf" ] || ! m=$(printf '%s' "$x" | jq -c --arg r "$4" '{result: $r} * .' 2>/dev/null \
+    | termmask "$tf" doneLines doneWhenItems reason result 2>/dev/null) || [ -z "$m" ] || x=$m
   [ -z "${PICK:-}" ] || [ "${PICKCARD:-}" != "$1" ] || p=$PICK
   # The waits waitnote noted since the card's last line; a start line holds none, so they wait for the next line.
   [ "$3" = start ] || [ ! -s "$CARDS/$1.waits" ] \

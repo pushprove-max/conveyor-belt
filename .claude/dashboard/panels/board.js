@@ -711,13 +711,14 @@
   // the same part: the first of them to get a snapshot takes it and draws them all; the others, given the same snapshot for the same project, draw only themselves.
   const readOf = (view, ctx) => { const at = view && typeof view.readAt === 'string' ? Date.parse(view.readAt) : NaN; return Number.isFinite(at) ? at : (typeof ctx.updatedAt === 'function' ? ctx.updatedAt() : null); };
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
-  const bareOf = (d) => { if (!S.bareFor || S.bareFor[0] !== d) S.bareFor = [d, JSON.stringify(Object.assign(noRead(d) || {}, d && d.others && typeof d.others === 'object' ? { others: Object.fromEntries(Object.entries(d.others).map(([k, v]) => [k, noRead(v)])) } : {}))]; return S.bareFor[1]; };
+  // Kept for the same part, or one with the same rev (ctx.rev(): the same text, so the text is not made again).
+  const bareOf = (d, rev) => { if (!S.bareFor || (S.bareFor[0] !== d && (rev === null || S.bareFor[2] !== rev))) S.bareFor = [d, JSON.stringify(Object.assign(noRead(d) || {}, d && d.others && typeof d.others === 'object' ? { others: Object.fromEntries(Object.entries(d.others).map(([k, v]) => [k, noRead(v)])) } : {})), rev]; return S.bareFor[1]; };
   const render = (id) => (el, d, ctx) => {
     const drawn = !ctx.whole && S.at.has(id) && S.at.get(id).el === el && el.childElementCount > 0;  // it shows S.d already
     S.at.set(id, { el, ctx });
     // The panel acted in last (S.from), for the line that says what the action did (say): heard before the control's own handler.
     if (!S.heard.has(el)) { S.heard.add(el); ['click', 'input', 'change', 'keydown', 'drop'].forEach((t) => el.addEventListener(t, () => { S.from = id; }, true)); }
-    const view = ctx.project(d), read = readOf(view, ctx), key = bareOf(d);
+    const view = ctx.project(d), read = readOf(view, ctx), key = bareOf(d, typeof ctx.rev === 'function' ? ctx.rev() : null);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) { if (!(drawn && S.idle === d)) draw(id, true); return; }
     S.raw = [d, read, view.repo]; S.ctx = ctx; S.read = read;
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged || S.depSaid.size)) { S.idle = d; return; }

@@ -7,7 +7,7 @@
 // own, which saves evaluating the other tabs' scripts and making their panel frames: the Board draws only the tab in
 // view either way.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, settle, full, trackOf, counts, board, loopP, bcard, act, note, record, rulesP, clone, cases, pickProject, P, LIST, TAB, family } from './dashboard-view.helpers.mjs';
+import { boot, panel, expand, deliver, next, settle, full, trackOf, counts, board, loopP, bcard, act, note, record, rulesP, clone, cases, pickProject, P, LIST, TAB, family } from './dashboard-view.helpers.mjs';
 const test = cases(import.meta.url);
 
 const blockedRow = (w, card = 'c2-13') => panel(w, 'needs').querySelector(`li[data-key="blocked:${card}"]`);
@@ -567,7 +567,8 @@ const queueWords = (tab) => async () => {
     d.panels.rules.data.control = { ...d.panels.rules.data.control, depGuard: false };
     const w = boot({ tab, list: LIST.filter((id) => family(id).some((x) => TAB(x) === tab)) });
     deliver(w, d);
-    if (tab === 'overview') { const open = act(panel(w, 'rules-produce'), 'waits-open'); if (open && !open.disabled) open.click(); await settle(); }
+    // The panels that start collapsed are opened: a collapsed panel draws no buttons.
+    if (tab === 'overview') { ['declined', 'rules-produce'].forEach((id) => expand(w, id)); const open = act(panel(w, 'rules-produce'), 'waits-open'); if (open && !open.disabled) open.click(); await settle(); }
     // The Release panel's "Release <version>" button makes a project release, and the Merge PR rule's "Release" choice
     // means the release merges the pull request, and the lanes editor's "Release fixes" kind names a kind of card a
     // lane may run: none of them is a card joining the queue.

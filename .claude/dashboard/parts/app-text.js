@@ -26,7 +26,14 @@
     const r = app.last && app.last.panels && app.last.panels.rules && app.last.panels.rules.data;
     return r && typeof r === 'object' ? [r.prices].concat(Object.values(r.others && typeof r.others === 'object' ? r.others : {}).map((o) => o && o.prices)) : [];
   }
-  const namesKey = () => JSON.stringify(allPrices().map((p) => (p && typeof p === 'object' ? [p.overrides, p.names] : null)));
+  // Worked out again only for new data (a snapshot or a data.js read: app.last) or another Rules part (a Rules event
+  // puts a new part in; no one changes a part in place): each panel's draw reads it, and it was turned into text once a draw.
+  let namesFor = null;
+  function namesKey() {
+    const last = app.last, r = last && last.panels ? last.panels.rules : undefined;
+    if (!namesFor || namesFor.last !== last || namesFor.r !== r) namesFor = { last, r, key: JSON.stringify(allPrices().map((p) => (p && typeof p === 'object' ? [p.overrides, p.names] : null))) };
+    return namesFor.key;
+  }
   // The display name that one price list p (its overrides and names) gives the model ID <base>; null when it gives none.
   function nameIn(p, base) {
     if (!p || typeof p !== 'object' || !p.overrides || typeof p.overrides !== 'object') return null;

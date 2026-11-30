@@ -50,6 +50,13 @@ refused() { # <reason start> <what> <command>: the hook refuses the command with
 nobenefit() { refused 'Not run: each issue you file needs a line "Benefit:' 'Benefit: line' "$1"; }
 nocause() { refused "$(source "$SRC/filing-cause.sh" && printf '%s' "${NO_CAUSE:0:40}")" '## Cause section' "$1"; }
 filed() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with a Done-when section was refused; command: $1; output: $out"; }
+# untargeted <command>: every body check lets it through, then the hook denies it as the project it files in cannot
+# be read (filing_targets), with one record in the host file too: that record is not always where it files.
+untargeted() {
+  out=$(hook "$1")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: the project this command files an issue in could not be read ("))' <<<"$out" >/dev/null \
+    || fail "an issue whose project cannot be read was not denied for that alone; command: $1; output: $out"
+}
 
 t_hook() {
 case_ hook
@@ -135,10 +142,11 @@ emptydw "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- Th
 emptydw "gh issue create --title x --body= \$'Benefit: a row.\n## Done when\n- The row shows.'"
 filed "gh issue create --title x --body 'Benefit: a row.' -b\$'Benefit: a row.\n## Done when\n- The row shows.'"
 # A command taken for filing whose body cannot be read (another client, a subcommand made by an expansion with no body)
-# is held, not refused, as the benefit check leaves it: refusing it would block the Foreman's reads of the issues list.
+# passes the Done-when check, as the benefit check leaves it: refusing it would block the Foreman's reads of the issues
+# list. Where its project cannot be read too (the expanded subcommand), the target check then refuses it.
 filed "curl --netrc https://api.github.com/repos/example/alpha/issues"
 filed 'gh api repos/example/alpha/issues'
-filed 'sub=create; gh issue "$sub" --title x'
+untargeted 'sub=create; gh issue "$sub" --title x'
 # A body file that cannot be read is refused by its path, as its section could not be seen. Through the hook the
 # benefit check, which runs first, refuses it (a title is no body line), so the Done-when text is read from
 # donewhen_refusal itself.

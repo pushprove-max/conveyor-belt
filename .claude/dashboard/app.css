@@ -311,7 +311,9 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .grid[data-cols] { row-gap: 0; grid-auto-rows: 8px; }
 .grid[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid[data-cols="1"] { grid-template-columns: minmax(0, 1fr); }
-.panel { grid-column: span 1; align-self: start; display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+/* Contained (issue 1976): a change inside one panel lays out and paints that panel alone, not the whole page. A
+   contained panel holds a position: fixed part of it in place of the screen: such a panel drops it (.tests-selbar). */
+.panel { grid-column: span 1; align-self: start; display: flex; flex-direction: column; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); contain: layout paint; }
 /* The entrance plays on a page just opened only: app.js drops `fresh` at the first move, so it never plays over one. */
 .grid.fresh .panel { animation: rise var(--motion) var(--ease); }
 .panel[data-size="wide"] { grid-column: span 2; }
@@ -370,7 +372,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .row-main > *, .row-meta > * { min-width: 0; }
 .row .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .row .chip > * { min-width: 0; }
-.row { position: relative; min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
+.row { position: relative; min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); contain: layout; }
 /* Needs you: the blocked cards the Foreman has come after the owner's, set apart by a gap and their border. */
 .row.is-foreman { border-color: var(--info); }
 .rows > .row:not(.is-foreman) + .row.is-foreman { margin-top: var(--sp-3); }
@@ -1187,6 +1189,8 @@ strong.text-pill { font-weight: 700; }
 /* The bar of the files selected stays at the foot of the screen; the page leaves room under the table for it. */
 .tests-selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; flex-direction: column; gap: var(--sp-1); max-height: 70vh; overflow: auto;
   padding: var(--sp-2) var(--sp-3); background: var(--surface); border-top: 1px solid var(--border); box-shadow: var(--shadow); }
+/* A contained panel (.panel) would hold the bar in place of the screen: the panel that has the bar is not contained. */
+.panel:has(.tests-selbar) { contain: none; }
 .tests-has-selbar { padding-bottom: 10rem; }
 /* The Benchmarks tab (issue 1177, the owner's mockup; panels/bench.js and parts/bench-*.js): seven pages, each the
    question it answers, its verdict, then cards of figures, tables and charts. An arm keeps its series colour on every

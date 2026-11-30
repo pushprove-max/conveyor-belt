@@ -264,9 +264,9 @@ TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut
 # A run limited by --only (ONLY, a json list of issues) takes only the cards that follow up one of them (parent: a review follow-up
 # or a split part), as it takes their issues': an issue it names grows to its GitHub parts (an open parent's, and each open issue whose umbrella it is) and the follow-ups of its cards, as
 # upnext() grows it (jq/upnext.jq), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
-# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq), and from each slice a grown line of that parent filed that takes one of its files ($nw): a card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open.
+# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. Under a pause (PAUSEONLY: pausepick(), lib/relfix.sh) it gives back only the cards of its release limit (the notes card, blocked on its first build) and blocks no part: the other cards wait. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq), and from each slice a grown line of that parent filed that takes one of its files ($nw): a card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open.
 testpick() { # <the open issues json> [the first ready issue]
-  local lock rec i k l card have h=1 old fuoff never open cards gone c far parts ord rl
+  local lock rec i k l card have h=1 old fuoff never open cards gone c far parts ord rl keep
   [ -s "$TACARDS" ] || return 0
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
@@ -284,10 +284,10 @@ testpick() { # <the open issues json> [the first ready issue]
     && rec=$(printf '%s\n%s\n' "$rec" "$far" | jq -cs 'transpose | map(.[0] + (.[1] | if .far then {far} else {} end))') \
     || { exec {lock}>&-; echo "conveyor: the issues of other repositories the Tests page's cards depend on could not be read; its cards wait" >&2; return 1; }
   cards=$(recs) && gone=$(olds) || { exec {lock}>&-; return 1; }
-  if [ "$h" = 1 ] && [ -z "${ONLY:-}" ]; then
-    mapfile -t rl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" 'input | fromjson as $r
+  if [ "$h" = 1 ] && [ -z "${ONLY:-}" ]; then # under a pause only its release limit's cards (the notes card) are given back; with that limit unread, none is
+    keep=null; [ -z "${PAUSEONLY:-}" ] || keep=$(jq -ce '.cards | arrays' <<<"${RELONLY:-null}" 2>/dev/null) || keep='[]'; mapfile -t rl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --argjson keep "$keep" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries) as $end
-      | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) | not)) | .card')
+      | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) | not)) | .card')
     if [ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ]; then for old in "${rl[@]}"; do TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$old" > /dev/null 2>&1 && echo "conveyor: card $old: $TCRETRY" >&2; done
       [ ${#rl[@]} = 0 ] || have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0
     elif [ ${#rl[@]} != 0 ]; then have=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${rl[@]}" <<<"$have") || h=0; fi
@@ -296,7 +296,7 @@ testpick() { # <the open issues json> [the first ready issue]
   while read -r old; do
     [ -z "$old" ] || have+=$'\n'$(stdb ask card "$old" 2>/dev/null)
   done < <(jq -r '.[] | (.body // "") | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[1-9][0-9]*(?![A-Za-z0-9_])")' <<<"$rec" | sort -u)
-  [ "$h" = 0 ] || { have=$(partfree "$rec" "$have" "$([ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ] || echo look)"); [ -n "${TCPROBE:-}" ] && [ -z "${LOCKHELD:-}" ]; } || rec=$(partshut "$rec" "$have") # a card blocked on a shut sibling that has landed since is given back; one waiting on a sibling shut without landing is blocked once, not picked (lib/partwait.sh)
+  [ "$h" = 0 ] || [ -n "${PAUSEONLY:-}" ] || { have=$(partfree "$rec" "$have" "$([ -z "${TCPROBE:-}" ] || [ -n "${LOCKHELD:-}" ] || echo look)"); [ -n "${TCPROBE:-}" ] && [ -z "${LOCKHELD:-}" ]; } || rec=$(partshut "$rec" "$have") # a card blocked on a shut sibling that has landed since is given back; one waiting on a sibling shut without landing is blocked once, not picked (lib/partwait.sh)
   while read -r i k; do
     [ -z "${TCPROBE:-}" ] || { echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
     card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")

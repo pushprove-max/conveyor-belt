@@ -3,6 +3,7 @@
 // on, and cards that landed in one batch. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, panel, deliver, next, P, trackOf, counts, full, bcard, cases, openEvery } from './dashboard-view.helpers.mjs';
+// Each case opens Landed today, which starts collapsed: a collapsed panel is not drawn (app-feed.js, draw()).
 
 const test = cases(import.meta.url);
 
@@ -16,7 +17,7 @@ test('a fix session is labelled with what started it, its reason on hover, never
   const recs = [...start, { name: 'fix 1', state: 'done', sec: 60, reason: DW }, { name: 'review 1 (NO-GO)', state: 'done', sec: 120 }, { name: 'fix 2', state: 'done', sec: 300 },
     { name: 'review 2 (GO)', state: 'done', sec: 60 }, { name: 'fix 3', state: 'done', sec: 200, reason: MOVED }, { name: 'review 3 (GO)', state: 'done', sec: 60 },
     { name: 'tests failed', state: 'failed', sec: 90, why: 'exit 1' }, { name: 'fix 4', state: 'done', sec: 100 }];
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const data = full();
   // The landing gate's lint fix (lintgate(), lib/lint.sh) after main moved under tests that passed: its line's reason
   // names it, never "main changed under it" from the tests before it.
@@ -72,7 +73,7 @@ test('a fix session is labelled with what started it, its reason on hover, never
 });
 
 test('a card shows one line a finished review: none, one, three, and one recorded before findings were counted', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const lines = (reviews) => {
     const data = full();
     data.panels.belt.data.cards[0].reviews = reviews;
@@ -117,7 +118,7 @@ test('a card shows one line a finished review: none, one, three, and one recorde
 // The owner read a landed card shown "pushing", with push off and nothing pushed, as Conveyor pushing against the rule.
 // With push off the snapshot gives it no running step (at null) and the label of what it waits for.
 test('with push off a landed, unpushed card says it waits for Push landed, with no running Push step', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const data = full();
   Object.assign(data.panels.landed.data.cards[0], { pushed: false, track: trackOf('+++++.', 'Landed, waiting for Push landed') });
   next(w, data);
@@ -127,7 +128,7 @@ test('with push off a landed, unpushed card says it waits for Push landed, with 
 });
 
 test('a card with no token read yet says no reading yet, never $0; one with a reading shows its dollars so far', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const cost = (over) => {
     const data = full();
     Object.assign(data.panels.belt.data.cards[0], over);
@@ -149,7 +150,7 @@ test('a card with no token read yet says no reading yet, never $0; one with a re
 // Bug: a card waiting on a same-file card showed as a running review on the belt, though no reviewer ran and the card
 // it waited on was blocked or queued, so a deadlocked belt looked busy.
 test('a card waiting on a same-file card reads "waiting on #N (state)" on the belt, never review', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const data = full();
   // The belt card keeps the review track it waits to begin.
   Object.assign(data.panels.belt.data.cards[0], { step: 'waiting', waitsOn: { card: 'c1-55', issue: 55, state: 'queued' } });
@@ -161,7 +162,7 @@ test('a card waiting on a same-file card reads "waiting on #N (state)" on the be
 // Same-file cards that are ready land in batches, on one test run: the owner reads a batch as one landing, its cards
 // listed in it, never as cards that each landed on their own.
 test('cards that landed in one batch are one landing in Landed today, with each of its cards listed', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const data = full();
   const cards = data.panels.landed.data.cards;
   const batch = ['c5-7', 'c9-9'];
@@ -179,7 +180,7 @@ test('cards that landed in one batch are one landing in Landed today, with each 
 // A batch of 8 is one landing of 8 cards: the list's first page (5) never cuts it short, and two repos whose batches
 // name the same card ids are two landings, never one.
 test('a batch larger than a page lists all its cards, and batches of two repos stay apart', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });
   const data = full();
   const first = data.panels.landed.data.cards[0];
   const eight = Array.from({ length: 8 }, (_, i) => `c${i}-${20 + i}`);

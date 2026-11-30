@@ -242,6 +242,14 @@ export function cssAt(width) {
   }
   return out + src.slice(i);
 }
+// The declarations of the first rule of app.css whose selector list names sel, as { property: value }: for a
+// stylesheet test, as jsdom lays nothing out. It fails the case when app.css has no such rule.
+export function cssRule(sel) {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
+  assert.ok(block, `app.css has a rule for ${sel}`);
+  return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
+}
 const PAGE_LISTS = (() => { const window = {}; new Function('window', read('panels/index.js'))(window); return window; })();
 export const LIST = PAGE_LISTS.DASH_PANELS;
 export const PARTS = PAGE_LISTS.DASH_PARTS;
@@ -313,7 +321,9 @@ export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { c
 // ({openAtStart}: its open.json, which a POST to open-at-start writes), null for none. `patch`: a part's file (as
 // parts/<name>.js) to the change a test makes to its text before the page runs it, as a later version of that part
 // would be. `channel`: the page's BroadcastChannel (jsdom has none), one class two pages share as two tabs do.
-export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null } = {}) {
+// `open`: the panels the owner opens (expand) before any data, for a case that reads one that starts collapsed: a
+// collapsed panel is not drawn (app-feed.js, draw()).
+export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '', rects = false, feed = false, tab = null, query = '', width = 1440, session = null, loader = false, failing = [], serverTime = null, serverOpen = null, patch = {}, channel = null, open = [] } = {}) {
   const { JSDOM, VirtualConsole } = dom();
   const virtualConsole = new VirtualConsole();
   const w = new JSDOM(html, { url: `https://dash.test/index.html${tab ? `?tab=${tab}` : query}`, runScripts: 'outside-only', virtualConsole }).window;
@@ -459,10 +469,18 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
   for (const id of list) if (fs.existsSync(path.join(VIEW, 'panels', `${id}.js`))) w.eval(read(`panels/${id}.js`));
   if (extra) w.eval(extra);
   w.DASH_APP.start();
+  for (const id of open) expand(w, id);
   return w;
 }
 export const $ = (w, sel) => w.document.querySelector(sel);
 export const panel = (w, id) => w.document.getElementById(`panel-${id}`);
+// Opens panel id by its collapse control, as the owner does, when it is collapsed: a collapsed panel is not drawn
+// until it opens (app-feed.js, draw()), so a case that reads one opens it first.
+export function expand(w, id) {
+  const p = panel(w, id);
+  if (p.dataset.collapsed === 'true') p.querySelector('.tool.collapse').click();
+  return p;
+}
 export const state = (w, id) => panel(w, id).dataset.state;
 export const order = (w) => Array.from(w.document.getElementById('grid').children).filter((p) => !p.hidden).map((p) => p.dataset.panel);
 export const saved = (w) => JSON.parse(w.localStorage.getItem(STORE));
@@ -848,10 +866,12 @@ export const rulesP = (w) => panel(w, 'rules');
 // Every panel drawn from the Rules part, in its order (null for one on another tab than the one in view).
 export const rulesAll = (w) => family('rules').map((id) => panel(w, id));
 export const ruled = (w) => rulesP(w).querySelectorAll('.rules-side')[0];
-export const produced = (w) => panel(w, 'rules-produce').querySelector('.rules-side');
+// Queue forecast and All open issues start collapsed: their accessors open them first (expand), as a collapsed panel is
+// not drawn.
+export const produced = (w) => expand(w, 'rules-produce').querySelector('.rules-side');
 export const figure = (w, k) => produced(w).querySelector(`[data-figure="${k}"] .rules-big`).textContent;
 export const nextUp = (w) => Array.from(produced(w).querySelectorAll('.rules-next'), (x) => [Number(x.dataset.issue), x.querySelector('.rules-marks').textContent]);
-export const issuesP = (w) => panel(w, 'rules-issues').querySelector('.rules-issues');
+export const issuesP = (w) => expand(w, 'rules-issues').querySelector('.rules-issues');
 export const pricesP = (w) => panel(w, 'rules-prices').querySelector('.rules-prices');
 
 // A long list: the first five, then "Show 5 more" and "Show all (N)".
@@ -884,12 +904,14 @@ const panelText = (el) => {
   for (const box of c.querySelectorAll('.text-pills')) box.textContent = Array.from(box.querySelectorAll('.text-pill'), (p) => p.textContent).join(' · ');
   return c.textContent;
 };
+// The page at tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens.
+export const bootOpen = (tab) => boot({ tab, open: LIST.flatMap(family).filter((x) => TAB(x) === tab) });
 export const panelState = {
   // What the panels drawn from one part show, together (a part drawn as more than one panel: SPLIT), each on its tab.
   data(id) {
     let text = '', own = null;
     for (const t of new Set(family(id).map(TAB))) {
-      const w = boot({ tab: t });
+      const w = bootOpen(t);
       deliver(w, full());
       for (const x of family(id).filter((y) => TAB(y) === t)) {
         assert.equal(state(w, x), 'ready', `${x} is drawn`);
@@ -903,7 +925,7 @@ export const panelState = {
     return state(own, id);
   },
   empty(id) {
-    const w = boot({ tab: TAB(id) });
+    const w = bootOpen(TAB(id));
     const data = full();
     data.panels[id] = { error: null, data: clone(EMPTY[id]) };
     deliver(w, data);
@@ -913,7 +935,7 @@ export const panelState = {
     return state(w, id);
   },
   failed(id) {
-    const w = boot({ tab: TAB(id) });
+    const w = bootOpen(TAB(id));
     const data = full();
     data.panels[id] = { error: 'buildhost did not answer: timed out', data: null };
     deliver(w, data);
@@ -937,7 +959,7 @@ export const panelState = {
   own(id) {
     let text = '', own = null;
     for (const t of new Set(family(id).map(TAB))) {
-      const w = boot({ tab: t });
+      const w = bootOpen(t);
       deliver(w, { updatedAt: iso(T0), panels: { [id]: full().panels[id] } });
       for (const x of family(id).filter((y) => TAB(y) === t)) {
         assert.equal(state(w, x), 'ready', `${x} is drawn`);

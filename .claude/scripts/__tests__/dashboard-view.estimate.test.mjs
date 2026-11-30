@@ -2,7 +2,7 @@
 // A cost that holds a step priced as an estimate (#1585: its usage was read in part, or not at all) is shown with `~`
 // before the dollars wherever the page shows it, never as exact dollars. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, fig, panel, loopP, column, clone, settle, tabBtn, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, fig, panel, expand, loopP, column, clone, settle, tabBtn, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const text = (el) => el.textContent.replace(/\s+/g, ' ');
@@ -12,7 +12,7 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ');
 // and total) and the Belt showed an estimated cost as exact dollars, a head tile whose cost became an estimate with
 // its dollars the same kept the exact figure, and "this run" took its mark from the issue's cost, not the run's own.
 test('the overview marks an estimated cost with ~ in the head tiles, Cost, Metrics, Landed and the Belt', () => {
-  const w = boot();
+  const w = boot({ open: ['cost', 'landed'] });  // collapsed, each is not drawn until it opens
   deliver(w, full());
   assert.deepEqual(['today', 'week', 'per'].map((k) => fig(w, k)), ['$4.25', '$14.00', '$1.00'], 'no estimate: exact dollars');
   const data = full();
@@ -82,6 +82,7 @@ test('Rules marks an estimated project\'s cost today with ~', () => {
   data.panels.machine.data.projects[0].todayEstimate = 1;
   deliver(w, data);
   tabBtn(w, 'rules').click();
+  expand(w, 'machine');  // collapsed, it is not drawn until it opens
   assert.match(text(panel(w, 'machine')), /~\$4\.25 today/, 'a project\'s cost today');
 });
 

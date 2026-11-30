@@ -242,7 +242,7 @@ const PICKED = {
 const NOTRUN = { builder: null, reviewer: null, judge: null };
 const parts = (row) => Array.from(row.querySelector('.board-seat-line').children, (c) => c.textContent);
 test("Board: a card shows the seats it runs on, a row each, and the Judge's reason for each in its own callout", () => {
-  const w = boot({ tab: 'control' });
+  const w = boot({ tab: 'control', open: ['landed'] });  // collapsed, it is not drawn until it opens
   const d = full(), b = d.panels.board.data;
   b.modelSettings.builder.effort = 'medium';  // the project's builder at medium; the Judge's pick builds at high
   b.review[0].seats = PICKED;
@@ -310,7 +310,7 @@ test("Board: a card shows the seats it runs on, a row each, and the Judge's reas
 // small docs: $10 over 3 cards, 2 landed (one on its first try, 4 review rounds), so $5.00 per landed card; group
 // small code has a step with no price: unknown.
 test("Cost: the Pick settings table divides each group's spend by its landed cards, and shows unknown for an unpriced step", () => {
-  const w = boot();
+  const w = boot({ open: ['cost'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.cost.data.cards.picks = [
     { repo: 'sample', group: 'small docs', model: 'claude-sonnet-5-5', effort: 'medium', cards: 3, landed: 2, usd: 10, firstTry: 1, reviews: 4, open: 1 },
@@ -325,7 +325,7 @@ test("Cost: the Pick settings table divides each group's spend by its landed car
 // Bugs this guards (#828): a group whose trial challenger was dropped after two blocked trial cards, or a trial card
 // whose change touches pipeline files its issue does not name, was not shown to the owner.
 test('Cost: Pick settings trials shows each dropped challenger and each flagged trial card', () => {
-  const w = boot();
+  const w = boot({ open: ['cost'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.cost.data.cards.trials = {
     dropped: [{ repo: 'sample', group: 'small docs', model: 'claude-sonnet-5-5', effort: 'medium', cards: ['c1-5', 'c1-10'] }],
@@ -345,7 +345,7 @@ test('Cost: Pick settings trials shows each dropped challenger and each flagged 
 // cost against the recorded judge's; Run was sent before the owner saw the estimate, or on one click; an estimate or
 // a run went out with another model or effort than the ones picked; one left-out review read "1 reviews were" (#856).
 test('Cost: the judge replay shows the last result, and runs only after its estimate and a second click', async () => {
-  const w = boot();
+  const w = boot({ open: ['cost'] });  // collapsed, it is not drawn until it opens
   const d = full();
   d.panels.cost.data.cards.replays = [{ repo: 'sample', judge: { choices: ['claude-haiku-5-5'], allowed: { claude: ['claude-haiku-5-5'] }, clis: { claude: { efforts: ['low', 'medium'] } } },
     last: { time: '2026-11-08T12:00:00Z', model: 'claude-haiku-5-5', effort: 'low', reviews: 3, skipped: 1, findings: 3, agree: 2, unanswered: 1, usd: 0.3, recordedUsd: 6,

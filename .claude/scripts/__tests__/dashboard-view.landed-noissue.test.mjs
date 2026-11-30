@@ -4,6 +4,7 @@
 // filed. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { boot, deliver, next, settle, full, panel, act, iso, T0, cases, TA } from './dashboard-view.helpers.mjs';
+// Each case opens Landed today, which starts collapsed: a collapsed panel is not drawn (app-feed.js, draw()).
 
 const test = cases(import.meta.url);
 const CARD = 'c20261109T100000-sample-0', URL = 'https://github.com/example/sample/issues/90';
@@ -21,7 +22,7 @@ const rowOf = (w) => Array.from(panel(w, 'landed').querySelectorAll('li.row')).f
 // sent another action or card, or showed nothing of what the build machine answered; once filed, the row still
 // offered File on GitHub (a second issue) in place of the issue's link; a card of an issue offered it too.
 test('Landed today: File on GitHub on a landed card with no issue sends card-issue with its card id, then links the issue filed', async () => {
-  const w = boot({ tab: 'overview' });
+  const w = boot({ tab: 'overview', open: ['landed'] });
   deliver(w, withCard({}));
   const row = rowOf(w);
   assert.ok(row, 'the card with no issue has its row');
@@ -41,7 +42,7 @@ test('Landed today: File on GitHub on a landed card with no issue sends card-iss
 // Bug this guards: a refusal of the build machine (the card has not landed, GitHub refused the filing) showed nothing,
 // so the owner could not tell the issue was not filed.
 test('Landed today: a refused File on GitHub says why, and the button stays', async () => {
-  const w = boot({ tab: 'overview' });
+  const w = boot({ tab: 'overview', open: ['landed'] });
   deliver(w, withCard({}));
   w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: card c20261109T100000-sample-0 has not landed; nothing filed') };
   act(rowOf(w), 'card-issue').click();
@@ -53,7 +54,7 @@ test('Landed today: a refused File on GitHub says why, and the button stays', as
 // Bug this guards: a card with no issue closed as already fixed (step closed: it landed no commit) offered File on
 // GitHub, which `cardissue` always refuses, as it files only for a card that landed.
 test('Landed today: a card with no issue closed as already fixed keeps its text and offers no File on GitHub', () => {
-  const w = boot({ tab: 'overview' });
+  const w = boot({ tab: 'overview', open: ['landed'] });
   deliver(w, withCard({ step: 'closed', sha: null }));
   const row = rowOf(w);
   assert.ok(row && /Already fixed/.test(row.textContent), 'the closed card has its row, marked Already fixed');
@@ -64,7 +65,7 @@ test('Landed today: a card with no issue closed as already fixed keeps its text 
 // Bug this guards: a split part shut as done on main (`shut <card> --done`: step landed, sha '', pushed null) offered
 // File on GitHub, which `cardissue` always refuses as it landed no commit, and said Landed and pushed with nothing pushed.
 test('Landed today: a split part shut as done on main shows Already on main and offers no File on GitHub', () => {
-  const w = boot({ tab: 'overview' });
+  const w = boot({ tab: 'overview', open: ['landed'] });
   deliver(w, withCard({ sha: '', pushed: null }));
   const row = rowOf(w);
   assert.ok(row && /Already on main/.test(row.textContent) && !/Landed and pushed/.test(row.textContent), `the part's row says Already on main, not pushed: ${row && row.textContent}`);

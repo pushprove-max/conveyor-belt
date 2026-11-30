@@ -56,6 +56,7 @@ test('a changed board part measures the Board panel\'s rows once, in arrange(), 
   frame(w);
   key(w, panel(w, 'board').querySelector('.panel-length'), 'Home');
   assert.equal(body(w, 'board').classList.contains('scrolls'), true, 'the Board is cut to one row');
+  frame(w);  // the round the cut queued: the Board measured again with the foot the cut showed
   const asked = counted(w);
   next(w, JSON.parse(JSON.stringify(withOpen()).replaceAll('Split the PROD stack', 'A new title')));
   frame(w);

@@ -555,16 +555,7 @@ ghvalue() { # <gh arguments>: the value options of this command, space-separated
   esac
   printf ' %s %s ' "$GHVALUE" "$more"
 }
-# The terms file the host file names (terms; ~/ is the user's home), when it can be read; nothing otherwise. A name
-# with a line break or a NUL byte is never read: the shell drops a NUL byte, and a line break at the end, so another
-# file would be read (bug: "./terms\n" read an empty ./terms, and a public commit carried a term of the file named).
-# A host file of more than one value names no file (bug: the second value's file was read in place of the first's).
-termsfile() {
-  local t
-  t=$(jq -rs 'select(length == 1) | .[0].terms // empty | select(type != "string" or (test("\n|\u0000") | not))' "$HOST" 2>/dev/null)
-  [[ $t != \~/* ]] || t=$HOME/${t#\~/}
-  [ -r "$t" ] && [ ! -d "$t" ] && printf '%s' "$t"
-}
+# The terms file the host file names: termsfile(), lib/records.sh.
 # Whether the host file may name a terms file: 1 only when there is no host file or it is one object with no terms.
 termsnamed() { [ -e "$HOST" ] && ! jq -se 'length == 1 and (.[0] | type == "object" and (.terms // "") == "")' "$HOST" >/dev/null 2>&1; }
 gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, just before gh: when it fails, exit 1, nothing posted; a lock it leaves in GHGATEFD is held until gh has ended (gh does not inherit it)

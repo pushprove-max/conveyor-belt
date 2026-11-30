@@ -5,7 +5,7 @@
 // dismissal's note, a focused field). The row identity of each panel: dashboard-inplace.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, full, clone, settle, cases, T0, iso } from './dashboard-view.helpers.mjs';
+import { boot, panel, expand, deliver, next, full, clone, settle, cases, T0, iso } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const bodyOf = (w, id) => panel(w, id).querySelector('.panel-body');
@@ -53,6 +53,7 @@ test('health: a check that turns failing, then fine again, moves between the fol
 // next row's data and the next row's node was taken out (Cost's groups and trials, Health's flaky cases).
 test('cost and health: when the first row of a list leaves, each row after it stays the node it was', () => {
   const w = boot(), data = full();
+  expand(w, 'cost');  // collapsed, Cost is not drawn until it opens
   const pick = (group) => ({ repo: 'sample', group, model: 'claude-x', effort: null, cards: 2, usd: 4, landed: 2, estimate: 0, firstTry: 1, reviews: 2, open: 0 });
   data.panels.cost.data.cards.picks = [pick('docs'), pick('engine')];
   data.panels.cost.data.cards.trials = { dropped: [{ repo: 'sample', group: 'docs', model: 'claude-x', effort: null, cards: ['c1-1', 'c2-2'] }, { repo: 'sample', group: 'engine', model: 'claude-x', effort: null, cards: ['c3-3', 'c4-4'] }], flagged: [] };
@@ -79,6 +80,7 @@ test('cost and health: when the first row of a list leaves, each row after it st
 // Same bug, on Projects and Foremen's waiting lines.
 test('machine: a waiting line after one that left stays the node it was', () => {
   const w = boot({ tab: 'rules' }), data = full();
+  expand(w, 'machine');  // collapsed, Machine is not drawn until it opens
   data.panels.machine.data.foremen[0].waiting = ['Conveyor: sample: blocked: #13', 'Conveyor: sample: blocked: #14'];
   deliver(w, data);
   const lines = () => Array.from(bodyOf(w, 'machine').querySelectorAll('.foreman-waiting > li')), was = lines()[1];
@@ -111,7 +113,7 @@ test('metrics: a step line and a project row after one that left stay the nodes 
 // Bug it catches: a row drawn again in place keeps its explanation node, but its F-number button comes anew, and the
 // new button wrote its explanation into its own draw's node, off the page: a click showed nothing.
 test('declined: an F-number clicked after its row was drawn again shows its explanation on the page', () => {
-  const w = boot(), data = full();
+  const w = boot({ open: ['declined'] }), data = full();  // collapsed, it is not drawn until it opens
   const findings = [{ n: 1, finding: '[P1] a.txt:2 reads the old word. Proof: a.txt:2 still says it' }];
   data.panels.declined.data.lines = [{ repo: 'sample', id: 'd00000000000a', time: iso(T0 - 60000), card: 'c3-63', issue: 63, url: null, finding: '[P1] a.txt:2 the old word again',
     by: 'judge', why: 'the same as F1 with nothing new', built: null, dismissed: null, round: 2, findings }];
@@ -131,7 +133,7 @@ test('declined: an F-number clicked after its row was drawn again shows its expl
 // Bug it catches: the answer's redraw put "Not dismissed" in the note on the page, then patch copied its own draw's
 // empty note over it, so a refused bulk dismissal said nothing.
 test('declined: a bulk dismissal the build machine refuses says why in the note on the page', async () => {
-  const w = boot(), data = full();
+  const w = boot({ open: ['declined'] }), data = full();  // collapsed, it is not drawn until it opens
   deliver(w, data);
   const all = () => panel(w, 'declined').querySelector('.panel-head button[data-act="dismiss-all"]');
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('that line is no longer open') };

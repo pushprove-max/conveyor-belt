@@ -126,3 +126,28 @@ t_prrowsold() {
   out=$(CONVEYOR_NOW=$(($(date +%s) + 8 * 86400)) loop snapshot --fresh | jq -c "$q")
   [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "8 days after the pushes into the open #8, the snapshot gives its cards no row: $out"
 }
+# Bug it catches: /units drew no row for the cards of the open landing pull request while its header counted them:
+# the snapshot it reads is cut first, by the host fetch (hooks/units-fetch.sh) or by the Board's feed
+# (.claude/scripts/dashboard_stream.py units_snap), and both cuts kept health.landingPr but dropped pushedCards, the
+# list prRowsOf() (hooks/sources.ts) reads. The input is t_prclosed's: #8 closed unmerged, #7 reopened and card 3
+# pushed into it, so #7 carries card 2; then both cuts read the snapshot made 8 days later.
+t_prrowscut() {
+  local snap out q want
+  ps_twoprs
+  la_prset 8 CLOSED; la_prset 7 OPEN; la_land 3; la_eng push c3 3 || fail "the push of card 3 failed"
+  q='[.health.landingPr.number, .health.landingPr.carried, ([.pushedCards[]? | select(.landed != null) | [.card, .pr, .landed.card]] | sort)]'
+  want='[7,["c2"],[["c1",7,"c1"],["c2",8,"c2"],["c3",7,"c3"]]]'
+  export CONVEYOR_NOW=$(($(date +%s) + 8 * 86400))
+  snap=$(loop snapshot --fresh) && [ "$(jq -c "$q" <<<"$snap")" = "$want" ] \
+    || fail "8 days after, the snapshot does not give cards 1, 2 and 3 as the cards of the reopened #7: $(jq -c "$q" <<<"$snap" 2>&1)"
+  out=$(python3 -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import dashboard_stream as s; print(json.dumps(s.units_snap(json.load(sys.stdin))))' \
+    "$SRC/../.claude/scripts" <<<"$snap" | jq -c "$q")
+  [ "$out" = "$want" ] || fail "the Board's feed (units_snap) cut the cards of the reopened #7 from the snapshot: $out"
+  # The fetch is run whole, as its cut is a jq program inside it that no command runs alone; it reads the snapshot just
+  # made through the host file of this machine, whose one record is this checkout.
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n --arg m "$R" '{records: [{repo: "r", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be written"
+  out=$(cd "$R" && timeout "$(loadlimit 120)" bash "$SRC/../hooks/units-fetch.sh" 2>&1) || fail "units-fetch.sh failed: $out"
+  out=$(sed -n 's/^r\t//p' <<<"$out" | jq -c "$q") || fail "the fetch printed no snapshot of the record: $out"
+  [ "$out" = "$want" ] || fail "the host fetch (units-fetch.sh) cut the cards of the reopened #7 from the snapshot: $out"
+}

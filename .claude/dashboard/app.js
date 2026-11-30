@@ -427,7 +427,7 @@
       if (rest.join() !== l.order.join()) flip(() => { l.order = rest; applyLayout(); });
     });
     el.addEventListener('drop', (e) => e.preventDefault());
-    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, json: undefined, pick: '', state: 'loading', renders: 0, nums: new Map(), natural: 0 };
+    const p = { mod, el, body, count, tools, foot, rowsNote, showAll, grip, drawn: undefined, pick: '', state: 'loading', renders: 0, nums: new Map(), natural: 0 };
     showAll.addEventListener('click', () => {
       // Show fewer of a panel whose lists were shown whole (clipApply): each list of its rows back to its first page,
       // the focus on the list's Show more.
@@ -463,26 +463,30 @@
       // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
       picking: () => app.needsPick(mod),
       // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
-      // changed in its part: a panel that keeps its rows as they were draws each again then.
-      get whole() { return p.whole === true; },
-      // hours(): the Time set in Customize, 12-hour or 24-hour.
-      hours: () => (prefs || prefsOf(stored())).time,
-      // updatedAt(): when the collector began the snapshot drawn now (ms by the page host's clock), or null.
-      updatedAt: () => updatedAt,
+      // changed in its part: a panel that keeps its rows as they were draws each again then. rev(): the live feed's rev
+      // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js).
+      get whole() { return p.whole === true; }, rev: () => (typeof p.rev === 'string' ? p.rev : null),
+      // hours(): the Time set in Customize, 12-hour or 24-hour. updatedAt(): when the collector began the snapshot drawn
+      // now (ms by the page host's clock), or null.
+      hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,
       // Whether this page has the live feed open, and when what it shows was published (ms, or null).
       feed: () => ({ open: feedOpen, updatedAt }),
       // number(key, value, format): a figure that counts from the value this panel showed under that key last time.
       number: (key, value, fmt) => counter(p.nums, key, value, fmt),
       // headActs(...nodes): the panel's actions on its whole list, drawn in its heading; with none, the heading has none.
-      headActs(...nodes) { acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
+      // None, on a heading with none, writes nothing (a collapsed panel takes them out at each part: app-feed.js, defer).
+      headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
-      title(text) { heading.textContent = text || mod.title; },
+      title(text) { app.setText(heading, text || mod.title); },
       // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again.
       relength() { clip(p); arrangeSoon(); },
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
-      redraw() { p.json = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); },
+      redraw() { app.hold(`redraw:${mod.id}`, () => { p.drawn = undefined; if (last) draw(p, last.panels[partOf(mod.id)]); arrangeSoon(); }); },
+      // later(): true when this panel is collapsed, so a panel file's draw of all its panels (Rules, Tests) leaves it
+      // out; it is drawn when it opens (app-feed.js, later).
+      later: () => app.later(p),
       // more(key, items, show, size, kept): the shared long list (see more above, with kept), kept per panel and key. Its
       // step is the panel's length (mod.rows) unless size says another; the list is then the panel's one length control
       // (clipPlan). The Show all of a list of the panel's rows shows all of the panel too: a length the owner set (its
@@ -707,7 +711,7 @@
     // data it has, as a pick does.
     window.addEventListener('popstate', () => {
       const t = tabFromAddress(), was = tab;
-      panels.forEach((p) => { p.json = undefined; });
+      panels.forEach((p) => { p.drawn = undefined; });
       if (t) setTab(t, false);
       if (tab === was && last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); }
       drawHead();
@@ -727,7 +731,7 @@
   // with a function that is given `app`: app.js's names, its state through getters and setters, and what the parts
   // before it gave back. What the function gives back is added to `app` and bound to app.js's names above; app.bind
   // binds a part's own names from `app` at once and again each time another part loads, so by start() every name is bound.
-  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-feed.js'];
+  const PARTS = ['parts/app-text.js', 'parts/app-parts.js', 'parts/app-steps.js', 'parts/app-pins.js','parts/app-track.js', 'parts/app-layout.js', 'parts/app-tabs.js', 'parts/app-hold.js', 'parts/app-feed.js'];
   const binds = [];
   const app = { ALIVE_MS, CLOCKS, DATES, DENSITIES, FOLD_MS, MOTION_MS, NOTHING, PREFS0, RETRY_MS, ROW_PX, ROW_SEL,
     SEEN_KEY, SIZES, SNAP, STALE_MS, STEP_NAMES, STORE_KEY, TABS, TAB_KEY, THEMES, TIME_SENT_KEY, ago, asks, byId,

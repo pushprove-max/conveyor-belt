@@ -4,7 +4,7 @@
 // that part shows its data, the notes under the pause controls show at each width, and the head line's tiles with
 // their longer labels still fit the head line. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, deliver, next, settle, full, panel, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, bootOpen, deliver, next, settle, full, panel, expand, act, tiles, shownTiles, trackOf, $, css, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -78,7 +78,7 @@ const RULES = [
 // Bug it catches: a label of the first table left in its old words (a question, a code name or a word that does not
 // say what it counts) on Overview, or its old text still shown beside the new one.
 test('Overview: for one running project, each new label of the table is on the page and its old text is not', () => {
-  const w = boot();
+  const w = bootOpen('overview');  // each panel opened: a collapsed panel draws no label
   deliver(w, one());
   words(w.document, OVERVIEW);
 });
@@ -180,7 +180,7 @@ const helpOnce = (w, tab, after) => {
   }
 };
 const helpCase = (tab) => () => {
-  const w = boot({ tab });
+  const w = bootOpen(tab);  // each panel opened: a collapsed panel draws no help line
   const d = one();
   deliver(w, d);
   const ids = [...new Set(HELP.filter((x) => x[1] === tab).map(([id]) => id))];
@@ -217,7 +217,7 @@ test('a panel with no data, empty or in error, has no help line', () => {
   d.panels.lanes.data = { ...d.panels.lanes.data, records: [] };
   for (const id of ['needs', 'cost', 'metrics', 'release', 'board', 'machine', 'rules']) d.panels[id] = { error: 'GitHub did not answer', data: null };
   for (const tab of ['overview', 'rules']) {
-    const w = boot({ tab });
+    const w = bootOpen(tab);  // each panel opened: a collapsed one would stay in its loading state
     deliver(w, d);
     for (const [id] of HELP.filter((x) => x[1] === tab)) {
       assert.ok(['empty', 'error'].includes(panel(w, id).dataset.state), `#panel-${id} is ${panel(w, id).dataset.state}`);
@@ -243,7 +243,11 @@ const noPartData = (tab) => () => {
   Object.assign(d.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
   const w = boot({ tab });
   deliver(w, d);
-  for (const [id, text] of PART_HELP[tab]) assert.ok(!lines(w, id).includes(text), `#panel-${id} (${panel(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
+  for (const [id, text] of PART_HELP[tab]) {
+    // All open issues starts closed and a closed panel is not drawn: open each panel, or an undrawn body passes.
+    assert.ok(Number(expand(w, id).dataset.renders) > 0, `#panel-${id} is drawn`);
+    assert.ok(!lines(w, id).includes(text), `#panel-${id} (${panel(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
+  }
 };
 test('Overview: a part with no data (no snapshot behind, no open issue, no blocked card) has no help line', noPartData('overview'));
 test('Rules: the Foremen that could not be read have no help line', noPartData('rules'));

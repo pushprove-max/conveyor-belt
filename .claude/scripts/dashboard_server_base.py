@@ -362,16 +362,19 @@ class Events:
     """One feed version's events as the bytes sent: each is encoded by the first follower that sends it and kept for
     every other follower of that version."""
 
-    def __init__(self, data):
-        self.data, self.done, self.lock = data, {}, threading.Lock()
+    def __init__(self, data, revs=None):
+        # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
+        self.data, self.revs, self.done, self.lock = data, revs or {}, {}, globals()['threading'].Lock()
 
     def event(self, kind, key=None):
-        """The snapshot, a panel's event (key: its id) or the updated event, encoded once."""
+        """The snapshot, a panel's event (key: its id) or the updated event, encoded once. The snapshot adds `revs`
+        (panel id -> rev) beside the panels, and a panel event its panel's `rev`: the panels keep data.js's shape."""
         with self.lock:
             if (kind, key) not in self.done:
                 d = self.data
-                body = (d if kind == 'snapshot' else
-                        {'id': key, 'part': d['panels'][key], 'updatedAt': d.get('updatedAt')} if kind == 'panel' else
+                body = (dict(d, revs=self.revs) if kind == 'snapshot' else
+                        {'id': key, 'part': d['panels'][key], 'rev': self.revs.get(key), 'updatedAt': d.get('updatedAt')}
+                        if kind == 'panel' else
                         {'updatedAt': d.get('updatedAt')})
                 self.done[(kind, key)] = ('event: %s\ndata: %s\n\n' % (kind, json.dumps(body, separators=(',', ':')))).encode()
             return self.done[(kind, key)]
@@ -381,12 +384,15 @@ class Feed:
     """data.js as the page's live feed: one thread looks at the file every 0.2 s and, when it changed, reads it whole;
     every /events client waits on the one condition for a newer version. Each panel's text (sorted keys), which a
     client compares to find the panels that changed, is worked out here once a version, not once a client; so is each
-    event a client sends (Events)."""
+    event a client sends (Events). Each panel id has a rev, 1 at its first load and raised by 1 at each load where its
+    text differs from the last load's (or the last load had no such panel): ranks holds the last rev of every id seen,
+    so a panel that comes back never gets a rev a page has seen."""
 
     def __init__(self, directory):
         self.path = os.path.join(directory, 'data.js')
         self.cond = threading.Condition()
         self.version, self.data, self.texts, self.events, self.seen = 0, None, None, None, None
+        self.ranks = {}
         self.followers = 0
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
         self.loading = globals()['threading'].Lock()
@@ -414,8 +420,13 @@ class Feed:
         if not isinstance(data, dict) or not isinstance(data.get('panels'), dict):
             return
         texts = {k: json.dumps(v, sort_keys=True) for k, v in data['panels'].items()}
+        last = self.texts or {}
+        for k, t in texts.items():
+            if last.get(k) != t:
+                self.ranks[k] = self.ranks.get(k, 0) + 1
+        revs = {k: self.ranks[k] for k in texts}
         with self.cond:
-            self.seen, self.data, self.texts, self.events, self.version = key, data, texts, Events(data), self.version + 1
+            self.seen, self.data, self.texts, self.events, self.version = key, data, texts, Events(data, revs), self.version + 1
             self.cond.notify_all()
 
     def run(self):

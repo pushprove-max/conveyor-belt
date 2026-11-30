@@ -594,11 +594,11 @@
       });
     });
   }
-  // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at).
+  // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at); a collapsed one when it opens (ctx.later; S.shown forgets it: render).
   function draw(only) {
     // Show at every project: a panel shows the project choice (its own ctx says so; S.ctx may be the setup's), and no
     // draw (a reply that came back, the suite machine's check) puts a project over it. The setup is drawn all the same.
-    const h = S.ctx.h, at = Array.from(S.at).filter(([id, p]) => (!only || id === only) && !p.ctx.picking());
+    const h = S.ctx.h, at = Array.from(S.at).filter(([id, p]) => (!only || id === only) && !p.ctx.picking() && (!p.ctx.later() || (S.shown.delete(id), false)));
     disarmOld();
     // No record on the host's main, and another to pick (under Show in the machine head): nothing until one is picked.
     if (S.d.repo === null) {
@@ -792,9 +792,9 @@
       // the one in view: no setup opens over the choice.
       S.choosing = ctx.picking;
       if (!d || ctx.picking()) { if (OB.box) { OB.open = false; ctx.setHidden(OB.box, true); ctx.setHidden(OB.line, true); } return; }
-      // The part drawn, or a copy of it (#1972: taken, it drew every Rules panel again), draws the setup and checks the suite machine again (a login made in a terminal turns Check on); another project of it (Show since) is taken.
+      // The part drawn, or a copy of it (#1972: taken, it drew every Rules panel again), draws the setup and checks the suite machine again (a login made in a terminal turns Check on); another project of it (Show since) is taken, as drawn: a part new only in its read time draws no Rules panel (take), as a collapsed one, not drawn (app-feed.js, draw()), may not have taken it first.
       if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(); suite.suiteAgain(ctl()); return; }
-      take(d, ctx, null, false);
+      take(d, ctx, null, true);
     },
   });
 }());

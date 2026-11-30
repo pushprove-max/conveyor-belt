@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { VIEW, LIST, PARTS, TAB, family, boot, deliver, full, state, panel, cases } from './dashboard-view.helpers.mjs';
+import { VIEW, LIST, PARTS, TAB, family, boot, deliver, full, state, panel, expand, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const added = (w) => Array.from(w.document.head.querySelectorAll('script[src]'), (s) => s.getAttribute('src')).filter((s) => /^(parts|panels)\//.test(s));
@@ -24,6 +24,7 @@ test('the page loads every part before the panels, and each panel of every tab d
   for (const tab of [...new Set(LIST.map(TAB))]) {
     w.document.getElementById(`tab-${tab}`).click();
     for (const id of LIST.flatMap(family).filter((x) => TAB(x) === tab)) {
+      expand(w, id);  // a panel that starts collapsed is drawn only when it opens
       assert.equal(state(w, id), 'ready', `${id} draws on the ${tab} tab`);
       // A panel that did not register is drawn as ready too, by missing() (app.js): its text tells it apart.
       assert.doesNotMatch(panel(w, id).textContent, /This panel is missing/, `${id} registered from its file`);

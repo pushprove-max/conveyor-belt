@@ -3,7 +3,7 @@
 // each time the step's output grew: the redraw made every output toggle new and closed. Needs you kept its row but never
 // drew a longer output into it, and Lanes drew its rows anew, its output closed. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, next, trackOf, full, cases, openEvery, outText } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, panel, expand, deliver, next, trackOf, full, cases, openEvery, outText } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const at = (s) => iso(T0 - 1000000 + s * 1000);
@@ -75,6 +75,7 @@ test('an open "Show output" keeps its scroll through a refresh: the same box wit
 
 test('a blocked landing\'s "Show output" in Lanes stays open through a refresh, and a new card\'s output starts closed', () => {
   const w = boot();
+  expand(w, 'lanes');  // collapsed, Lanes is not drawn until it opens
   const data = full();
   const fast = data.panels.lanes.data.records[0].fast;
   fast.landing = { state: 'blocked', card: 'c9-123', reason: 'tests failed', tail: 'not ok 1 - pays once' };

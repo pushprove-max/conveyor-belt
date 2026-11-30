@@ -2370,8 +2370,10 @@ else TRACE=(); fi
 # reads is the list of tracked files or their content in Git, which no input names, so a pass kept on its inputs could
 # stand after a file was added. But a process that opens the index after its exec of a `git ls-files` that prints
 # only the tracked paths (lists(): its options -z, -c, --cached, --full-name, --error-unmatch and --exclude-standard,
-# and paths) reads the list of tracked files alone: its inputs name every folder that holds a tracked file, so a file
-# added or deleted anywhere changes them, and the engine runs the test for it. Bug: spdx.test.sh lists the tracked
+# and paths) reads the list of tracked files alone, also when it looked for objects/info/alternates and did not find it
+# (git 2.56 does; any other open of its objects still names no inputs): its inputs name every folder that holds a
+# tracked file, so a file added or deleted anywhere changes them, and the engine runs the test for it. Bug: on a host
+# with git 2.56 that failed lookup named no inputs for the same test. Bug: spdx.test.sh lists the tracked
 # files so and named no inputs, so a new hooks/new.sh with no SPDX line ran no test that fails on it after a traced
 # pass (pick() also selects it for a source file the change adds, and hands it the loop, so it runs with no traced
 # pass too). A trace that read a path here that is not tracked and was there (a dependency
@@ -2407,6 +2409,8 @@ inputsof() {
     # x read by process q by a call (op: an open) whose result was st: ok, or the error it failed with (ENOENT and so on).
     function add(x, op, st, q) {
       if (op && x == G "/index" && ls[q]) { all = 1; return }
+      # Its lookup of alternates, which it did not find, read no object (git 2.56 makes it; 2.53 does not).
+      if (op && x == C "/objects/info/alternates" && ls[q] && st == "ENOENT") return
       if (op && (x == G "/index" || index(x, C "/objects/") == 1)) { bad = 1; return }
       if (x == r || x == r2) x = "./"; else if (index(x, r "/") == 1) x = substr(x, length(r) + 2)
       else if (index(x, r2 "/") == 1) x = substr(x, length(r2) + 2); else return
