@@ -38,11 +38,15 @@ t_packcommityes() {
   [ "$(git -C "$R" log -1 --format=%s main)" = 'Add the Conveyor pack' ] && [ "$(git -C "$R" rev-parse main~1)" = "$HEAD0" ] \
     && [ "$(git -C "$R" diff-tree --no-commit-id --name-only -r main)" = .conveyor/project.json ] || fail "main's commit is not the pack alone: $(git -C "$R" log -1 --stat main)"
   others || fail "the owner's other changes were not left as they were: $(git -C "$R" status --porcelain)"
-  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$HEAD0" ] || fail "the pack was pushed with the push rule off"
+  # Bug (F2 of #2013): the push runs in the background, so origin read at once cannot show a push that yes started: a
+  # push's log is made before its push starts, and origin is read again once the case's later commands have run.
+  ! compgen -G "$ST/pushlogs/*-pack-*.log" > /dev/null || fail "yes started a push with the push rule off: $(ls "$ST/pushlogs"): $out"
   [ "$(loop setup pack-commit)" = 'ok: the pack is committed' ] || fail "a committed pack was asked again"
   tune '.owner.name = "Lee"'
   out=$(loop setup pack-commit yes) && [ "$(git -C "$R" log -1 --format=%s)" = 'Update the Conveyor pack' ] && others \
     || fail "a changed pack was not committed as an update: $out"
+  [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$HEAD0" ] && ! compgen -G "$ST/pushlogs/*-pack-*.log" > /dev/null \
+    || fail "the pack was pushed with the push rule off: $out"
 }
 
 # Bug (E1 of #1157): yes committed the pack alone, so the exempt file of its size entry, which setup writes beside the pack
@@ -119,11 +123,18 @@ t_packcommitno() {
 # Each process of the hook writes its pid to $STUB/hook.pids. With an engine running: a stand-in for the loop, started
 # as the machine's Conveyor starts one (a process group of its own, holding the run lock, its pid in loop.json), with a
 # card's process under it. E is its pid.
+# PCSID: python3 code that prints the session id of the pid it is given; macOS ps has no sid field.
+PCSID='import os, sys; print(os.getsid(int(sys.argv[1])))'
 pcslowpush() {
   packsetup; loop control rules push=on > /dev/null || fail "the push rule was not turned on"
   local h w="echo \$\$ \$PPID >> \"$STUB/hook.pids\"; sleep 3; touch \"$STUB/hook.done\"" # sleep: the hook's slow work, which pack-commit must not wait for
   h=$(git -C "$R" rev-parse --path-format=absolute --git-path hooks) && mkdir -p "$h" \
     && { echo '#!/bin/sh'; echo "echo \$\$ >> '$STUB/hook.pids'"
+      # $STUB/hook.push: the hook's session, then the name of each process above the push (its parent, $PPID), up to
+      # the first one out of that session
+      echo "s=\$(python3 -c '$PCSID' \$\$); p=\$PPID; up="
+      echo "while q=\$(ps -o ppid= -p \$p | tr -d ' ') && [ \"\${q:-1}\" -gt 1 ]; do c=\$(ps -o comm= -p \$q); up=\"\$up \${c##*/}\"; [ \"\$(python3 -c '$PCSID' \$q)\" = \"\$s\" ] || break; p=\$q; done"
+      echo "echo \"\$s\$up\" > '$STUB/hook.push'"
       # fixed limit: the project's own timeout in its hook, the shape of the bug, never reached here
       echo "timeout 20 sh -c '$w'"; } > "$h/pre-push" \
     && chmod +x "$h/pre-push" || fail "the pre-push hook was not made"
@@ -134,11 +145,16 @@ pcended() { local s; s=$(ps -o stat= -p "$1" 2>/dev/null); [ -z "$s" ] || [[ $s 
 # <rc> <output> of a pack-commit yes under pcslowpush: it exited 0 before the hook's work ended, named the push's log,
 # and the push then went through the hook, which left no process running.
 pcpushed() {
-  local l p; [ "$1" = 0 ] && [ ! -e "$STUB/hook.done" ] || fail "pack-commit yes did not return before the pre-push hook's work ended (exit $1): $2"
+  local l p s up; [ "$1" = 0 ] && [ ! -e "$STUB/hook.done" ] || fail "pack-commit yes did not return before the pre-push hook's work ended (exit $1): $2"
   l=$(sed -n 's/^conveyor: committed [0-9a-f]* (\.conveyor\/project\.json); it is being pushed in the background through the pre-push hook: //p' <<<"$2")
   [[ $l == "$ST"/pushlogs/*-pack-*.log ]] && [ -f "$l" ] || fail "pack-commit yes did not name the push's log: $2"
   wait_until "[ -e '$STUB/hook.done' ] && [ \"\$(git -C '$T/$CASE/origin' rev-parse main)\" = '$(git -C "$R" rev-parse HEAD)' ]" \
     || fail "the pack's commit was not pushed through the pre-push hook: $(cat "$l")"
+  # Bugs (F1 of #2013): the hook's 3 s of work end before any limit a case can wait for, and an ask ends its group only
+  # at its limit, so a push run in the caller's session or under a timeout still went through. Both are read here.
+  read -r s up < "$STUB/hook.push" || fail "the pre-push hook did not write its session: $2"
+  [ -n "$s" ] && [ "$s" != "$(python3 -c "$PCSID" $$)" ] || fail "the push ran in the caller's session ($s), so the caller's end can take it with it: $2"
+  [[ " $up " != *' timeout '* ]] || fail "the push ran under a time limit (above it: $up), so a slow pre-push hook has its push stopped: $2"
   for p in $(cat "$STUB/hook.pids"); do pcended "$p" || { kill "$p" 2>/dev/null; fail "a process of the pre-push hook ($p) ran on after the push"; }; done
 }
 
