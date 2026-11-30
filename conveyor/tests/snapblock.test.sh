@@ -228,3 +228,28 @@ noteinretry() {
   [ "$rc" = 4 ] && [ "$(cat "$ST/foreman-notes")" = "$before" ] \
     || fail "foreman note sess-1 $(c 15) --does 'hand land', run while retry 15 held the records' lock, ended $rc ($(cat "$STUB/note.out")) and left foreman-notes: $(cat "$ST/foreman-notes")"
 }
+
+# Bug: recordsNow (the records read at each print while a new build is not done) listed a blocked card with no
+# waitsOn, so a split part blocked on a shut sibling since the last build looked like one that waits on none, and the
+# Board offered its Retry fresh: `retry` of the part retries the sibling, so --fresh dropped the sibling's kept work.
+# c1 is blocked on c0 before the build (its waitsOn from the kept needsYou.blocked), c2 on c0 after it (from its
+# blocked line), c3 after it with none, and c4 after it with a waitsOn that is no card id.
+t_snapwaitson() {
+  setup '[]'; d=$(TZ=UTC p_date yesterday +%F)
+  rec() { # <card> <minute> <step> [extra json]
+    jq -cn --arg c "c20261101T000000-alpha-$1" --arg t "${d}T00:$2:00Z" --arg s "$3" --argjson x "${4:-{\}}" \
+      '{card:$c,issue:0,step:$s,time:$t,tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""} * $x' >> "$ST/cards.jsonl"
+  }
+  for i in 1 2 3 4; do rec "$i" 00 picked '{"title":"T"}'; done
+  rec 1 01 blocked '{"result":"blocked","reason":"its sibling was shut","waitsOn":"c20261101T000000-alpha-0"}'
+  loop snapshot --fresh > /dev/null || fail "snapshot --fresh exited non-zero"
+  rec 2 02 blocked '{"result":"blocked","reason":"its sibling was shut","waitsOn":"c20261101T000000-alpha-0"}'
+  rec 3 02 blocked '{"result":"blocked","reason":"the session made no change"}'
+  rec 4 02 blocked '{"result":"blocked","reason":"the session made no change","waitsOn":7}'
+  # The build is held off (its lock held), so the snapshot printed is the kept one and recordsNow follows the records.
+  exec {lk}>>"$ST/snapshot.json.lock" && flock -w 120 "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot | jq -c '[.recordsNow.blocked // [] | .[] | [(.card | sub(".*-"; "c")), .waitsOn]] | sort')
+  exec {lk}>&-
+  [ "$out" = '[["c1","c20261101T000000-alpha-0"],["c2","c20261101T000000-alpha-0"],["c3",null],["c4",null]]' ] \
+    || fail "with c1 blocked on c0 before the build, then c2 on c0, c3 on none and c4 on 7 after it, recordsNow's blocked [card, waitsOn] are: $out"
+}

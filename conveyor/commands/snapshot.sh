@@ -287,7 +287,8 @@ snapprint() {
 }
 # What the card records and loop.json say now, which stay current while a new build takes minutes: the kept snapshot
 # can show nothing blocked and nothing building while cards block and build (#1101). One object: blocked, each card
-# the records hold blocked now, as {card, issue, name, title, reason, since} (title: the belt's, else its picked line's): the kept snapshot's health blocked and waiting,
+# the records hold blocked now, as {card, issue, name, title, reason, since, waitsOn} (title: the belt's, else its picked line's; waitsOn: the
+# sibling card a split part is blocked on, as needsYou.blocked has it, else null): the kept snapshot's health blocked and waiting,
 # but for a card with a closing line since <snapshotAt> or with no line left (retried), and each card whose last
 # closing line (landed, closed, blocked or pushed) since then is blocked; of those, a card stopped for the owner's yes
 # (its reason starts with YES or LINTYES, yesforms() with the pack's owner.name: block(), lib/card.sh) is in waiting
@@ -342,9 +343,14 @@ recordsnow() { # <snapshotAt> [<counts>]
          + [$new[] | select(.step == "picked" and (.title | type) == "string") | {key: .card, value: .title}] | from_entries) as $titles
       | ($new | map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | group_by(.card) | map(last)) as $ends
       | ($ends | INDEX(.card)) as $ended
+      # The sibling a split part is blocked on (waitsOn, as needsYou.blocked has it): Retry of the part retries that
+      # sibling, so the Board offers no Retry fresh on it (panels/needs.js). Its blocked line names it (partshut(),
+      # lib/partwait.sh); a card blocked before the build has it from the kept needsYou.blocked.
+      | ([$s.needsYou | objects | .blocked | arrays | .[] | objects | select((.card | type) == "string" and (.waitsOn | type) == "string")
+          | {key: .card, value: .waitsOn}] | from_entries) as $won
       | ([$s.health | objects | (.blocked, .waiting) | arrays | .[] | objects | select((.card | type) == "string")
-            | select($have[.card] != null and $ended[.card] == null) | {card, issue, name: (.name // $names[.card]), title: $titles[.card], reason, since}]
-          + [$ends[] | select(.step == "blocked") | {card, issue, name: $names[.card], title: $titles[.card], reason, since: .time}]) as $all
+            | select($have[.card] != null and $ended[.card] == null) | {card, issue, name: (.name // $names[.card]), title: $titles[.card], reason, since, waitsOn: $won[.card]}]
+          + [$ends[] | select(.step == "blocked") | {card, issue, name: $names[.card], title: $titles[.card], reason, since: .time, waitsOn: ((.waitsOn | strings) // null)}]) as $all
       | def yes: (.reason | type) == "string" and (.reason | startswith($yes) or startswith($lintyes));
         {blocked: [$all[] | select(yes | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
          building: $loop.building, waitingCount: $loop.waiting, running: $loop.running,

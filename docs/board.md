@@ -305,7 +305,9 @@ is.
 - **Retry fresh and Change Done-when.** A blocked split part ("Split part of #<umbrella>") also has these two.
   **Retry fresh** asks once, then runs `conveyor.sh retry <card id> --fresh`: a new card builds the part from nothing.
   A part that waits on a sibling part that was shut without landing has no **Retry fresh**. Its **Retry** retries
-  that sibling, and the part then waits on the sibling again.
+  that sibling, and the part then waits on the sibling again. When the build machine does not say whether a part
+  waits on a sibling, the part has no **Retry fresh**. This can occur when a separate build machine has an older
+  engine: update the engine there to get **Retry fresh** back.
   **Change Done-when** has a box for the part's new Done-when items. Put one item on each line, starting with a dash
   and a space. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
   stays blocked: use **Retry** or **Retry fresh** to build it against the new items. When the Board or the build

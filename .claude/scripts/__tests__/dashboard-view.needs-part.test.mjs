@@ -9,7 +9,7 @@ const test = cases(import.meta.url);
 const CARD = 'c20261130T010000-sample-0';
 const blocked = (name, more = {}) => {
   const data = full();
-  data.panels.needs.data.cards.blocked.push({ repo: 'sample', card: CARD, issue: 0, name, title: 'Pay page: totals', reason: 'review: asked for changes twice', since: iso(T0), url: null, ...more });
+  data.panels.needs.data.cards.blocked.push({ repo: 'sample', card: CARD, issue: 0, name, title: 'Pay page: totals', reason: 'review: asked for changes twice', since: iso(T0), url: null, waitsOn: null, ...more });
   return data;
 };
 
@@ -72,6 +72,19 @@ test('Needs you: a split part that waits on a shut sibling has Retry but no Retr
   assert.ok(row.querySelector('button[data-act="retry"]'), 'it still has Retry');
   assert.equal(row.querySelector('button[data-act="fresh"]'), null);
   assert.ok(row.querySelector('.part-amend'), 'it still has Change Done-when');
+});
+
+// Bug: a part blocked on a shut sibling after the last snapshot came from the live records with no waitsOn at all, and
+// Needs you took that for "waits on none": it offered Retry fresh, which dropped the sibling's kept work. A row that
+// does not say what it waits on has Retry only.
+test('Needs you: a split part row with no waitsOn has Retry but no Retry fresh', () => {
+  const w = boot({ list: ['needs'] });
+  const data = blocked('Split part of #12', { fromRecords: true });
+  delete data.panels.needs.data.cards.blocked.at(-1).waitsOn;
+  deliver(w, data);
+  const row = panel(w, 'needs').querySelector(`li[data-key="blocked:${CARD}"]`);
+  assert.ok(row.querySelector('button[data-act="retry"]'), 'it still has Retry');
+  assert.equal(row.querySelector('button[data-act="fresh"]'), null);
 });
 
 // Bug catch: another card with no issue (a main-red fix card) offers neither: partamend() refuses any card that is no split part.
