@@ -36,6 +36,10 @@ t_bugfirststep() {
     case $t in "$BUGFIRSTSTEP") echo step ;; "$BUGFIRST") echo run ;; *) echo "other: $t" ;; esac; done'
   [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'step run ' ] || fail "bugfirst() with teststeponly true, then false: $(cat "$T/$CASE/run.out")"
   [[ $(eng 'printf %s "$BUGFIRSTSTEP"') != *'and run it'* ]] || fail "BUGFIRSTSTEP still asks the session to run the case"
+  # Bug (#1954 review): the cases compared with the variable only, so a BUGFIRSTSTEP without its cause instruction passed.
+  # shellcheck disable=SC2016 # the backticks are the brief's own text
+  [[ $(eng 'printf %s "$BUGFIRSTSTEP"') == *'Name the cause in your reply as `Cause: <file>:<line> <what is wrong>`.'* ]] \
+    || fail "BUGFIRSTSTEP does not ask the session to name the cause: $(eng 'printf %s "$BUGFIRSTSTEP"')"
 }
 
 # Bug it catches: the review was not shown the `Cause:` line that BUGFIRST asks the build reply for. causekept() on

@@ -85,11 +85,14 @@ t_bugfails() {
 # #1954. Bug it catches: a bug card's build brief did not ask it to reproduce the bug first and name its cause
 # (BUGFIRST, lib/prompts.sh), so a test that missed the bug was found only by the check after the build; and its
 # review was not shown the `Cause:` lines of the build's reply (bugproof.sh causekept()). Each of the two build
-# briefs holds the whole text.
+# briefs holds the whole text. Bug (#1954 review): the check pinned only "and run it." of BUGFIRST, so a BUGFIRST with
+# its cause instruction gone still passed; the instruction is pinned here as fixed text, not read from BUGFIRST.
 t_bugpasses() {
   bugcard 'grep -qx one a.txt' bug
   local bf; bf=$(eng 'printf %s "$BUGFIRST"')
-  [[ $bf == *'and run it.'* && $(<"$STUB/brief.1") == *"$bf"* && $(<"$STUB/brief.2") == *"$bf"* ]] \
+  # shellcheck disable=SC2016 # the backticks are the brief's own text
+  [[ $bf == *'and run it.'* && $bf == *'Name the cause in your reply as `Cause: <file>:<line> <what is wrong>`.'* \
+    && $(<"$STUB/brief.1") == *"$bf"* && $(<"$STUB/brief.2") == *"$bf"* ]] \
     || fail "the first and second build briefs of a bug card (label bug) do not hold BUGFIRST ($bf): $(head -n 20 "$STUB/brief.1")"
   [ "$(cat "$STUB/cause.1" 2>&1)" = $'Cause: a.txt:1 one is not two\nCause: a.txt:2 two is missing' ] \
     || fail "the first build reply's two Cause: lines were not kept for the review: $(cat "$STUB/cause.1" 2>&1)"
