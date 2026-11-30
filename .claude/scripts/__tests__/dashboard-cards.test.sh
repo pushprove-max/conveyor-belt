@@ -212,7 +212,8 @@ C=$(snap '{"belt": [{"card": "c4-5", "issue": 5, "title": "Plugin thing", "step"
   "declined": [{"id": "d00000000000c", "time": "'"$TODAY_ISO"'T08:00:00Z", "card": "c4-red", "issue": 0, "name": "Main is red (0123456789ab)", "finding": "[P2] c.txt:3 a nit", "by": "owner", "why": "not worth a card", "repo": "widgetshop"}],
   "landedCount": 1,
   "landed": [{"card": "c'"$TODAY"'T090000-4", "issue": 4, "title": "CD fixed already", "step": "closed", "time": "'"$TODAY_ISO"'T09:10:00Z", "usd": 0.5, "reviews": 1, "followups": [], "sha": "", "pushed": null}],
-  "health": {"loop": false, "builderCap": 2, "unpushed": [{"card": "c9-2", "issue": 2, "sha": "def", "since": "'"$(ago 3600)"'"}]},
+  "health": {"loop": false, "builderCap": 2, "unpushed": [{"card": "c9-2", "issue": 2, "sha": "def", "since": "'"$(ago 3600)"'"}],
+    "unknownRecords": {"count": 2, "newest": "2026-11-01T06:00:00Z", "line": "2 card records of a newer engine"}},
   "cost": {"today": 0.5, "week": 4, "perLanded": 0.5, "landedAfter": {"1": 3, "2": 0, "3": 0, "more": 0}, "unpricedSteps": 1,
     "cards": [{"card": "c8-4", "issue": 4, "title": "CD fixed already", "state": "retried", "today": 0.5, "week": 0.5}],
     "picks": [{"group": "small code", "model": "claude-x", "effort": "medium", "cards": 1, "landed": 1, "usd": null, "firstTry": 1, "reviews": 1, "open": 0}]},
@@ -343,6 +344,9 @@ q '.panels.belt3d.data | (.belt | map([.repo, .issue, .step, .landed, .url])) ==
 q '.panels.belt3d.data.needs | map([.issue, .reviews, .usd]) == [[12, [], null], [13, [{round: 1, verdict: "NO-GO", counts: null}], 0.4]]' \
   "Belt 3D's stuck cards carry their review rounds and cost"
 q '.panels.health.data.records[1] | .loop == false and (.unpushed | length) == 1 and .builderCap == 2' "a stopped loop and an unpushed landing reach the health part"
+# Bug (#2015): the collector dropped the snapshot's unknownRecords, so the Board never showed the records of a newer engine.
+q '.panels.health.data.records | map(.unknownRecords) == [null, {count: 2, newest: "2026-11-01T06:00:00Z", line: "2 card records of a newer engine"}]' \
+  "the snapshot's unknownRecords (the card records of a newer engine) reach the health part, null for a record without them"
 # The Board is the record on host.json's main (sample here), never another record's cards.
 q '.panels.board.data | .repo == "sample" and .state == "paused" and .loop == true and .control.mode == "pause" and .cap == 3 and .guard.at == 90
   and .limit == {pct: 42, from: "loop"} and .modelSettings.builder.choices == ["claude-x"] and .issuesError == null and .reason == "the loop says why"' "the Board's bar: the loop's state and its reason, the control record, the cap, the guard with the loop's own reading, and the model settings"
@@ -368,6 +372,8 @@ q '.panels.rules.data | .repo == "sample" and .repoUrl == "https://github.com/ex
 q '.panels.board.data | (.unpushed | map([.issue, .card, .url])) == [[7, "c5-7", "'"$PU"'/7"]] and .fullTest.command == true and .fullTest.last.state == "failed"
   and (.others.widgetshop.unpushed | map(.issue)) == [2] and .others.widgetshop.fullTest == null' "the Board part: the landed cards not pushed and the full test suite"
 q '.panels.rules.data | has("unpushed") or has("fullTest") | not' "the Rules part carries neither: its tab has no Push landed or Run full test suite"
+# Bug caught: Health's Push landed had no full test record, so it could not say why it cannot run (no suite, a run under way).
+q '[.panels.health.data.records[] | .fullTest] | (.[0].command == true and .[0].last.state == "failed" and .[1] == null)' "each Health record carries its snapshot's full test, null without one"
 # Bug (#1714): the part dropped the snapshot's waiting cards with no GitHub issue, so the Rules tab could show none.
 q '.panels.rules.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Rules part gives the snapshot's queue.cards"
 # The Held column of Held and queued issues draws the held ones of these cards: the Board's part gives them too.

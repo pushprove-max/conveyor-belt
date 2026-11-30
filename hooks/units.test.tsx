@@ -1850,6 +1850,49 @@ test('s once runs nothing and reads Press s again; s again within 5 s runs act s
   expect(acts(w), 'commands after s, 6 s, then s').toEqual([['bookstore', 'stop']])
 })
 
+// Bug it catches (#2011, review): g g sent merge-pr with no number, so the host merged whatever pull request was open
+// then, not the #2011 the pane asked you to confirm (conveyor.sh pr merge 2011 refuses when another one is open).
+test('g twice runs act merge-pr with the number of the pull request the pane shows', async ($, on) => {
+  const w = await openActions($, on)
+  await key($, '2')
+  await key($, 'g')
+  await key($, 'g')
+  await w.clock.settle()
+  expect(acts(w), 'commands after g g on the Actions tab showing pull request #2011').toEqual([['bookstore', 'merge-pr', '2011']])
+})
+
+// Bug it catches (#2011, review E1): a first g for #2011 armed Merge for any pull request, so when the 5 s check
+// fetched a snapshot with #2012 in its place, the next g sent merge-pr 2012 with no press that asked for #2012.
+test('g for #2011, then a fetch that shows #2012, then g only arms Merge for #2012; g again sends merge-pr 2012', async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  let stamp = 'stamps\tlocal\nbookstore\t4294967295 0\n'
+  const base = w.run
+  w.run = (argv, cwd) => {
+    if (argv[2] !== 'stamp') return base(argv, cwd)
+    w.runs.push({ argv: [...argv], cwd })
+    return { value: { exitCode: 0, stdout: stamp, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }
+  await start($, 'main')
+  await w.clock.settle()
+  // Checks run at 0, 5 and 10 s: the first g at 2.5 s, the check that sees #2012 at 5 s, the next g at 5 s.
+  await w.clock.advance(2500)
+  await w.clock.settle()
+  await key($, '2')
+  await key($, 'g')
+  stamp = 'stamps\tlocal\nbookstore\t3962379231 20\n'
+  w.fetch = answer(ACTING.replace('"number":2011', '"number":2012'))
+  await w.clock.advance(2500)
+  await w.clock.settle()
+  expect(await draw($, 'Pane', PANE), 'the pane after the fetch that shows #2012').toContain('pull request #2012')
+  await key($, 'g')
+  await w.clock.settle()
+  expect(acts(w), 'commands after g for #2011, then g for #2012').toEqual([])
+  expect((await buttons($)).map(b => b.props.label)).toContain('Press g again: merge pull request #2012')
+  await key($, 'g')
+  await w.clock.settle()
+  expect(acts(w), 'commands after g for #2011, then g g for #2012').toEqual([['bookstore', 'merge-pr', '2012']])
+})
+
 // Bug it catches: an action key that pressed its button from the Board tab, where no action is drawn.
 test('p on the Board tab runs nothing', async ($, on) => {
   const w = await openActions($, on)
@@ -2023,4 +2066,53 @@ test('Fix is offered for a reason in panels/needs.js FIXES and sends fix with it
     await w.clock.settle()
   }
   expect(acts(w), 'commands after two clicks of Fix on #3850').toEqual([['bookstore', 'fix', '3850', '--fresh']])
+})
+
+// The snapshot of the Board's case of the same actions (.claude/scripts/__tests__/dashboard-view.same-actions.test.mjs),
+// as the fetch gives it: the own project running, one landed card not pushed, a full test suite and no run of it under
+// way, an open pull request, #12 waiting for your yes, #13 blocked for a reason that has a Fix, the split part c9-0
+// blocked on no sibling and the held pipeline change #90. paused: the same, with the project and the machine paused, so
+// Resume and Resume all projects show.
+const same = (paused: boolean) => snapshot({
+  needsYou: { waiting: [{ card: 'c1-12', issue: 12, title: 'Button copy', sentence: 'Staff see a new button.', since: ago(10) }],
+    blocked: [{ card: 'c2-13', issue: 13, title: 'Logo upload', reason: 'worktree: the kept patch of card c2-13 could not be taken out of the worktree', since: ago(15) },
+      { card: 'c9-0', issue: 0, name: 'Split part of #40', waitsOn: null, title: 'Second slice', reason: 'review 3 was NO-GO', since: ago(13) }],
+    pipeline: [{ issue: 90, title: 'Deploy step change' }] },
+  health: { state: paused ? 'paused' : 'running', loop: true, machine: paused ? { paused: true } : null, unpushed: [{ card: 'c1-7', issue: 7 }], landingPr: { number: 2011, cards: 2 } },
+  control: { mode: paused ? 'pause' : 'run' }, fullTest: { command: true, why: null, running: null, last: null },
+})
+// Bug it catches (issue 2011): the pane and the Board out of step, an action of actions.json that the pane never
+// sends, a button that sends nothing, or one the pane sends that the file does not name. The Board's case asserts the
+// same set for this snapshot. Each button of the Actions tab, running then paused, is pressed (twice for a two-press
+// one) while the host refuses, so every button of a line stays, and each must send one command.
+test('the Actions tab sends every action of actions.json for the snapshot of the Board\'s case, running then paused', async ($, on) => {
+  const w = world(on, 'main', answer(same(false)))
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const press = async (k: string) => {
+    const ui = await mountPane($)
+    await ui.press({ key: k })
+    await ui.unmount()
+    await w.clock.settle()
+  }
+  for (const paused of [false, true]) {
+    if (paused) {
+      w.fetchRc = 0
+      w.fetch = answer(same(true))
+      await w.clock.advance(60_000)
+      await w.clock.settle()
+    }
+    const keys = (await buttons($)).map(b => b.key ?? '').filter(k => !k.startsWith('tab-'))
+    w.fetchRc = 2
+    w.fetch = 'refused by the test'
+    for (const k of keys) {
+      const sent = acts(w).length
+      await press(k)
+      if (acts(w).length === sent) await press(k)
+      expect(acts(w).length, `commands after pressing ${k} for the snapshot\n${same(paused)}`).toBe(sent + 1)
+    }
+  }
+  const want = [...new Set((JSON.parse(ACTIONS) as { id: string }[]).map(d => d.id))].sort()
+  expect([...new Set(acts(w).map(a => a[1]))].sort(), `the actions the Actions tab sent for the snapshot, running then paused\n${same(false)}`).toEqual(want)
 })

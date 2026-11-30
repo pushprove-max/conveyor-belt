@@ -109,6 +109,11 @@ the note under **Pause all projects** say what the button does, at each width.
     shows **Paused by guard**. A line under it shows the guard, the reading and when picks resume: "Paused by the
     weekly-limit guard at 50%: the weekly reading is 62%. Picks resume when the weekly reading falls under 50%, or when
     you raise or turn off "Pause at the weekly Claude limit" in Rules."
+    When GitHub refuses to give a card its issue because the GitHub limit of the account is used up, the card goes back
+    to the queue. It is not blocked, so you do not retry it. The state stays **Running**, with the reason beside it:
+    "GitHub's limit for this account is used up; picking again at <time>". Conveyor starts no new card before that
+    time, which is when GitHub resets the limit. The card's brief uses the issue text that the pick read, so a card asks
+    GitHub for its issue only when that text is not there.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The
@@ -468,11 +473,21 @@ is.
   command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
   that changes it." The button then files a held card that names the test command. The button shows whenever the row
   shows.
-- **Records set aside** in Health names each line of the card records that the record check refused, with its line
-  number and the field it refused. Each line is in `quarantined.jsonl` in the state folder. When the record is right
+- **Records set aside** in Health names each line of the card records that the record check set aside as broken,
+  with its line number and the field it refused. A line refused only for a field or a step that the check does not
+  know is not set aside: it shows under **Records of a newer engine**. Each line is in `quarantined.jsonl` in the state folder. When the record is right
   and the check is wrong, fix `conveyor/jq/check.jq` and keep the line: the next record check puts it back in the card
   records, in time order, and the row no longer names it. A line whose card was given back with `retry`, or archived,
   stays set aside. When the writer is wrong, fix the writer, then remove the line from that file.
+- **Records of a newer engine** in Health shows how many lines of the card records have a field or a step that this
+  engine does not know, and the time of the newest one. A newer copy of the engine wrote them, so they stay in the
+  card records, and this engine leaves them out. No action is necessary. The row goes away when you update the engine.
+- **Dashboard code** in Health says when the main checkout of the Board has commits that origin/main does not have,
+  for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
+  Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
+  and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
+  the Board shows. Click one, then click again. The answer shows under the buttons. When no card that landed waits
+  for a push, push main to origin/main by hand.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.

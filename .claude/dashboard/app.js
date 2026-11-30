@@ -464,8 +464,8 @@
       picking: () => app.needsPick(mod),
       // whole: whether this draw is to draw the panel whole (a new time format, project or model name), not only what
       // changed in its part: a panel that keeps its rows as they were draws each again then. rev(): the live feed's rev
-      // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js).
-      get whole() { return p.whole === true; }, rev: () => (typeof p.rev === 'string' ? p.rev : null),
+      // of the part drawn now (equal revs: equal parts), or null for a part with none (data.js). unfiltered(): the data of that part before Show's filter (shownData), or null.
+      get whole() { return p.whole === true; }, unfiltered: () => (p.part && p.part.data && typeof p.part.data === 'object' ? p.part.data : null), rev: () => (typeof p.rev === 'string' ? p.rev : null),
       // hours(): the Time set in Customize, 12-hour or 24-hour. updatedAt(): when the collector began the snapshot drawn
       // now (ms by the page host's clock), or null.
       hours: () => (prefs || prefsOf(stored())).time, updatedAt: () => updatedAt,

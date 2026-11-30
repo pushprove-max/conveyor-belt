@@ -4,6 +4,12 @@
 issues() { jq -cs '.[0] + .[1:]' "$STUB/issues.json" $([ ! -e "$STUB/list-filed" ] || ls "$STUB/filed" 2>/dev/null); }
 # A label made (gh label create): kept in $STUB/labels, never taken for an issue filed.
 [ "$1" != label ] || { printf '%s\n' "$*" >> "$STUB/labels"; exit 0; }
+# GitHub's limit used up ($STUB/ratelimit holds the reply's X-RateLimit-Reset, seconds since 1970): every GraphQL call
+# (gh issue, gh api graphql) is refused with GitHub's error; gh api -i prints the reply's headers first, as gh does.
+if [ -e "$STUB/ratelimit" ] && { [ "$1" = issue ] || [ "$2" = graphql ] || [ "$3" = graphql ]; }; then
+  [ "$2" != -i ] || printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Reset: %s\r\n\r\n{"errors":[{"type":"RATE_LIMITED"}]}\n' "$(cat "$STUB/ratelimit")"
+  echo 'GraphQL: API rate limit already exceeded for user ID 1.' >&2; exit 1
+fi
 case $2 in
   # Without --json, gh prints a table, not JSON: so does this stub, as a caller that reads JSON must ask for it.
   # --json also needs its field list (the next word, not another flag): gh refuses it without.

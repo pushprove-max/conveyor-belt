@@ -24,18 +24,19 @@ recsteps() { # <what wrote them> <step>...
 # the test file linked to its change, run alone) and its landing and push: each line it writes, with the fields each
 # writer adds (picked's title and created, worktree's pid and account, a session's model, effort and usage, a review's
 # counts and visible, the test line's list, selected and why, landed's diff and product, pushed's head), checks.
-# The records start with a line of a field the check does not know: it is set aside, named with its line and field,
+# The records start with a line whose reason is not a text: it is set aside, named with its line and field,
 # and the loop still picks and lands the card (the loop did not stop for it).
 t_recloop() {
   setup "[$(issue 7 2026-01-01)]"; echo "$NOGO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
   good='{"card":"c0-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
-  printf '%s\n' "$good" "${good/\"reason\":\"\"/\"reason\":\"\",\"later\":1}" > "$ST/cards.jsonl"
-  out=$(loop run --only 7 1 2>&1) || fail "the loop stopped on a line with a field the check does not know: $out"
-  jq -se 'length == 1 and (.[0] | .line == 2 and .field == "later" and (.record | fromjson | .later == 1))' "$ST/quarantined.jsonl" > /dev/null \
+  printf '%s\n' "$good" "${good/\"reason\":\"\"/\"reason\":1}" > "$ST/cards.jsonl"
+  # loop: only a whole card of the real loop runs every writer of its lines, and shows the loop goes on past the line set aside.
+  out=$(loop run --only 7 1 2>&1) || fail "the loop stopped on a line whose reason is not a text: $out"
+  jq -se 'length == 1 and (.[0] | .line == 2 and .field == "reason" and (.record | fromjson | .reason == 1))' "$ST/quarantined.jsonl" > /dev/null \
     || fail "the line was not set aside with its line number and field: $(cat "$ST/quarantined.jsonl" 2>&1)"
-  grep -qF '"later"' "$ST/cards.jsonl" && fail "the line set aside is still in the card records"
+  grep -qF '"reason":1' "$ST/cards.jsonl" && fail "the line set aside is still in the card records"
   [ "$(st 'select(.issue == 7 and .step == "picked") | .issue')" = 7 ] || fail "the loop did not pick #7 after the line was set aside: $out"
-  loop health | jq -e '.quarantined == [{line: 2, field: "later", time: .quarantined[0].time}]' > /dev/null || fail "health does not name the line set aside: $(loop health)"
+  loop health | jq -e '.quarantined == [{line: 2, field: "reason", time: .quarantined[0].time}]' > /dev/null || fail "health does not name the line set aside: $(loop health)"
   recsteps "a card of the loop" picked worktree brief start build review fix test landed pushed
   [ "$(st 'select(.issue == 7 and .step == "test" and .before == null) | .list.mode')" = changed ] || fail "the test line has no list of the changed tests: $(st 'select(.step == "test")')"
   recok "$ST/cards.jsonl" "a card of the loop"
@@ -217,4 +218,47 @@ t_recother() {
     || fail "the bugproof line has no speed with both CPU numbers: $(st 'select(.step == "bugproof")')"
   [ "$(st 'select(.step == "push") | [.result, .kind, .check] | join(" ")')" = 'fail check fast-checks' ] || fail "the push line has no kind and check: $(st 'select(.step == "push")')"
   recok "$ST/cards.jsonl" "the other writers"
+}
+
+# Bug (#2015): a line refused only for a field or a step the record check does not know (a newer engine copy wrote it)
+# was set aside by an older engine copy, out of the card records every reader reads, until a newer copy put it back.
+# Now it stays in the records; the reader's copy (cards, as the snapshot) leaves it out, health counts it, and a line
+# that is not JSON is still set aside. Also caught: a checked file another engine copy's check wrote last (it knows
+# those names, so it counted none) made this copy trust its count and read the lines in its copy; the loop's pick,
+# which reads the records themselves, took #6 as picked by its line of zzzNew; a newer snapshot's checked file of
+# another engine copy hid the count from health; and records emptied since kept the old count in health.
+t_recunknown() {
+  local out u5 u6 want
+  setup "[$(issue 6 2026-01-01)]"
+  u6=$(qrec 6 ',"zzzNew":1') u5=$(qrec 5); u5=${u5/picked/future}
+  printf '%s\n' "$(qrec 1)" "$u6" "$u5" > "$ST/cards.jsonl"
+  want='2 card records have fields or steps this engine does not know (newest 2026-11-01T06:00:00Z): a newer engine wrote them; this engine skips them'
+  read_as() { # <what was done before>
+    local out h
+    out=$(loop cards 2>&1) && [ "$(jq -c '.cards | map(.card)' <<<"$out")" = '["c0-1"]' ] \
+      || fail "after $1, cards on records of c0-1, c0-6 (zzzNew) and c0-5 (step future) did not read c0-1 alone: $out"
+    h=$(loop health 2>&1) && jq -e --arg w "$want" '.unknownRecords == {count: 2, newest: "2026-11-01T06:00:00Z", line: $w}' <<<"$h" > /dev/null \
+      || fail "after $1, health on records of c0-1, c0-6 (zzzNew) and c0-5 (step future) does not count the 2 lines: $(jq -c '.unknownRecords' <<<"$h" 2>&1)"
+    [ "$(jq -r .card "$ST/cards.jsonl" | tr '\n' ' ')" = 'c0-1 c0-6 c0-5 ' ] \
+      || fail "after $1, a line of zzzNew or of step future left the records: $(cat "$ST/cards.jsonl" "$ST/quarantined.jsonl" 2>&1)"
+  }
+  out=$(loop check 2>&1) || fail "the check stopped on a line of zzzNew and one of step future: $out"
+  [ ! -e "$ST/quarantined.jsonl" ] || fail "the check set aside a line of zzzNew or of step future: $(cat "$ST/quarantined.jsonl")"
+  read_as "the check"
+  # The loop's pick: its check, then the queue read from the records themselves (READ is STATE, recs()).
+  fx_in 'check || exit 1; upnext "$(cat "$STUB/issues.json")" | jq -c "map(.number)"'
+  [ "$RC/$(cat "$T/$CASE/run.out")" = '0/[6]' ] || fail "the pick on open #6, whose only line is c0-6 of zzzNew, did not queue #6 (exit $RC): $(cat "$T/$CASE/run.out")"
+  printf '%s\n%s\n' "$(head -n 1 "$ST/cards.jsonl.checked")" '{"check":"1 1","unknown":{"count":0,"newest":null,"lines":[]}}' > "$ST/cards.jsonl.checked"
+  read_as "a check of another check.jq that counted none"
+  printf '%s\n%s\n' '0 0 g1' '{"check":"1 1","unknown":{"count":0,"newest":null,"lines":[]}}' > "$ST/cards.jsonl.copy.checked" \
+    && touch -t 209901010000 "$ST/cards.jsonl.copy.checked" || fail "the snapshot's checked file"
+  read_as "a newer snapshot's check of another check.jq that counted none"
+  echo '{"card":"c0-7","iss' >> "$ST/cards.jsonl"
+  out=$(loop check 2>&1) || fail "the check stopped on a line that is not JSON: $out"
+  [ "$(jq -sc 'map([.line, .field, .record])' "$ST/quarantined.jsonl" 2>&1)" = '[[4,"(not JSON)","{\"card\":\"c0-7\",\"iss"]]' ] \
+    || fail "the line that is not JSON is not set aside alone: $(cat "$ST/quarantined.jsonl" 2>&1)"
+  read_as "a line that is not JSON was set aside"
+  : > "$ST/cards.jsonl"
+  out=$(loop health 2>&1) && [ "$(jq -c .unknownRecords <<<"$out")" = null ] \
+    || fail "health on card records emptied since its last count of 2 did not drop the count: $(jq -c .unknownRecords <<<"$out" 2>&1)"
 }

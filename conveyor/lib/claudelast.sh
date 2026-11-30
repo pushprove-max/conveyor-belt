@@ -30,15 +30,16 @@ fixresume() { # <worktree> <model> <account folder>
       | select((.id | type) == "string" and (.id | test("^[0-9A-Za-z-]+$")) and .model == $m and .account == $a
         and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx) | .id' "$1.claudelast" 2>/dev/null
 }
-# Whether a fix try that resumed a session (<resumed>: 1) ended with no result event in its output, the CLI having
-# found no such session: then it runs once more fresh, and lost (session1()'s) is set so the step's line says so.
+# Whether a fix try that resumed a session (<resumed>: 1) ended with no result event in its output, or with only an
+# error result of no turns (the CLI's answer to an unknown --resume id, with exit 1), the CLI having found no such
+# session: then it runs once more fresh, and lost (session1()'s) is set so the step's line says so.
 # Not a try that was ended: one that stalled (it runs again fresh as it is), one a guard failure ended or that has a
 # guard failure on record (<worktree>.guardfail: session1() blocks the card on a guard that failed twice, and a fresh
 # try would start with none), or one that ran into BUILD_TIMEOUT or was killed (<exit> 124 or over: the step fails, its
 # usage recorded, as a fresh fix's does).
 fixlost() { # <worktree> <resumed: 1 or ""> <exit>
   [ -n "$2" ] && [ ! -e "$1.stalled" ] && [ ! -s "$1.guardfail" ] && [[ $3 =~ ^[0-9]+$ ]] && [ "$3" -lt 124 ] || return 1
-  ! jq -enR 'any(inputs | fromjson? | objects; .type == "result")' "$1.out" >/dev/null 2>&1 || return 1
+  ! jq -enR 'any(inputs | fromjson? | objects; .type == "result" and (.is_error != true or (.num_turns // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
   # shellcheck disable=SC2034 # lost is session1()'s, read there
-  lost=1; echo "conveyor: card ${1##*/}: its fix resumed the card's last Claude session and gave no result (the CLI found no such session): run once more fresh" >&2
+  lost=1; echo "conveyor: card ${1##*/}: its fix resumed the card's last Claude session and gave no result, or an error of no turns (the CLI found no such session): run once more fresh" >&2
 }

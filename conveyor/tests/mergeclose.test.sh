@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the issue close after the merge of the landing pull request (lib/push.sh prmerge, mergeone), when
-# GitHub refuses the engine's close, and a merge asked when none is open. Its cases call la_prstub(), la_land() and la_eng(), defined in landas.test.sh: the
+# GitHub refuses the engine's close, a merge asked when none is open, and a merge of a pull request by its number. Its cases call la_prstub(), la_land() and la_eng(), defined in landas.test.sh: the
 # runner sources every area file. .conveyor/test-links.json links landas.test.sh to this file, so a change to those
 # helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -88,5 +88,32 @@ t_mergenoneopen() {
     'release|{"number":1994,"url":null,"merged":"2026-11-30T11:49:56Z","closed":"2026-11-30T11:49:56Z","merge":{"result":"merged","by":"button","time":"2026-11-30T11:49:56Z"}}'; do
     got=$(mc_none "${x%%|*}" "${x#*|}")
     [ "$got" = "2||$msg" ] || fail "prmerge ${x%%|*}, no pull request open (#1995 closed unmerged), \$LANDPR '${x#*|}': exit|stdout|stderr was $got"
+  done
+}
+# Issue 2011 (review). Bug it catches: the Board's and the pane's Merge sent no number, so `conveyor.sh pr merge` merged
+# whatever pull request was open then: with the confirm showing #7 and #8 opened since, #8 was merged. With a number,
+# only that pull request is merged, and only its own merge is said as done.
+t_mergenumber() {
+  local out rc x
+  setup "[$(issue 1 2026-01-01)]"; la_prstub
+  tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 || fail "the push failed"
+  echo OPEN > "$STUB/state.1"
+  jq -n '{number: 8, head: "conveyor/landing", base: "main", title: "t", body: "b", state: "OPEN"}' > "$STUB/pr.8"
+  rc=0; out=$(loop pr merge 7 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [ "$out" = 'conveyor: pull request #7 is not the open one (#8 is); nothing merged' ] \
+    || fail "pr merge 7 with #8 open since: exit $rc, said: $out"
+  ! grep -q '^pr merge' "$STUB/pr-calls" && [ "$(la_prst 8)" = OPEN ] || fail "pr merge 7 with #8 open since asked GitHub for a merge: $(cat "$STUB/pr-calls")"
+  la_prset 8 CLOSED
+  out=$(loop pr merge 7 2>&1) || fail "pr merge 7 with #7 the open one failed: $out"
+  grep -qx 'pr merge 7 --merge' "$STUB/pr-calls" && [ "$(la_prst 7)" = MERGED ] || fail "pr merge 7 with #7 the open one did not merge it: $(cat "$STUB/pr-calls")"
+  # None open now, and #7 recorded merged: Merge of #7 is said as done, one of #9 is not.
+  out=$(loop pr merge 7 2>&1) && grep -q '^conveyor: pull request #7 is already merged' <<<"$out" || fail "pr merge 7 again, #7 merged: $out"
+  rc=0; out=$(loop pr merge 9 2>&1) || rc=$?
+  [ "$rc" = 2 ] && grep -q 'nothing merged' <<<"$out" || fail "pr merge 9, none open and #7 merged: exit $rc, said: $out"
+  for x in 0 x '7 8'; do
+    # shellcheck disable=SC2086 # each word of x is one argument
+    rc=0; out=$(loop pr merge $x 2>&1) || rc=$?
+    [ "$rc" = 2 ] && grep -q '^usage: conveyor.sh pr merge' <<<"$out" || fail "pr merge $x: exit $rc, said: $out"
   done
 }

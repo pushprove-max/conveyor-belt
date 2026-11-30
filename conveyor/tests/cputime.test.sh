@@ -106,6 +106,13 @@ t_timesplancard() {
   pagesays_cputime conveyor/README.md '`record-times` when its plan is a held card, which files the card and leaves the pack as it is' "record-times filed a held card and left the pack as it was"
   loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "a second record-times filed the card again"
   [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 1 ] || fail "a second record-times filed a second card: $(cat "$T/$CASE/rt.out")"
+  # Bug it catches: the body names the engine's own folder (timinghint()'s copy line), so a card filed by an engine at
+  # another install path, for the same title and script, did not block this engine's record-times, which filed a second.
+  jq --arg h "$HOME/.claude/plugins/cache/conveyor-belt/9.9.9/conveyor" '.cards[0].body |= sub("copy [^ ]+/tools/testtime.sh"; "copy \($h)/tools/testtime.sh")' \
+    "$ST/testactions/cards.json" > "$T/$CASE/cards.json" && mv "$T/$CASE/cards.json" "$ST/testactions/cards.json" || fail "the held card's body could not be set to another engine's path"
+  jq -e --arg h "$HOME/.claude/plugins/cache/" '.cards[0].body | contains($h)' "$ST/testactions/cards.json" > /dev/null || fail "the held card's body has no other engine's path: $(cat "$ST/testactions/cards.json")"
+  loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "record-times filed the card again when the waiting card's body names another engine's path"
+  [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 1 ] || fail "record-times filed a second card for run-all.sh when the waiting card's body names another engine's path: $(cat "$T/$CASE/rt.out")"
 }
 
 # Bug it catches: a test command no plan fits (a pipe: no runner report, not one plain command, no script of the
@@ -127,4 +134,10 @@ t_timesplanany() {
   pagesays_cputime conveyor/README.md 'When no plan fits it, such as a test command with a pipe, it files a held card with no GitHub issue.' "record-times filed a held card for the command $c"
   loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 && fail "a second record-times filed the card again for the command $c"
   [ "$(jq '.cards | length' "$ST/testactions/cards.json")" = 1 ] || fail "a second record-times filed a second card for the command $c: $(cat "$T/$CASE/rt.out")"
+  # Bug it catches: every any plan has the same title, so the held card of the old command blocked the card of a
+  # changed one, and the only waiting card named a command the pack no longer has.
+  c='make test 2>&1 | tee results.log'; tune --arg c "$c" '.test.command = $c'
+  loop test-settings record-times > "$T/$CASE/rt.out" 2>&1 || fail "record-times after the command changed to $c filed no card: $(cat "$T/$CASE/rt.out")"
+  jq -e --arg c "$c" '.cards | length == 2 and (.[1] | .held == true and .card == null and (.body | contains("`" + $c + "`")))' \
+    "$ST/testactions/cards.json" > /dev/null || fail "no held card naming the changed command $c: $(cat "$ST/testactions/cards.json" "$T/$CASE/rt.out")"
 }

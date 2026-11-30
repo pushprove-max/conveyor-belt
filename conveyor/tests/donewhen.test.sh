@@ -138,6 +138,28 @@ t_dwfix() {
     && [ -n "$(st 'select(.issue == 8 and .step == "landed") | .sha')" ] || fail "the fix line does not carry the second check, or #8 did not land: $(st 'select(.issue == 8)')"
 }
 
+# Bug (#2019): the Done-when fix session, a new one, was told to end its reply with the Done-when section "again" but
+# never given the reply the check read, so it asked the owner what reply was meant. It gets that reply, cut to 4000
+# characters, under its own heading, and is told to end with every item. The reply's character 4000 ends CUT-END-2019
+# and LATE-TAIL-2019 follows it: a shorter cut loses the one, a longer cut keeps the other.
+t_dwfixreply() {
+  dwsetup "$(issue 8 2026-01-02 | jq -c '.body = "## Done when\n- the first thing\n- the second thing\n- the third thing"')"
+  echo "echo one >> a.txt" > "$STUB/build"
+  { echo 'MARKER-2019 the build reply'; printf 'x%.0s' $(seq 3960); printf 'CUT-END-2019LATE-TAIL-2019\n\n## Done when\nD1 met: a.txt:2\nD2 met: a.txt:2\n'; } > "$STUB/reply.1"
+  printf '## Done when\nD1 met: a.txt:2\nD2 met: a.txt:2\nD3 met: a.txt:2\n' > "$STUB/reply.2"
+  echo "$GO" > "$STUB/review.1"
+  # loop: the fix session's brief is built inside checked() of a real card run; only its stub sees the whole prompt.
+  loop run --only 8 >/dev/null || fail "run of #8 exited non-zero"
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q '^# The Done-when check failed' "$STUB/brief" \
+    || fail "no Done-when fix session ran: $(cat "$STUB/sessions" 2>&1)"
+  sed -n '/^## The reply the check read/,$p' "$STUB/brief" | grep -qx 'MARKER-2019 the build reply' \
+    || fail "the fix brief does not hold the build's reply under '## The reply the check read': $(cat "$STUB/brief")"
+  grep -q 'xCUT-END-2019$' "$STUB/brief" && ! grep -q 'LATE-TAIL-2019' "$STUB/brief" \
+    || fail "the fix brief does not hold exactly the build reply's first 4000 characters: $(tail -c 300 "$STUB/brief")"
+  ! grep -q 'section again' "$STUB/brief" && grep -q 'end your reply with the whole `## Done when` section, every item, not only the failed ones' "$STUB/brief" \
+    || fail "the fix brief does not tell the session to end with every Done-when item: $(head -c 2000 "$STUB/brief")"
+}
+
 # Bugs: a second failure lands, or is reviewed; the snapshot (the Board's card detail) lacks a blocked card's check.
 t_dwblock() {
   # #9: the fix session's reply fails too: blocked, with the item listed, and never reviewed.
@@ -161,6 +183,7 @@ t_dwasks() {
   dwsetup "$(issue 12 2026-01-06 | jq -c --arg b "$DW" '.body = $b')"
   echo : > "$STUB/build"
   printf 'I read the issue and changed nothing.\n\nShould the new word go in a.txt\nor in b.txt?\n' > "$STUB/reply.1"
+  # loop: the block before any fix or review, and the hold after it, come from the card's real build and block steps
   loop run --only 12 >/dev/null
   [ "$(st 'select(.issue == 12 and .step == "blocked") | .reason')" = "build: the session changed nothing and asks the owner: Should the new word go in a.txt or in b.txt?" ] \
     || fail "#12 was not blocked with the build's question as its reason: $(st 'select(.issue == 12) | [.step, .reason] | join(" ")')"
@@ -168,24 +191,98 @@ t_dwasks() {
     || fail "#12 had a fix session or a review after its question: $(wc -l < "$STUB/sessions") session(s), $(st 'select(.issue == 12) | .of // .step' | tr '\n' ' ')"
   # Bug (#466 review): the tree session() keeps before each session (<worktree>.before) was left in the cards folder.
   [ -z "$(find "$T/$CASE/cards" -maxdepth 1 -name '*.before' 2>/dev/null)" ] || fail "a .before file was left after the card ended: $(ls "$T/$CASE/cards")"
+  # Bug (#2017): the blocked card left its issue unheld, so a retry built the issue again with no answer from the owner.
+  [ "$(jq -c '.held' "$ST/control.json")" = '[12]' ] || fail "#12, blocked by its build's question, is not held: $(jq -c '.held' "$ST/control.json")"
+  # Bug (#2017 review): the comment sent the owner to the Board's Queue, which releases the hold but leaves the card
+  # blocked, so the picker still skipped #12. The Retry it names now (the owner's `retry`) must free both.
+  loop retry 12 >/dev/null 2>&1 || fail "the owner's retry of #12 failed"
+  [ "$(jq -c '.held' "$ST/control.json")" = '[]' ] && [ -z "$(st 'select(.issue == 12 and .step == "blocked")')" ] \
+    || fail "the owner's Retry left #12 held or blocked: held $(jq -c '.held' "$ST/control.json"), $(st 'select(.issue == 12) | .step' | tr '\n' ' ')"
+}
+
+# Bug (#2017): a session that needs the owner's decision had no line to say so but a closing question, so a reply that
+# writes `NEEDS-OWNER: <the decision>` before its `## Done when` section went on to a Done-when fix session that chose in
+# the owner's place; and the blocked card left its issue unheld, so a Foreman's retry built it again with no answer.
+t_dwneedsowner() {
+  dwsetup "$(issue 14 2026-01-06 | jq -c --arg b "$DW" '.body = $b')"
+  echo : > "$STUB/build"
+  printf 'Changed nothing.\nNEEDS-OWNER: a.txt or b.txt\n\n## Done when\n- D1 not met: the owner decides\n- D2 not met: the owner decides\n' > "$STUB/reply.1"
+  # loop: the block and the hold come from the card's real build, Done-when check and block steps, in their order
+  loop run --only 14 >/dev/null
+  [ "$(st 'select(.issue == 14 and .step == "blocked") | .reason')" = "build: the session changed nothing and waits for the owner's decision: a.txt or b.txt" ] \
+    || fail "#14 (reply: Changed nothing. / NEEDS-OWNER: a.txt or b.txt / ## Done when) was not blocked with the owner's decision: $(st 'select(.issue == 14) | [.step, .reason] | join(" ")')"
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] && [ ! -e "$STUB/reviews" ] \
+    || fail "#14 had a fix session or a review after its NEEDS-OWNER line: $(wc -l < "$STUB/sessions") session(s), $(st 'select(.issue == 14) | .of // .step' | tr '\n' ' ')"
+  [ "$(jq -c '.held' "$ST/control.json")" = '[14]' ] || fail "#14, blocked for the owner's decision, is not held: $(jq -c '.held' "$ST/control.json")"
+  # The issue comment tells the owner to answer in the issue and free it on the Board (t_dwasks proves its Retry
+  # does), not to run the `retry` command.
+  grep -qF "Blocked: the session waits for the owner's decision" "$STUB/comments" 2>/dev/null \
+    && grep -qF "Answer in this issue, then click Retry on its card in Needs you on the Board" "$STUB/comments" && ! grep -q retry "$STUB/comments" \
+    || fail "#14's block comment does not tell the owner to answer in the issue and free it on the Board, or names retry: $(cat "$STUB/comments" 2>&1)"
+  CONVEYOR_RETRYBY=foreman loop retry 14 >/dev/null 2>&1 || fail "the Foreman's retry of #14 failed"
+  # With no --only (which waits for its issue), the run ends when it has nothing to pick.
+  # loop: a turn's own pick, after the retry gave the card back, is what must leave the held issue alone
+  loop run >/dev/null
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] || fail "a turn of the loop after the Foreman's retry built the held #14 again: $(wc -l < "$STUB/sessions") session(s)"
 }
 
 # Bug (#2017): the rules make a reply end with its `## Done when` section, so a question comes just before it; asks()
 # read the section's last D<n> line, found no question, and the card went on to a fix session in the owner's place.
 # A reply that is only that section, or has no question before it, asks nothing.
+# Bug (#2017): a `NEEDS-OWNER: <the decision>` line just before that section was not read. It is read only as the last
+# line before the section, with a decision (its spaces trimmed), the last of two; not with no decision, nor followed
+# by more text, nor inside the section.
 t_asksdw() {
   setup '[]'; mkdir -p "$T/$CASE/cards"; git -C "$R" worktree add -q --detach "$T/$CASE/cards/c0-1" || fail "the worktree"
   local reply out
   for reply in $'I changed nothing.\n\nShould the word go in a.txt\nor in b.txt?\n\n## Done when\n- D1 not met: I ask first\n' \
-    $'I changed nothing.\n\n## Done when\n- D1 not met: is it a.txt or b.txt?' $'## Done when\n- D1 not met: which file?\n'; do
+    $'I changed nothing.\n\n## Done when\n- D1 not met: is it a.txt or b.txt?' $'## Done when\n- D1 not met: which file?\n' \
+    $'Changed nothing.\n  NEEDS-OWNER:  a.txt or b.txt  \n\n## Done when\n- D1 not met: the owner decides\n' \
+    $'NEEDS-OWNER: a.txt\nNEEDS-OWNER: b.txt or c.txt?\n' $'Changed nothing.\nNEEDS-OWNER:\n\n## Done when\n- D1 not met: x\n' \
+    $'NEEDS-OWNER: a.txt or b.txt\n\nI will wait.\n' $'## Done when\n- D1 not met: NEEDS-OWNER: a.txt\n'; do
     jq -cn --arg r "$reply" '{type: "result", is_error: false, result: $r}' > "$T/$CASE/cards/c0-1.out"
     fx_in 'treeof "$CONVEYOR_CARDS/c0-1" > "$CONVEYOR_CARDS/c0-1.before" && asks "$CONVEYOR_CARDS/c0-1"'
     case $reply in
       *'b.txt?'$'\n\n'*) out=$'Should the word go in a.txt or in b.txt?' ;;
+      *'  NEEDS-OWNER:  a.txt or b.txt  '*) out='NEEDS-OWNER: a.txt or b.txt' ;;
+      *'NEEDS-OWNER: b.txt or c.txt?'*) out='NEEDS-OWNER: b.txt or c.txt?' ;;
       *) out='' ;;
     esac
     [ "$(cat "$T/$CASE/run.out")" = "$out" ] && { [ -n "$out" ] || [ "$RC" != 0 ]; } \
       || fail "asks() on the reply <$reply> gave exit $RC and <$(cat "$T/$CASE/run.out")>, not <$out>"
+  done
+  # Bug (#2017 review): ownerwait() skipped every card of issue 0, so a split part with no GitHub issue that waits for
+  # the owner's decision lost its reason to nochange()'s. Only a main-red fix card is skipped (nochange() runs its cases
+  # again); another card of issue 0 is blocked with the decision and holds nothing.
+  jq -cn '{type: "result", is_error: false, result: "Changed nothing.\nNEEDS-OWNER: a.txt or b.txt\n"}' > "$T/$CASE/cards/c0-1.out"
+  jq -cn '{reds: [{card: "c0-1", push: null}]}' > "$ST/mainred.json"
+  fx_in 'treeof "$CONVEYOR_CARDS/c0-1" > "$CONVEYOR_CARDS/c0-1.before" && ownerwait c0-1 0 "$CONVEYOR_CARDS/c0-1" build'
+  [ "$RC" = 0 ] && [ -z "$(st 'select(.step == "blocked")' 2>/dev/null)" ] \
+    || fail "ownerwait() on main-red card c0-1 (reply NEEDS-OWNER: a.txt or b.txt) blocked it, not left it to nochange(): exit $RC, $(cat "$T/$CASE/run.out")"
+  echo '{"reds": []}' > "$ST/mainred.json"
+  fx_in 'ownerwait c0-1 0 "$CONVEYOR_CARDS/c0-1" build'
+  [ "$RC" != 0 ] && [ "$(st 'select(.card == "c0-1" and .step == "blocked") | .reason')" = "build: the session changed nothing and waits for the owner's decision: a.txt or b.txt" ] \
+    && [ "$(jq -c '.held' "$ST/control.json")" = '[]' ] \
+    || fail "ownerwait() on issue-0 card c0-1 (reply NEEDS-OWNER: a.txt or b.txt) did not block it with the decision, or held something: exit $RC, held $(jq -c '.held' "$ST/control.json"), $(st 'select(.card == "c0-1") | [.step, .reason] | join(" ")' 2>&1), $(cat "$T/$CASE/run.out")"
+}
+
+# Bug (#2017 review): a card with no GitHub issue (a split part, a Tests page card) blocked because its session waits
+# for the owner was given back by the next pick (testpick(), its one retry), so a new build chose in the owner's place.
+# Its two owner reasons stay blocked; a block whose reason only quotes that text after another reason is still retried.
+t_dwnoissue() {
+  setup '[]'; mkdir -p "$ST/testactions"; local why c
+  for why in "build: the session changed nothing and waits for the owner's decision: a.txt or b.txt" \
+    'fix: the session changed nothing and asks the owner: a.txt or b.txt?' 'build: it failed: the session changed nothing and asks the owner: x?'; do
+    jq -cn '{cards: [{file: "f.test.sh", title: "Split the test file f.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z", card: null}]}' > "$ST/testactions/cards.json"
+    OWHY=$why fx_in 'c=$(locked pick "" "" "[]") && c=${c%% *} && echo "$c" && append "$(line "$c" 0 blocked ok "$(jq -cn --arg r "$OWHY" "{reason: \$r}")")"'
+    c=$(head -n 1 "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $c == c*-0 ]] || fail "the card with no issue was not picked and blocked ($why): $(cat "$T/$CASE/run.out")"
+    fx_in 'locked pick "" "" "[]"'
+    case $why in
+      *'it failed'*) [ -n "$(jq -r --arg c "$c" 'select(.card == $c and .step == "blocked") | .card' "$ST/retried.jsonl" 2>/dev/null)" ] \
+        || fail "card $c, blocked with <$why>, was not given back once: $(cat "$T/$CASE/run.out")" ;;
+      *) [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] && [ "$(st "select(.card == \"$c\") | .step" | tail -n 1)" = blocked ] \
+        || fail "card $c, blocked with <$why>, was given back and built again before the owner answered: $(cat "$T/$CASE/run.out")" ;;
+    esac
   done
 }
 

@@ -268,7 +268,7 @@ t_slicesgrownhandedcheck() {
   local base='{"card":"c8","issue":7,"step":"start","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","of":"file"}' got
   got=$(for h in '[{"n":101,"files":["a.sh"],"to":[102,103]}]' '[{"n":101,"files":["a.sh"]}]' '[{"n":101,"files":["a.sh"],"to":[]}]' \
     '[{"n":101,"files":["a.sh"],"to":["102"]}]' '[{"n":101,"files":["a.sh"],"to":[102],"by":"c7"}]'; do jq -c --argjson h "$h" '. + {handed: $h}' <<<"$base"; done \
-    | jq -Rrn -f "$SRC/jq/check.jq" | tr '\t\n' ': ')
+    | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1-2 | tr '\t\n' ': ')
   [ "$got" = "3:handed 4:handed 5:handed " ] || fail "the record check, given handed lines 1 (to [102,103]), 2 (no to), 3 (to []), 4 (to [\"102\"]) and 5 (a by key), refused: $got"
 }
 

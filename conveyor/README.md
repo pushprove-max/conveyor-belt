@@ -269,6 +269,14 @@ card's test runs.
 archive too. The run holds the card records' lock with the same 120-second limit, and the
 log shows `conveyor: the archive run ran out of time` when it stops.
 
+The record check (`conveyor/jq/check.jq`) reads each new line of the card records before a reader uses it. A line
+that is not a whole record goes to `quarantined.jsonl` in the state folder, and Health names it. This is a line that
+is not JSON, has a required field missing or has a value of the wrong type. A line that the check refuses only for a
+field or a step it does not know stays in `cards.jsonl`, because a newer copy of the engine wrote it. The loop's
+pick, the snapshot, the Board, `conveyor.sh cards` and `conveyor.sh health` leave that line out, and Health shows `<n> card records have
+fields or steps this engine does not know (newest <time>): a newer engine wrote them; this engine skips them`. When
+you update this engine to one that knows the field or step, it reads the line again.
+
 When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control hold`, `conveyor.sh control release` and the Foreman's filing hooks also
 end the wait, so the next turn starts at once. A `run` ends at the first turn where none of its cards, pushes, machine hold checks or picks

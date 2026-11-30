@@ -6,7 +6,7 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
-    clearFilters, unshaped;
+    clearFilters, unshaped, SHARED;
   // ---- what landed and is not pushed, and the full test suite (the part's unpushed and fullTest) ----
   // Actions, not rules: Push landed (the full test suite on main, then, green, the push of the commit it tested), Push
   // now (the push alone, below) and Run full test suite (the suite on main by itself, pushing nothing), with the run under way and the last
@@ -36,8 +36,7 @@
   }
   // Why neither button can work, or null when they can: no suite in the pack, or a run under way (a second press is
   // refused on the host too).
-  function fullOff() {
-    const f = fullOf();
+  function fullOff(f = fullOf()) {
     if (!f) return 'Conveyor on the build machine is too old to run this project\'s full test suite from here';
     // The snapshot's why names the setting's file key: said in plain words instead.
     if (f.command !== true) return 'this project has no full test suite set up for Conveyor';
@@ -176,7 +175,21 @@
     landed.dataset.push = 'landed';
     const cards = h('span', 'board-push-list');
     (un || []).forEach((x) => { const item = h('span', 'board-push-item', typeof x.name === 'string' && x.name ? x.name : `#${x.issue}`); item.dataset.issue = String(x.issue); item.title = String(x.card || ''); cards.append(item); });
-    const push = guarded('push-landed', 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', () => send('full-test', ['push']));
+    const { push, pushNow, whyNot } = pushPair(un, f, off);
+    landed.append(h('span', 'board-label', 'Landed, not pushed'), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),
+      ...(un && un.length ? [cards] : []), push, pushNow, ...whyNot.map(why));
+    const ps = pushState();
+    if (ps) landed.append(ps);
+    return landed;
+  }
+  // Push landed and Push now, each greyed when it cannot work, and the reasons why (whyNot, each once): landedCtl and
+  // Health's Dashboard code row (DASH_APP.pushPair) draw them. un, f, off: as landedCtl has them. at: Health's
+  // {repo, where}: the project the pair pushes, and the name of its answer line (say), which also prefixes its arm
+  // keys, so a first click in Push and tests never arms Health's copy, nor the reverse.
+  function pushPair(un = unpushed(), f = fullOf(), off = fullOff(), at = null) {
+    const key = (k) => (at ? `${at.where}:${k}` : k);
+    const go = (action, args) => () => { if (at) S.from = at.where; return send(action, args, null, at ? at.repo : undefined); };
+    const push = guarded(key('push-landed'), 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', go('full-test', ['push']));
     const nothing = un === null ? 'the Board does not know which landed cards wait for a push' : !un.length ? 'nothing that landed waits for a push' : null;
     push.disabled = !!(off || nothing);
     // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files linked to the
@@ -185,14 +198,34 @@
     // no full test run. It needs no suite in the pack, so only a run under way
     // or nothing to push stops it.
     const nowOff = f && f.command !== true ? null : off;
-    const pushNow = guarded('push-now', 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Push after a combined test run is on, the test files linked to the landings run first. When Push after a combined test run has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', () => send('push-now', []));
+    const pushNow = guarded(key('push-now'), 'final', 'Push now', 'Click again to push now, with no full suite run', 'push-now', 'Push what landed now, with no full test run. When Test before a push or Push after a combined test run is on, the test files linked to the landings run first. When Push after a combined test run has pushbatchtests set to all, every test file of the commit runs in their place, except the runners of the whole suite. Then the push goes through the project\'s pre-push hook', go('push-now', []));
     pushNow.disabled = !!(nowOff || nothing);
-    const whyNot = [...new Set([off, nothing, nowOff].filter(Boolean))];
-    landed.append(h('span', 'board-label', 'Landed, not pushed'), h('span', 'board-value', un === null ? 'not known' : `${un.length} landed, not pushed`),
-      ...(un && un.length ? [cards] : []), push, pushNow, ...whyNot.map(why));
-    const ps = pushState();
-    if (ps) landed.append(ps);
-    return landed;
+    return { push, pushNow, whyNot: [...new Set([off, nothing, nowOff].filter(Boolean))] };
+  }
+  // Health's Dashboard code row (DASH_APP.pushPair) gets Push landed and Push now as the Board draws them (pushPair),
+  // for rec, Health's record of the Board checkout's own project ({repo, unpushed, fullTest}), whichever project the
+  // Board shows, then why one cannot work and the line that shows the answer (footNote, by HEALTH_AT). null for a rec
+  // it cannot read. ctx (Health's) makes the buttons while no Board panel has been drawn (each folded): the Board's
+  // first draw puts its own. redraw (Health's) draws the row again after each click and when the first click is
+  // forgotten (arm in panels/board.js), so the row shows what a second click does.
+  const HEALTH_AT = 'health:push';
+  function healthPair(rec, ctx, redraw) {
+    if (!rec || typeof rec !== 'object' || typeof rec.repo !== 'string' || !rec.repo || !ctx) return null;
+    if (!S.ctx) S.ctx = ctx;
+    S.armRedraw = typeof redraw === 'function' ? redraw : null;
+    const f = rec.fullTest && typeof rec.fullTest === 'object' ? rec.fullTest : null;
+    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where: HEALTH_AT });
+    [push, pushNow].forEach((b) => b.addEventListener('click', armRedraw));
+    const foot = S.ctx.h('div', 'board-foot');
+    foot.append(SHARED.footNote(HEALTH_AT));
+    return [push, pushNow, ...whyNot.map(cannot), foot];
+  }
+  // Health drawn again (S.armRedraw). ctx.patch keeps a node with data-armed as it is, so a guarded button that is no
+  // longer armed loses it first, and shows its own words again.
+  function armRedraw() {
+    if (!S.armRedraw) return;
+    document.querySelectorAll('button[data-guard][data-armed]').forEach((b) => { if (b.dataset.arm !== S.armed) delete b.dataset.armed; });
+    S.armRedraw();
   }
   // Run full test suite (pushTest), with the run in progress and the last run's result.
   function fullCtl(f, off) {
@@ -221,10 +254,11 @@
     const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `#${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
-    const merge = guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
+    // The key names the pull request, so a first click for one never arms Merge for the next.
+    const merge = guarded(`merge-pr:${pr.number}`, 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
       'Merge the open pull request now, with a merge commit', (b) => {
         const repo = S.d.repo, number = Number(b.dataset.pr);
-        send('merge-pr', [], (at) => { S.merged = { repo, number, at }; });
+        send('merge-pr', [String(number)], (at) => { S.merged = { repo, number, at }; });
       });
     merge.dataset.pr = String(pr.number);
     box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);
@@ -352,8 +386,10 @@
     return box;
   }
   window.DASH_APP.part('board-push', function (shared) {
+    SHARED = shared;  // footNote (parts/board-cards.js, a later part) is read from it when Health draws
     ({ STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
       clearFilters, unshaped } = shared);
-    return { pushTest, split, slicesOf, sliceState, parents };
+    window.DASH_APP.pushPair = healthPair;
+    return { pushTest, armRedraw, split, slicesOf, sliceState, parents };
   });
 })();

@@ -118,7 +118,8 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[]
         act('push-now', 'push-now', own, 'Push now', 'push now, with no full suite run', 'Push now started.')] : [] },
       { addr: 'full-test', lead: 'full test suite', tail: result, acts: full ? [act('full-test', 'full-test', own, 'Run full test suite', 'run the full suite', 'The full test suite started.')] : [] },
       ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`, tail: '',
-        acts: [act('merge-pr', 'merge-pr', own, 'Merge the pull request', `merge pull request #${loop.landingPr}`, `Merge sent for pull request #${loop.landingPr}.`)] }] : []),
+        // The button's address names the pull request, so a first press for one never arms Merge for the next.
+        acts: [act(`merge-pr:${loop.landingPr}`, 'merge-pr', own, 'Merge the pull request', `merge pull request #${loop.landingPr}`, `Merge sent for pull request #${loop.landingPr}.`, [String(loop.landingPr)])] }] : []),
     ]
     sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
   }

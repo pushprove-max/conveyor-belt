@@ -63,8 +63,9 @@ run 2 "a search of the whole checkout through a scratch symlink passed" "grep -r
 # Each search case below fails if its one call site goes back to `realpath -m`.
 # root_like's home test: home is a link, so only a resolved home matches the resolved operand.
 run 2 "a search of a linked home folder passed" "grep -rn foo ~ | head" "$STUB/home"
-# Each glob match is resolved: an empty answer reads as / and refuses a bounded glob.
-run 0 "a glob search of one checkout folder was refused" "grep -rn foo $ROOT/conveyor/lib/*.sh | head"
+# Each folder match of a glob is resolved: an empty answer reads as / and refuses a bounded glob. The glob must match
+# folders (lanes/, lib/), as the hook skips a file match and never resolves it.
+run 0 "a glob search of checkout folders was refused" "grep -rn foo $ROOT/conveyor/l* | head"
 # A cd moves the search base only when its target resolves; otherwise `.` stays the checkout root.
 run 0 "a search after cd to an absolute checkout folder was refused" "cd $ROOT/conveyor/lib && grep -rn foo . | head"
 run 0 "a search after cd to a relative checkout folder was refused" "cd conveyor/lib && grep -rn foo . | head"

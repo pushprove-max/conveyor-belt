@@ -223,7 +223,8 @@ it keeps no notes for a later card.
 
 When the issue has a `## Done when` section, Conveyor checks the build or fix session's reply before the review. The
 reply needs a `D<n> met:` or `D<n> not met:` line for each item. It must also name each TODO or [VERIFY] marker that
-the change adds, on a line with its file. An older issue may have no such section and a line `Done when: <text>`
+the change adds, on a line with its file. When the check fails, one fix session gets the failed items and the first
+4000 characters of the reply that the check read, and its own reply must end with a line for every item. An older issue may have no such section and a line `Done when: <text>`
 instead, with its text up to the next empty line or heading. Conveyor then cuts that text at each `; ` and checks
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
@@ -232,6 +233,17 @@ A card session cannot ask you a question. When the issue is unclear, or two of i
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
 <why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
 finding. When no reading is safe, the session changes nothing and says what is unclear.
+
+When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
+the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
+and waits for the owner's decision: <the decision>". A session that changes nothing and ends its reply with a question
+blocks the card in the same way, with the reason "<step>: the session changed nothing and asks the owner: <the
+question>". Neither card gets a fix session or a review. Conveyor posts the reason on the issue and holds the issue,
+as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
+in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
+you, release the issue in **Held**. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
+click **Retry**. A main-red fix card is not blocked in this way: it runs its
+cases again on main.
 
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
 `.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the

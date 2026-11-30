@@ -369,23 +369,47 @@ treeof() { # <worktree>
   t=$(GIT_INDEX_FILE=$i git -C "$1" add -A 2>/dev/null && GIT_INDEX_FILE=$i git -C "$1" write-tree 2>/dev/null); r=$?
   rm -f "$i"; [ $r = 0 ] && [ -n "$t" ] && printf '%s\n' "$t"
 }
-# The question a session's reply ends with, when the session changed nothing: its worktree's tree is the one session()
-# kept before it (<worktree>.before), so a fix whose earlier change is still staged counts too. The question is the
-# reply's last paragraph before a trailing `## Done when` section (the rules end a reply with one), on one line, cut to 1000 characters, when it ends with a question mark (quote, bracket or
-# emphasis marks after it aside). The reply is the last text of the session's stream: a Claude result, a Codex
+# The question a session's reply ends with, or the decision it waits for, when the session changed nothing: its
+# worktree's tree is the one session() kept before it (<worktree>.before), so a fix whose earlier change is still staged
+# counts too. Read before a trailing `## Done when` section (the rules end a reply with one): a last line
+# `NEEDS-OWNER: <the decision>` (the brief's form) prints as it is, its spaces trimmed; else the question is the reply's
+# last paragraph, on one line, when it ends with a question mark (quote, bracket or emphasis marks after it aside).
+# Either is cut to 1000 characters. The reply is the last text of the session's stream: a Claude result, a Codex
 # agent_message or the text an OpenCode step wrote (its text parts, in order, one a line, as lastreply() reads it: a
 # step can write its reply in more than one part). Fails when the session made a change, its tree before is not known,
-# or the reply does not end with a question.
+# or the reply ends with neither.
 asks() { # <worktree>
-  local q b
+  local q b r
   b=$(cat "$1.before" 2>/dev/null) && [ -n "$b" ] && [ "$(treeof "$1" 2>/dev/null)" = "$b" ] || return 1
-  q=$(lastreply "$1.out" whole | sed '/^## Done when[[:space:]]*$/,$d' | awk 'NF == 0 { b = 1; next } { $1 = $1; p = (b || p == "") ? $0 : p " " $0; b = 0 } END { print p }')
+  r=$(lastreply "$1.out" whole | sed '/^## Done when[[:space:]]*$/,$d')
+  q=$(awk 'NF { l = $0 } END { print l }' <<<"$r")
+  if [[ $q =~ ^[[:space:]]*NEEDS-OWNER:[[:space:]]*([^[:space:]].*[^[:space:]]|[^[:space:]])[[:space:]]*$ ]]; then
+    q="NEEDS-OWNER: ${BASH_REMATCH[1]}"; printf '%s\n' "${q:0:1000}"; return 0
+  fi
+  q=$(awk 'NF == 0 { b = 1; next } { $1 = $1; p = (b || p == "") ? $0 : p " " $0; b = 0 } END { print p }' <<<"$r")
   [[ $q =~ \?[\"\'\)\*_\`]*$ ]] || return 1
   printf '%s\n' "${q:0:1000}"
 }
+# A session that changed nothing and waits for the owner (asks()) goes to the owner: no fix session, check or review
+# answers it (#466). The card is blocked with the decision (NEEDSOWNER, lib/records.sh) or the question as its reason,
+# posted on its issue, and once the blocked line is written its issue is held as `control hold` holds it, so no retry
+# (a Foreman's either) builds it again before the owner answers in the issue and gives the card back on the Board. A card
+# of issue 0 (a split part, a Foreman order) is blocked the same way and holds nothing; a main-red fix card (its entry in
+# the main-red record, with no push block) is not blocked here: with no change, it runs main's failing cases again
+# (nochange(), lib/followups.sh), which no answer replaces. Fails when the card blocked.
+ownerwait() { # <card> <issue> <worktree> <step>
+  local t x
+  [ "$2" = 0 ] && jq -e --arg c "$1" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && return 0
+  t=$(asks "$3") || return 0
+  if [[ $t == 'NEEDS-OWNER: '* ]]; then t="$4: $NEEDSOWNER${t#NEEDS-OWNER: }"; else t="$4: $ASKSOWNER$t"; fi
+  block "$1" "$2" "$3" "$t" post || return 1
+  [ "$2" != 0 ] || return 1
+  x=$(locked control hold "$2" 2>&1 >/dev/null) || echo "conveyor: card $1 waits for the owner, and #$2 could not be held: ${x:0:300}. Hold it with \`conveyor.sh control hold $2\`" >&2
+  return 1
+}
 # A build, fix or rebase session's line, with the Done-when check of its reply on it (doneWhen, and the reply's D<n>
-# lines: doneLines). A session that changed nothing and asks the owner a question (asks()) blocks the card with that
-# question, before the check; so does each fix session below that changed nothing and asks one. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
+# lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
+# (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
 # Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
@@ -399,7 +423,7 @@ checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <ste
   began "$1" "$2" fix
   t=$(session "$3" "$5"$'\n\n'"$CHECKFIX"$'\n'"$out" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   record "$1" "$2" fix ok "$(jq -c --arg r "the project's checks failed (test.checkCommand)" '. + {reason: $r}' <<<"$t")"
-  [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "fix: the session changed nothing and asks the owner: $t"; return 1; }
+  ownerwait "$1" "$2" "$3" fix || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
   [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }
@@ -414,24 +438,25 @@ docschecked() { # <card> <issue> <worktree> <the sessions' prompt>
   began "$1" "$2" fix
   t=$(session "$3" "$4"$'\n\n'"$DOCSFIX"$'\n'"$h" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   record "$1" "$2" fix ok "$(jq -c --arg r "docs lines name a changed name: ${h//$'\n'/; }" '. + {reason: $r}' <<<"$t")"
-  [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "fix: the session changed nothing and asks the owner: $t"; return 1; }
+  ownerwait "$1" "$2" "$3" fix
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
-  local k t f
+  local k t f r
   k=$(donewhen "$3" "$4") || { block "$1" "$2" "$3" "the engine could not run the Done-when check"; return 1; }
   record "$1" "$2" "$6" ok "$(dwfields "$1" "$3" "$6" "$k" 'if $k == null then . else . + {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end' <<<"$7")"
-  # A session that changed nothing and ends by asking the owner something (asks()) goes to the owner, with its
-  # question as the reason: no Done-when fix, check or review answers it (#466). Not a main-red fix card (issue 0):
-  # with no change, it runs main's failing cases again (nochange()), which no owner's answer replaces.
-  [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "$6: the session changed nothing and asks the owner: $t"; return 1; }
+  # A session that changed nothing and waits for the owner goes to the owner (ownerwait()).
+  ownerwait "$1" "$2" "$3" "$6" || return 1
   [ -n "$k" ] && [ "$(jq '.failed | length' <<<"$k")" != 0 ] || return 0
   f=$(jq -r '.failed | join("; ")' <<<"$k")
+  # The fix session is a new one: it gets the reply the check read (read here, before the session's output replaces
+  # it), which it must correct and end with every item (#2019).
+  r=$(lastreply "$3.out" whole)
   began "$1" "$2" fix
-  t=$(session "$3" "$5"$'\n\n'"$DWFIX"$'\n'"$(jq -r '.failed[] | "- " + .' <<<"$k")" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  t=$(session "$3" "$5"$'\n\n'"$DWFIX"$'\n'"$(jq -r '.failed[] | "- " + .' <<<"$k")"$'\n\n## The reply the check read (an earlier session; you do not hold it)\n'"${r:0:4000}" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   k=$(donewhen "$3" "$4") || { block "$1" "$2" "$3" "the engine could not run the Done-when check"; return 1; }
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "the Done-when check failed: $f" <<<"$t")"
-  [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "fix: the session changed nothing and asks the owner: $t"; return 1; }
+  ownerwait "$1" "$2" "$3" fix || return 1
   [ -z "$k" ] || [ "$(jq '.failed | length' <<<"$k")" = 0 ] \
     || { block "$1" "$2" "$3" "the Done-when check failed again after its one fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
 }

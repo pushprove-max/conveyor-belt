@@ -933,26 +933,30 @@ fresh_control
 [ "$(ctl "$(act push-now)")" = 200 ] && [ "$(calls)" = "CONVEYOR_MAIN=$HM push-now" ] || fail "push_now_reaches_conveyor: $(cat "$M/ctl.out") ran '$(calls)'"
 fresh_control
 [ "$(ctl "$(act push-now push)")" = 400 ] && [ -z "$(calls)" ] || fail "push_now_takes_no_argument: answered '$(cat "$M/ctl.out")', ran '$(calls)'"
-# The Control tab's Merge (#248) reaches `conveyor.sh pr merge` on the record, with no argument. Bug: the button
-# reaches no command, or an argument reaches the host.
+# The Control tab's Merge (#248) reaches `conveyor.sh pr merge <n>` on the record, with the number of the pull request
+# the confirm showed. Bug: the button reaches no command, or anything but one number reaches the host. Bug (#2011,
+# review): Merge took no number, so the host merged whatever pull request was open, not the one the confirm showed.
 fresh_control
-[ "$(ctl "$(act merge-pr)")" = 200 ] && [ "$(calls)" = "CONVEYOR_MAIN=$HM pr merge" ] || fail "merge_pr_reaches_conveyor: $(cat "$M/ctl.out") ran '$(calls)'"
-fresh_control
-[ "$(ctl "$(act merge-pr 7)")" = 400 ] && [ -z "$(calls)" ] || fail "merge_pr_takes_no_argument: answered '$(cat "$M/ctl.out")', ran '$(calls)'"
+[ "$(ctl "$(act merge-pr 7)")" = 200 ] && [ "$(calls)" = "CONVEYOR_MAIN=$HM pr merge 7" ] || fail "merge_pr_reaches_conveyor: POST /control $(act merge-pr 7) answered '$(cat "$M/ctl.out")', ran '$(calls)'"
+for x in '' '7 8' '0' 'x'; do
+  fresh_control
+  # shellcheck disable=SC2086 # each word of x is one argument
+  [ "$(ctl "$(act merge-pr $x)")" = 400 ] && [ -z "$(calls)" ] || fail "merge_pr_takes_one_number: POST /control $(act merge-pr $x) answered '$(cat "$M/ctl.out")', ran '$(calls)'"
+done
 # A Merge GitHub took answers 200 with when it was in (X-Answered-At): the Board takes the pull request off at once
 # and holds it off until a snapshot begun after that time (#1932). Bug: no time, so a snapshot read before the merge
 # brought the pull request and its Merge back.
 fresh_control; t0=$(date +%s); host_guard
 mh=$(command curl -s --cacert "$CERT" -b "$A/ct" -D - -o /dev/null -X POST -H "Origin: $U" -H "Content-Type: application/json" \
-  --data-binary "$(act merge-pr)" "$U/control" | tr -d '\r')
+  --data-binary "$(act merge-pr 7)" "$U/control" | tr -d '\r')
 answered=$(awk -F': ' 'tolower($1) == "x-answered-at" { print $2 }' <<<"$mh")
 [[ $mh == 'HTTP/1.1 200'* && $answered =~ ^[0-9]+$ ]] && [ "$answered" -ge "$t0" ] \
-  || fail "merge_pr_answer_says_when: POST /control $(act merge-pr) answered '${mh%%$'\n'*}' with X-Answered-At '$answered', not a time at or after $t0"
+  || fail "merge_pr_answer_says_when: POST /control $(act merge-pr 7) answered '${mh%%$'\n'*}' with X-Answered-At '$answered', not a time at or after $t0"
 # A Merge GitHub refused is no 200, so the Board keeps the pull request and its Merge to try again (#1932).
 fresh_control; echo "Pull request is not mergeable" > "$F/conveyor-refuse"
-code=$(ctl "$(act merge-pr)")
+code=$(ctl "$(act merge-pr 7)")
 [ "$code" = 409 ] && grep -q 'not mergeable' "$M/ctl.out" \
-  || fail "merge_pr_refused_is_no_200: POST /control $(act merge-pr) with the host refusing answered $code '$(cat "$M/ctl.out")'"
+  || fail "merge_pr_refused_is_no_200: POST /control $(act merge-pr 7) with the host refusing answered $code '$(cat "$M/ctl.out")'"
 pass=$((pass + 10))
 # The Release panel's Release (the version typed) and Stop reach `conveyor.sh release-run` on the record. Bug: a press
 # reaches no command, or a version the engine does not take (or a word the shell reads) reaches the host. Run suite's

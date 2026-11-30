@@ -154,6 +154,7 @@
       // 'empty', so the next draw of a project builds it whole. The choice is built once for each pickKey: built again
       // for each new snapshot (its read time differs), it would take the keyboard focus off the button that has it.
       const shown = state === 'ready' ? shownOf(mod, part) : { pick: '', data: null, empty: false };
+      p.part = part;  // ctx.unfiltered(): the part drawn, before the machine head's filter cuts it
       if (shown.pick) return drawPick(p, shown.pick);
       p.pick = '';
       // Waiting for the part the snapshot left out (GET part): the loading state; an ask that failed, its error.

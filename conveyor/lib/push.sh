@@ -319,15 +319,19 @@ LANDING=conveyor/landing
 landas() { local d x=${1:-}; packget push.landAs d && { [ -n "$x" ] || x=$(ctl 2>/dev/null); } && x=$(jq -er --arg d "$d" '.landAs // $d' <<<"$x" 2>/dev/null) && echo "$x"; }
 pushto() { local la; la=$(landas) || return 1; if [ "$la" = pr ]; then echo "$LANDING"; else echo "$BRANCH"; fi; }
 # The pull requests GitHub has open from LANDING into the pack's branch, as a JSON array of {number, url}, newest
-# first; or, when GitHub could not be asked, gh's error, and it fails. `gh pr list --head` matches the branch name in
-# any repository, so a fork's pull request from its own conveyor/landing is listed too: it is left out (and any whose
-# isCrossRepository GitHub did not give), as Conveyor would edit or merge it with its own credentials. gh lists 30 by
-# default, so up to PRLIST are asked for: forks' pull requests newer than Conveyor's must not push it off the list.
+# first; or, when GitHub could not be asked, gh's error, and it fails. They are read through REST's pulls?head=
+# {owner}:LANDING, which lists those from a branch of that name in any repository of the owner, so one from a fork of
+# the owner's own is listed too: it is left out (and one whose fork is deleted, with no head repository), as Conveyor
+# would edit or merge it with its own credentials. REST gives up to 100 a page. gh pr list (the merged ones, in
+# prclosed()) lists 30 by default, so up to PRLIST are asked for: forks' pull requests newer than Conveyor's must not
+# push it off the list.
 PRLIST=200
 landingprs() { # [seconds to wait for gh, default 60]
-  local out
-  out=$(timeout "${1:-60}" gh pr list --head "$LANDING" --base "$BRANCH" --state open --limit "$PRLIST" --json number,url,isCrossRepository 2>&1) \
-    && jq -ce 'arrays | map(select(.isCrossRepository == false) | {number, url})' <<<"$out" 2>/dev/null || { echo "$out"; return 1; }
+  local out b
+  b=$(jq -rn --arg b "$BRANCH" '$b | @uri') || return 1
+  out=$(timeout "${1:-60}" gh api "repos/{owner}/{repo}/pulls?head={owner}:$LANDING&base=$b&state=open&per_page=100" 2>&1) \
+    && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
+    || { echo "$out"; return 1; }
 }
 # The one pull request of Land as pr, from LANDING into the pack's branch: the open one is updated, and with none open
 # (the first push, or the first after it was merged) one is opened. Its body is written whole at each push: every card
@@ -470,23 +474,29 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # closed, each with an issue line, and $LANDPR says merged: the next push opens a new pull request (landpr()). A merge
 # GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. With none
 # open and $LANDPR naming one merged, the owner's Merge (button) says that one is already merged, and exit is 0. Exit 2:
-# no pull request is open (for button: and $LANDPR names none merged); 1: refused, or it could not be asked; 3: merged, but main or an issue was not brought in line
+# no pull request is open (for button: and $LANDPR names none merged), or with <n> the open one is not <n>; 1: refused,
+# or it could not be asked; 3: merged, but main or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
-prmerge() { # <who>
+prmerge() { # <who> [<n>]
   local lk rc
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the push lock could not be taken; nothing merged" >&2; return 1; }
   mergeone "$@" {lk}>&-; rc=$?; exec {lk}>&-; return $rc
 }
-mergeone() { # <who>
-  local n out sha m mc c i st rc=0
+mergeone() { # <who> [<n>]
+  local n out sha m mc c i st rc=0 want=${2:-}
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
+  # With <n> (the Board's and the pane's Merge name the pull request their confirm showed), only that one is merged:
+  # one opened after the confirm was drawn is not, nor is another one's merge said as done.
+  if [ -n "$want" ] && [ "$n" != 0 ] && [ "$n" != "$want" ]; then
+    echo "conveyor: pull request #$want is not the open one (#$n is); nothing merged" >&2; return 2
+  fi
   # None open, and $LANDPR names one merged (a Merge clicked again before the Board saw the first one's merge): that is
   # said as done, with when, and by whom: our last merge of it, else GitHub (merged there, prsync()). Only for the
   # owner's Merge: release must merge the pull request it checked, and $LANDPR can still name an older one merged
   # while the one it checked was closed unmerged, so release (and idle) keep exit 2.
   if [ "$n" = 0 ]; then
-    [ "$1" = button ] && m=$(jq -er 'objects | select((.number | numbers) and (.merged | strings)) | "pull request #\(.number) is already merged (\(.merged), by \(
+    [ "$1" = button ] && m=$(jq -er --arg w "$want" 'objects | select((.number | numbers) and (.merged | strings) and ($w == "" or (.number | tostring) == $w)) | "pull request #\(.number) is already merged (\(.merged), by \(
       if .merge.result == "merged" then {button: "the Merge button", idle: "the loop", release: "the release"}[.merge.by | strings] // .merge.by else "GitHub" end))"' "$LANDPR" 2>/dev/null) \
       && { echo "conveyor: $m"; return 0; }
     echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2
@@ -979,7 +989,8 @@ blockhead() { # <reason>
     'lint: '*) echo 'the lint check did not pass' ;;
     'rebase onto main conflicts: '*) echo 'the change conflicts with main' ;;
     'rebase: '*) echo 'the change could not be moved onto main' ;;
-    *'the session changed nothing and asks the owner'*) echo 'the session has a question for the owner' ;;
+    *"$ASKSOWNER"*) echo 'the session has a question for the owner' ;;
+    *"$NEEDSOWNER"*) echo "the session waits for the owner's decision" ;;
     'fix: '*) echo 'a fix session failed' ;;
     'build: '*) echo 'the build failed' ;;
     'brief: '*) echo 'the engine could not make the brief' ;;
@@ -1040,7 +1051,12 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   [ "${n:-0}" = 0 ] || body+=$'\n\n'"<details><summary>Declined by the judge ($n)</summary>"$'\n\n'"$dec"$'\n\n'"</details>"
   while [[ $shown == *"$fence"* ]]; do fence+='`'; done
   [ -z "$shown" ] || body+=$'\n\n'"<details><summary>Last output</summary>"$'\n\n'"$fence"$'\n'"$shown"$'\n'"$fence"$'\n\n'"</details>"
-  if [ -n "$patch" ]; then
+  # A card that waits for the owner (ownerwait(), lib/donewhen.sh) holds its issue. The Board's Queue alone leaves it
+  # blocked, and the picker skips an issue with a blocked card (jq/upnext.jq); the owner's Retry gives the card back
+  # and releases the issue (retry.sh). A card a Foreman gave back already is in Held, where its release is enough.
+  if [[ $4 == *": $ASKSOWNER"* || $4 == *": $NEEDSOWNER"* ]]; then
+    next="Answer in this issue, then click Retry on its card in Needs you on the Board: that gives the card back and releases the issue, which is held until then. When the card is no longer in Needs you, release the issue in Held."
+  elif [ -n "$patch" ]; then
     kb=$((($(wc -c < "$patch") + 1023) / 1024))
     next="\`conveyor.sh retry $2\` builds the next card from the kept work ($((pfiles)) file$([ "$((pfiles))" = 1 ] || echo s), $kb KB${pnote:+; $pnote}). The card applies it as it is while it applies to main. When it does not, a session brings it onto main."
     # A card that kept the body its review read (the yes, a landing conflict): a change to the issue's visible section voids the patch

@@ -47,6 +47,42 @@ git() { command git "$@" 8>&-; }
 # review, testrun, claim, push, followups, flaky, fulltest, testaction, testfiles, mutate, testrules, survey, card, lane, run,
 # machine, install, setup, requires, lint.
 . "$HERE/lib/paths.sh" || exit 1
+# A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
+# issue back to the queue, its older check.jq set records aside) runs on the project's install instead, before it
+# reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
+# this order: packruns()'s (lib/packread.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
+# check), then the commit of the running loop (SAYS), while its pid lives (a loop that ended leaves its record), whose
+# code is its checkout's conveyor.sh when the record names one (a loop run from a checkout has no install). Older:
+# this copy's commit is in that commit's history, as either one's history says; a newer or unrelated commit runs here,
+# and one neither history knows counts as older, as olderthan() takes it. A command run from a checkout or a plugin
+# copy (no OWN), a card's own command (CONVEYOR_CARDRUN: a card ends on the engine it started on), a re-run made here
+# (CONVEYOR_RERAN: one hand-on at most) and the commands below, which choose or start their engine themselves, run on
+# this copy.
+if [ -n "$OWN" ] && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] \
+  && ! [[ ${1:-} =~ ^(|install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
+  . "$HERE/lib/packread.sh" || exit 1
+  ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0
+  ol_c=$(packruns)
+  ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh")
+  if IFS=$'\t' read -r ol_p ol_t ol_c < <(jq -r '[.pid, .started, .commit // ""] | @tsv' "$SAYS" 2>/dev/null) \
+    && [[ $ol_p =~ ^[1-9][0-9]*$ ]] && p_alive "$ol_p" "$ol_t"; then
+    ol_h=$(jq -r '.checkout | strings' "$SAYS" 2>/dev/null) || ol_h=''
+    if [ -n "$ol_h" ]; then ol+=("$ol_c" "$ol_h/conveyor.sh"); else ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh"); fi
+  fi
+  for ((ol_i = 0; ol_i < ${#ol[@]}; ol_i += 2)); do
+    ol_c=${ol[ol_i]} ol_e=${ol[ol_i + 1]} ol_r=''
+    [[ $ol_c =~ ^[0-9a-f]{40}$ ]] && [ "$ol_c" != "$OWN" ] || continue
+    for ol_h in "$VERSIONS/$OWN" "${ol_e%/*}"; do
+      git -C "$ol_h" merge-base --is-ancestor "$OWN" "$ol_c" 2>/dev/null
+      case $? in 0) ol_r=older; break ;; 1) ol_r=other; break ;; esac
+    done
+    [ "$ol_r" != other ] || continue
+    [ -f "$ol_e" ] || { echo "conveyor: this is Conveyor commit ${OWN:0:7}, older than ${ol_c:0:7}, which this project runs; nothing changed" >&2; exit 1; }
+    CONVEYOR_MAIN=$MAIN CONVEYOR_RERAN=1 exec bash "$ol_e" "$@"
+  done
+  unset ol ol_c ol_e ol_p ol_t ol_h ol_r ol_i
+fi
+unset CONVEYOR_RERAN
 . "$HERE/lib/records.sh" || exit 1
 # The command table, one line a command: `cmd <command> <its script under commands/> <its part of the usage message>`
 # (- for a command the message leaves out). The line of the command given runs its script, in this shell, with this
@@ -98,7 +134,7 @@ cmd lane lane.sh 'lane research create | lane fast create | review | land | rese
 cmd flaky flaky.sh 'flaky add <case> <source> <note> | flaky off <case> <source> <note>'
 cmd full-test full-test.sh 'full-test [push | anyway <run id> [--by <who>]]'
 cmd push-now full-test.sh 'push-now'
-cmd pr pr.sh 'pr merge'
+cmd pr pr.sh 'pr merge [<pull request number>]'
 cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]'
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
 cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run stop [<version> | <since>] | release-run atonce [--machine local]'

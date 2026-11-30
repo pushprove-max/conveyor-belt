@@ -120,7 +120,7 @@ st() { jq -r "$1" "$ST/cards.jsonl"; }
 recok() { # <records file> <what wrote them>
   local bad
   bad=$(jq -Rrn -f "$SRC/jq/check.jq" < "$1") || fail "the record check did not run on the records of $2"
-  [ -z "$bad" ] || fail "$2 wrote a record the check refuses: $(while IFS=$'\t' read -r l f; do
+  [ -z "$bad" ] || fail "$2 wrote a record the check refuses: $(while IFS=$'\t' read -r l f _; do
     printf '\nline %s: the field %s is not in check.jq or has a type it refuses: %s' "$l" "$f" "$(sed -n "${l}p" "$1" | cut -c1-400)"; done <<<"$bad")"
 }
 # A card's lines apart from the marks (deps, start, filed, pushed, issue): what a case reads when it lists the steps of the review rule.

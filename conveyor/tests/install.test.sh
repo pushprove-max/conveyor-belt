@@ -257,3 +257,80 @@ t_leantake() {
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$X" take wait 2>&1)
   grep -qxF "$l" <<<"$out" || fail "conveyor.sh take wait, installing the project's missing commit again, did not show: $l; it printed: $out"
 }
+# Bug (#2018): a command started from an older install (an old Board's Close, a path in an older note) ran its old
+# code on the project's state: an old `shut` sent a shut issue back to the queue. Commit A takes a control record
+# with a cap of 1 to 8, its child B (the pack's pin) 1 to 100. With the record at cap 20, A refuses every `control`
+# command, so `control cap 50` from A sets 50 only when it runs on B; with B's install gone, it refuses and names both
+# commits; a card's own command (CONVEYOR_CARDRUN) and `take` still run on A.
+t_olderrun() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  local x=$V/$A/conveyor/conveyor.sh out rc was
+  unset CONVEYOR_CARDRUN # the case's own commands are not a card's, even when a card runs the tests
+  { bash "$D/conveyor/conveyor.sh" install "$A" && bash "$D/conveyor/conveyor.sh" install "$B"; } > /dev/null || fail "the installs of A and B failed"
+  tune --arg c "$B" '.plugin.commit = $c'
+  loop control cap 20 > /dev/null && [ "$(jq .cap "$ST/control.json")" = 20 ] || fail "control cap 20 from this code was refused"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
+    || fail "conveyor.sh control cap 50 from older install A, with the pack on B, did not run on B: cap $(jq .cap "$ST/control.json"); it printed: $out"
+  was=$(cat "$ST/control.json")
+  out=$(CONVEYOR_CARDRUN=c1 CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) \
+    && fail "conveyor.sh control cap 50 from A with CONVEYOR_CARDRUN set ran on B, not on A, whose check refuses a cap of 50: $out"
+  [ "$(cat "$ST/control.json")" = "$was" ] || fail "conveyor.sh control cap 50 from A with CONVEYOR_CARDRUN set changed the control record: $(cat "$ST/control.json")"
+  chmod -R u+w "$V/$B" && rm -rf "${V:?}/$B" || fail "B's install was not removed"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 70 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "conveyor: this is Conveyor commit ${A:0:7}, older than ${B:0:7}, which this project runs; nothing changed" ] \
+    && [ "$(cat "$ST/control.json")" = "$was" ] \
+    || fail "conveyor.sh control cap 70 from A, with B's install gone, did not refuse naming both commits and keep the record (exit $rc): $out; $(cat "$ST/control.json")"
+  # A pack that follows main runs the engine file's commit, not a pin.
+  tune '.plugin = {follow: "main"}' && jq -n --arg c "$B" '{commit: $c}' > "$R/.git/conveyor-engine.json" || fail "the engine file was not written"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 70 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$out" = "conveyor: this is Conveyor commit ${A:0:7}, older than ${B:0:7}, which this project runs; nothing changed" ] \
+    || fail "conveyor.sh control cap 70 from A, with the pack following main on B and B's install gone, did not refuse (exit $rc): $out"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" take stale 2>&1) || fail "conveyor.sh take stale from A, with B's install gone, was refused, not run on A: $out"
+}
+# Bugs (#2018): with no pin to read, a command from older install A ran A's code while the running loop ran newer B;
+# with that loop run from a checkout (no install of its commit), the command refused although the checkout holds the
+# loop's code; from install S, a sibling of B (neither in the other's history), the command ran B's code. The pack
+# follows main with no engine file taken, so only the loop's record (loop.json, a live pid: this shell's) names B.
+t_olderloop() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  local x=$V/$A/conveyor/conveyor.sh out was S
+  unset CONVEYOR_CARDRUN # the case's own commands are not a card's, even when a card runs the tests
+  { bash "$D/conveyor/conveyor.sh" install "$A" && bash "$D/conveyor/conveyor.sh" install "$B"; } > /dev/null || fail "the installs of A and B failed"
+  tune '.plugin = {follow: "main"}'
+  loop control cap 20 > /dev/null && [ "$(jq .cap "$ST/control.json")" = 20 ] || fail "control cap 20 from this code was refused"
+  # A loop that ended leaves its record (its pid now another process's, started at another time): it names no commit.
+  jq -cn --argjson p $$ --arg c "$B" '{pid: $p, started: "Thu Jan  1 00:00:00 1970", commit: $c}' > "$ST/loop.json" || fail "the loop record was not written"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) \
+    && fail "conveyor.sh control cap 50 from A, with the record of an ended loop on B ($(cat "$ST/loop.json")), ran on B, not on A, whose check refuses a cap of 50: $out"
+  [ "$(jq .cap "$ST/control.json")" = 20 ] || fail "conveyor.sh control cap 50 from A, with an ended loop's record ($(cat "$ST/loop.json")), changed the cap: $(jq .cap "$ST/control.json")"
+  jq -cn --argjson p $$ --arg t "$(p_started $$)" --arg c "$B" '{pid: $p, started: $t, commit: $c}' > "$ST/loop.json" || fail "the loop record was not written"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
+    || fail "conveyor.sh control cap 50 from older install A, with the live loop on B ($(cat "$ST/loop.json")), did not run on B: cap $(jq .cap "$ST/control.json"); it printed: $out"
+  git clone -q "$D.git" "$T/$CASE/side" && git -C "$T/$CASE/side" checkout -qb side "$A" && echo s > "$T/$CASE/side/side" \
+    && git -C "$T/$CASE/side" add side && git -C "$T/$CASE/side" commit -qm S && S=$(git -C "$T/$CASE/side" rev-parse HEAD) \
+    && git -C "$T/$CASE/side" push -q origin side && bash "$D/conveyor/conveyor.sh" install "$S" > /dev/null || fail "S, a sibling of B, was not installed"
+  was=$(cat "$ST/control.json")
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$V/$S/conveyor/conveyor.sh" control cap 70 2>&1) \
+    && fail "conveyor.sh control cap 70 from install S, unrelated to the loop's B ($(cat "$ST/loop.json")), ran on B, not on S, whose check refuses a cap of 70: $out"
+  [ "$(cat "$ST/control.json")" = "$was" ] || fail "conveyor.sh control cap 70 from install S changed the control record: $(cat "$ST/control.json")"
+  chmod -R u+w "$V/$B" && rm -rf "${V:?}/$B" || fail "B's install was not removed"
+  jq -cn --argjson p $$ --arg t "$(p_started $$)" --arg c "$B" --arg h "$D/conveyor" '{pid: $p, started: $t, commit: $c, checkout: $h}' > "$ST/loop.json" \
+    || fail "the loop record was not written"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 60 2>&1) && [ "$(jq .cap "$ST/control.json")" = 60 ] \
+    || fail "conveyor.sh control cap 60 from older install A, with the live loop on checkout $D/conveyor at B ($(cat "$ST/loop.json")), did not run on that checkout: cap $(jq .cap "$ST/control.json"); it printed: $out"
+}
+# Bug (#2018): the pin was read through the older install's own pack check, which refuses a pack field only the
+# pinned engine knows, so the command ran A's code with no pin read. P, a child of B, adds the pack field `probe`; the
+# pack pins P and sets it; no loop runs.
+t_olderpack() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  local x=$V/$A/conveyor/conveyor.sh s=$T/$CASE/newer out P
+  unset CONVEYOR_CARDRUN # the case's own commands are not a card's, even when a card runs the tests
+  git clone -q "$D.git" "$s" && jq '.properties.probe = {description: "A field only P knows.", type: "string"}' "$s/conveyor/schema/pack.schema.json" > "$STUB/schema" \
+    && mv "$STUB/schema" "$s/conveyor/schema/pack.schema.json" && git -C "$s" commit -qam P && P=$(git -C "$s" rev-parse HEAD) && git -C "$s" push -q origin main \
+    && { bash "$D/conveyor/conveyor.sh" install "$A" && bash "$D/conveyor/conveyor.sh" install "$P"; } > /dev/null || fail "the installs of A and P failed"
+  loop control cap 20 > /dev/null && [ "$(jq .cap "$ST/control.json")" = 20 ] || fail "control cap 20 from this code was refused"
+  tune --arg c "$P" '.plugin.commit = $c | .probe = "x"'
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
+    || fail "conveyor.sh control cap 50 from older install A, with the pack pinned to P and holding P's field probe ($(jq -c '{plugin, probe}' "$R/.conveyor/project.json")), did not run on P: cap $(jq .cap "$ST/control.json"); it printed: $out"
+}

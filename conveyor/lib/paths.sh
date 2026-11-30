@@ -357,6 +357,8 @@ MAINTEST=${STATE%/*}/maintest.json # the whole test on main (maintest()): its la
 MACHINEHOLD=${STATE%/*}/machinehold.json # the machine hold (machinehold(), lib/mainred.sh), while one stands
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 GUARDTOLD=${STATE%/*}/guardtold   # there while the loop log has said the usage guard holds the picks (guardtell(), lib/control.sh)
+# shellcheck disable=SC2034 # read by lib/ghlimit.sh, which lib/control.sh sources
+GHLIMIT=${STATE%/*}/ghlimit # {"until": "<ISO time>"}: GitHub's limit for the account is used up until then (lib/ghlimit.sh)
 # `watch` runs each snapshot with this set to a folder where a slower timer keeps GitHub's answers (`github`):
 # the open issues, when the awaiting-deploy labels were added, and whether gh is signed in. Read from there, a slow
 # GitHub never holds up a card's snapshot; nor does a weekly limit reading, which such a snapshot never asks for.

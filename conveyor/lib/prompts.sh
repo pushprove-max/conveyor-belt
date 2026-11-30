@@ -205,7 +205,7 @@ minutes with a wait that ends within 4 minutes, on Linux and macOS alike (never 
 the exit-status file: a run with no exit-status file has not ended and is reported as unfinished, never as passed.
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
 If the issue is already fixed on main, change nothing and end your reply with one line
-`ALREADY-DONE: <where it is fixed: file and what it does>`.'
+`ALREADY-DONE: <where it is fixed: file and what it does>`. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
   [ "${1:-}" = off ] || printf '%s' '
 A line in the issue starting `Visible change approved:` is the owner'"'"'s yes to what customers or staff will see;
 build any condition it gives. Whether a visible change is approved is never yours to act on: never remove, revert or
@@ -545,9 +545,9 @@ tell, take the safe path (ask again, refuse, or keep both). Say in your reply wh
 # shellcheck disable=SC2034 # used in lib/card.sh
 FIXCLASS='The last review found more of the same kind after the fix. Name the one fact that must stay true, make one change that
 makes the whole kind impossible, and delete the point guards it replaces. Do not add a guard for each finding.'
-# The Done-when check (donewhen.sh donewhen(), checked()): what the one fix session after a failed check is told, after the brief;
-# the failed items follow it. And what the review is told beside the card's D<n> lines.
-DWFIX='# The Done-when check failed: fix these items, and end your reply with the whole `## Done when` section again
+# The Done-when check (donewhen.sh dwchecked()): the one fix session's words after the brief, before the failed items and the reply the check read.
+# shellcheck disable=SC2034 # used in lib/donewhen.sh
+DWFIX='# The Done-when check failed: fix these items, and end your reply with the whole `## Done when` section, every item, not only the failed ones
 Each line of the issue'"'"'s `## Done when` needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
 or [VERIFY] marker the change adds is named in the reply, on a line with its file.'

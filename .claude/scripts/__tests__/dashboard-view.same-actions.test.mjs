@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Board offers the actions of .claude/dashboard/actions.json, the list the /units pane's Actions tab offers too
+// (issue 2011): the loop bar (panels/board.js), Push and tests (parts/board-push.js), the head's Pause all projects
+// (head.js) and the card actions of Needs you (panels/needs.js). hooks/units.test.tsx asserts the same set for the pane
+// with the same snapshot. Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { T0, iso, P, VIEW, boot, deliver, next, settle, full, later, read, cases } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+
+// The snapshot: the project running, one landed card not pushed, a full test suite and no run of it under way, an open
+// pull request, #12 waiting for your yes, #13 blocked for a reason that has a Fix (panels/needs.js FIXES), the split
+// part c9-0 blocked on no sibling, and the held pipeline change #90. No question waits, so Needs you has no answer box.
+// paused: the same, with the project and the machine paused, so Resume and Resume all projects show.
+function snapshot(paused) {
+  const d = full();
+  Object.assign(d.panels.board.data, { landingPr: { number: 2011, cards: 2, url: 'https://github.com/example/sample-project/pull/2011' },
+    unpushed: [{ card: 'c1-7', issue: 7 }], fullTest: { command: true, why: null, running: null, last: null } });
+  Object.assign(d.panels.needs.data, { decisions: [], cards: {
+    waiting: [{ repo: 'sample', card: 'c1-12', issue: 12, title: 'Button copy', sentence: 'Staff see a new button.', since: iso(T0 - 600000), url: `${P}/12` }],
+    blocked: [{ repo: 'sample', card: 'c2-13', issue: 13, title: 'Logo upload', reason: 'worktree: the kept patch of card c2-13 could not be taken out of the worktree', since: iso(T0 - 900000), url: `${P}/13` },
+      { repo: 'sample', card: 'c9-0', issue: 0, name: 'Split part of #40', waitsOn: null, title: 'Second slice', reason: 'review 3 was NO-GO', since: iso(T0 - 800000), url: null }],
+    pipeline: [{ repo: 'sample', issue: 90, title: 'Deploy step change', url: `${P}/90`, parent: 40 }],
+  } });
+  if (paused) { d.panels.board.data.control.mode = 'pause'; d.panels.machine.data.state = 'paused'; }
+  return d;
+}
+
+// The places the four files draw their buttons in. Left out: each panel's frame (.tool, .show-all: app.js's), and in
+// Needs you a card's Settings and Pick for me (.board-seats: parts/board-cards.js) and a split part's Change Done-when
+// (.part-amend: parts/needs-amend.js), which the pane does not offer; and the buttons that only show more of a list
+// (list-more, list-all) or unfold the head (machine-fold), which post nothing.
+const SCOPES = ['#panel-board-loop', '#panel-board-push', '#panel-needs', '#machine-head'];
+const OTHER = '.tool, .show-all, .board-seats, .part-amend, [data-act="list-more"], [data-act="list-all"], [data-act="machine-fold"]';
+// The ids the Board posts as another action (POSTS) or to /machine (MACHINE), read from control_cli.py, which maps them.
+const CLI = JSON.parse(execFileSync('python3', ['-I', '-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(VIEW, '..', 'scripts'))}); import control_cli as c; print(json.dumps({"posts": c.POSTS, "machine": c.MACHINE}))`], { encoding: 'utf8' }));
+// The actions.json id of one post: an id whose POSTS form fits the body (its action, its added arguments last), else
+// the body's action. control_cli.py refuses fix with under two arguments. Fix and Retry fresh send one shape (retry
+// <target> --fresh): Fix's target is an issue number, Retry fresh's a card id (needs.js target()), which POSTS cannot say.
+const idOf = ({ url, body }) => {
+  if (url === 'machine') return Object.keys(CLI.machine).find((k) => CLI.machine[k] === body.action) || `machine ${body.action}`;
+  const { action, args } = body;
+  const fits = Object.keys(CLI.posts).filter((k) => {
+    const [to, more] = CLI.posts[k];
+    return to === action && args.length >= more.length && more.every((m, i) => args[args.length - more.length + i] === m) && (k !== 'fix' || args.length > 1);
+  });
+  if (fits.length < 2) return fits[0] || action;
+  return fits.includes('fix') && /^[1-9][0-9]*$/.test(String(args[0])) ? 'fix' : fits.find((k) => k !== 'fix');
+};
+
+// Bug it catches: the Board and the /units pane out of step, an action of actions.json with no button on the Board, a
+// Board button in these places that posts nothing, or one that sends an action the file does not name. Each button of
+// the snapshot, running then paused, is pressed (again when its first press only arms it) while the host refuses, so
+// every button of an entry stays, and each press must post once.
+test('the Board\'s buttons send every action of actions.json for the snapshot of the pane\'s case, running then paused', async () => {
+  const w = boot({});
+  const flush = async () => { for (let i = 0; i < 5; i += 1) await settle(); };
+  const shown = (s) => Array.from(w.document.querySelectorAll(`${s} button`)).filter((b) => !b.closest(OTHER));
+  const find = ([s, act, i]) => shown(s).filter((b) => b.dataset.act === act)[i] || null;
+  const name = ([s, act, i]) => `${s} ${act} #${i}`;
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('refused by the test') };
+  for (const [paused, give] of [[false, deliver], [true, next]]) {
+    give(w, snapshot(paused));
+    await flush();
+    // A button by its place, its data-act and its rank among those: a draw after a press makes each button anew.
+    const seen = new Map();
+    const places = SCOPES.flatMap((s) => shown(s).map((b) => {
+      const k = `${s} ${b.dataset.act}`, i = seen.get(k) || 0;
+      seen.set(k, i + 1);
+      return [s, b.dataset.act, i];
+    }));
+    // The fields a press reads (Approve with this condition, Decline's why) are filled, so their buttons send.
+    for (const f of w.document.querySelectorAll('#panel-needs .answer textarea, #panel-needs .answer input')) { f.value = 'a reason'; f.dispatchEvent(new w.Event('input')); }
+    for (const at of places) {
+      later(w);
+      const sent = w.posts.length, b = find(at);
+      assert.ok(b && !b.disabled, `${name(at)} can be pressed (paused: ${paused})`);
+      b.click();
+      await flush();
+      if (w.posts.length === sent) {
+        const again = find(at);
+        assert.ok(again && again.hasAttribute('data-armed'), `${name(at)} posts or arms on its first press (paused: ${paused})`);
+        again.click();
+        await flush();
+      }
+      assert.equal(w.posts.length, sent + 1, `${name(at)} posts once (paused: ${paused}): ${JSON.stringify(w.posts.slice(sent))}`);
+    }
+  }
+  const want = [...new Set(JSON.parse(read('actions.json')).map((x) => x.id))].sort();
+  const got = [...new Set(w.posts.filter((p) => p.url === 'control' || p.url === 'machine').map(idOf))].sort();
+  assert.deepEqual(got, want, `the actions the Board's buttons sent:\n${JSON.stringify(w.posts)}`);
+  assert.deepEqual(w.posts.filter((p) => p.url !== 'control' && p.url !== 'machine'), [], 'no post to another address');
+});

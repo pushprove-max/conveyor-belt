@@ -257,8 +257,8 @@ t_relfixespr() {
   relsetup ''
   fixred; tune '.push.landAs = "pr" | .push.prMerge = "button"'
   fixissue 20 11 CLOSED 'Release fix: 1.1.0' | jq -s . > "$STUB/fixes.json"
-  local prs='[ "$1 $2" != "pr list" ] || echo "[{\"number\":9,\"url\":\"https://example.com/pr/9\",\"isCrossRepository\":false}]"'
-  # stub: relfixes() reads the issues through `gh issue list`, and relhead() the open pull request from conveyor/landing through `gh pr list` (landingprs()): #9 is open, as the push of Land as pr opened it
+  local prs='[[ "$1 $2" != "api repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&"* ]] || echo "[{\"number\":9,\"html_url\":\"https://example.com/pr/9\",\"head\":{\"repo\":{\"full_name\":\"o/r\"}},\"base\":{\"repo\":{\"full_name\":\"o/r\"}}}]"'
+  # stub: relfixes() reads the issues through `gh issue list`, and relhead() the open pull request from conveyor/landing through REST's pulls?head= (landingprs()): #9 is open, as the push of Land as pr opened it
   printf '%s\n' '[ "$1 $2" != "issue list" ] || cat "$STUB/fixes.json"' "$prs" >> "$STUB/gh"
   # The push of Land as pr, and its record as the loop writes it (lib/push.sh), which atorigin() takes as at origin.
   git -C "$R" push -q origin "HEAD:refs/heads/conveyor/landing" && echo "$(git -C "$R" rev-parse HEAD) origin conveyor/landing" > "$ST/pushed" \
