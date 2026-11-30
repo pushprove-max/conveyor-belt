@@ -246,15 +246,21 @@ heredoc_span() {
 # it has none. The text is the command's words, with its quoted text and its `$(...)` parts made x, so a word ends at
 # a space. Each option word is read as gh reads it: the value of a value option (`--title -billing`, `-t -b`) is no
 # option, and a word after `--` is none. An option this does not know (it cannot tell whether a value follows) prints
-# 1, so no here-document is read as the body.
+# 1, so no here-document is read as the body. So does a word in an option's place that is neither an option nor plain
+# (letters, digits and `_./:@%+,=-`, or a `NAME=` assignment): a quote, an expansion or a glob can make it an option to
+# gh (`"--title"`, `$o`, `\-b`), so the words after it cannot be read. A redirection (`2>/dev/null`, `>&2`, `< x`) is
+# no word gh reads: it and its target (the next word, or plain text joined to it) are skipped; one joined to other text
+# (`2>"$f"`) prints 1.
 body_word() {
   local -x LC_ALL=C
-  local r=$1 o=0 x n v='' b='' m
+  local r=$1 o=0 x n v='' b='' m rd='^[0-9]*(>>|>[|&]|<[&>]|[<>])([A-Za-z0-9_./:@%+,=-]*)$'
   while [[ $r =~ ^([[:space:]]*)([^[:space:]]+) ]]; do
     m=${#BASH_REMATCH[0]} o=$((o + ${#BASH_REMATCH[1]})) x=${BASH_REMATCH[2]} n=${#BASH_REMATCH[2]}
     if [ "$v" = body ]; then b="$o $((o + n))" v=''
     elif [ "$v" = value ]; then v=''
-    elif [ "$v" = end ] || [[ $x != -?* ]]; then :
+    elif [[ $x =~ $rd ]]; then [ -n "${BASH_REMATCH[2]}" ] || v=value
+    elif [ "$v" = end ]; then :
+    elif [[ $x != -?* ]]; then [[ $x =~ ^[A-Za-z0-9_./:@%+,=-]+$ || $x =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || return 1
     elif [ "$x" = -- ]; then v=end
     elif [[ $x =~ ^--(title|body|body-file|label|assignee|milestone|project|template|recover|repo)(=.*)?$ ]]; then
       if [ -z "${BASH_REMATCH[2]}" ]; then [ "${BASH_REMATCH[1]}" = body ] && v=body || v=value

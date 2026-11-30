@@ -624,7 +624,7 @@ filing_part() {
   # here-document bodies left out (heredocs), so a quote in a body (`It's`) opens no quote that hides a comment after the
   # body. The options (`ask ... testissue`, `--body-file`, its `< file`, `--label`) are read in o: one written in a
   # comment or a body is none.
-  local u uq o sf=''
+  local u o sf=''
   u=$(uncommented "$cmd")
   o=$(heredocs "$cmd" 0)
   # j: o with its line continuations (a backslash before a newline) taken out, as Bash reads its words.
@@ -657,20 +657,20 @@ filing_part() {
   # `\\n` is a backslash and an n. The quote that opens the body is the one that closes it.
   # In u a quote, a `<<WORD` or a heading in a comment is read as none. An inline body is found and read in u; a here-document body is read from cmd, as a `#` line in it
   # is Markdown, not a comment, and the text around it from u (heredocs). The `<<WORD` is looked for outside quotes (unquoted): one in a quote is text. A `<<<` is
-  # a here-string, no here-document: its last two `<` start none. uq: the unquoted text with its line continuations
+  # a here-string, no here-document: its last two `<` start none. It is looked for in hq (below), the unquoted text with its line continuations
   # taken out after the quotes are made x (one in a quote is text), as Bash joins `<\` at a line end and a next-line `<<` into one `<<<`.
   # The headings are read up to the end of the command that files the issue (se: where it ends in cmd, found by filing_cmd
   # in cmd with its bodies made spaces, as heredocs 2 and uncommented keep the places): a later command's inline text or
   # here-document (`; printf '%s\n' $'## Cause\n...'`) is no text of the issue. They are read from where the command that pipes into it starts (ps, pipe_start): a body piped in
   # (`cat <<EOF | gh issue create --body-file -`) is there; an earlier command's (`cat <<EOF; gh ...`) or one whose output goes away (`cat <<EOF >x |`) is not. No command found (`0 0`) reads no text. A piped command's text is read only when it gives the body as written (piped_from: a bare `cat` into `--body-file -`).
-  ps=$(piped_from "$q2" "${sp% *}" "$f" "$se"); uq=$(unquoted "$u"); bcut "$uq" "$ps" $((se - ps)); uq=${BCUT//$'\\\n'/}
+  ps=$(piped_from "$q2" "${sp% *}" "$f" "$se")
   # sf: `--body-file -` with two or more stdin redirections (stdin_redirs: `<<<'x' <<BAD`, `< good.md <<BAD`) files the last alone, as Bash gives stdin only the last: none is read, and the checks refuse it naming them (FT_STDIN, unread_refusal).
   local rs=''; [ -z "$sf" ] || rs=$(stdin_redirs "$h2" "$q2" "${sp% *}" "$se"); if [[ $rs == *$'\n'* ]]; then FT_TEXT='' FT_TI=$ti FT_O=$o FT_UNREAD='' FT_DW='' FT_DWODD='' FT_STDIN=${rs//$'\n'/, }; return 0; fi
   # dw: the body text the Done-when check reads (issue_no_donewhen), as gh is given it: a here-document as written, the inline bodies read as Bash reads them (dw_bodies) and a body file whole,
   # each with its fenced blocks kept. Only the here-documents gh reads as the body are read (heredoc_span: not a title's `--title "$(cat <<EOF ...)"`). With none (a here-document of the filing command itself that gh does not read, own_heredoc `no`), the inline bodies are read in h2, where the bodies are spaces (`--body "It breaks." <<EOF` files `It breaks.`).
-  # hsp: the span heredoc_span prints; hs keeps the here-string flag the inline readers below are given.
-  local dw='' dl='' dc='' hsp; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f"); hsp=$(heredoc_span "$q2" "${sp% *}" "$se" "$oh" "$ps" "$f") || oh=no
-  if [ "$oh" != no ] && [[ $uq =~ $hd ]]; then dw=$(heredocs "$cmd" 1 "${hsp% *}" "${hsp#* }"); hc=$(unfenced 0 "" "$dw")
+  # hsp: the span heredoc_span prints; hs keeps the here-string flag the inline readers below are given. hq: the text of that span in q2 (cut in bytes, bcut, as heredoc_span counts them) without its line continuations: the here-document branch is taken only for a `<<WORD` there (own_heredoc `body` has one), so a title's here-document sends no `--body $'...'` or `"$(cat <file>)"` body to it.
+  local dw='' dl='' dc='' hsp hq=''; oh=$(own_heredoc "$q2" "${sp% *}" "$se" "$f"); hsp=$(heredoc_span "$q2" "${sp% *}" "$se" "$oh" "$ps" "$f") || oh=no; [ "$oh" = no ] || { bcut "$q2" "${hsp% *}" $((${hsp#* } - ${hsp% *})); hq=${BCUT//$'\\\n'/}; }
+  if [ "$oh" = body ] || { [ "$oh" != no ] && [[ $hq =~ $hd ]]; }; then dw=$(heredocs "$cmd" 1 "${hsp% *}" "${hsp#* }"); hc=$(unfenced 0 "" "$dw")
   else
     if [ "$oh" = no ]; then bcut "$h2" "$ps" $((se - ps)); else bcut "$u" "$ps" $((se - ps)); fi; us=$BCUT
     # `ask <project> testissue <test file> <title> <body>` has no --body (a `--body` in its text is text): its body is

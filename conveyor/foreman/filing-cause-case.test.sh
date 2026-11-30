@@ -306,6 +306,18 @@ bw 'gh x -we -b=yy' '11 14'
 bw 'gh x -- -b yy' -
 bw 'gh x --body xx --foo -b yy' -
 bw 'gh x -z -b yy' -
+# Bug caught: a quoted, expanded or escaped word in an option's place (`"--title"` masked as `"xxxxxxx"`, `$o`, `\-t`)
+# was skipped as plain, so the title value after it (`-b...`) was read as the body. A plain word or a `NAME=` one is kept.
+bw 'gh x --body yy "xxxxxxx" -bzz' -
+bw 'gh x --body yy $o -bzz' -
+bw 'gh x --body yy \-t -bzz' -
+bw 'GH_HOST="xxx" gh issue create.x --body yy' '39 41'
+# Bug caught (E1): a redirection after the body (`2>/dev/null`) was refused as no plain word, so a valid body
+# here-document was dropped. It and its target are no gh words: a `-b` target is no body option. A joined quote is refused.
+bw 'gh x --body yy 2>/dev/null' '12 14'
+bw 'gh x --body yy >&2 </dev/null 2>> l.txt' '12 14'
+bw 'gh x --body yy 2> -bzz' '12 14'
+bw 'gh x --body yy 2>"xxx" -bzz' -
 span 'gh x --body="$(cat <<A)" --title -billing' none 0 '' '12 24'
 local p='cat <<A | gh x --title "$(cat <<T)" --body-file -' got
 got=$(heredoc_span "$p" 10 "${#p}" none 0 -) && [ "$got" = '0 10' ] || fail "heredoc_span of '$p' from 10, piped from 0, printed '$got', not 0 10"

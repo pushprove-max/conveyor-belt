@@ -218,6 +218,29 @@ refused "cat <<BAD |"$'\nIt breaks.\nBAD\n'"gh issue create $T --label bug --bod
 printf '%s\n' 'It breaks.' > "$M/b.md"
 refused "gh issue create $T --label bug --body-file b.md"
 }
+# A title's here-document next to the real body, and a title option written in quotes.
+t_titledoc() {
+case_ titledoc
+local D=$C$'\n## Done when\n- The form works.' T="--title \"\$(cat <<'GOOD'"$'\n'"$C"$'\nGOOD\n)"'
+# Bug caught: a quoted option word (`"--title"`) was skipped as a plain word, so its value `-b"$(cat <<B ...)"` was
+# read as the last body option, and the title's here-document passed while gh files `It breaks.`.
+refused "gh issue create --label bug --body \"\$(cat <<A"$'\nIt breaks.\nA\n)" "--title" -b"$(cat <<B'$'\n'"$D"$'\nB\n)"'
+# Bug caught: a title's here-document sent the hook to its here-document branch, so a valid `$'...'` inline body was
+# read as raw shell text and a `"$(cat good.md)"` body was not read: both were refused. A bad one is still refused.
+printf '%s\n' "$D" > "$M/good.md"
+passes "gh issue create $T --label bug --body \$'${D//$'\n'/\\n}'"
+passes "gh issue create $T --label bug --body \"\$(cat good.md)\""
+refused "gh issue create $T --label bug --body \$'It breaks.'"
+# Bug caught (E1): a stderr redirection after the body made body_word refuse the words, so the body's here-document
+# was dropped and a valid issue refused.
+passes "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2>/dev/null'
+# Bug caught (E2): in a UTF-8 locale the span of the body's `<<EOF` was cut in characters, not bytes, so 40 `é` before
+# it moved the cut past it and the body went to the inline reader, which refused it.
+local u c
+u=$(locale -a 2>/dev/null); u=$(grep -im1 'utf-\{0,1\}8$' <<<"$u") || u=${LC_ALL:-${LANG:-C}}
+c="echo $(printf 'é%.0s' {1..40}); gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)"'
+out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || fail "a body here-document after multibyte text was refused in $u; command: $c; output: $out"
+}
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.
 t_piped() {
@@ -259,7 +282,7 @@ jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null \
   || fail "a piped body that a title word's vertical tab and '3< bad.md' replace was not refused; command: $(printf '%q' "$vt"); output: $out"
 }
 
-cases=(inline subvar heredoc semi own earlier piped)
+cases=(inline subvar heredoc semi own earlier titledoc piped)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
