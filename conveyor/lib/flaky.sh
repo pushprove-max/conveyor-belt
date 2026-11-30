@@ -267,17 +267,21 @@ flakyrun() { # <worktree> [testfails() of the run again, when it failed]
 # passed, for a unit naming no case; the case printed ok, for a case), so a case main's run did not run (not started
 # for want of room: testfails() host; a case its file does not hold) adds none; a file the card's change (staged in
 # <worktree>) adds, edits, renames or deletes is the card's own, and adds none, as does every case when the change
-# cannot be read. A second fix round of the card that fails the case again adds no entry (one card is one source:
+# cannot be read. A file the step's time limit stopped in the card's last run (<last run>: testfails() stopped and
+# timeout) adds none either, unless NOTPASSED names it for that run (failed with no case, or stopped by its own limit:
+# ownLimit): a stop by the step's limit alone is no failure of the file (#1927). A second fix round of the card that fails the case again adds no entry (one card is one source:
 # flakyfile()). Such an entry (a card's, with a note) keeps the case off card test steps only once its issue is filed
 # (flakyoff()). The verdicts stay as they are when the record cannot be written: the card's log gets one line.
-flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units main's run names passed: [{file, case}]> <main's commit>
+flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units main's run names passed: [{file, case}]> <main's commit> <last run: testfails(), or null>
   local chg e err n=${1##*-} w=()
   [ -n "$5" ] && [ "$4" != '[]' ] || return 0
   [[ $n =~ ^[1-9][0-9]*$ ]] || n=null
   chg=$(git -C "$2" -c core.quotePath=false diff --cached --name-only --no-renames HEAD 2>/dev/null) || return 0
   chg=$(jq -cRn '[inputs | select(. != "")]' <<<"$chg") || return 0
-  mapfile -t w < <(jq -r --slurpfile p <(printf '%s' "$4") --argjson chg "$chg" '[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
-    | .[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[]))) | .case' <<<"$3" 2>/dev/null)
+  # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
+  mapfile -t w < <(jq -r --slurpfile p <(printf '%s' "$4") --slurpfile l <(printf '%s' "${6:-null}") --argjson chg "$chg" "$NOTPASSED"'[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
+    | ($l[0] | objects // {}) as $l | ([($l.stopped | arrays // [])[], ($l.timeout.file? | strings)] - ({failures: ({files: []} + $l)} | notpassed)) as $lt
+    | .[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[])) and ((.case == .file and (.file | IN($lt[]))) | not)) | .case' <<<"$3" 2>/dev/null)
   [ ${#w[@]} != 0 ] || return 0
   # A case the record already has from this card (an earlier fix round) is left out: it is no new sighting.
   e=$(jq -cn --arg k "$1" --argjson n "$n" --arg s "${5:0:12}" --slurpfile r <(jq -ce objects "$FLAKY" 2>/dev/null || echo '{}') '[$r[0].entries[]? | select(.source == $k) | .case] as $had

@@ -1603,7 +1603,9 @@ made after it closed count, and the next entry that meets the rule with them fil
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case
 printed `ok`); a case that failed again, or did not run, adds none from that run. A case that the card gets to fix
 (it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
-printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A later fix
+printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A file
+that only the Test step's time limit stopped in the card's last run adds no entry: that stop is not a failure. A file
+that its own time limit stopped is a failure, and adds an entry as above. A later fix
 round of the same card adds no second entry.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue

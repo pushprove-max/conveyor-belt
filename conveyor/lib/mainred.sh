@@ -83,7 +83,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
     ! mainchanged "$f" "$sha" "$2" "$k" || mc+=("$c")
   done < <(jq -r '.[] | select(.verdict == "controls") | [.case, .file] | @tsv' <<<"$v")
   v=$(jq -c 'map(if .verdict == "controls" then .verdict = (if .case | IN($ARGS.positional[]) then "main" else "machine" end) else . end)' --args "${mc[@]}" <<<"$v") || v='[]'
-  flakycard "$1" "$2" "$v" "$mp" "$sha" # a card case that passed on main, in a file the card does not change (issue 1829)
+  flakycard "$1" "$2" "$v" "$mp" "$sha" "${3:-null}" # a card case that passed on main, in a file the card does not change (issue 1829)
   while IFS=$'\t' read -r c f; do mainred "$1" "$c" "$f" "$sha" || :; done < <(jq -r '.[] | select(.verdict == "main") | [.case, .file] | @tsv' <<<"$v")
   probelet # the entries are made: the run's kept output (probeout()) is theirs to hold now
   # A machine verdict holds the loop (machinehold()) until the controls that failed, and the files that failed with
