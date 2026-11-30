@@ -53,12 +53,13 @@ t_pwretry() {
 }
 
 # A shut, B blocked on it; then A's branch lands by hand as A: `land-branch <A>` picks its card as the slice
-# (pickbranch(), which gives A's entry that card: slicetake(), lib/lane.sh), and the card lands. The next turn picks:
-# run.out holds what it picked.
-pwhandland() {
+# (pickbranch(), which gives A's entry that card: slicetake(), lib/lane.sh), and the card lands. Then [command] runs
+# in the engine, if given. The next turn picks: run.out holds what it picked.
+pwhandland() { # [command]
   pwshut; pwpick
   fx_in "c=\$(pickbranch $PWA 0 'Part one' \"\$(git -C \"\$CONVEYOR_MAIN\" rev-parse HEAD)\" $PWA) && append \"\$(line \"\$c\" 0 landed ok \"{\\\"sha\\\":\\\"\$(git -C \"\$CONVEYOR_MAIN\" rev-parse HEAD)\\\",\\\"product\\\":true}\")\""
   [ "$RC" = 0 ] || fail "A could not land by hand: $(cat "$T/$CASE/run.out")"
+  [ -z "${1:-}" ] || { fx_in "$1"; [ "$RC" = 0 ] || fail "after A landed by hand, the command failed: $1: $(cat "$T/$CASE/run.out")"; }
   pwpick
 }
 pwcard() { jq -r --arg i "$1" '.cards[] | select(.id == $i) | .card' "$ST/testactions/cards.json"; } # <entry id>: its card now
@@ -71,6 +72,17 @@ t_pwhandland() {
   [ "$(cat "$T/$CASE/run.out")" = "pick: $b 0 false" ] && [ "$b" != "$PWB" ] \
     && jq -e --arg b "$PWB" 'select(.card == $b and .step == "blocked") | .retriedAt | strings' "$ST/retried.jsonl" > /dev/null \
     || fail "after A landed by hand, the next turn did not give B back and pick it: $(cat "$T/$CASE/run.out") $(st "select(.card == \"$PWB\")")"
+}
+
+# The same, with A and B cards of no split (no split part's label, which the trim keeps), and 200 newer picked entries
+# (held, so the pick skips them) after A's before a new card is queued (tcput()). Bug it catches: the trim dropped A's
+# landed entry, the one place that names the card A landed as, so the lookup read A's shut card and B stayed blocked.
+t_pwhandlandtrim() {
+  local b
+  pwhandland 'jq -c ".cards |= map(del(.label)) | .cards += [range(1; 201) | {file: \"d.test.sh\", title: \"t\", body: \"b\", time: \"2026-11-01T00:00:02Z\", card: \"c\(.)\", held: true}]" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" && tcadd "" "Another card" "Its body." held'
+  b=$(pwcard "$PWB")
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $b 0 false" ] && [ "$b" != "$PWB" ] \
+    || fail "after A landed by hand and a new card was queued behind 200 newer picked entries, the next turn did not give B back and pick it: $(cat "$T/$CASE/run.out") entry A: $(jq -c --arg a "$PWA" '.cards[] | select(.id == $a)' "$ST/testactions/cards.json") $(st "select(.card == \"$PWB\")")"
 }
 
 # Bug it catches: the card B was blocked as, waiting on A, counted as B's first try (its entry's was), so B's first
