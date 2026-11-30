@@ -287,7 +287,10 @@ t_benefitowner() {
       v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: Production measurements confirm the gain."),
       v("o"; "\($a)\n\nBenefit approved: Production measurements confirm the gain.")], body: "\($a)\n\nBenefit approved: Production measurements confirm the gain."},
      {number: 34, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefitapproved: owneer, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
-      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"}]
+      body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
+     {number: 35, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: owneer, 2026-11-27"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-28"),
+      v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29")], body: "\($a)\n\nBenefit approved: owner, 2026-11-27\nBenefit approved: 2026-11-29"}]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'

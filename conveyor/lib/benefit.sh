@@ -10,7 +10,9 @@
 # owner's lines (`g`): a save by anyone else leaves none. A save by one of the two that adds lines, of lines that
 # start with `Benefit approved:` and of all lines both, makes a group of them, with one yes for each added line less
 # the most of them that can each be paired with a different line it takes out that may be another person's (of
-# which the version before has more copies than the groups surely hold) and that it can be a typo fix of (`near`:
+# which the version before has more copies than the groups surely hold: a group surely holds each copy of a line
+# beyond the number of lines its save took out that the copy can be a typo fix of, `mine`) and that it can be a
+# typo fix of (`near`:
 # each word, a run of letters and digits, or two words written as one, has a word of the other with at most one
 # letter or digit added, taken out or changed, or two next to each other swapped, `one`, and no word is added or taken
 # out, `fits`; `matched` pairs them). A copy of a line a later save takes out comes out of one group that has it,
@@ -66,7 +68,7 @@ benefityes() { # <open issues json>
         go($adj[$i]);
       reduce range($adj | length) as $i ({m: {}, n: 0}; .seen = {} | aug($i) | .n += (if .ok then 1 else 0 end)) | .n;
     def yeses: [.k | to_entries[] | .key as $s | range(.value) | $s] as $ks | ($ks | length) - ([$ks[] as $s | .e[$s] // []] | matched);
-    def mine($n): [.[] | [(.k[$n] // 0), .c - ((.k | add // 0) - (.k[$n] // 0))] | min | pos] | add // 0;
+    def mine($n): [.[] | (.k[$n] // 0) - (.e[$n] // [] | length) | pos] | add // 0;
     def drop($rm): reduce ($rm | to_entries[] | select(.value > 0)) as $e (.; . as $g
       | reduce ([range(length)] | sort_by($g[.].c))[] as $i ({g: ., r: $e.value}; ([.g[$i].k[$e.key] // 0, .r] | min) as $t
         | if $t > 0 then .g[$i].k[$e.key] -= $t | .r -= $t else . end)
