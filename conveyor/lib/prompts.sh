@@ -205,7 +205,7 @@ minutes with a wait that ends within 4 minutes, on Linux and macOS alike (never 
 the exit-status file: a run with no exit-status file has not ended and is reported as unfinished, never as passed.
 Do not commit, push or deploy. If it needs a new dependency, stop and say so.
 If the issue is already fixed on main, change nothing and end your reply with one line
-`ALREADY-DONE: <where it is fixed: file and what it does>`.'
+`ALREADY-DONE: <where it is fixed: file and what it does>`. If the change needs the owner'"'"'s decision, change nothing and write one line `NEEDS-OWNER: <the decision>` just before your `## Done when` section.'
   [ "${1:-}" = off ] || printf '%s' '
 A line in the issue starting `Visible change approved:` is the owner'"'"'s yes to what customers or staff will see;
 build any condition it gives. Whether a visible change is approved is never yours to act on: never remove, revert or

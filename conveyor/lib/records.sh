@@ -544,6 +544,11 @@ yesforms() { # <owner>
 # shellcheck disable=SC2034 # NOCHANGE, NCRED and NCREPLY are read in lib/followups.sh and lib/repeats.sh
 NOCHANGE='the session made no change, so there is nothing to review.' NCRED=' Its cases on main as it is now: ' NCREPLY=' Its last reply: '
 nckept() { printf " Its session's output and errors are kept in kept/%s/." "$1"; } # <card>
+# The reasons a card is blocked with, after "<step>: ", when its session changed nothing and waits for the owner
+# (asks() and ownerwait(), lib/donewhen.sh): ASKSOWNER with the question its reply ends with, NEEDSOWNER with the
+# decision its `NEEDS-OWNER: <the decision>` line names. Neither card is given back by the engine (testpick()).
+# shellcheck disable=SC2034 # read in lib/donewhen.sh, lib/push.sh and lib/testaction.sh
+ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the session changed nothing and waits for the owner's decision: "
 # One loop and host sample (README.md), appended to SAMPLES; only the loop writes there. Kept to 14 days of
 # minutes. A reading the host does not give is null.
 # wait, while the loop runs or the weekly limit guard pauses it and an issue waits: {"<issue>": <cause>} for the issues

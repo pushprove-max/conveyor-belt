@@ -234,6 +234,17 @@ the reading that the issue's Done-when lines support and names it in its reply o
 <why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
 finding. When no reading is safe, the session changes nothing and says what is unclear.
 
+When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
+the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
+and waits for the owner's decision: <the decision>". A session that changes nothing and ends its reply with a question
+blocks the card in the same way, with the reason "<step>: the session changed nothing and asks the owner: <the
+question>". Neither card gets a fix session or a review. Conveyor posts the reason on the issue and holds the issue,
+as `conveyor.sh control hold` does, so no retry builds it again. Answer in the issue, then click **Retry** on the card
+in **Needs you** on the Board: this gives the card back and releases the issue. When the card is no longer in Needs
+you, release the issue in **Held**. A card with no GitHub issue is blocked in the same way and holds nothing, and Conveyor does not try it again until you
+click **Retry**. A main-red fix card is not blocked in this way: it runs its
+cases again on main.
+
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
 `.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
 change removes or renames, and a command or pack setting that the change adds and that no page names. The session's precheck lists

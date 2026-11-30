@@ -985,7 +985,8 @@ blockhead() { # <reason>
     'lint: '*) echo 'the lint check did not pass' ;;
     'rebase onto main conflicts: '*) echo 'the change conflicts with main' ;;
     'rebase: '*) echo 'the change could not be moved onto main' ;;
-    *'the session changed nothing and asks the owner'*) echo 'the session has a question for the owner' ;;
+    *"$ASKSOWNER"*) echo 'the session has a question for the owner' ;;
+    *"$NEEDSOWNER"*) echo "the session waits for the owner's decision" ;;
     'fix: '*) echo 'a fix session failed' ;;
     'build: '*) echo 'the build failed' ;;
     'brief: '*) echo 'the engine could not make the brief' ;;
@@ -1046,7 +1047,12 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   [ "${n:-0}" = 0 ] || body+=$'\n\n'"<details><summary>Declined by the judge ($n)</summary>"$'\n\n'"$dec"$'\n\n'"</details>"
   while [[ $shown == *"$fence"* ]]; do fence+='`'; done
   [ -z "$shown" ] || body+=$'\n\n'"<details><summary>Last output</summary>"$'\n\n'"$fence"$'\n'"$shown"$'\n'"$fence"$'\n\n'"</details>"
-  if [ -n "$patch" ]; then
+  # A card that waits for the owner (ownerwait(), lib/donewhen.sh) holds its issue. The Board's Queue alone leaves it
+  # blocked, and the picker skips an issue with a blocked card (jq/upnext.jq); the owner's Retry gives the card back
+  # and releases the issue (retry.sh). A card a Foreman gave back already is in Held, where its release is enough.
+  if [[ $4 == *": $ASKSOWNER"* || $4 == *": $NEEDSOWNER"* ]]; then
+    next="Answer in this issue, then click Retry on its card in Needs you on the Board: that gives the card back and releases the issue, which is held until then. When the card is no longer in Needs you, release the issue in Held."
+  elif [ -n "$patch" ]; then
     kb=$((($(wc -c < "$patch") + 1023) / 1024))
     next="\`conveyor.sh retry $2\` builds the next card from the kept work ($((pfiles)) file$([ "$((pfiles))" = 1 ] || echo s), $kb KB${pnote:+; $pnote}). The card applies it as it is while it applies to main. When it does not, a session brings it onto main."
     # A card that kept the body its review read (the yes, a landing conflict): a change to the issue's visible section voids the patch
