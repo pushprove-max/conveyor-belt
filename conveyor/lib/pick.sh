@@ -87,7 +87,7 @@ def benefitblock: "\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \\t]|$)|[>|]|```|~~~|---|\\*
 def benefitpairs: gsub("(?<c>(?<!`)(?<t>`+)(?!`)([^\n]|\(benefitwrap))*?(?<!`)\\k<t>(?!`))"; benefitquote) | gsub("\\\\(?<e>.)"; if (.e | explode[0] | IN(34, 39, 8216, 8217, 8220, 8221)) then ([4] | implode) else .e end)
     | gsub("(?<=[\\(\\[])[\"\u0027\u201c\u201d\u2018\u2019](?=[\\)\\]])"; "\ue000") | gsub("(?<=[[:alnum:]])[\u0027\u2019](?=[[:alnum:]])"; "\ue000")
     | reduce (["\u201c", "\u201d"], ["\"", "\""], ["\u2018", "\u2019"], ["\u0027", "\u0027"]) as [$o, $e] (.; gsub("(?<c>\($o)([^\($o)\($e)\n]|\(benefitwrap))*\($e))"; benefitquote));
-def benefitparts: gsub("[\u0001-\u0003\ue000\ue001]"; " ") | gsub("\n(?![ \\t]*(\(benefitblock)|[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}:))"; " ") | benefitpairs | splits("[.;!?\n]|\\bbut\\b(?!\\s+because\\b)"; "i")
+def benefitparts: gsub("[\u0001-\u0003\ue000\ue001]"; " ") | benefitfenced | gsub("(?<h>(^|\n)[ \\t]*#{1,6}([ \\t][^\n]*)?)(?=\n)"; "\(.h)\n") | gsub("\n(?![ \\t]*(\(benefitblock)|[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}:|\\*\\*[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}:\\*\\*))"; " ") | gsub("\u0001"; "") | benefitpairs | splits("[.;!?\n]|\\bbut\\b(?!\\s+because\\b)"; "i")
     | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
         if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\\s+(\(benefitprep))(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\\s+(that|which|who|whom|whose|where)((\\s+((\(benefitaux)|not|never|cannot)\\b|\\s+[a-z]+n[^[:alnum:][:space:]]t\\b))*(\\s+(?!(\(benefitaux))\\b)(\(benefitverb))\\b)?(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+)*|(\\s+(?!((\(benefitverb)|not|never|cannot)\\b|[a-z]+n[^[:alnum:][:space:]]t\\b))[a-z0-9-]+)+((\\s+((\(benefitaux)|not|never|cannot)\\b|\\s+[a-z]+n[^[:alnum:][:space:]]t\\b))+(\\s+(?!(\(benefitaux))\\b)(\(benefitverb))\\b)?|\\s+(?!(\(benefitaux))\\b)(\(benefitverb))\\b)(\\s+(\(benefitprep))(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?))?\\s*$"; "i"))
         then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);
@@ -106,7 +106,7 @@ def benefitinside($r; $s): (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(be
 def benefitnamed: [.[] | {t: ., k: benefitkind}] as $p
     | reduce range($p | length) as $i ({carry: false, named: false};
         (.carry and $p[$i].k != "and"
-          and ($p[$i].k != "reason" or ($p[$i - 1].t | benefitinside($p[$i].t; $p | map(.t) | join(""))))
+          and ($p[$i].k != "reason" or ($p[$i - 1].t | benefitinside($p[$i].t; ($p[:$i] | map(.t) | join("")) + "\u0002" + ($p[$i:] | map(.t) | join("")))))
           and ($p[$i].k != "comma" or ([$p[$i + 1:][] | .k | select(. != "comma")] | .[0]) == "or")) as $c
         | .named = (.named or (($c | not) and ($p[$i].t | test(benefitrisk; "i") and (benefitdenies | not))))
         | .carry = ($c or ($p[$i].t | benefitcarries)))

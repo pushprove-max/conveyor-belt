@@ -205,16 +205,17 @@ t_filedolder() {
     && jq -e '.hookSpecificOutput.additionalContext | test("opened before this filing.*\\(r: 4\\)")' <<<"$out" >/dev/null \
     || fail "filed with output '$o' (#4 opened in the queue before the filing) did not tell the Foreman #4 was opened before it: $out"
 }
-# #1676: the owner's holds left `held` just after the Foreman edited those issues' bodies. A body edit through `gh api`
-# whose text has a backtick reads as a command that may file an issue (files.jq), so both filing hooks run on it, and
-# filed adopts the issue gh's output links. Bug caught: a body edit, through those hooks, drops the owner's hold of the
-# issue edited. The body changes, #4 stays held, and no hold is logged as dropped.
+# #1676: the owner's holds left `held` just after the Foreman edited those issues' bodies, as filed adopted the issue
+# gh's output links. #2034: an edit of an existing issue is no filing, so a body edit through `gh api` runs as usual and
+# the filing hook starts no new issue held. Bug caught: a body edit read as a filing, which starts the record's new
+# issues held or drops the owner's hold of the issue edited. The body changes, #4 stays held alone, and no hold is
+# logged as dropped.
 t_filededit() {
-  local body='The output of `foreman status` names it.'
+  local body='The output of foreman status names it.'
   filedsetup
   loop control hold 4 >/dev/null || fail "control hold 4 failed"
   cmd="gh api repos/o/r/issues/4 -X PATCH -f body=\"$body\""
-  out=$(hook filing "$cmd"); [ -z "$out" ] && [ "$(jq -r .start "$C")" = held ] || fail "the filing hook did not run on the body edit (command: $cmd): $out $(cat "$C")"
+  out=$(hook filing "$cmd"); [ -z "$out" ] && [ "$(jq -r .start "$C")" = queue ] || fail "the filing hook read the body edit as a filing (command: $cmd): $out $(cat "$C")"
   o=$(gh api repos/o/r/issues/4 -X PATCH -f body="$body") || fail "the stub did not edit #4"
   out=$(hook filed "$cmd" "$o"$'\n')
   [ "$(gh issue view 4 | jq -r .body)" = "$body" ] || fail "the body of #4 was not edited: $(gh issue view 4)"

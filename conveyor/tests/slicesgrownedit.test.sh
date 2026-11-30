@@ -202,7 +202,7 @@ t_slicesgrownstopreworded() {
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] || fail "c8 was not killed after it filed #100102 (exit $RC): $(cat "$T/$CASE/run.out")"
   editfiled 100102 'gsub("moved this part out"; "split this part out")'
   fx_in 'splitcheck c9 7'
-  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"]}]' ] \
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"],"to":[100102]}]' ] \
     || fail "splitcheck c9 7, with the note of #100102 (filed by c8 in place of the held #100101) reworded to $(jq -r 'select(.number == 100102) | .body | split("\n")[0]' "$STUB/filed"), did not hold it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
@@ -221,7 +221,7 @@ t_slicesgrownstopmoved() {
     && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | @json')" = '[{"n":100101,"files":["src/s2.sh"]}]' ] \
     || fail "c8 was not killed after it closed #100101 (edited to src/s2.sh) and filed #100102 for it (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   fx_in 'splitcheck c9 7'
-  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s2.sh"]}]' ] \
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s2.sh"],"to":[100102]}]' ] \
     || fail "splitcheck c9 7 did not hand the hold of #100101 (src/s1.sh on c7's start line, src/s2.sh on c8's) to #100102 (src/s2.sh, by c8) (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 

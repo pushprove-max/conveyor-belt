@@ -176,7 +176,7 @@ t_flakyfile() {
   loop flaky add "c.test: other" one "x" > /dev/null || fail "flaky add failed"
   echo "[$(issue 100101 2026-01-01)]" > "$STUB/issues.json" # the open issues the snapshot lists: #100101, open, is one
   b=$(loop snapshot --fresh | jq -c '.flaky')
-  [ "$b" = '[{"case":"b.test: flaky","count":4,"issue":100101,"files":["b.test"],"closed":false,"off":true},{"case":"c.test: other","count":1,"issue":null,"files":["c.test"],"closed":false,"off":true}]' ] || fail "the snapshot's flaky cases: $b"
+  [ "$b" = '[{"case":"b.test: flaky","count":4,"cards":0,"issue":100101,"files":["b.test"],"closed":false,"off":true},{"case":"c.test: other","count":1,"cards":0,"issue":null,"files":["c.test"],"closed":false,"off":true}]' ] || fail "the snapshot's flaky cases: $b"
   echo CLOSED > "$STUB/state.100101"
   loop flaky add "$k" five "fifth" > /dev/null || fail "flaky add failed"
   [ "$(flakyfiled)" = 2 ] || fail "an entry after the issue was closed filed none: $(cat "$STUB/filed")"

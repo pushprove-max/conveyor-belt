@@ -421,8 +421,9 @@ t_snapkeptstarted() {
   exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   out=$(loop snapshot) || fail "the reader exited non-zero"
   # lane and cardKind (#1839): c7's picked line names neither, so both are null. by (#1807): who opened #3, as the
-  # kept snapshot's open issues have it; the records do not say, so a row with no by lost it.
-  want='[{card: "c7", issue: 3, name: null, title: "seven", lane: null, cardKind: null, step: "build", stepAt: $now, landed: false, fromRecords: true, by: {login: "o", role: "you", pastContributor: false}}]'
+  # kept snapshot's open issues have it; the records do not say, so a row with no by lost it. followup: #3 is no
+  # follow-up, so false, as a build gives it.
+  want='[{card: "c7", issue: 3, name: null, title: "seven", lane: null, cardKind: null, step: "build", stepAt: $now, landed: false, fromRecords: true, by: {login: "o", role: "you", pastContributor: false}, followup: false}]'
   jq -e --arg now "$now" ".belt | map(select(.card == \"c7\")) == $want" <<<"$out" > /dev/null \
     || fail "the reader's belt did not show c7, picked since the kept snapshot: $(jq -c '.belt | map({card, step, fromRecords})' <<<"$out")"
   jq -e '.belt | map(.card) | index("c2")' <<<"$out" > /dev/null || fail "the reader's belt lost the kept snapshot's own card c2"
