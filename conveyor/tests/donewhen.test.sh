@@ -138,6 +138,28 @@ t_dwfix() {
     && [ -n "$(st 'select(.issue == 8 and .step == "landed") | .sha')" ] || fail "the fix line does not carry the second check, or #8 did not land: $(st 'select(.issue == 8)')"
 }
 
+# Bug (#2019): the Done-when fix session, a new one, was told to end its reply with the Done-when section "again" but
+# never given the reply the check read, so it asked the owner what reply was meant. It gets that reply, cut to 4000
+# characters, under its own heading, and is told to end with every item. The reply's character 4000 ends CUT-END-2019
+# and LATE-TAIL-2019 follows it: a shorter cut loses the one, a longer cut keeps the other.
+t_dwfixreply() {
+  dwsetup "$(issue 8 2026-01-02 | jq -c '.body = "## Done when\n- the first thing\n- the second thing\n- the third thing"')"
+  echo "echo one >> a.txt" > "$STUB/build"
+  { echo 'MARKER-2019 the build reply'; printf 'x%.0s' $(seq 3960); printf 'CUT-END-2019LATE-TAIL-2019\n\n## Done when\nD1 met: a.txt:2\nD2 met: a.txt:2\n'; } > "$STUB/reply.1"
+  printf '## Done when\nD1 met: a.txt:2\nD2 met: a.txt:2\nD3 met: a.txt:2\n' > "$STUB/reply.2"
+  echo "$GO" > "$STUB/review.1"
+  # loop: the fix session's brief is built inside checked() of a real card run; only its stub sees the whole prompt.
+  loop run --only 8 >/dev/null || fail "run of #8 exited non-zero"
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q '^# The Done-when check failed' "$STUB/brief" \
+    || fail "no Done-when fix session ran: $(cat "$STUB/sessions" 2>&1)"
+  sed -n '/^## The reply the check read/,$p' "$STUB/brief" | grep -qx 'MARKER-2019 the build reply' \
+    || fail "the fix brief does not hold the build's reply under '## The reply the check read': $(cat "$STUB/brief")"
+  grep -q 'xCUT-END-2019$' "$STUB/brief" && ! grep -q 'LATE-TAIL-2019' "$STUB/brief" \
+    || fail "the fix brief does not hold exactly the build reply's first 4000 characters: $(tail -c 300 "$STUB/brief")"
+  ! grep -q 'section again' "$STUB/brief" && grep -q '`## Done when` section, every item, not only the failed ones' "$STUB/brief" \
+    || fail "the fix brief does not tell the session to end with every Done-when item: $(head -c 2000 "$STUB/brief")"
+}
+
 # Bugs: a second failure lands, or is reviewed; the snapshot (the Board's card detail) lacks a blocked card's check.
 t_dwblock() {
   # #9: the fix session's reply fails too: blocked, with the item listed, and never reviewed.

@@ -417,7 +417,7 @@ docschecked() { # <card> <issue> <worktree> <the sessions' prompt>
   [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "fix: the session changed nothing and asks the owner: $t"; return 1; }
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
-  local k t f
+  local k t f r
   k=$(donewhen "$3" "$4") || { block "$1" "$2" "$3" "the engine could not run the Done-when check"; return 1; }
   record "$1" "$2" "$6" ok "$(dwfields "$1" "$3" "$6" "$k" 'if $k == null then . else . + {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end' <<<"$7")"
   # A session that changed nothing and ends by asking the owner something (asks()) goes to the owner, with its
@@ -426,8 +426,11 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   [ "$2" = 0 ] || ! t=$(asks "$3") || { block "$1" "$2" "$3" "$6: the session changed nothing and asks the owner: $t"; return 1; }
   [ -n "$k" ] && [ "$(jq '.failed | length' <<<"$k")" != 0 ] || return 0
   f=$(jq -r '.failed | join("; ")' <<<"$k")
+  # The fix session is a new one: it gets the reply the check read (read here, before the session's output replaces
+  # it), which it must correct and end with every item (#2019).
+  r=$(lastreply "$3.out" whole)
   began "$1" "$2" fix
-  t=$(session "$3" "$5"$'\n\n'"$DWFIX"$'\n'"$(jq -r '.failed[] | "- " + .' <<<"$k")" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
+  t=$(session "$3" "$5"$'\n\n'"$DWFIX"$'\n'"$(jq -r '.failed[] | "- " + .' <<<"$k")"$'\n\n## The reply the check read (an earlier session; you do not hold it)\n'"${r:0:4000}" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   k=$(donewhen "$3" "$4") || { block "$1" "$2" "$3" "the engine could not run the Done-when check"; return 1; }
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "the Done-when check failed: $f" <<<"$t")"

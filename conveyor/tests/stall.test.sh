@@ -513,6 +513,23 @@ t_warmfixlost() {
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
   warmrecok
 }
+# Bug it catches: a resumed fix the CLI found no session for, answered as the real CLI does (an error result with no
+# turns, "No conversation found" on stderr, exit 1), counted as the try's end: no fresh try ran and the step failed.
+t_warmfixlosterr() {
+  warmfix 60000 'cl ".end -= 100"; jq -cn "{type: \"result\", subtype: \"error_during_execution\", is_error: true, num_turns: 0}" > "$STUB/lost"
+    resumed "cat \"\$STUB/lost\"; echo \"No conversation found with session ID: b1-2\" >&2; exit 1"'
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
+    || fail "a resumed fix the CLI answered with an error result of no turns did not run once more fresh: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+}
+# Bug it catches: a resumed fix that found its session and worked (turns) before an error result was counted as lost,
+# so any failed warm fix ran once more fresh: it fails as a fresh fix that errs does, with no third session.
+t_warmfixerrturns() {
+  warmfix 60000 'cl ".end -= 100"; jq -cn "{type: \"result\", subtype: \"error_during_execution\", is_error: true, num_turns: 3}" > "$STUB/err"
+    resumed "cat \"\$STUB/err\"; exit 1"' 6
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && grep -q 'session failed (exit 1' "$T/$CASE/fix" \
+    || fail "a resumed fix that erred after 3 turns ran again, or did not fail: $(cat "$STUB/sessions") / $(cat "$T/$CASE/fix")"
+}
 # Bug it catches: a resumed fix that a guard failed twice, ending with no result, ran once more fresh, which starts
 # with no guard failure on record, so the guard never blocked the card. The stub's resumed session records the same
 # guard failing twice (<worktree>.guardfail, as guardrun.sh does) and prints nothing.
