@@ -86,14 +86,28 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
 # not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
 # that is not a list of #N (baddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said on stderr naming
 # the line. Fails when the record or the card lines cannot be read.
+# The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
+# `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
+# (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
+parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of one question>
+  local a
+  a=$(timeout 30 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$2 } }" 2>/dev/null)
+  jq -c --argjson s "$1" '$s + ((.data.repository // {}) | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))' <<<"${a:-null}" 2>/dev/null || printf '%s\n' "$1"
+}
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
-  local ps p j b s='{}'
+  local ps p j b s='{}' r='{}' qs='' n=0
   ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
     | $r[] | select((.held | not) and $landed[.card // ""] == null and ((.label | strings) // "" | startswith("Review follow-up of "))) | .parent | numbers | select(. >= 1)' | sort -un) || return 1
   for p in $ps; do
+    ! jq -e --argjson p "$p" 'any(.[]; .number == $p)' <<<"$2" > /dev/null 2>&1 || continue
+    qs+=" i$p: issue(number: $p) { body }"; n=$((n + 1))
+    [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs"); qs='' n=0; }
+  done
+  [ -z "$qs" ] || r=$(parentbodies "$r" "$qs")
+  for p in $ps; do
     if j=$(jq -ce --argjson p "$p" 'first(.[] | select(.number == $p)) | {body: (.body // "")}' <<<"$2" 2>/dev/null) \
-      || { j=$(timeout 30 gh issue view "$p" --json body 2>/dev/null) && jq -e '.body | strings' <<<"$j" > /dev/null 2>&1; }; then
+      || j=$(jq -ce --arg p "$p" '.[$p] | strings | {body: .}' <<<"$r" 2>/dev/null); then
       b=$(jq -r "$DEPS"'baddeps | first // empty' <<<"$j") || return 1
       if [ -n "$b" ]; then echo "conveyor: #$p has the line \"${b:0:200}\", not a list of issues in the form #N; its review follow-ups wait" >&2; j=null
       else j=$(jq -c '[.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n")' <<<"$j") || return 1; fi
