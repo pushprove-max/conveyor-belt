@@ -1773,7 +1773,9 @@ depends() ( # <issue> <add|remove> <issue>...
           elif $b == "" then "Depends on: \($t)"
           elif $b | endswith("\n") then $b + "Depends on: \($t)" + $e
           else $b + $e + "Depends on: \($t)" end
-      else [$l[] | if dep then (reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "") | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; ""))) as $d
+      # Another repository named as "repo #N" (deprepo) keeps its # as \u0001 while the #N of this one are taken out.
+      else [$l[] | if dep then (gsub("(?<r>\(deprepo))#"; "\(.r)\u0001") | reduce $v[] as $k (.; gsub(",\\s*(?<![A-Za-z0-9_./-])#\($k)(?![0-9])"; "")
+            | gsub("(?<![A-Za-z0-9_./-])#\($k)(?![0-9])\\s*,?\\s*"; "")) | gsub("\u0001"; "#")) as $d
           | if $d == . then . elif $d | test("#[0-9]") then $d else empty end else . end] | join("\n") end' --args "$@") || exit 1
   # With DEPSBODY (a file: overlap(), lib/pick.sh), the body read and the body written, {was, now}, go there: here both
   # the body read, as nothing is written.

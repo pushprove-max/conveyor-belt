@@ -103,6 +103,17 @@ test('belt3d: a held issue that waits on another stays in the Held bay and says 
   assert.ok(!ps.some((t) => /starts when/.test(t)), 'no promise that releasing it starts it');
 });
 
+// Bug it catches (issue 2000): a waiting card whose Depends on: line names another repository's issue as "repo #N"
+// (the engine's waitsFor, as for "owner/repo#N") had it dropped, and said "waits on a card" without naming the issue.
+// A string of no such shape is still dropped.
+test('belt3d: a waiting card names another repository\'s issue as "repo #N" and "owner/repo#N"', async () => {
+  const data = full();
+  data.panels.belt3d.data.queue.waiting = [{ repo: 'sample', issue: 78, title: 'Waits far', url: null, waitsFor: ['conveyor-belt #1993', '3d-tools #7', 'o/r#2', '12 #3', 'junk'] }];
+  const w = await open3d(data);
+  assert.equal(b3(w).querySelector('.b3-bc[data-issue="78"] .b3-s').textContent, 'waits on conveyor-belt #1993; waits on 3d-tools #7; waits on o/r#2',
+    'waitsFor ["conveyor-belt #1993", "3d-tools #7", "o/r#2", "12 #3", "junk"]: each other repository\'s issue named, the rest dropped');
+});
+
 // Bug it catches: a long queue spilling crates past its bay, or a bay that shows three and hides that there are more.
 test('belt3d: a bay shows its first three cards and says how many there are', async () => {
   const data = full();

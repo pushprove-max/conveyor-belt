@@ -746,17 +746,25 @@ openissues() { # <json fields> [gh issue list arguments]
 # The open issues given, each whose `Depends on:` lines name an issue of another repository (owner/repo#N, farneeds
 # in DEPS) with far: {"owner/repo#N": {open}}, its state asked with `gh issue view --repo`. One that cannot be read (no
 # access, not found, gh failing) is {open: true, error: what gh said}: the issue waits, and Needs you names it.
+# "repo #N" (farneeds keeps its one space) is a repository of this repository's owner, asked of gh once a call; when
+# that owner cannot be read, each such issue is {open: true, error} that says so.
 farstates() { # <open issues json>
-  local refs r out st e s='{}'
+  local refs r p o='' out st e s='{}'
   refs=$(jq -r "$DEPS"'[.[] | farneeds[]] | unique[]' <<<"$1") || return 1
   [ -n "$refs" ] || { printf '%s\n' "$1"; return; }
   e=$(mktemp) || return 1
   while IFS= read -r r; do
+    p=${r%#*}
+    if [ "${p% }" != "$p" ]; then
+      [ -n "$o" ] || { o=$(timeout 30 gh repo view --json owner --jq .owner.login 2>"$e") && [ -n "$o" ] \
+        || o="!this repository's owner could not be read (gh repo view): $(tr '\n' ' ' < "$e")"; }
+      [ "${o:0:1}" = '!' ] && p=$o || p=$o/${p% }
+    fi
     # stdout alone is the answer: gh may write a notice to stderr even when it answers.
-    if out=$(timeout 30 gh issue view "${r##*#}" --repo "${r%#*}" --json state 2>"$e") && st=$(jq -er '.state | strings' <<<"$out" 2>/dev/null); then
+    if [ "${p:0:1}" != '!' ] && out=$(timeout 30 gh issue view "${r##*#}" --repo "$p" --json state 2>"$e") && st=$(jq -er '.state | strings' <<<"$out" 2>/dev/null); then
       s=$(jq -c --arg r "$r" --arg st "$st" '.[$r] = {open: ($st | IN("CLOSED", "MERGED") | not)}' <<<"$s")
     else
-      out=$(tr '\n' ' ' < "$e"); s=$(jq -c --arg r "$r" --arg e "${out:0:300}" '.[$r] = {open: true, error: ($e | if test("^\\s*$") then "gh gave no answer" else sub("\\s+$"; "") end)}' <<<"$s")
+      [ "${p:0:1}" = '!' ] && out=${p:1} || out=$(tr '\n' ' ' < "$e"); s=$(jq -c --arg r "$r" --arg e "${out:0:300}" '.[$r] = {open: true, error: ($e | if test("^\\s*$") then "gh gave no answer" else sub("\\s+$"; "") end)}' <<<"$s")
     fi || { rm -f "$e"; return 1; }
   done <<<"$refs"
   rm -f "$e"

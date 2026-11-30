@@ -152,6 +152,33 @@ t_fardepsfail() {
       reason: "GraphQL: Could not resolve to a Repository with the name '"'other/repo'"'. (repository)"}]' <<<"$out" >/dev/null \
     || fail "Needs you does not name the dependency that cannot be read: $(jq -c .needsYou.farDeps <<<"$out")"
 }
+# `Depends on: conveyor-belt #1993` names #1993 of the repository conveyor-belt of this repository's owner (o, as gh
+# repo view gives it), as `o/conveyor-belt#1993` does: both wait while it is open and are picked once it closes. Bug it
+# catches (issue 2000): the line was read as this repository's #1993, not open here, so the issue was picked at once.
+# #3's `3d-tools #7` catches a name that starts with a digit read as this repository's #7 with a 3 left over, so the
+# line was bad and #3 never picked, even once o/3d-tools#7 closed.
+t_fardepsrepo() {
+  setup "$(jq -cs . <(dep "$(issue 1 2026-01-01 P1)" 'Depends on: conveyor-belt #1993') <(dep "$(issue 2 2026-01-02 P1)" 'Depends on: o/conveyor-belt#1993') \
+    <(dep "$(issue 3 2026-01-03 P1)" 'Depends on: 3d-tools #7'))"
+  echo OPEN > "$STUB/repo.o_conveyor-belt.1993"; echo OPEN > "$STUB/repo.o_3d-tools.7"
+  q() { loop snapshot --fresh | jq -c '[(.queue.order | map(.issue)), (.queue.waiting | map([.issue, .waitsFor]))]'; }
+  [ "$(q)" = '[[],[[1,["conveyor-belt #1993"]],[2,["o/conveyor-belt#1993"]],[3,["3d-tools #7"]]]]' ] \
+    || fail "with o/conveyor-belt#1993 and o/3d-tools#7 open, #1 (conveyor-belt #1993), #2 (o/conveyor-belt#1993) or #3 (3d-tools #7) is queued, or does not wait on it: $(q)"
+  echo CLOSED > "$STUB/repo.o_conveyor-belt.1993"; echo CLOSED > "$STUB/repo.o_3d-tools.7"
+  [ "$(q)" = '[[1,2,3],[]]' ] || fail "o/conveyor-belt#1993 and o/3d-tools#7 closed: #1, #2 and #3 are not all queued: $(q)"
+}
+# The owner of `conveyor-belt #1993` cannot be read: the issue waits, and Needs you names the issue, the line and why.
+# Bug it catches: a failed read taken as closed, so the issue is picked at once, or a wait nobody is told of.
+t_fardepsrepofail() {
+  setup "[$(dep "$(issue 1 2026-01-01 P1)" 'Depends on: conveyor-belt #1993')]"
+  touch "$STUB/owner-fail"
+  out=$(loop snapshot --fresh)
+  [ "$(jq -c '[(.queue.order | map(.issue)), (.queue.waiting | map([.issue, .waitsFor]))]' <<<"$out")" = '[[],[[1,["conveyor-belt #1993"]]]]' ] \
+    || fail "#1 is queued though the owner of conveyor-belt cannot be read, or does not wait on conveyor-belt #1993: $(jq -c .queue <<<"$out")"
+  jq -e '.needsYou.farDeps == [{issue: 1, title: "title 1", ref: "conveyor-belt #1993", line: "Depends on: conveyor-belt #1993",
+      reason: "this repository'"'"'s owner could not be read (gh repo view): HTTP 502: Bad Gateway"}]' <<<"$out" >/dev/null \
+    || fail "Needs you does not name the dependency whose owner cannot be read: $(jq -c .needsYou.farDeps <<<"$out")"
+}
 t_dependsedit() {
   local orig=$'Fix the thing.\n\nIt says more.\n' b
   setup "$(jq -cs --arg b "$orig" '.[0].body = $b' <(issue 12 2026-01-01) <(issue 7 2026-01-01) <(issue 9 2026-01-01) <(dep "$(issue 5 2026-01-01)" 'Depends on: #12') <(issue 3 2026-01-01))"
@@ -179,9 +206,10 @@ t_dependsedit() {
   # A card of the issue that ended (here, blocked) is not running: the dependency is added.
   printf '%s\n' '{"card":"c1-3","issue":3,"step":"blocked","time":"2026-11-01T00:01:00Z","tokens":{"claude":0,"codex":0},"result":"blocked","sha":"","reason":"x"}' >> "$ST/cards.jsonl"
   loop control depends 3 add 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: #7.' ] || fail "an issue whose card ended was refused: $(body 3)"
-  # Removing #7 leaves another repository's o/r#7 on the line (bug, issue 605: it was cut to "o/r").
-  jq -c 'map(if .number == 3 then .body += ", o/r#7" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
-  loop control depends 3 remove 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: o/r#7.' ] || fail "removing #7 changed o/r#7: $(body 3)"
+  # Removing #7 leaves another repository's o/r#7 and r #7 on the line (bugs: issue 605, it was cut to "o/r"; issue
+  # 2000, "r #7" was cut to "r").
+  jq -c 'map(if .number == 3 then .body += ", o/r#7, r #7" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
+  loop control depends 3 remove 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: o/r#7, r #7.' ] || fail "removing #7 changed o/r#7 or r #7: $(body 3)"
 }
 t_depguard() {
   setup "$(jq -cs . <(issue 2 2026-01-01 P2) <(dep "$(issue 3 2026-01-02 P1)" 'Depends on: #2') \

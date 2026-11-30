@@ -28,7 +28,8 @@
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
   on still holds it. `owner/repo#N` names an issue of another repository
-  (`gh issue view --repo`). A repository that gh cannot read counts as open, and Needs you names the issue.
+  (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
+  owner. A repository that gh cannot read counts as open, and Needs you names the issue.
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.

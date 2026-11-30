@@ -41,7 +41,8 @@
   const SHOWN = 3;  // cards a bay shows
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // What a card waits on: #N of its project (a number), or "owner/repo#N" of another repository (a string), as said.
-  const dep = (v) => num(v) || (typeof v === 'string' && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+$/.test(v));
+  // Another repository's issue as the engine's farneeds writes it: "owner/repo#N", or "repo #N" of the same owner.
+  const dep = (v) => num(v) || (typeof v === 'string' && /^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#|(?=[0-9_.-]*[A-Za-z])[A-Za-z0-9_.-]+ #)\d+$/.test(v));
   const ref = (n) => (typeof n === 'string' ? n : `#${n}`);
   const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
   const str = (v) => (typeof v === 'string' ? v : '');

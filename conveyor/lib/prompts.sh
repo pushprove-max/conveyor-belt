@@ -750,11 +750,11 @@ still be raised, at any level. Do not review the rest of the change again: it pa
 REREVIEWROLLOUT='## The rollout actions in force
 The earlier reviews named these rollout actions for the change. For each one the change still needs after the fix,
 write its ROLLOUT line again. A GO drops each one you do not write again.'
-# Dependencies. An issue body may hold lines `Depends on: #N` (several on a line, each with its own #, split by
-# spaces or commas); `owner/repo#N` there names issue N of another repository (farneeds, as "owner/repo#N"), never this
-# one's #N. baddeps is each such line that names no #N, or that keeps a digit or a # once its #N are taken out
-# (`Depends on: # 12 13`, `Depends on: #12 13`): the pick does not take that issue (upnext.jq), and its rule names
-# the line. openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open,
+# Dependencies. An issue body may hold lines `Depends on: #N` (several on a line, each with its own #, split by spaces or commas); `owner/repo#N`
+# there names issue N of another repository (farneeds, as "owner/repo#N"), and `repo #N` (a name with a letter, `3d-tools` too, spaces, then #N: depref, deprepo)
+# issue N of this repository's owner's repo (as "repo #N"), never this one's #N. baddeps is each such line that names no #N, or that keeps
+# a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`): the pick does not take that issue (upnext.jq), and
+# its rule names the line. openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open,
 # error}}; one with no state kept, or one that could not be read (error: what gh said), counts as open.
 # An issue waits while any issue it depends on is open, and while any follow-up Conveyor filed from one
 # of them is open, and theirs through the chain (a card is not built on work whose known
@@ -765,19 +765,19 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # so with push off the issues that wait on it are not held until the push (landed($cards)). These read one list of open
 # issues (number and body): needs is an issue's dependencies in this repository; ups($cards; $o) is the issues $o with the follow-ups
 # filed from them and theirs, the whole chain, however deep, and never cut at the rule Follow-up depth: a chain filed under a higher rule stays that deep (the card lines name them; a run limited by --only reads its
-# set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of
-# another repository (as "owner/repo#N"; nothing reaches past them, so no cycle goes through one); graph each open issue's
+# set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of another
+# repository (as "owner/repo#N" or "repo #N"; nothing reaches past them, so no cycle goes through one); graph each open issue's
 # open ones (through the follow-ups too), reach every open issue it waits on, through the chain, and cycles($cards)
 # every set of open issues that wait on each other, through the follow-ups as well (an issue that depends on itself is one).
-# waitsof($fc; $open; $done) is waits with what it reads of the lines worked out once for every issue: $fc the lines
-# that name follow-ups, $done landed($cards); graph reads it so, and cyclesof($g) is cycles of a graph made already.
-# Worked out again for each open issue, they were most of a snapshot's time on a long history.
+# waitsof($fc; $open; $done) is waits with what it reads of the lines worked out once for every issue: $fc the lines that name follow-ups, $done landed($cards);
+# graph reads it so, and cyclesof($g) is cycles of a graph made already. Worked out again for each open issue, they were most of a snapshot's time on a long history.
 # shellcheck disable=SC2034 # used in lib/issues.sh, lib/pick.sh, lib/run.sh, lib/snapshot.sh, lib/views.sh and lib/control.sh
-DEPS='def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#([0-9]+)")];
+DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[ \\t]+"; def depref: "(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|\(deprepo))?#([0-9]+)";
+  def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan(depref)];
   def baddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | sub("^\\s+"; "")
-    | select((test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub("(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+"; "") | test("[0-9#]")))];
-  def needs: [deprefs[] | select((.[0] // "") == "") | .[1] | tonumber] | unique;
-  def farneeds: [deprefs[] | select((.[0] // "") != "") | "\(.[0])#\(.[1] | tonumber)"] | unique;
+    | select((test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub(depref; "") | test("[0-9#]")))];
+  def needs: [deprefs[] | select(.[0] == null and .[1] == null) | .[2] | tonumber] | unique;
+  def farneeds: [deprefs[] | if .[0] != null then "\(.[0])#\(.[2] | tonumber)" elif .[1] != null then "\(.[1]) #\(.[2] | tonumber)" else empty end] | unique;
   def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;
     def whole: grow as $n | if $n == . then . else $n | whole end; $o | unique | whole;
   def landed($cards): reduce ($cards[] | select(.issue | type == "number")) as $l ({};
