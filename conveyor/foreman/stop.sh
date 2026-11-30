@@ -14,7 +14,8 @@
 #     needs the owner: a still-running line, a progress count, a "nothing needs you", a reply that never says you,
 #     your or owner, or a sentence reporting a card (landed, merged, done ...) without them; a reply to a wake says only
 #     what needs the owner (and a "Done without asking (<kind>): ...; logged as <id>" line, the standing-yes receipt, and one push-block line), otherwise one word (Idle); a turn in which the owner typed a message (a queued_command
-#     entry of human origin after the opening) answers the owner, so its reply is not judged as a wake reply;
+#     entry of human origin after the opening) or answered a picker (an AskUserQuestion tool result, no error, that holds
+#     "answered") answers the owner, so its reply is not judged as a wake reply;
 #   - leaves the Foreman's own work undone ("haven't filed it", "I still need to file", "I'll fix", "want me to ..."); an "I'll <verb>" in a
 #     sentence that ties it to a later event or a standing rule (when, once, after, until, every, if ...) is not that.
 #   A line in the plugin-problem form (PLUG: "Plugin problem (for the conveyor-belt repo): <the command or step>, <what it did>, <what was expected>") reports a
@@ -22,8 +23,8 @@
 #   repository, where the Foreman files it): it needs the owner, so the wake and
 #   unfinished-work checks read the reply without it, and each such line is noted once in $FD/plugin-bugs.md (time,
 #   card, what was seen, evidence path) before any check, so the finding outlives a refused or short reply. In the
-#   plugin's own repository (lib.sh plugin_home) the Foreman files it there itself, so a line that does not end
-#   "filed as #<n>" is refused too, at every stop of the turn (not only once, as the checks above are).
+#   plugin's own repository (lib.sh plugin_home) the Foreman files it there itself, so a line that does not hold
+#   "filed as #<n>" (any words may follow the number) is refused too, at every stop of the turn (not only once, as the checks above are).
 #   A plugin-problem line may carry a part "cause not checked: <text>" before its card and evidence: a guess at the cause.
 #   No line is refused for [likely]: a clause that holds it outside that part is noted moved into the part (plug_cause),
 #   with the clauses before it that it goes on (one with no subject, "is stale", or a hedge word, "maybe", takes the
@@ -157,8 +158,14 @@ TURN=$(jq -cs --arg w "$W" 'def txt: .message.content | if type == "string" then
     # ok: the tool calls of the turn whose result is no error: a picker a hook denied (auto on in full, hooks/auto.tsx)
     # never reached the owner.
     [.[$i + 1:][] | select(.type == "user") | .message.content | arrays | .[] | objects | select(.type == "tool_result" and .is_error != true) | .tool_use_id] as $ok
+    # picked: the tool calls of the turn that were an AskUserQuestion: a result of one that holds the word answered
+    # (no error) is the answer of the owner, so the turn answers the owner, as with a queued command.
+    | [.[$i + 1:][] | select(.type == "assistant") | .message.content[]? | objects | select(.type == "tool_use" and .name == "AskUserQuestion") | .id] as $picked
     | {uuid: (.[$i].uuid // ""), opening: (.[$i] | txt), meta: (.[$i].isMeta // false),
-      owner: any(.[$i + 1:][]; .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human"),
+      owner: (any(.[$i + 1:][]; .type == "attachment" and .attachment.type? == "queued_command" and .attachment.origin.kind? == "human")
+        or any(.[$i + 1:][] | select(.type == "user") | .message.content | arrays | .[] | objects;
+          .type == "tool_result" and .is_error != true and (.tool_use_id | IN($picked[]))
+          and (.content | if type == "string" then . else ([.[]? | objects | select(.type == "text") | .text] | join("\n")) end | contains("answered")))),
       # asks: each question of each AskUserQuestion of the turn that the owner was asked (its result is no error), as
       # JSON (its text and options), one apiece, so a card and a project are matched within one question.
       asks: [.[$i + 1:][] | select(.type == "assistant") | .message.content[]? | objects
@@ -173,13 +180,13 @@ U=$(jq -r '.uuid // empty' <<<"$TURN" 2>/dev/null); REPLY=$(jq -r '.reply // emp
 PLUG='^[[:space:]*_>-]*plugin problem \(for the conveyor-belt repo\):[[:space:]*_]*'
 FORM="'Plugin problem (for the conveyor-belt repo): <the command or step>, <what it did>, <what you expected>[, cause not checked: <what you think the cause is>], card <card>, evidence <path>'"
 # Each plugin-problem line is noted once: a reply that says it again (after a refusal) adds no second note. A line
-# that ends "filed as #<n>" names the issue it was filed as; in the plugin's own repository, said after the same line
+# that holds "filed as #<n>", with any words after the number, names the issue it was filed as; in the plugin's own repository, said after the same line
 # without it (or as the line context gives a listed note), it takes that note's place, so the note names the issue
 # (context lists those with none).
 # An issue number is 1 or more: "filed as #0" names no issue, so that line is refused and noted without it, as unfiled.
 NOTES=$FD/plugin-bugs.md
-FILED='[,;]?[[:space:]]*filed as #([1-9][0-9]*)[[:space:]]*\.?$'
-NOISSUE='[,;]?[[:space:]]*filed as #[0-9]+[[:space:]]*\.?$'
+FILED='[,;]?[[:space:]]*filed as #([1-9][0-9]*)([^0-9]|$)'
+NOISSUE='[,;]?[[:space:]]*filed as #[0-9]+([^0-9].*)?$'
 UNFILED=()
 # plug_cause <text>: sets BODY, the text with each clause that holds [likely] moved into its "cause not checked: <text>"
 # part (put before the card, evidence and filed clauses), and BASE, the text without that part (where the card and the
@@ -246,7 +253,9 @@ while IFS= read -r l; do
   # of the note, so the line with a valid number later takes its place.
   sfx=; [[ $seen =~ $NOISSUE ]] && { sfx=${BASH_REMATCH[0]}; seen=${seen:0:${#seen}-${#sfx}}; }
   plug_cause "$seen"; seen=$BODY
-  if [[ $sfx =~ $FILED ]]; then seen=$seen$sfx; what=$BODY
+  # A filed end keeps only its part up to the number in the note: words after it ("(first in the queue).") would hide
+  # the issue from the notes' readers (context_notes, the Board's NOTE_FILED).
+  if [[ $sfx =~ $FILED ]]; then sfx=${sfx%"${sfx#*"#${BASH_REMATCH[1]}"}"}; seen=$seen$sfx; what=$BODY
   else
     [ -n "$seen" ] || continue
     what=$seen; UNFILED+=("$what")

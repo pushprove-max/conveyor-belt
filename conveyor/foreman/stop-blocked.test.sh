@@ -399,7 +399,38 @@ out=$(bash -c 'set -uo pipefail; . "$1/lib.sh" || exit 1; eval "real_$(declare -
 [ "$out" = "$T/alpha" ] || fail "recmain alpha under pipefail, records failing after mine named alpha: gave [$out], not $T/alpha"
 }
 
-cases=(idle act fake ask first fork same solo paste unrep unrepdown unrep70 other down prev moved recmain pushline)
+# A wake's turn in which the owner answered a picker answers the owner: a status sentence in its reply passes. A picker
+# a hook denied never reached the owner, so that turn's reply is still judged as a wake reply. Bug caught (#2028): only
+# a typed message (a queued command) made the turn the owner's, so the reply to the owner's picker answer was refused
+# as a wake reply, and the owner saw it again.
+t_picked() {
+fixture picked '{}'
+local r='Card #12 landed and is pushed.' out
+out=$(stop "$(ask 'Ship #12 now?')"$'\n'"$(say "$r")")
+[ -z "$out" ] || fail "wake [$WAKE], a picker the owner answered, reply [$r]: the stop was refused: $out"
+out=$(stop "$(denied 'Ship #12 now?')"$'\n'"$(say "$r")")
+{ refused "$out" && grep -qF 'A reply to a wake says only what needs the owner' <<<"$out"; } \
+  || fail "wake [$WAKE], a picker a hook denied, reply [$r]: the stop was not refused as a wake reply: $out"
+}
+
+# In the plugin's own repository a plugin-problem line with words after its issue number is filed: it passes, and its
+# note names the issue as the start-up list and the Board read it. "#0" with words after it names no issue: refused.
+# Bug caught (#2028): "filed as #<n>" had to end the line, so "filed as #12 (first in the queue)." was refused as not
+# filed, and the owner saw the reply again.
+t_filedwords() {
+fixture filedwords '{}'
+git -C "$T/alpha" remote set-url origin "$(jq -r '.repository | if type == "object" then .url else . end' "$SRC/../../.claude-plugin/plugin.json")" || exit 1
+local l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x, filed as #12 (first in the queue).' out
+out=$(stop "$(say "$l")")
+[ -z "$out" ] || fail "reply [$l] in the plugin's own repository: the stop was refused: $out"
+grep -qF ' · a, b, c, card none, evidence x, filed as #12 · evidence: ' "$FD/plugin-bugs.md" \
+  || fail "reply [$l]: the note does not name issue 12 in the form the notes' readers take: $(cat "$FD/plugin-bugs.md" 2>&1)"
+l='Plugin problem (for the conveyor-belt repo): a, b, c, card none, evidence x, filed as #0 (x)'
+out=$(stop "$(say "$l")")
+{ refused "$out" && grep -qF "plugin's own repository" <<<"$out"; } || fail "reply [$l] in the plugin's own repository: the stop was not refused as unfiled: $out"
+}
+
+cases=(idle act fake ask first fork same solo paste unrep unrepdown unrep70 other down prev moved recmain pushline picked filedwords)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
