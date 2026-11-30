@@ -89,15 +89,18 @@ growresume() { # <card> <issue>
 # A slice whose note names no card now (by null: the owner edited it) and that no grown line names as filed counts as
 # one of them when such a card's start line records no plan of its slices (slices: null, a line written before the
 # plan was recorded, or of a split part), or when it is slice i of k (at, growopen()) and such a card planned k slices
-# on that start line (slices); its file list is not matched to the plan, as the owner may have edited it. Prints those
+# on that start line (slices); its file list is not matched to the plan then, as the owner may have edited it. When its
+# place cannot be read (at null: the owner reworded its first line), it counts when you opened it (own, growopen()) and
+# it lists the files of a slice that such a card planned, in any order. Prints those
 # that take a file of the change in <worktree>, and those whose files growopen() cannot read (files [], as a slice
 # filed before its start line recorded a plan, its file heading renamed and no grown line), as a JSON list of {n,
 # files}, [] when none (the change is read only when such a card is on record); fails when the records, the open
 # follow-ups or the change cannot be read. Bugs: a slice with no files known let the retry build beside it; a card
 # built the kept patch whole beside the open slices that build the same files, under Off, or under On when the judge
 # kept the change; an edited note hid such a slice; an unrelated open issue that copied a slice's first line and file
-# heading, its note naming no card, blocked it; a start line with no plan, or a slice whose file list the owner
-# changed, let the retry build beside a real slice.
+# heading, its note naming no card, blocked it, as did one another author opened with a planned slice's file list; a
+# start line with no plan, or a slice whose file list the owner changed, let the retry build beside a real slice; so
+# did a slice whose first line the owner reworded, its place lost.
 growleft() { # <issue> <card> <worktree>
   local r l f
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" --arg me "$2" '[.[] | objects | select(.issue == $n)] as $l
@@ -108,7 +111,8 @@ growleft() { # <issue> <card> <worktree>
   [ "$(jq -c .cards <<<"$r")" != '[]' ] || { echo '[]'; return 0; }
   l=$(growopen "$1") && f=$(growfiles "$3") && jq -c --argjson r "$r" --argjson f "$f" \
     'map(. as $o | select(((.by | IN($r.cards[])) or (.by == null and (.n | IN($r.filed[]) | not)
-      and any($r.plans[]; . == null or ($o.at != null and length == $o.at[1] and $o.at[0] <= length))))
+      and any($r.plans[]; . == null or (if $o.at != null then length == $o.at[1] and $o.at[0] <= length
+        else $o.own and $o.files != [] and any(.[]; (.files | unique) == ($o.files | unique)) end))))
       and (.files == [] or any(.files[]; IN($f[])))) | {n, files: [.files[] | select(IN($f[]))]})' <<<"$l" 2>/dev/null
 }
 # For card <card> of <issue>, whose change in <worktree> goes on with no slice filed: blocks it when growleft() finds

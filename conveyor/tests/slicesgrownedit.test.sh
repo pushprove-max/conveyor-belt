@@ -395,7 +395,9 @@ t_slicesgrownoldheading() {
 # The same stop of c7, and the owner closes #100102. Two unrelated open issues copy a slice's first line ("slice 2 of
 # 2", c7 planned one slice; and "slice" with no number) and the file heading, list src/s1.sh, and their notes name no
 # card. Bug caught (review): growleft() took each issue whose note names no card for a slice of the stopped filing, so
-# c8 was blocked under Off. c8 goes on.
+# c8 was blocked under Off. A third, opened by an outside author ("slice notes", no place), lists src/s1.sh and
+# src/s2.sh, the files of c7's planned slice. Bug caught (review): with no place read, growleft() counted an issue by
+# its file list alone, whoever opened it, so c8 was blocked on it. c8 goes on.
 t_slicesgrownunrelated() {
   grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: as above
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
@@ -406,11 +408,13 @@ t_slicesgrownunrelated() {
   for b in "Follow-up of #7: slice 2 of 2. The owner wrote this.$h" "Follow-up of #7: slice notes from the owner.$h"; do
     jq -cn --argjson n "$(($(wc -l < "$STUB/filed") + 100101))" --arg b "$b" '{number: $n, title: "notes", body: $b, labels: [{name: "conveyor-followup"}]}' >> "$STUB/filed"
   done
-  fx_in 'growopen 7 | jq -c "map([.n, .by, .at])"'
-  [ "$(cat "$T/$CASE/run.out")" = '[[100103,null,[2,2]],[100104,null,null]]' ] || fail "growopen 7 did not find the two unrelated issues as slices with no card: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg b "Follow-up of #7: slice notes from someone.$h"$'\n- src/s2.sh' '{number: 100105, title: "notes", body: $b, labels: [{name: "conveyor-followup"}], authorAssociation: "NONE", author: "someone"}' >> "$STUB/filed"
+  fx_in 'growopen 7 | jq -c "map([.n, .by, .at, .own, .files])"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[100103,null,[2,2],true,["src/s1.sh"]],[100104,null,null,true,["src/s1.sh"]],[100105,null,null,false,["src/s1.sh","src/s2.sh"]]]' ] \
+    || fail "growopen 7 did not find the three unrelated issues as slices with no card (#100105 opened by an outside author, listing src/s1.sh and src/s2.sh): $(cat "$T/$CASE/run.out")"
   fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
   [ "$RC" = 0 ] && [ -z "$(st 'select(.card == "c8" and .step == "blocked") | .reason')" ] \
-    || fail "growcheck c8 7 under Off blocked on #100103 or #100104, open issues that only copy a slice's first line and file heading (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+    || fail "growcheck c8 7 under Off blocked on #100103, #100104 or #100105, open issues that only copy a slice's first line and file heading, or that an outside author opened with its file list (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
 # The same stop of c7; the owner rewords the note of #100102 to name no card (as in t_slicesgrownoff), writes a line above it and
@@ -436,6 +440,23 @@ t_slicesgrownplan() {
   fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
   [ "$RC" = 1 ] && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/c1.sh)' \
     || fail "growcheck c8 7 under Off, its change holding src/c1.sh that the open #100102 now lists, did not block (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The same stop of c7, with the plan on record; the owner rewords #100102's first line so that it names no card and
+# spells out its place ("slice one of one"), and leaves its file heading and list. Bug caught (review): growleft()
+# counted a slice whose note names no card only by its place, so #100102 (place null) was dropped and c8 built its
+# files under Off. With no place read, it counts when its files are those of a planned slice.
+t_slicesgrownplaceless() {
+  grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: as above
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
+  editfiled 100102 'sub("^[^\n]*"; "Follow-up of #7: slice one of one.")'
+  fx_in 'growopen 7 | jq -c "map(select(.n == 100102) | [.by, .at, .own, .files])"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[null,null,true,["src/s1.sh","src/s2.sh"]]]' ] || fail "growopen 7 did not read #100102 as opened by you, with no card and no place, listing src/s1.sh and src/s2.sh: $(cat "$T/$CASE/run.out")"
+  fx_in 'growcheck c8 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 1 ] && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh' \
+    || fail "growcheck c8 7 under Off, #100102 reworded to 'slice one of one' and still listing src/s1.sh, did not block (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
 # The owner held the open slice #100101; c7 records the start line that names it as replaced and is killed as it closes
