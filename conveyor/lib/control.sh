@@ -182,6 +182,26 @@ state() { # <control record> <percent> [<free KB>]
   if [ "$s" = day ]; then if daywhy "$1" >/dev/null; then s="paused by daily limit"; else s=running; fi; fi
   printf '%s\n' "$s"
 }
+# The line that says the usage guard holds back the picks, with its reading and when picks resume; nothing unless the
+# state (state(), above) is "paused by guard". The loop log (guardtell(), below) and health's guard.said, which
+# `foreman status` prints (watch-conveyor.sh STATUS), both take it from here.
+guardhold() { # <state> <guard percent> <reading percent>
+  [ "$1" = "paused by guard" ] || return 0
+  echo "picks held by the usage guard: $3% of $2%; picks resume when the weekly reading falls under $2%, or the guard is set above $3% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)"
+}
+# The loop log's word on the usage guard, at each turn (turnopen(), lib/run.sh), in run()'s own variables (now, guard,
+# pct) and the file GUARDTOLD (there while a hold has been said): one line as the guard starts to hold back the picks
+# (guardhold()) and one as it stops, never at every turn: a hold of hours, its reading going up, is said once. The mark
+# is a file, not a variable, so a loop that restarts on new code (turnrestart(), lib/run.sh), or a `run` after
+# another, does not say the same hold again.
+# shellcheck disable=SC2154 # now, guard and pct are run()'s, set by turnopen() (lib/run.sh)
+guardtell() {
+  if [ "$now" = "paused by guard" ]; then
+    [ -e "$GUARDTOLD" ] || { : > "$GUARDTOLD" 2>/dev/null; echo "conveyor: $(guardhold "$now" "$guard" "$pct")"; }
+  elif [ -e "$GUARDTOLD" ]; then
+    rm -f "$GUARDTOLD"; echo "conveyor: the usage guard no longer holds back the picks${pct:+: the weekly reading is $pct%${guard:+ of $guard%}}"
+  fi
+}
 # The free space of the card folder ($CARDS), in KB, as df -Pk reads it; fails when df gives no number.
 diskfree() {
   local f=''; { read -r _ && read -r _ _ _ f _; } 2>/dev/null < <(df -Pk "$CARDS" 2>/dev/null) || :

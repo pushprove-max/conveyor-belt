@@ -131,6 +131,12 @@ see only that project. It shows:
 - when the snapshot shows the engine stopped and the engine runs now, "the engine (pid <n>) runs". The status reads
   the engine's process state each time it runs, on the machine of the belt (over `ssh` when the host file names a
   host).
+- while the usage guard (`conveyor.sh control guard`, or **Pause at the weekly Claude limit** on the Rules tab) holds
+  back the picks, `picks held by the usage guard: <reading>% of <guard>%; picks resume when the weekly reading falls
+  under <guard>%, or the guard is set above <reading>% or turned off`. The line goes away when picks resume. The loop
+  log says the same line once when the hold starts, and `the usage guard no longer holds back the picks` once when it
+  ends, also when the loop restarts in the hold. The
+  Board shows the hold as the badge **Paused by guard** on the project.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
