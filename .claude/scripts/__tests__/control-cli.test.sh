@@ -61,7 +61,7 @@ card = 'c20261130T142444-alpha-0'  # a split part's card id: issue 0
 SENT = {
     'pause': ([], 'pause', []), 'resume': ([], 'resume', []), 'stop': ([], 'stop', []),
     'full-test-push': ([], 'full-test', ['push']), 'push-now': ([], 'push-now', []), 'full-test': ([], 'full-test', []),
-    'merge-pr': ([], 'merge-pr', []), 'retry': (['12'], 'retry', ['12']), 'retry-fresh': ([card], 'retry', [card, '--fresh']),
+    'merge-pr': (['2011'], 'merge-pr', ['2011']), 'retry': (['12'], 'retry', ['12']), 'retry-fresh': ([card], 'retry', [card, '--fresh']),
     'fix': (['12', '--fresh'], 'retry', ['12', '--fresh']), 'unblock': (['12'], 'unblock', ['12']),
     'close': (['12'], 'close', ['12']), 'approve': (['12', 'after the release'], 'approve', ['12', 'after the release']),
     'decline': (['12', 'not this one'], 'decline', ['12', 'not this one']), 'release': (['12'], 'release', ['12']),

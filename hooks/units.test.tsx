@@ -1850,6 +1850,49 @@ test('s once runs nothing and reads Press s again; s again within 5 s runs act s
   expect(acts(w), 'commands after s, 6 s, then s').toEqual([['bookstore', 'stop']])
 })
 
+// Bug it catches (#2011, review): g g sent merge-pr with no number, so the host merged whatever pull request was open
+// then, not the #2011 the pane asked you to confirm (conveyor.sh pr merge 2011 refuses when another one is open).
+test('g twice runs act merge-pr with the number of the pull request the pane shows', async ($, on) => {
+  const w = await openActions($, on)
+  await key($, '2')
+  await key($, 'g')
+  await key($, 'g')
+  await w.clock.settle()
+  expect(acts(w), 'commands after g g on the Actions tab showing pull request #2011').toEqual([['bookstore', 'merge-pr', '2011']])
+})
+
+// Bug it catches (#2011, review E1): a first g for #2011 armed Merge for any pull request, so when the 5 s check
+// fetched a snapshot with #2012 in its place, the next g sent merge-pr 2012 with no press that asked for #2012.
+test('g for #2011, then a fetch that shows #2012, then g only arms Merge for #2012; g again sends merge-pr 2012', async ($, on) => {
+  const w = world(on, 'main', answer(ACTING))
+  let stamp = 'stamps\tlocal\nbookstore\t4294967295 0\n'
+  const base = w.run
+  w.run = (argv, cwd) => {
+    if (argv[2] !== 'stamp') return base(argv, cwd)
+    w.runs.push({ argv: [...argv], cwd })
+    return { value: { exitCode: 0, stdout: stamp, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  }
+  await start($, 'main')
+  await w.clock.settle()
+  // Checks run at 0, 5 and 10 s: the first g at 2.5 s, the check that sees #2012 at 5 s, the next g at 5 s.
+  await w.clock.advance(2500)
+  await w.clock.settle()
+  await key($, '2')
+  await key($, 'g')
+  stamp = 'stamps\tlocal\nbookstore\t3962379231 20\n'
+  w.fetch = answer(ACTING.replace('"number":2011', '"number":2012'))
+  await w.clock.advance(2500)
+  await w.clock.settle()
+  expect(await draw($, 'Pane', PANE), 'the pane after the fetch that shows #2012').toContain('pull request #2012')
+  await key($, 'g')
+  await w.clock.settle()
+  expect(acts(w), 'commands after g for #2011, then g for #2012').toEqual([])
+  expect((await buttons($)).map(b => b.props.label)).toContain('Press g again: merge pull request #2012')
+  await key($, 'g')
+  await w.clock.settle()
+  expect(acts(w), 'commands after g for #2011, then g g for #2012').toEqual([['bookstore', 'merge-pr', '2012']])
+})
+
 // Bug it catches: an action key that pressed its button from the Board tab, where no action is drawn.
 test('p on the Board tab runs nothing', async ($, on) => {
   const w = await openActions($, on)

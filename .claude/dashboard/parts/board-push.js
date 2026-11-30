@@ -221,10 +221,11 @@
     const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `#${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
-    const merge = guarded('merge-pr', 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
+    // The key names the pull request, so a first click for one never arms Merge for the next.
+    const merge = guarded(`merge-pr:${pr.number}`, 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
       'Merge the open pull request now, with a merge commit', (b) => {
         const repo = S.d.repo, number = Number(b.dataset.pr);
-        send('merge-pr', [], (at) => { S.merged = { repo, number, at }; });
+        send('merge-pr', [String(number)], (at) => { S.merged = { repo, number, at }; });
       });
     merge.dataset.pr = String(pr.number);
     box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);

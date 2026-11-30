@@ -31,12 +31,15 @@ DRAWN = {'health': {'state': 'ok'}, 'needsYou': {'waiting': [], 'blocked': []}, 
          # header counted (prRowsOf() in hooks/sources.ts reads the list).
          'pushedCards': [{'card': 'c1', 'pr': 7}],
          # Bug (#2004, review): the feed dropped control, so /units put a pinned follow-up card to build next after
-         # the others. Of control the feed keeps order alone: /units reads no more of it (SNAP's mode and start).
-         'control': {'order': ['c9-y', 3]}}
+         # the others. Bug (#2011, review): the feed dropped control's mode and fullTest, so the pane's Actions tab
+         # offered no Pause, Resume, Stop now, Push landed or Run full test suite. Of control the feed keeps order and
+         # mode, of fullTest command and running: /units reads no more of them (SNAP's start, why and last).
+         'control': {'order': ['c9-y', 3], 'mode': 'run'}, 'fullTest': {'command': True, 'running': None}}
 SNAP = dict(DRAWN, testMap=dict(DRAWN['testMap'], tool='c8', notMapped=[{'file': f'n{i}', 'why': 'z' * 200} for i in range(50)]), recordsNow={'building': 1, 'waitingCount': 3, 'running': 2, 'landed': 1, 'blocked': [{'card': 'c1'}], 'waiting': [], 'started': [{'card': 'c2'}]},
             tests=[{'file': f'f{i}', 'log': 'x' * 1000} for i in range(4200)], testActions=[{'a': 'y' * 1000}] * 300,
             declined=[{'id': 'a', 'by': 'judge', 'time': 't1', 'why': 'long'}, {'id': 'b', 'by': 'owner', 'time': 't2'}], declinedRest=[],
-            open={'umbrellas': [{'issue': 2}], 'held': [], 'issues': list(range(500))}, control={'mode': 'run', 'start': 'top', 'order': ['c9-y', 3]})
+            open={'umbrellas': [{'issue': 2}], 'held': [], 'issues': list(range(500))}, control={'mode': 'run', 'start': 'top', 'order': ['c9-y', 3]},
+            fullTest={'command': True, 'why': None, 'running': None, 'last': {'log': 'x' * 1000}})
 
 
 def read(out, name):

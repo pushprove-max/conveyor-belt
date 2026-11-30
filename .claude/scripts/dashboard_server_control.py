@@ -160,8 +160,8 @@ def control_ok(body):
         return v in (['main'], ['pr'], ['default'])
     if a == 'pr-merge':  # Merge PR: who merges the pull request of Land as pr (default: the pack's holds)
         return v in (['button'], ['release'], ['idle'], ['default'])
-    if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now
-        return n == 0
+    if a == 'merge-pr':  # Merge: the open pull request of Land as pr, merged now, by the number the confirm showed
+        return issues(1, 1)
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
     if a == 'force':  # one waiting issue built before its dependencies land (the host refuses it while the guard is on)
@@ -638,8 +638,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # suite names the red run the confirm showed and is logged under the Board user who confirmed it.
         return '%s full-test%s%s' % (conv, ''.join(' ' + q(x) for x in args), ' --by %s' % q('Board user %s' % user) if args[:1] == ['anyway'] else '')
     if action == 'merge-pr':
-        # The merge is GitHub's answer: a refusal fails the command, so the Board shows GitHub's reason.
-        return '%s pr merge' % conv
+        # GitHub's refusal fails the command (the Board shows why), as does another pull request open now than the one shown.
+        return f'{conv} pr merge {q(args[0])}'
     if action == 'push-now':
         # The push goes on on the host after the answer (conveyor.sh push-now starts it and returns).
         return '%s push-now' % conv

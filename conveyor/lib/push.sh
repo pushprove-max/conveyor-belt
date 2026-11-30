@@ -470,23 +470,29 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # closed, each with an issue line, and $LANDPR says merged: the next push opens a new pull request (landpr()). A merge
 # GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. With none
 # open and $LANDPR naming one merged, the owner's Merge (button) says that one is already merged, and exit is 0. Exit 2:
-# no pull request is open (for button: and $LANDPR names none merged); 1: refused, or it could not be asked; 3: merged, but main or an issue was not brought in line
+# no pull request is open (for button: and $LANDPR names none merged), or with <n> the open one is not <n>; 1: refused,
+# or it could not be asked; 3: merged, but main or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
-prmerge() { # <who>
+prmerge() { # <who> [<n>]
   local lk rc
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the push lock could not be taken; nothing merged" >&2; return 1; }
   mergeone "$@" {lk}>&-; rc=$?; exec {lk}>&-; return $rc
 }
-mergeone() { # <who>
-  local n out sha m mc c i st rc=0
+mergeone() { # <who> [<n>]
+  local n out sha m mc c i st rc=0 want=${2:-}
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
+  # With <n> (the Board's and the pane's Merge name the pull request their confirm showed), only that one is merged:
+  # one opened after the confirm was drawn is not, nor is another one's merge said as done.
+  if [ -n "$want" ] && [ "$n" != 0 ] && [ "$n" != "$want" ]; then
+    echo "conveyor: pull request #$want is not the open one (#$n is); nothing merged" >&2; return 2
+  fi
   # None open, and $LANDPR names one merged (a Merge clicked again before the Board saw the first one's merge): that is
   # said as done, with when, and by whom: our last merge of it, else GitHub (merged there, prsync()). Only for the
   # owner's Merge: release must merge the pull request it checked, and $LANDPR can still name an older one merged
   # while the one it checked was closed unmerged, so release (and idle) keep exit 2.
   if [ "$n" = 0 ]; then
-    [ "$1" = button ] && m=$(jq -er 'objects | select((.number | numbers) and (.merged | strings)) | "pull request #\(.number) is already merged (\(.merged), by \(
+    [ "$1" = button ] && m=$(jq -er --arg w "$want" 'objects | select((.number | numbers) and (.merged | strings) and ($w == "" or (.number | tostring) == $w)) | "pull request #\(.number) is already merged (\(.merged), by \(
       if .merge.result == "merged" then {button: "the Merge button", idle: "the loop", release: "the release"}[.merge.by | strings] // .merge.by else "GitHub" end))"' "$LANDPR" 2>/dev/null) \
       && { echo "conveyor: $m"; return 0; }
     echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2
