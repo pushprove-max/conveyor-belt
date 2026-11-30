@@ -783,11 +783,14 @@ progresswire() { # <commit> yes|no
 # so a runner that a comment names is not taken as run. Each text is added once, and at most 40 are read, so scripts
 # that run each other end. A line that ends in `\` is read with the next as one. A part runs a runner only when the
 # runner is its command, or follows npx, bunx, pnpx, npm, pnpm, yarn or bun (exec, x, dlx), uv, poetry, pipenv, pdm
-# or hatch run, or python -m: so a message that names a runner (`echo "jest runner"`) is not taken as run. Each part
+# or hatch run, or python -m: so a message that names a runner (`echo "jest runner"`) is not taken as run. A part
+# that starts with a shell script of the project (by its path, bash or sh) whose text has `$@` runs its arguments, so
+# it is read without the script (`with-suite-lock.sh node --test`). Parts are cut at ;, & and | outside quotes
+# (progressparts()), so a quoted awk program or message is one part, not a command. Each part
 # that runs one is added to hr (the runner), hi (the text's index) and hp (the path from the part's folder to the
 # checkout, progressrel()).
 progresstexts() {
-  local root i t d part c n j f k r ws=() cs=() td=() fd=()
+  local root i t d part c n j f k r ws=() cs=() td=() fd=() wr='^((ba)?sh[[:space:]]+)?["'\'']?([^[:space:]"'\'']+\.sh)["'\'']?[[:space:]]+([^[:space:]].*)$'
   local -A seen=() rx=()
   local l='^(([^[:space:]]*/)?(npx|bunx|pnpx)([[:space:]]+-[^[:space:]]+)*[[:space:]]+|(npm|pnpm|yarn|bun)[[:space:]]+(exec|x|dlx)?([[:space:]]+-[^[:space:]]+)*[[:space:]]*|(uv|poetry|pipenv|pdm|hatch)[[:space:]]+run[[:space:]]+|python3?[[:space:]]+-m[[:space:]]+)?["'\'']?([^[:space:]]*/)?'
   rx=([node]='^["'\'']?([^[:space:]]*/)?node["'\'']?([[:space:]]+-[^[:space:]]+)*[[:space:]]+--test([[:space:]]|$)' [pytest]="$l(pytest|py\\.test)[\"']?([[:space:]]|\$)"
@@ -799,6 +802,10 @@ progresstexts() {
     while IFS= read -r part; do
       [ "$part" != $'\x1f' ] || { d=${td[i]}; continue; }
       part=$(progresslead "$part")
+      while [[ $part =~ $wr ]] && c=$(progressfile "${BASH_REMATCH[3]##*[!A-Za-z0-9_./-]}" "$root" "$d" "${fd[i]}" "$root") \
+        && [[ $(progressread "$c") == *'$@'* ]]; do
+        part=$(progresslead "${BASH_REMATCH[4]}")
+      done
       for r in node pytest vitest jest; do
         [[ $part =~ ${rx[$r]} ]] || continue
         hr+=("$r"); hi+=("$i"); hp+=("$(progressrel "$d" "$root")")
@@ -828,27 +835,53 @@ progresstexts() {
         seen[$k]=1; tx+=("$f"); td+=("$c"); fd+=("$c")
         f=${c#"$root"}; f=${f#/}; wh+=("the ${f:+$f/}package.json script $n"); break
       done
-    done <<<"${t//[;&|]/$'\n'}"
+    done < <(progressparts "$t")
     while [[ $t =~ ([A-Za-z0-9_./-]*[A-Za-z0-9_-]\.sh)([^A-Za-z0-9_.-]|$) ]]; do
       f=${BASH_REMATCH[1]}; t=${t#*"$f"}
-      for c in "$f" "$d/${f#/}" "${fd[i]}/${f#/}" "$root/${f#/}"; do
-        [[ $c == /* ]] && [ -f "$c" ] && c=$(cd "${c%/*}/" && pwd -P)/${c##*/} && [[ $c == "$root"/* ]] || continue
-        [ -z "${seen[$c]-}" ] || break
-        seen[$c]=1; tx+=("$(sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$c")"); td+=("$d"); fd+=("${c%/*}")
-        wh+=("${c#"$root"/}"); break
-      done
+      c=$(progressfile "$f" "$root" "$d" "${fd[i]}" "$root") && [ -z "${seen[$c]-}" ] || continue
+      seen[$c]=1; tx+=("$(progressread "$c")"); td+=("$d"); fd+=("${c%/*}")
+      wh+=("${c#"$root"/}")
     done
   done
 }
+# progressparts <text>: each part of a shell text on its own line, cut at ;, & and | outside quotes; a newline in
+# quotes (a quoted awk program over several lines) is read as a space, so a quoted text stays in the part it is in.
+progressparts() {
+  printf '%s' "$1" | awk 'BEGIN { RS = "\001" } { s = s $0 } END {
+    for (i = 1; i <= length(s); i++) {
+      c = substr(s, i, 1)
+      if (c == "\\" && q != "\047") { printf "%s", c substr(s, i + 1, 1); i++; continue }
+      if (q == "" && (c == "\"" || c == "\047")) q = c; else if (c == q) q = ""
+      if (q == "" && (c == ";" || c == "&" || c == "|")) c = "\n"; else if (q != "" && c == "\n") c = " "
+      printf "%s", c
+    }
+    printf "\n" }'
+}
+# progressfile <path> <root> <folder>...: the real path of the first of <path> and <path> from each folder that is a
+# file under the checkout <root>; it fails when there is none.
+progressfile() {
+  local f=$1 r=$2 c d; shift 2
+  for d in '' "$@"; do
+    c=$f; [ -z "$d" ] || c=$d/${f#/}
+    [[ $c == /* ]] && [ -f "$c" ] && c=$(cd "${c%/*}/" && pwd -P)/${c##*/} && [[ $c == "$r"/* ]] || continue
+    printf '%s' "$c"; return 0
+  done
+  return 1
+}
+# progressread <file>: a shell script without its comments.
+progressread() { sed -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#.*//' "$1"; }
 # progresslead <part>: a part of a command or script without what comes before the command that it runs: spaces, `(`,
-# `{`, `!`, a case pattern (`web/*)`), the words if, then, do, else, elif, while, until, exec and time, and the
-# environment prefix (cmdbare()).
+# `{`, `!`, a case pattern (`web/*)`), the words if, then, do, else, elif, while, until, exec and time, the
+# environment prefix (cmdbare()), and env with its -i, -0, -v, -u <name>, --unset=<name>, -- and <name>=<value> words
+# (`env -u NAME node --test`).
 progresslead() {
   local s=$1 o='' a='^([({!]|[^[:space:]()]*[)])[[:space:]]*' k='^(if|then|do|else|elif|while|until|exec|time)([[:space:]]+|$)'
+  local v='^env([[:space:]]+(-[0iv]+|-u[[:space:]]*[A-Za-z_][A-Za-z0-9_]*|--unset=[A-Za-z_][A-Za-z0-9_]*|--ignore-environment|--null|--|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*))*[[:space:]]+'
   while [ "$s" != "$o" ]; do
     o=$s; s=$(cmdbare "$s")
     [[ ! $s =~ $a ]] || s=${s:${#BASH_REMATCH[0]}}
     [[ ! $s =~ $k ]] || s=${s:${#BASH_REMATCH[0]}}
+    [[ ! $s =~ $v ]] || s=${s:${#BASH_REMATCH[0]}}
   done
   printf '%s' "$s"
 }

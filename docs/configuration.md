@@ -436,8 +436,10 @@ files with. It also looks in each `package.json` script and each shell script of
 and in the scripts that those scripts run. A `package.json` script can be in another folder, named by `--prefix`,
 `-C`, `--dir`, `--cwd` or a `cd` before it. A runner counts only where a command runs it: as the command itself, or
 after `npx`, `bunx`, `pnpx`, `npm`, `pnpm`, `yarn` or `bun` (with `exec`, `x` or `dlx`), `uv run`, `poetry run`,
-`pipenv run`, `pdm run`, `hatch run` or `python -m`. A runner that a comment or a message (`echo`) names does not
-count. A command that goes on to the next line with `\` counts as one line. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
+`pipenv run`, `pdm run`, `hatch run` or `python -m`. A runner also counts after a shell script of your project
+that runs its own arguments (`"$@"`), such as `scripts/with-lock.sh node --test`, and after `env` with its options,
+such as `env -u NAME node --test`. A runner that a comment, a message
+(`echo`) or other quoted text names does not count. A command that goes on to the next line with `\` counts as one line. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
 in your project and adds the reporter to `test.fileCommand`:
 
 - node:test: `NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"`
