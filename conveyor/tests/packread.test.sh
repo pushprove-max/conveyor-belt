@@ -52,14 +52,38 @@ t_packbroken() {
   st 'select(.issue == 8 and .step == "blocked") | .reason' | grep -q 'conveyor pack: .*\.tunables\.poll: 0 is below 1' \
     || fail "the card was not blocked by the broken pack, saying why: $(st 'select(.issue == 8) | .reason')"
 }
-# A changed schema: the pack, unchanged, is checked again and refused, as it lacks a field the schema now requires.
+# A card goes on with the schema of the engine code it runs. An engine run from a checkout has main's files under it:
+# a commit landing on main changes the schema file while the card's code is the one it loaded. Bug: the card's reads
+# check the pack against the new schema, whose keyword (here `pattern2`) its code does not know, so every pack read
+# after the landing fails and the card blocks at its next step (lint, test, fix) naming a field that is not wrong.
 t_packschema() {
   packread_start 9
-  echo 'echo four >> a.txt; jq ".required += [\"foreman\"]" "'"$S"'" > "$STUB/s.new" && mv "$STUB/s.new" "'"$S"'"' > "$STUB/build"
+  echo 'echo four >> a.txt; jq ".properties.owner.pattern2 = \"x\"" "'"$S"'" > "$STUB/s.new" && mv "$STUB/s.new" "'"$S"'"' > "$STUB/build"
+  # loop: the pack is read by the card's steps after its build (test.fileCommand, commit trailers), in the card's own process
   eng run 1 >/dev/null 2>&1
-  [ ! -e "$STUB/tests" ] && [ -z "$(st 'select(.issue == 9 and .step == "landed")')" ] || fail "the pack was not checked again under the changed schema: its test command ran, or the card landed"
-  st 'select(.issue == 9 and .step == "blocked") | .reason' | grep -q 'conveyor pack: .*\.foreman: missing (required)' \
-    || fail "the card was not blocked by the pack the changed schema refuses, saying why: $(st 'select(.issue == 9) | .reason')"
+  [ -e "$STUB/tests" ] && [ -n "$(st 'select(.issue == 9 and .step == "landed")')" ] \
+    || fail "a card read the pack with the schema written under it, not the one of its own code: $(st 'select(.issue == 9) | .reason')"
+}
+# The schema the engine loaded with its code is still checked: a keyword the reader does not know refuses the pack
+# (the reader is an allowlist), so a schema change that adds one needs its reader in the same commit. Bug: the kept
+# schema text is taken as checked, and the pack reads under a keyword that is never checked.
+t_packschemaown() {
+  local out
+  packread_start 11
+  jq '.properties.owner.pattern2 = "x"' "$S" > "$STUB/s.new" && mv "$STUB/s.new" "$S"
+  out=$(HERE=$E MAIN=$R ENGINE=/nonexistent OWN='' bash -c '. "$HERE/lib/packread.sh" && packok' 2>&1) \
+    && fail "packok of the pack under an engine whose own schema uses pattern2 passed: $out"
+  grep -qF ': .owner: the schema uses pattern2, which pack.sh does not check' <<<"$out" \
+    || fail "packok of the pack under an engine whose own schema uses pattern2 did not name the keyword: $out"
+  # The schema as the code loads, cut at a NUL byte or not there: refused, not taken as an empty schema that passes.
+  printf '\0{' >> "$S"
+  out=$(HERE=$E MAIN=$R ENGINE=/nonexistent OWN='' bash -c '. "$HERE/lib/packread.sh" && packok' 2>&1) \
+    && fail "packok under an engine whose schema holds a NUL byte passed: $out"
+  grep -qF 'NUL byte' <<<"$out" || fail "packok under an engine whose schema holds a NUL byte did not say so: $out"
+  rm "$S"
+  out=$(HERE=$E MAIN=$R ENGINE=/nonexistent OWN='' bash -c '. "$HERE/lib/packread.sh" && packok' 2>&1) \
+    && fail "packok under an engine with no schema file passed: $out"
+  grep -qF "the schema $S could not be read" <<<"$out" || fail "packok under an engine with no schema file did not name it: $out"
 }
 # A pack broken only past a NUL byte, which a shell variable cannot hold: refused, not read as the good text before it.
 t_packnul() {

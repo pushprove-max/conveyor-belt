@@ -2,19 +2,27 @@
 # Sourced by lib/prompts.sh, first, so every shell that sources prompts.sh has these.
 # One field of the project pack in main's checkout (lib/pack.sh: checked against the schema first). Read when it is
 # used, so a pack a card changed counts from the next use; a pack that fails the check fails that use.
-# The file and the schema are read at every use; only a check that passed is kept, keyed on the exact text of both
-# (PACK_OK), so the same text is not checked again and any other text, an older copy put back among them, is. A use
-# in a subshell keeps nothing, so packget sets a variable of the shell that calls it rather than printing the value.
-# A bash variable cannot hold a NUL byte, so a file with one is refused (JSON never holds one) rather than read short.
+# The file is read at every use; the schema is read once, here, as the shell loads its engine code (SCHEMA_OWN), so a
+# card goes on with the schema of the code it runs: an engine run from a checkout has main's files under it, and the
+# schema of a newer commit can hold a keyword this code's check does not know. A card that switches to new code
+# (switchcode(), lib/card.sh) takes the new schema with it (codediff() loads this file again). Only a check that
+# passed is kept, keyed on the exact text of both (PACK_OK), so the same text is not checked again and any other
+# text, an older copy put back among them, is. A use in a subshell keeps nothing, so packget sets a variable of the
+# shell that calls it rather than printing the value. A bash variable cannot hold a NUL byte, so a file with one is
+# refused (JSON never holds one) rather than read short.
 PACK=$MAIN/.conveyor/project.json
 . "$HERE/lib/pack.sh" || exit 1
 PACK_OK=()
+# SCHEMA_RD: read's status, 1 for the whole text, 0 for a text cut at a NUL byte; empty when the file could not be read.
+SCHEMA_OWN='' SCHEMA_RD=''
+{ IFS= read -r -d '' SCHEMA_OWN; SCHEMA_RD=$?; } 2>/dev/null <"$SCHEMA"
 # shellcheck disable=SC2034 # NAMED: read by names() (lib/prompts.sh), cleared here when the pack's or the schema's text changes
 packok() { # sets PACK_T and SCHEMA_T to the pack's and the schema's text, and checks it when it is not the kept one
   local a b
   [ -f "$PACK" ] || { echo "conveyor pack: $PACK: no such file" >&2; return 1; }
-  PACK_T='' SCHEMA_T=''
-  { IFS= read -r -d '' PACK_T; a=$?; } <"$PACK" && { IFS= read -r -d '' SCHEMA_T; b=$?; } <"$SCHEMA" || return 1
+  PACK_T='' SCHEMA_T=$SCHEMA_OWN b=$SCHEMA_RD
+  [ -n "$b" ] || { echo "conveyor pack: the schema $SCHEMA could not be read when the engine's code was loaded" >&2; return 1; }
+  { IFS= read -r -d '' PACK_T; a=$?; } <"$PACK" || return 1
   [ "$a$b" = 11 ] || { echo "conveyor pack: $PACK, or the schema $SCHEMA: not readable JSON: it holds a NUL byte" >&2; return 1; }
   [ "${#PACK_OK[@]}" = 2 ] && [ "$PACK_T" = "${PACK_OK[0]}" ] && [ "$SCHEMA_T" = "${PACK_OK[1]}" ] && return 0
   NAMED=''
