@@ -143,7 +143,9 @@
 #   lib/paths.sh), and a follow-up or split part of an issue not the owner's from: the login of that issue's author.
 #   cards: every card with no GitHub issue that waits to be picked (TCQUEUE), in record order (pick takes a card pinned by `control order` first, testpick()): {card: its
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
-#   "owner/repo#N" and card ids, rule: the area label never built or "follow-ups" that skips it, else null; release: as
+#   "owner/repo#N" and card ids (a review follow-up's include those its parent issue's `Depends on:` lines name, and
+#   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
+#   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
 #   part of an issue not the owner's}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
@@ -885,11 +887,13 @@ snapowners() { local defs refs; testowners; printf '%s\n%s\n' "$defs" "$refs"; }
 # record's order, each with the test file a Tests page card is about (file, else null: the Foreman's wake names a held
 # one whose file fails on main beside a card waiting for main, watch-conveyor.sh). What a card waits on, the rules that skip it and a card given back are read as testpick()
 # (lib/testaction.sh) reads them. Another repository's issue is open unless the read of it says closed: $cf, the read
-# for these cards (queuedfar(); null: none), else an open issue's. With the open issues not listed ($iss null), an
+# for these cards (queuedfar(); null: none), else an open issue's. A review follow-up also waits on what its parent
+# issue's `Depends on:` lines name: $cp, the parents' lines (queuedparents(); null: none), and on its parent while
+# those lines are not text (cannot be read, or one is not a list of #N: the pick holds it). With the open issues not listed ($iss null), an
 # issue a card waits on counts as open. pins: the ids and issues whose first place in the control record's order is
 # the card's place there, as testpick() reads it: its id, card and cards given back (was), the issue it follows up
 # (parent) and that issue's umbrellas among the open issues (its GitHub parent, or the umbrella it names).
-TCQUEUE='def tcqueue($e; $c; $iss; $cf; $shuts; $fu; $rules; $prio):
+TCQUEUE='def tcqueue($e; $c; $iss; $cf; $cp; $shuts; $fu; $rules; $prio):
   if $e == null then null else
     ([$c[] | {key: .card, value: true}] | from_entries) as $have
     | ([$c[] | select(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shuts[]) | not))) | {key: .card, value: true}] | from_entries) as $ended
@@ -897,6 +901,10 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $shuts; $fu; $rules; $prio):
     | (if $iss == null then null else [$iss[].number] end) as $open | (([($iss // [])[].far // {}] + [$cf // {}]) | add) as $far
     | def ended($d): ((first($e[] | . as $x | select($d | IN($x.id, $x.card, ($x.was // [])[]))) | .card) // $d) as $k | $ended[$k] != null;
     [$e[] | select(.card == null or $have[.card] == null) | (.labels // [$prio[-1]]) as $l
+      | ((.parent | tostring) as $pk | if ((.label | strings) // "" | startswith("Review follow-up of ")) and (($cp // {}) | has($pk)) then {lines: $cp[$pk]} else null end) as $pl
+      | ($pl != null and ($pl.lines | type) != "string") as $pu
+      | ({body: ($pl.lines | if type == "string" then . else null end)}
+        | [ups($fc; needs)[] | select(($open == null or IN($open[])) and (IN($done[]) | not))] + [farneeds[] as $r | select($far[$r].open != false) | $r]) as $pw
       | {card: .id, title: (.title // "")[0:200], kind: (.label // (if .file != null then "Tests page" else "Card" end)), cardKind: cardkind($fu),
          priority: level($l; $prio), created: .time, held: (.held == true), file: ((.file | strings) // null),
          pins: ([.id, .card, (.was // [])[] | strings] + [.parent | numbers | . as $p | ., (($iss // [])[]
@@ -904,22 +912,33 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $shuts; $fu; $rules; $prio):
          waitsFor: ([ups($fc; needs)[] | select(($open == null or IN($open[])) and (IN($done[]) | not))]
            + [farneeds[] as $r | select($far[$r].open != false) | $r]
            + [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
-              | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] | unique),
+              | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
          rule: (([$l[] | select(IN(($rules.never // [])[]))] | sort | .[0])
            // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end))}
-        + (fromline | if . == null then {} else {from: .} end)]
+        + (fromline | if . == null then {} else {from: .} end)
+        + (if $pu then {fromParent: {parent, waitsFor: [], unread: true}} elif $pw == [] then {} else {fromParent: {parent, waitsFor: ($pw | unique)}} end)]
   end;'
 # The state now of each issue of another repository that a `Depends on:` line of a waiting card with no GitHub issue
 # names, as {"owner/repo#N": {open}} (farstates()), as testpick() asks it. No open issue need name it, so the open
-# issues' reads alone left it open for good. Fails when the record or the card records cannot be read.
-queuedfar() {
+# issues' reads alone left it open for good. A review follow-up's body counts with its parent's lines, from <the parents'
+# lines> (queuedparents()), as testpick() reads them. Fails when the record or the card records cannot be read.
+queuedfar() { # [the parents' lines json]
   local have rec
   [ -s "${TACARDS:-}" ] || return 0
   have=$(stdb ask issue cards 0) \
-    && rec=$(printf '%s\n%s\n' "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null)" "$have" | jq -Rcn 'input | fromjson as $r
+    && rec=$(printf '%s\n%s\n' "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null)" "$have" | jq -Rcn --argjson cp "${1:-null}" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | .card | strings] | INDEX(.)) as $have
-      | $r | map(select(.card == null or $have[.card] == null) | {body})' 2>/dev/null) \
+      | $r | map(select(.card == null or $have[.card] == null) | {body: ((.body // "") + "\n"
+        + (if (.label | strings) // "" | startswith("Review follow-up of ") then (($cp // {})[.parent | tostring] | strings) // "" else "" end))})' 2>/dev/null) \
     && rec=$(farstates "$rec") && jq -c '[.[].far // {}] | add // {}' <<<"$rec"
+}
+# The `Depends on:` lines of the parent issue of each waiting review follow-up, as testpick() reads them (parentlines(),
+# lib/partwait.sh), each parent asked of GitHub: {"<parent>": its lines, or null when they cannot be read}. Fails when
+# the record or the card records cannot be read.
+queuedparents() {
+  local have rec
+  [ -s "${TACARDS:-}" ] || { echo '{}'; return 0; }
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) && have=$(stdb ask issue cards 0) && parentlines "$rec" '[]' "$have" 2>/dev/null
 }
 # The body kept at the owner's release (RELBODIES, relsums() in lib/control.sh) of each issue the pick held again after
 # an edit (its released entry's changed: edited(), lib/pick.sh), as {"<issue>": text}; one with no body kept is left out.
@@ -930,11 +949,13 @@ relbodies() { # <control record>
   done
   printf '%s\n' "$out"
 }
-# <folder>: queuedfar's answer kept in the GitHub folder as cardfar, beside the issues; no file when it cannot be read.
-# With no record of the cards nothing runs.
+# <folder>: queuedparents' answer kept in the GitHub folder as cardparents, and queuedfar's as cardfar, beside the
+# issues; no file when it cannot be read. With no record of the cards nothing runs.
 queuedfarkeep() {
+  local cp
   [ -s "${TACARDS:-}" ] || return 0
-  queuedfar > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
+  cp=$(queuedparents) && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
+  queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
 }
 snapshot() (
   next=null; held=null; built=null; queue=null; yes=$YES
@@ -1029,9 +1050,13 @@ snapshot() (
     && [ -s "$d/prices" ] || echo null > "$d/prices"
   echo null > "$d/issues"; echo null > "$d/upall"
   # The other repositories' issues the waiting cards name: as kept in the GitHub folder (GITHUB), else asked now.
-  local cardfar=/dev/null
-  if [ -n "$GITHUB" ]; then [ ! -s "$GITHUB/cardfar" ] || cardfar=$GITHUB/cardfar
-  elif [ -s "${TACARDS:-}" ] && queuedfar > "$d/cardfar"; then cardfar=$d/cardfar; fi
+  # So are the review follow-ups' parent issues' Depends on: lines (cardparents).
+  local cardfar=/dev/null cardparents=/dev/null
+  if [ -n "$GITHUB" ]; then [ ! -s "$GITHUB/cardfar" ] || cardfar=$GITHUB/cardfar; [ ! -s "$GITHUB/cardparents" ] || cardparents=$GITHUB/cardparents
+  elif [ -s "${TACARDS:-}" ]; then
+    queuedparents > "$d/cardparents" && cardparents=$d/cardparents
+    queuedfar "$(cat "$cardparents")" > "$d/cardfar" && cardfar=$d/cardfar
+  fi
   # What health reads of the records (HEALTHLINE), from its kept summary (health brought it up to date): the pick
   # order and the slow-test list below both read it.
   linesum "$READ" "$STATE.health" "$d/hrec" "$HEALTHLINE" && hrec=1 || hrec=''
@@ -1204,7 +1229,7 @@ snapshot() (
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
     --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --argjson rl "$rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
-    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
+    --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
@@ -1611,7 +1636,7 @@ snapshot() (
        queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
-         cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $shuts; $fu; $control.rules // {}; $prio)
+         cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $cp[0]; $shuts; $fu; $control.rules // {}; $prio)
            | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end),
          red: $rq}
          | .unserved = unserved($control; $cap0; $lmax; [(.order // [])[] | {id: .issue, kind: .cardKind}]

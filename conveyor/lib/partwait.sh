@@ -66,6 +66,42 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
   [ ${#b[@]} != 0 ] && f=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${b[@]}" <<<"$2") || f=$2
   printf '%s' "$f"
 }
+# The `Depends on:` lines of the parent issue of each review follow-up testpick() may pick (an entry not held, with a
+# parent and the label "Review follow-up of ...", whose card has not landed: one given back is picked again): a follow-up has no issue body of
+# its own to carry the line, so it waits on each open issue its parent's lines name, as the parent would. They are read
+# at each pick, so a line the owner adds to the parent after the follow-up was filed holds it. An open parent's body is
+# the one the pick's open issues have; a closed one's is asked of GitHub. Prints the record, each such entry with pdeps
+# (those lines), or with punread true (it waits) when its parent's lines are anything but text; no other entry has
+# either. Each entry of the record comes out once, in its place: testpick() saves the record it prints and picks by
+# index, so a dropped entry would be lost for good. Fails when one would not.
+tcparents() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
+  local s
+  s=$(parentlines "$@") || return 1
+  jq -c --argjson s "$s" '. as $r | map(del(.pdeps, .punread) | (.parent | tostring) as $k
+      | if ((.label | strings) // "" | startswith("Review follow-up of ")) and ($s | has($k)) then
+          (if ($s[$k] | type) == "string" then .pdeps = $s[$k] else .punread = true end) else . end)
+    | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
+}
+# The parent lines tcparents() reads, as {"<parent>": "<its Depends on: lines>"}, for the parent of each review follow-up
+# not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
+# that is not a list of #N (baddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said on stderr naming
+# the line. Fails when the record or the card lines cannot be read.
+parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
+  local ps p j b s='{}'
+  ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
+    | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
+    | $r[] | select((.held | not) and $landed[.card // ""] == null and ((.label | strings) // "" | startswith("Review follow-up of "))) | .parent | numbers | select(. >= 1)' | sort -un) || return 1
+  for p in $ps; do
+    if j=$(jq -ce --argjson p "$p" 'first(.[] | select(.number == $p)) | {body: (.body // "")}' <<<"$2" 2>/dev/null) \
+      || { j=$(timeout 30 gh issue view "$p" --json body 2>/dev/null) && jq -e '.body | strings' <<<"$j" > /dev/null 2>&1; }; then
+      b=$(jq -r "$DEPS"'baddeps | first // empty' <<<"$j") || return 1
+      if [ -n "$b" ]; then echo "conveyor: #$p has the line \"${b:0:200}\", not a list of issues in the form #N; its review follow-ups wait" >&2; j=null
+      else j=$(jq -c '[.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n")' <<<"$j") || return 1; fi
+    else echo "conveyor: the Depends on: lines of #$p could not be read; its review follow-ups wait" >&2; j=null; fi
+    s=$(jq -c --arg p "$p" --argjson j "$j" '.[$p] = $j' <<<"$s") || return 1
+  done
+  printf '%s\n' "$s"
+}
 # The sibling card a part's lines (retry()'s) say it is blocked on (its last end line is a blocked one with waitsOn), or
 # nothing: Retry of the part retries that sibling. Nothing while partback() gives the part back.
 partsib() { # <the card's lines>

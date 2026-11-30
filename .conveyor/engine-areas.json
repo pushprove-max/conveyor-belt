@@ -860,6 +860,7 @@
 {"area": "testaction", "file": "conveyor/lib/testdebug.sh"}
 {"area": "testaction", "file": "conveyor/lib/partwait.sh"}
 {"area": "testaction", "test": "partwait.test.sh"}
+{"area": "testaction", "test": "fuparent.test.sh"}
 {"area": "issues", "test": "partwait.test.sh"}
 {"area": "testaction", "test": "testactdebug.test.sh"}
 {"area": "testfiles", "test": "testfiles.test.sh"}

@@ -246,7 +246,7 @@ tcfree() { # <the record's cards json>
 # that is not picked yet, not held (testcardact()), and whose `Depends on:` lines name no card id (c<date>T<time>-<project>-<issue>,
 # 0 for a card of no issue) that has not landed or ended as already done (TADONE): the card of that id, or the card now of the entry
 # that id is or was, and no issue (#N) that is open and has not landed (waitsof(), as upnext() reads it), and that has none of
-# its labels set to never build (rules.never). A review follow-up's body names its parent card so, so it waits for its parent to land. Any size: no split
+# its labels set to never build (rules.never). A review follow-up's body names its parent card so, so it waits for its parent to land; it also waits on each open issue its parent issue's `Depends on:` lines name, read at each pick (tcparents(), lib/partwait.sh). Any size: no split
 # check reads it (card()). It is picked as its own id the first time, under a new id after that. Its picked line has
 # the action's title and its test file (testFile), which the Board shows it by, and its entry's id (entry: the snapshot's queue.cards drops the entry a card started since the build took, commands/snapshot.sh). Beyond the cap (BEYOND, REDFILES: pick.sh redtests()), only a card about a file of REDFILES, its line saying why (beyond). Prints "<card> 0 false", `wait` when
 # the machine holds it back, nothing when no card waits. With the lanes (pick(), lib/cardlanes.sh) only a card of a kind a free lane starts (LANETAKE), its line naming its kind and lane (LANEOF); asked to look only (TCPROBE), the kind of each ready card, picking none. A card whose lines left the card records (`retry <card id>`,
@@ -275,12 +275,12 @@ testpick() { # <the open issues json> [the first ready issue]
   never=$(jq -c '.rules.never // []' <<<"$c" 2>/dev/null) || never='[]'; ord=$(jq -c '.order // [] | arrays' <<<"$c" 2>/dev/null) || ord='[]'
   open=$(jq -c 'map(.number)' <<<"${1:-[]}" 2>/dev/null) || open='[]'
   parts=$(jq -c '[(.[] | select((.parts // []) != []) | {k: .number, v: [.parts[] | .number | numbers]}), (.[] | select(.umbrella | numbers) | {k: .umbrella, v: [.number]})] | group_by(.k) | map({key: (.[0].k | tostring), value: (map(.v[]) | unique)}) | from_entries' <<<"${1:-[]}" 2>/dev/null) || parts='{}'
-  # The unheld cards not picked yet are read as an issue is: the state of each issue of another repository their `Depends on:` lines name is asked now (farstates()); the record and its far states go to jq on its input, as Linux refuses an argument over 128 KiB.
+  # The unheld cards not picked yet are read as an issue is: the state of each issue of another repository their `Depends on:` lines name is asked now (farstates()), a review follow-up's parent issue's lines with its own (pdeps, punread: tcparents(), lib/partwait.sh); the record and its far states go to jq on its input, as Linux refuses an argument over 128 KiB.
   # A card given back (card set, its lines gone) is picked again, so it is asked as one not picked yet is; one that landed is not picked again, so it is not asked. The ended list's lines (endedrecs(), lib/records.sh) count as the records': a card whose lines went to the archive ended, and is not given back; a parent card that landed so is landed.
-  have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0
+  have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0; rec=$(tcparents "$rec" "${1:-[]}" "$have") || { exec {lock}>&-; echo "conveyor: the review follow-ups' parent issues could not be read; the Tests page's cards wait" >&2; return 1; }
   far=$(farstates "$(printf '%s\n%s\n' "$rec" "$have" | jq -Rcn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
-    | $r | map(if (.held | not) and $landed[.card // ""] == null then {body} else {} end)')") \
+    | $r | map(if (.held | not) and $landed[.card // ""] == null then {body: ((.body // "") + "\n" + (.pdeps // ""))} else {} end)')") \
     && rec=$(printf '%s\n%s\n' "$rec" "$far" | jq -cs 'transpose | map(.[0] + (.[1] | if .far then {far} else {} end))') \
     || { exec {lock}>&-; echo "conveyor: the issues of other repositories the Tests page's cards depend on could not be read; its cards wait" >&2; return 1; }
   cards=$(recs) && gone=$(olds) || { exec {lock}>&-; return 1; }
@@ -301,7 +301,7 @@ testpick() { # <the open issues json> [the first ready issue]
     [ -z "${TCPROBE:-}" ] || { echo "$k"; continue; }; [ -z "${LANEON:-}" ] || [[ $LANETAKE == *" $k "* ]] || continue; room 0 >/dev/null || { exec {lock}>&-; echo wait; return 0; }
     card=$(jq -r --argjson i "$i" '.[$i] | select(.card == null) | .id // empty' <<<"$rec")
     if [ -z "$card" ] || [ -n "$(stdb ask card "$card")" ] || stdb ask lines retried | grep -F "\"card\":\"$card\"" >/dev/null; then card=$(tcfree "$rec"); fi
-    jq -c --argjson i "$i" --arg c "$card" '{cards: (.[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
+    jq -c --argjson i "$i" --arg c "$card" '{cards: (map(del(.pdeps, .punread)) | .[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c))}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
       && l=$(line "$card" 0 picked ok "$(jq -c --argjson i "$i" --arg b "${BEYOND:-}" --arg k "$k" --argjson of "${LANEOF:-null}" '.[$i] | {title} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end) + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") && append "$l" \
       || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the Tests page's card about $(jq -r --argjson i "$i" '.[$i] | .file // .title' <<<"$rec") could not be picked" >&2; return 1; }
     exec {lock}>&-; echo "$card 0 false"; return 0
@@ -318,8 +318,8 @@ testpick() { # <the open issues json> [the first ready issue]
     [$r | to_entries[] | select((.value.held | not) and (.value.card == null or ($h == 1 and $have[.value.card] == null))
       and ($only == null or (.value.parent | IN($only[]))) and ($rf == null or (.value.file | IN($rf[]))) and ($rel == null or ([.value.id, .value.card, (.value.was // [])[]] | any(IN($rel.cards[])))) and (($fuoff | not) or ((.value.labels // []) | index($fu) == null))
       and ((.value.labels // []) | any(IN($never[])) | not)
-      and (.value | [ups($fw; needs)[] | select(IN($open[]) and (IN($idone[]) | not))] == [])
-      and (.value | [farneeds[] as $x | select(.far[$x].open != false) | $x] == [])
+      and (.value.punread | not) and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | [ups($fw; needs)[] | select(IN($open[]) and (IN($idone[]) | not))] == [])
+      and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | [farneeds[] as $x | select(.far[$x].open != false) | $x] == [])
       and all(.value.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])"); cardlanded(.)))] | map(.place = (.value as $e | [($e.id, $e.card, ($e.was // [])[] | strings), ($e.parent | numbers | . as $p | ., ($parts | to_entries[] | select(.value | index([$p])) | .key | tonumber)) | . as $x | $ord | index($x) | numbers] | min)) | (if $first == null then null else $ord | index($first) end) as $below | map(select($below == null or (.place != null and .place < $below))) | sort_by([.place == null, .place]) | .[] | "\(.key) \(.value | cardkind($fu))"')
   exec {lock}>&-
 }

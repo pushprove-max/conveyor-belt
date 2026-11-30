@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # The Foreman's status (watch-conveyor.sh --status) and wakes on a blocked card no session has got yet: its "not yet
-# reported" lines, and how a wake names a card of no issue; and its self-heals line, which is never something to act on. Split from status.test.sh, which shares the fixture below, to keep each file under 600 lines.
+# reported" lines, how a wake names a card of no issue, the review follow-ups their parent issue holds; and its self-heals line, which is never something to act on. Split from status.test.sh, which shares the fixture below, to keep each file under 600 lines.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d); trap 'rm -rf "$B"' EXIT
@@ -172,7 +172,20 @@ grep -qF 'alpha: Review follow-up of # (card c4) is stuck: ' <<<"$(cat "$FD"/pen
   || fail "the wake of c4, stuck with no issue and the name 'Review follow-up of #', does not name its card ID: $(cat "$FD"/pending/*.wake)"
 }
 
-cases=(unreported unrepsent unrepasof unrepretry unrepsentasof selfheals unrepfollowups unrepnoissue)
+# Issue 2001. Bug it catches: a queued review follow-up held by its parent issue's Depends on: lines (queue.cards
+# fromParent, snapshot.sh) was not on the status, so the Foreman saw no reason it stayed off the belt. Both issues the
+# parent #7 names are given, each with the parent; a queued card with no fromParent has no such line. A follow-up held
+# as its parent #6's lines do not read (fromParent unread) was not on the status either.
+t_unrepfuparent() {
+CASE=unrepfuparent; fixture unrepfuparent
+snap '.queue.cards = [{card: "c20261130T000000-alpha-0", waitsFor: [8, 9], fromParent: {parent: 7, waitsFor: [8, 9]}}, {card: "c20261130T000001-alpha-0", waitsFor: []},
+  {card: "c20261130T000002-alpha-0", waitsFor: [6], fromParent: {parent: 6, waitsFor: [], unread: true}}]'
+out=$(CONVEYOR_MAIN=$M bash "$SRC/watch-conveyor.sh" --status 2>&1) || fail "the status failed: $out"
+[ "$(grep '^waiting: ' <<<"$out")" = 'waiting: c20261130T000000-alpha-0 on #8 (from #7) #9 (from #7), c20261130T000002-alpha-0 on the Depends on: lines of #6, which do not read' ] \
+  || fail "given queue.cards $(jq -c .queue.cards "$T/snap"), the status does not name the follow-ups' waits on #8 and #9 from #7 and on #6's lines alone: $out"
+}
+
+cases=(unreported unrepsent unrepasof unrepretry unrepsentasof selfheals unrepfollowups unrepnoissue unrepfuparent)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
