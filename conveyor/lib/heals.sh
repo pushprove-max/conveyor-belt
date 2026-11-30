@@ -426,8 +426,8 @@ healssweptnow() {
       | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
-# issue GitHub does not say is closed and with a card in the card records that has no landed or closed line (or with no
-# card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
+# issue GitHub does not say is closed and with a card in the card records or the ended list that has no landed or closed
+# line (or with no card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
 # whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
 # no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
 # lib/followups.sh), so it holds none. With <list> the self-heals list (healsharmbatch()), the same for a card that
@@ -437,9 +437,9 @@ healssweepopen() { # <area> [<list>]
   while IFS= read -r b; do
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
-      # An issue whose every card has landed or closed in the card records has ended, though GitHub still has it
-      # open: with Push on landing off a landed card's issue stays open until a push.
-      if ! stdb ask issue cards "$b" 2>/dev/null | jq -es --argjson n "$b" 'map(objects | select(.issue == $n)) | group_by(.card)
+      # An issue whose every card has landed or closed in the card records or the ended list (endedrecs()) has ended,
+      # though GitHub has it open: with Push on landing off until a push, or reopened after the archive run moved it.
+      if ! { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" 'map(objects | select(.issue == $n)) | group_by(.card)
         | length > 0 and all(any(.step | IN("landed", "closed")))' >/dev/null 2>&1; then
         st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
         [ "$st" = true ] || return 0
@@ -737,12 +737,20 @@ healsexpiry() {
 # lock held changes nothing and tries at the next. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
 # leaves the fix to run again at the next turn, and the fix then finds none it already marked. It does not run while
 # <old cards> is not 0: the cards the loop adopted from the loop before it (took, run(), lib/run.sh) run the code they
-# started on, which can write a parked finding as self-heals after the fix ran. turnask() (lib/run.sh) calls it at each
-# turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
+# started on, which can write a parked finding as self-heals after the fix ran. Nor while the process a card's worktree
+# line names (p_alive()) runs on another commit than the loop's (RAN), whether or not the card has its landed line, as
+# capheals() writes after it: switchcode() (lib/card.sh) never moves a `land-branch` card to the loop's commit; nor while
+# an open card picked in the last hour names no process yet, or the records or processes cannot be read. turnask()
+# (lib/run.sh) calls it at each turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
 healsparked() { # <old cards>
-  local f=$SELFHEALS
+  local f=$SELFHEALS l o p t
   [[ ${1:-} =~ ^[0-9]+$ ]] || { echo "conveyor: healsparked was given '${1:-}', not a count of adopted cards" >&2; return 2; }
   [ ! -e "$HEALSPARKED" ] && [ "$1" = 0 ] || return 0
+  l=$(ps -A -o pid= | jq -Rn '[inputs | gsub(" "; "") | select(test("^[0-9]+$")) | {(.): 1}] | add // {}') || return 0
+  o=$(turncards | jq -rs --arg r "$RAN" --argjson l "$l" '[group_by(.card)[] | (map(select(.step == "worktree" and (.pid | type) == "number"
+    and (.started | type) == "string")) | last) as $w | if $w == null then select(all(.step | IN("landed", "closed", "blocked") | not)
+    and any(.[]; .step == "picked" and (.time | fromdateiso8601? // 0) > now - 3600)) | "starting" else select(($w.engine // "") != $r and $l[$w.pid | tostring]) | "\($w.pid)\t\($w.started)" end] | .[]') || return 0
+  while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"
   ( flock -n 9 || exit 0
     [ ! -e "$HEALSPARKED" ] || exit 0
     # FUCAP at any cap ($a, the number, $c): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).

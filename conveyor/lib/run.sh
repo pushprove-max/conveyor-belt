@@ -460,7 +460,7 @@ turnopen() {
   [ -z "$lim" ] || [ "$cap" -le "$lim" ] || cap=$lim
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
   pct=''; [ -z "$guard" ] || pct=$(guardread "$ctl" ask | jq -r '.pct // empty')
-  now=$(state "$ctl" "$pct")
+  now=$(DAYNOTE=1 state "$ctl" "$pct") # DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh)
 }
 # The loop's own cards that ended, or stuck, since the last turn, in run()'s own variables (mine, took, kids), then the
 # other open cards whose process is gone (revive()), and with the control record at stop, the loop's own cards. A card
@@ -542,7 +542,7 @@ turnside() {
 # The turn's count of the cards, in run()'s own variables (running, idles, building, inuse), the machine hold's look, the
 # loop's notice that its code is stale (old), and what it says of itself (SAYS, loop.json).
 turncount() {
-  local p c on='' off='' past pidle rev tst
+  local p c on='' off='' past pidle
   cardsrun; waits=''
   # The cards counted against the cap (building): every card running, in any step and waiting or not, but a card that lands (offcap()). running still counts every card: the loop ends only once none is left.
   # A card that waits for its seat's CLI starts its step again once the host lists the CLI (cliwake()). A card whose landing did not land works again once there is room under the cap (caphold(), lib/cardland.sh).
@@ -571,11 +571,11 @@ turncount() {
     elif [ -n "$f" ]; then echo "conveyor: $([ -n "$p" ] && echo "the project's engine is now Conveyor commit $p, not this loop's $OWN" || echo "the project follows the plugin's $f and has taken no commit of it on this machine yet"); $t, and the loop $([ -n "$serve" ] && echo "restarts on the project's engine once its push is done" || echo "ends once its cards and push are done")"
     else echo "conveyor: the pack pins another Conveyor commit than this loop's $OWN; $t, and the loop $([ -n "$serve" ] && echo "restarts on the pinned commit once its push is done" || echo "ends once its cards and push are done")"; fi
   fi
-  [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"
-  # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait
-  # (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
-  # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt);
-  # cards: their card ids (cardsrun()), so the snapshot tells one landed since this turn from one landed before it.
+  [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"; turnsay
+}
+turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own variables: by turncount(), and again after a turn's picks (run()), so the cards they started count before the next turn. Written only when it changed (said).
+  # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
+  # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this turn from one landed before it.
   say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "$why" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" \
     '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort)}')
@@ -624,7 +624,7 @@ seatissues() { # <control record> <open issues, a json list>
   jq -r --slurpfile i <(printf '%s' "$2") '$i[0] as $i | .cards // {} | keys[] | select(tonumber | IN($i[].number))' <<<"$1" 2>/dev/null
 }
 turnask() {
-  fudepthcap; if declare -p took >/dev/null 2>&1; then healsparked "${#took[@]}"; else healsparked 0; fi; healsexpire; [ "$now" != running ] || healssweep # once, and only when no adopted card still runs older code, the parked findings of the self-heals list become harm (healsparked()); an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
+  fudepthcap; if declare -p took >/dev/null 2>&1; then healsparked "${#took[@]}"; else healsparked 0; fi; healsexpire; [ "$now" != running ] || healssweep # once, and only when no adopted or land-branch card still runs older code, the parked findings of the self-heals list become harm (healsparked()); an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
@@ -709,7 +709,7 @@ run() { # [max-cards] [serve]
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards=''
   local mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
-  local inuse hb # the machine's count of the turn (turncount()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card
+  local inuse hb rev tst # the machine's count of the turn (turncount()), and its cards in review and in their test step (rev, tst: turnsay()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;
   # ranon: those it started -> the commit it ran then (RAN), which stays theirs when a commit with no engine code
   # moves RAN on (samecode()); kids: a card's processes at the last turn, as "<pid> <started>" lines; at a restart,
@@ -766,7 +766,7 @@ run() { # [max-cards] [serve]
       fi
     fi
     archiverun; turnask # finished cards' lines leave the live records before the pick reads them (lib/archive.sh)
-    if [ -n "$asking" ]; then turnpicks; hb=$?; [ "$hb" = 2 ] || [ "$asking" != 1 ] || [ "$now" != running ] || [ "$building" -ge "$cap" ] || ! healsharmbatch || hb=0; [ "$hb" = 1 ] || continue; fi # after the pick, a card started or not, with a slot still free: the rule Harm batches files queued harm batch cards (lib/healsharmbatch.sh); one filed takes one more turn, which picks it, so a `run` does not end first
+    if [ -n "$asking" ]; then p=$started; turnpicks; hb=$?; [ "$started" = "$p" ] || { cardsrun; turnsay; }; [ "$hb" = 2 ] || [ "$asking" != 1 ] || [ "$now" != running ] || [ "$building" -ge "$cap" ] || ! healsharmbatch || hb=0; [ "$hb" = 1 ] || continue; fi # the cards the picks started are said at once (turnsay(): building has them, from turnpicks(); running and cards are counted again); after the pick, a card started or not, with a slot still free: the rule Harm batches files queued harm batch cards (lib/healsharmbatch.sh); one filed takes one more turn, which picks it, so a `run` does not end first
     # Nothing was picked. With none of the loop's cards running and no push under way, the rule Merge PR idle
     # (idlemerge(), lib/push.sh, which checks the rule and the card records) is looked at once every IDLE seconds: a job
     # beside the cards, never counted as one, and given no run lock.

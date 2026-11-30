@@ -90,6 +90,9 @@ snapask() { # <since> [nowait]
     printf '%s\n' "$GHWHY" > "$SNAPGH/ghwhy.new" && mv -f "$SNAPGH/ghwhy.new" "$SNAPGH/ghwhy"
     echo "$g" > "$SNAPGH/gh.new" && mv -f "$SNAPGH/gh.new" "$SNAPGH/gh"
     echo "$r" > "$SNAPGH/ghreach.new" && mv -f "$SNAPGH/ghreach.new" "$SNAPGH/ghreach"
+    # The landing pull request's state, as github() brings it: health skips prsync() under a feed (lib/views.sh), so a
+    # Foreman polling snapshots with no Board would never see a merge on GitHub (t_prmergedsnap).
+    prsync
     hostclis due >/dev/null 2>&1 || :
     local c CTL_V; if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi
     [ "$(jq -r .guard <<<"$c" 2>/dev/null)" = null ] || guardread "$c" ask > /dev/null 2>&1 || :

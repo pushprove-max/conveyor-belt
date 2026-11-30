@@ -140,7 +140,7 @@ units=$(failsof "$W.test" 1 | jq -c '.files[] | .file as $f | .cases[] | {file: 
 git init -q "$W" || no "the fixture could not be made" # fullalone() puts the worktree back to its commit first: a git checkout
 while IFS= read -r u; do
   rm -f "$R/ran"
-  got=$( eval "$(sed -n '/^fullalone() {/,/^}/p' "$HERE/../conveyor/lib/fulltest.sh")"
+  got=$( . "$HERE/../conveyor/lib/gitkeep.sh" && eval "$(sed -n '/^fullalone() {/,/^}/p' "$HERE/../conveyor/lib/fulltest.sh")"
     tests() { (cd "$R" && CONVEYOR_TEST_RERUN=$1.rerun bash -c "$full") > "$1.test" 2>&1; }
     fullalone "$W" '{"files":[]}' "$u" > /dev/null; grep $'^fail\t' "$W.rerun" )
   c=$(jq -r .case <<<"$u")

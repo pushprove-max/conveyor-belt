@@ -117,7 +117,10 @@ condition in that line does not count as a risk. A risk named in a sentence that
 not affect security.` or `This change is unrelated to security.`, does not count either. A `not`, `no`, `without`
 or `unrelated` before the risk in the same sentence also cancels it across an `or`, a `when` and an `if`. So `This
 change does not affect security or introduce a compliance risk.`, `This change is unrelated to when security checks
-run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. An
+run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
+sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
+a code fence, a rule or a line that starts with a label such as `Guards:` starts a new one. A line that starts with
+emphasis, such as `*when security checks run*.`, does not. An
 `and`, a `but`, a semicolon or a word that gives a reason (`because`, `unless`, `while`, `whereas`, `although`,
 `though`) stops the denial. So `This fix does not retry failed writes because retrying can cause data loss.` and `The
 new worker won't because retrying can cause data loss.` name a risk. The denial does not stop in two cases. A `not`
@@ -435,7 +438,9 @@ To approve, add a `Visible change approved:` line to the issue, as for a visible
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
-changes a policy file, the card stops again for a new yes. This stop is not controlled by the rule "visible changes
+changes a policy file, the card stops again for a new yes. Your yes stays when a later card of the issue blocks in its
+Test step or on a landing conflict. A yes to a stop for lint policy alone is no yes to a visible change: if a later
+card of the issue adds a visible change, it stops for your yes to that change. This stop is not controlled by the rule "visible changes
 need the owner's yes". It waits for your yes when that rule is off too. To say no, hold the issue.
 
 A card with no GitHub issue, such as a Tests page card or a main-red fix card, has no issue to edit or hold. To
@@ -504,7 +509,8 @@ model and account as the fix, and had a context under 120,000 tokens. A fix roun
 The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
-session, and its line still shows `resumedFix: true`.
+session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
+keeps `resumedFix: true` or `resumeLost: true`.
 
 ### When the fix loop ends
 
@@ -900,7 +906,8 @@ it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Fla
 When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
 block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
 The issue names each card, its issue and its cost. Fix the cause once, then close the issue. While it is open, more
-such blocks file nothing. A block that waits for the owner's yes is not counted. At most 3 such issues are open at a
+such blocks file nothing. A block that waits for the owner's yes is not counted. A block of a session that made no
+change and said why in its last reply is not counted: the reply gives the cause of that card. At most 3 such issues are open at a
 time (`conveyor/README.md`, Repeat issues).
 
 The full test suite of this repository, `.conveyor/test-full.sh`, runs each area file under `conveyor/tests/`. It

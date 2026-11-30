@@ -234,7 +234,7 @@ goes turn after turn. Each turn calls these functions in this order:
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn fills
   every free slot. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
-  the next turn starts.
+  the next turn starts. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
 A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
@@ -830,7 +830,8 @@ failure gets a verdict:
   list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
+  fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails: its
+  failure goes to a fix round. When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
@@ -1602,7 +1603,9 @@ made after it closed count, and the next entry that meets the rule with them fil
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case
 printed `ok`); a case that failed again, or did not run, adds none from that run. A case that the card gets to fix
 (it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
-printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A later fix
+printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A file
+that only the Test step's time limit stopped in the card's last run adds no entry: that stop is not a failure. A file
+that its own time limit stopped is a failure, and adds an entry as above. A later fix
 round of the same card adds no second entry.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue
@@ -1632,7 +1635,11 @@ each changed to `N`, cut to 60 characters. When 3 different cards are blocked wi
 days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. Its title is "Repeated block:
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the
-issue. A block that waits for the owner's yes is not counted. A card that the loop shut and archived still counts.
+issue. A block that waits for the owner's yes is not counted. A block of a session that made no change and said why
+in its last reply ("the session made no change, so there is nothing to review. ... Its last reply: ...") is not
+counted: the reply gives the cause of that card, and the cause is different for each card. This includes a main-red
+fix card whose cases still fail on main ("... Its cases on main as it is now: ... Its last reply: ..."). A block of a session that
+made no change and left no reply still counts. A card that the loop shut and archived still counts.
 
 While an issue for a signature is open, more blocks with that signature file nothing. This includes an older issue
 that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and
@@ -1907,7 +1914,10 @@ nightly whole test judges them (below). Each run alone, and each run together, s
 tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
 runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that
 they added are removed. Ignored files,
-such as the linked dependencies, stay. The verdicts:
+such as the linked dependencies, stay. Each run alone also puts back the files in the checkout's Git directory as it
+found them, and removes the files that the run added there. This does not include the `objects`, `refs`, `logs`,
+`worktrees` and `modules` folders, symbolic links or empty folders. Thus a pass that the runner records in a file there
+does not make it skip the file in the next run alone. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
 - failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine or
@@ -2010,8 +2020,8 @@ debugger of the same command. Each debugger works in a worktree of its own of th
 can run commands and change files there. It can write only in the worktree, `/tmp` and `$TMPDIR`: `codex` runs in its
 `workspace-write` sandbox, and `claude` runs its commands in the Claude Code sandbox and does not start when that
 sandbox cannot start. The Claude Code sandbox lets a command in a linked worktree write the main checkout's `.git`
-folder, so the debugger's settings deny writes to that folder: a debugger cannot move a branch of main. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) names only that
-case, and `test.fileCommand` (or Conveyor's own runner when the pack sets none) runs it. Its brief asks for the root
+folder, so the debugger's settings deny writes to that folder: a debugger cannot move a branch of main. It runs the case alone: the run list (`CONVEYOR_TEST_RERUN`) and `CONVEYOR_TEST_CASES`
+name only that case, and `test.fileCommand` (or Conveyor's own runner when the pack sets none) runs it. Its brief asks for the root
 cause with evidence, the smallest fix that keeps every check, the fault (test or engine), and 10 runs in a row after
 the fix. It asks for a report of at most 80 lines with the headings Cause, Evidence, Fault, Runs and Fix, in that
 order. The report is `<id>.txt`. `<id>.diff` is the diff of the worktree against that commit, kept before the

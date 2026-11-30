@@ -370,11 +370,14 @@ record() { # <card> <issue> <step> <result> [extra json]
 }
 # The dollars of steps at list price (dashboard_limit.py work, the Board's price table with the pack's prices over it):
 # steps [{step, model, usage, tokens, ...}] as a JSON array on stdin; null when one of them has no price, or the price
-# could not be read. spent() and replayusd() (lib/replay.sh) price with it.
+# could not be read. spent() and replayusd() (lib/replay.sh) price with it. stepswork prints the pricer's whole answer,
+# {usd, state, unpriced, basis} (usd the priced steps' sum, unpriced how many have no price), or nothing when it failed.
+stepswork() {
+  local pp; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  jq -c --argjson p "$pp" '{steps: ., live: null, prices: $p}' 2>/dev/null | python3 "$HERE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null
+}
 stepsusd() {
-  local pp u; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
-  u=$(jq -c --argjson p "$pp" '{steps: ., live: null, prices: $p}' 2>/dev/null | python3 "$HERE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null \
-    | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
+  local u; u=$(stepswork | jq -c 'if .state == "known" then .usd else null end' 2>/dev/null) || u=''
   printf '%s\n' "${u:-null}"
 }
 # What a card and the cards of its issue spent: {card, issue}, each the dollars at list price of the sessions and reviews
@@ -422,6 +425,36 @@ usdstop() { # <worktree>
   jq -e --argjson cl "$cl" --argjson il "$il" '($cl > 0 and .card == null) or ($il > 0 and .issue == null)' <<<"$s" >/dev/null 2>&1 \
     && echo "conveyor: card $c: its dollar limits were not checked: the cost of one of its steps, or of its issue's, is not known" >&2
   return 0
+}
+# What this project (REPO) spent today: {usd, unpriced}, usd the dollars, not rounded, of the steps spent() counts
+# (SPENTSTEPS) in the card records and the retried lines whose line ended on the machine's local day (TZ; now is
+# CONVEYOR_NOW when set), at spent()'s list prices; unpriced how many of those steps have no price, left out of usd.
+# The lines are the readers' own (recs(), olds()): a dry pick's or a snapshot's copies, never the live database then.
+# Fails when the lines or the prices could not be read.
+dayspent() {
+  local l w
+  l=$({ recs && echo && olds; } 2>/dev/null) || return 1
+  w=$(jq -cRn --arg repo "$REPO" '[inputs | fromjson? | objects | select(.repo == $repo)] | '"$SPENTSTEPS"'
+    | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime | strftime("%Y-%m-%d")) as $d
+    | map(select((.time | strings | fromdate? | localtime | strftime("%Y-%m-%d")) == $d))' <<<"$l" 2>/dev/null | stepswork) || return 1
+  jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$w" 2>/dev/null
+}
+# The daily dollar limit, the rule dayusd of the control record (whole dollars, 0 for off): with it on and today's
+# spend (dayspent()) at 90% or more of it, this prints why picks pause, "today's spend $<x> is 90% or more of the $<y>
+# daily limit", and succeeds; state() (lib/control.sh) then says "paused by daily limit", and health gives this as its
+# reason. Only new cards wait: a card in flight goes on to its next session (usdstop() has its own limits). It fails
+# when the rule is off, the spend is under 90%, or the spend could not be read (that pauses nothing). With DAYNOTE set
+# (the loop's own turn reads the state with it, once a turn), it says in the loop's log when steps of today have no
+# price, or when the spend could not be read.
+daywhy() { # <control record>
+  local d s
+  d=$(jq -er '.rules.dayusd | numbers | select(. > 0)' <<<"${1:-null}" 2>/dev/null) || return 1
+  if ! s=$(dayspent); then
+    [ -z "${DAYNOTE:-}" ] || echo "conveyor: the daily dollar limit was not checked: today's spend could not be read" >&2; return 1
+  fi
+  [ -z "${DAYNOTE:-}" ] || jq -er '.unpriced | select(. > 0) | "conveyor: \(.) step\(if . == 1 then "" else "s" end) of today \(if . == 1 then "has" else "have" end) no price: the daily dollar limit counts only the priced ones"' <<<"$s" >&2 2>/dev/null || :
+  # The spend is held against 90% as it is, not rounded first ($8.996 of $10 is under it); 1e-6 cent takes up the sum's float error.
+  jq -er --argjson d "$d" "$USDFMT"'select(.usd * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend \(.usd | usd) is 90% or more of the $\($d) daily limit"' <<<"$s" 2>/dev/null || return 1
 }
 
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file
@@ -477,6 +510,13 @@ yesforms() { # <owner>
   YES="visible to customers or staff: needs $1's yes: "
   LINTYES="lint policy: needs $1's yes: "
 }
+# The first line of the reason a card is blocked with when its session changed nothing and said why (nochange(),
+# lib/followups.sh): NOCHANGE, for a main-red fix card whose cases still fail NCRED and those cases, the sentence of
+# its kept folder (nckept()), NCREPLY and the session's last reply. Its cause is the one that reply names, one a card,
+# so the repeat count (repeatfile(), lib/repeats.sh) leaves it out.
+# shellcheck disable=SC2034 # NOCHANGE, NCRED and NCREPLY are read in lib/followups.sh and lib/repeats.sh
+NOCHANGE='the session made no change, so there is nothing to review.' NCRED=' Its cases on main as it is now: ' NCREPLY=' Its last reply: '
+nckept() { printf " Its session's output and errors are kept in kept/%s/." "$1"; } # <card>
 # One loop and host sample (README.md), appended to SAMPLES; only the loop writes there. Kept to 14 days of
 # minutes. A reading the host does not give is null.
 # wait, while the loop runs or the weekly limit guard pauses it and an issue waits: {"<issue>": <cause>} for the issues

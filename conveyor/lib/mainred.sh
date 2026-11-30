@@ -83,7 +83,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
     ! mainchanged "$f" "$sha" "$2" "$k" || mc+=("$c")
   done < <(jq -r '.[] | select(.verdict == "controls") | [.case, .file] | @tsv' <<<"$v")
   v=$(jq -c 'map(if .verdict == "controls" then .verdict = (if .case | IN($ARGS.positional[]) then "main" else "machine" end) else . end)' --args "${mc[@]}" <<<"$v") || v='[]'
-  flakycard "$1" "$2" "$v" "$mp" "$sha" # a card case that passed on main, in a file the card does not change (issue 1829)
+  flakycard "$1" "$2" "$v" "$mp" "$sha" "${3:-null}" # a card case that passed on main, in a file the card does not change (issue 1829)
   while IFS=$'\t' read -r c f; do mainred "$1" "$c" "$f" "$sha" || :; done < <(jq -r '.[] | select(.verdict == "main") | [.case, .file] | @tsv' <<<"$v")
   probelet # the entries are made: the run's kept output (probeout()) is theirs to hold now
   # A machine verdict holds the loop (machinehold()) until the controls that failed, and the files that failed with
@@ -719,7 +719,7 @@ redhere() { # <the card's id> [<a worktree>]
   sha=$now; [ -z "${2:-}" ] || sha=$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null) || return 1
   out=$(jq -r --arg s "$sha" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
   [ "$(wc -l <<<"$out")" -gt 1 ] && { [ "$sha" != "$now" ] || redopen "$(head -n 1 <<<"$out")"; } || return 1
-  [ ! -s "${TACARDS:-}" ] || ! tail -n +2 <<<"$out" | jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1 || return 1
+  ! tail -n +2 <<<"$out" | redtacard "$1" || return 1
   printf '%s\n' "$sha"; tail -n +2 <<<"$out"
 }
 # A card waits here, in its test step, for main to change as long as main is red at its commit (redhere()): it ends when

@@ -94,6 +94,13 @@ p_callerstop() {
     || no "lib/w.sh 'export W=1' changed to 'export W=2': ran '$got', want its area, exit $(cat "$T/rc"): $(cat "$T/out")"
   grep -qxF 'coverage map rule: conveyor/lib/w.sh, a change outside its functions: area' "$T/out" \
     && ok "the run says the area picked the tests of a change outside any function" || no "export W=2: no area rule line: $(cat "$T/out")"
+  # Bug it catches: with no coverage map, covof fails before it reads the changed functions, and callersof reads
+  # target() before it refuses the changed line outside it; test-changed.sh then put back the name covof never set,
+  # so the area's line said `a change outside its functions` in place of target().
+  edit 's/echo one/: one/'; got=$(ran)
+  grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): area' "$T/out" \
+    && ok "the area's line names the changed function callersof read before it refused the change" \
+    || no "lib/w.sh 'export W=2' and target() changed, no coverage map: no 'target(): area' rule line: $(cat "$T/out")"
 }
 
 # Issue 1830 (the owner's order): conveyor.sh and portable.sh run in every case, so a call of a changed function

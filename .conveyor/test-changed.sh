@@ -1734,8 +1734,8 @@ for f; do
   # those the map names nowhere (a test the trace did not run); not its area.
   cov=; COVSTALE=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; [ -n "$COVSTALE" ] || covpick[$f]=1; }
   # Else, or with a stale row (COVSTALE, issue 1822), a change to functions alone of an engine shell file: the tests that name them or their
-  # callers, and the tests named after the file or listed for it; not its area (issue 1775). A failed callersof puts covof's CFN back (callersof clears it, also for a path it refuses: a Board or hook file).
-  cfn=$CFN; cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1; [ -n "$cal" ] || CFN=$cfn
+  # callers, and the tests named after the file or listed for it; not its area (issue 1775). A failed callersof puts covof's CFN back when covof selected tests (callersof clears it, also for a path it refuses: a Board or hook file); else it keeps the names callersof read before it failed.
+  cfn=$CFN; cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1; [ -n "$cal" ] || [ -z "$cov" ] || CFN=$cfn
   [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+${cov:++}callersof}"
   # A change to commands of conveyor.sh alone: the tests that run them (issue 514). A change to the control record's
   # defaults: the tests of the code that reads the keys it changed (issue 530).

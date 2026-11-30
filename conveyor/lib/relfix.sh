@@ -97,8 +97,10 @@ relkept() { # <version> <the run's end> <issues json> [the last read's fixes jso
 # last version with the released text, in each step to the next version with text: the owner's
 # save adds each copy it adds and takes off each copy it removes (theirs first, as it cannot be told which copy went);
 # an outsider's adds none, and its removal leaves the owner's copies while the text has that many. A version deleted
-# from the history has no text: a step over one is taken as one save, and when an outsider saved in it, it leaves no
-# owner's copy (it may have removed them and written its own); a deleted version before it leaves the yes. The count
+# from the history has no text: a step over one is taken as one save. When only outsiders saved in it, it is an
+# outsider's save; when the owner and an outsider both saved in it, or a save in it has no known login, it leaves no
+# owner's copy (the owner may have taken theirs out and the outsider written its own); a deleted version before it
+# leaves the yes. The count
 # starts at the kept text's place in the history, RELBODIES/<issue>.rev (relrev()): that version may be deleted since,
 # and any other version, deleted or not, is not a start. No clock is read. History that cannot be read (more than 100
 # versions, a version with no save time, a version with no text that is not deleted, a newest version that is not the
@@ -120,14 +122,15 @@ relyes() { # <issue> <the issue json>
     | ($i.body? // "") as $now | (relv($i) // []) as $v
     | (if $v != [] then (($p | select(test("^[0-9]+$")) | tonumber) // null) as $s
         | if $s == null or $s >= ($v | length) or ($v[$s].gone != true and $v[$s].text != $b) then [] else
-        [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        [$now | yes | unique[] | . as $a
         | (def c($j): if $j == $s then $b | times($a) elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
             [$s, (range($s + 1; $v | length) | select(c(.) != null))] as $k
             | reduce range(1; $k | length) as $i (0; $v[$k[$i - 1] + 1:$k[$i] + 1] as $r | (c($k[$i]) - c($k[$i - 1])) as $d
               | all($r[]; .by | IN($who[])) as $own
-              | (if $own then (if $d > 0 then . + $d else [. + $d, 0] | max end) elif any($r[]; .gone == true) then 0 else . end)
+              | (if $own then (if $d > 0 then . + $d else [. + $d, 0] | max end)
+                elif any($r[]; .gone == true) and any($r[]; (.by | type) != "string" or (.by | IN($who[]))) then 0 else . end)
               | [., c($k[$i])] | min)) as $t
-        | range([$more, $t] | min) as $_ | $a] end
+        | range($t) as $_ | $a] end
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
 }

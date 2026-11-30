@@ -116,6 +116,20 @@ test('/units takes the belt\'s count when recordsNow.building and health.buildin
   expect(matrixHead(s), feed).toMatch(/ 1\/7 slots$/)
   expect(beltHead(s), feed).toBe('ON THE BELT (1 of 7, 1 landing not counted)')
 })
+// Issue 1992. Bug it catches: a stored snapshot (no recordsNow) kept the loop's health.building from before a turn that
+// filled many slots: BUILD MATRIX drew `2/15 slots` over 12 running cards, while ON THE BELT counted the belt's 12.
+test('/units never counts fewer slots than the belt\'s cards that take one, and both heads give the same count', () => {
+  const cards = (n: number) => Array.from({ length: n }, (_, i) => ({ ...BELT[0], card: `c9-${4100 + i}`, issue: 4100 + i }))
+  const stale = board({ belt: cards(12), health: { loop: true, state: 'running', building: 2, builderCap: 15 } })
+  const feed = 'feed: no recordsNow, health.building 2, builderCap 15, 12 belt cards that take a slot'
+  expect(matrixHead(stale), feed).toMatch(/ 12\/15 slots$/)
+  expect(beltHead(stale), feed).toBe('ON THE BELT (12 of 15)')
+  // Bug it also catches: ON THE BELT counted only the belt's rows where BUILD MATRIX gave the loop's larger count.
+  const ahead = board({ belt: cards(6), health: { loop: true, state: 'running', building: 7, builderCap: 15 } })
+  const more = 'feed: no recordsNow, health.building 7, builderCap 15, 6 belt cards that take a slot'
+  expect(matrixHead(ahead), more).toMatch(/ 7\/15 slots$/)
+  expect(beltHead(ahead), more).toBe('ON THE BELT (7 of 15)')
+})
 test('/units takes loop.json\'s card count when only loop.json is newer than the snapshot', () => {
   expect(beltHead(behind(1, 0, false)), 'only loop.json newer: recordsNewer false, recordsNow.building 0').toBe('ON THE BELT (0 of 7)')
 })
@@ -1561,11 +1575,11 @@ const sixCards = (waits: boolean) => [4100, 4101, 4102, 4103, 4104, 4105].map((n
 const rowOf = (m: string[], n: number) => m.find(l => l.startsWith(`#${n} `)) ?? ''
 const rowsOf = (m: string[]) => m.filter(l => l.startsWith('#'))
 test('/units marks the current step of a waiting card ‖, not ▶, and gives the waiting count after the slots', () => {
-  const health = { loop: true, state: 'running', building: 4, waitingCount: 2, builderCap: 4 }
+  const health = { loop: true, state: 'running', building: 6, waitingCount: 2, builderCap: 6 }
   const idle = snapshot({ health: { loop: true, state: 'running', building: 0, waitingCount: 1, builderCap: 2 } })
   const m = matrixOf(sixCards(true), health, [['gadgetlab', idle]])
-  const feed = 'feed: 4 working cards (#4100-#4103), 2 at step "waiting" with a track and waitsOn (#4104 in Land, #4105 in Build), health {building 4, waitingCount 2, builderCap 4}; idle gadgetlab waitingCount 1'
-  expect(m[0], feed).toMatch(/^BUILD MATRIX +bookstore · 4\/4 slots · 2 waiting$/)
+  const feed = 'feed: 4 working cards (#4100-#4103), 2 at step "waiting" with a track and waitsOn (#4104 in Land, #4105 in Build), health {building 6, waitingCount 2, builderCap 6}; idle gadgetlab waitingCount 1'
+  expect(m[0], feed).toMatch(/^BUILD MATRIX +bookstore · 6\/6 slots · 2 waiting$/)
   expect(rowsOf(m), feed).toHaveLength(6)
   for (const n of [4100, 4101, 4102, 4103]) expect(rowOf(m, n), `${feed}: row #${n}`).toMatch(/ ▶ /)
   expect(rowOf(m, 4104), `${feed}: row #4104`).toMatch(/^#\d+ +✓ ✓ ✓ ✓ ‖ · /)
@@ -1678,9 +1692,9 @@ test('/units gives the count of cards that wait for the landing pull request in 
 // first. At 40 columns the header's right side has 37, the idle line and the legend 40.
 test('/units leaves out the waiting parts that do not fit, so the project, its slots and the legend show whole', () => {
   const idle = snapshot({ health: { loop: true, state: 'running', building: 0, waitingCount: 1, builderCap: 2 } })
-  const m = matrixOf(sixCards(true), { loop: true, state: 'running', building: 4, waitingCount: 2, builderCap: 4 }, [['gadgetlab-toolbox', idle]], 40, 'bookstore-shop')
-  const feed = 'feed at 40 columns: bookstore-shop health {building 4, waitingCount 2, builderCap 4} (38 columns with the count); idle gadgetlab-toolbox waitingCount 1 (41 with it)'
-  expect(m[0], feed).toMatch(/ bookstore-shop · 4\/4 slots$/)
+  const m = matrixOf(sixCards(true), { loop: true, state: 'running', building: 6, waitingCount: 2, builderCap: 6 }, [['gadgetlab-toolbox', idle]], 40, 'bookstore-shop')
+  const feed = 'feed at 40 columns: bookstore-shop health {building 6, waitingCount 2, builderCap 6} (38 columns with the count); idle gadgetlab-toolbox waitingCount 1 (41 with it)'
+  expect(m[0], feed).toMatch(/ bookstore-shop · 6\/6 slots$/)
   expect(m, feed).toContain('  gadgetlab-toolbox 0/2 slots')
   expect(m, feed).toContain('▶ running · pending ✓ done ✗ failed')
   expect(rowOf(m, 4105), `${feed}: row #4105`).toMatch(/^#\d+ +‖ /)

@@ -7,9 +7,9 @@
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h, icon, idsOf,
-    modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
+    follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when;
   const bindNames = () => ({ NOTHING, TABS, TAB_KEY, applyLayout, arrange, arrangeSoon, asking, byId, doc, draw, drawHead, drawTabs, h,
-    icon, idsOf, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
+    icon, idsOf, follow, modules, now, panels, partOf, restart, say, setAttr, setData, setHidden, setStyle, setText, tabOf, twice, when } = app);
 
   // ---- the tabs (TABS), kept in the address and in this browser ----
   // The Control tab's parts are on Overview now: an old address to it opens Overview.
@@ -41,7 +41,8 @@
   // which every tab obeys. The tabs that hold one project also offer the choice (pickBlock), with Show at every project.
   function pickRepo(repo) { setProject(repo); }
   // A part that holds every project on the host ({repo, ..., repos, others: {repo: part}}, as the Board's and the
-  // Rules part are): the part of the project the address picks (?repo=), else the part itself (host.json's main).
+  // Rules part are): the part of the project the address picks (?repo=), else the part itself (host.json's main). The
+  // live feed's snapshot has no others: until askParts() has put the project's in, the panel waits (waiting()).
   function project(d) {
     // Only a record of the host file: a name like __proto__ is no project.
     // The project the page is filtered to (?project=, which a link may carry with no ?repo=) comes first: the Board and
@@ -177,9 +178,124 @@
     drawHead();
     arrangeSoon();
   }
+  // ---- what the live feed's snapshot leaves out: another project's parts and the Self-heals list (GET part) ----
+  // The snapshot holds the parts of one project alone, the one the feed asked for (feedRepo(), below; the
+  // project the Board steers when it asked for none, or for one the server does not hold): the Board's, the Rules', the Tests' and the
+  // Benchmarks' others are empty, and the declined part has no heals. Data.js holds them all (app.last.cut is false).
+  // Each tab, with the server's name of it and the parts it asks for. Rules asks for every project's (Presets and Set
+  // up a project list each one); Self-heals for its list, which holds every project's entries.
+  const PART_TABS = { overview: ['overview', ['board', 'rules']], rules: ['rules', ['rules']], tests: ['tests', ['tests']], bench: ['bench', ['bench']], selfheals: ['heals', ['declined']] };
+  const PARTS_OF = Object.fromEntries(Object.values(PART_TABS));  // the server's tab -> its parts
+  const own = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+  const partData = (id) => { const p = app.last && app.last.panels[id]; return p && !p.error && p.data && typeof p.data === 'object' ? p.data : null; };
+  // Whether part data d holds project r: its own, one of its others, or no project of its list (nothing to ask for).
+  const holds = (d, r) => !d || d.repo === r || !Array.isArray(d.repos) || !d.repos.includes(r) || own(d.others, r);
+  // The asks tab t still needs, each [the server's tab, project]: none with data.js's data.
+  function partsNeeded(t) {
+    const at = PART_TABS[t];
+    if (!at || !app.last || !app.last.cut) return [];
+    const [tab, ids] = at;
+    if (tab === 'heals') { const d = partData('declined'), r = projectOnly() || repoNames()[0]; return d && !own(d, 'heals') && r ? [[tab, r]] : []; }
+    const d = partData(ids[0]), want = t === 'rules' ? (d && Array.isArray(d.repos) ? d.repos : []) : [projectOnly() || param('repo')];
+    return want.filter((r) => typeof r === 'string' && ids.some((id) => !holds(partData(id), r))).map((r) => [tab, r]);
+  }
+  // Each ask out (its key: the tab and project) with the data it was asked for, and the reason of each that failed.
+  const partOut = new Map(), partFailed = new Map();
+  // Asks for what the tab in view needs and the page does not hold: from setProject(), setTab() and each snapshot. An
+  // ask that failed is asked again then. The answer goes into the part the page holds, if that part is still from the
+  // data it was asked for and does not hold it yet; then the panels are drawn again.
+  function askParts() {
+    if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
+    partsNeeded(app.tab).forEach(([tab, repo]) => {
+      const k = `${tab} ${repo}`, from = app.last;
+      if (partOut.get(k) === from) return;
+      partOut.set(k, from); partFailed.delete(k);
+      const done = (why) => {
+        if (partOut.get(k) !== from) return;
+        partOut.delete(k);
+        if (app.last !== from) return;  // a newer snapshot: it asks again for what it lacks
+        if (why) partFailed.set(k, why);
+        redrawAll();
+      };
+      window.fetch(`part?repo=${encodeURIComponent(repo)}&tab=${tab}`).then((r) => (r.ok ? r.json() : r.text().then((t) => { throw new Error(String(t).trim() || `the Board answered ${r.status}`); })))
+        .then((x) => done(app.last === from ? keepPart(x, tab, repo) : ''), (e) => done(String((e && e.message) || e)));
+    });
+  }
+  // Puts the answer to one ask into the parts the page holds; gives back what is wrong with it ('' when nothing).
+  function keepPart(x, tab, repo) {
+    const ps = x && typeof x === 'object' && x.panels && typeof x.panels === 'object' ? x.panels : null;
+    if (!ps) return 'the Board sent no parts';
+    for (const id of PARTS_OF[tab]) {
+      const p = ps[id];
+      if (!p || typeof p !== 'object') return `the Board sent no ${id} part`;
+      if (p.error) return String(p.error);
+      if (!p.data || typeof p.data !== 'object') return `the Board sent no ${id} data`;
+      const why = keepOne(id, p.data, repo);
+      if (why) return why;
+    }
+    return '';
+  }
+  // One part of an answer (its data p) into the part id the page holds: declined's Self-heals list, or project repo's
+  // part under others. What is wrong with it, or ''.
+  function keepOne(id, p, repo) {
+    const d = partData(id), put = (data) => { app.last.panels[id] = Object.assign({}, app.last.panels[id], { data: Object.assign({}, d, data) }); };
+    if (id === 'declined') {
+      if (!Array.isArray(p.heals)) return 'the Board sent no Self-heals list';
+      if (d && !own(d, 'heals')) put({ heals: p.heals });
+      return '';
+    }
+    if (p.repo !== repo) return `the Board sent the ${id} part of another project`;
+    const v = Object.assign({}, p);
+    delete v.repos; delete v.others;
+    // fromEntries: a key is a key (a project named __proto__ sets no prototype, as Object.assign's would).
+    if (!holds(d, repo)) put({ others: Object.fromEntries(Object.entries(d.others && typeof d.others === 'object' ? d.others : {}).concat([[repo, v]])) });
+    return '';
+  }
+  // A new snapshot keeps what the page held of each part whose rev it did not change (the same part of data.js): a
+  // project or the Self-heals list asked for before a reconnect is not asked for again. Only revs of one server run
+  // (run, its revsRun) compare: a server started again counts from 1, so with another run, or none named, it asks again.
+  function keepAsked(was) {
+    if (!was || !app.last.cut || !app.last.run || was.run !== app.last.run) return;
+    new Set(Object.values(PARTS_OF).flat()).forEach((id) => {
+      const r = app.last.revs.get(id), p = was.panels[id], old = p && !p.error && p.data && typeof p.data === 'object' ? p.data : null;
+      if (!r || was.revs.get(id) !== r || !old || !partData(id)) return;
+      if (id === 'declined') { keepOne(id, old, ''); return; }
+      const o = old.others && typeof old.others === 'object' ? old.others : {};
+      [[old.repo, old]].concat(Object.entries(o)).forEach(([repo, v]) => { if (typeof repo === 'string' && v && typeof v === 'object') keepOne(id, v, repo); });
+    });
+  }
+  // Whether part id the page holds lacks the project in view (a snapshot of another, before GET part answers): what
+  // shows that project or acts on it (the Rules' setup, a tab's mark) waits, as its panels do.
+  const lacks = (id) => Boolean(app.last && app.last.cut) && !holds(partData(id), projectOnly() || param('repo'));
+  // What a panel shows while its tab waits for an ask: null when it waits for none; else {failed: the reason, or null
+  // while the ask is out}. A panel of a part the tab does not ask for never waits.
+  function waiting(mod) {
+    const at = PART_TABS[tabOf(mod.id)];
+    if (!at || !at[1].includes(partOf(mod.id))) return null;
+    const keys = partsNeeded(tabOf(mod.id)).map(([tab, r]) => `${tab} ${r}`);
+    return keys.length ? { failed: keys.map((k) => partFailed.get(k)).find(Boolean) || null } : null;
+  }
+  // The project each snapshot of the live feed holds the parts of: the one the address filters to (?project=), read
+  // from the address alone, as the project list that checks it comes with the first snapshot; the server gives the
+  // project the Board steers for none, or for a name it does not hold. With every project shown, each panel that holds
+  // one project shows the project choice, so a ?repo= kept from an earlier filter names no project in view.
+  const feedRepo = () => param('project') || '';
+  let feedFor = '';  // the project of the feed the page has (app.feed)
+  // The feed's address, for the project in view, which it keeps as the feed's (follow() in app-feed.js).
+  function feedAsk() { feedFor = feedRepo(); return feedFor ? `events?repo=${encodeURIComponent(feedFor)}` : 'events'; }
+  // The feed again, for the project in view, when the one the page has reconnects (readyState 0) for another: the
+  // browser's own retry asks for the project of the address it was opened with. From the feed's error (lost after a
+  // switch) and from setProject() (a switch after the feed was lost, before the browser retries).
+  function refollow() {
+    const es = app.feed;
+    if (!es || es.readyState !== 0 || feedFor === feedRepo()) return;
+    es.close(); app.feed = null; follow();
+  }
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).
   function setProject(repo) {
     params(repo ? { project: repo, repo } : { project: null });
+    refollow();  // a feed lost before the switch reconnects for the project now in view
+    askParts();
     redrawAll();
     say(repo ? `Showing ${repo} only` : 'Showing every project');
   }
@@ -213,7 +329,7 @@
     if (!app.last || !app.last.panels) return 0;
     return idsOf(t).reduce((n, id) => {
       const mod = modules.get(id), part = app.last.panels[partOf(id)];
-      if (typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object') return n;
+      if (typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(partOf(id))) return n;
       try { const k = Number(mod.attention(part.data)); return n + (Number.isFinite(k) && k > 0 ? k : 0); } catch { return n; }
     }, 0);
   }
@@ -224,6 +340,7 @@
     try { window.localStorage.setItem(TAB_KEY, t); } catch { /* the tab then lasts for this visit */ }
     if (t === app.tab) return;
     app.tab = t;
+    askParts();
     app.grid.classList.remove('fresh');
     applyLayout();
     if (app.last) idsOf(app.tab).forEach((id) => draw(panels.get(id), app.last.panels[partOf(id)]));
@@ -355,7 +472,7 @@
     return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
-      setProjectSort, closeTip, tabFromAddress, address, wireTips, joined,
+      setProjectSort, closeTip, tabFromAddress, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,
       get histVer() { return histVer; } };
   });
 })();

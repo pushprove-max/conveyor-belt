@@ -37,6 +37,7 @@
 # there too (hoststop()). The record's machine is {kind, name (for people: "this machine", or the ssh host), target
 # and dir (ssh's, else null), lease (a devbox's, else null), step, secs, reason}; a devbox's name is "Namespace Devbox
 # <size>". Sourced by commands/release-prep.sh and commands/suite-machine.sh.
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" || return 1 # fullgitkeep(), which hosttests() sends to the box for a run alone
 SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' SH_TARGET='' SH_DIR='' SH_D='' SH_SLOTS='' SH_STEP='' SH_T=0 SH_WHY=''
 SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS=''
 # The `devbox release <name> --lease_id=<id>` (or `--lease_id <id>`) line that `devbox acquire` can print: the box's
@@ -344,9 +345,14 @@ hostsetupat() { # <time>
   new=$(jq -c --arg t "$1" 'if .suiteMachine.kind == "devbox" then .suiteMachine.setupAt = $t else . end' <<<"$c") && ctlput "$c" "$new"
 }
 # checkout: the worktree <worktree> of <commit> here; on a box over ssh, the commit's bundle checked out there (a run
-# of it still going there stopped first) and the pack's worktree.setup run in it.
+# of it still going there stopped first) and the pack's worktree.setup run in it. The bundle holds main's commit too:
+# the remote's, refs/remotes/<remote>/<branch> (REMOTE, BRANCH: origin/main), as release-prep and release fetched it
+# (relhead(), lib/push.sh; release()), kept there under the same name, so a suite that diffs against main (git
+# merge-base HEAD origin/main) runs. Never the local branch: with Merge PR release, release needs local main at the
+# landing head under test (release()), and the box would get that head as both refs, so the diff is empty.
+# Bug (#1993): the box had HEAD alone, and such a suite stopped before any test.
 hostcheckout() { # <command name> <worktree> <commit>
-  local out s=''
+  local out s='' m
   hoststep checkout
   out=$({ git worktree remove --force "$2" 2>/dev/null; rm -rf "$2" "$2".*; git worktree prune
     git worktree add -q --detach "$2" "$3" && deps "$2"; } 2>&1 < /dev/null) || {
@@ -354,9 +360,10 @@ hostcheckout() { # <command name> <worktree> <commit>
   [ "$SH_KIND" != local ] || return 0
   packget worktree.setup s || { hostfail "$1" "the pack's worktree.setup cannot be read"; return 1; }
   [ -z "$s" ] || s="&& cd wt && bash -c $(hostq "$s") < /dev/null"
-  out=$(git -C "$2" bundle create - HEAD 2>/dev/null | hostin "$SH_D"'; mkdir -p "$D" && cd "$D" && { p=$(cat wt.pid 2> /dev/null) && kill -TERM -- -"$p" 2> /dev/null; rm -f wt.pid
-    rm -rf wt && cat > wt.bundle && git init -q wt && git -C wt fetch -q "$D/wt.bundle" HEAD && git -C wt checkout -q --detach FETCH_HEAD; } && rm -f wt.bundle
-    [ "$(git -C wt rev-parse HEAD 2> /dev/null)" = '"$3"' ] '"$s" 2>&1) \
+  m=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) || { hostfail "$1" "$REMOTE/$BRANCH has no commit here to send as main"; return 1; }
+  out=$(git -C "$2" bundle create - HEAD "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null | hostin "$SH_D"'; mkdir -p "$D" && cd "$D" && { p=$(cat wt.pid 2> /dev/null) && kill -TERM -- -"$p" 2> /dev/null; rm -f wt.pid
+    rm -rf wt && cat > wt.bundle && git init -q wt && git -C wt fetch -q "$D/wt.bundle" HEAD '"$(hostq "refs/remotes/$REMOTE/$BRANCH:refs/remotes/$REMOTE/$BRANCH")"' && git -C wt checkout -q --detach '"$(hostq "$3")"'; } && rm -f wt.bundle
+    [ "$(git -C wt rev-parse HEAD 2> /dev/null)" = '"$(hostq "$3")"' ] && [ "$(git -C wt rev-parse '"$(hostq "refs/remotes/$REMOTE/$BRANCH")"' 2> /dev/null)" = '"$m"' ] '"$s" 2>&1) \
     || { hostfail "$1" "the commit ${3:0:12} could not be checked out there: $(grep . <<<"$out" | tail -n 5 | paste -sd ';' -)"; return 1; }
 }
 # run: tests() here; on a box over ssh or a devbox, the pack's <field> command there, in its checkout, as tests() runs it: with
@@ -371,7 +378,7 @@ hostcheckout() { # <command name> <worktree> <commit>
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
   [ "$SH_KIND" != local ] || { tests "$@"; return; }
-  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra=''
+  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   packget "$2" cmd test.passEnv pe || return 1
@@ -384,6 +391,12 @@ hosttests() { # <worktree> <field> [alone]
   [ "${3:-}" != alone ] || { cp "$1.rerun" "$1.send/rerun" && e+=' CONVEYOR_TEST_RERUN="$D/in/rerun"'; } || return 1
   # A run alone starts from the commit's tree there, as fullalone() does here: no quarantine row the suite's run left.
   [ "${3:-}" != alone ] || rs='git reset -q --hard && git clean -fdq && '
+  # It keeps the files of the checkout's Git directory there as it found them, as fullalone() does here (lib/gitkeep.sh fullgitkeep()):
+  # a pass the host's runner records there must not skip the file in the next run alone.
+  if [ "${3:-}" = alone ]; then
+    gk=$(declare -f fullgitfiles fullgitkeep fullgitrun) || return 1
+    cmd="$gk"$'\n''fullgitrun . bash -c '"$(hostq "$cmd")"
+  fi
   [ ! -s "${CONVEYOR_SUITE_RECORD:-}" ] || { cp "$CONVEYOR_SUITE_RECORD" "$1.send/record" && e+=' CONVEYOR_SUITE_RECORD="$D/in/record"'; } || return 1
   # Two commands: the files sent on the first's input (hostin()), then the run started (on a devbox with no test.passEnv
   # names, detached with `exec -d`).

@@ -469,6 +469,70 @@ conveyor: marked 2 parked findings on the self-heals list as harm
 after: h1,h2,h6 mark=yes" ] || fail "a turn with adopted card [4242]=0123abc, then one while healsadd held the list's lock, then one after it, did not leave the list and the mark alone twice and then mark h1 and h2 (exit $RC): $(cat "$d/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
 
+# The fix's reading of the card records, each shape in turn, with no adopted card. A card on an older commit whose
+# process (its worktree line, as card() writes it, lib/card.sh) runs holds the fix, and still does once it has its
+# landed line, as capheals() writes after it; so does an open card picked in the last hour that names no process yet.
+# A card on the loop's own commit, one whose process is gone, and a pick over an hour old that never named a process do
+# not. Bugs it catches: the fix counted only the loop's adopted cards, or let go of a card at its landed line or before
+# its worktree line, so it marked the list fixed while a land-branch card on the old code could still write a parked
+# finding as self-heals; or a stale record held the fix for good.
+t_fuparkedbranch() {
+  local live dead
+  setup '[]'
+  command sleep 300 & live=$! # sleep: a stand-in for the land-branch card's process, alive until the case kills it
+  command sleep 0 & dead=$!; wait "$dead" # sleep: a stand-in for a card's process that has ended
+  # shellcheck disable=SC2016 # the engine shell expands it
+  fx_in 'fuparklist && cp "$SELFHEALS" "$T/$CASE/before" || exit 1
+    wl() { record "$1" 0 worktree ok "$(jq -cn --argjson p "$2" --arg t "$3" --arg e "$4" "{reason: \"\", pid: \$p, started: \$t, engine: \$e}")"; }
+    same() { echo "$1: $(cmp -s "$T/$CASE/before" "$SELFHEALS" && echo same || echo changed) mark=$(fumark)"; }
+    record c20261129T000004-cb-0 0 picked ok "{\"time\": \"$(jq -rn "now - 7200 | todate")\"}"
+    ta=$(p_started "$live"); wl c20261129T000001-cb-0 "$live" "$ta" 0123abc0123abc0123abc0123abc0123abc0123
+    wl c20261129T000002-cb-0 "$live" "$ta" "$RAN"
+    wl c20261129T000003-cb-0 "$dead" "Mon Jan  5 00:00:00 2026" 0123abc0123abc0123abc0123abc0123abc0123
+    futurn ""; same running
+    record c20261129T000001-cb-0 0 landed ok; futurn ""; same landed
+    # A direct check: the stand-in ends at once, but ps can list it a moment longer.
+    kill "$live"; wait_until "! p_alive $live \"$ta\"" || exit 1
+    record c20261129T000005-cb-0 0 picked ok; futurn ""; same starting
+    record c20261129T000005-cb-0 0 blocked ok; futurn ""
+    echo "ended: $(jq -r "select(.effect == \"harm\") | .id" "$SELFHEALS" | paste -sd, -) mark=$(fumark)"'
+  kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "running: same mark=no
+landed: same mark=no
+starting: same mark=no
+conveyor: marked 2 parked findings on the self-heals list as harm
+ended: h1,h2,h6 mark=yes" ] || fail "turns with no adopted card while a card on an older commit ran (beside a live one on the loop's commit, an open one whose process was gone and a pick of two hours ago with no worktree line), after it landed, while a new pick had no worktree line, then after that pick was blocked and the process gone, did not leave the list and the mark alone three times and then mark h1 and h2 (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# The finding's proof, through the real command: `land-branch` of a branch named for #7, a follow-up at the depth cap,
+# run from an install on an older commit (old1: a copy of the engine whose capheals() calls healsadd() with no effect,
+# so self-heals, as the code before capheals() wrote harm did, and stops just before that write until the case lets it go), while the
+# loop's turn runs this checkout's commit with no adopted card. The card lands with its P2 left, so capheals() writes
+# after the card's landed line. What must stay true: no mark while that card can still write, and the turn after it
+# ends marks its entry harm. Bug it catches: a turn between the card's landed line and its write marked the list
+# fixed, and the card's entry stayed self-heals for good. The pause is in the old card, the other writer, as only
+# there can the turn come between its landed line and its write; the poll waits for it to reach that point.
+t_fuparkedland() {
+  local old=$T/$CASE/data/conveyor/versions/old1/conveyor br=c20260101T000000-main-7 w rc
+  setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"')]"; export XDG_DATA_HOME=$T/$CASE/data
+  mkdir -p "$old" && cp -a "$SRC/." "$old/" && mkfifo "$STUB/go" \
+    && sed -i 's|healscap "$1" "$2" "$a" "$f"|{ : > "$STUB/paused"; read -r _ < "$STUB/go"; healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }|' "$old/lib/followups.sh" \
+    && grep -q 'healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }' "$old/lib/followups.sh" \
+    && git -C "$R" worktree add -q -b "$br" "$T/$CASE/lane" main && echo two >> "$T/$CASE/lane/a.txt" && git -C "$T/$CASE/lane" commit -qam "fix: two" \
+    || fail "the older install old1 or the branch $br could not be made"
+  printf '%s\n' '[P2] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' '[P2] [E1] a.txt:1 wrong word, seen again in review 2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$old/conveyor.sh" land-branch "$br" > "$T/$CASE/land.out" 2>&1 & w=$!
+  wait_until '[ -e "$STUB/paused" ]' || { kill "$w"; fail "land-branch $br did not reach its self-heals write: $(cat "$T/$CASE/land.out")"; }
+  [ "$(st 'select(.step == "landed") | .card' | wc -l)" = 1 ] || fail "land-branch $br stopped before its write with no landed line: $(cat "$T/$CASE/land.out")"
+  fx_in 'futurn ""; echo "paused: mark=$(fumark)"'; out=$(cat "$T/$CASE/run.out")
+  echo go > "$STUB/go"; wait "$w"; rc=$?
+  fx_in 'futurn ""; echo "after: $(jq -r .effect "$SELFHEALS") mark=$(fumark)"'
+  [ "$rc" = 0 ] && [ "$out"$'\n'"$(cat "$T/$CASE/run.out")" = "paused: mark=no
+conveyor: marked 1 parked findings on the self-heals list as harm
+after: harm mark=yes" ] || fail "a turn while land-branch $br on old1 was between its landed line and its self-heals write, then one after it ended (land-branch exit $rc), did not leave the mark alone and then mark its entry harm: $out $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1) land-branch: $(tail -n 5 "$T/$CASE/land.out")"
+}
+
 # The fix at the loop's turn on a list it cannot read, then on no list, then given no count. Bug it catches: a list jq
 # cannot read was marked fixed, so its parked findings never became harm; no list left the fix to run later, on
 # entries written after it, or printed no receipt; and a call with no count of adopted cards ran the fix.

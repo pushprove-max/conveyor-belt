@@ -66,6 +66,37 @@ t_mainredflakyhost() {
   [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFL, main's run not starting a.test: an entry was added: $(cat "$ST/flaky.json")"
 }
 
+# Bug it catches (follow-up of #1927): a file the step's time limit stopped counted as a flaky sighting. Card 7's last
+# run names a.test stopped by the step's limit (stopped and timeout), and main's a.test passes when run alone: its
+# verdict stays card, but a time-limit stop is no failure of the file, so no entry is added.
+t_mainredflakystopped() {
+  local c st='{"files":[],"stopped":["a.test"],"timeout":{"file":"a.test"}}'; c=$(mrflc 7)
+  mrshared one; mrflcard 7 b.txt
+  mrv "$c" "$st"
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = '[{"case":"a.test","verdict":"card"}]' ] || fail "card $c given $st, a.test passing on main: not the card's: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+  [ "$(mrflentries)" = '[]' ] || fail "card $c given $st, a.test stopped by the step's limit and passing on main: an entry was added: $(cat "$ST/flaky.json")"
+}
+
+# Bug it catches: the time-limit check of flakycard() dropped too much or too little (review E1: a file its own limit
+# stopped lost its entry). Given a last run that the step's limit stopped in a.test, b.test and d.test (stopped, timeout
+# b.test) that also names b.test failed with no case and d.test stopped by its own limit (ownLimit, no files entry, as
+# testfails() writes it), and main's run naming all three passed: b.test and d.test (failures, as NOTPASSED names them)
+# add an entry, a.test (a stop by the step's limit alone) none. With no last run on record (null), nothing says a file
+# was stopped: all three add one.
+t_mainredflakystoppedmixed() {
+  local c d s v='[{"case":"a.test","file":"a.test","verdict":"card"},{"case":"b.test","file":"b.test","verdict":"card"},{"case":"d.test","file":"d.test","verdict":"card"}]' \
+    mp='[{"file":"a.test","case":null},{"file":"b.test","case":null},{"file":"d.test","case":null}]' \
+    l='{"files":[{"file":"b.test","cases":[]}],"stopped":["a.test","b.test","d.test"],"timeout":{"file":"b.test"},"ownLimit":["d.test"]}'
+  c=$(mrflc 7); d=$(mrflc 8)
+  mrshared one; mrflcard 7 c.txt; mrflcard 8 c.txt
+  eng "flakycard $c \"\$CONVEYOR_CARDS/$c\" '$v' '$mp' $s '$l'" || fail "flakycard of card $c given $l failed"
+  [ "$(mrflentries)" = "[[\"b.test\",\"$c\",\"$c\",7],[\"d.test\",\"$c\",\"$c\",7]]" ] \
+    || fail "flakycard of card $c given verdicts $v and last run $l: not one entry each for b.test and d.test alone: $(cat "$ST/flaky.json" 2>&1)"
+  eng "flakycard $d \"\$CONVEYOR_CARDS/$d\" '$v' '$mp' $s null" || fail "flakycard of card $d given no last run failed"
+  [ "$(jq -c '[.entries[] | select(.source == "'"$d"'") | .case]' "$ST/flaky.json")" = '["a.test","b.test","d.test"]' ] \
+    || fail "flakycard of card $d given verdicts $v and last run null: not one entry each for a.test, b.test and d.test: $(cat "$ST/flaky.json")"
+}
+
 # Bug it catches: a record that cannot be written changed the verdicts, said nothing, or said it twice (review E3:
 # flaky()'s own line and the card's). With flaky.json.new a folder (so flakyput() cannot write), card 7's verdict stays
 # card and its log has one line on the record: that it could not be written.

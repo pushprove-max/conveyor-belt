@@ -140,7 +140,9 @@ it did not add before. After you answer no, or when you did not answer, it adds 
 again after you remove it. To undo them, run `conveyor.sh setup --lean-settings no` in your project's checkout.
 Given alone, `--lean-settings` changes only these settings. It removes each setting that still has the value that
 Conveyor wrote, and sets Serena's line back to `web_dashboard: true` while it is still `false`. The updates and the
-undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`, or point a settings link at another file. A setting that you changed stays as it is. When an older version of
+undo use the files that Conveyor changed first, also after you change `CLAUDE_CONFIG_DIR` or `SERENA_HOME`, or point a settings link at another file. A setting that you changed stays as it is. When you put a link in place of
+a file that Conveyor changed, Conveyor cannot know which file it changed. The updates and the undo then change no
+file and show the record, the file name and the file the link goes to. When an older version of
 Conveyor saved your answer and the record's `added` list names a setting, Conveyor cannot know which files it
 changed. The updates and the undo then change no file and show the record and the file name. To undo the settings
 in that case, take away only the settings that `added` names from the file that Conveyor changed. When `added`
@@ -474,7 +476,19 @@ restarts the service at once: the cards in flight stop, and Conveyor picks them 
 In a Conveyor session, a command that restarts or stops `conveyor-machine.service` with `systemctl`, also through
 `ssh`, is refused, and the refusal names `conveyor.sh machine-restart`.
 `machine-restart` starts the service again on the Conveyor commit it runs now. To move the service to a newer
-commit, use `install-service`, as above.
+commit, use `install-service`, as above. To move it and stop no card:
+
+1. Look at `mode` in the host file. If it is `"pause"` already, the owner paused the machine: skip steps 2 and 6, so
+   the machine stays paused.
+2. Run `conveyor.sh machine pause`. No project starts a new card.
+3. Run `conveyor.sh machine-restart`. It waits until no project has a card running.
+4. If `machine-restart` fails, because cards still run at its limit or `machine-restart --cancel` stopped the wait,
+   do not run `install-service`. Go to step 6 and try again later.
+5. Move the project to the new commit. When its pack follows `main` or the releases, run `conveyor.sh take wait` in
+   its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
+   `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
+   fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout.
+6. Run `conveyor.sh machine resume`.
 
 If the service runs a Conveyor that does not read the pack, its log names each field it does not know and the
 project's commit. `doctor` prints a `missing:` line, and the Board's Health shows "Conveyor's version" as "Too old for

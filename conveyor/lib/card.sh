@@ -294,7 +294,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local mainsec=0 mwon # mwon: main's commit and the cases it waits on there (mainred.sh mainwait()); mainsec: the seconds it has waited for main to change or for the machine (mainwaited(), holdwaited()); its landed line's waitSec adds them to waitsec
   local repaired='' lane queued='' tskip='' # tskip: why cardtest() skipped this pass's Test step (testskip(), read once before the run), so a rule changed during a run that passed does not record it as skipped; repaired: the repair lane passed its test step (mainred.sh repairlane()), or a main-red fix card's failures are other entries' (cardland.sh redelse()), saying how; lane: its exit; queued: another card had the landing turn (gather()), so it waits for the next batch
   local ins rr # ins, rr: the review's instructions, and fix when it reviews the fix alone (donewhen.sh rereview()), reused when the last review stands (reusable())
-  local ph pf pb pl # ph, pf: the hash and the files of the change's lint policy diff (lintpolicy()); pb: the body kept by the card it resumes; pl: the pack's lint field
+  local ph pf pb pl vy # ph, pf: the hash and the files of the change's lint policy diff (lintpolicy()); pb: the body kept by the card it resumes; pl: the pack's lint field; vy: the visible-change yeses of an issue whose last stop was for lint policy alone (cardready())
   local go sx # go, sx: what the step that returned says follows (above), and its exit
   # shellcheck disable=SC2034 # SEATCARD is read by seat() in lib/control.sh
   local SEATCARD=$n # every step of this card, its split check too, runs on the seats the control record keeps for its issue (seat(), lib/control.sh)
@@ -535,9 +535,9 @@ cardreview() {
     # or when an ordered card went past it and main moved meanwhile (then even when its patch still applies).
     # A change grown past the pack's split.growFiles, or a split part's past split.partFiles (growcheck(), lib/slices.sh): asked once a card; split, its one
     # fix session dropped the slices' parts, so this review reads the whole change, not that fix alone, and the
-    # review gate runs again on what that fix left; a change it left empty goes to nochange(), and a trial card's pipeline files are those it left, on the gate's lines too.
+    # review gate runs again on what that fix left; a change it left empty goes to nochange(), and a trial card's pipeline files are those it left, on the gate's lines too. Once asked (grown), each later review, and the review after a lint fix of the split's pass, first checks the change against the open slices of a stopped grown filing (growbeside(), lib/grow.sh), as growcheck() does: not a split part's (issue 0), which has no GitHub follow-ups. Bug: a fix session added a file of such a slice after the one check, and the change landed beside it.
     if [ -z "$grown" ] && [ -z "$br" ]; then growcheck "$c" "$n" "$wt" "$issue" "$sprompt"; case $? in 1) return ;; 2) refix=''; git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
-      lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; [ $? != 1 ] || return; docpass=''; ! emptychange "$c" "$n" "$wt" "$br" || { nochange "$c" "$n" "$wt" "$sprompt"; return; }; trialflag "$wt" ;; esac; fi
+      lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return ;; esac; docpass=''; ! emptychange "$c" "$n" "$wt" "$br" || { nochange "$c" "$n" "$wt" "$sprompt"; return; }; trialflag "$wt" ;; esac; elif [ -z "$br" ] && [ "$n" != 0 ]; then growbeside "$c" "$n" "$wt" || return; fi
     # A fix or rebase session changed a Fix the waiting, Fix hollow cases, Delete it or Make it run alone card (pk), or an Optimize, Rewrite or Split one (its STABILISED lines too, ps): its check runs again on what this review reads (speedproof.sh rechecked()), and the card is blocked when it no longer holds.
     if [ -n "$pk$pt" ] && rechecked "$wt" "$pt" "$pk" "$ps"; then
       if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
@@ -770,7 +770,7 @@ visplan() {
 # the approved section (heldto) goes on when the review says its change matches it, and stops when it differs or the
 # review did not say. One not held to a section stops for a visible change in product code with no yes of its own,
 # unless its reviewer says the change is part of an inherited yes (inh): then yesfrom names the issue whose yes it lands on.
-# It reads card()'s c, wt, issue, vrule, heldto, vis, nyes, seen, ybase, inh, ph and pf, and sets its yesfrom, more
+# It reads card()'s c, wt, issue, vrule, heldto, vis, nyes (vy in its place after a stop for lint policy alone: cardready()), seen, ybase, inh, ph and pf, and sets its yesfrom, more
 # and old. It fails when the card must stop, with the reason in err and the issue body this review read written to
 # .body beside the worktree (with the lint policy hash when ph is set). The approval count goes to .approvals beside it
 # on a held card's stop, and on a stop of one not held only when its section said nothing visible changes (seen=nothing).
@@ -783,7 +783,7 @@ visgate() {
       *) printf '%s\n' "$nyes" > "$wt.approvals"; jq -c --arg p "$ph" '{body} + (if $p == "" then {} else {policy: $p} end)' <<<"$issue" > "$wt.body"; err="${YES}the review did not say whether it matches the change approved before the build${pf:+; it also changes lint policy: $pf}"; return 1 ;;
     esac
   elif [ "$vrule" = on ] && [ -z "$heldto" ] && [ "$vis" != no ] && git -C "$wt" diff --cached --no-renames --name-only | productpaths \
-    && { [ "$nyes" = 0 ] || { [ "$seen" = nothing ] && [ "$nyes" -le "$ybase" ]; }; }; then
+    && { [ "${vy:-$nyes}" = 0 ] || { [ "$seen" = nothing ] && [ "${vy:-$nyes}" -le "$ybase" ]; }; }; then
     more=''
     if [ -n "$inh" ]; then
       said=$(inheritance "$wt.review"); old=$(jq -r .from <<<"$inh")

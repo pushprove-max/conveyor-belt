@@ -107,6 +107,11 @@ t_splitresumecards() {
     || fail "splitcheck c7-7 7 with splitissues off changed c6's parts $old in the queue or judged again (exit $RC): $(cat "$(nicards)") $(cat "$T/$CASE/run.out")"
   [ "$(st 'select(.step == "split" and .card == "c7-7") | [.split.cards, .split.resumed] | @json')" = "[$old,\"c6\"]" ] \
     || fail "c7-7's split line does not name c6's parts $old and the plan it finished: $(cat "$ST/cards.jsonl")"
+  # Bug it catches: the split line kept no labels of the parts (partrestore() put a part of a closed #7 back with none),
+  # or kept them in a shape the record check refuses, which set the split line aside.
+  [ "$(st 'select(.step == "split" and .card == "c7-7") | .split.labels | @json')" = "$(jq -c '[.cards[] | {(.id): .labels}] | add' "$(nicards)")" ] \
+    || fail "c7-7's split line does not keep each part's labels: $(st 'select(.step == "split") | .split.labels') $(cat "$(nicards)")"
+  recok "$ST/cards.jsonl" "a split whose parts are cards with no GitHub issue"
 }
 
 # The same, and c6's first part landed and then had 200 newer picked cards after it before another card was queued.

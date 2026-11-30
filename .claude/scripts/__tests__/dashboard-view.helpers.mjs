@@ -413,6 +413,14 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       const b = w.benchBody ? w.benchBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.benchError || 'no benchmarks') });
     }
+    // What the live feed's snapshot leaves out (GET part?repo=…&tab=…): w.partBody(url) is the server's JSON for that
+    // address (null: it answers 502 with w.partError); w.partAsks lists the addresses asked.
+    if (/^part\?/.test(url)) {
+      assert.equal(opt, undefined, 'a part is read with a plain GET');
+      (w.partAsks = w.partAsks || []).push(url);
+      const b = w.partBody ? w.partBody(url) : null;
+      return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.partError || 'no part') });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
@@ -709,7 +717,7 @@ export function full(now = T0) {
         // machine part above is not filled to match (its cap is null, so its bar shows 2).
         deck: { host: 'buildhost', state: 'running', used: 2, cap: 3 } } },
       // The landed card has a rollout action: a row that does not show it beside its push hides the step a deploy needs.
-      landed: { error: null, data: { day: '2026-11-09', cards: [
+      landed: { error: null, data: { day: '2026-11-09', count: 2, cards: [
         { repo: 'sample', card: 'c5-7', issue: 7, title: 'Landed one', url: `${P}/7`, step: 'landed', time: iso(now - 3600000), start: iso(now - 5400000), tookSec: 1800, usd: 2.5, reviews: 2, followups: [31], sha: 'abc', pushed: true,
           rollout: [{ action: 'Run migration 0004', fails: 'the new column is missing', place: 'db/0004.sql:1' }] },
         { repo: 'sample', card: 'c6-8', issue: 8, title: 'Fixed before', url: `${P}/8`, step: 'closed', time: iso(now - 7200000), start: iso(now - 7800000), tookSec: 600, usd: 0.5, reviews: 1, followups: [], sha: '', pushed: null },
@@ -770,7 +778,7 @@ export const EMPTY = {
   needs: { cards: { waiting: [], blocked: [] }, cardsError: null, decisions: [], decisionsError: null, kinds: KINDS, entries: {} },
   belt: { cap: 3, cards: [] },
   belt3d: { repos: ['sample'], byRepo: {}, belt: [], queue: { next: [], held: [], waiting: [] }, needs: [], landed: [] },
-  landed: { day: '2026-11-09', cards: [] },
+  landed: { day: '2026-11-09', count: 0, cards: [] },
   release: { records: [] },
   declined: { lines: [], rest: [] },
   health: { host: { name: null, reachable: null, error: 'this checkout has no conveyor/host.json' }, records: null, limit: null, limitError: 'no reading' },

@@ -636,7 +636,13 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
   { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "$3" "$4"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
     grep -E $'^(pass|ok|fail)\t' "$1.rerun" | awk -F'\t' -v R="$rd" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1 }
       !($2 in d)'; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
-    && mv -f "$1.rerun.new" "$1.rerun"
+    && mv -f "$1.rerun.new" "$1.rerun" || return 1
+  # <worktree>.keptat (keptadd()) keeps only the files the list still keeps a `pass` or `ok` line of: bug, a pass the
+  # list dropped kept its commit there, so a run that stopped before the file named it "kept from the run at <sha>"
+  # (testrec()). One that is no object is dropped: testrec() and keptadd() read no other shape.
+  [ ! -e "$1.keptat" ] || { jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" { print $2 }' "$1.rerun") \
+    'if type == "object" then with_entries(select(.key | IN($k | split("\n")[]))) else error("not an object") end' "$1.keptat" > "$1.keptat.new" \
+    && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"
 }
 # The test files a card's run again adds to its list on a main that moved (listcmd(): MAINFROM is the commit its list was
 # tested on): the ones .conveyor/test-links.json gives under "main:<file>" for each <file> main changed since, those

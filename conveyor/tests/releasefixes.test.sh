@@ -176,6 +176,21 @@ t_relfixesclosed() {
   fixrec "a fix closed with no landed card is not named, or a run started" '.state == "failed" and .restarted == null and .fixes == [{issue: 20, state: "landed"}, {issue: 21, state: "closed"}]'
   [ ! -e "${RUN%/*}/run.log" ] || fail "a run started over a fix closed with no landed card: $(cat "${RUN%/*}/run.log")"
 }
+# Bug (follow-up of #1846): the owner released #25 with `Release fix: 1.1.0` (its text kept), and a read recorded it
+# an open fix; it was then deleted on GitHub with no card landed. relkept() gives it back as a closed fix, and
+# relfixown() asked GitHub who opened it, failed, and so `relfixes record` failed and the release limit picked nothing on
+# every turn. A deleted fix no card started is no fix the owner let start: the record keeps it closed, fixesOwn
+# leaves it out, the pick takes #5, and the run still waits (a closed fix with no landed card holds it).
+t_relfixesdeleted() {
+  setup "[$(issue 5 2026-01-01 P1)]"; fixred; echo 25 > "$STUB/deleted"
+  local b=$'Fix it.\n\nRelease fix: 1.1.0'; mkdir -p "$ST/released-bodies" && printf '%s' "$b" > "$ST/released-bodies/25.md" \
+    && jq -c --arg s "$(printf '%s' "$b" | p_sha256)" '.released["25"] = {at: "2026-11-19T10:30:00Z", sum: $s}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
+    && jq -c '.fixes = [{issue: 25, state: "open"}] | .fixesRead = 0' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" || fail "the fixture could not be made"
+  fx_in 'cd "$R" && locked pick "" "" "$(cat "$STUB/issues.json")"'
+  [ "$RC" = 0 ] && grep -q '^c[0-9]\{8\}T[0-9]\{6\}-[^ ]* 5 ' "$T/$CASE/run.out" \
+    || fail "with fix #25 recorded open, then deleted on GitHub with no landed card, the pick (exit $RC) did not take #5: $(cat "$T/$CASE/run.out")"
+  fixrec "deleted fix #25 is not kept closed and out of fixesOwn, or the run started" '.restarted == null and .fixes == [{issue: 25, state: "closed"}] and .fixesOwn == [] and .fixesRead > 0'
+}
 # Bug it catches: the owner stopped the wait of the red run (waitStopped) while its record listed fix #20 open; #20
 # then landed, but relfixes() no longer read a stopped run, so the record (and the Board's fix list) kept #20 open for
 # good. The list is written again with #20 landed, and the run, its one fix landed at origin's head, still does not start.

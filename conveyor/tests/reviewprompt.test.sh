@@ -116,6 +116,48 @@ t_reviewnoshell() {
     || fail "the prompt of a review with no shell names ste80.md, or not the staged diff: $p"
 }
 
+# Bug: noshell() followed an AGENTS.md that is a symbolic link out of the worktree and put the host file's text in the
+# review's prompt, before any read guard ran. A link that stays in the worktree is still read; with no AGENTS.md, none.
+t_reviewagentslink() {
+  local w=$T/$CASE/wt p
+  git init -q "$w" && echo one > "$w/a.txt" && git -C "$w" add a.txt && echo 'host secret' > "$T/$CASE/outside" \
+    && echo 'the rules here' > "$w/RULES.md" || fail "the worktree could not be made"
+  # shellcheck disable=SC2034 # TRYFOLD (lib/session.sh's) is read by the sourced lib/review.sh
+  p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") || fail "noshell failed with no AGENTS.md: $p"
+  ! grep -qF '# AGENTS.md' <<<"$p" || fail "noshell with no AGENTS.md put an AGENTS.md part in the prompt: $p"
+  ln -s RULES.md "$w/AGENTS.md"
+  p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") || fail "noshell failed on AGENTS.md -> RULES.md in the worktree: $p"
+  grep -qx 'the rules here' <<<"$p" || fail "noshell left out AGENTS.md -> RULES.md, a link in the worktree: $p"
+  ln -sfn "$T/$CASE/outside" "$w/AGENTS.md"
+  ! p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") \
+    || fail "noshell did not fail on AGENTS.md -> $T/$CASE/outside, a link out of the worktree: $p"
+  ! grep -qF 'host secret' <<<"$p" && grep -qF 'AGENTS.md' <<<"$p" \
+    || fail "noshell on AGENTS.md -> $T/$CASE/outside gave the host file's text, or did not name AGENTS.md: $p"
+}
+
+# Bug: noshell() checked where AGENTS.md pointed, then opened the path again to read it, so a link changed to point out
+# of the worktree between the check and the read gave the review the host file. What must stay true: the text read is
+# that of the file checked. The other writer is whatever changes the link; it acts here inside noshell()'s own check
+# (p_realpath on AGENTS.md), the weak point, once just after the path resolves (in -> out) and once just before (out -> in).
+t_reviewagentsswap() {
+  local w=$T/$CASE/wt p
+  git init -q "$w" && echo one > "$w/a.txt" && git -C "$w" add a.txt && echo 'host secret' > "$T/$CASE/outside" \
+    && echo 'the rules here' > "$w/RULES.md" && ln -s RULES.md "$w/AGENTS.md" || fail "the worktree could not be made"
+  # shellcheck disable=SC2034 # TRYFOLD (lib/session.sh's) is read by the sourced lib/review.sh
+  p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; eval "real_$(declare -f p_realpath)"
+    p_realpath() { local r; r=$(real_p_realpath "$1"); [[ $1 != */AGENTS.md ]] || ln -sfn "$T/$CASE/outside" "$1"; printf '%s\n' "$r"; }
+    noshell "$w" "the brief" "the instructions") || true
+  ! grep -qF 'host secret' <<<"$p" \
+    || fail "noshell on AGENTS.md -> RULES.md, changed to -> $T/$CASE/outside after its check, gave the host file's text: $p"
+  ln -sfn "$T/$CASE/outside" "$w/AGENTS.md"
+  ! p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; eval "real_$(declare -f p_realpath)"
+    p_realpath() { [[ $1 != */AGENTS.md ]] || ln -sfn RULES.md "$1"; real_p_realpath "$1"; }
+    noshell "$w" "the brief" "the instructions") \
+    || fail "noshell on AGENTS.md -> $T/$CASE/outside, changed to -> RULES.md before its check, did not fail: $p"
+  ! grep -qF 'host secret' <<<"$p" \
+    || fail "noshell on AGENTS.md -> $T/$CASE/outside, changed to -> RULES.md before its check, gave the host file's text: $p"
+}
+
 # The review of a fix alone (FIXREVIEW, card()) has the same short writing rule as a first review. Bug: the rule was
 # left with REVIEWHEAD's review only, so the review after a fix had none, or still named ste80.md.
 t_fixreviewrule() {

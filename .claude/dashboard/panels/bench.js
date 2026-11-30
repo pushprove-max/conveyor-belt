@@ -578,7 +578,7 @@
     tab: 'bench',  // a tab of its own, after Tests
     rows: 'all',
     rowSelector: '.bench-t tbody tr',
-    isEmpty: (d) => d.repo === null && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
+    isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No benchmarks to show', 'Conveyor did not run on this project on the build machine yet. Start Conveyor there, and its benchmarks show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the benchmarks', message)); },
     render,

@@ -674,15 +674,15 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # output is the line's tail. A card reaches here only after its session ended well: session() fails on any other exit.
 nochange() { # <card> <issue> <worktree> <brief>
   local c=$1 n=$2 wt=$3 said t res err kept why r k ins claim ev=''
-  kept=" Its session's output and errors are kept in kept/$c/."; why=$kept
-  if r=$(lastreply "$wt.out") && [ -n "$r" ]; then why+=" Its last reply: $r"
+  kept=$(nckept "$c"); why=$kept
+  if r=$(lastreply "$wt.out") && [ -n "$r" ]; then why+="$NCREPLY$r"
   elif [ -e "$wt.out" ]; then why+=" The session ended well (exit 0) but left no reply."$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
   if [ "$n" = 0 ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1; then
-    t="the session made no change, so there is nothing to review"
+    t=${NOCHANGE%.}
     [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
       || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its cases again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return; }
     redproof "$c" "$wt"
-    [ $? = 3 ] || { t+=". Its cases on main as it is now: $(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
+    [ $? = 3 ] || { t+=".$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
       [ -e "$wt.patch" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return; }
     t="Not needed: the session made no change, and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
     # Written only while its entry holds no case that did not run and no push block (bugproof.sh redclosed()): one that joined it then keeps it open.
@@ -694,7 +694,7 @@ nochange() { # <card> <issue> <worktree> <brief>
   said=$(grep -v '^[[:space:]]*$' <<<"$r" | tail -n 1)
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac
   [ -n "$k" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] \
-    || { ncblock "$c" "$n" "$wt" "the session made no change, so there is nothing to review." "$why"; return; }
+    || { ncblock "$c" "$n" "$wt" "$NOCHANGE" "$why"; return; }
   said=${said:0:1000}
   if [ $k = fixed ]; then
     ins=$CONFIRM claim="said that main already fixes the issue"

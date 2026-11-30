@@ -103,7 +103,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
         and ([.split, .pick] | all(IN("off", "shadow", "on")))
         and (.healsdays | type == "number" and . >= 1 and . <= 3650 and . == floor)
         and (.followupdepth | type == "number" and . >= 1 and . <= 5 and . == floor)
-        and ([.cardusd, .issueusd] | all(type == "number" and . >= 0 and . <= 100000 and . == floor))
+        and ([.cardusd, .issueusd, .dayusd] | all(type == "number" and . >= 0 and . <= 100000 and . == floor))
         and (.pushbatchwhen | type == "number" and . >= 1 and . <= 100 and . == floor or type == "string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]$"))
         and (.pushbatchtests | IN("linked", "all")) and (.teststep | IN("on", "solo"))
         and (.serena | type == "array" and all(IN("build", "fix", "testfix", "review", "judge"))))
@@ -164,19 +164,23 @@ reading() { # [fresh]
   lastread
 }
 # What a pick does now, from the control record ("" when it does not read) and the reading's percent ("" for none):
-# running, paused, stopped, "paused by guard", "paused: free disk <n> GB under the <floor> GB floor" (the card folder's
+# running, paused, stopped, "paused by guard", "paused by daily limit" (below), "paused: free disk <n> GB under the <floor> GB floor" (the card folder's
 # free space, diskfree(), is under the pack's tunables.minFreeDiskGb; a free space that does not read pauses nothing),
 # or "control record unreadable". The loop, health and the snapshot all ask here. Only a stop ends cards in flight.
 # A caller that also shows the free space passes the one reading it shows (KB, "" for none), so the two agree. The floor
 # is read as jq reads a number, so a floor packget gives as 1E+1 is 10 GB and shows as 10; one that is not a number
-# of 0 or more is 3.
+# of 0 or more is 3. A loop that would run, with the rule dayusd on, is "paused by daily limit" when today's spend is
+# 90% or more of it (daywhy(), lib/records.sh): read only then, as it prices the day's steps.
 state() { # <control record> <percent> [<free KB>]
-  local f fl=''; if [ $# -ge 3 ]; then f=$3; else f=$(diskfree) || f=''; fi
+  local f fl='' s; if [ $# -ge 3 ]; then f=$3; else f=$(diskfree) || f=''; fi
   packget tunables.minFreeDiskGb fl 2>/dev/null || fl=''
-  jq -rn --argjson c "${1:-null}" --arg p "${2:-}" --arg f "$f" --arg fl "$fl" '((($fl | tonumber? | select(. >= 0)) // 3) + 0) as $fl
+  s=$(jq -rn --argjson c "${1:-null}" --arg p "${2:-}" --arg f "$f" --arg fl "$fl" '((($fl | tonumber? | select(. >= 0)) // 3) + 0) as $fl
     | if $c == null then "control record unreadable" elif $c.mode == "pause" then "paused"
     elif $c.mode == "stop" then "stopped" elif $c.guard != null and $p != "" and ($p | tonumber) >= $c.guard then "paused by guard"
-    elif $f != "" and ($f | tonumber) < $fl * 1048576 then "paused: free disk \($f | tonumber * 10 / 1048576 | floor / 10) GB under the \($fl) GB floor" else "running" end'
+    elif $f != "" and ($f | tonumber) < $fl * 1048576 then "paused: free disk \($f | tonumber * 10 / 1048576 | floor / 10) GB under the \($fl) GB floor"
+    elif [$c.rules | objects | .dayusd | numbers | select(. > 0)] != [] then "day" else "running" end') || return
+  if [ "$s" = day ]; then if daywhy "$1" >/dev/null; then s="paused by daily limit"; else s=running; fi; fi
+  printf '%s\n' "$s"
 }
 # The free space of the card folder ($CARDS), in KB, as df -Pk reads it; fails when df gives no number.
 diskfree() {
@@ -1314,7 +1318,7 @@ control() { # [action [arguments]]
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules <cardusd|issueusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release <issue>... | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1519,13 +1523,14 @@ control() { # [action [arguments]]
       # kept as that word: pushtests(), lib/pushrun.sh), flakyheld whether a flaky-test issue filed or reopened is held
       # (flakypush(), lib/flaky.sh), docsweeps whether the loop files docs sweep cards (healssweep(), lib/heals.sh), harmbatch whether it files harm batch cards (healsharmbatch(), lib/healsharmbatch.sh),
       # testissues, foremanissues, followupissues, releaseissues and splitissues whether a Tests page action, a Foreman order, a review follow-up, a release fix card or a split part files a GitHub issue for its card (testissue(), cardnew(), lib/testaction.sh); split (Split large issues) and pick (Pick
-      # settings) are off, shadow or on, kept as that word; cardusd and issueusd are 1 to 100000 dollars, or off, kept as 0;
+      # settings) are off, shadow or on, kept as that word; cardusd, issueusd and dayusd (the daily limit: daywhy(),
+      # lib/records.sh) are 1 to 100000 dollars, or off, kept as 0;
       # serena the roles whose card sessions start with Serena (lib/serena.sh), kept as a sorted list, off as [].
       packget labels.areaPrefix p || return 1
       for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^followupdepth=[1-5]$ \
-        || $x =~ ^(cardusd|issueusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ \
+        || $x =~ ^(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ \
         || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
-      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
+      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
            elif $r.o == "off" then .rules.never = (.rules.never + [$r.k] | unique) else .rules.never -= [$r.k] end)
          | if any($v[]; startswith("pick=")) then .pickBack = null else . end' ;;
     # The owner's decision on a group's trial challenger (modelpick(), lib/modelpick.sh), asked in Needs you after ten

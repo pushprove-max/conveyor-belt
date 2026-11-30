@@ -50,6 +50,7 @@
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" || return 1 # fullgitkeep(), which fullalone() calls
 FULLTEST=${STATE%/*}/fulltest.jsonl
 FULL_ALONE=3
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
@@ -395,8 +396,8 @@ fullalone() { # <worktree> <testfails() of the run> <unit | array of units> [fie
   jq -r --slurpfile u <(printf '%s' "$3") '($u[0] | if type == "array" then . else [.] end) as $us
     | ([.passed[]?, .files[]?.file, .okcases[]?.file, .passcases[]?.file, (.timeout.file // empty)] | unique - [$us[].file] | .[] | "pass\t\(.)"),
     ($us[] | if .case != null then "fail\t\(.file)\t\(.case)" elif .file != null then "fail\t\(.file)" else empty end)' <<<"$2" > "$1.rerun" || return 1
-  # A release suite on a box over ssh or a devbox runs each case alone there too (lib/suitehost.sh hosttests()).
-  if [ "${SH_KIND:-local}" != local ]; then hosttests "$1" "${4:-test.full}" alone; else tests "$1" "${4:-test.full}" alone; fi; rc=$?
+  # A box's suite runs it there (lib/suitehost.sh hosttests()); each run keeps the Git directory's files (lib/gitkeep.sh).
+  if [ "${SH_KIND:-local}" != local ]; then hosttests "$1" "${4:-test.full}" alone; else fullgitrun "$1" tests "$1" "${4:-test.full}" alone; fi; rc=$?
   case $rc in 0) echo passed ;; 124) echo timeout ;; *) if [ "$rc" -gt 128 ]; then echo killed; else echo failed; fi ;; esac
 }
 # The failed units of a red run (a JSON array) run again all together, in one run of the command (#1875: each run
@@ -736,13 +737,13 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
         elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
-# relfixown <fixes json> <control record>: a json list of the closed fix issues whose author the control record lets
-# start (heldnew() not true, adopted(), lib/control.sh), each asked of GitHub (relissue(), lib/relfix.sh), as gh issue
-# list has no author association. An answer of another issue or with no authorAssociation fails, and stderr names the issue.
+# relfixown <fixes json> <control record>: the closed fix issues whose author the control record lets start (heldnew()
+# not true, adopted(), lib/control.sh), asked of GitHub (relissue(), lib/relfix.sh) as gh issue list has no author
+# association; one deleted on GitHub is left out (a card of it still holds the pick). Else a failure fails, naming it.
 relfixown() {
   local n a out='[]'
   for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
-    a=$(relissue "$n" 2>/dev/null) \
+    a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
       && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
         select(.number == $n and (.authorAssociation | type) == "string")
         | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \

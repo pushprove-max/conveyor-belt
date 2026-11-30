@@ -27,18 +27,24 @@ leanrec() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/lean-settings.js
 # error: it named a link's own name, or no Serena file, and an older engine's update may have saved it again with the
 # file a link led to only after the user pointed the link elsewhere (install() loads the running engine's lean.sh), so
 # even a name with no link in it now (a link the user since replaced with a file) may be a file Conveyor never wrote.
+# A v 2 name is taken only while it still leads to itself: when the user has put a link at it (or in a folder of its
+# path), the file Conveyor wrote is gone from that name and following the link would change the user's other file.
 leanpath() { # <claude|serena>
-  local r k p
+  local r k p t
   r=$(leanrec)
   k=$(jq -r --arg f "$1" --arg s "$LEANSERENA" 'select(.added | arrays | any(.[]; strings | (. == $s) == ($f == "serena")))
     | (if .v == 2 then "new " else "old " end) + (.[$f] | strings // "")' "$r" 2>/dev/null) || k=''
+  p=${k#* }
   case $k in
-    '') case $1 in claude) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" ;; *) echo "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ;; esac ;;
-    'new /'*) echo "${k#new }" ;;
-    *) p=${k#* }
-      echo "conveyor: the lean settings' record $r names the $1 file as an older engine wrote it (${p:-no file}): the file that Conveyor wrote is not known, so the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names (for serena:web_dashboard, set web_dashboard back to true) and keep your other changes, then remove $r" >&2
-      return 1 ;;
+    '') case $1 in claude) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" ;; *) echo "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ;; esac
+      return 0 ;;
+    'new /'*) t=$(p_realpath "$p") || t=''
+      [ "$t" != "$p" ] || { echo "$p"; return 0; }
+      k="names the $1 file $p, which is now a link to ${t:-a path that cannot be read}" ;;
+    *) k="names the $1 file as an older engine wrote it (${p:-no file})" ;;
   esac
+  echo "conveyor: the lean settings' record $r $k: the file that Conveyor wrote is not known, so the lean settings were not changed; to undo them, take away by hand only the settings that the record's added list names (for serena:web_dashboard, set web_dashboard back to true) and keep your other changes, then remove $r" >&2
+  return 1
 }
 leanclaudef() { local p; p=$(leanpath claude) && p_realpath "$p"; }
 leanserenaf() { local p; p=$(leanpath serena) && p_realpath "$p"; }
@@ -143,6 +149,7 @@ leandoctor() {
   local a k f s=none o
   a=$(jq -r '.answer | strings' "$(leanrec)" 2>/dev/null) && [ -n "$a" ] || a='not given'
   k=$(leanadded); o="not read, the record $(leanrec) names it as an older engine wrote it"
+  ! jq -e '.v == 2' "$(leanrec)" >/dev/null 2>&1 || o="not read, the record $(leanrec) names a file that is now a link"
   if ! f=$(leanclaudef 2>/dev/null); then f="Claude settings: $o"
   elif [ -e "$f" ] && ! leanjson "$f"; then f="not read, $f is not valid JSON"
   else f=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --argjson a "$k" --argjson l "$LEANKEYS" '. as $s | [$l[] | . as $k

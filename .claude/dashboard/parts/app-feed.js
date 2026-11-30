@@ -5,13 +5,13 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, arrange,
+  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
     dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
-  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
+  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
@@ -157,6 +157,9 @@
       const shown = state === 'ready' ? shownOf(mod, part) : { pick: '', data: null, empty: false };
       if (shown.pick) return drawPick(p, shown.pick);
       p.pick = '';
+      // Waiting for the part the snapshot left out (GET part): the loading state; an ask that failed, its error.
+      if (shown.wait && !shown.wait.failed) { p.body.replaceChildren(skeleton()); p.ctx.headActs(); putCount(p, null); return 'loading'; }
+      if (shown.wait) ({ state, message, raw } = { state: 'error', message: `The Board could not get this project's data, so it cannot show it. ${retryText()}`, raw: shown.wait.failed });
       const data = shown.data;
       if (shown.empty) state = 'empty';
       if (state !== 'ready' || p.state !== 'ready') { p.body.replaceChildren(); p.ctx.headActs(); }
@@ -191,6 +194,8 @@
   function shownOf(mod, part) {
     const pick = pickKey(mod);
     if (pick) return { pick, data: null, empty: false };
+    const wait = waiting(mod);
+    if (wait) return { pick: '', wait, data: null, empty: false };
     const data = shownData(mod, withOlder(mod, part.data));
     return { pick: '', data, empty: mod.isEmpty(data) };
   }
@@ -220,7 +225,7 @@
     if (!fault) {
       try {
         const shown = shownOf(p.mod, part);
-        if (!shown.pick && !shown.empty && p.mod.count) n = p.mod.count(shown.data);
+        if (!shown.pick && !shown.wait && !shown.empty && p.mod.count) n = p.mod.count(shown.data);
       } catch { n = null; }
     }
     putCount(p, n);
@@ -396,8 +401,9 @@
     overlays.forEach((mod) => {
       try {
         // picking(): the tab in view shows the project choice (Show at every project, with more than one), as a panel of
-        // it says by its ctx.picking(): the overlay draws no project over that choice.
-        mod.draw(part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
+        // it says by its ctx.picking(): the overlay draws no project over that choice. A part that lacks the project in
+        // view (lacks(): its GET part not answered yet) is given as not read, so no other project's setup shows.
+        mod.draw(lacks(mod.part) ? null : part(mod.part), { h, chip, submitter, money, post, undoLine, refusal, project, state: stateBlock, param, params, issueLink, depRef, depPicked,
           since, when, setTab, updatedAt: () => app.updatedAt, title() {}, relength() {},
           // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
           // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
@@ -544,10 +550,15 @@
     cutQueued = true;
     window.requestAnimationFrame(() => { cutQueued = false; putCut(); });
   }
-  function apply(data) {
+  // cut: the live feed's snapshot, which holds only the shown project's parts (askParts asks for the rest); data.js holds all.
+  function apply(data, cut) {
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
     app.loaded = true; app.failedLoads = 0;
-    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels), revs: revsOf(data.revs) };
+    const was = app.last;
+    // run: the server's run the revs count in (revsRun, dashboard_server_base.py Events); null when it names none.
+    const run = typeof data.revsRun === 'string' && data.revsRun ? data.revsRun : null;
+    app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels), revs: revsOf(data.revs), run, cut: cut === true };
+    keepAsked(was); askParts();
     // A panel event the scroll holds (app-hold.js) is older than this snapshot: drawn when the hold ends, it would undo it.
     dropHeld('panel:');
     app.updatedAt = parse(data.updatedAt);
@@ -557,8 +568,9 @@
     hold('apply', () => {
       if (app.grid) app.grid.setAttribute('aria-busy', 'false');
       const inner = holdInner();
-      // Only the tab in view is drawn; the other's panels are drawn from this data when it is opened.
-      panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, data.panels[partOf(id)]); });
+      // Only the tab in view is drawn, from the parts the page holds when the scroll ends (GET part may have added to
+      // them), not this snapshot's; the other tab's panels are drawn when it is opened.
+      panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, app.last.panels[partOf(id)]); });
       putInner(inner);
       drawTabs();
       drawHead();
@@ -652,11 +664,11 @@
   // True when the page asked for the feed; false when this browser or address has none.
   function follow() {
     if (typeof window.EventSource !== 'function' || !/^https?:$/.test(window.location.protocol)) return false;
-    const es = new window.EventSource('events');
+    const es = new window.EventSource(feedAsk());  // the project in view's snapshot (app-tabs.js)
     app.feed = es;
     const read = (fn) => (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } fn(m); };
     es.addEventListener('open', () => feedChanged(true));
-    es.addEventListener('snapshot', read((m) => { app.feedSeq += 1; feedChanged(true); apply(m); }));
+    es.addEventListener('snapshot', read((m) => { app.feedSeq += 1; feedChanged(true); apply(m, true); }));
     const onPanel = (m) => hold(`panel:${m && m.id}`,() => applyPanel(m));
     es.addEventListener('panel', read(onPanel));
     es.addEventListener('updated', read(onPanel));
@@ -667,6 +679,7 @@
       // A feed the server refused (logged out, too many followers) is closed for good: data.js is read meanwhile,
       // which also finds a lost login, and the feed is asked for again later.
       if (es.readyState === 2 && app.feed === es) { app.feed = null; window.setTimeout(follow, RETRY_MS); }
+      else if (app.feed === es) refollow();
     });
     return true;
   }

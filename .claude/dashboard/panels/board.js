@@ -48,7 +48,7 @@
 // unpushed (the landed cards origin lacks | null), fullTest (command, why, running, last | null), and checkRuns
 // (only when a pack names checks.progress: each record's {repo, error}, or its run with repo, counts, done, all and leftSec;
 // with repo null too, when the Board shows those runs under "No loop to steer"), areaPrefix, repos (every project on
-// the host) and others ({repo: the same part} of every other project)}. With more than one project the machine head's
+// the host) and others ({repo: the same part} of every other project; none in the live feed's snapshot: askParts)}. With more than one project the machine head's
 // Show picks the one shown (?project=, with ?repo=; with Show at every project the Board asks for a project), and
 // names it; every change names it. One row filters every column by number or title,
 // priority, area and label and sorts it by priority, number or time in the column, the choices but the text kept in the
@@ -775,7 +775,7 @@
     // The Overview says when the loop is paused, or the guard has paused it: the pause is in Pause and stop, which
     // counts it, once.
     attention: id === LOOP ? (d) => (d.state === 'paused' || d.state === 'paused by guard' ? 1 : 0) : undefined,
-    isEmpty: (d) => d.repo === null && !(Array.isArray(d.checkRuns) && d.checkRuns.length) && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
+    isEmpty: (d) => d.repo === null && !(Array.isArray(d.checkRuns) && d.checkRuns.length) && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(noLoop(ctx)); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the Board panel', message)); },
     render: render(id),

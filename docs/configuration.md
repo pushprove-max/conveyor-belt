@@ -436,8 +436,10 @@ files with. It also looks in each `package.json` script and each shell script of
 and in the scripts that those scripts run. A `package.json` script can be in another folder, named by `--prefix`,
 `-C`, `--dir`, `--cwd` or a `cd` before it. A runner counts only where a command runs it: as the command itself, or
 after `npx`, `bunx`, `pnpx`, `npm`, `pnpm`, `yarn` or `bun` (with `exec`, `x` or `dlx`), `uv run`, `poetry run`,
-`pipenv run`, `pdm run`, `hatch run` or `python -m`. A runner that a comment or a message (`echo`) names does not
-count. A command that goes on to the next line with `\` counts as one line. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
+`pipenv run`, `pdm run`, `hatch run` or `python -m`. A runner also counts after a shell script of your project
+that runs its own arguments (`"$@"`), such as `scripts/with-lock.sh node --test`, and after `env` with its options,
+such as `env -u NAME node --test`. A runner that a comment, a message
+(`echo`) or other quoted text names does not count. A command that goes on to the next line with `\` counts as one line. For each runner it finds, it copies the reporter into `.conveyor/reporters/`
 in your project and adds the reporter to `test.fileCommand`:
 
 - node:test: `NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout"`
@@ -513,6 +515,18 @@ project limits. The raise stays until you give the issue a new value with `--usd
 what the cards of the issue spent, says that amount, and does not give the card back. It also refuses when that amount
 is not known. At the raised limit, the reason says so, for example `stopped at the dollar limit of issue #12 (raised
 for this issue): its cards spent $31 of $30`.
+
+The rule `dayusd` sets a daily limit: near it, Conveyor starts no new card until the next day, unless you change the limit. Cards already in
+flight go on, so the day's spend can pass the limit. It is a whole number of dollars from 1 to 100000, or
+`off`. At first it is `off`. `conveyor.sh control rules dayusd=<dollars|off>` sets it. The day is the local day of the
+machine that runs Conveyor, from midnight. Today's spend is the cost of the steps of all the project's cards that
+ended today, also the cards that `conveyor.sh retry` took out of the records, at the same list prices as the other
+limits. A step with no price is not counted, and the log of the loop says so.
+
+When today's spend is 90% or more of the daily limit, Conveyor starts no new card: no issue, review follow-up or split
+part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily
+limit`. A card that is already in flight goes on with its sessions and can land. Picks start again the next day, or
+when you raise the limit or set it to `off`.
 
 ## Split large issues
 
@@ -627,7 +641,7 @@ example a fix card of a red main, are not counted.
   it filed them, the next card of the issue does this when it starts, with each setting of Split large issues, or
   Conveyor blocks that card. It does this only for the new slices whose text names the card that stopped. An earlier
   slice that is still open or that you opened again, or another slice that you edited to take the same files, does not
-  get the hold. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
+  get the hold. This is also true if you changed the slice number in its first line. The `grown` line names the closed slices in `withdrawn`. Conveyor files no slice, and the
   change stays whole, in these conditions: it cannot read the open follow-ups of the issue, an earlier slice also
   takes a file that is not in the change, an issue that has `Depends on:` an earlier slice cannot get `Depends on:` the
   issue, or it cannot close an earlier slice. If Conveyor cannot hold the new slices
@@ -636,14 +650,16 @@ example a fix card of a red main, are not counted.
   does not confirm that it closed a new slice, Conveyor blocks the card.
 
 A card can start after an earlier card of the issue stopped while it filed slices. If a slice that the stopped card
-filed is still open and takes files of the change, and the card files no slices of its own, Conveyor blocks the card
-before its review. This is true with each setting of Split large issues, also when the judge keeps the change. If you
+filed is still open and takes files of the change, Conveyor blocks the card before each review. This is true with each
+setting of Split large issues, also when the judge keeps the change, when the card files slices of its own for other
+files, and when a fix session adds such a file after the first review. If you
 rename the file heading of such a slice, it still counts, with the files that the stopped card planned for it. If
 Conveyor cannot find the files of such a slice, it counts all the same, and the blocked line tells you that its files
 cannot be read. A slice
 whose text no longer names the card that filed it also counts, with the files it lists now. When the stopped card
-recorded its plan, such a slice counts only if a line of its text still gives its place, such as "slice 1 of 2", and
-the stopped card planned that many slices. The blocked line names the slice and its files. Close the slice, and then retry the card.
+recorded its plan, such a slice counts if a line of its text still gives its place, such as "slice 1 of 2", and the
+stopped card planned that many slices. If no line gives its place as a number, the slice counts only if you opened it
+and it lists the same files as a slice that the stopped card planned. The blocked line names the slice and its files. Close the slice, and then retry the card.
 
 Conveyor does not count the files of a follow-up or of a fix card that has no issue.
 
@@ -1369,7 +1385,10 @@ kept text, and no place when a version after it was deleted. Until Conveyor has 
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no
 line counts. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
-removes a copy of your line, your copies still count while the text has that many copies. Split large issues also reads the text that you released, so it does not file parts from the
+removes a copy of your line, also a copy that was in the text you released, your copies still count while the text has that many copies. When a version is deleted
+from the edit history, Conveyor reads it and the next version as one save. If only someone else saved them, your copies
+still count. If you and someone else both saved them, or GitHub does not name who saved one, your copies from before
+them stop counting. Split large issues also reads the text that you released, so it does not file parts from the
 changed text. If you hold the issue after its card was picked, Split large issues does not split that card.
 `foreman status` shows the held
 issue as "changed by @<login> after your yes".
@@ -1449,7 +1468,10 @@ reply, met or not met), its fix rounds and the tests it ran (each file, with the
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
 Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`
 clears it, so the pack's value holds again. The rule Push on landing still
-decides when a push happens.
+decides when a push happens. The loop reads Push on landing and Land as again just before each push it starts. If
+you turn Push on landing off first, no loop push starts after that, also when you change Land as next. A push
+that already started (the Board shows "Getting the push ready" or a later push status) keeps the rules it read and
+can still send commits.
 
 ## Merge PR
 

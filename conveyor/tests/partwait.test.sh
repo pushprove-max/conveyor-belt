@@ -117,9 +117,10 @@ t_pwunread() {
     || fail "with A's last line unread, B was picked or blocked: $(cat "$T/$CASE/run.out") $(grep -F "$PWB" "$ST/cards.jsonl")"
 }
 
-# The split line of #7, which names A and B, with the slices <slices json>, appended to <file>.
+# The split line of #7, which names A and B, with the slices <slices json>, appended to <file>; with PWLABELS set (a
+# JSON value), its split holds those labels, as splitcards() prints them ({<id>: labels}).
 pwsplit() { # <the slices, a jq expression> <file>
-  jq -cn --arg a "$PWA" --arg b "$PWB" --argjson s "$(jq -cn "$1")" '{card: "c20261031T000000-main-7", issue: 7, step: "split", time: "2026-10-31T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main", split: {mode: "on", hash: "h", size: {doneWhen: 2, files: 4, areas: 1, chars: 900}, verdict: "split", why: "over the thresholds", slices: $s, filed: [], cards: [$a, $b]}}' >> "$2"
+  jq -cn --arg a "$PWA" --arg b "$PWB" --argjson s "$(jq -cn "$1")" --arg l "${PWLABELS:-}" '{card: "c20261031T000000-main-7", issue: 7, step: "split", time: "2026-10-31T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main", split: ({mode: "on", hash: "h", size: {doneWhen: 2, files: 4, areas: 1, chars: 900}, verdict: "split", why: "over the thresholds", slices: $s, filed: [], cards: [$a, $b]} + if $l == "" then {} else {labels: ($l | fromjson)} end)}' >> "$2"
 }
 # A <step> line of card <card>, with the fields <more json> too, appended to the card records.
 pwline() { # <card> <step> <more json>
@@ -169,6 +170,26 @@ t_pwrestorebad() {
   [ "$RC" = 1 ] && grep -qF 'the split line that names it is not of the shape' "$T/$CASE/run.out" && grep -qF 'c20261031T000000-main-7' "$T/$CASE/run.out" \
     && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] \
     || fail "retry $PWA --fresh with a split line of one slice for two cards was not refused, naming the line: exit $RC, $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the entry put back took its labels from the open-issue list, and #7, closed, is in none (setup '[]'),
+# so A came back with no area label, and the pick took it with that area set to never build (rules.never). Now its
+# labels are the ones the split line keeps for A (not B's), as splitcards() gave them to the parts.
+t_pwrestorelabels() {
+  PWLABELS="{\"$PWA\":[\"area:engine\",\"bug\"],\"$PWB\":[\"area:docs\"]}" pwgone "$PWSLICES"
+  [ "$RC" = 0 ] && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a) | .labels]' "$ST/testactions/cards.json")" = '[["area:engine","bug"]]' ] \
+    || fail "retry $PWA --fresh, #7 closed, did not put A back with the split line's labels: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+  loop control rules area:engine=off > /dev/null || fail "control rules area:engine=off failed"
+  pwpick
+  [ "$(cat "$T/$CASE/run.out")" = 'pick: ' ] || fail "the pick took a card with A's area:engine set to never build: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: split line labels of a shape no split writes (a part's labels a string) were put on the entry as they
+# were. It is refused with a line that names the split line, and no entry is added. The line is in the ended list,
+# which the record check (jq/check.jq) does not set a line aside from.
+t_pwrestorebadlabels() {
+  PWENDED=1 PWLABELS="{\"$PWA\":\"area:engine\"}" pwgone "$PWSLICES"
+  [ "$RC" = 1 ] && grep -qF 'the split line that names it is not of the shape' "$T/$CASE/run.out" && grep -qF 'c20261031T000000-main-7' "$T/$CASE/run.out" \
+    && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] \
+    || fail "retry $PWA --fresh with split line labels that are a string was not refused, naming the line: exit $RC, $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: once the archive run moved #7's split line to the ended list, `retry A --fresh` said A "has no card",
 # as the split line was looked for in the card records and the retried file alone. Now A's entry is put back from it.

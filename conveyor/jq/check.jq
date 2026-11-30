@@ -198,13 +198,15 @@ def ok: . as $r | (keys - known) == need
         and (.diff // {files: 0, added: 0, removed: 0} | type == "object" and keys == ["added", "files", "removed"] and all(type == "number"))
         # A split line (splitcheck(), lib/slices.sh): kept or split, the rule's setting, the issue's text and size,
         # the verdict and why, the slices of a split, the issues filed for them and whether they started held (On), the
+        # labels of each part made a card with no GitHub issue, by its id (splitcards(); partrestore() reads them), the
         # card whose unrecorded plan this card finished or ended (resumed), the answer that broke the rules, forced: true
         # when the check was made for an issue with two blocked cards. The plan: on the
         # start line of the filing, the split it files and whether its slices are cards with no GitHub issue. Replaces:
         # on the start line of a grown change's filing (growcheck()), the earlier slices it closes, each {n, files}; slices,
         # beside it, the slices it files, each {files} (growopen(), growleft()). Handed:
         # on a start line of a filing (growresume()), the slices that a card closed and stopped before it recorded, each
-        # {n, files}: the files of it whose holds and waits this card handed to the slices filed in their place.
+        # {n, files, to}: the files of it whose holds and waits this card handed to the slices filed in their place, and
+        # those slices (to, which a line written before it was recorded has not).
         # A card's pick (modelpick(), lib/modelpick.sh), on each of its lines from the pick on: its group, the
         # builder chosen, by whom, whether it is a trial, and the rule's setting; on a trial card, the pipeline files its
         # change touches (trialflag()), when there are any; on a card of a promoted group on the challenger
@@ -242,9 +244,11 @@ def ok: . as $r | (keys - known) == need
         and (.slices == null or (.step == "start" and .of == "file" and (.replaces | type == "array") and (.slices | type == "array" and length > 0
           and all(type == "object" and keys == ["files"] and (.files | type == "array" and length > 0 and all(type == "string"))))))
         and (.handed == null or (.step == "start" and .of == "file" and (.handed | type == "array" and length > 0
-          and all(type == "object" and keys == ["files", "n"] and (.n | type == "number") and (.files | type == "array" and length > 0 and all(type == "string"))))))
+          and all(type == "object" and (keys - ["to"]) == ["files", "n"] and (.n | type == "number") and (.files | type == "array" and length > 0 and all(type == "string"))
+            and ((has("to") | not) or (.to | type == "array" and length > 0 and all(type == "number")))))))
         and (.split == null or ((.result | IN("kept", "split")) and (.split | type == "object"
-          and (keys - ["slices", "filed", "cards", "held", "resumed", "answer", "forced"]) == ["hash", "mode", "size", "verdict", "why"]
+          and (keys - ["slices", "filed", "cards", "held", "resumed", "answer", "forced", "labels"]) == ["hash", "mode", "size", "verdict", "why"]
+          and ((has("labels") | not) or (.labels | type == "object" and all(type == "array" and all(type == "string"))))
           and (.resumed // "" | type == "string") and ((has("forced") | not) or .forced == true)
           and (.held // false | type == "boolean")
           and (.mode | IN("shadow", "on")) and ([.hash, .why, .answer // ""] | all(type == "string"))

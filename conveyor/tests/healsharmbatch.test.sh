@@ -46,6 +46,26 @@ t_harmbatch() {
     || fail "healsharmbatch filed no card of area:engine while the only card holding it, #100102, had landed in the card records but was open on GitHub (rc $RC): $(cat "$T/$CASE/run.out") $(hbatched)"
 }
 
+# Bug: the open check read the live card records alone, so once the archive run moved a landed batch card's lines to
+# the ended list, an issue GitHub had open again (reopened) held the area back for good, and no new harm card was filed.
+# The docs sweep (healssweep()) asks the same check.
+t_harmbatcharchived() {
+  setup '[]'; harmlist
+  loop control rules harmbatch=on > /dev/null || fail "control rules harmbatch=on was refused"
+  fx_in 'healsharmbatch'
+  [ "$RC" = 0 ] && [ "$(jq -r 'select(.id == "h00000000b1") | .batched' "$ST/selfheals.jsonl")" = 100101 ] \
+    || fail "healsharmbatch did not file the first harm batch #100101 (rc $RC): $(cat "$T/$CASE/run.out") $(hbatched)"
+  jq -cn '("picked", "landed", "pushed", "issue") as $s | {card: "c100101", issue: 100101, step: $s, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc", reason: "", repo: "main"}' >> "$ST/cards.jsonl"
+  fx_in 'ARCHIVE_DAYS=-1; archiverun'
+  ! grep -qF '"card":"c100101"' "$ST/cards.jsonl" && grep -qF '"card":"c100101"' "$ST/archive/ended.jsonl" \
+    || fail "archiverun did not move c100101's lines to the ended list (rc $RC): $(cat "$T/$CASE/run.out")"
+  # #100101 is open on GitHub (no closed-issues stub): reopened after its push.
+  jq -cn '{id: "h00000000b4", time: "2026-11-25T00:00:00Z", card: "c5", issue: 5, repo: "main", area: "area:engine", finding: "[P2] lib/a4.sh:4 a lost write", why: "parked at the cap", effect: "harm", from: "review"}' >> "$ST/selfheals.jsonl"
+  fx_in 'HEALSHARMED=$((SECONDS - 60)); healsharmbatch'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ "$(jq -r 'select(.id == "h00000000b4") | .batched' "$ST/selfheals.jsonl")" = 100102 ] \
+    || fail "healsharmbatch filed no card of area:engine while the only card holding it, #100101 (open on GitHub), had landed and its lines were in the ended list (rc $RC): $(cat "$T/$CASE/run.out") $(hbatched)"
+}
+
 # Bug: the area's first HEALSBATCHMAX (10) entries were the only ones offered, so ten entries waiting for a card not
 # yet landed hid the ready eleventh, and no card was filed.
 t_harmbatchwait() {

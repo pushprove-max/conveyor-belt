@@ -481,7 +481,7 @@ t_fullalonefile() {
   local w=$T/$CASE/wt got
   # fullalone() puts the worktree back to its commit first: a git checkout.
   mkdir -p "$T/$CASE" && git init -q "$w" || fail "the fixture could not be made"
-  got=$( eval "$(sed -n '/^fullalone() {/,/^}/p' "$SRC/lib/fulltest.sh")"
+  got=$( . "$SRC/lib/gitkeep.sh" && eval "$(sed -n '/^fullalone() {/,/^}/p' "$SRC/lib/fulltest.sh")"
     tests() { cp "$1.rerun" "$1.seen"; echo "$2" >> "$1.seen"; return 1; }
     fullalone "$w" '{"files":[{"file":"a.test"},{"file":"b.test"}],"passed":["c.test"]}' '{"file":"a.test","case":null}' test.main
     cat "$w.seen" )

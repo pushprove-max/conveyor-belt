@@ -3,6 +3,7 @@
 # request sends, the login's settings, the checks of a benchmark's arguments, the live feed, the compressed files and
 # the kept history.
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+import os  # already in the namespace run_part() gives, as json above
 import re
 import shlex
 import time  # already in the namespace run_part() gives, as json above
@@ -360,23 +361,87 @@ MAX_FOLLOWERS = 20
 # The feed sends each panel at most once in SEND_GAP seconds: a panel that changes again sooner is sent once, with its
 # newest data, SEND_GAP seconds after its last send.
 SEND_GAP = 1.0
+# The parts that hold every project of the host ({repo, ..., repos, others: {repo: the same part}}, dashboard_panels.sh):
+# the snapshot event holds only the shown project's (others empty), and declined no Self-heals list (heals). GET /part
+# gives the rest, one project's parts of one tab at a time (PART_TABS: the tab, then the parts it gives).
+PROJECT_PARTS = ('board', 'rules', 'tests', 'bench')
+PART_TABS = {'overview': ('board', 'rules'), 'rules': ('rules',), 'tests': ('tests',), 'bench': ('bench',), 'heals': ('declined',)}
+# The fields such a part has at its top for the whole host, beside the steered project's own: its project list, and
+# the Rules part's cores (the machine's reserved cores and test slots). Each project's data carries them.
+HOST_FIELDS = ('repos', 'cores')
+
+
+def part_data(p):
+    """A part's data when the part could be read ({error, data} with data an object), else None."""
+    return p['data'] if isinstance(p, dict) and isinstance(p.get('data'), dict) else None
+
+
+def one_project(d, repo):
+    """Project repo's data of a part's data d that holds every project, in the shape of the part itself: its host fields
+    (HOST_FIELDS, those d has) and no others. None when d holds no such project."""
+    if d.get('repo') == repo:
+        return dict(d, others={})
+    o = d.get('others')
+    if not isinstance(o, dict) or not isinstance(o.get(repo), dict):
+        return None
+    return dict(o[repo], **{k: d[k] for k in HOST_FIELDS if k in d}, others={})
+
+
+def shown_only(panels, repo=None):
+    """data.js's panels as the snapshot event sends them to a page that shows project repo (None: the part itself, the
+    project the Board steers): each part of PROJECT_PARTS with that project's data alone (one_project; the part itself
+    when it holds no such project), and declined with no heals. Every other part, and a part not read, as it is."""
+    out = dict(panels)
+    for k in PROJECT_PARTS + ('declined',):
+        d = part_data(out.get(k))
+        if d is not None and k == 'declined':
+            out[k] = dict(out[k], data={x: v for x, v in d.items() if x != 'heals'})
+        elif d is not None and 'others' in d:
+            out[k] = dict(out[k], data=(repo and one_project(d, repo)) or dict(d, others={}))
+    return out
+
+
+def part_of(panels, repo, tab):
+    """GET /part's panels for one project's tab (PART_TABS), each part in the snapshot event's shape: a project's part
+    as the shown project's is (its repos, no others); heals, the declined part's Self-heals list of every project (the
+    Self-heals tab lists each project's entries). A part that could not be read is given as it is. None when the
+    project is not one of the host's (the repos the parts of PROJECT_PARTS name), or a part does not hold it."""
+    lists = [part_data(panels.get(k)) for k in PROJECT_PARTS]
+    if not any(isinstance(d, dict) and isinstance(d.get('repos'), list) and repo in d['repos'] for d in lists):
+        return None
+    out = {}
+    for k in PART_TABS[tab]:
+        p, d = panels.get(k), part_data(panels.get(k))
+        if d is None:
+            out[k] = p if isinstance(p, dict) else {'error': f'data.js has no {k} part', 'data': None}
+        elif k == 'declined':
+            heals = d.get('heals')
+            out[k] = {'error': None, 'data': {'heals': heals}} if isinstance(heals, list) else {'error': 'the declined part has no Self-heals list', 'data': None}
+        elif (v := one_project(d, repo)) is not None:
+            out[k] = {'error': p.get('error'), 'data': v}
+        else:
+            return None
+    return out
 
 
 class Events:
     """One feed version's events as the bytes sent: each is encoded by the first follower that sends it and kept for
     every other follower of that version."""
 
-    def __init__(self, data, revs=None):
+    def __init__(self, data, revs=None, run=None):
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
-        self.data, self.revs, self.done, self.lock = data, revs or {}, {}, globals()['threading'].Lock()
+        self.data, self.revs, self.run, self.done, self.lock = data, revs or {}, run, {}, globals()['threading'].Lock()
 
     def event(self, kind, key=None):
         """The snapshot, a panel's event (key: its id) or the updated event, encoded once. The snapshot adds `revs`
-        (panel id -> rev) beside the panels, and a panel event its panel's `rev`: the panels keep data.js's shape."""
+        (panel id -> rev) beside the panels, and `revsRun`, the Feed's run they count in (revs of two runs name
+        different parts); a panel event its panel's `rev`: the panels keep data.js's shape. The snapshot (key: the
+        project the page shows, or None) holds only that project's parts (shown_only): the page asks GET /part for
+        another's."""
         with self.lock:
             if (kind, key) not in self.done:
                 d = self.data
-                body = (dict(d, revs=self.revs) if kind == 'snapshot' else
+                body = (dict(d, panels=shown_only(d['panels'], key), revs=self.revs, revsRun=self.run) if kind == 'snapshot' else
                         {'id': key, 'part': d['panels'][key], 'rev': self.revs.get(key), 'updatedAt': d.get('updatedAt')}
                         if kind == 'panel' else
                         {'updatedAt': d.get('updatedAt')})
@@ -397,6 +462,8 @@ class Feed:
         self.cond = threading.Condition()
         self.version, self.data, self.texts, self.events, self.seen = 0, None, None, None, None
         self.ranks = {}
+        # revs_run: names this Feed's revs, which count from 1 again in a server started again (Events, revsRun).
+        self.revs_run = os.urandom(8).hex()
         # read: each panel's text at the last load. texts: the text a follower was last sent, which lags read for a
         # panel held. sent: panel id -> time.monotonic() of its last send. gap: the seconds a panel waits after a send
         # before it is sent again; run() sets it to SEND_GAP, and a caller that only looks sends every change at once.
@@ -434,7 +501,7 @@ class Feed:
                 self.ranks[k] = self.ranks.get(k, 0) + 1
         revs = {k: self.ranks[k] for k in texts}
         with self.cond:
-            self.seen, self.data, self.events, self.read = key, data, Events(data, revs), texts
+            self.seen, self.data, self.events, self.read = key, data, Events(data, revs, self.revs_run), texts
             self.texts, self.version = self.publish(time.monotonic()), self.version + 1
             self.cond.notify_all()
 

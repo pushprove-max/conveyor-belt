@@ -48,6 +48,8 @@
 #   landed  cards: the cards that landed today, each with its review count, time, its start and tookSec (from the first
 #           pick-up of its work to the landing, the snapshot's totalSec), usd, its reviews in order (rounds, each with judge:
 #           what the judge made of it, as the snapshot gives it), its fixes (fix rounds), its track and testSkip (as belt's).
+#           count: every card of the day over the records (their snapshots' landedCount added up; cards holds only the
+#           newest each snapshot keeps), null when a record has none.
 #   release records: each record's repo, url (its repository's https address, else null), release (main's newest tag,
 #           the commits since it, the next version, whether main holds its notes, main's head, whether it releases
 #           with Conveyor), suites (its whole-suite runs) and suiteMachine (its control record's rule for where a release's suite
@@ -443,7 +445,8 @@ PANELS_JQ='
         behind: [$behind[] | {repo, at}],
         byRepo: ($R | map(.repo as $p | {key: .repo, value: {cap: (.snap.health.builderCap | if type == "number" then . else null end),
           building: (first($behind[] | select(.repo == $p) | .building | numbers) // null)}}) | from_entries)}} end),
-   landed: (if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed}} end),
+   landed: (if $R == null then {error: $cerr, data: null} else {error: null, data: {day: $R[0].snap.day, cards: $landed,
+     count: ([$R[].snap.landedCount] | if all(.[]; type == "number") then add // 0 else null end)}} end),
    # Release: the main of each record as its Release panel shows it, and its whole-suite runs (release and suites of
    # the snapshot; null from a snapshot from before them), with the address of its repository for the issue links.
    release: (if $R == null then {error: $cerr, data: null} else {error: null, data: {records: ($R | map({repo, url: .repoUrl, release: (.snap.release // null), suites: (.snap.suites // null), suiteMachine: (.snap.control.suiteMachine // null), suiteMode: (.snap.control.suiteMode // null)}))}} end),

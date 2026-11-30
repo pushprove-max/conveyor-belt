@@ -22,11 +22,11 @@ cardready() {
   # A change of lint policy (lintpolicy(), lib/lint.sh) needs the owner's yes too, with the rule Lint check on,
   # whatever the rule on visible changes says. The card that stops for it keeps the hash of its policy diff in its
   # .body (policy), and the yes covers that diff only (lintyes()): an approval line after that stop. A card that
-  # stops for a visible change as well stops once, its reason naming the policy files (pf) too. A main-red fix card
-  # is built from nothing on a retry (resumeplan()): its body is that of its entry's last given-back card (redwas()).
-  yesfrom='' ph='' pf=''; if lintrule; then
-    pb=''; [ -z "$from" ] || { pb=$fromk/$from.body; [ -e "$pb" ] || pb=$CARDS/$from.body; }
-    [ -n "$pb" ] || [ "$n" != 0 ] || { pb=$(prior 0 "$(redwas "$c")") && pb=$(jq -r --arg cs "$CARDS" 'select(.card != "") | if .kept != "" then .kept else $cs end + "/\(.card).body"' <<<"$pb"); } || pb=''
+  # stops for a visible change as well stops once, its reason naming the policy files (pf) too. The body is lintkept()'s. A stop for lint policy alone keeps the approval lines
+  # there were then (visibleyes): those after it are yeses to the policy alone, so the visible-change gate counts only the first (vy, visgate()), with Lint check off too, and never more than the issue holds now (nyes): a removed line is no yes.
+  yesfrom='' ph='' pf='' vy=''; pb=$(lintkept); [ -z "$pb" ] || ! jq -e 'objects' "$pb" >/dev/null 2>&1 || vy=$(jq -er 'if all(.policyyes, .visibleyes; . == null or (type == "number" and . >= 0 and . < 10000 and . == floor)) then .visibleyes // "" else error end' "$pb" 2>/dev/null) \
+    || { block "$c" "$n" "$wt" "lint: the body $pb, kept for the owner's yes, has a policyyes or visibleyes that is no count of approval lines, so nothing landed"; return; }
+  [ -z "$vy" ] || [ "$vrule" != on ] || [ "$vy" -le "$nyes" ] || vy=$nyes; if lintrule; then
     # The places of the diff are widened at least as far as in the hash the owner approved (lintpolicy()): all after
     # its hash, as a path in its widths can hold a space.
     ph=''; [ -z "$pb" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
@@ -42,7 +42,7 @@ cardready() {
   fi
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
   visgate || { block "$c" "$n" "$wt" "$err" post; return; }
-  [ -z "$pf" ] || { jq -c --arg p "$ph" '{body, policy: $p}' <<<"$issue" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
+  [ -z "$pf" ] || { jq -c --arg p "$ph" --arg v "$vy" "$SEE"'{body, policy: $p, visibleyes: (if $v == "" then approvals else $v | tonumber end)}' <<<"$issue" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
   # The trailers the pack requires of the files this change adds (commit.trailers): one session per card writes
   # those the card has not; still missing, the card blocks, never committing without them. A session that changed
   # the change or its trailers goes round to be reviewed again.
@@ -324,7 +324,9 @@ mainredhold() {
 # mainred(), which can be its own) is not one it fixes when another entry holds it too: else its own failure of
 # another entry's case would hold it. Only an entry whose fix card is open (redopen()) holds a case: one whose card
 # landed or closed stays in the record, but no card is left to fix a case that fails there again. Fails with 1 for
-# any other card, and when the record cannot be read (the card then waits for main, as before). Fails with 2, the
+# any other card, and when the record cannot be read (the card then waits for main, as before); but with 2 for a Tests
+# page card about the file of a case its run fails on main (redfix.sh redtacard()): the fix a Foreman files for main,
+# which no entry names, would wait for its own repair, and nothing would end that wait. Fails with 2, the
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
 # itself on its own entry's commit is for it to fix), for a run that stopped before some files ran (testfails()
 # notRun: rules.failfast, which a fix card's run does not keep: testrun.sh listcmd()) or in which a file did not
@@ -333,7 +335,9 @@ mainredhold() {
 # its file, named as the case, fails on main and another entry holds that file's name).
 redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
   local o=() l
-  [ "$2" = 0 ] && [ -z "$3" ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1 || return 1
+  if ! { [ "$2" = 0 ] && [ -z "$3" ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1; }; then
+    jq -r '.verdicts[]? | select(.verdict == "main") | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
+  fi
   jq -e '(.notRun // []) == [] and (.host // []) == [] and .timeout == null and (.stopped // []) == [] and (.ownLimit // []) == []' <<<"${5:-null}" > /dev/null 2>&1 || return 2
   while IFS= read -r l; do ! redopen "$l" || o+=("$l"); done < <(jq -r --arg c "$1" '[.reds[] | select(.card != $c) | .card // ""] | unique[]' "$MAINRED" 2>/dev/null)
   jq -re --arg c "$1" --slurpfile v <(printf '%s' "$4") --argjson o "$(jq -cn '$ARGS.positional' --args "${o[@]}")" '[.reds[] | select(.card == $c) | .cases[] | select(.by != $c) | .case] as $own
@@ -420,7 +424,8 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # all fail on main, but are its own to fix (redelse() 2, read as $? by the elif after its call), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
 # whose card it took before, its own or one that landed or closed (run.sh redfix()), so with no other landing under
-# way nothing would end that wait. Its failure goes to a fix round instead. A run with no result because a file did not
+# way nothing would end that wait. Its failure goes to a fix round instead, as does that of a Tests page card about the
+# file of such a case (redelse() 2): the Foreman's fix for main. A run with no result because a file did not
 # start for a problem of the host (voidrun()'s hostonly() reason, as no room in the temp space) is not counted among
 # the runs with no result in a row when the runner waited for room for each such file (hostwaited(): up to the host
 # file's testTmpWaitSec), as a block would keep the card in Needs you after the room comes back. One where a temp file
@@ -693,9 +698,16 @@ cardland() {
 }
 # Keep the issue body the card's last review read, in <worktree>.body, for the card that block() stops (keptway(): a
 # retry takes up its kept patch with no build and no review only on that body). None when the issue is not known.
+# The yes to a lint policy diff of the body the card resumed (lintkept()) goes with it: its hash, the count that yes is counted
+# from (policyyes, lintyes()) and its visibleyes (cardready()). Without them the next card asked again for a yes it had.
 keepbody() { # <worktree> <issue json>
-  [ -z "$2" ] || jq -c '{body}' <<<"$2" > "$1.body" 2>/dev/null || rm -f "$1.body"
+  local pb; [ -n "$2" ] || return 0; pb=$(lintkept); [ -n "$pb" ] && jq -e 'objects' "$pb" >/dev/null 2>&1 || pb=/dev/null
+  jq -c --slurpfile was "$pb" "$SEE"'{body} + (first($was[] | objects | select(.policy | strings) | {policy, policyyes: (.policyyes // approvals)} + (if .visibleyes == null then {} else {visibleyes} end)) // {})' <<<"$2" > "$1.body" 2>/dev/null || rm -f "$1.body"
 }
+# The kept body the lint gate reads the owner's yes from (cardready()), by card()'s from, fromk, n and c: the resumed card's (resumeplan()), or
+# for a main-red fix card, built from nothing on a retry, its entry's last given-back card's (redwas()). Nothing when none.
+lintkept() { local pb=''; [ -z "$from" ] || { pb=$fromk/$from.body; [ -e "$pb" ] || pb=$CARDS/$from.body; }
+  [ -n "$pb" ] || [ "$n" != 0 ] || { pb=$(prior 0 "$(redwas "$c")") && pb=$(jq -r --arg cs "$CARDS" 'select(.card != "") | if .kept != "" then .kept else $cs end + "/\(.card).body"' <<<"$pb"); } || pb=''; printf '%s' "$pb"; }
 # Whether the `Visible change approved:` lines of an issue ($2, its json) are those of the kept body ($1, a .body file),
 # in order, word for word. keptway() only counts them, so a condition edited in a line that was there shows only here.
 sameyes() { # <kept body file> <issue json>

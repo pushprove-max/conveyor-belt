@@ -292,8 +292,10 @@ restartcancel() {
 # its loop lives, by its count, or at 0 by its loop.json's (busy when that loop.json is not the loop's: its
 # cards are not known; a loop at 0, such as an idle `serve` started by hand, is not), and once its loop is gone,
 # while its run lock (the file's run) is held, unless that run lock is a record's own, which its record's look has read.
+# Such a file of a live loop counts for nothing while a newer slot file names that loop and its run lock (it restarted
+# under another name and no longer writes the file), or while no process holds its run lock (no card is on it).
 restartbusy() {
-  local recs r m _e s n k p t f u gone out='' seen=$'\n' runs=$'\n'
+  local recs r m _e s n k p t f g gp gt gu u gone out='' seen=$'\n' runs=$'\n'
   recs=$(projects) || return 1
   while IFS=$'\t' read -r r m _e; do
     [ -n "$r" ] || continue
@@ -319,6 +321,18 @@ restartbusy() {
     # Split on \037, as roomed() reads it: read joins tabs around an empty field.
     IFS=$'\037' read -r p t k u <<<"$(jq -r '[.pid, .started, .running, .run] | map(if . == null then "" else tostring end) | join("\u001f")' "$f" 2>/dev/null)"
     if p_alive "$p" "$t"; then
+      # A loop restarted on new code keeps its pid (turnrestart(), lib/run.sh) and can take another name (REPO,
+      # lib/paths.sh) and state folder (ST): its old file, which it no longer writes, keeps the count it had. What
+      # holds: a card holds its loop's run lock until it ends (fd 8, run()), and one loop writes one file (MSLOT). So
+      # an older file of the same pid, start and run lock is left to the newer one, which counts that lock's cards
+      # (each adopted); and a run lock that no process holds has no card on it, whatever the file says. A run lock is
+      # the file its path names, as run() adopts by it (-ef): two paths of one file are one lock.
+      for g in "$MACH"/slots/*.json "$MACH"/slots/.*.json; do
+        [ -f "$g" ] && [ "$g" != "$f" ] && [ "$g" -nt "$f" ] || continue
+        IFS=$'\037' read -r gp gt gu <<<"$(jq -r '[.pid, .started, .run] | map(if . == null then "" else tostring end) | join("\u001f")' "$g" 2>/dev/null)"
+        [ "$gp" != "$p" ] || [ "$gt" != "$t" ] || [ -z "$u" ] || [ ! "$gu" -ef "$u" ] || continue 2
+      done
+      ! { [ -n "$u" ] && [ -e "$u" ] && ( flock -n 5 ) 5>>"$u"; } 2>/dev/null || continue
       # A slot at 0 leaves out a card that waits: the count is then the loop's own loop.json, beside its run lock
       # (SAYS, lib/paths.sh), read only when it is that same loop's and its running a whole number.
       n=''; [[ ! $k =~ ^[1-9][0-9]*$ ]] || n=$k

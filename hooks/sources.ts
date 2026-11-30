@@ -1013,11 +1013,15 @@ const loopText = (snap: Snap): string => snap.loops
 // card's old row beside the cards started since, which would count it twice. When now is unknown (a snapshot made where
 // the loop does not run has no loop.json to read), the count is health.building, then the belt's cards that take a slot:
 // never 0 for a count nobody knows. The Board counts it so only while the snapshot is behind its card records
-// (recordsNewer), not when only loop.json is newer.
+// (recordsNewer), not when only loop.json is newer. When not behind, the count is the larger of health.building and the
+// belt's cards that take a slot: health.building is the loop's count at its last write of loop.json, which a turn that
+// fills many slots leaves below the belt (slotCount(), BUILD MATRIX's count too).
+const slotCount = (l: Loop): number => (l.behind ? l.now ?? l.building ?? l.onBelt - l.landing
+  : l.building === null ? l.onBelt : Math.max(l.building, l.onBelt - l.landing))
 const beltCounts = (snap: Snap): string[] => {
   const capped = (l: Loop) => l.cap !== null && (l.behind ? l.now ?? l.building : l.building) !== null
   const one = (l: Loop) => {
-    const n = l.behind ? l.now ?? l.building ?? l.onBelt - l.landing : capped(l) ? l.onBelt - l.landing : null
+    const n = l.behind || capped(l) ? slotCount(l) : null
     if (n === null) return `${l.onBelt}`
     return l.cap !== null ? `${n} of ${l.cap}${l.landing ? `, ${l.landing} landing not counted` : ''}` : `${n}`
   }
@@ -1613,13 +1617,14 @@ const STEP_AT: Record<string, number> = { build: 0, review: 1, fix: 2, tests: 3,
 const markOf = (b: Belt) => (st: Step['state']): Seg => (st === 'now' && (b.waitsOn || b.waits) ? WAIT_MARK : MARK[st])
 const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st => st.state)
   : STEP_NAMES.map((_, i) => { const at = STEP_AT[b.step]; return at === undefined || i > at ? 'todo' : i < at ? 'done' : 'now' }))
-// While the snapshot is behind, the count is loop.json's now; when that is unknown, health.building, then the belt's
-// cards that take a slot (not those in Push), as in the head of ON THE BELT: never 0 for a count nobody knows. The
+// The count is the head of ON THE BELT's (slotCount()): while the snapshot is behind, loop.json's now; when that is
+// unknown, health.building, then the belt's cards that take a slot (not those in Push): never 0 for a count nobody
+// knows. When not behind, the larger of health.building and the belt's cards that take a slot. The
 // loop's count of cards that wait follows, `· 2 waiting`, when it is above 0 and `wait` is on; with no count, none is shown.
 // Then, with `wait` on, the count of its cards that wait for the landing pull request (prWait), `· 2 wait for PR #1962`,
 // when it is above 0: they are off the belt, so not counted as building.
 const slotsOf = (l: Loop, wait = true) => {
-  const n = l.behind ? l.now ?? l.building ?? l.onBelt - l.landing : l.building ?? l.onBelt
+  const n = slotCount(l)
   return `${l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`}${wait && l.waiting ? ` · ${l.waiting} waiting` : ''}${wait && l.prWait && l.landingPr ? ` · ${l.prWait} wait for PR #${l.landingPr}` : ''}`
 }
 // A text with its waiting part (text(true)) where it fits `room` columns whole, else the text with none (text(false)):

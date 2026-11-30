@@ -142,6 +142,33 @@ t_progressnested() {
     || fail "setup on the test.fileCommand $fc did not name each package.json script that runs jest and vitest, once each, with the path from its folder: $out"
 }
 
+# Bugs: a runner run behind a wrapper script that runs its arguments (`with-suite-lock.sh node --test`) was not found,
+# in a script or in a package.json script; and the split at ; & | ignored quotes, so a quoted awk program that sets
+# `jest` and `vitest` was named as running them, and a message `echo "...; npm test"` as running the package.json
+# script test; and a wrapper after `env -u NAME` or `env -i NAME=value` was not read, as env was taken as the
+# command. Odd data: a wrapper by bash and by path, after env, from the folder of a package.json, a script that names a
+# runner in its arguments but does not run them, and a quoted program over two lines.
+t_progresswrapped() {
+  local out cmd fc='bash scripts/test-files.sh' want
+  sample; mkdir -p "$S/scripts" "$S/web" "$S/infra" || fail "the folders"
+  printf '%s\n' '#!/usr/bin/env bash' 'exec flock "${TMPDIR:-/tmp}/suite.lock" "$@"' > "$S/scripts/with-suite-lock.sh" \
+    && printf '%s\n' '#!/usr/bin/env bash' 'echo "mode $1"' > "$S/scripts/not-wrap.sh" \
+    && printf '%s\n' 'case "$1" in' '  web/*) cd web && npm run test:unit -- "${1#web/}" ;;' \
+      '  infra/*) env -i PATH="$PATH" bash scripts/with-suite-lock.sh npx jest "$1" ;;' '  *.mode) scripts/not-wrap.sh vitest ;;' \
+      '  *) env -u SUITE_NAME_PATTERN scripts/with-suite-lock.sh node --test "$1" ;;' 'esac' 'bash scripts/red-proof.sh "$1"' > "$S/scripts/test-files.sh" \
+    && printf '%s\n' 'echo "no tests ran; npm test runs them all" >&2' "awk 'BEGIN { jest = 1; vitest = 2 }" "  END { print jest | \"cat\" }' /dev/null" \
+      > "$S/scripts/red-proof.sh" \
+    && echo '{"scripts": {"test:unit": "../scripts/with-suite-lock.sh vitest run"}}' > "$S/web/package.json" \
+    && echo '{"scripts": {"test": "jest --ci"}}' > "$S/package.json" || fail "the scripts"
+  progsetup "$fc" --test-progress no; progfile "$fc"
+  want='NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout" '$fc
+  [ "$cmd" = "$want" ] || fail "setup on the test.fileCommand $fc, whose script runs node --test behind with-suite-lock.sh, did not prefix the node reporter: $cmd; $out"
+  grep -qxF 'conveyor: scripts/test-files.sh runs jest, which setup does not change: add --reporters=default --reporters=./.conveyor/reporters/jest.cjs to its jest command there, so cards show case progress' <<<"$out" \
+    && grep -qxF 'conveyor: the web/package.json script test:unit runs vitest, which setup does not change: add --reporter=default --reporter=../.conveyor/reporters/vitest.mjs to its vitest command there, so cards show case progress' <<<"$out" \
+    && [ "$(grep -c ' runs \(jest\|vitest\),' <<<"$out")" = 2 ] \
+    || fail "setup on the test.fileCommand $fc did not name only the wrapped jest in scripts/test-files.sh and the wrapped vitest in web/package.json (not red-proof.sh's quoted awk program or message, not not-wrap.sh's argument): $out"
+}
+
 # Bugs: pytest got no case progress, or the plugin was not on the path pytest imports it from; --test-progress no
 # wired it all the same.
 t_progresspytest() {

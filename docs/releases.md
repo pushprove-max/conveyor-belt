@@ -228,7 +228,11 @@ always run on this machine. Only the release suite moves.
 
 The box needs bash 5.1 or later, jq and git. Conveyor connects with ssh and does not ask for a password, so set up an ssh
 key for the box first. The box needs no access to the repository and gets no GitHub token. Conveyor sends it the
-commit under test as a git bundle, and runs the pack's `worktree.setup` there after the checkout. When the commit
+commit under test as a git bundle, and runs the pack's `worktree.setup` there after the checkout. The bundle also
+holds the commit of `main` on the remote, as the release command last fetched it, and the checkout on the box keeps it
+as `origin/main` (the pack's `remote` and `defaultBranch`). Thus a suite that compares with `main` can run there. When
+the commit under test is the head of `conveyor/landing`, `origin/main` is `main` on the remote, not that head, also
+when your local `main` is at that head. When the commit
 has `.conveyor/test-machine.sh`, Conveyor runs that script on the box first, and runs it again only after the script
 changes. Use it to install what the tests need. A `# needs: <tool> [<version>]` line in it names each tool the suite needs, for the check below. The tool is the
 command the suite runs; the check does not read the version.
@@ -323,7 +327,8 @@ text has the `Release fix: <version>` line, whatever changed after. But if someo
 issue before a card starts, Conveyor holds the issue again, and it is not a fix. A closed issue is not held again, so
 it stays a fix. If Conveyor kept no copy of that text, the issue is
 not a fix. This occurs, for example, when you released the issue after it closed. If someone deletes such an issue on
-GitHub after Conveyor found it as a fix, it stays a closed fix. If Conveyor had not found it yet, it is not a fix, and
+GitHub after Conveyor found it as a fix, it stays a closed fix. If no card started it, it does not keep this limit
+on, and the run waits for you to run step 4 again. If a card started it, it keeps this limit on as any other fix does. If Conveyor had not found it yet, it is not a fix, and
 the loop log says so. When each
 fix card of the failed run has landed or closed, the loop starts only the fix card for a red `main`. This is also true
 when you close your own fix issue before a card starts it. A closed fix issue that someone outside the project opened,

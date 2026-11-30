@@ -971,6 +971,14 @@ q '.panels.cost.data.cards | .todayUsd == null and .perLandedUsd == null and .we
 answer "$P" "$P_URL" 1794000000 "$(jq -c 'del(.cost.cards)' <<<"$C")" "$C_URL" 0
 run
 q '.panels.cost.data.cards | .perCard == null and .weekUsd == 14' "a record with no per-card cost rows leaves them unknown; the totals are still given"
+# Bug: the Landed today tile counted the part's cards, which hold only the newest each snapshot keeps (SNAPKEEP), so a
+# day of 21 landings showed 20. The part's count adds up each record's landedCount; one record without it is unknown.
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.landedCount = 21' <<<"$C")" "$C_URL" 0
+run
+q '.panels.landed.data | .count == 22 and (.cards | length) == 2' "the landed part counts every card of the day (1 + 21), not the 2 kept cards"
+answer "$P" "$P_URL" 1794000000 "$(jq -c 'del(.landedCount)' <<<"$C")" "$C_URL" 0
+run
+q '.panels.landed.data | .count == null and (.cards | length) == 2' "a record with no landedCount leaves the landed count unknown, never the other record's alone"
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.queue = {next: null, held: null}' <<<"$C")" "$C_URL" 0
 run
 # Bug: filtered to the project whose issues were listed, the page still had no queue: the part held only the unknown
