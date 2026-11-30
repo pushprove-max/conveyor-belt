@@ -1451,7 +1451,10 @@ reply, met or not met), its fix rounds and the tests it ran (each file, with the
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
 Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`
 clears it, so the pack's value holds again. The rule Push on landing still
-decides when a push happens.
+decides when a push happens. The loop reads Push on landing and Land as again just before each push it starts. If
+you turn Push on landing off first, no loop push starts after that, also when you change Land as next. A push
+that already started (the Board shows "Getting the push ready" or a later push status) keeps the rules it read and
+can still send commits.
 
 ## Merge PR
 

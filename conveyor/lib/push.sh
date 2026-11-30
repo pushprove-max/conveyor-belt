@@ -131,9 +131,20 @@ pushlast() { # <card> <issue>
 # that lock, moves main before it writes each landed line: read outside it, main can be a landing that has no landed
 # line yet, so pushtests() runs none of that landing's linked test files and pushone() pushes it.
 mainsha() { locked git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null; }
+# pushone()'s rules, set in its la (Land as), or its pwhy and it fails: the loop's push reads them again, Push when a card
+# lands with Land as, from one read of the control record. pushturn() read the push rule in owed() before it read
+# pushbatch(), so a turn that spans the Board's saves (push off first, then Land as main and Push after a combined test
+# run off) started a push the rule no longer allowed, to the new Land as. Push now and Push landed (PUSHBY) push whether
+# the rule is on or off.
+pushrules() {
+  local cr
+  { cr=$(ctl 2>/dev/null) && la=$(landas "$cr"); } || { pwhy="the rule Land as could not be read (the pack's push.landAs or the control record)"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
+  [ -n "${PUSHBY:-}" ] || [ "$(jq -r '.rules.push' <<<"$cr")" != false ] \
+    || { pwhy="the rule Push when a card lands was turned off after this turn read it"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
+}
 pushone() { # <card> <issue> [<commit>]
   local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to nv='' ff=() fl='' ho='' pf plim=''; local -A said=()
-  la=$(landas) || { pwhy="the rule Land as could not be read (the pack's push.landAs or the control record)"; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
+  pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
     [ -z "$a" ] || ! a=$(git rev-parse -q --verify "$a^{commit}" 2>/dev/null) || before+=("$a")
@@ -302,9 +313,10 @@ remerge() { # <the commit that was pushed>
 pushed() { local s r b; read -r s r b 2>/dev/null < "$PUSHED" && [ "$r" = "$REMOTE" ] && [ "$b" = "$(pushto)" ] && echo "$s"; }
 # The rule "Land as" (docs/configuration.md): main, the push goes to the pack's branch; pr, it goes to LANDING, and one
 # pull request from there into the pack's branch collects the cards (landpr()). The control record's landAs, else the
-# pack's push.landAs. Fails when either cannot be read: a push to the wrong branch is not undone.
+# pack's push.landAs. Fails when either cannot be read: a push to the wrong branch is not undone. Given the control
+# record (pushrules(): read once with the push rule), it reads that one.
 LANDING=conveyor/landing
-landas() { local d x; packget push.landAs d && x=$(ctl 2>/dev/null) && x=$(jq -er --arg d "$d" '.landAs // $d' <<<"$x" 2>/dev/null) && echo "$x"; }
+landas() { local d x=${1:-}; packget push.landAs d && { [ -n "$x" ] || x=$(ctl 2>/dev/null); } && x=$(jq -er --arg d "$d" '.landAs // $d' <<<"$x" 2>/dev/null) && echo "$x"; }
 pushto() { local la; la=$(landas) || return 1; if [ "$la" = pr ]; then echo "$LANDING"; else echo "$BRANCH"; fi; }
 # The pull requests GitHub has open from LANDING into the pack's branch, as a JSON array of {number, url}, newest
 # first; or, when GitHub could not be asked, gh's error, and it fails. `gh pr list --head` matches the branch name in

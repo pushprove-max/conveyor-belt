@@ -589,6 +589,7 @@
 {"area": "push", "test": "serve.test.sh"}
 {"area": "push", "test": "pushmerge.test.sh"}
 {"area": "push", "test": "mergeclose.test.sh"}
+{"area": "push", "test": "pushrule.test.sh"}
 {"area": "push", "test": "prsync.test.sh"}
 {"area": "push", "test": "pushslot.test.sh"}
 {"area": "push", "test": "pushtests.test.sh"}
