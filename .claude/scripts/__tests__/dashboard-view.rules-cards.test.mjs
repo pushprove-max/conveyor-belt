@@ -73,7 +73,9 @@ test('Rules: with the open issues not listed, the cards with no GitHub issue sti
 test('Rules: text in backticks in a card title is a code span, with no backtick shown', () => {
   const w = shown(rules([card(1, 'Review follow-up of #3', { title: '[P2] `testpick()` takes a held card. It must not.' })]));
   const title = produced(w).querySelector('[data-card] .board-title');
-  assert.equal(title.textContent, '[P2] testpick() takes a held card. It must not.');
+  // The [P2] that leads it is a chip with no brackets since #2029.
+  assert.equal(title.textContent, 'P2 testpick() takes a held card. It must not.');
+  assert.deepEqual(Array.from(title.querySelectorAll('.chip[data-tag]'), (x) => x.dataset.tag), ['P2']);
   assert.deepEqual(Array.from(title.querySelectorAll('code.why-code'), (x) => x.textContent), ['testpick()']);
   // jsdom draws no layout, so that the title's sentences share its line can only be read from the rule of app.css.
   const css = readFileSync(new URL('../../dashboard/app.css', import.meta.url), 'utf8');

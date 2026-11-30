@@ -30,8 +30,8 @@ test('a page booted again with the same sessionStorage shows the draft, the Decl
   // Bug: a condition or a reason for a card waiting for the owner's yes was lost, while the answer was kept.
   type(a, yes(a, 'Condition for the yes to #12'), 'Only on Friday');
   type(a, yes(a, 'Why not, for #12'), 'Not this week');
+  panel(a, 'declined').querySelector('.tool.collapse').click();  // it starts closed on Overview, drawn only when open (#1973)
   assert.equal(declined(a).length, 5);
-  panel(a, 'declined').querySelector('.tool.collapse').click();  // it starts closed on Overview
   act(panel(a, 'declined'), 'list-more').click();
   assert.equal(declined(a).length, 10);
   // Bug: the focus stayed on the button, and a keyboard user had to find the first new row again.
@@ -39,7 +39,7 @@ test('a page booted again with the same sessionStorage shows the draft, the Decl
   type(a, filter(a), '21');
   assert.deepEqual(inCol(a, 'queue'), [21]);
 
-  const b = boot({ session });
+  const b = boot({ session, open: ['declined'] });  // a fresh page: Declined starts closed again (#1973)
   deliver(b, data());
   assert.equal(answer(b).value, 'Ship on Monday');
   assert.equal(yes(b, 'Condition for the yes to #12').value, 'Only on Friday');
@@ -106,7 +106,8 @@ test('Clear empties the kept Board filter', () => {
 // Bug: a browser whose storage refuses each call (a private window, a storage policy) would stop the page at start.
 test('a page whose sessionStorage throws on each call boots, draws every panel, and its lists still grow', () => {
   const no = () => { throw new Error('storage refused'); };
-  const w = boot({ session: { getItem: no, setItem: no, removeItem: no } });
+  // Each panel opened: a collapsed one is not drawn until it opens (#1973).
+  const w = boot({ session: { getItem: no, setItem: no, removeItem: no }, open: OVERVIEW });
   deliver(w, data());
   for (const id of OVERVIEW) assert.equal(state(w, id), 'ready', `${id} is drawn`);
   act(panel(w, 'declined'), 'list-more').click();
@@ -120,7 +121,7 @@ test('a page whose sessionStorage throws on each call boots, draws every panel, 
 // Bug: a list's length was kept under ?repo=, which "Every project" leaves set: the list of every project then showed
 // the length chosen for the one project picked last.
 test('a list length chosen with one project picked is not the length of the list of every project', () => {
-  const w = boot({ session: storage() }), d = data();
+  const w = boot({ session: storage(), open: ['declined'] }), d = data();  // Declined starts collapsed, drawn only when open (#1973)
   d.panels.machine.data.repos = ['sample', 'widgetshop'];
   deliver(w, d);
   pickProject(w, 'sample');

@@ -64,7 +64,7 @@ test('a landed card\'s Review 1 line opens to its two accepted findings, each wi
 test('Review 2 shows Review 3\'s answer on the E1 it restated, a Judge row for an unsorted finding and the filed follow-up of an outside one', async () => {
   const w = boot({ open: ['landed'] });
   const data = full(), card = data.panels.landed.data.cards[0];
-  const A2 = '[P1] [E1] lib/a.sh:4 The guard still skips an empty list. Proof: The new test passes `""`.';
+  const A2 = '[P1] [E1] lib/a.sh:4 The guard still skips an empty list. Proof: The new test gives it `""`.';
   const OUT = '[P2] lib/c.sh:2 The old reader drops a tab. Proof: It splits on spaces.', C = '[P2] lib/d.sh:1 A name reads badly. Proof: It says x.';
   const first = { round: 1, line: A };
   card.track = { ...card.track, records: [...((card.track && card.track.records) || []), { name: 'follow-ups filed', state: 'done', sec: 2, n: 1, outside: [{ finding: OUT, issue: 100101 }] }] };

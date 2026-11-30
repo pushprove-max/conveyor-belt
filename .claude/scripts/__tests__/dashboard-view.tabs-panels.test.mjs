@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { VIEW, clone, iso, T0, boot, deliver, full, panel, state, order, act, cases, settle, CONTROL } from './dashboard-view.helpers.mjs';
+import { VIEW, clone, iso, T0, boot, bootOpen, deliver, full, panel, state, order, act, cases, settle, CONTROL } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -36,7 +36,7 @@ const framed = (w) => order(w).map((id) => {
 // open issues are on Overview. Bug (#1885): the presets were four panels below the rules; they are one, Presets, first.
 const RULES_PART = ['rules-presets', 'rules', 'rules-prices'];
 test('Rules: the tab is four panels in the order the docs give, Model prices its own, each with its own section', () => {
-  const w = boot({ tab: 'rules' });
+  const w = bootOpen('rules');  // each panel opened: a collapsed one (Projects and Foremen) is not drawn until it opens (#1973)
   const d = full();
   d.panels.rules.data.prices = { builtIn: [{ model: 'claude-opus-5-5', input: 4, output: 20, cacheRead: 0.2 }], overrides: {} };
   deliver(w, d);

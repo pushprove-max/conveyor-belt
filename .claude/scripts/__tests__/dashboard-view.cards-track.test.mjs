@@ -330,7 +330,7 @@ test('no view prints an estimate of time, on any tab, for a card long in its ste
 });
 
 test('a card shows its time in the step, its start and its overall time so far', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   data.panels.belt.data.cards[0].track.files = { run: 3, of: 12 };
   deliver(w, data);
@@ -452,7 +452,7 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
   assert.match(css, /\.tl-item\[data-state="failed"\] \.tl-bar \{ background: var\(--bad\); \}/);
   // A landed card: its steps end at its landing, and none pulses. Its tests began 10 minutes after its last review
   // ended (a pause, as when a review is restarted): the pause is a gap on the axis, never a step stretched over it.
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   const done = [...steps, { name: 'tests passed', state: 'done', sec: 120, at: at(2760) }, { name: 'landing', state: 'done', sec: 30, at: at(2790) }, { name: 'pushed', state: 'done', sec: 5, at: at(2795) },
     { name: 'issue not closed', state: 'failed', sec: 5, at: at(2800), why: 'permission denied' }, { name: 'follow-ups filed', state: 'done', sec: 9, at: at(2809), n: 4 }];
@@ -490,7 +490,7 @@ test("a judge's bar shows the judge's own seconds, and the time in steps counts 
     { name: 'building', state: 'done', sec: 600, at: at(610) }, { name: 'judge', state: 'done', sec: 290, at: at(910) },
     { name: 'review 1 (GO)', state: 'done', sec: 300, at: at(910), counts: counts(0, 0, 0, 0) },
     { name: 'tests passed', state: 'done', sec: 60, at: at(1150) }, { name: 'landing', state: 'done', sec: 30, at: at(1180) }];
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records });
   deliver(w, data);

@@ -18,7 +18,8 @@ const ACTION = {
   'login.js': ["byId(on ? 'login-code-input' : 'login-secret')", '(user.value ? secret : user)', 'secret', 'input', 'input', "byId('login-code-input')"],
   'panels/metrics.js': ['again'],
   'panels/needs.js': ['acts[k].field'],
-  'panels/rules.js': ['again', 'all[all.length - 1]', 'all[0]'],
+  // The setup box's Tab wrap (all[0], all[all.length - 1]) went with the box: #1887 draws the setup in the page.
+  'panels/rules.js': ['again'],
   'panels/tests.js': ['items[(at + step + items.length) % items.length]'],
 };
 

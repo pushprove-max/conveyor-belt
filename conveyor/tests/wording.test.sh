@@ -22,8 +22,11 @@ t_wording() {
     && ! grep -q '^Angle' <<<"$r" || fail "the review wording: $r"
   # Bug (#779): a review is not told to raise a proxy test (other test files, the real loop, polling) with no comment
   # saying why as a low finding.
-  grep -qF 'Proxy tests: a test the change adds or changes that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds, with no comment beside it that says what a direct check cannot show, is a low finding (P3).' <<<"$r" \
+  grep -qF 'Proxy tests: a test the change adds or changes that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds, with no comment beside it that says what a direct check cannot show, is a low finding (P3), or a medium one (P2) when it is also a slow or leaky test.' <<<"$r" \
     || fail "the review wording lacks the direct-check rule: $r"
+  # Bug (#2069): a review rates an avoidable slow or leaky test (a Keep tests fast rule broken) low, so it never holds.
+  grep -qF 'with no comment beside it that shows only the slow path catches the bug, is a medium finding (P2).' <<<"$r" \
+    && grep -qF 'breaks a Keep tests fast rule of the card rules' <<<"$r" || fail "the review wording does not rate a slow or leaky test P2: $r"
 }
 
 # Bugs: the pack's review.wording is not read, or a file with a section missing is used anyway (the command must

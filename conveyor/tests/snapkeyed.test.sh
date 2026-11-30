@@ -43,12 +43,13 @@ snapkeyed_fx() {
 # shows as $T; the wall-clock time and age, the free disk and the gh read mark, the test repo's commit shas (their
 # times), the engine's release tags (bench), Serena's install, the signed-in account's email (the user's home), and
 # the test slots held now and the pool's size and kept cores (testSlots, health.cores: other runs and this machine's cores).
-# The fields added after the golden sha below was taken (controlNewer, needsYou.blocked[].waitsOn) are taken out too,
-# so the sha still proves only that the keyed lookups did not change the output.
+# The fields added after the golden sha below was taken (controlNewer, needsYou.blocked[].waitsOn, control.rules.dayusd,
+# health.unknownRecords, health.guard.said, belt[].followup) are taken out too, so the sha still proves only that the
+# keyed lookups did not change the output.
 snapkeyed_norm() {
   jq -S --arg t "$T/$CASE" 'del(.snapshotAt, .snapshotAge, .health.diskFreeKb, .health.ghRead, .release.head,
       .release.commits[].sha, .bench, .serena, .limits[].email, .testSlots, .health.cores, .controlNewer,
-      .needsYou.blocked[].waitsOn)
+      .needsYou.blocked[].waitsOn, .control.rules.dayusd, .health.unknownRecords, .health.guard.said, .belt[].followup)
     | walk(if type == "string" then split($t) | join("$T") else . end)'
 }
 

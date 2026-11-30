@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The hold while the owner scrolls (issue 1976, parts/app-hold.js): a live panel event, a feed snapshot and
-// arrangeSoon() wait until 200 ms pass with no scroll, then the newest of each is drawn and arrange() runs once; a
+// arrangeSoon() wait until 200 ms go by with no scroll, then the newest of each is drawn and arrange() runs once; a
 // click draws at once; each panel and row is contained for layout. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, clone, boot, panel, expand, deliver, settle, full, css, cssRule, cases } from './dashboard-view.helpers.mjs';

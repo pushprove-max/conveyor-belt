@@ -4,7 +4,7 @@
 // one unwrapped run of fixed-width digits (white-space: nowrap, tabular-nums), and the per-second update writes to no
 // other text. jsdom does no layout, so the rules are read from app.css, as the other Board layout tests do.
 import assert from 'node:assert/strict';
-import { css as raw, T0, iso, boot, panel, deliver, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
+import { css as raw, T0, iso, boot, bootOpen, panel, deliver, tick, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const css = raw.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -112,7 +112,7 @@ for (const [tab, expect] of [
   ['belt3d', ['.b3-lb', '.b3-ro', '.b3-row-min']],
 ]) {
   test(`the ${tab} tab: each text the per-second update writes is a live text`, () => {
-    const w = boot({ tab });
+    const w = bootOpen(tab);  // each panel opened: a collapsed one (Declined's .expires) is not drawn until it opens (#1973)
     deliver(w, data());
     // A closed "Every step" has no steps and is not retimed: its texts tick only while it is open.
     if (tab === 'overview') panel(w, 'belt').querySelectorAll('.more > details.track-detail').forEach((d) => openEvery(w, d));

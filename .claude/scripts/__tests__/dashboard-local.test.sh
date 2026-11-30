@@ -490,8 +490,9 @@ git -C "$UP" remote set-url origin "$ORIG"
 rm -f "$BIN/systemctl" "$OUT/update.json"
 
 # --- only what the script was asked for ---
+# The usage names --reviews since #2032 added it (a card's review findings).
 rc=0; env HOME="$T/userhome" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" bash "$DASH" --follow > "$T/usage.out" 2>&1 || rc=$?
-[ "$rc" = 2 ] && grep -qF 'usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]' "$T/usage.out" || fail "an argument the collector does not have is refused with its usage: rc=$rc $(cat "$T/usage.out")"
+[ "$rc" = 2 ] && grep -qF 'usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]' "$T/usage.out" || fail "an argument the collector does not have is refused with its usage: rc=$rc $(cat "$T/usage.out")"
 
 # --- the strip-down holds: the retired workflow is named nowhere in the collector, the page or their tests ---
 # Comments count as well as the page's text: a panel's comment (bench.js, on an arm checked on the default run
@@ -499,21 +500,36 @@ rc=0; env HOME="$T/userhome" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT"
 # "seat" is not on the list: it now names a card's builder, reviewer and judge (docs/board.md), not the retired workflow.
 # The collector's own tests are three files: this one, dashboard.test.sh and dashboard-cards.test.sh.
 RETIRED='\b([u]nits?|[p]ass(es)?|[m]erge queue|[c]hain)\b'
+# retired: the grep -n lines (<file>:<line>:<text>) on stdin that still name the retired workflow, the exemptions below
+# taken out. A word an exemption takes out becomes a space, so two parts left beside each other never form a word.
+retired() {
+  grep -v -E ':[0-9]+:\[[U]nit\]$' | grep -v -E '/dashboard-view\.(bench[^/]*|lint-rows\.test)\.mjs:[0-9]+:' \
+  | awk '{ p = $0; sub(/:[0-9]+:.*/, "", p); c = substr($0, length(p) + 1)
+      gsub(/[FfPp][Aa][IiSs][LlSs]-[Tt][Oo]-[Pp][Aa][Ss][Ss]/, " ", c); gsub(/\/[u]nits( pane|\.test\.tsx)/, " ", c)
+      if (p ~ /\/guide\.html$/) gsub(/[Uu][Nn][Ii][Tt][Ss]?|[Pp][Aa][Ss][Ss]([Ee][Ss])?/, " ", c); print p c }' \
+  | grep -i -E ":[0-9]+:.*$RETIRED" || true
+}
 found=$(grep -n -i -E "$RETIRED" "${DASH%.sh}"*.sh "$VIEW"/*.* "$VIEW"/panels/*.js "$SOURCE"/.claude/scripts/__tests__/dashboard.test.sh \
   "$SOURCE"/.claude/scripts/__tests__/dashboard-cards.test.sh "$SOURCE"/.claude/scripts/__tests__/dashboard-local.test.sh \
-  "$SOURCE"/.claude/scripts/__tests__/dashboard-view.*.mjs | grep -v -E ':[0-9]+:\[[U]nit\]$' \
-  | grep -v -E '/dashboard-view\.(bench[^/]*|lint-rows\.test)\.mjs:[0-9]+:' \
-  | awk '{ p = $0; sub(/:[0-9]+:.*/, "", p); c = substr($0, length(p) + 1)
-      gsub(/[FfPp][Aa][IiSs][LlSs]-[Tt][Oo]-[Pp][Aa][Ss][Ss]/, "", c); print p c }' \
-  | grep -i -E ":[0-9]+:.*$RETIRED" || true)
+  "$SOURCE"/.claude/scripts/__tests__/dashboard-view.*.mjs | retired)
+# The User Guide's exemption is for its "[u]nit" and "[p]ass" words only: a "[m]erge queue" or "[c]hain" in it still
+# fails, alone or beside an exempt word (the whole page was dropped before, so either went through).
+gin=$(printf '%s\n' "$VIEW/guide.html:1:a systemd [u]nit file, the /[u]nits pane, a test that [p]asses" \
+  "$VIEW/guide.html:2:the [m]erge queue" "$VIEW/guide.html:3:one [u]nit in a [c]hain" | tr -d '\133\135')
+gout=$(retired <<< "$gin")
+[ "$(grep -o -E 'guide\.html:[0-9]+:' <<< "$gout" | tr -d '\n')" = 'guide.html:2:guide.html:3:' ] || fail "the User Guide exemption kept the wrong lines of: $gin; got: $gout"
 # Exempt anywhere: SWE-bench's own names for a test's result, "fail-to-[p]ass" and "[p]ass-to-[p]ass", which the
 # Benchmarks panel shows (bench.js); a retired word beside them on the same line still fails.
+# Exempt anywhere: "/[u]nits pane" and its test "hooks/[u]nits.test.tsx", the Claude Code pane #2011 added, which is not
+# the retired workflow; a retired word beside them on the same line still fails.
 # Exempt: the Benchmarks tab's tests (dashboard-view.bench*.mjs). They check the tab's texts, which use SWE-bench's
 # own names for a test's result ("fail-to-[p]ass"), not the retired workflow; the tab's parts/ are not scanned either.
 # Exempt: the lint step's tests (dashboard-view.lint-rows.test.mjs). A lint command's result in the card's record is
 # "[p]ass", "findings", "error", "no files", "skipped: missing <tool>" or "skipped: missing <trigger file>, which main
 # added after the commit of this tree: ..." (conveyor/lib/lint.sh), shown as a chip, not the retired workflow; parts/
 # is not scanned.
+# Exempt on the User Guide page (guide.html), its "[u]nit" and "[p]ass" words only. It is the product's manual in
+# plain English: a systemd [u]nit file, the "/[u]nits" pane, a test that [p]asses; not the retired workflow.
 # Exempt: the service file's section header, a line that is only that header. Any other line still fails: the
 # header's text anywhere in a line used to exempt it, so this check's own line could hide a retired word beside it.
 [ -z "$found" ] || fail "the retired workflow is still named (the service file's own section header aside): $found"

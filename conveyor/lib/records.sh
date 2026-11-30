@@ -117,17 +117,19 @@ checkedunknown() { # <checked file> <sum>
 # The card records on stdin (a reader of $STATE itself: recs(), turncards()), less the lines the last check of them
 # ($STATE.checked) refused only for a name it does not know, as a reader of a copy drops them (check(), lib/views.sh).
 # A line it names is dropped only while this check still calls it unknown: a rewrite since (`retry`, a put-back) moves
-# lines, and the next check names them again. With none named, stdin passes as it is.
+# lines, and the next check names them again. With none named, stdin passes as it is. A reader that stops early
+# (turncards | head) gets no "Broken pipe" line in the log, as from stdb.
 skipunknown() {
   local m all pick nums drop
-  m=$({ read -r _; read -r m; echo "$m"; } < "$STATE.checked" 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
-    && [ "$(cksum < "$HERE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat; return; }
+  m=$({ { read -r _; read -r m; echo "$m"; } < "$STATE.checked"; } 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
+    && [ "$(cksum < "$HERE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
   nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \
     && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$HERE/jq/check.jq" \
       | awk -F'\t' 'NR == FNR { n[FNR] = $1; next } $3 == "unknown" { print n[$1] }' <(printf '%s\n' "$nums") -) || return 1
-  printf '%s' "$all" | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") -
+  # Both writers stay silent when the reader stops early (stdb, above): the 2>/dev/null at the end is awk's only.
+  { printf '%s' "$all"; } 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null
 }
 olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines retried; else cat -- "$READ_OLD"; fi; }
 # The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run

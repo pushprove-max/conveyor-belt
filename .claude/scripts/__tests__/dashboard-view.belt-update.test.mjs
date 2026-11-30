@@ -161,7 +161,7 @@ test('"Every step" holds no steps while closed, draws them and its earlier attem
 });
 
 // Bug it catches: the beat forced a layout each time (a read of offsetWidth between the class off and on) to restart
-// the animation. The restart now comes from a frame in which the style pass saw the class off from every chip.
+// the animation. The restart now comes from a frame in which the style step saw the class off from every chip.
 test('a beat of three running chips reads no offsetWidth and puts the class back two frames on', () => {
   const w = boot();
   const data = full();
@@ -180,7 +180,7 @@ test('a beat of three running chips reads no offsetWidth and puts the class back
   const beats = () => chips.filter((c) => c.classList.contains('beat')).length;
   assert.equal(beats(), 0, 'past its beat, the tick takes the class off from every chip');
   frame();
-  assert.equal(beats(), 0, 'still off in the next frame, so its style pass sees it off');
+  assert.equal(beats(), 0, 'still off in the next frame, so its style step sees it off');
   frame();
   assert.equal(beats(), 3, 'back on every running chip in the frame after');
   assert.equal(reads, 0, 'no forced layout for the beat');

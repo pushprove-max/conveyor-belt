@@ -76,20 +76,28 @@ corefinish() { # <p> <rules>
 
 # Bug: the test-speed rules lived in one project's own rules, so another project's cards wrote slow tests and their
 # reviews let them through. The core rules, which every project's cards and reviews are given with no setup, hold a
-# "Keep tests fast" section of three rules, each with its reason, and none holds a test file to a CPU budget, which no
+# "Keep tests fast" section of eight rules, each with its reason, and none holds a test file to a CPU budget, which no
 # file has (#349); a card's rules hold it whether or not the project adds rules of its own. The same rules hold the
 # hook refusals (corehooks), the context rules (corecontext) and the first and last rules (corefinish).
 t_speedrules() {
   local f=$SRC/rules/card-core.md s r p
   s=$(sed -n '/^Keep tests fast:$/,/^$/p' "$f")
-  [ "$(grep -c '^- ' <<<"$s")" = 3 ] && ! grep -qi 'budget' "$f" || fail "the core card rules have no Keep tests fast section of three rules, or name a CPU budget: $s"
+  [ "$(grep -c '^- ' <<<"$s")" = 8 ] && ! grep -qi 'budget' "$f" || fail "the core card rules have no Keep tests fast section of eight rules, or name a CPU budget: $s"
   # Bug: each rule added to the core grows the text every card, fix and review session reads on every turn; the core
-  # stays within 9000 bytes, so a new rule replaces words rather than adds a page.
-  [ "$(wc -c < "$f")" -le 9000 ] || fail "the core card rules ($f) are over 9000 bytes: $(wc -c < "$f")"
+  # stays within 10500 bytes, so a new rule replaces words rather than adds a page.
+  [ "$(wc -c < "$f")" -le 10500 ] || fail "the core card rules ($f) are over 10500 bytes: $(wc -c < "$f")"
+  # Bug (#2069): a card re-adds shell-wrapped module tests, host reads, state left for a worker pool, end-to-end replays
+  # or `sleep` polls, as no core rule asks for in-runtime, hermetic, pool-safe, checkpointed and barrier-synced tests.
   for r in 'No wrapper that only runs other tests again, and no second case of one behaviour' \
     'One fixture, render or build per file where the cases allow it' 'is split into one case per fixture' \
     'Use the project'"'"'s shared fast test helpers rather than the slow real thing, unless the test is about that thing' \
-    'call the function rather than run the whole program when only the function is under test'; do
+    'call the function rather than run the whole program when only the function is under test' \
+    'module in-process with its own test runner, never through a shell loop' \
+    'read no host file outside the repository or `$TMPDIR`' 'glob no broad folder to test one file' \
+    'at most one or two thin CLI smoke cases' 'import no helper from another test file' '`noCache: true` with a one-line reason' \
+    'restore the working folder, env, globals and timers, and stop its background children' \
+    'Use pre-built stage fixtures and direct calls where they exist; keep end-to-end runs for stage transitions' \
+    'Wait on an event barrier (FIFO, promise, channel) or a virtual clock where one exists, never a `sleep` poll'; do
     grep -qF -- "$r" <<<"$s" || fail "the Keep tests fast section does not say: $r"
   done
   # Each rule gives its reason after the rule: a colon, or ", as", inside its one line.
