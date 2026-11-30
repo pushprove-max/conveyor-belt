@@ -82,8 +82,10 @@ p_area() {
   CONVEYOR_TEST_LOG=$T/steplog ran > /dev/null
   # It says too what it selected out of how many: the runner, which changed, so all 3 cases, out of the 2 case files,
   # each a test file of its own (issue 214); why it ran (each changed file that selected it), and that it ran every
-  # case file (issue 517), each as a file it started (issue 584).
-  [ "$(cat "$T/rc")" = 1 ] && [ "$(tr '\n' '|' < "$T/steplog/test-changed.log")" = "TESTRUN files=1 of=2|TESTRUN cases=3 of=3|== conveyor/conveyor.test.sh|TESTRUN why	conveyor/conveyor.test.sh	the card changed conveyor/conveyor.test.sh|TESTRUN why	conveyor/conveyor.test.sh	the card changed conveyor/x.sh|TESTRUN whole-suite|TESTRUN nested	conveyor/conveyor.test.sh	conveyor/tests/a.test.sh|TESTRUN nested	conveyor/conveyor.test.sh	conveyor/tests/b.test.sh|-- FAIL conveyor/conveyor.test.sh|" ] \
+  # case file (issue 517), each as a file it started (issue 584); that the runner waited for its temp space and then
+  # started (TESTRUN wait, TESTRUN start: share_run, .conveyor/test-share.sh), so a run that ran out of time while it
+  # still waited does not name it as the file that ran out of time.
+  [ "$(cat "$T/rc")" = 1 ] && [ "$(tr '\n' '|' < "$T/steplog/test-changed.log")" = "TESTRUN files=1 of=2|TESTRUN cases=3 of=3|== conveyor/conveyor.test.sh|TESTRUN why	conveyor/conveyor.test.sh	the card changed conveyor/conveyor.test.sh|TESTRUN why	conveyor/conveyor.test.sh	the card changed conveyor/x.sh|TESTRUN whole-suite|TESTRUN wait	conveyor/conveyor.test.sh|TESTRUN start	conveyor/conveyor.test.sh|TESTRUN nested	conveyor/conveyor.test.sh	conveyor/tests/a.test.sh|TESTRUN nested	conveyor/conveyor.test.sh	conveyor/tests/b.test.sh|-- FAIL conveyor/conveyor.test.sh|" ] \
     && ok "the test step's log says what it selected, names each file as it begins and how it ended" || no "test step log: exit $(cat "$T/rc"): $(cat "$T/steplog/test-changed.log" 2>&1)"
 }
 
