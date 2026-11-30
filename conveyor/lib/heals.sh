@@ -737,12 +737,20 @@ healsexpiry() {
 # lock held changes nothing and tries at the next. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
 # leaves the fix to run again at the next turn, and the fix then finds none it already marked. It does not run while
 # <old cards> is not 0: the cards the loop adopted from the loop before it (took, run(), lib/run.sh) run the code they
-# started on, which can write a parked finding as self-heals after the fix ran. turnask() (lib/run.sh) calls it at each
-# turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
+# started on, which can write a parked finding as self-heals after the fix ran. Nor while the process a card's worktree
+# line names (p_alive()) runs on another commit than the loop's (RAN), whether or not the card has its landed line, as
+# capheals() writes after it: switchcode() (lib/card.sh) never moves a `land-branch` card to the loop's commit; nor while
+# an open card picked in the last hour names no process yet, or the records or processes cannot be read. turnask()
+# (lib/run.sh) calls it at each turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
 healsparked() { # <old cards>
-  local f=$SELFHEALS
+  local f=$SELFHEALS l o p t
   [[ ${1:-} =~ ^[0-9]+$ ]] || { echo "conveyor: healsparked was given '${1:-}', not a count of adopted cards" >&2; return 2; }
   [ ! -e "$HEALSPARKED" ] && [ "$1" = 0 ] || return 0
+  l=$(ps -A -o pid= | jq -Rn '[inputs | gsub(" "; "") | select(test("^[0-9]+$")) | {(.): 1}] | add // {}') || return 0
+  o=$(turncards | jq -rs --arg r "$RAN" --argjson l "$l" '[group_by(.card)[] | (map(select(.step == "worktree" and (.pid | type) == "number"
+    and (.started | type) == "string")) | last) as $w | if $w == null then select(all(.step | IN("landed", "closed", "blocked") | not)
+    and any(.[]; .step == "picked" and (.time | fromdateiso8601? // 0) > now - 3600)) | "starting" else select(($w.engine // "") != $r and $l[$w.pid | tostring]) | "\($w.pid)\t\($w.started)" end] | .[]') || return 0
+  while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"
   ( flock -n 9 || exit 0
     [ ! -e "$HEALSPARKED" ] || exit 0
     # FUCAP at any cap ($a, the number, $c): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
