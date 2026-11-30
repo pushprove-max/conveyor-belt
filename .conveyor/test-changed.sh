@@ -354,7 +354,7 @@ mapfile -t changed < <({ git diff --name-only HEAD; git ls-files --others --excl
 # tests, no records split, shellcheck, the plugin's validate when the change touches it), printing what they
 # find; exit 1 when one fails. In one-file mode in a test step they run once a tree (below), not on every run.
 checks() {
-local rc=0 scfiles scrc scout keep new f pv pvout moved pvhead pvmain pvp
+local rc=0 scfiles scrc scout keep new f pv pvout moved pvhead pvmain
 # First, the engine's unit cases of the changed files (conveyor/unit/unit.sh, issue 1620): they call the
 # functions alone and take milliseconds; the engine cases still run in the Test step. A failed case fails the checks.
 [ ! -f conveyor/unit/unit.sh ] || [ ${#changed[@]} = 0 ] || bash conveyor/unit/unit.sh "${changed[@]}" || rc=1
@@ -415,13 +415,14 @@ elif [ -n "$pv" ]; then
     if [ -n "$new" ]; then echo "$new"; else tail -n 20 <<<"$pvout"; fi
     rc=1
   fi
-  # The type errors validate reports as warnings (issue 617): validate also runs on HEAD's copy of hooks/, types/ and
-  # .claude-plugin/, and a type error the change has that HEAD's copy does not (or has more times than HEAD's) fails
-  # the run, named with its file, line and text. Errors are matched by file, TS code and message, not line and column,
-  # so moved lines are not new errors.
+  # The type errors validate reports as warnings (issue 617): validate also runs on HEAD's copy of the plugin, and a
+  # type error the change has that HEAD's copy does not (or has more times than HEAD's) fails the run, named with its
+  # file, line and text. Errors are matched by file, TS code and message, not line and column, so moved lines are not
+  # new errors. The copy is HEAD's whole tree, as `validate .` reads the worktree's: the mod imports files outside
+  # hooks/ and types/ (hooks/sources.ts a Board part, #2004), and validate of a copy without them stops at the import
+  # and checks no file, so each type error of the change read as new (#2065).
   pvhead=$(mktemp -d)
-  if mapfile -t pvp < <(git ls-tree --name-only HEAD -- hooks types .claude-plugin) \
-    && { [ ${#pvp[@]} = 0 ] || git archive HEAD -- "${pvp[@]}" | tar -x -C "$pvhead"; }; then
+  if git archive HEAD | tar -x -C "$pvhead"; then
     pvmain=$(claude plugin validate "$pvhead" 2>&1)
     # tserrs <root> <root>: each `❯ line <l>, column <c>: error TS<n>: <text>` line as <file>\t<line>\t<TS<n>: text>,
     # the file relative to the root validate ran on (given as it is and as its physical path).

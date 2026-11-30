@@ -239,9 +239,8 @@ snap alpha "$NEXTSNAP"; snap beta "$IDLESNAP"; stop; rc=$?
   || fail "for one wake of alpha and beta idle and alpha's #3 landed, with alpha's snapshot holding #5 to pick and beta's idle, the stop relayed (exit $rc): $(cat "$T/wake")"
 }
 
-cases=(released kept cap during both slow heldunread pinned lock unread two)
-cases=(released kept cap during arrived both slow pinned lock unread two)
-SEL=${*:-${cases[*]}}
+cases=(released kept cap during arrived both slow heldunread pinned lock unread two)
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 for c in $SEL; do ("t_$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
 wait

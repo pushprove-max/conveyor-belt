@@ -16,13 +16,18 @@ no() { echo "not ok - $1"; }
 
 # A scratch repo: the real script, the plugin's mod, types contract and manifest as they are here, an engine file in
 # an area, and a `claude` on PATH that notes each run in $R/runs and runs the real one (the check is Claude Code's own).
-# Every part's HEAD is the same commit, so the real validate of HEAD's plugin copy runs once here ($T/head): the
-# `claude` gives a directory with the same files that output, with its path put in, and runs the real one on any
-# other. $R/stub/claude only notes its runs, for the parts that check only whether the check runs.
+# Every part's HEAD is the same commit, so the real validate of HEAD's copy (its whole tree, as test-changed.sh makes
+# it) runs once here ($T/head): the `claude` gives a directory with the same files that output, with its path put in,
+# and runs the real one on any other. $R/stub/claude only notes its runs, for the parts that check only whether the check runs.
 CLAUDE=$(command -v claude) || { no "claude is not installed: the plugin's validate cannot be tested"; exit 1; }
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/lib" "$R/conveyor/tests" "$R/bin" "$R/stub" "$T/head"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
 cp -a "$ROOT/hooks" "$ROOT/types" "$ROOT/.claude-plugin" "$R/"
+# The files outside hooks/ the mod imports (hooks/sources.ts imports a Board part since #2004): a copy without them
+# fails validate at the import, which then checks no file (#2065).
+for f in $(sed -n "s#^import [^']*'\.\./\([^']*\.js\)'.*#\1#p" "$ROOT"/hooks/*.ts "$ROOT"/hooks/*.tsx | LC_ALL=C sort -u); do
+  mkdir -p "$R/${f%/*}" && cp "$ROOT/$f" "$R/$f" || { no "could not copy $f, which the mod imports"; exit 1; }
+done
 printf '%s\n' '{"area": "a", "file": "conveyor/lib/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 echo 'x() { :; }' > "$R/conveyor/lib/x.sh"; printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
 HC=$(cd "$T/head" && pwd -P)
@@ -35,7 +40,7 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$(dirname "$0")/../runs"' > "
 chmod +x "$R/bin/claude" "$R/stub/claude"
 printf 'runs\n' > "$R/.gitignore"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
-git -C "$R" archive HEAD -- hooks types .claude-plugin | tar -x -C "$HC" || { no "could not copy HEAD's plugin"; exit 1; }
+git -C "$R" archive HEAD | tar -x -C "$HC" || { no "could not copy HEAD's plugin"; exit 1; }
 "$CLAUDE" plugin validate "$HC" > "$HC.out" 2>&1; echo $? > "$HC.rc"
 grep -q "^Validating hooks: $HC/hooks/elements.ts" "$HC.out" || { no "HEAD's validate does not name its files: $(cat "$HC.out")"; exit 1; }
 # A kept value the mod adds: an atom it writes, `conveyor-belt.extra`.

@@ -1160,6 +1160,7 @@
   ],
   ".claude/hooks/lib/hook-fire-log.sh": [
     ".claude/hooks/__tests__/adversarial-review-gate.test.sh",
+    ".claude/hooks/__tests__/bash-guardrails-deadline.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-delimiter.refute.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-env-alias.refute.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-nice-wrapper.refute.test.sh",
@@ -1206,6 +1207,7 @@
     ".claude/hooks/__tests__/worker-ask-guard.test.sh"
   ],
   ".claude/hooks/lib/shell-words.sh": [
+    ".claude/hooks/__tests__/bash-guardrails-deadline.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-delimiter.refute.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-env-alias.refute.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-nice-wrapper.refute.test.sh",
@@ -1232,6 +1234,7 @@
   ],
   ".claude/hooks/lib/strip-quoted.sh": [
     ".claude/hooks/__tests__/adversarial-review-gate.test.sh",
+    ".claude/hooks/__tests__/bash-guardrails-deadline.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-delimiter.refute.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-env-alias.refute.test.sh",
     ".claude/hooks/__tests__/bash-guardrails-nice-wrapper.refute.test.sh",
