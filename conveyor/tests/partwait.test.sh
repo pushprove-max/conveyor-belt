@@ -156,6 +156,28 @@ t_pwrestore() {
   [ "$(cat "$T/$CASE/run.out")" = "pick: $(pwcard "$PWA") 0 false" ] && [ "$(pwcard "$PWA")" != "$PWA" ] && [ "$(pwcard "$PWB")" = null ] && [ -z "$(st "select(.card == \"$PWB\")")" ] \
     || fail "after the retry, the next turn did not pick A with B waiting on it: $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
 }
+# Bug it catches (#1914 F2): A, shut while queued and never picked, had its entry taken off and no card lines, so
+# `retry A --fresh` found nothing to give back and A dropped out of the queue, B waiting on it for good. The case runs
+# that input as it is: `shut A` on A never picked (#7 closed: setup '[]'), then `retry A --fresh`; the entry is back
+# from the split line, with its own id as its card, the next turn picks A, and B waits on it.
+t_pwrestoreunpicked() {
+  local out
+  setup '[]'; mkdir -p "$ST/testactions"
+  jq -cn --arg a "$PWA" --arg b "$PWB" '{cards: [
+    {title: "Part one", body: "Do a.", time: "2026-11-01T00:00:00Z", id: $a, card: null, label: "Split part of #7", parent: 7},
+    {title: "Part two", body: "Do b.\n\nDepends on: \($a)", time: "2026-11-01T00:00:01Z", id: $b, card: null, label: "Split part of #7", parent: 7}]}' > "$ST/testactions/cards.json"
+  pwsplit "$PWSLICES" "$ST/cards.jsonl"
+  out=$(loop shut "$PWA" 2>&1) || fail "shut $PWA of the part never picked failed: $out"
+  [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] && [ -z "$(st "select(.card == \"$PWA\")")" ] \
+    || fail "shut $PWA did not take off the entry of A, never picked, or wrote it card lines, so this case tests nothing: $out $(cat "$ST/testactions/cards.json")"
+  out=$(loop retry "$PWA" --fresh 2>&1) || fail "retry $PWA --fresh of the part shut before its first pick failed: $out"
+  grep -qF "card $PWA had no entry" <<<"$out" \
+    && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a) | {title, card}]' "$ST/testactions/cards.json")" = "$(jq -cn --arg a "$PWA" '[{title: "Part one", card: $a}]')" ] \
+    || fail "retry $PWA --fresh, after shut $PWA before its first pick, did not put A's entry back from the split line: $out $(cat "$ST/testactions/cards.json")"
+  pwpick
+  [ "$(cat "$T/$CASE/run.out")" = "pick: $(pwcard "$PWA") 0 false" ] && [ "$(pwcard "$PWB")" = null ] && [ -z "$(st "select(.card == \"$PWB\")")" ] \
+    || fail "after shut $PWA before its first pick and retry $PWA --fresh, the next turn did not pick A with B waiting on it: $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
 # Bug it catches: a plain `retry A` (no --fresh) of the part with no entry said it "has no card". Now it puts the entry
 # back too, as given back (its card A, so its next card starts from A's kept work), exits 0 and says A can be picked again.
 t_pwrestoreplain() {
