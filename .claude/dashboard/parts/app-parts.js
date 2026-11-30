@@ -47,15 +47,31 @@
   // its place as a code span. A title is read when it is plain text or only what fill drew of it (its sentence lines,
   // code spans and links: the Held group's cards with no GitHub issue, the Lanes preview); any other is left as drawn.
   const FILLED = 'span[class$="-line"], code, a';
+  // The nodes of a title fill drew from its sentence on (at: where the sentence starts in el's text), moved out of el:
+  // its code spans and its links to the repository kept, as fill's text has no backticks left to draw them again.
+  // Each sentence line is a title line, drawn in the title's line.
+  function saidOf(el, at) {
+    const walk = el.ownerDocument.createTreeWalker(el, 4), range = el.ownerDocument.createRange();
+    for (let n = walk.nextNode(), seen = 0; n; seen += n.data.length, n = walk.nextNode()) {
+      if (seen + n.data.length > at) { range.setStart(n, at - seen); break; }
+    }
+    range.setEnd(el, el.childNodes.length);
+    const said = h('span', 'title-said');
+    said.append(range.extractContents());
+    said.querySelectorAll('span[class$="-line"]').forEach((s) => { s.className = 'title-line'; });
+    return said;
+  }
   function findingTitle(el) {
     const plain = Array.from(el.querySelectorAll('*')).every((c) => c.matches(FILLED));
-    const m = plain ? TITLE.exec(el.textContent.trim()) : null;
+    const text = el.textContent, trimmed = text.trim(), m = plain ? TITLE.exec(trimmed) : null;
     if (!m) return;
     // The place as fill linked it (to the file in the repository) is kept, its code span drawn as the title's place.
     const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === m[2] && a.querySelector('code'));
     if (link) link.querySelector('code').className = 'why-code title-at';
-    el.replaceChildren(chip(m[1], m[1] === 'P0' || m[1] === 'P1' ? 'warn' : 'quiet'), ' ', fill(h('span', 'title-said'), m[3], null, new Set(), 'title'),
-      ' ', link || h('code', 'why-code title-at', m[2]));
+    // A title fill drew keeps its sentence's nodes; a plain one is drawn through fill here (no repository is known).
+    const at = text.length - text.trimStart().length + trimmed.length - m[3].length;
+    const said = el.children.length ? saidOf(el, at) : fill(h('span', 'title-said'), m[3], null, new Set(), 'title');
+    el.replaceChildren(chip(m[1], m[1] === 'P0' || m[1] === 'P1' ? 'warn' : 'quiet'), ' ', said, ' ', link || h('code', 'why-code title-at', m[2]));
     codeBlocks(el);
   }
   // A Metrics or Cost cell or step line of JOINED_MIN characters or more that joins its parts with " · " (else "; "):

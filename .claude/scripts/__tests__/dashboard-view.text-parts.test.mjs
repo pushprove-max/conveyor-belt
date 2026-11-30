@@ -126,6 +126,25 @@ test('Held and queued issues: a held card with no GitHub issue whose title is a 
   assert.deepEqual(parts(), want, `filtered by "held card": ${title().innerHTML}`);
 });
 
+// Bug it catches: fill had already drawn the held card's title, so its backticks were gone from its text, and the
+// finding's sentence was filled again from that text with no repository: `pick()` became plain text and the second
+// file lost its link. The sentence keeps the code span and the link fill drew.
+test("Held and queued issues: a finding title's sentence keeps its code spans and file links", () => {
+  const d = full(), title = '[P2] conveyor/lib/pick.sh:20 `pick()` ignores `conveyor/lib/control.sh:88`.';
+  d.panels.board.data.repoUrl = 'https://github.com/example/sample-project';
+  d.panels.board.data.cards = [{ card: 'c20261101T000000-sample-0', kind: 'Review follow-up of #12', title, priority: 'P2', held: true, waitsFor: [], rule: null }];
+  const w = boot({ list: ['board'] });
+  deliver(w, d);
+  const t = panel(w, 'board').querySelector('.board-group[data-group="cards"] .board-title'), said = t.querySelector(':scope > .title-said');
+  const at = `the title ${title}: ${t.innerHTML}`;
+  assert.equal(t.querySelector(':scope > .chip').textContent, 'P2', at);
+  assert.equal(said.textContent, 'pick() ignores conveyor/lib/control.sh:88.', at);
+  assert.deepEqual(Array.from(said.querySelectorAll('code'), (c) => c.textContent), ['pick()', 'conveyor/lib/control.sh:88'], at);
+  assert.equal(said.querySelector('a').href, 'https://github.com/example/sample-project/blob/HEAD/conveyor/lib/control.sh#L88', at);
+  assert.ok(Array.from(said.children).every((s) => s.className === 'title-line'), at);
+  assert.equal(t.querySelector(':scope > a code.title-at').textContent, 'conveyor/lib/pick.sh:20', at);
+});
+
 // Bug it catches: a card whose title is a review finding showed "[P1] path:line sentence" as raw text, its level and
 // place read only by eye. Its level is a chip, its sentence text and its place a code span, in On the belt and in the
 // Board; a title that is no finding stays its words.
