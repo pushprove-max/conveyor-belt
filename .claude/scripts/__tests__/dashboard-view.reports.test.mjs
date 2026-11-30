@@ -108,7 +108,7 @@ test('metrics: each bar carries its count, over the bar', () => {
 // first run of $1.20 (retried) and a second of $0.80 (engine case metricsruns), show the issue's $2.00 and 3 reviews,
 // its fixes and test runs over both runs, "2 runs" and the run's own $0.80 as "this run"; its cost row says it is 2 runs.
 test('metrics: a restarted card shows the total of its runs, "2 runs" and "this run"', () => {
-  const w = boot();
+  const w = boot({ open: ['cost'] });  // Cost starts collapsed, and is drawn only when open (#1973)
   const data = full();
   const own = { usd: 0.8, tokens: 400000, unpriced: 0, buildSec: 200, reviewSec: 400, fixSec: null, testSec: null, rebuildSec: null, landSec: null, runSec: 600, reviews: 1, fixes: 0, testRuns: 1 };
   data.panels.metrics.data.cards.unshift({ repo: 'sample', card: 'c10', issue: 9, title: 'Restarted', url: `${P}/9`, state: 'on the belt', at: iso(T0),

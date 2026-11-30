@@ -233,11 +233,15 @@
     const pad = pxOf(p.body, 'paddingBottom') || 16;
     c.max = `${Math.max(48, Math.ceil(c.rows[c.limit - 1].getBoundingClientRect().bottom - top + pad))}px`;
   }
+  // Panel p cut, its foot and its Show all written now, outside arrange(). The cut arrange() wrote last (p.cut) is no
+  // longer what the page shows, so it is cleared: else a later arrange() that plans that same cut again (Show all, then
+  // Show fewer) finds nothing changed and leaves this cut's foot in place.
   function clip(p) {
     const c = clipPlan(p);
     p.body.classList.toggle('scrolls', c.cut);
     clipMeasure(p, c);
     clipApply(p, c);
+    p.cut = undefined;
   }
   function clipApply(p, { want, open, n, limit, total, listCtl, cut, max, past }) {
     p.body.classList.toggle('scrolls', cut);

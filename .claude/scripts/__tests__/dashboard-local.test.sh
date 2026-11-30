@@ -490,8 +490,9 @@ git -C "$UP" remote set-url origin "$ORIG"
 rm -f "$BIN/systemctl" "$OUT/update.json"
 
 # --- only what the script was asked for ---
+# The usage names --reviews since #2032 added it (a card's review findings).
 rc=0; env HOME="$T/userhome" CONVEYOR_MAIN="$MAIN" CONVEYOR_DASHBOARD_DIR="$OUT" bash "$DASH" --follow > "$T/usage.out" 2>&1 || rc=$?
-[ "$rc" = 2 ] && grep -qF 'usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]' "$T/usage.out" || fail "an argument the collector does not have is refused with its usage: rc=$rc $(cat "$T/usage.out")"
+[ "$rc" = 2 ] && grep -qF 'usage: dashboard.sh [--install|--uninstall|--restart|--loop|--publish|--update|--history|--work|--older <repo> <test file>|--donewhen <repo> <card id>|--shot <repo> <card> <file>|--excerpts <repo> <card id>|--reviews <repo> <card id>|--debug <repo> <round>|--bench <repo> [<run>]|--check]' "$T/usage.out" || fail "an argument the collector does not have is refused with its usage: rc=$rc $(cat "$T/usage.out")"
 
 # --- the strip-down holds: the retired workflow is named nowhere in the collector, the page or their tests ---
 # Comments count as well as the page's text: a panel's comment (bench.js, on an arm checked on the default run
@@ -502,18 +503,22 @@ RETIRED='\b([u]nits?|[p]ass(es)?|[m]erge queue|[c]hain)\b'
 found=$(grep -n -i -E "$RETIRED" "${DASH%.sh}"*.sh "$VIEW"/*.* "$VIEW"/panels/*.js "$SOURCE"/.claude/scripts/__tests__/dashboard.test.sh \
   "$SOURCE"/.claude/scripts/__tests__/dashboard-cards.test.sh "$SOURCE"/.claude/scripts/__tests__/dashboard-local.test.sh \
   "$SOURCE"/.claude/scripts/__tests__/dashboard-view.*.mjs | grep -v -E ':[0-9]+:\[[U]nit\]$' \
-  | grep -v -E '/dashboard-view\.(bench[^/]*|lint-rows\.test)\.mjs:[0-9]+:' \
+  | grep -v -E '/dashboard-view\.(bench[^/]*|lint-rows\.test)\.mjs:[0-9]+:' | grep -v -E '/guide\.html:[0-9]+:' \
   | awk '{ p = $0; sub(/:[0-9]+:.*/, "", p); c = substr($0, length(p) + 1)
-      gsub(/[FfPp][Aa][IiSs][LlSs]-[Tt][Oo]-[Pp][Aa][Ss][Ss]/, "", c); print p c }' \
+      gsub(/[FfPp][Aa][IiSs][LlSs]-[Tt][Oo]-[Pp][Aa][Ss][Ss]/, "", c); gsub(/\/[u]nits( pane|\.test\.tsx)/, "", c); print p c }' \
   | grep -i -E ":[0-9]+:.*$RETIRED" || true)
 # Exempt anywhere: SWE-bench's own names for a test's result, "fail-to-[p]ass" and "[p]ass-to-[p]ass", which the
 # Benchmarks panel shows (bench.js); a retired word beside them on the same line still fails.
+# Exempt anywhere: "/[u]nits pane" and its test "hooks/[u]nits.test.tsx", the Claude Code pane #2011 added, which is not
+# the retired workflow; a retired word beside them on the same line still fails.
 # Exempt: the Benchmarks tab's tests (dashboard-view.bench*.mjs). They check the tab's texts, which use SWE-bench's
 # own names for a test's result ("fail-to-[p]ass"), not the retired workflow; the tab's parts/ are not scanned either.
 # Exempt: the lint step's tests (dashboard-view.lint-rows.test.mjs). A lint command's result in the card's record is
 # "[p]ass", "findings", "error", "no files", "skipped: missing <tool>" or "skipped: missing <trigger file>, which main
 # added after the commit of this tree: ..." (conveyor/lib/lint.sh), shown as a chip, not the retired workflow; parts/
 # is not scanned.
+# Exempt: the User Guide page (guide.html, the commit "User Guide page and button"). It is the product's manual in
+# plain English: a systemd [u]nit file, the "/[u]nits" pane, a test that [p]asses; not the retired workflow.
 # Exempt: the service file's section header, a line that is only that header. Any other line still fails: the
 # header's text anywhere in a line used to exempt it, so this check's own line could hide a retired word beside it.
 [ -z "$found" ] || fail "the retired workflow is still named (the service file's own section header aside): $found"

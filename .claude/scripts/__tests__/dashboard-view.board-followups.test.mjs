@@ -13,7 +13,7 @@ const fu = (card, title, over = {}) => ({ card, title, kind: 'Review follow-up o
 // issue that Conveyor picked, has the kind issue and is in review), one more that landed and waits for its push, and
 // a card that is no follow-up. 3 queued follow-up cards with no issue (c9-z held, c9-y pinned first by the control
 // record's order), c9-a again (it is on the belt: counted there once), 2 follow-up cards that cannot start (c9-r, that
-// a rule skips; c9-w, that waits on #20: pick passes both over), c9-h, held and skipped by a rule (E11: in neither
+// a rule skips; c9-w, that waits on #20: pick leaves both), c9-h, held and skipped by a rule (E11: in neither
 // group, and not counted held), a queued card of another kind, and #20, a queued
 // follow-up issue (full()).
 function snapshot(now = T0) {

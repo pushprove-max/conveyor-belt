@@ -30,7 +30,7 @@ test('Overview: with a snapshot of one project, the 14 panels in the order of th
   const closed = OVERVIEW_IDS.filter((id) => panel(w, id).dataset.collapsed === 'true');
   assert.deepEqual(closed, OVERVIEW_CLOSED, 'the 7 panels marked closed have data-collapsed="true", and no other');
   assert.equal(closed.length, 7);
-  // Queue forecast starts closed and a closed panel is not drawn: open it, or its empty body passes the check below.
+  // Queue forecast starts closed and a closed panel is not drawn: open it, or its empty body meets the check below.
   const body = expand(w, 'rules-produce').querySelector('.panel-body');
   assert.ok(body.querySelector('.rules-side'), 'Queue forecast, once opened, draws its forecast');
   assert.doesNotMatch(body.textContent, /What these rules produce/, 'Queue forecast does not repeat its old name inside');

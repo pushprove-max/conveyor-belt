@@ -77,7 +77,9 @@ test('a tick moves no finished bar, and a running bar that grows past a quarter 
 });
 
 test('the one-second tick moves the running bar and its time texts only: no node added, removed or moved, no height changed, no arrange', () => {
-  const w = boot();
+  // Under reduced motion: with motion on, the beat comes back on in a frame the tick asks for (belt.js, #1975), so
+  // "asks for no frame" below could not tell an arrange from it. The beat has its own case (cards-track).
+  const w = boot({ reducedMotion: true });
   deliver(w, belt3());
   timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
   reading(w, 'belt');
@@ -151,7 +153,7 @@ test('a refresh that adds a step to an open timeline keeps it open and the reade
 // Landed today draws its rows anew from each new part: an open "Every step" there was closed by each refresh that
 // changed the panel. Needs you keeps its rows.
 test('"Every step" on Landed today and Needs you stays open through a refresh', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   const done = trackOf('++++++', '', { at: null, since: null, records: [...clone(DONE), { name: 'tests passed', state: 'done', sec: 5, at: at(1000) }] });
   data.panels.landed.data.cards.forEach((c) => { c.track = clone(done); });

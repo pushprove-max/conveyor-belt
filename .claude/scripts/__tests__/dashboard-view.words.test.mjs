@@ -17,7 +17,7 @@ test('settings the build machine could not read: Rules, the Board and Projects s
   d.panels.rules.data.control = null;
   d.panels.board.data.state = 'control record unreadable';
   Object.assign(d.panels.machine.data.projects[0], { state: 'control record unreadable', mode: null });
-  const r = boot({ tab: 'rules' });
+  const r = boot({ tab: 'rules', open: ['machine'] });  // Projects starts collapsed, and is drawn only when open (#1973)
   deliver(r, d);
   assert.equal(rulesP(r).querySelector('.rules-side .warn-note').textContent,
     "Conveyor could not read its settings on the build machine. You cannot see or change the rules here, and Conveyor picks no new card. Run Conveyor's control command on the build machine: it says what is wrong.");

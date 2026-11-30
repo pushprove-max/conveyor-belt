@@ -45,7 +45,7 @@ test('Restore default layout says beside it that it is this browser only', () =>
 // and a cut push failure were only in hover text, which a phone never shows: "now: Bash…" read as "no…" with no way
 // to open it. A tap now opens the words under the item; a second tap, a tap elsewhere or Escape closes them.
 test('a step pill, a fix label, a cut "now:" line and a push failure open their full words on a tap, and close again', () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full(), action = `Bash timeout 600 node --test ${'.claude/scripts/__tests__/dashboard-view.layout.test.mjs '.repeat(4)}`;
   const card = data.panels.belt.data.cards[0];
   card.live = { turns: 4, lastOutputAt: new Date(w.clock - 4000).toISOString(), action };
@@ -171,7 +171,7 @@ test('the stopped loop\'s phone note names Resume and says nothing of the disabl
 
 // Bug (#15): a lane not landing named fast-lane.sh, a script the plugin does not ship; the command is conveyor.sh lane land.
 test('a lane that is not landing names the command that lands it', () => {
-  const w = boot();
+  const w = boot({ open: ['lanes'] });  // Lanes starts collapsed, and is drawn only when open (#1973)
   const data = full();
   data.panels.lanes.data.records[0].fast.landing = { state: 'none' };
   deliver(w, data);

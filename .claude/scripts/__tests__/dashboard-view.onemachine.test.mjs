@@ -4,7 +4,7 @@
 // that the build machine was on, and Health said "this project must name its build machine", on an install that has
 // none. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, state, deliver, full, cases, OVERVIEW } from './dashboard-view.helpers.mjs';
+import { boot, bootOpen, panel, state, deliver, full, cases, OVERVIEW } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const one = () => {
@@ -15,7 +15,7 @@ const one = () => {
 const overviewText = (w) => OVERVIEW.map((id) => panel(w, id).textContent).join('\n');
 
 test('One machine: every Overview panel shows its data, Health shows this machine, and no text names a build machine', () => {
-  const w = boot();
+  const w = bootOpen('overview');  // each panel opened: a collapsed one is not drawn until it opens (#1973)
   deliver(w, one());
   for (const id of OVERVIEW) assert.equal(state(w, id), 'ready', `${id} shows its data`);
   const row = panel(w, 'health').querySelector('dt[data-check="This machine (devbox)"]');

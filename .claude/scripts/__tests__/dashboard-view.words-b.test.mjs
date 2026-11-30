@@ -244,7 +244,7 @@ const noPartData = (tab) => () => {
   const w = boot({ tab });
   deliver(w, d);
   for (const [id, text] of PART_HELP[tab]) {
-    // All open issues starts closed and a closed panel is not drawn: open each panel, or an undrawn body passes.
+    // All open issues starts closed and a closed panel is not drawn: open each panel, or an undrawn body meets the check.
     assert.ok(Number(expand(w, id).dataset.renders) > 0, `#panel-${id} is drawn`);
     assert.ok(!lines(w, id).includes(text), `#panel-${id} (${panel(w, id).dataset.state}) has no line "${text}": ${JSON.stringify(lines(w, id))}`);
   }

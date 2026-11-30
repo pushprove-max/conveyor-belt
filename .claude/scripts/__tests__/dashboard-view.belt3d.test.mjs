@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, OVERVIEW_IDS, boot, panel, state, order, settle, deliver, next, tick, full, tabBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
+import { VIEW, T0, STORE, iso, clone, css, BELT3D_IDS, OVERVIEW, OVERVIEW_IDS, boot, panel, state, expand, order, settle, deliver, next, tick, full, tabBtn, trackOf, fig, cases } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -471,7 +471,8 @@ test('belt3d: with no WebGL the panel says so in one line, keeps its counts, and
   assert.match(note.textContent, /^This browser gives no WebGL, so the Board cannot draw the floor\. Every other panel works as before\.$/);
   assert.equal(count(w, 'run'), 3, 'the header strip still counts');
   tabBtn(w, 'overview').click();
-  for (const id of OVERVIEW) assert.equal(state(w, id), 'ready', `${id} draws`);
+  // A panel that starts collapsed is drawn only when it opens (#1973), so each is opened before it is read.
+  for (const id of OVERVIEW) { expand(w, id); assert.equal(state(w, id), 'ready', `${id} draws`); }
 });
 
 // Bug it catches: the floor's error ran its cause into the colon ("floor:boom"), as a rewrite of the text once did.

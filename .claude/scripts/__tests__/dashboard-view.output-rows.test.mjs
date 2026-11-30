@@ -79,7 +79,7 @@ test('Lanes: a blocked Fast lane landing shows its reason as one plain line, the
   const data = full();
   const reason = 'the changed tests failed again after their one fix round (exit 1); nothing landed.\nsecond line of the reason';
   data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c9-123', reason, tail: 'not ok 1 - pays once\nnot ok 2 - refunds' };
-  const w = boot();
+  const w = boot({ open: ['lanes'] });  // Lanes starts collapsed, and is drawn only when open (#1973)
   deliver(w, data);
   const li = panel(w, 'lanes').querySelector('li[data-lane="Fast lane"]');
   const why = li.querySelector('.landing-reason'), out = li.querySelector(':scope > details.output');

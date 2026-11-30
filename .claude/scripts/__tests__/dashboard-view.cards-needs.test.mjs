@@ -262,7 +262,7 @@ test('Needs you: an issue waiting for the yes before its build shows its section
 // declined one and why; "File as issue" sends on the first click, sends another line's id or another project's, or is
 // still offered for a finding already filed (dashboard-view.overview.test.mjs: Declined, Show every line).
 test('Declined: the findings newest first with who and why; "File as issue", confirmed, asks the host to file that finding once', async () => {
-  const w = boot();
+  const w = boot({ open: ['declined'] });  // Declined starts collapsed, and is drawn only when open (#1973)
   const data = full();
   data.panels.declined.data.lines.unshift({ repo: 'widgetshop', id: 'd00000000000c', time: iso(T0 - 60000), card: 'c4-5', issue: 5, url: null, finding: '[P2] c.txt:3 a nit', by: 'owner', why: 'not worth a card', built: null });
   deliver(w, data);
@@ -300,7 +300,7 @@ test('Declined: the findings newest first with who and why; "File as issue", con
 // read carries a judge line, so it reads as one the judge looked at; the declined count leads nowhere, or to every
 // card's lines; Landed today has no totals for the day, or adds every project's into one.
 test("a review step says what the judge made of it, in flight and landed, and one it did not read has no judge line; its declined count opens that card's lines in Declined; Landed today totals the day for each project", () => {
-  const w = boot();
+  const w = boot({ open: ['landed'] });  // Landed today starts collapsed, and is drawn only when open (#1973)
   const data = full();
   const r = (round, verdict, fixed, judge) => ({ round, verdict, counts: counts(0, verdict === 'GO' ? 0 : 1, 0, 0), sec: 60, fixed, judge });
   const rounds = [r(1, 'NO-GO', true, { ran: true, accepted: 1, declined: 2, go: false }), r(2, 'GO', false, { ran: true, accepted: 0, declined: 1, go: true }),
@@ -339,7 +339,8 @@ test("a review step says what the judge made of it, in flight and landed, and on
   // A count of none declined opens nothing; the declined count opens that card's lines in the Declined panel, alone.
   assert.equal(panel(w, 'landed').querySelectorAll('.rows > li')[2].querySelector('button[data-act="declined-of"]'), null, 'nothing declined: nothing to open');
   const titles = () => Array.from(panel(w, 'declined').querySelectorAll('.rows > .row .title'), (n) => n.textContent);
-  assert.equal(titles().length, 1, 'the panel shows the line not filed; the filed one (of c5-7) is in the rest');
+  // Closed, Declined findings draws no line until it opens (#1973): the lines below are the jump's own draw.
+  assert.equal(titles().length, 0, 'closed, Declined findings shows no line yet');
   const open = row.querySelector('.reviews button[data-act="declined-of"]');
   assert.equal(open.textContent, '2 declined');
   // Declined findings starts closed on Overview: the jump opens it, or the lines it picked stay out of sight.
