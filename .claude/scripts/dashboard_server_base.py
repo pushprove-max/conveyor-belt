@@ -103,7 +103,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # or push-now (the Control tab's Push now: `conveyor.sh push-now`, what landed pushed with no full test run),
 # or replay (the Cost panel's judge replay study: `conveyor.sh pick replay judge <model> [<effort>] [--last <n>]
 # [--estimate]`; the estimate answers its JSON, a run starts on the host and answers that it started),
-# or merge-pr (the Control tab's Merge: `conveyor.sh pr merge`, the open pull request of Land as pr merged now),
+# or merge-pr (the Control tab's Merge: `conveyor.sh pr merge <n> [--time <zone>]`, the open pull request of Land as pr
+# merged now; the browser's time zone, which a refusal by GitHub's limit gives its reset time in),
 # or release-run (the Release panel's buttons and Stop: `conveyor.sh release-run [prep] <version> | release-run stop <version> | release-run stop <since>`,
 # and Release anyway: `release-run anyway <version> --by <Board user>`),
 # or test-settings (the Tests page's limits, and one file's "slow on purpose" mark: `conveyor.sh test-settings`),

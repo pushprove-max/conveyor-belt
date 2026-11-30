@@ -477,15 +477,18 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # no pull request is open (for button: and $LANDPR names none merged), or with <n> the open one is not <n>; 1: refused,
 # or it could not be asked; 3: merged, but main or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
-prmerge() { # <who> [<n>]
+prmerge() { # <who> [<n> [<zone>]]
   local lk rc
   { exec {lk}>>"$PUSHED.lock"; } 2>/dev/null && flock "$lk" || { echo "conveyor: the push lock could not be taken; nothing merged" >&2; return 1; }
   mergeone "$@" {lk}>&-; rc=$?; exec {lk}>&-; return $rc
 }
-mergeone() { # <who> [<n>]
-  local n out sha m mc c i st rc=0 want=${2:-}
+mergeone() { # <who> [<n> [<zone>]]
+  local n out sha m mc c i st w rc=0 want=${2:-}
+  # A read or merge GitHub's limit refused says first when the limit resets, in <zone>, the Board's (`conveyor.sh pr
+  # merge --time`), as the owner can do nothing until then (ghresetsay(), lib/ghlimit.sh).
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
-    || { echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
+    || { ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
+      echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
   # With <n> (the Board's and the pane's Merge name the pull request their confirm showed), only that one is merged:
   # one opened after the confirm was drawn is not, nor is another one's merge said as done.
   if [ -n "$want" ] && [ "$n" != 0 ] && [ "$n" != "$want" ]; then
@@ -509,6 +512,7 @@ mergeone() { # <who> [<n>]
   out=$(mergecall "$1" "$n" 2>&1 < /dev/null); mc=$?
   [ "$mc" != 4 ] || return 0
   if [ "$mc" != 0 ]; then
+    ! ghlimited "$out" || ! w=$(ghresetsay "${3:-}") || out="$w: $out"
     prstate "$n" '.merge = {time: $t, by: $w, sha: $s, result: "refused", reason: $r}' --arg w "$1" --arg s "$sha" --arg r "$(tail -c 1200 <<<"${out:-gh gave no reason}")"
     echo "conveyor: GitHub refused the merge of pull request #$n, which stays open: ${out:0:600}" >&2; return 1
   fi

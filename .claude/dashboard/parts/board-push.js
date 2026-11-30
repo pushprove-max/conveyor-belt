@@ -258,7 +258,8 @@
     const merge = guarded(`merge-pr:${pr.number}`, 'final', 'Merge the pull request',`Click again to merge pull request #${pr.number} into the default branch`, 'merge-pr',
       'Merge the open pull request now, with a merge commit', (b) => {
         const repo = S.d.repo, number = Number(b.dataset.pr);
-        send('merge-pr', [String(number)], (at) => { S.merged = { repo, number, at }; });
+        // With the browser's time zone: a merge GitHub's limit refused says when the limit resets in it.
+        send('merge-pr', [String(number), '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone], (at) => { S.merged = { repo, number, at }; });
       });
     merge.dataset.pr = String(pr.number);
     box.append(h('span', 'board-label', 'Pull request'), link, h('span', 'board-value', `${n} ${n === 1 ? 'card' : 'cards'}`), merge);

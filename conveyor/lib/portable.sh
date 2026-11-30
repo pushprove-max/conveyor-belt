@@ -263,3 +263,5 @@ p_env() { # <pid> <name>
     tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n "s/^$2=//p" | sed -n 1p
   fi
 }
+# Whether <zone> is a time zone as the Board sends it, its IANA name (America/New_York, Etc/GMT+5), safe to set as TZ.
+p_zone() { [[ ${#1} -le 64 && $1 =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]]; } # <zone>

@@ -117,3 +117,36 @@ t_mergenumber() {
     [ "$rc" = 2 ] && grep -q '^usage: conveyor.sh pr merge' <<<"$out" || fail "pr merge $x: exit $rc, said: $out"
   done
 }
+
+# Issue 2024. Bug it catches: a merge GitHub's limit refused (GraphQL used up: gh pr merge; REST used up: the read of
+# the open pull request) gave only GitHub's error, with no time the owner could merge again; the reset time given in
+# this machine's zone, not the Board's (--time); a zone that is no zone name taken.
+t_mergelimit() {
+  local out rc at want z
+  setup "[$(issue 1 2026-01-01)]"; la_prstub
+  tune '.push.landAs = "pr"'
+  la_land 1; la_eng push c1 1 || fail "the push failed"
+  at=$((EPOCHSECONDS + 1800)); echo "$at" > "$STUB/ratelimit"
+  echo 'GraphQL: API rate limit already exceeded for user ID 1.' > "$STUB/merge-refuse"
+  for z in Asia/Tokyo Etc/GMT+5; do
+    want="GitHub's limit for this account is used up; it resets at $(TZ=$z printf '%(%H:%M)T' "$at")"
+    rc=0; out=$(loop pr merge 7 --time "$z" 2>&1) || rc=$?
+    [ "$rc" = 1 ] && grep -qF "refused the merge of pull request #7, which stays open: $want: GraphQL: API rate limit" <<<"$out" \
+      || fail "pr merge 7 --time $z, gh pr merge refused by the limit (reset $at): exit $rc, said: $out"
+  done
+  [ "$(la_prst 7)" = OPEN ] && jq -e --arg w "$want" '.merge.reason | startswith($w)' "$(la_rec eval 'echo "$LANDPR"')" > /dev/null \
+    || fail "the refusal kept for the Board does not say when the limit resets: $(cat "$(la_rec eval 'echo "$LANDPR"')")"
+  rm -f "$STUB/merge-refuse"
+  mv "$STUB/gh" "$STUB/gh.pr"
+  z='[[ "$1 $2" != "api repos/{owner}/{repo}/pulls?"* ]] || { echo "gh: API rate limit exceeded for user ID 1." >&2; exit 1; }'
+  # stub: REST's limit used up too, for the read of the open pull request (landingprs()), which la_prstub answers
+  printf '%s\n' '#!/usr/bin/env bash' "$z" 'exec "$STUB/gh.pr" "$@"' > "$STUB/gh"; chmod +x "$STUB/gh"
+  rc=0; out=$(loop pr merge 7 --time Asia/Tokyo 2>&1) || rc=$?
+  want="GitHub's limit for this account is used up; it resets at $(TZ=Asia/Tokyo printf '%(%H:%M)T' "$at")"
+  [ "$rc" = 1 ] && grep -qF "could not be read: $want: gh: API rate limit exceeded" <<<"$out" \
+    || fail "pr merge 7 --time Asia/Tokyo, the pull request read refused by the limit (reset $at): exit $rc, said: $out"
+  for z in '' 'a;b' "$(printf 'x%.0s' {1..65})"; do
+    rc=0; out=$(loop pr merge 7 --time "$z" 2>&1) || rc=$?
+    [ "$rc" = 2 ] && grep -q '^usage: conveyor.sh pr merge' <<<"$out" || fail "pr merge 7 --time '$z': exit $rc, said: $out"
+  done
+}
