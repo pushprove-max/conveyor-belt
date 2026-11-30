@@ -814,6 +814,7 @@
 {"area": "slices", "test": "nigrown.test.sh"}
 {"area": "slices", "test": "splitresume.test.sh"}
 {"area": "slices", "test": "splitresumeback.test.sh"}
+{"area": "slices", "test": "splitresumegone.test.sh"}
 {"area": "slices", "test": "splitresumekept.test.sh"}
 {"area": "slices", "test": "splitrevive.test.sh"}
 {"area": "slices", "test": "splitforced.test.sh"}

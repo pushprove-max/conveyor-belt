@@ -479,8 +479,8 @@ splitmade() { # <card> <issue> <splitfile or splitcards>
       || { echo "why #$x was closed could not be read, so whether card $1 withdrew it is not known"; return 1; }
     [ "$s" != NOT_PLANNED ] || d+=("$x")
   done
-  jq -c --argjson d "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${d[@]}")" 'reduce (.[] | select(.v | IN($d[]) | not)) as $s ([]; .[$s.i - 1] = $s.v)' <<<"$l" \
-    || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }
+  l=$(jq -c --argjson d "$(jq -cn '$ARGS.positional | map(tonumber)' --args "${d[@]}")" 'reduce (.[] | select(.v | IN($d[]) | not)) as $s ([]; .[$s.i - 1] = $s.v)' <<<"$l") \
+    || { echo "the slices that card $1 filed for #$2 could not be read"; return 1; }; [ "$3" != splitcards ] || l=$(splitgone "$1" "$2" "$l") || { echo "$l"; return 1; }; echo "$l" # with the picked parts gone from the queue (splitgone(), lib/grow.sh)
 }
 # A change that grew while it was built (#448). card() calls growcheck() before each review of a card of an issue of
 # its own or of a split part (not a branch), until it has asked the judge once (it sets the caller's grown). With

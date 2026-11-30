@@ -175,7 +175,7 @@ tcadd() { # <test file> <title> <body> <"held" or ""> [<label> [<labels json> [<
 tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]' # tcadd() with TACARDS.lock held by the caller (tcadd(), healsbatch())
   id=$(tcfree "$rec")
   # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
-  # (label "Split part of #<n>"), which the next card of a stopped split finds here alone (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again).
+  # (label "Split part of #<n>"), which the next card of a stopped split finds here by its body (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again; one an older engine dropped, splitgone() finds by its picked line).
   # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()). So does one a `Depends on:` line in the record names: it alone names the card it landed as, when that is a later card of the entry (a shut card landed by hand: `land-branch`), so the dependent waited with no end (cardlanded(), partfree()).
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)

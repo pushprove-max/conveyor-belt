@@ -2,7 +2,8 @@
 # The growth check's helpers (growcheck(), lib/slices.sh, which sources this file): the earlier slices of an issue's
 # grown change (growprior(), growgone()) and a split part's side of the check (growpart(), growparts(), SPLITGROWN;
 # lib/snapshot.sh sources this file for SPLITGROWN too); splitlost(), the slice a failed create may have filed; and the
-# withdrawal of a split's slices (splitbusy(), splitfence(), splitwithdraw(), splitback()).
+# withdrawal of a split's slices (splitbusy(), splitfence(), splitwithdraw(), splitback()); splitgone(), the parts of a
+# stopped split that are gone from the queue.
 # The slice cards of a split, in jq: splitgrown($ids; $grown; f) is the entry ids $ids (a split line's cards) with the
 # cards each one's grown change was cut into (growparts(): a grown line's cards), and theirs in turn, in order. $grown
 # is the grown lines as [{card, cards}]; f gives an entry id's card ids (itself among them). Bug: the umbrella of a
@@ -216,4 +217,50 @@ splitback() { # <issue> <what: "filed", say> <slice>...
   f=$(locked splitfence "$n" "$@") || { echo "; ${f:-the lock of the card records could not be taken, so whether a card took one of them is not known}, so none of the slices $s is withdrawn: they may still be open"; return 1; }
   x=$(splitwithdraw "$n" "$@") || { echo "; Conveyor could not confirm that GitHub closed the slices $s ($x): they may still be open"; return 1; }
   echo "$f"
+}
+# The parts of card <card>'s plan for <issue> that are gone from the queue, put in <made> (splitmade()'s list, lib/
+# slices.sh) at their places: an engine before tcput() (lib/testaction.sh) kept split parts took a landed one out. Each
+# is a picked line (live, retried or ended records) of a part of <issue> ("Split part of #<issue>"), picked at or after
+# the plan's start line, whose entry is not in the queue and that no split or grown line names. Its place is the one
+# slice of the plan with its title. A part landed by hand (`land-branch`, pickbranch(), lib/lane.sh) has a picked line
+# with the branch, the part's entry id, and no label, entry or slice title: while a slice of the plan is not made yet,
+# a picked line of issue 0 at or after the plan's start, of a branch that is an entry id made at or after that start
+# (tcfree()), not in the queue, not in the list, and no entry or card of a picked line that is not a land-branch one (a
+# Tests page card's, a red main's, a label's: each names what it was), may be that slice, and the card is blocked with
+# it named (bugs: such a part was made again; a landed Tests page card's branch blocked the card). Prints the list.
+# When the records or the queue cannot be read, or a part's entry or place is not known, prints why and fails: built
+# whole, or with its slice made again, its work would be built twice.
+splitgone() { # <card> <issue> <made json>
+  local l q='[]'
+  [ ! -s "${TACARDS:-}" ] || q=$(jq -ce '[.cards | arrays | .[].id]' "$TACARDS") \
+    || { echo "the queue of cards with no GitHub issue could not be read, so the parts of #$2 that card $1 made are not known"; return 1; }
+  l=$({ recs && olds && endedrecs; } 2>/dev/null | grep -F -e '"step":"picked"' -e '"plan"' -e '"step":"split"' -e '"step":"grown"' \
+    | jq -Rnc --arg c "$1" --argjson n "$2" --argjson m "$3" --argjson q "$q" --arg tag "${CTAG:-}" '[inputs | fromjson? | objects] as $l
+      | ([$l[] | select(.card == $c and .issue == $n and .step == "start" and (.plan | type) == "object")] | last) as $p
+      | if $p == null or ($p.time | type) != "string" or ($p.plan.split.slices | type) != "array" then {why: "the plan of card \($c) could not be read"}
+        else ([$l[] | (select(.step == "split") | .split.cards), (select(.step == "grown") | .grown.cards) | arrays | .[] | strings] | INDEX(.)) as $named
+        | ($p.plan.split.slices | map((.title | strings | .[0:200]) // null)) as $t
+        | [$l[] | select(.step == "picked" and .issue == 0 and .noIssue == "Split part of #\($n)" and (.time | strings) >= $p.time)]
+        | reduce .[] as $x ({made: $m};
+            if .why != null then .
+            elif ($x.entry | type) != "string" or ($x.title | type) != "string" then .why = "the picked line of card \($x.card), a part of #\($n), names no entry or title"
+            elif ($x.entry | IN($q[])) or $named[$x.entry] != null then .
+            else [$t | indices([$x.title])[]] as $i
+              | if ($i | length) != 1 then .why = "part \($x.entry) of #\($n), picked as card \($x.card), is gone from the queue, and \(if $i == [] then "no slice" else "more than one slice" end) of the plan of card \($c) has its title, so its slice is not known"
+                elif (.made[$i[0]] // $x.entry) != $x.entry then .why = "part \($x.entry) of #\($n), picked as card \($x.card), is gone from the queue, and slice \($i[0] + 1) of the plan of card \($c) is \(.made[$i[0]]) as well"
+                else .made[$i[0]] = $x.entry end end)
+        | if .why != null or ([range($t | length) as $i | .made[$i]] | all(. != null)) then .
+          else ([$l[] | select(.step == "picked" and .branch == null) | .entry, .card | strings] | INDEX(.)) as $tied
+            | (.made | map(strings) | INDEX(.)) as $placed
+            | (first($l[] | select(.step == "picked" and .issue == 0 and .noIssue == null and (.time | strings) >= $p.time) as $x
+                | $x.branch | strings | select(endswith("-\($tag)-0")) as $b
+                | $b[0:-(($tag | length) + 3)] | capture("^c(?<d>[0-9]{8})T(?<h>[0-9]{6})$")
+                | select("\(.d[0:4])-\(.d[4:6])-\(.d[6:8])T\(.h[0:2]):\(.h[2:4]):\(.h[4:6])Z" >= $p.time)
+                | select(($b | IN($q[])) or $named[$b] != null or $placed[$b] != null or $tied[$b] != null | not) | $x) // null) as $x
+            | if $x == null then . else .why = "card \($x.card) landed branch \($x.branch) with land-branch, and \($x.branch) is gone from the queue: if it was a part of #\($n), the plan of card \($c) does not show its slice, so that slice could be made again" end end end'
+    # Kept inside the substitution: out of it, PIPESTATUS holds the assignment's status alone.
+    s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[2]}" = 0 ]) && [ -n "$l" ] \
+    || { echo "the records could not be read, so the parts of #$2 that card $1 made and that are gone from the queue are not known"; return 1; }
+  jq -er '.why | strings' <<<"$l" && return 1
+  jq -c .made <<<"$l"
 }
