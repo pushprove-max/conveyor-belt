@@ -291,6 +291,20 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   assert.ok(nexts.length && !nexts.some((p) => p.action === 'cap' || p.action === 'suite-machine'), `onboard-next once the ssh box is cancelled sends the step's defaults, no cap change: ${JSON.stringify(nexts)}`);
 });
 
+// Bug: a dollar amount typed in Other marked no draft, so Next set the dollar limit rows with the value saved and the
+// typed one lost.
+test('Setup: Next waits while a dollar limit row has an amount typed in Other', async () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, snap(null));
+  act(rowOf(w, 'dayusd'), 'usd-other-dayusd').click();
+  const field = act(rowOf(w, 'dayusd'), 'usd-field-dayusd');
+  field.value = '37'; field.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with 37 typed in Other of dayusd sends nothing');
+  assert.equal(step(w), '1. Which issues to build', 'onboard-next with 37 typed in Other of dayusd stays on the step');
+  assert.match(box(w).querySelector('.rules-note').textContent, /Project daily dollar limit: save or cancel the change on screen first/);
+  assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-set-dayusd').click()), [{ action: 'rules', args: ['dayusd=37'], repo: 'sample', setup: true }], 'usd-set-dayusd with 37 typed sends it');
+});
+
 // Bugs: a click on a Serena box's name redrew the box before the box's change fired, so the click sent nothing. An
 // edit to the target of an ssh box already saved marked no draft (only a redraw did), so Keep as shown and Next set
 // Release suite runs on with the old target saved and the new one lost.

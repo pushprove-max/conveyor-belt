@@ -148,7 +148,7 @@ SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'review
 # the row Never build.
 SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',
                          'docsweeps', 'harmbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
-                         'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'serena', 'teststep'})
+                         'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'dayusd', 'serena', 'teststep'})
 
 
 def setup_rules(action, args):

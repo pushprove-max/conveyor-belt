@@ -66,7 +66,7 @@
   // The words of each action's change (words), from its args a.
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
-  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Automatic docs sweeps', harmbatch: 'Harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit' };
+  const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Automatic docs sweeps', harmbatch: 'Harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit' };
   // The five switches of Cards with no GitHub issue (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
@@ -172,7 +172,7 @@
       const [key, o] = String(x).split('=');
       if (key === 'split' || key === 'pick') { r.rules[key] = o; return; } // Split large issues and Settings by card group keep their word: off, shadow or on
       if (key === 'healsdays' || key === 'followupdepth') { r.rules[key] = Number(o); return; } // the days an entry of the Self-heals list may go unfixed and unseen; the follow-up depth cap
-      if (key === 'cardusd' || key === 'issueusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
+      if (key === 'cardusd' || key === 'issueusd' || key === 'dayusd') { r.rules[key] = o === 'off' ? 0 : Number(o); return; } // dollars; the record keeps off as 0
       if (key === 'pushbatchwhen') { r.rules[key] = /^\d+$/.test(o) ? Number(o) : o; return; } // a number of landings, or a UTC time HH:MM
       if (key === 'pushbatchtests' || key === 'teststep') { r.rules[key] = o; return; } // linked or all; on or solo
       if (key === 'serena') { r.rules[key] = o === 'off' ? [] : o.split(',').sort(); return; } // the roles, sorted as the record keeps them
@@ -180,7 +180,7 @@
       const never = list(r.rules.never).filter((y) => y !== key);
       r.rules.never = o === 'off' ? never.concat([key]) : never;
     });
-    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'serena'].includes(k) ? k : 'build'];
+    return [r, own(BATCH_WORDS, k) ? 'pushbatch' : isArea(k) ? 'never' : ['push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'split', 'pick', 'healsdays', 'followupdepth', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'dayusd', 'serena'].includes(k) ? k : 'build'];
   }
   // A setting as the record would hold it once the host takes it, and the row it is in; null for an action that is
   // not one setting (release, order, unpin...): those show when the host answers.
@@ -311,7 +311,7 @@
     teststeponly: R('teststeponly'), testskip: R('testskip'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
     'review-account': ['reviewAccount'], serena: R('serena'), start: ['start'], 'start-collaborator': ['startCollaborator'], 'start-outside': [], 'dep-guard': ['depGuard'],
-    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), cardusd: R('cardusd'), issueusd: R('issueusd'),
+    split: R('split'), pick: R('pick'), healsdays: R('healsdays'), followupdepth: R('followupdepth'), docsweeps: R('docsweeps'), harmbatch: R('harmbatch'), cardusd: R('cardusd'), issueusd: R('issueusd'), dayusd: R('dayusd'),
     push: R('push'), 'land-as': ['landAs'], 'pr-merge': ['prMerge'], 'push-check': ['pushCheck'],
     pushbatch: R('pushbatch', 'pushbatchwhen', 'pushbatchtests'), lint: R('lint'), visible: R('visible'),
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
@@ -453,19 +453,53 @@
     el.append(row('harmbatch', hb, 'the loop files a harm batch card of up to 10 parked harm entries for each area of the Self-heals list with no open harm batch card',
       seg(hb, hOn, hOff), hbLine));
   }
-  // The dollar limits of a card and of an issue (the record's rules.cardusd and rules.issueusd, 0 for off): Off, $5 to
-  // $100, and the limit in force when it is another (set with the command). A record without one gets no row for it.
+  // The dollar limits of a card, of an issue and of the project's day (the record's rules.cardusd, rules.issueusd and
+  // rules.dayusd, 0 for off): Off and the row's presets, the limit in force when it is another (set with the command or
+  // here), and Other. Other opens a field and Set in the row; Set sends a whole number of dollars from 1 to 100000, as
+  // the host and `control rules` take it, and for any other value sends nothing and says the range. The field and its
+  // text stay open across snapshots (USD_OTHER, by project and row) until a value is sent, or a preset or Off is clicked;
+  // typed text marks the field a draft (data-draft), so the setup waits for it (onbDrafted). A record without a limit
+  // gets no row for it.
+  const USD_RANGE = 'a whole number of dollars from 1 to 100000';
+  const USD_OTHER = new Map();  // by '<repo>|<row key>': {text: the field's text, bad: Set refused it}
+  const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows
   function rulesDollars(el, r) {
-    [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept'],
-      ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops']].forEach(([key, name, what]) => {
+    const h = S.ctx.h;
+    [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
+      ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
+      ['dayusd', 'Project daily dollar limit', 'dollars all cards of the project can spend in a day: near it, no new card starts until the next day, or until you raise the limit or set it to Off',
+        [50, 100, 200, 500, 1000]]].forEach(([key, name, what, presets]) => {
       const usd = num(r[key]);
       if (usd === null) return;
-      const all = [0, 5, 10, 20, 50, 100];
+      const all = [0, ...presets];
       if (!all.includes(usd)) all.push(usd);
-      el.append(row(key, name, what, seg(name, ...all.sort((a, b) => a - b).map((n) => {
+      const id = `${S.d.repo}|${key}`, open = USD_OTHER.get(id) || null;
+      const other = choice('Other', `usd-other-${key}`, `${name}: other`, !!open, () => { if (!open) { USD_OTHER.set(id, { text: '', bad: false }); draw(); } });
+      const choices = seg(name, ...all.sort((a, b) => a - b).map((n) => {
         const label = n ? `$${n}` : 'Off';
-        return choice(label, `${key}-${n}`, `${name}: ${label}`, usd === n, () => { if (usd !== n) send('rules', [`${key}=${n || 'off'}`]); });
-      }))));
+        return choice(label, `${key}-${n}`, `${name}: ${label}`, usd === n, () => {
+          if (USD_OTHER.delete(id)) draw();
+          if (usd !== n) send('rules', [`${key}=${n || 'off'}`]);
+        });
+      }), other);
+      if (!open) { el.append(row(key, name, what, choices)); return; }
+      const form = h('span', 'rules-add rules-usd-other');
+      const field = h('input', 'field rules-field');
+      field.type = 'text'; field.inputMode = 'numeric'; field.placeholder = '1 to 100000'; field.value = open.text;
+      field.dataset.act = `usd-field-${key}`; field.setAttribute('aria-label', `${name} in whole dollars`);
+      const note = h('p', 'rules-would', open.bad ? USD_RANGE : '');
+      note.dataset.would = key; note.setAttribute('aria-live', 'polite');
+      const drafted = () => { form.dataset.draft = String(open.text.trim() !== ''); };
+      drafted();
+      field.addEventListener('input', () => { open.text = field.value; open.bad = false; note.textContent = ''; drafted(); });
+      const set = () => {
+        const v = field.value.trim();
+        if (!/^[1-9][0-9]{0,5}$/.test(v) || Number(v) > 100000) { open.bad = true; note.textContent = USD_RANGE; return; }
+        send('rules', [`${key}=${v}`]).then((ok) => { if (ok && USD_OTHER.get(id) === open) { USD_OTHER.delete(id); draw(); } });
+      };
+      field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); set(); } });
+      form.append(field, button('Set', 'btn-quiet', `usd-set-${key}`, `Set the ${name.toLowerCase()}`, set));
+      el.append(row(key, name, what, choices, form, note));
     });
   }
   // The four limits of Split large issues (the pack's split.doneWhen, split.files, split.areas and split.chars, as

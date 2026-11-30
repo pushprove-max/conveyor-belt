@@ -649,9 +649,12 @@ one control, and the value in force is the selected part.
    entry of the Self-heals list can go unfixed and unseen before it leaves the list), **Automatic docs sweeps** (On or
    Off: `conveyor.sh control rules docsweeps=on|off`), **Harm batches** (On or Off: `conveyor.sh control rules
    harmbatch=on|off`; On, the loop files a harm batch card of up to 10 parked harm entries for each area of the
-   Self-heals list with no open harm batch card), **Card dollar limit** and **Issue
-   dollar limit** ([Dollar limits](configuration.md#dollar-limits)). Each dollar limit is Off, $5, $10, $20, $50 or
-   $100. A different limit that you set with the command shows as one more choice. A main-red fix card is built
+   Self-heals list with no open harm batch card), **Card dollar limit**, **Issue
+   dollar limit** and **Project daily dollar limit** ([Dollar limits](configuration.md#dollar-limits)). The card and
+   issue limits are Off, $5, $10, $20, $50 or $100. The daily limit is Off, $50, $100, $200, $500 or $1000: near it,
+   no new card starts until the next day, or until you raise the limit or set it to Off. A different limit in force shows as one more choice. To set a different
+   limit, click **Other**, type a whole number of dollars from 1 to 100000 and click **Set**. The row does not send a
+   different value, and shows the range. A click on Off or on an amount closes the field. On a phone, the field and **Set** show under the choices. A main-red fix card is built
    whatever the P0 to P3 switches say, by design: held, every card that meets the red main would wait for good.
 4. **Landing and push**: **Push on landing**, **Send landed cards to**, **Merge PR**, **Test before a push**, **Push after a
    combined test run**, **Lint check** and **Approve visible changes**.

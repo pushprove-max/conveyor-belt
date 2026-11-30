@@ -1123,7 +1123,9 @@ strong.text-pill { font-weight: 700; }
 .rules-price-acts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .rules-price-acts:empty { display: none; }
 .rules-price-seat .rules-price-acts { margin-top: var(--sp-1); }
+.rules-usd-other .rules-field { flex: 0 1 12ch; }
 @media (max-width: 700px) {
+  .rules-usd-other { flex-basis: 100%; } /* on a phone, the dollar limit's Other field and Set wrap under its choices */
   .rules-price-linebtn, .rules-price-rest > summary, .rules-prices .btn, .rules-prices .field, .rules-prices select { min-height: 44px; }
   .rules-price-search { max-width: none; flex-basis: 100%; }
   .rules-price-seats { grid-template-columns: 1fr; }

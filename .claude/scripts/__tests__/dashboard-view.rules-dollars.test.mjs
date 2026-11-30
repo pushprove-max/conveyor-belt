@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's rows "Card dollar limit" and "Issue dollar limit": the control record's rules.cardusd and
-// rules.issueusd (0 for off), sent as `control rules cardusd=<dollars|off>` and `issueusd=<dollars|off>`.
+// The Rules tab's rows "Card dollar limit", "Issue dollar limit" and "Project daily dollar limit": the control
+// record's rules.cardusd, rules.issueusd and rules.dayusd (0 for off), sent as `control rules <key>=<dollars|off>`.
 // Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, ruled, record, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, ruled, record, clone, pickProject, T0 } from './dashboard-view.helpers.mjs';
 
 // The Rules part with the record's two limits as given; a key left out is left out of the record (an older engine).
 // now: when the snapshot was taken (its collector began 20 s before).
@@ -70,4 +70,73 @@ test('Rules: a dollar limit the command sets back after a Board save shows once 
   assert.equal(shown(w, 'cardusd')[3], '$20:true', 'the saved limit shows at once');
   next(w, data({ cardusd: 10, issueusd: 35 }, T0 + 30000));
   assert.deepEqual(shown(w, 'cardusd').filter((x) => x.endsWith(':true')), ['$10:true'], 'the command\'s $10, read after the save, is pressed');
+});
+
+// Bug this guards: the Rules tab had no row for the daily limit (rules.dayusd), so it was set only with the command.
+test('Rules: the daily dollar limit row has Off, $50 to $1000 and the limit in force', () => {
+  const w = boot({ tab: 'rules' });
+  deliver(w, data({ cardusd: 10, issueusd: 25, dayusd: 75 }));
+  assert.match(row(w, 'dayusd').textContent, /Project daily dollar limit/);
+  assert.deepEqual(shown(w, 'dayusd'), ['Off:false', '$50:false', '$75:true', '$100:false', '$200:false', '$500:false', '$1000:false']);
+  next(w, data({ cardusd: 10, issueusd: 25, dayusd: 0 }));
+  assert.equal(shown(w, 'dayusd')[0], 'Off:true', 'the record\'s 0 is Off');
+});
+
+// Bugs this guards: a limit other than the choices could be set only with the command; a value the host refuses
+// (0, past 100000, not whole) was sent, or refused with no word on the row. One case a row: the three share the field.
+const RANGE = 'a whole number of dollars from 1 to 100000';
+for (const key of ['dayusd', 'cardusd', 'issueusd']) {
+  test(`Rules: Other on the ${key} row sends a whole number of dollars from 1 to 100000, and Off sends off`, async () => {
+    const w = boot({ tab: 'rules' });
+    const limits = { cardusd: 10, issueusd: 25, dayusd: 200 };
+    deliver(w, data(limits));
+    const field = () => act(row(w, key), `usd-field-${key}`);
+    const why = () => row(w, key).querySelector('.rules-would').textContent;
+    assert.equal(field(), null, 'the field is closed until Other is clicked');
+    assert.deepEqual(await sent(w, () => act(row(w, key), `usd-other-${key}`).click()), [], 'Other sends nothing');
+    assert.equal(act(row(w, key), `usd-other-${key}`).getAttribute('aria-pressed'), 'true');
+    const type = (v) => { field().value = v; field().dispatchEvent(new w.Event('input')); };
+    for (const bad of ['0', '100001', '2.5', '', '037', '5e1']) {
+      type(bad);
+      assert.deepEqual(await sent(w, () => act(row(w, key), `usd-set-${key}`).click()), [], `Set with "${bad}" sends nothing`);
+      assert.equal(why(), RANGE, `Set with "${bad}" shows the range`);
+    }
+    type('37');
+    next(w, data(limits, T0 + 10000));
+    assert.equal(field().value, '37', 'a snapshot that comes while the field is open keeps the typed value');
+    assert.deepEqual(await sent(w, () => act(row(w, key), `usd-set-${key}`).click()), [rules(`${key}=37`)]);
+    assert.equal(field(), null, 'a sent value closes the field');
+    // Bug: Set refused an end of the range (1 or 100000), which the host takes.
+    for (const end of ['1', '100000']) {
+      act(row(w, key), `usd-other-${key}`).click();
+      type(end);
+      assert.deepEqual(await sent(w, () => act(row(w, key), `usd-set-${key}`).click()), [rules(`${key}=${end}`)], `Set with "${end}" sends it`);
+    }
+    // Bug: Off saved, but the row still showed the field with its refused value and the range text.
+    act(row(w, key), `usd-other-${key}`).click();
+    type('0');
+    act(row(w, key), `usd-set-${key}`).click();
+    assert.deepEqual(await sent(w, () => act(row(w, key), `${key}-0`).click()), [rules(`${key}=off`)]);
+    assert.equal(field(), null, 'Off closes the field');
+    assert.equal(row(w, key).querySelector('.rules-would'), null, 'Off takes the range text away');
+  });
+}
+
+// Bug this guards: the field of Other was kept by row only, so a value typed in one project showed on the row of the
+// next project picked, and Set saved it there.
+test('Rules: a value typed in Other stays with its project', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data({ cardusd: 10, issueusd: 25, dayusd: 200 }), r = d.panels.rules.data;
+  Object.assign(r, { repos: ['sample', 'other-app'], others: { 'other-app': { ...clone(r), repo: 'other-app' } } });
+  d.panels.machine.data.repos = ['sample', 'other-app'];
+  deliver(w, d);
+  const field = () => act(row(w, 'dayusd'), 'usd-field-dayusd');
+  act(row(w, 'dayusd'), 'usd-other-dayusd').click();
+  field().value = '37'; field().dispatchEvent(new w.Event('input'));
+  pickProject(w, 'other-app');
+  assert.equal(field(), null, 'other-app\'s daily row opens with no field');
+  assert.equal(act(row(w, 'dayusd'), 'usd-other-dayusd').getAttribute('aria-pressed'), 'false');
+  pickProject(w, 'sample');
+  assert.equal(field().value, '37', 'sample keeps its own typed value');
+  assert.deepEqual(await sent(w, () => act(row(w, 'dayusd'), 'usd-set-dayusd').click()), [rules('dayusd=37')]);
 });

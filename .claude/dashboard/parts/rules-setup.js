@@ -41,7 +41,6 @@
     fix: 'no row sets it: the card\'s builder repairs review findings unless the record names a seat of its own',
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project',
-    'rules.dayusd': 'no row sets it: the daily dollar limit is set with `conveyor.sh control rules dayusd=<dollars|off>`',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
@@ -218,7 +217,7 @@
       else if (typeof v === 'boolean') args.push(`${y}=${v ? 'on' : 'off'}`);
       // Self-heals expiry and the dollar limits go alone, as the server takes them; a dollar limit may be off (null).
       else if (y === 'healsdays') { if (!Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v}`]]); }
-      else if (y === 'cardusd' || y === 'issueusd') { if (v !== null && !Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v || 'off'}`]]); }
+      else if (y === 'cardusd' || y === 'issueusd' || y === 'dayusd') { if (v !== null && !Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v || 'off'}`]]); }
       else if (typeof v === 'string' || Number.isInteger(v)) args.push(`${y}=${v}`);
       else return null;
     }

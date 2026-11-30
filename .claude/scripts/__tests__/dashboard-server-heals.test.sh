@@ -93,6 +93,13 @@ for args in (['cardusd=1'], ['cardusd=100000'], ['issueusd=20'], ['cardusd=off']
 for args in (['cardusd=abc'], ['cardusd=on'], ['issueusd=on'], ['cardusd='], ['cardusd=0'], ['issueusd=100001'], ['cardusd=010'],
              ['issueusd=1.5'], ['cardusd=5;id'], ['cardusd=5\n'], ['cardusd=5', 'P0=on'], ['P0=on', 'issueusd=on']):
     check('refuses_rules_%s' % '_'.join(args), not rules(args), args)
+# The daily limit, as the two above: bug it catches, `dayusd=37` from the Rules tab's Other refused as no rule, or a
+# value the engine does not take passed to the host.
+for args in (['dayusd=1'], ['dayusd=37'], ['dayusd=100000'], ['dayusd=off']):
+    check('takes_rules_%s' % args[0], rules(args), args)
+for args in (['dayusd=on'], ['dayusd='], ['dayusd=0'], ['dayusd=100001'], ['dayusd=2.5'], ['dayusd=037'], ['dayusd=5', 'P0=on'],
+             ['P0=on', 'dayusd=50']):
+    check('refuses_rules_%s' % '_'.join(args), not rules(args), args)
 print('dashboard-server-heals: %d passed' % passed)
 EOF
 [ $? = 0 ] || exit 1
