@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+. "${BASH_SOURCE[0]%/*}/repeats.sh" || return 1 # repeatfile(), which block() calls
 # The main checkout's dependencies: a link for each path of the pack's linkFromMain that main has as a folder,
 # its parent folders made first when the worktree has none.
 # A link is not a folder, so an ignore rule with a trailing slash lets `git add -A` stage it: the exclude file (git
@@ -1136,5 +1137,8 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"
   [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }
+  # Its reason counted toward a repeat issue (repeatfile(), lib/repeats.sh), in the background: the block does not wait
+  # on GitHub. Not with the records' lock (9) or the loop's run lock (8), which it would hold after this process ends.
+  repeatfile "$1" "$2" "$reason" </dev/null >/dev/null 8>&- 9>&- &
   return 0
 }

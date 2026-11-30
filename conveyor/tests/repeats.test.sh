@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: repeat issues (lib/repeats.sh): a block reason that recurs on three cards within thirty days, its
+# digits, paths and commit ids taken out, gets one held issue that names each card.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Each <card> <reason> blocked by block(), as the loop blocks a card (its issue: the card's last number), and the
+# background count of its reason waited on before the next one, so each block counts the lines before it.
+rpblocks() { # <card> <reason> [<card> <reason> ...]
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
+    && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    while [ $# -gt 1 ]; do block "$1" "${1##*-}" "$CARDS/$1" "$2" || exit 1; wait; shift 2; done ) > "$T/$CASE/block.out" 2>&1 \
+    || fail "block() failed: $(cat "$T/$CASE/block.out")"
+}
+rpfiled() { [ -s "$STUB/filed" ] && jq -c 'select(.title | startswith("Repeated block: "))' "$STUB/filed" | wc -l || echo 0; }
+
+# The signature (repeatsig()): the first line, with commit ids, paths, card ids, #<n> and digit runs made N, spaces
+# collapsed, cut to 60. Bugs it catches: a reason that differs only in a number or a path counts as another cause; a
+# word of the letters a to f alone (a word, not a commit) is taken out; the output below the first line counts.
+t_repeatsig() {
+  local s
+  s=$( . "$SRC/lib/repeats.sh"
+    repeatsig $'build: tests failed at 3f9a2c1 in conveyor/lib/a.sh  line 12 (#41)\nthe output'
+    repeatsig 'card c20261101T000000-x-5 stopped: a decade of defaced faces'
+    repeatsig ''
+    repeatsig "$(printf 'x%.0s' {1..80})" )
+  [ "$s" = $'build: tests failed at N in N line N (N)\ncard N stopped: a decade of defaced faces\n\n'"$(printf 'x%.0s' {1..60})" ] \
+    || fail "the signatures of a reason with a commit, a path, spaces, a number, #41 and a second line; of one with a card id and words of a to f; of an empty one; and of 80 characters: $s"
+}
+
+# A repeat record of a shape it does not know is refused, and nothing is filed: filing on it could file one issue twice.
+t_repeatrecord() {
+  setup '[]'
+  local f=$T/$CASE/repeats.json out
+  mkdir -p "$T/$CASE"; echo '{"filed":[{"sig":"x","issue":"7"}]}' > "$f"
+  out=$( . "$SRC/lib/repeats.sh"; repeatcount "$f" c1 "build: it failed" 2>&1 ) && fail "a record whose issue is a string was read: $out"
+  grep -q 'is not {filed: \[{sig, issue}\]}; nothing filed' <<<"$out" || fail "the refusal of the record $(cat "$f") does not name its shape: $out"
+  [ "$(rpfiled)" = 0 ] || fail "a refused record filed an issue: $(cat "$STUB/filed")"
+}
+
+# Three cards blocked within thirty days with reasons that differ only in digits, paths and commit ids file one held
+# issue that names the three; a fourth such block files nothing more, as its issue is open. A block of the same
+# signature older than thirty days does not count: two new blocks with it file nothing.
+t_repeatfiled() {
+  setup '[]'
+  local a=c20261101T000000-x-1 b=c20261101T000000-x-2 c=c20261101T000000-x-3 d=c20261101T000000-x-4 old=c20261001T000000-x-9 body
+  echo OPEN > "$STUB/state"
+  # stub: the holds and the issue's labels at the built label's removal, which the final state cannot show. Bug it
+  # catches: the issue was made with no built label, or the label came off before the hold was saved, so the loop could
+  # pick the repeat issue between its create and its hold.
+  { printf 'C=%q\n' "$ST/control.json"
+    # shellcheck disable=SC2016 # expanded when gh sources it
+    echo 'jq -nc --argjson n "$n" --slurpfile c "$C" "[\$n, \$c[0].held, ([inputs | select(.number == \$n)][0].labels | map(.name) | index(\"awaiting-deploy\") != null)]" "$STUB/filed" >> "$STUB/edits"'
+  } > "$STUB/edit-cmd"
+  mkdir -p "$ST"; jq -cn --arg c "$old" '{card: $c, issue: 9, step: "blocked", time: (now - 40 * 86400 | todate), result: "blocked", reason: "build: tests failed at 1234567 in a/b.sh line 1 (#9)"}' >> "$ST/cards.jsonl"
+  rpblocks "$a" "build: tests failed at 3f9a2c1 in conveyor/lib/a.sh line 12 (#41)" "$b" "build: tests failed at 0be44d7e9 in docs/b.md line 7 (#9)"
+  [ "$(rpfiled)" = 0 ] || fail "two blocks and one older than thirty days filed a repeat issue: $(cat "$STUB/filed")"
+  rpblocks "$c" "build: tests failed at 12ab34cd in x/y/z.sh line 300 (#1200)"
+  [ "$(rpfiled)" = 1 ] || fail "three blocks of one signature did not file one issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+  [ "$(jq -r .title "$STUB/filed")" = 'Repeated block: build: tests failed at N in N line N (N) (3 cards in 30 days)' ] || fail "the title: $(jq -r .title "$STUB/filed")"
+  [ "$(jq -c '[.labels[].name]' "$STUB/filed")" = '["bug","P2","area:engine"]' ] || fail "the labels: $(jq -c .labels "$STUB/filed")"
+  body=$(jq -r .body "$STUB/filed")
+  for s in "$a (issue #1)" "$b (issue #2)" "$c (issue #3)"; do grep -qF -- "- $s, blocked at " <<<"$body" || fail "the body does not name the card $s: $body"; done
+  ! grep -qF "$old" <<<"$body" || fail "the body names the card blocked forty days ago: $body"
+  grep -qF '> build: tests failed at 12ab34cd in x/y/z.sh line 300 (#1200)' <<<"$body" && grep -qF 'Fix the cause in the engine or add a check that stops it, then close this issue.' <<<"$body" \
+    || fail "the body does not quote the newest card's reason or ask for the fix: $body"
+  [ "$(loop control | jq -c .held)" = '[100101]' ] || fail "the repeat issue was not held: $(loop control | jq -c .held)"
+  [ "$(cat "$STUB/edits" 2>&1)" = '[100101,[100101],true]' ] \
+    || fail "the built label (awaiting-deploy) was not on #100101 from its create until its hold was saved; [issue, held, label still on] at each label removal: $(cat "$STUB/edits" 2>&1)"
+  [ "$(jq -c . "$ST/repeats.json")" = '{"filed":[{"sig":"build: tests failed at N in N line N (N)","issue":100101}]}' ] || fail "the record: $(cat "$ST/repeats.json")"
+  rpblocks "$d" "build: tests failed at 9999999 in q/r.sh line 5 (#4)"
+  [ "$(rpfiled)" = 1 ] || fail "a fourth block filed again while the repeat issue was open: $(cat "$STUB/filed")"
+}
+
+# A card the loop shut and archived two days later keeps its blocked line in the ended list (archive/ended.jsonl) and
+# its step lines in the archive: its block still counts within thirty days, and each card's line in the issue shows
+# what it spent. Bugs it catches: the count read the live records alone, so two archived blocks and a third block
+# within thirty days filed nothing; a card's cost was left out of its line.
+t_repeatarchived() {
+  setup '[]'
+  local a=c20261101T000000-x-1 b=c20261101T000000-x-2 c=c20261101T000000-x-3 r="build: the CLI stopped before any work" body s
+  echo OPEN > "$STUB/state"
+  # A build of <card> that cost <d> dollars, <days> days ago (output tokens of claude-opus-5-5, as archive.test.sh prices them).
+  rpbuild() { jq -cn --arg c "$1" --argjson n "${1##*-}" --argjson o "$(($2 * 50000))" --argjson d "$3" '{card: $c, issue: $n, step: "build", time: (now - $d * 86400 | todate),
+    tokens: {claude: $o, codex: 0}, result: "ok", sha: "", reason: "", model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: $o}}'; }
+  mkdir -p "$ST/archive"
+  jq -cn --arg c "$a" --arg r "$r" '{card: $c, issue: 1, step: "blocked", time: (now - 4 * 86400 | todate), result: "blocked", reason: $r}' > "$ST/archive/ended.jsonl"
+  { rpbuild "$a" 1 4; cat "$ST/archive/ended.jsonl"; } | gzip -c > "$ST/archive/cards-2026-11.jsonl.gz" || fail "the archive fixture could not be written"
+  { rpbuild "$b" 2 0; rpbuild "$c" 4 0; } >> "$ST/cards.jsonl"
+  rpblocks "$b" "$r" "$c" "$r"
+  [ "$(rpfiled)" = 1 ] || fail "an archived block four days ago and two new ones did not file a repeat issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+  body=$(jq -r .body "$STUB/filed")
+  for s in "$a (issue #1)|\$1" "$b (issue #2)|\$2" "$c (issue #3)|\$4"; do
+    grep -F -- "- ${s%%|*}, blocked at " <<<"$body" | grep -qE -- ", \\${s#*|}\$" || fail "the body does not name the card ${s%%|*} with its cost ${s#*|}: $body"
+  done
+}
+
+# Each issue filed for a signature counts, not only its last: an older one closed and then reopened is open. Bugs it
+# catches: with the reopened #100001 open and its replacement #100004 closed, three blocks filed a third issue for the
+# same cause; and the cap counted only the last issue of each signature, so with #100001, #100002 and #100003 open a
+# fourth signature filed.
+t_repeatreopen() {
+  setup '[]'
+  mkdir -p "$ST"; echo '{"filed":[{"sig":"build: the process was gone (pid N)","issue":100001},{"sig":"two","issue":100002},{"sig":"three","issue":100003},{"sig":"build: the process was gone (pid N)","issue":100004}]}' > "$ST/repeats.json"
+  echo OPEN > "$STUB/state.100001"; echo OPEN > "$STUB/state.100002"; echo OPEN > "$STUB/state.100003"; echo CLOSED > "$STUB/state.100004"
+  rpblocks c20261101T000000-x-1 "build: the process was gone (pid 1)" c20261101T000000-x-2 "build: the process was gone (pid 2)" \
+    c20261101T000000-x-3 "build: the process was gone (pid 3)"
+  [ "$(rpfiled)" = 0 ] || fail "with the reopened #100001 open, three blocks of its signature filed again: $(cat "$STUB/filed")"
+  rpblocks c20261101T000000-x-4 "review 1: the last review holds a finding" c20261101T000000-x-5 "review 2: the last review holds a finding" \
+    c20261101T000000-x-6 "review 3: the last review holds a finding"
+  [ "$(rpfiled)" = 0 ] && grep -q '3 repeat issues are open, the most at once' "$T/$CASE/block.out" \
+    || fail "with #100001 (reopened), #100002 and #100003 open, a fourth signature filed: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+}
+
+# A block for the owner's yes, of a visible change or of lint policy, waits for a yes; it is no failure. Bug it
+# catches: three cards waiting on the yes filed a repeat issue.
+t_repeatyes() {
+  setup '[]'
+  local i
+  # A card blocked for the yes has a worktree (block() reads its change for the screenshots it keeps).
+  for i in 1 2 3 4 5 6; do git init -q "$T/$CASE/cards/c20261101T000000-x-$i" || fail "the worktree of card $i could not be made"; done
+  rpblocks c20261101T000000-x-1 "visible to customers or staff: needs Dana's yes: the page shows prices" \
+    c20261101T000000-x-2 "visible to customers or staff: needs Dana's yes: the page shows prices" \
+    c20261101T000000-x-3 "visible to customers or staff: needs Dana's yes: the page shows prices" \
+    c20261101T000000-x-4 "lint policy: needs Dana's yes: the rule changes" c20261101T000000-x-5 "lint policy: needs Dana's yes: the rule changes" \
+    c20261101T000000-x-6 "lint policy: needs Dana's yes: the rule changes"
+  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three blocks for the owner's yes of each form filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
+}
+
+# With REPEAT_OPEN (3) repeat issues open, a fourth signature that reaches the count files nothing; once one of them is
+# closed, its next block files. Bug it catches: repeat issues piled up with no cap.
+t_repeatcap() {
+  setup '[]'
+  mkdir -p "$ST"; echo '{"filed":[{"sig":"one","issue":100001},{"sig":"two","issue":100002},{"sig":"three","issue":100003}]}' > "$ST/repeats.json"
+  echo OPEN > "$STUB/state.100001"; echo OPEN > "$STUB/state.100002"; echo OPEN > "$STUB/state.100003"
+  rpblocks c20261101T000000-x-1 "review 1: the last review holds a finding" c20261101T000000-x-2 "review 2: the last review holds a finding" \
+    c20261101T000000-x-3 "review 3: the last review holds a finding"
+  [ "$(rpfiled)" = 0 ] || fail "with three repeat issues open, a fourth signature filed one: $(cat "$STUB/filed")"
+  grep -q '3 repeat issues are open, the most at once; nothing filed until one is closed' "$T/$CASE/block.out" || fail "the cap was not said: $(cat "$T/$CASE/block.out")"
+  echo CLOSED > "$STUB/state.100001"
+  rpblocks c20261101T000000-x-4 "review 1: the last review holds a finding"
+  [ "$(rpfiled)" = 1 ] && [ "$(jq -r .title "$STUB/filed")" = 'Repeated block: review N: the last review holds a finding (4 cards in 30 days)' ] \
+    || fail "the block after one repeat issue closed did not file the fourth signature's: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+}
+
+# A guard that did not hold: once the repeat issue is closed, only blocks after its closing count, and the new issue
+# names the closed one. Bug it catches: one block after the close filed again, counting the blocks before the fix.
+t_repeatclosed() {
+  setup '[]'
+  local r="build: the process was gone (pid 4242)" at
+  echo OPEN > "$STUB/state.100101"
+  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  [ "$(rpfiled)" = 1 ] || fail "three blocks did not file the first issue: $(cat "$STUB/filed" 2>&1)"
+  # The first three blocks an hour ago, the issue closed half an hour ago.
+  jq -c 'if .step == "blocked" then .time = (now - 3600 | todate) else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv -f "$ST/cards.new" "$ST/cards.jsonl" || fail "the records could not be aged"
+  at=$(jq -rn 'now - 1800 | todate'); echo CLOSED > "$STUB/state.100101"; echo "$at" > "$STUB/closedAt.100101"
+  rpblocks c20261101T000000-x-4 "$r"
+  [ "$(rpfiled)" = 1 ] || fail "one block after the close filed again, counting the blocks before it: $(cat "$STUB/filed")"
+  rpblocks c20261101T000000-x-5 "$r" c20261101T000000-x-6 "$r"
+  [ "$(rpfiled)" = 2 ] || fail "three blocks after the close did not file a new issue: $(cat "$STUB/filed") $(cat "$T/$CASE/block.out")"
+  jq -rs '.[-1].body' "$STUB/filed" | grep -qF "#100101 was closed on ${at:0:10}, and this reason came back on 3 cards since." \
+    || fail "the new issue does not name the closed one: $(jq -rs '.[-1].body' "$STUB/filed")"
+  ! jq -rs '.[-1].body' "$STUB/filed" | grep -q 'c20261101T000000-x-[123] ' || fail "the new issue names the cards from before the close: $(jq -rs '.[-1].body' "$STUB/filed")"
+}

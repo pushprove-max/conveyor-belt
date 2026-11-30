@@ -1620,6 +1620,22 @@ the cases with entries in the last seven days as its "Flaky tests" line, and the
 only for a case with `off` true. When
 its issue is closed, Put back is turned off, as there is no open issue to close.
 
+## Repeat issues
+
+When cards are blocked again and again for the same cause, Conveyor files one held issue for that cause. Each
+blocked card's reason gets a signature: its first line, with commit ids, paths, card ids, `#<n>` and other numbers
+each changed to `N`, cut to 60 characters. When 3 different cards are blocked with the same signature within 30
+days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. Its title is "Repeated block:
+<signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
+and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the
+issue. A block that waits for the owner's yes is not counted. A card that the loop shut and archived still counts.
+
+While an issue for a signature is open, more blocks with that signature file nothing. This includes an older issue
+that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and
+the new issue names the closed one. At most 3 repeat issues can be open at a time. While 3 are open, nothing more is
+filed: the next block that gets to the count files its issue after one of them is closed. The record of the issues
+filed is `repeats.json` in the state folder.
+
 ## Bug cards: the new tests fail without the fix
 
 A card whose issue has the pack's type label (`labels.type`, a bug) is checked after its build and before its review:

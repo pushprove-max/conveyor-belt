@@ -884,6 +884,12 @@ in a file the card does not change counts as one entry too, with the card as its
 <case> fails at random". Until that issue closes, card test steps keep the case off. The full test suite still runs
 it. The Board's Health panel has a "Flaky tests" line (`conveyor/README.md`, Flaky tests).
 
+When 3 different cards are blocked for the same reason within 30 days, Conveyor files one held issue, "Repeated
+block: <reason> (<n> cards in 30 days)". The reason is compared with its numbers, paths and commit ids taken out.
+The issue names each card, its issue and its cost. Fix the cause once, then close the issue. While it is open, more
+such blocks file nothing. A block that waits for the owner's yes is not counted. At most 3 such issues are open at a
+time (`conveyor/README.md`, Repeat issues).
+
 The full test suite of this repository, `.conveyor/test-full.sh`, runs each area file under `conveyor/tests/`. It
 does not run the whole engine test, so each engine case runs once ([releases.md](releases.md)).
 

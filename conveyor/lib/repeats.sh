@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Repeat issues (README.md, Repeat issues): a block reason that recurs on REPEAT_CARDS different cards within
+# REPEAT_DAYS days gets one held issue that names each card, so its cause is fixed once, not once a card. block()
+# (lib/push.sh) calls repeatfile() in the background once the blocked line is written. The count is read from the card
+# records, the retried lines and the ended list (the blocked lines of the window), by the reason's signature
+# (repeatsig()); the record keeps only the issues filed: {filed: [{sig, issue}]}. A signature with an open issue (a
+# reopened older one among them) adds nothing; once all its issues are closed, only the blocks after the newest
+# closing count, and the new issue names that closed one. An issue is filed with the built label until it is held. At REPEAT_OPEN open repeat issues nothing is filed: the next block that reaches the count
+# files once one of them is closed. A block for the owner's yes (yesforms(), lib/records.sh) waits for a yes; it is no
+# failure, and is not counted. One writer at a time: a lock of its own, held through the filing, so two cards that
+# make the third block at once file one issue.
+REPEAT_DAYS=30 REPEAT_CARDS=3 REPEAT_OPEN=3
+# jq: the signature of a reason: its first line, with card ids, words that hold a /, commit ids (7 to 40 hex
+# characters, one a digit at least: a word of the letters a to f alone is a word), #<n> and other digit runs each
+# made N, spaces collapsed, cut to 60 characters.
+REPEATSIG='def sig: (split("\n")[0] // "")
+  | gsub("\\bc[0-9]{8}T[0-9]{6}(-[A-Za-z0-9_]+)*"; "N") | gsub("[^[:space:]]*/[^[:space:]]*"; "N")
+  | gsub("\\b(?=[a-f]*[0-9])[0-9a-f]{7,40}\\b"; "N") | gsub("#[0-9]+"; "N") | gsub("[0-9]+"; "N")
+  | gsub("[[:space:]]+"; " ") | ltrimstr(" ") | rtrimstr(" ") | .[0:60];'
+repeatsig() { jq -nr --arg r "${1%%$'\n'*}" "$REPEATSIG"' $r | sig'; } # <reason>
+repeatsput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.new"; return 1; }; } # <file> <the record>
+# The state of an issue and when it closed: "<OPEN|CLOSED>\t<closedAt>", or "" when GitHub did not say.
+repeatstate() { timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null </dev/null | jq -r 'select(.state | IN("OPEN", "CLOSED")) | "\(.state)\t\(.closedAt // "")"' 2>/dev/null; } # <issue>
+repeatfile() { # <card> <issue> <the reason of its blocked line>
+  local f=${STATE%/*}/repeats.json lock rc=0
+  local YES LINTYES; yesforms '*'
+  # shellcheck disable=SC2053 # the yes forms as glob patterns: '*' stands for any owner, so an older line's owner counts too
+  [[ -n ${3%%$'\n'*} && $3 != $YES* && $3 != $LINTYES* ]] || return 0
+  { exec {lock}>>"$f.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: card $1: the repeat record could not be locked; its block reason is not counted" >&2; return 1; }
+  repeatcount "$f" "$1" "$3" || rc=1
+  exec {lock}>&-; return $rc
+}
+# Under repeatfile()'s lock: the count of the reason's signature and the filing when it reaches REPEAT_CARDS.
+repeatcount() { # <record file> <card> <reason>
+  local f=$1 rec sig n='' s at='' old='' now lines ended arch cards open=0 m title body out c u usd labels
+  if [ -e "$f" ]; then
+    # Only the shape written below is read: another one is said and nothing is filed, as filing on it could file one issue twice.
+    rec=$(jq -ce 'select(type == "object" and (.filed | type == "array") and all(.filed[]; type == "object" and (.sig | type == "string") and (.issue | type == "number")))' "$f" 2>/dev/null) \
+      || { echo "conveyor: card $2: the repeat record $f is not {filed: [{sig, issue}]}; nothing filed" >&2; return 1; }
+  else rec='{"filed":[]}'; fi
+  sig=$(repeatsig "$3") && [ -n "$sig" ] || return 0
+  # Each issue filed for the signature, not only the last: one closed and then reopened is open again. Any open one
+  # adds nothing; else the count starts at the newest closing, and that issue is the one the new issue names.
+  while IFS= read -r n; do
+    s=$(repeatstate "$n")
+    case ${s%%$'\t'*} in
+      OPEN) return 0 ;;
+      CLOSED) [ -n "$old" ] && [[ ! ${s#*$'\t'} > $at ]] || { at=${s#*$'\t'} old=$n; } ;;
+      *) echo "conveyor: repeated block \"$sig\": the state of #$n could not be read; nothing filed" >&2; return 0 ;;
+    esac
+  done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig == $s) | .issue] | unique | .[]' <<<"$rec")
+  now=$(clock)
+  # The blocked lines of the live records, the retried lines and the ended list (archive/ended.jsonl: the end lines of
+  # each card the archive run moved out, its blocked line among them, which a card shut two days before still has).
+  lines=$({ stdb ask lines cards && stdb ask lines retried; } 2>/dev/null) && ended=$(endedrecs 2>/dev/null) \
+    || { echo "conveyor: repeated block \"$sig\": the card records could not be read; nothing filed" >&2; return 1; }
+  # Each card's newest blocked line of the signature, within REPEAT_DAYS days and after the closing of its last issue, oldest first.
+  cards=$(jq -cs --arg s "$sig" --arg now "$now" --arg at "$at" --argjson d "$REPEAT_DAYS" --arg repo "${REPO:-}" "$REPEATSIG"'
+    ($now | fromdate) as $t | (($at | fromdate?) // 0) as $a
+    | [.[] | objects | select(.step == "blocked" and (.reason | type) == "string" and (.repo // $repo) == $repo)
+        | ((.time | fromdate?) // 0) as $e | select($e > $t - $d * 86400 and $e > $a and (.reason | sig) == $s)]
+    | group_by(.card) | map(max_by(.time)) | sort_by(.time)' <<<"$ended"$'\n'"$lines") || return 1
+  [ "$(jq length <<<"$cards")" -ge "$REPEAT_CARDS" ] || return 0
+  # The open repeat issues: each issue filed for another signature, a reopened older one among them. One whose state is
+  # unread may be open, and counts.
+  while IFS= read -r m; do
+    s=$(repeatstate "$m"); [ "${s%%$'\t'*}" = CLOSED ] || open=$((open + 1))
+  done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig != $s) | .issue] | unique | .[]' <<<"$rec")
+  [ "$open" -lt "$REPEAT_OPEN" ] || { echo "conveyor: repeated block \"$sig\": $open repeat issues are open, the most at once; nothing filed until one is closed" >&2; return 0; }
+  # Each card's cost, as spent() sums it: its sessions, reviews and judge calls (SPENTSTEPS, lib/records.sh) at list price.
+  # A card of the ended list has its step lines in the archive (archrecs()), not the ended list's copy of its end lines,
+  # which would count its blocked line twice; its cost is not known when the archive could not be read.
+  usd='{}'
+  while IFS= read -r c; do
+    u=null
+    if ! grep -qF "{\"card\":\"$c\"," <<<"$ended"; then u=$(jq -cs --arg c "$c" "[.[] | objects | select(.card == \$c)] | $SPENTSTEPS" <<<"$lines" 2>/dev/null | stepsusd)
+    elif arch=$(archrecs 2>/dev/null); then
+      u=$(jq -cs --arg c "$c" "[.[] | objects | select(.card == \$c)] | $SPENTSTEPS" <<<"$(grep -F "\"card\":\"$c\"" <<<"$arch")"$'\n'"$lines" 2>/dev/null | stepsusd)
+    fi
+    usd=$(jq -c --arg c "$c" --argjson u "${u:-null}" '.[$c] = $u' <<<"$usd")
+  done < <(jq -r '.[].card' <<<"$cards")
+  m=$(jq length <<<"$cards")
+  title="Repeated block: $sig ($m cards in $REPEAT_DAYS days)"; title=${title:0:200}
+  body=$(jq -rn --arg s "$sig" --argjson cs "$cards" --argjson usd "$usd" --arg old "$old" --arg at "$at" --argjson d "$REPEAT_DAYS" '
+    "\($cs | length) cards of this repository were blocked in \($d) days with the same reason, its digits, paths, commit ids and card ids taken out:\n\n`\($s)`\n\n"
+    + (if $old != "" then "#\($old) was closed on \($at[0:10]), and this reason came back on \($cs | length) cards since.\n\n" else "" end)
+    + "The cards:\n"
+    + ([$cs[] | "- \(.card) (issue #\(.issue)), blocked at \(.time), " + ($usd[.card] | if type == "number" then "$\((. * 100 | round) / 100)" else "cost not known" end)] | join("\n"))
+    + "\n\nThe reason of the newest card:\n\n> \($cs[-1].reason)\n\nFix the cause in the engine or add a check that stops it, then close this issue.\n\n## Done when\n- The cause of this reason is fixed, or a check stops it, and a case forces that cause."') || return 1
+  # The labels of a flaky issue (flakylabels(), lib/flaky.sh): the pack's type and last priority, then <areaPrefix>engine.
+  labels=()
+  [ -z "${TYPE:-}" ] || labels+=(--label "$TYPE")
+  [ -z "${PRIOS:-}" ] || labels+=(--label "$(jq -r '.[-1]' <<<"$PRIOS")")
+  labels+=(--label "${AREA:-}engine")
+  gh_write label create -- "${AREA:-}engine" >/dev/null 2>&1 # it fails when the label is there already
+  # Made with the built label, which the pick skips, until the hold is in the control record (as testissue() does):
+  # without it the loop could pick the issue between its create and its hold.
+  out=$(gh_write issue create --title "$title" "${labels[@]}" --label "$BUILT" --body "$body" 2>&1 </dev/null); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
+  [ -n "$n" ] || { echo "conveyor: repeated block \"$sig\": its issue could not be filed: ${out:0:600}" >&2; return 1; }
+  repeatsput "$f" "$(jq -c --arg s "$sig" --argjson n "$n" '.filed += [{sig: $s, issue: $n}]' <<<"$rec")" \
+    || { echo "conveyor: repeated block \"$sig\": #$n is filed with the $BUILT label, which the belt skips, but the repeat record could not be written" >&2; return 1; }
+  out=$(locked control hold "$n" 2>&1 >/dev/null) \
+    || { echo "conveyor: repeated block \"$sig\": #$n is filed, but could not be held: ${out:0:300}: hold it (conveyor.sh control hold $n), and take the $BUILT label off it, which the belt skips" >&2; return 1; }
+  gh_write issue edit "$n" --remove-label "$BUILT" >/dev/null 2>&1 </dev/null \
+    || { echo "conveyor: repeated block \"$sig\": #$n is held, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $n), as the belt skips an issue with it" >&2; return 1; }
+}
