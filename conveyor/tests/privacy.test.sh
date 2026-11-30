@@ -178,11 +178,20 @@ t_privkept() {
 # Bug (#1988): a blocked card's issue comment (blockcomment(), lib/push.sh) showed the card's reason and last reply as
 # the session wrote them, so a reply that named a term made gh_write refuse the comment. Each term, also one written as
 # a JSON escape, is now [private] in it, as in a kept reply.
+# Bug (follow-up of #1988): the mask ran on the kept patch's path too, so a state folder whose path names a term lost
+# that part before gh_write could show the folder as <state>, and the raw path (a home path) made the check refuse the
+# comment. The comment shows the patch as <state>/kept/<card>/<card>.patch, as gh_write would post it.
 t_privblocked() {
   privsetup
-  fx_in 'reason="stopped at Zed"; shown="ran on Zed and Zed"; patch=; pfiles=0; pnote=; blockcomment c1 7 "$T/$CASE/wt" "$reason"'
+  jq -n --arg t "$STUB/terms" --arg d "$T/$CASE/Zed/state" '{terms: $t, stateDir: $d}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  # The reply's second term is the JSON escape (backslash, u005a, ed), put together here so no tool decodes it first.
+  [ "$(printf '%s' '\'u005aed | jq -Rr '"\"" + . + "\"" | fromjson')" = Zed ] || fail "the fixture's escaped term does not decode to Zed, so the case would not test an escaped term"
+  PRIVR="ran on Zed and "'\'u005aed fx_in 'reason="stopped at Zed"; shown=$PRIVR; patch=$ST/kept/c1/c1.patch; pfiles=1; pnote=
+    mkdir -p "${patch%/*}" && echo diff > "$patch" && echo 0123456789 > "${patch%.patch}.base" && blockcomment c1 7 "$T/$CASE/wt" "$reason"'
   [ "$RC" = 0 ] && grep -qF 'stopped at [private]' "$T/$CASE/run.out" && grep -qF 'ran on [private] and [private]' "$T/$CASE/run.out" \
     || fail "blockcomment with the reason 'stopped at Zed' and the reply 'ran on Zed and \\u005aed' did not show each term as [private] (exit $RC): $(cat "$T/$CASE/run.out")"
+  grep -qF '`<state>/kept/c1/c1.patch`' "$T/$CASE/run.out" && ! grep -qF "$T/$CASE" "$T/$CASE/run.out" \
+    || fail "blockcomment with a patch kept under the state folder $T/$CASE/Zed/state did not show it as <state>/kept/c1/c1.patch: $(cat "$T/$CASE/run.out")"
   "$SRC/privacy/check.sh" --terms "$STUB/terms" "$T/$CASE/run.out" \
     || fail "the comment blockcomment built from the reply 'ran on Zed and \\u005aed' fails the privacy check: $(cat "$T/$CASE/run.out")"
 }

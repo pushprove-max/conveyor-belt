@@ -1020,9 +1020,14 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
   body+='</sub>'
   # Each term of the host's terms file made [private] (termmask(), lib/records.sh), as a kept reply is: the reason and
   # the last reply shown here are a session's own words. Bug: a reply that named a term was shown as it was, and
-  # gh_write refused the comment. Shown as built when there is no terms file or the mask cannot be made.
+  # gh_write refused the comment. Shown as built when there is no terms file or the mask cannot be made. The cards
+  # and state folders are first named <cards> and <state>, as gh_write posts them. Bug: a folder whose path named a
+  # term (the kept patch's path) was masked first, so gh_write no longer found it, and the check refused its home path.
   [ ! -e "$HOST" ] || tf=$(termsfile)
-  [ -z "$tf" ] || ! masked=$(jq -n --arg b "$body" '{b: $b}' | termmask "$tf" b 2>/dev/null | jq -je .b) || body=$masked
+  if [ -n "$tf" ]; then
+    masked=${body//"$CARDS"/<cards>}; masked=${masked//"${STATE%/*}"/<state>}
+    ! masked=$(jq -n --arg b "$masked" '{b: $b}' | termmask "$tf" b 2>/dev/null | jq -je .b) || body=$masked
+  fi
   printf '%s' "$body"
 }
 # The closing line for a card that does not land. Its worktree goes, once its change is kept as a patch (a
