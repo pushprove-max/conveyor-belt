@@ -77,6 +77,16 @@
   already), and a card that is not a split part. It also refuses a card that the part no longer has, for
   example after `land-branch` gave the part a new card: the refusal names the part's card now, so use that card id.
   It then says why and exits 2.
+- `conveyor.sh part <card id> amend --done-when <file>` replaces the Done-when items of a split part, for example
+  when the owner picks a new way to check a part that is blocked. Put one item on each line of the file, as
+  `- <text>`. Blank lines are skipped. The file can hold 1 to 30 items, and each item can be up to 1000 characters.
+  The part must be blocked, shut or not picked yet. The command refuses a part that is in flight or landed, and a
+  part that its review closed as already done, and says which of these it is. It also refuses a file with any other
+  line, and names that line. When it refuses, it changes nothing and exits 2. The part's text then holds the new items under `## Done when`,
+  with a line before them that gives the time of the change, so a reviewer can see which items are in force. An
+  `amend` line on the card that split the issue keeps the old items and the time in the card records. The next card
+  of the part builds against the new items: give it back with `conveyor.sh retry <card id> --fresh`, or with
+  `retry <card id>` to keep its work. If you change a part twice, the second change replaces the first one.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.

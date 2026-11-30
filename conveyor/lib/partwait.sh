@@ -8,6 +8,11 @@
 # by another road (partfree()). A sibling whose lines do not read is not known to be shut: the part waits, as before.
 # The entry keeps each card blocked so in depBlocks: such a card never built, so it uses up none of the part's tries
 # (testpick()'s first retry, TCRETRY).
+# The line an amended part's body has before its `## Done when` heading (partamend(), partrestore()), so its prompt
+# names where its scope came from: the amend at <time>, whose amend line on split card <card> keeps the split's items. A
+# part never amended names the split in its body's first line.
+PARTNOTE='def partnote($t; $c): "Scope: the Done when section below is the amend of \($t), in place of the split'"'"'s items; the amend line of card \($c) in the card records keeps the items it replaced.";'
+PARTNOTEAT='Scope: the Done when section below is the amend of '
 
 # Under the record's lock (testpick()), with the card records read (testpick()'s have): each part not picked yet, not
 # held, that waits on a sibling whose card's last line is a closed or shut one and that has no landed line, is given a
@@ -82,6 +87,7 @@ partback() { # <card>
 # (a shut of the part once given back takes its entry off: testcardact(), lib/testcardact.sh), gets its entry back
 # (#1914). The entry is made from its slice of the last split line, of the ended list, the card records or the retried
 # file, whose cards name the part's entry id (the entry its picked line names, else <card>): its title, Done-when items
+# (those of the part's newest amend line instead, with PARTNOTE before them, when it was amended: partamend())
 # and a `Depends on:` line for each earlier slice it depends on, as splitcards() (lib/slices.sh) makes it, with card
 # <card>, was the other cards of the entry given back, oldest first, and depBlocks those of them and <card> blocked on a
 # sibling (partshut()), which used up no try. retry() then gives it back as a card given back already, and the loop
@@ -91,7 +97,7 @@ partback() { # <card>
 # shape splitcards() writes (the line names it), or when the record cannot be read or written. Takes TACARDS.lock
 # itself, but not with TACARDSHELD set (testpick() holds it).
 partrestore() { # <card>
-  local l e k s d n lock='' rec labels rc=0
+  local l e k s d n am lock='' rec labels rc=0
   [ -n "${TACARDS:-}" ] || return 1
   l=$(stdb ask lines retried | jq -Rc 'fromjson? | objects | select(.card | type == "string")') || return 1
   # A slice never picked (no picked line) is its own entry id: the split line below must name it.
@@ -101,6 +107,11 @@ partrestore() { # <card>
   k=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || return 1
   s=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') || return 1
   [ -n "$s" ] || return 1
+  # The newest amend of the part (partamend()): its items, not the split's, go on the entry put back. Bug: a part amended
+  # and then shut came back with the split's Done-when, which the owner had replaced.
+  am=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "amend" and (.amend | objects | .entry) == $e)] | sort_by(.time) | last // null') || return 1
+  jq -e '. == null or ((.card | type) == "string" and (.time | type) == "string" and (.amend.new | type) == "array" and .amend.new != [] and all(.amend.new[]; type == "string"))' <<<"$am" >/dev/null 2>&1 \
+    || { echo "conveyor: card $1 has no entry to give back, and the newest amend line of its part is not of the shape an amend writes: ${am:0:300}; nothing changed" >&2; return 2; }
   # A card of the part (<card>, its entry id, a card picked for that entry, or a land-branch card of a branch named as
   # one of those or of a card so linked, as a land-branch card can take over another: pickbranch() names no entry, and
   # the trim drops the entry that linked it) that landed, or closed not shut: the part
@@ -129,14 +140,15 @@ partrestore() { # <card>
   if jq -e --arg e "$e" --arg c "$1" 'any(.[]; . as $x | $e, $c | IN($x.id, $x.card, ($x.was // [])[]))' <<<"$rec" >/dev/null; then rc=1
   else
     # The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB.
-    printf '%s\n%s\n%s\n' "$rec" "$s" "$l" | jq -Rcn --arg e "$e" --arg c "$1" --argjson labels "$labels" --arg at "$(clock)" 'input | fromjson as $r | input | fromjson as $sp
+    printf '%s\n%s\n%s\n' "$rec" "$s" "$l" | jq -Rcn --arg e "$e" --arg c "$1" --argjson labels "$labels" --argjson am "$am" --arg at "$(clock)" "$PARTNOTE"'input | fromjson as $r | input | fromjson as $sp
       | [inputs | fromjson? | objects] as $x | [$x[] | select(.step == "picked" and (.entry // .card) == $e and .card != $c)] | sort_by(.time) | map(.card) | unique as $was
       | [$x[] | select(.step == "blocked" and (.waitsOn | type) == "string" and (.card | IN($was[], $c))) | .card] | unique as $dep
       | $sp.split.cards as $ids | ($ids | index($e)) as $i | $sp.split.slices[$i] as $s | $sp.issue as $n
       | {cards: ($r + [{file: null, title: ($s.title | .[0:200]), body: ("Follow-up of #\($n): slice \($i + 1) of \($ids | length). Conveyor card \($sp.card) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands or is already done on main."
           + ([$s.covers // [] | .[]? | numbers | "- D\(.)"] | if . == [] then "" else "\n\n## The Done-when items of #\($n) this slice covers\n" + join("\n") end)
           + (($s.dependsOn // []) | if . == [] then "" else "\n\n" + (map("Depends on: \($ids[. - 1])") | join("\n")) end)
-          + "\n\n## Done when\n" + ($s.doneWhen | map("- " + .) | join("\n"))),
+          + (if $am == null then "" else "\n\n" + partnote($am.time; $am.card) end)
+          + "\n\n## Done when\n" + (($am.amend.new // $s.doneWhen) | map("- " + .) | join("\n"))),
         time: $at, id: $e, card: $c, label: "Split part of #\($n)", labels: $labels, parent: $n} + (if $was == [] then {} else {was: $was} end) + (if $dep == [] then {} else {depBlocks: $dep} end)])}' > "$TACARDS.new" \
       && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; card $1 has no entry, and nothing changed" >&2; rc=2; }
   fi
@@ -187,6 +199,99 @@ partdone() { # <card id>
   exec {lock}>&-
   [ "$rc" = 0 ] && echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"
   return $rc
+}
+# `conveyor.sh part <card id> amend --done-when <file>` (#1960), under the lock: the Done-when items of split part
+# <card> (its entry in TACARDS, by its id or its card, labelled "Split part of #<n>", that a split line names) become
+# those of <file>, so its next card (`retry <card id> [--fresh]`, or its first pick) is built and reviewed against
+# them: the card's stand-in issue is the entry (testcardissue(), lib/testaction.sh). The items under the body's one
+# `## Done when` heading are replaced, and the PARTNOTE line before the heading names the amend's time (an earlier
+# amend's line is replaced). The umbrella items the part covers keep their numbers, `- D<n>`, and lose their text,
+# which can repeat a replaced item. The amend line (step amend, on the card of the split line, which the archive keeps in the
+# ended list: ENDSEL, lib/archive.sh) holds the entry, the part's card, the old items and the new ones, and its time;
+# partrestore() puts a lost entry back with the newest one's items. Not on a line of the part's card: a card given back
+# is picked again only while it has no line in the card records. <file>: one item a line as `- <text>` (blank lines
+# left out), 1 to 30 items, each of at most 1000 characters and no control character; any other line is refused by its
+# number. Runs on a part not picked yet, given back, blocked or shut by the owner; refused, naming its state, for one in
+# flight, landed or closed as already done. The record's lock (TACARDS.lock, after the lock, which pick() and retry()
+# take) is held from the read of the entry to its write, so no card picks the part in between. Exit 2 and a line when
+# refused; 1 when a record does not read or is not written. Nothing changes then.
+partamend() { # <card id> <file>
+  local items why lock rc=0
+  check || return 1
+  [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "conveyor: $1 is no card of a split part (a card with no GitHub issue); nothing changed" >&2; return 2; }
+  items=$(jq -Rsc '[split("\n") | to_entries[] | select(.value | test("^\\s*$") | not)] as $l
+    | (first($l[] | select(.value | (test("^- \\S") and (test("[[:cntrl:]]") | not) and length <= 1002) | not)) // null) as $bad
+    | if $bad != null then {why: "line \($bad.key + 1) is not one Done-when item of the form `- <text>` (no control character, at most 1000 characters): \($bad.value[:200])"}
+      elif $l == [] then {why: "holds no Done-when item: give one a line, as `- <text>`"}
+      elif ($l | length) > 30 then {why: "holds \($l | length) Done-when items, more than 30"}
+      else {items: ($l | map(.value[2:] | sub("\\s+$"; "")))} end' "$2" 2>/dev/null) \
+    || { echo "conveyor: the Done-when file $2 could not be read; nothing changed" >&2; return 2; }
+  why=$(jq -r '.why // empty' <<<"$items"); [ -z "$why" ] || { echo "conveyor: the Done-when file $2 $why; nothing changed" >&2; return 2; }
+  mkdir -p "$TESTACTS" 2>/dev/null
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
+  partamendon "$1" "$(jq -c .items <<<"$items")" || rc=$?
+  exec {lock}>&-
+  return $rc
+}
+partamendon() { # <card id> <items json>, under the record's lock (partamend())
+  local rec ent why cur e sp sc sn old l at body
+  if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
+  ent=$(jq -c --arg c "$1" 'first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null' <<<"$rec") || return 1
+  why=$(jq -r --arg c "$1" 'if . == null then "is in no entry of the record of the cards with no GitHub issue"
+    elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
+    elif $c != .id and $c != .card then "is no longer the part'"'"'s card: its card is \(.card); amend that card"
+    elif (.id | type) != "string" or (.body | type) != "string" then "has an entry with no id or no body"
+    else "" end' <<<"$ent") || return 1
+  [ -z "$why" ] || { echo "conveyor: card $1 $why; nothing changed" >&2; return 2; }
+  e=$(jq -r .id <<<"$ent"); cur=$(jq -r '.card // "" | strings' <<<"$ent")
+  # The state of the part's card now: none (not picked yet), or no line in the card records (given back) is not picked.
+  if [ -n "$cur" ]; then
+    why=$(cardall "$cur" | jq -rs --arg c "$cur" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+      | ([$l[] | select(.step | IN("landed", "pushed", "closed", "blocked"))] | last) as $end
+      | if $l == [] then ""
+        elif any($l[]; .step | IN("landed", "pushed")) then "has landed"
+        elif $end == null then "is in flight (its last step is \($l[-1].step)): stop it with `conveyor.sh shut \($c)` first"
+        elif $end.step == "closed" and ($end.reason // "" | IN($shut, $own, $eng) | not) then "was closed as already done on main"
+        else "" end') || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
+    [ -z "$why" ] || { echo "conveyor: card $1 $why; only a part that is blocked, shut or not picked yet is amended; nothing changed" >&2; return 2; }
+  fi
+  sp=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') \
+    || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+  jq -e '(.card | type) == "string" and (.issue | type) == "number" and .issue > 0' <<<"${sp:-null}" >/dev/null 2>&1 \
+    || { echo "conveyor: card $1 is a part that no split line names (a part cut from a grown change, say); nothing changed" >&2; return 2; }
+  sc=$(jq -r .card <<<"$sp"); sn=$(jq -r .issue <<<"$sp")
+  # The body as splitcards() and partrestore() write it: one `## Done when` line after a blank line, its `- ` items,
+  # then the end or a blank line. Any other shape is refused by its line, as an item cannot be told from other text.
+  # The umbrella's items the part covers (splitcards(): `- D<n>: <text>` under its heading, up to a blank line) are
+  # read too: their text can repeat an item the amend replaces, so the amend keeps only `- D<n>` (as partrestore()).
+  old=$(jq -c --arg e "$e" '(.body | split("\n")) as $l | [range($l | length) | select($l[.] == "## Done when")] as $h
+    | [range($l | length) | select($l[.] | test("^## The Done-when items of #[1-9][0-9]* this slice covers$"))] as $cv
+    | (if $cv == [] then [] else ([range($cv[0] + 1; $l | length) | select($l[.] == "")] | first // ($l | length)) as $ce | [range($cv[0] + 1; $ce)] end) as $cl
+    | ([$cl[] | select($l[.] | test("^- D[1-9][0-9]*(: |$)") | not)] | first) as $bad
+    | if ($h | length) != 1 then {why: "has \($h | length) lines `## Done when` in its body, not one"}
+      elif ($cv | length) > 1 then {why: "has \($cv | length) lines `## The Done-when items of #<n> this slice covers` in its body, not one or none"}
+      elif $cv != [] and $cv[0] > $h[0] then {why: "has line \($cv[0] + 1) of its body, `\($l[$cv[0]])`, after its `## Done when` line"}
+      elif $bad != null then {why: "has line \($bad + 1) of its body, under the umbrella items it covers, which is no `- D<n>` item: \($l[$bad][:200])"}
+      else $h[0] as $i | ([range($i + 1; $l | length) | select($l[.] | startswith("- ") | not)] | first // ($l | length)) as $j
+      | if $i == 0 or $l[$i - 1] != "" then {why: "has no blank line before line \($i + 1) of its body, `## Done when`"}
+        elif $j == $i + 1 then {why: "has no `- ` item on line \($i + 2) of its body, under `## Done when`"}
+        elif $j < ($l | length) and $l[$j] != "" then {why: "has line \($j + 1) of its body, after its Done-when items, which is no `- ` item nor a blank line: \($l[$j][:200])"}
+        else {i: $i, j: $j, cl: $cl, old: [$l[$i + 1:$j][] | .[2:]]} end end' <<<"$ent") || return 1
+  why=$(jq -r '.why // empty' <<<"$old"); [ -z "$why" ] || { echo "conveyor: card $1 $why; nothing changed" >&2; return 2; }
+  l=$(line "$sc" "$sn" amend ok "$(jq -cn --arg e "$e" --arg c "$cur" --argjson o "$(jq -c .old <<<"$old")" --argjson n "$2" \
+    '{amend: {entry: $e, card: (if $c == "" then null else $c end), old: $o, new: $n}}')") && at=$(jq -r .time <<<"$l") \
+    || { echo "conveyor: the amend line of card $1 could not be made; nothing changed" >&2; return 1; }
+  body=$(jq -r --arg at "$at" --arg sc "$sc" --arg p "$PARTNOTEAT" --argjson n "$2" --argjson o "$old" "$PARTNOTE"'(.body | split("\n")) as $l
+    | [range($o.i) as $k | $l[$k] | if $k | IN($o.cl[]) then sub("^(?<d>- D[0-9]+): .*$"; "\(.d)") else . end]
+    | (if length >= 3 and (.[-2] | startswith($p)) and .[-3] == "" then .[:-2] else . end)
+    | . + [partnote($at; $sc), "", "## Done when"] + ($n | map("- " + .)) + $l[$o.j:] | join("\n")' <<<"$ent") || return 1
+  jq -c --arg e "$e" --arg b "$body" '{cards: map(if .id == $e then .body = $b else . end)}' <<<"$rec" > "$TACARDS.new" && append "$l" \
+    || { rm -f "$TACARDS.new"; echo "conveyor: the amend of card $1 could not be written; nothing changed" >&2; return 1; }
+  mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"
+    echo "conveyor: the amend line of card $1 is in the card records, but its entry could not be written, so its body keeps the old Done-when items: amend it again" >&2; return 1; }
+  echo "conveyor: split part $e of #$sn has $(jq length <<<"$2") new Done-when items in place of $(jq '.old | length' <<<"$old"); the amend line of card $sc keeps the old ones. Its next card is built against the new ones: \`conveyor.sh retry $1 --fresh\` gives a blocked or shut part back without its kept work"
 }
 # Under the lock (again(), commands/retry.sh): `retry <issue>` of the umbrella of a split into cards with no GitHub
 # issue (the newest split line of <issue> names its cards, and no card of <issue> was picked after it) gives back each

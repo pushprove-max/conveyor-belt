@@ -61,6 +61,7 @@ cmd retry retry.sh 'retry <issue | card id> [--fresh] | retry <issue> --usd <dol
 cmd shut shut.sh 'shut <issue [--closed] | card id [--done]>'
 cmd unblock unblock.sh 'unblock <issue> --hold'
 cmd parts parts.sh 'parts <parent> <issue>... | parts <parent> --new <title> <body> <title> <body>...'
+cmd part part.sh 'part <card id> amend --done-when <file>'
 cmd control control.sh 'control [<action>]'
 cmd preset preset.sh 'preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] | save <name> | export [<id>] | import <file> [--save] | delete <id>'
 cmd check check.sh 'check'
