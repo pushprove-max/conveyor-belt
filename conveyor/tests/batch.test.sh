@@ -533,3 +533,15 @@ t_batchbigsettle() {
     ( settle c7-7 7 "$W" prompt land "{}" > /dev/null ); jq -c ".waits.paths | length" "$W.live"'
   [ "$(cat "$T/$CASE/run.out")" = 2000 ] || fail "settle() wrote no live record for a wait on 2,000 long paths: $RC $(cut -c1-300 "$T/$CASE/run.out")"
 }
+# Bug it catches: the record check (jq/check.jq) refused a fix line with resumedFix or resumeLost (a warm fix's line,
+# session.sh), so `loop check` set it aside; or it took either field with a type other than boolean. This case is here,
+# not beside the warm fix cases in stall.test.sh, as engine-areas.json maps check.jq to this file alone.
+t_batchcheckresume() {
+  local f=$T/$CASE/fixrec b='"card": "c7", "issue": 7, "reason": "", "result": "ok", "sha": "", "step": "fix", "time": "2026-01-01T00:00:00Z", "tokens": {"claude": 0, "codex": 0}'
+  mkdir -p "$T/$CASE"
+  printf '{%s, "resumedFix": true}\n{%s, "resumeLost": true}\n' "$b" "$b" > "$f"
+  recok "$f" "a resumed fix and a fix whose resume was lost"
+  printf '{%s, "resumedFix": "yes"}\n{%s, "resumeLost": 1}\n' "$b" "$b" > "$f"
+  [ "$(jq -Rrn -f "$SRC/jq/check.jq" < "$f" | tr '\t\n' ' ,')" = '1 resumedFix,2 resumeLost,' ] \
+    || fail "the record check did not refuse resumedFix \"yes\" and resumeLost 1 on fix lines: $(jq -Rrn -f "$SRC/jq/check.jq" < "$f") in $(cat "$f")"
+}
