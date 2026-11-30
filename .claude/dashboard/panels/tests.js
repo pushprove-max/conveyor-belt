@@ -769,7 +769,7 @@
     tab: 'tests',  // a tab of its own
     rows: 'all',
     rowSelector: '.tests-row, .rules-row, .rules-stat',
-    isEmpty: (d) => d.repo === null && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
+    isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No tests to show', 'Conveyor did not run on this project on the build machine yet, so it has no test figures. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the tests', message)); },
     render: render('tests'),
@@ -788,7 +788,7 @@
     part: PART,
     rows: 'all',
     rowSelector: '.rules-row',
-    isEmpty: (d) => d.repo === null && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
+    isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No test settings to show', 'Conveyor did not run on this project on the build machine yet, so it has no test settings. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the test settings', message)); },
     render: render('set'),

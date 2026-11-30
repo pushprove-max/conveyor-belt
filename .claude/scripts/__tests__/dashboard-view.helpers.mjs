@@ -413,6 +413,14 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       const b = w.benchBody ? w.benchBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.benchError || 'no benchmarks') });
     }
+    // What the live feed's snapshot leaves out (GET part?repo=…&tab=…): w.partBody(url) is the server's JSON for that
+    // address (null: it answers 502 with w.partError); w.partAsks lists the addresses asked.
+    if (/^part\?/.test(url)) {
+      assert.equal(opt, undefined, 'a part is read with a plain GET');
+      (w.partAsks = w.partAsks || []).push(url);
+      const b = w.partBody ? w.partBody(url) : null;
+      return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.partError || 'no part') });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');

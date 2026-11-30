@@ -27,6 +27,7 @@ class Page:
     def __init__(self, directory=T):
         self.directory, self.out, self.code, self.gone, self.close_connection = directory, io.BytesIO(), None, False, False
         self.wfile = self
+        self.path = '/events'  # as the Board asks with every project shown: the snapshot of the steered project
     def authed(self, store=None):
         return True
     def send_response(self, code):

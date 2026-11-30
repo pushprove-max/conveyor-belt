@@ -129,10 +129,13 @@
         } },
       // Issues ready to be picked, then those held: by the owner, by a label or by a rule, as the Board splits the open
       // issues, summed over every project on the host (the record the Board steers, when one is, and each of its
-      // others); without a project's split (GitHub did not list its issues), a dash. It links to Held and queued issues.
+      // others); without a project's split (GitHub did not list its issues), a dash. So too while a project of its list
+      // is not held (the live feed's snapshot holds the shown project's alone): a sum of fewer projects is no count.
+      // It links to Held and queued issues.
       { key: 'queued', label: 'Waiting to build', panel: 'board', drop: 4,
         read: (part) => {
           const board = part('board');
+          if (board && Array.isArray(board.repos) && board.repos.some((r) => r !== board.repo && !Object.prototype.hasOwnProperty.call(board.others || {}, r))) return { value: null, sub: null };
           const recs = board ? [board.repo ? board : null].concat(Object.values(board.others || {})).filter(Boolean) : [];
           const splits = recs.map((r) => (r && r.open && r.open.split) || {});
           const sum = (f) => (splits.length && splits.every((s) => f(s) !== null) ? splits.reduce((k, s) => k + f(s), 0) : null);

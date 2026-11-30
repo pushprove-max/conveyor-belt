@@ -766,7 +766,7 @@
     rows: 'all',
     // Its rows: each rule, the figures, the next issues and each group of rules (so its length can be set).
     rowSelector: '.rules-row, .rules-stats, .rules-next, .rules-group',
-    isEmpty: (d) => d.repo === null && !(d.others && typeof d.others === 'object' && Object.keys(d.others).length),
+    isEmpty: (d) => d.repo === null && !(Array.isArray(d.repos) && d.repos.length),
     empty(el, ctx) { el.append(ctx.state('empty', 'No rules to show', 'Conveyor did not run on this project on the build machine yet, so it has no rules. Start Conveyor there, and they show here.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the rules', message)); },
     render: render(id),

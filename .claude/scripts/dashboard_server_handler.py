@@ -167,6 +167,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.debug()
         if path == '/bench':
             return self.bench()
+        if path == '/part':
+            return self.part()
         if path in ('/me', '/users'):
             return self.users_get(path)
         if path == '/me/qr':
@@ -533,8 +535,34 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def part(self):
+        """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one
+        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}}, part_of(). The page asks when it
+        shows a project or a tab whose data it does not hold yet. 400 for a repo or tab of another shape, 404 for a
+        project the parts do not hold, 503 before the feed has read data.js."""
+        if not self.authed():
+            return self.reply(401, 'log in to see the dashboard')
+        # The server's names, run in this namespace: globals() names them where a linter reads this file alone.
+        g = globals()
+        q = g['urllib'].parse.parse_qs(g['urllib'].parse.urlsplit(self.path).query)
+        repo, tab = (q.get('repo') or [''])[0], (q.get('tab') or [''])[0]
+        if not g['REPO'].fullmatch(repo) or tab not in g['PART_TABS']:
+            return self.reply(400, 'no repo or tab of the shape the Board names')
+        feed = g['FEED'][0]
+        if feed is None:
+            return self.reply(503, 'the live feed is not running')
+        feed.look()  # data.js as it is now, as a new /events page reads it
+        data = feed.wait(None, 0)[1]
+        if data is None:
+            return self.reply(503, 'the Board has read no data yet')
+        parts = g['part_of'](data['panels'], repo, tab)
+        if parts is None:
+            return self.reply(404, f'the Board holds no project {repo}')
+        self.json_reply(200, {'panels': parts}, {'Cache-Control': 'no-store'})
+
     def events(self):
-        """GET /events: data.js's changes as server-sent events, one panel each."""
+        """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot holds the
+        parts of the project the page shows (repo), else of the one the Board steers."""
         feed = FEED[0]
         if not self.authed():
             return self.reply(401, 'log in to follow the dashboard')
@@ -555,13 +583,17 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
                 self.wfile.write(events.event(kind, key))  # encoded once a version for every follower
                 self.wfile.flush()
 
+            # The project the page shows (?repo=): its snapshot holds that project's parts; another shape, the steered one's.
+            g = globals()  # the server's names, run in this namespace (as part() reads them)
+            shown = (g['urllib'].parse.parse_qs(g['urllib'].parse.urlsplit(self.path).query).get('repo') or [None])[0]
+            shown = shown if shown and g['REPO'].fullmatch(shown) else None
             feed.look()  # data.js as it is now, not as it was at the last look
             version, data, texts, events, read = feed.wait(None, 0)
             parts = None  # what this page has (each panel's text, the feed's): nothing until its snapshot
             checked = time.monotonic()
             while True:
                 if data is not None and parts is None:
-                    send('snapshot')
+                    send('snapshot', shown)
                     parts = read  # the snapshot's panels, newer than texts for a panel held
                 v, data, texts, events, read = feed.wait(version, globals()['PING'])  # PING: the base part's
                 # The login is checked each PING whether or not data flows: changes coming faster than PING must not

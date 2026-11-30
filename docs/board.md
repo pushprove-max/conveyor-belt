@@ -77,6 +77,13 @@ line. **Cost today** and **Needs you** always show. The machine head shows "N of
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it.
 
+When the Board opens, it gets the data of the project that it shows (with every project shown, the project that it
+steers). It gets another project's data when you show that project, the data of all projects when you open the Rules tab, and the Self-heals list when you open the
+Self-heals tab. Until that data comes, the panels that need it
+show their loading state. If the data does not come, the panels show the error. Show the project or open the tab again
+to try again. The **Waiting to build** tile adds the issues of all projects. It shows a dash until the Board has the
+data of each project.
+
 A help line under a part of a panel says what that part means, for example under the heading of On the belt. A panel
 that is empty, or that cannot show its data, has no help line. The note under **Pause <project> after current** and
 the note under **Pause all projects** say what the button does, at each width.
