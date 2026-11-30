@@ -242,3 +242,50 @@ t_fidbackrule() {
   done
   ! grep -qF 'Do not make the same guess' "$T/$CASE/fresh" || fail "a fix session given only new findings is told the returned-finding rule: $(cat "$T/$CASE/fresh")"
 }
+
+# sameclass() (donewhen.sh, issue 1950) on the review after fix round 1, whose fix changed a.txt alone; b.txt is a
+# file the fix did not touch. sc_is <want> <review lines> writes that review and checks sameclass() prints <want>.
+sc_is() { # <true|false> <review lines>
+  local got; printf '%s\n' "$2" 'VERDICT: NO-GO' > "$W.review"; got=$(fid_eng 'sameclass "$W"')
+  [ "$got" = "$1" ] || fail "sameclass after a fix of a.txt, on the review '$(tr '\n' ' ' < "$W.review")', printed '$got', not $1"
+}
+# Bug it catches: after a fix, new findings of one kind in the file the fix changed each got one more point fix, as
+# the loop reacted only to a finding that came back. A declined line is no accepted finding, and a file the fix did not change does not count.
+t_sameclassfile() {
+  fid_round $'[P1] a.txt:3 bug one\n[P1] a.txt:9 bug two\n[P1] a.txt:12 bug three' 'echo more >> a.txt' '' 'echo b > b.txt'
+  sc_is true $'[P2] a.txt:5 the same slip here\n[P2] a.txt:7 and the same slip there'
+  sc_is false $'[P2] a.txt:5 the same slip here\nDECLINED: [P2] a.txt:7 and the same slip there\n[P2] b.txt:1 a slip in another file'
+  sc_is false 'USER-VISIBLE: no'
+}
+# Bug it catches: a review after a fix with as many P0 and P1 findings as the review before it got point fixes again,
+# though the fix did not lower them. Fewer of them, or none, is no same kind. The findings are in b.txt, which the fix did not change.
+t_sameclasslevel() {
+  fid_round $'[P1] a.txt:3 bug one\n[P0] a.txt:9 bug two' 'echo more >> a.txt' '' 'echo b > b.txt'
+  sc_is true $'[P1] b.txt:1 a new bug\n[P1] b.txt:1 another new bug'
+  sc_is false $'[P1] b.txt:1 a new bug\n[P2] b.txt:1 a nit'
+  rm -f "$W.rounds/1.diff"; sc_is false $'[P1] b.txt:1 a new bug\n[P1] b.txt:1 another new bug' # no diff of the round: no mark
+}
+
+# Bug it catches: the fix session after a review that found more of the same kind was not told to remove the kind
+# with one change (FIXCLASS), or the review line did not carry sameClass. Review 2 holds two P1 findings in a.txt,
+# which fix round 1 changed; review 1, with no fix round before it, has no mark and its fix brief no FIXCLASS.
+t_fidclassrule() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P1] a.txt:1 wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' '[P1] a.txt:2 another wrong word' '[P1] a.txt:3 a third wrong word' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.2"
+  echo "$GO" > "$STUB/review.3"; echo 'echo "$RANDOM" >> a.txt; cp "$STUB/brief" "$STUB/brief.$(wc -l < "$STUB/sessions")"' > "$STUB/build"
+  : > "$STUB/sessions"; loop run >/dev/null || fail "run exited non-zero" # loop: the mark is written on the review line by cardreview() and read by the next cardfix(), two passes of the real loop
+  [ "$(st 'select(.step == "review") | .sameClass' | jq -sc .)" = '[null,true,null]' ] \
+    || fail "after reviews 1 (no fix before it), 2 (two P1 findings in a.txt after a fix of a.txt) and 3 (GO), the review lines' sameClass is not [null,true,null]: $(st 'select(.step == "review") | {reason, sameClass}')"
+  grep -qF 'make one change that' "$STUB/brief.3" && grep -qF 'Do not add a guard for each finding.' "$STUB/brief.3" \
+    || fail "the fix brief after review 2 ('$(tr '\n' ' ' < "$STUB/review.2")') lacks the FIXCLASS text: $(cat "$STUB/brief.3" 2>&1)"
+  ! grep -qF 'Do not add a guard for each finding.' "$STUB/brief.2" || fail "the fix brief after review 1 ('$(tr '\n' ' ' < "$STUB/review.1")'), whose line has no sameClass, holds the FIXCLASS text"
+}
+# Bug it catches: the record check (jq/check.jq) did not know sameClass, so the review line that held it was set aside
+# and the next fix brief lost the mark; or it let a sameClass that is not true pass.
+t_sameclasscheck() {
+  local b='{"card":"c1","issue":1,"reason":"","result":"ok","sha":"","step":"review","time":"2026-11-01T00:00:00Z","tokens":{"claude":1,"codex":0}' bad
+  bad=$(printf '%s\n' "$b,\"sameClass\":true}" "$b,\"sameClass\":false}" "$b,\"sameClass\":\"true\"}" "$b,\"sameClass\":null}" \
+    | jq -Rrn -f "$SRC/jq/check.jq") || fail "the record check did not run"
+  [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 ' ] || fail "the check does not pass sameClass true (line 1) and refuse false, a text and null (lines 2 to 4); it refused: $bad"
+}

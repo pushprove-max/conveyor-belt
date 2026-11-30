@@ -537,6 +537,11 @@ caller, and assert the stored state or the outside action, never after a sleep.'
 FIXBACK='A finding came back after a fix round for it (the brief below says which): its earlier fix did not hold. Do not make the same guess
 narrower. Either record the fact where it is written, so the reader no longer has to infer it, or, when the code cannot
 tell, take the safe path (ask again, refuse, or keep both). Say in your reply which of the two the fix did.'
+# Added to FIX (card.sh fixprompt()) only when the last review line has sameClass: true (donewhen.sh sameclass()): the
+# review after a fix round found more of the same kind.
+# shellcheck disable=SC2034 # used in lib/card.sh
+FIXCLASS='The last review found more of the same kind after the fix. Name the one fact that must stay true, make one change that
+makes the whole kind impossible, and delete the point guards it replaces. Do not add a guard for each finding.'
 # The Done-when check (donewhen.sh donewhen(), checked()): what the one fix session after a failed check is told, after the brief;
 # the failed items follow it. And what the review is told beside the card's D<n> lines.
 DWFIX='# The Done-when check failed: fix these items, and end your reply with the whole `## Done when` section again

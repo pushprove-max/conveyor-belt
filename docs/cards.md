@@ -586,6 +586,11 @@ written, so that the reader does not have to infer it. When the code cannot tell
 refuse, or keep both. The session says in its reply which of the two it did. A fix session whose findings are all new
 does not get this rule.
 
+A review after a fix round finds more of the same kind when it holds 2 or more accepted findings in a file that the fix
+changed, or when it holds at least one P0 or P1 finding and no fewer of them than the review before it. Its review line
+then has `sameClass: true`, and the next fix session is told to name the one fact that must stay true and to make one
+change that removes the whole kind, in place of one guard for each finding.
+
 A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real
 defect, not "only a test gap".
 

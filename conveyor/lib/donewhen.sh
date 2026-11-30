@@ -599,6 +599,22 @@ repeats() { # <worktree>
   numbered "$1" | jq -c --slurpfile h "$1.rounds/findings.jsonl" --arg d "$1.rounds" 'select(.seen) | . as $f | [$h[] | select(.id == $f.id and (.tracked | not))]
     | select(length > 0) | {id: $f.id, line: $f.line, level: $f.level, rounds: (map(.round) | unique | length), before: last.line, diff: "\($d)/\(last.round).diff"}'
 }
+# Whether the review beside the worktree finds more of the same kind after the latest fix round recorded beside it
+# (issue 1950), true or false: true when 2 or more of its accepted findings (findings(): no DECLINED, MINOR or OUTSIDE
+# line) are in a file that round's diff (<round>.diff) changed, or when it holds at least one P0 or P1 finding and no
+# fewer of them than the review that round was told to fix (its records in findings.jsonl). False with no fix round
+# recorded, or when that round's diff is not there. The review line keeps it as sameClass, which the next fix brief reads (fixprompt(), lib/card.sh).
+sameclass() { # <worktree>
+  local r
+  [ -s "$1.rounds/findings.jsonl" ] || { echo false; return 0; }
+  r=$(jq -rs '[.[] | select(.tracked | not) | .round] | max // empty' "$1.rounds/findings.jsonl") || return 1
+  [[ $r =~ ^[0-9]+$ ]] && [ -f "$1.rounds/$r.diff" ] || { echo false; return 0; }
+  findings "$1.review" | jq -rs --argjson r "$r" --slurpfile h "$1.rounds/findings.jsonl" --rawfile d "$1.rounds/$r.diff" "$MOVEJQ"'
+    def severe: map(select(.level == "P0" or .level == "P1")) | length;
+    ($d | files | map(.old, .new) | map(select(. != null)) | unique) as $fs | ([$h[] | select(.round == $r and (.tracked | not))] | severe) as $b
+    | (map(.at | sub(":[0-9]+$"; "") | select(. != "") as $p | select(any($fs[]; . == $p or endswith("/" + $p)))) | length) as $in
+    | $in >= 2 or (severe > 0 and severe >= $b)'
+}
 # The review beside the worktree's answers on the findings fix rounds were told, for its record line, one JSON array:
 # {id, answer: its finding again (numbered()), or "holds" for its `EARLIER: E<n> holds` line, first: the round, location
 # and line (with its proof) the finding was first recorded with}. Lines are cut at 500 characters.
