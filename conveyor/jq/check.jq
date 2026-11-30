@@ -205,7 +205,8 @@ def ok: . as $r | (keys - known) == need
         # on the start line of a grown change's filing (growcheck()), the earlier slices it closes, each {n, files}; slices,
         # beside it, the slices it files, each {files} (growopen(), growleft()). Handed:
         # on a start line of a filing (growresume()), the slices that a card closed and stopped before it recorded, each
-        # {n, files}: the files of it whose holds and waits this card handed to the slices filed in their place.
+        # {n, files, to}: the files of it whose holds and waits this card handed to the slices filed in their place, and
+        # those slices (to, which a line written before it was recorded has not).
         # A card's pick (modelpick(), lib/modelpick.sh), on each of its lines from the pick on: its group, the
         # builder chosen, by whom, whether it is a trial, and the rule's setting; on a trial card, the pipeline files its
         # change touches (trialflag()), when there are any; on a card of a promoted group on the challenger
@@ -243,7 +244,8 @@ def ok: . as $r | (keys - known) == need
         and (.slices == null or (.step == "start" and .of == "file" and (.replaces | type == "array") and (.slices | type == "array" and length > 0
           and all(type == "object" and keys == ["files"] and (.files | type == "array" and length > 0 and all(type == "string"))))))
         and (.handed == null or (.step == "start" and .of == "file" and (.handed | type == "array" and length > 0
-          and all(type == "object" and keys == ["files", "n"] and (.n | type == "number") and (.files | type == "array" and length > 0 and all(type == "string"))))))
+          and all(type == "object" and (keys - ["to"]) == ["files", "n"] and (.n | type == "number") and (.files | type == "array" and length > 0 and all(type == "string"))
+            and ((has("to") | not) or (.to | type == "array" and length > 0 and all(type == "number")))))))
         and (.split == null or ((.result | IN("kept", "split")) and (.split | type == "object"
           and (keys - ["slices", "filed", "cards", "held", "resumed", "answer", "forced", "labels"]) == ["hash", "mode", "size", "verdict", "why"]
           and ((has("labels") | not) or (.labels | type == "object" and all(type == "array" and all(type == "string"))))

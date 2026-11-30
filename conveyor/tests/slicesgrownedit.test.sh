@@ -165,27 +165,40 @@ t_slicesgrownsecondstop() {
     && [ "$(st 'select(.card == "c8" and .step == "start" and .replaces) | .replaces | map(.n) | @json')" = '[100101]' ] \
     || fail "c8 was not killed after it filed #100102 in place of the closed #100101 and before growafter(), or its start line does not name #100101 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   fx_in 'splitcheck c9 7'
-  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"]}]' ] \
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"],"to":[100102]}]' ] \
     || fail "splitcheck c9 7 did not hold #100102, filed by c8 in place of the held #100101 that c7 closed (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
 # The same, and c7 is killed after it filed #100102 in place of the held #100101, before growafter(); the owner sets
 # Split large issues Off. Bugs caught (review of #1684): #100102 stayed queued with no hold, as no card under Off read
 # c7's filing; once given, the hold came back at each later card of #7 after the owner released #100102. c8 holds
-# #100102 as it starts, its start line names #100101 as handed, and c9 leaves the released #100102 as it is.
+# #100102 as it starts, its start line names #100101 as handed, and c9 leaves the released #100102 as it is. The
+# handed item names #100102 (to): without it, a Foreman order that depends on #100101 started while #100102 was open
+# (nigrown.test.sh, t_nigrownresumed).
 t_slicesgrownresume() {
   grownagain '' 'locked control hold 100101 > /dev/null || exit 8; echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
     || fail "c7 was not killed after it filed #100102 and before it held it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
   openonly; loop control rules split=off > /dev/null || fail "control rules split=off failed"
   fx_in 'splitcheck c8 7'
-  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c8") | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"]}]' ] \
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c8") | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"],"to":[100102]}]' ] \
     || fail "splitcheck c8 7 under Off did not hold #100102, filed in place of the held #100101 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   recok "$ST/cards.jsonl" "a card that handed a stopped filing's holds on"
   loop control release 100102 > /dev/null || fail "control release 100102 failed"
   fx_in 'splitcheck c9 7'
   [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = false ] \
     || fail "splitcheck c9 7 held #100102 again after the owner released it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
+# The record check (jq/check.jq) on a handed start line: one with the slices it handed to (to) and an older one with
+# none pass; a to that is empty, holds a string, or an item with another key is refused and named by its line. Bug it
+# catches: a check that refused to set aside every recovery line, so the loop lost them; or let a bad to through.
+t_slicesgrownhandedcheck() {
+  local base='{"card":"c8","issue":7,"step":"start","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":"","of":"file"}' got
+  got=$(for h in '[{"n":101,"files":["a.sh"],"to":[102,103]}]' '[{"n":101,"files":["a.sh"]}]' '[{"n":101,"files":["a.sh"],"to":[]}]' \
+    '[{"n":101,"files":["a.sh"],"to":["102"]}]' '[{"n":101,"files":["a.sh"],"to":[102],"by":"c7"}]'; do jq -c --argjson h "$h" '. + {handed: $h}' <<<"$base"; done \
+    | jq -Rrn -f "$SRC/jq/check.jq" | tr '\t\n' ': ')
+  [ "$got" = "3:handed 4:handed 5:handed " ] || fail "the record check, given handed lines 1 (to [102,103]), 2 (no to), 3 (to []), 4 (to [\"102\"]) and 5 (a by key), refused: $got"
 }
 
 # c7 is killed after it filed #100102 (src/s1.sh and src/s2.sh) in place of #100101, before growafter() and before it
@@ -329,7 +342,7 @@ t_slicesgrownopenstop() {
   [ "$RC" = 137 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
     || fail "c9 was not killed after it closed #100101, filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
   fx_in 'splitcheck c10 7'
-  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c10") | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"]}]' ] \
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && [ "$(st 'select(.card == "c10") | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh","src/s2.sh"],"to":[100102]}]' ] \
     || fail "splitcheck c10 7 did not hold #100102, filed by c9 in place of the held #100101 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
@@ -344,7 +357,7 @@ t_slicesgrownreopened() {
   grep -vx 100101 "$STUB/closed" > "$STUB/closed.new"; mv "$STUB/closed.new" "$STUB/closed"; openonly
   fx_in 'splitcheck c8 7'
   [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100103) != null' "$ST/control.json")" = true ] \
-    && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"]},{"n":100102,"files":["src/s2.sh"]}]' ] \
+    && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]},{"n":100102,"files":["src/s2.sh"],"to":[100103]}]' ] \
     || fail "splitcheck c8 7, with the held #100101 reopened and #100102 closed, did not hand both to #100103 and hold it (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
@@ -431,7 +444,7 @@ t_slicesgrownhandedpart() {
     || fail "c7 was not killed after it filed #100102 and before its second slice (exit $RC): $(cat "$T/$CASE/run.out")"
   openonly
   fx_in 'splitcheck c8 7'
-  [ "$RC" = 0 ] && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"]}]' ] \
+  [ "$RC" = 0 ] && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100102]}]' ] \
     || fail "splitcheck c8 7 did not hand #100101's src/s1.sh alone to #100102 (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
   fx_in 'session() { echo "{}"; }; checked() { :; }; growcheck c9 7 "$FXWT" "$(big 7)" brief'
   [ "$RC" = 2 ] && [ "$(grownwhy)" = '["split",[100103,100104],[100102],"apart"]' ] && [ "$(jq -c '.held | [index(100103) != null, index(100104) != null]' "$ST/control.json")" = '[true,true]' ] \

@@ -51,3 +51,19 @@ t_nigrownretried() {
   fx_in 'append "$(line '"$NGP"' 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'; ngpick 102
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID while #102, filed in place of #101 by a retried grown line, is open: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: the build host restarted after #7's filing closed #101 and filed #102, before its grown line; the
+# next card of #7 (retry) recovered it (growresume(), lib/grow.sh) with a start line that hands #101 on, and no grown
+# line. The pick read replacements only from grown lines, so once #7 landed the order started while #102 was open.
+# The handed line is as growresume() prints it (slicesgrownedit.test.sh checks that), with odd items beside it: an
+# older one with no `to`, one whose `to` holds no number, and a non-object.
+t_nigrownresumed() {
+  ngorder
+  fx_in 'mkdir -p "${RETRIED%/*}" && '"$(ngstart)"' >> "$RETRIED"'; [ "$RC" = 0 ] || fail "the retried start line could not be written: $(cat "$T/$CASE/run.out")"
+  fx_in 'append "$(line c20261102T000000-main-7 7 start ok '\''{"of":"file","handed":[{"n":101,"files":["a.sh"],"to":[102]},{"n":101,"files":["a.sh"]},{"n":101,"files":["a.sh"],"to":["103",null]},5]}'\'')"'
+  [ "$RC" = 0 ] || fail "the recovering card's start line could not be written: $(cat "$T/$CASE/run.out")"
+  fx_in 'append "$(line c20261102T000000-main-7 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'; ngpick 102 103
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID once #7 landed while #102, which a recovered filing handed #101 to, is open: $(cat "$T/$CASE/run.out")"
+  ngpick 103
+  [ "$(cat "$T/$CASE/run.out")" = "$NGID 0 false" ] || fail "the pick did not take the order $NGID once #7 landed and #102 closed (#103, named by no valid handed item, open): $(cat "$T/$CASE/run.out")"
+}

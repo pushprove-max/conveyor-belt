@@ -48,9 +48,11 @@ growgone() { # <issue> <card>
 }
 # As card <card> of <issue> starts, under each rule (splitcheck()): slices an earlier card closed for its grown change
 # before it stopped (growgone()) hand what held them back to the open grown slices that card filed for their files
-# (growafter()). Prints the start line that records it ({of: file, handed: [{n, files: those an open slice takes}]},
-# nothing when none): so a later card does not hold them again after a release, and hands the other files on; fails
-# with why. Bug: a stop after the filing and before growafter() left a slice queued with no hold or waits.
+# (growafter()). Prints the start line that records it ({of: file, handed: [{n, files: those an open slice takes, to:
+# those open slices}]}, nothing when none): so a later card does not hold them again after a release, and hands the
+# other files on; fails with why. to: a card with no GitHub issue that depends on n waits on them (testpick(), which
+# reads the filed slices of a grown line the same way). Bugs: a stop after the filing and before growafter() left a
+# slice queued with no hold or waits; with no grown line, such a card started while a slice in n's place was open.
 growresume() { # <card> <issue>
   local g l o x
   g=$(growgone "$2" "$1") || { echo "the card records of #$2 could not be read, so the slices that earlier cards closed for it are not known"; return 1; }
@@ -64,7 +66,8 @@ growresume() { # <card> <issue>
   while IFS= read -r o; do
     x=$(growafter "$2" "$(jq -c --argjson o "$o" 'map(select(any(.cards[]; . == $o.by) and any(.files[]; IN($o.files[]))))' <<<"$g")" "$(jq -c '[{files}]' <<<"$o")" "$(jq -c '[.n]' <<<"$o")") || { echo "${x:-the slices could not be read}"; return 1; }
   done < <(jq -c '.[]' <<<"$l")
-  jq -c --argjson l "$l" '{of: "file", handed: map(.cards as $c | {n, files: [.files[] | . as $f | select(any($l[]; (.by | IN($c[])) and any(.files[]; . == $f)))]} | select(.files != []))}' <<<"$g"
+  jq -c --argjson l "$l" '{of: "file", handed: map([.cards as $c | $l[] | select(.by | IN($c[]))] as $m | {n, files: [.files[] | . as $f | select(any($m[]; any(.files[]; . == $f)))]}
+    | .files as $h | . + {to: [$m[] | select(any(.files[]; IN($h[]))) | .n]} | select(.files != []))}' <<<"$g"
 }
 # The open slices (growopen()) that a card of <issue> other than <card> filed for its grown change, when that card
 # stopped before its grown line named them as filed (it has a start line of the filing, replaces, and no grown line
