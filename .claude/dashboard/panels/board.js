@@ -76,7 +76,7 @@
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(),  // the parents whose row of parts is open
-    merged: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null, since: this clock's}), off the page (mergeCtl)
+    merged: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null}), off the page (mergeCtl)
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer shows at most this long while no snapshot has its mode
 
@@ -206,6 +206,7 @@
   };
   // A panel's line, empty until an action there says something.
   const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
+  const doneText = (action, said) => (action === 'merge-pr' && said ? said : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already)
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time: while an
   // action is out, the board's controls are off and no other is sent, so a second click cannot resend what the first
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
@@ -238,8 +239,7 @@
         if (here) heard(rec, ms); else keepFor(to, rec, ms);
         window.DASH_APP.control.answered(hear, to, rec, ms);
       }
-      // The build machine's own reply is shown only when the action failed.
-      tell('Done. The Board shows it in about a minute.', here && undo ? () => undo(to) : null);
+      tell(doneText(action, said), here && undo ? () => undo(to) : null);
       if (done && here) done(Number.isFinite(at) && at > 0 ? at * 1000 : null);
       return true;
     })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
@@ -728,12 +728,12 @@
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
     // A merged pull request stays off until a snapshot begun at or after the merge's answer (with no time, the next)
-    // no longer lists it, or, after CTL_HOLD_MS, until any snapshot: the collector can date a snapshot after the merge
-    // that still read it open (#1932).
+    // no longer lists it. An ok Merge means merged (or merged already), so no time brings it back: the collector can
+    // date a snapshot after the merge that still read it open (#1932), for minutes (#1998).
     const m = S.merged, lp = view.landingPr;
     if (m && m.repo === view.repo) {
       const gone = !(lp && typeof lp === 'object' && lp.number === m.number);
-      if ((gone && (m.at === null || (read !== null && read >= m.at))) || Date.now() - m.since >= CTL_HOLD_MS) S.merged = null;
+      if (gone && (m.at === null || (read !== null && read >= m.at))) S.merged = null;
     }
     if (S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor) { S.turned = true; draw(undefined, true); return; }
     // An answer shows until a snapshot begun at or after it has its mode, or, after CTL_HOLD_MS, until one begun at or
@@ -783,7 +783,7 @@
     // like any other when an answer is still shown or a snapshot was turned away: cap 4 answered, a cap-3
     // snapshot begun before it, then a fresh one equal to that after cap was set back to 3 elsewhere shows 3, and the
     // next raise sends 4. The same snapshot read again changes nothing. So is one while a merged pull request is held
-    // off (S.merged): one begun after the hold still listing it brings it back.
+    // off (S.merged): one begun at or after the merge's answer that no longer lists it ends the hold.
     same(el, d, ctx) {
       const read = readOf(ctx.project(d), ctx);
       if ((S.ctl || S.turned || S.merged) && read !== S.read) render(id)(el, d, ctx);
