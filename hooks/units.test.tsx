@@ -2024,3 +2024,52 @@ test('Fix is offered for a reason in panels/needs.js FIXES and sends fix with it
   }
   expect(acts(w), 'commands after two clicks of Fix on #3850').toEqual([['bookstore', 'fix', '3850', '--fresh']])
 })
+
+// The snapshot of the Board's case of the same actions (.claude/scripts/__tests__/dashboard-view.same-actions.test.mjs),
+// as the fetch gives it: the own project running, one landed card not pushed, a full test suite and no run of it under
+// way, an open pull request, #12 waiting for your yes, #13 blocked for a reason that has a Fix, the split part c9-0
+// blocked on no sibling and the held pipeline change #90. paused: the same, with the project and the machine paused, so
+// Resume and Resume all projects show.
+const same = (paused: boolean) => snapshot({
+  needsYou: { waiting: [{ card: 'c1-12', issue: 12, title: 'Button copy', sentence: 'Staff see a new button.', since: ago(10) }],
+    blocked: [{ card: 'c2-13', issue: 13, title: 'Logo upload', reason: 'worktree: the kept patch of card c2-13 could not be taken out of the worktree', since: ago(15) },
+      { card: 'c9-0', issue: 0, name: 'Split part of #40', waitsOn: null, title: 'Second slice', reason: 'review 3 was NO-GO', since: ago(13) }],
+    pipeline: [{ issue: 90, title: 'Deploy step change' }] },
+  health: { state: paused ? 'paused' : 'running', loop: true, machine: paused ? { paused: true } : null, unpushed: [{ card: 'c1-7', issue: 7 }], landingPr: { number: 2011, cards: 2 } },
+  control: { mode: paused ? 'pause' : 'run' }, fullTest: { command: true, why: null, running: null, last: null },
+})
+// Bug it catches (issue 2011): the pane and the Board out of step, an action of actions.json that the pane never
+// sends, a button that sends nothing, or one the pane sends that the file does not name. The Board's case asserts the
+// same set for this snapshot. Each button of the Actions tab, running then paused, is pressed (twice for a two-press
+// one) while the host refuses, so every button of a line stays, and each must send one command.
+test('the Actions tab sends every action of actions.json for the snapshot of the Board\'s case, running then paused', async ($, on) => {
+  const w = world(on, 'main', answer(same(false)))
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const press = async (k: string) => {
+    const ui = await mountPane($)
+    await ui.press({ key: k })
+    await ui.unmount()
+    await w.clock.settle()
+  }
+  for (const paused of [false, true]) {
+    if (paused) {
+      w.fetchRc = 0
+      w.fetch = answer(same(true))
+      await w.clock.advance(60_000)
+      await w.clock.settle()
+    }
+    const keys = (await buttons($)).map(b => b.key ?? '').filter(k => !k.startsWith('tab-'))
+    w.fetchRc = 2
+    w.fetch = 'refused by the test'
+    for (const k of keys) {
+      const sent = acts(w).length
+      await press(k)
+      if (acts(w).length === sent) await press(k)
+      expect(acts(w).length, `commands after pressing ${k} for the snapshot\n${same(paused)}`).toBe(sent + 1)
+    }
+  }
+  const want = [...new Set((JSON.parse(ACTIONS) as { id: string }[]).map(d => d.id))].sort()
+  expect([...new Set(acts(w).map(a => a[1]))].sort(), `the actions the Actions tab sent for the snapshot, running then paused\n${same(false)}`).toEqual(want)
+})
