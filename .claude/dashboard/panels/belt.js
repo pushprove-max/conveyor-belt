@@ -147,12 +147,15 @@
       const t = Date.now();
       if (t - (el.beatAt || 0) < BEAT_MS) return;
       el.beatAt = t;
-      // All the beats restart on one layout: the class off from all, one read of offsetWidth, the class on to all.
+      // The beats restart with no forced layout (no read of offsetWidth): the class goes off from all now and comes
+      // back on in a later frame. The frame's own style pass must see the class off first, and frame callbacks run
+      // before that pass, so the class comes back in the frame after the next one.
       const chips = Array.from(el.querySelectorAll('.step6[data-state="now"] .step-chip, .tl-item[data-state="now"] .tl-bar'));
       if (!chips.length) return;
       chips.forEach((c) => c.classList.remove('beat'));
-      void chips[0].offsetWidth;
-      chips.forEach((c) => c.classList.add('beat'));
+      const on = () => chips.forEach((c) => c.classList.add('beat'));
+      if (typeof window.requestAnimationFrame !== 'function') { on(); return; }
+      window.requestAnimationFrame(() => window.requestAnimationFrame(on));
     },
     render(el, d, ctx) {
       const h = ctx.h;

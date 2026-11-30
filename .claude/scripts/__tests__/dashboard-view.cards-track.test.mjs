@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { css, read, LIST, T0, iso, clone, boot, panel, deliver, next, tick, P, STEPS, DETAIL, trackOf, timesOf, counts, full, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
+// The page's waiting frames, run in order: a beat puts its class back two frames after the tick (belt.js).
+const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
 
 // ---- motion: a card moves along its steps, numbers count, a new item draws the eye once ----
 test('a card keeps its row and each step of its track as its step changes, so only what changed is redrawn', () => {
@@ -363,6 +365,7 @@ test('the step in progress beats now and then with motion on, and never under re
     const w = boot({ reducedMotion });
     deliver(w, full());
     tick(w, 5000);
+    frames(w);
     const now = panel(w, 'belt').querySelector('.step6[data-state="now"] .step-chip');
     assert.equal(now.classList.contains('beat'), beats);
   }
@@ -426,6 +429,7 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     assert.deepEqual(items.map((li) => li.dataset.state === 'now'), [...Array(10).fill(false), true]);
     assert.equal(items[10].getAttribute('aria-current'), 'step');
     tick(w, 5000);
+    frames(w);
     assert.equal(items[10].querySelector('.tl-bar').classList.contains('beat'), beats);
     // A minute on with no new snapshot: the step in progress has grown into the axis's room; the axis and the bars
     // before it stay as drawn (3960 s).
