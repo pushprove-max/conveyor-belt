@@ -15,10 +15,11 @@
 # typo fix of (`near`:
 # each word, a run of letters and digits, or two words written as one, has a word of the other with at most one
 # letter or digit added, taken out or changed, or two next to each other swapped, `one`, or with two letters (no
-# digit) taken out and nothing else changed, `two`, where each word, also each of two written as one, keeps its first
-# letter, so no word goes (`owenerr` is `owner`, and `owneerr2026` is `owner, 2026`, but `disapproved` is no fix of
+# digit) taken out and nothing else changed, `two`, where each word, also each of two written as one, keeps more
+# letters than it loses or loses only doubled letters, and loses a first letter only when it doubles the letter beside
+# it, so no word goes (`owenerr` and `aaowner` are `owner`, `mmss` is `ms`, and `owneerr2026` is `owner, 2026`, but `disapproved` is no fix of
 # `approved`, nor `hr` of `ms`, nor `22` of `11`, nor `100` of `10000`, nor `savings` of `No savings`, nor `observed`
-# of `No observed`, nor `measured` of `unmeasured`), and no word is added or taken out,
+# of `No observed`, nor `NNTP` of `No NNTP`, nor `measured` of `unmeasured`), and no word is added or taken out,
 # `fits`; `matched` pairs them). A copy of a line a later save takes out comes out of one group that has it,
 # the one with the fewest yeses first; the group then has one yes for each line left less those that can be paired
 # with a line its save took out (`yeses`), and a group with no yes left is gone. So a quote of a collaborator's line
@@ -60,7 +61,10 @@ benefityes() { # <open issues json>
       | if ($x | length) == ($y | length) then $x[$p + 1:] == $y[$p + 1:] or ($x[$p] == $y[$p + 1] and $x[$p + 1] == $y[$p] and $x[$p + 2:] == $y[$p + 2:])
         else ($x | length) == ($y | length) + 1 and $x[$p + 1:] == $y[$p:] end end;
     def digits: [explode[] | select(. >= 48 and . <= 57)] | length;
-    def sub($w; $p): ($p | explode) as $y | ($w | length) >= ($y | length) and ($w | digits) == ($p | digits) and $w[:1] == $p[:1]
+    def squeeze: . as $c | [range(length) | select(. == 0 or $c[.] != $c[. - 1]) | $c[.]];
+    def sub($w; $p): ($w | explode) as $x | ($p | explode) as $y | ($w | length) >= ($y | length) and ($w | digits) == ($p | digits)
+      and (($y | length) > ($x | length) - ($y | length) or ($x | squeeze) == ($y | squeeze))
+      and all(range($x | index($y[:1]) // 0); . as $i | $x[$i] == $x[$i + 1] or ($i > 0 and $x[$i] == $x[$i - 1]))
       and (reduce ($w | explode[]) as $c (0; if . < ($y | length) and $y[.] == $c then . + 1 else . end)) == ($y | length);
     def two($s; $t): if ($s | length) < ($t | length) then two($t; $s) else ($s | length) == ($t | length) + 2 and sub($s; $t) end;
     def two($p; $q; $t): if ($p + $q | length) != ($t | length) + 2 then two($p + $q; $t)

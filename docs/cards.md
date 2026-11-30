@@ -107,9 +107,11 @@ GitHub account that Conveyor uses (the account gh is signed in as). Conveyor rea
 line releases the issue only when one of these two accounts added it. A line that another person added does not
 release the issue, also when the owner saves the text later. This is also true when the owner corrects that line: a
 new line counts as a correction of a line that another person wrote when each word differs by at most one letter
-or digit (added, removed or changed, or two that changed places), or by two removed letters that are not the first
-letter of a word. So `owenerr` and `owner` are the same word, but `disapproved` and `approved` are not, and neither
-are `unmeasured` and `measured`, `ms` and `hr`, `11` and `22` or `10000` and `100`. A
+or digit (added, removed or changed, or two that changed places), or by two removed letters. When two letters are
+removed, the word keeps more letters than it loses, or it loses only letters that are the same as the letter next to
+them, and it loses a first letter only when that letter is the same as the letter next to it. So `xowner`, `owenerr`,
+`aaowner` and `owner` are the same word, and so are `mmss` and `ms`, but `disapproved` and `approved` are not, and neither are
+`unmeasured` and `measured`, `No NNTP` and `NNTP`, `ms` and `hr`, `11` and `22` or `10000` and `100`. A
 word that is added or removed makes a new line, so a
 `Benefit not approved:` line that the owner changes to `Benefit approved:` releases the issue. If another person
 edits the text after the line is
