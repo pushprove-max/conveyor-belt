@@ -75,6 +75,7 @@
 #           without it, unchecked: how many landed cards skipped a lint command for a missing tool, null likewise, report: the pack's test.report (the test runner setup found and how its times are read), null
 #           likewise, timesPlan: what Record test times would do ({kind: report | wrap | card, ...}), null when no plan applies or from a snapshot without it, routes: each Claude route, subscription and proxy, with its state, null likewise, quarantined:
 #           the lines of the card records set aside as not whole records {line, field, time}, null likewise,
+#           unknownRecords: the card records of a field or step the engine does not know {count, newest, line}, null likewise,
 #           serviceOld: the machine's Conveyor on another commit that refuses the pack {commit, refused, project}, null
 #           when it reads it, or likewise, engineStopped: the engine stopped by a signal {pid, since, pids: it and each
 #           stopped process under it}, null when it runs or likewise), limit (this machine's usage-limit reading: its cost, Codex and API spend figures), limits (the
@@ -501,7 +502,7 @@ PANELS_JQ='
           cap: ($R | slots)}}} end),
    health: {error: null, data: {
         host: {name: $conv.host, local: ($conv.local == true), reachable: $conv.reachable, error: $cerr}, stream: ($conv.stream // null),
-        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
+        records:(if $R == null then null else $R | map({repo, repoUrl: (.repoUrl // null), lastPushAt, steered, snapshotAt: (.snap.snapshotAt // null)} + (.snap.health | {loop, state: (.state // null), newest, stuck, unpushed, pushError, pushFailingSince, gh, ghReached, diskFreeKb, builderCap, models, cycles: (.cycles // null), untimed: (.untimed // null), unchecked: (.unchecked // null), split: (.split // null), report: (.report // null), timesPlan: (.timesPlan // null), routes: (.routes // null), quarantined: (.quarantined // null), unknownRecords: (.unknownRecords // null), serviceOld: (.serviceOld // null), engineStopped: (.engineStopped // null)}) + {flaky: (. as $r | .snap.flaky | arrays | map(. + {url: link($r)})) // null}) end),
         # The limit'"'"'s readings since the reset are the Metrics part'"'"'s (limitHistory), not sent twice.
         limit: ($lim.limit | if type == "object" then del(.history) else . end), limitError: $lim.error, limits: limitsOf($R), accounts: accountsOf($R), update: $upd,
         # The plugin problems each Foreman noted, once under each of its projects (repo, as the project filter reads

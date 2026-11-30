@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Every reader reads only whole records of a known step, exactly as line() writes them: nothing half-understood is
 # trusted. A line that is not one is set aside before anything reads it (check(), quarantine()), so one bad line
-# never stops the loop or the snapshot. A push line (result fail) is not a
+# never stops the loop or the snapshot; one refused only for a name this engine does not know stays (check()). A push line (result fail) is not a
 # step of its card: it is written under the card that landed last, names the commit that did not reach origin, and
 # cards() leaves it out of the card's steps. The dashboard's rows need three
 # fields a step may add: the issue title (picked), a session's or review's token split (usage), the kept folder (blocked).
@@ -27,7 +27,7 @@
 # bytes no longer give that checksum (`retry` rewrote it, or a hand did) is read from its first line again. A check
 # and a rewrite (moveout) never overlap: each holds the lock on $STATE.checked.lock, taken after the records' lock
 # and never before it.
-# A line the check refuses (jq/check.jq names the field it refused) is set aside, not read: quarantine() moves it out
+# A line the check refuses as bad (jq/check.jq names the field it refused, and its kind) is set aside, not read: quarantine() moves it out
 # of the card records to $QUARANTINE, under the records' lock (taken here, for LOCKLIMIT seconds at most, unless the
 # caller holds it: LOCKHELD), and health names it until the owner deals with it or the check accepts it (putback(): here
 # for the records themselves; a reader of a copy puts back before it takes the copy). A copy a reader holds (READ, not
@@ -35,30 +35,37 @@
 # drops the same lines, and the copy's lineage (READG: the snapshot's copy is then no longer the one it keeps,
 # snapcopy()). The check then reads the rest again; a line still refused after three tries
 # stops the reader.
+# A line refused only for a name this check does not know (check.jq's kind unknown: a key or a step a newer engine
+# writes) is not set aside: it stays in the card records, as the newer engine that wrote it reads it. This reader
+# drops it from its copy (READG too), and counts it in $STATE.checked (checkpart()), whose count health shows; such
+# lines never stop the reader. Read from the card records themselves (READ is STATE: the loop's pick, recs() and
+# turncards(), lib/records.sh), the lines that file names are left out (skipunknown()).
 check() {
   local rc
   [ "$READ" != "$STATE" ] || [ ! -s "$QUARANTINE" ] || putback || return 1
   for _ in 1 2 3; do
     checkpart; rc=$?
+    if [ $rc = 4 ]; then [ "$READ" = "$STATE" ] || { dropbad "$READ" && READG=''; } || return 1; return 0; fi
     [ $rc = 3 ] || return $rc
     if [ -n "${LOCKHELD:-}" ]; then quarantine; else lockedfor "the set-aside of a bad line" quarantine; fi || return 1
-    [ "$READ" = "$STATE" ] || { dropbad "$READ" && READG=''; } || return 1
+    [ "$READ" = "$STATE" ] || { dropbad "$READ" bad && READG=''; } || return 1
   done
   echo "conveyor: $READ still holds a line that is not a whole record of a known step after it was set aside; stopping" >&2
   return 1
 }
-# The lines of a copy of the card records that the check refuses, dropped from it.
-dropbad() { # <copy>
+# The lines of a copy of the card records that the check refuses, dropped from it; given bad, only those of that kind.
+dropbad() { # <copy> [bad]
   local bad
   bad=$(jq -Rrn -f "$HERE/jq/check.jq" < "$1") || return 1
-  [ -z "$bad" ] || { awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") "$1" > "$1.kept" && mv -f "$1.kept" "$1"; }
+  [ -z "$bad" ] || { awk -F'\t' -v k="${2:-}" 'NR == FNR { if (k == "" || $3 == k) b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") "$1" > "$1.kept" && mv -f "$1.kept" "$1"; }
 }
-# Under the records' lock: every line of the card records the check refuses moves to $QUARANTINE as {line (its number
+# Under the records' lock: every line of the card records the check refuses as bad (not one it refuses only for a
+# name it does not know: check()) moves to $QUARANTINE as {line (its number
 # in the records), field (the one the check refused), time, record (the line as it was)}, and the records are rewritten
 # without it (as moveout() rewrites them, under the lock on $STATE.checked.lock). Each is named on stderr.
 quarantine() {
   local bad
-  stdb ask -o "$STATE.qall" lines cards && bad=$(jq -Rrn -f "$HERE/jq/check.jq" < "$STATE.qall") \
+  stdb ask -o "$STATE.qall" lines cards && bad=$(jq -Rrn -f "$HERE/jq/check.jq" < "$STATE.qall") && bad=$(awk -F'\t' '$3 == "bad" { print $1 "\t" $2 }' <<<"$bad") \
     || { rm -f "$STATE.qall"; echo "conveyor: cannot read the card records to set a bad line aside; nothing changed" >&2; return 1; }
   [ -n "$bad" ] || { rm -f "$STATE.qall"; return 0; }
   awk -F'\t' 'NR == FNR { b[$1] = $2; next } FNR in b { print FNR "\t" b[FNR] "\t" $0 }' <(printf '%s\n' "$bad") "$STATE.qall" \
@@ -129,31 +136,62 @@ timeplace() { # <file of $QUARANTINE entries>
       else ($x.l | t) as $t | if $t == null then .o = [$x.l] else .o = [(.p[] | select(.t < $t) | .r), $x.l] | .p |= map(select(.t >= $t)) end end;
       .o[])'
 }
-# 3: a whole line the check refuses.
+# 3: a whole line the check refuses as bad; 4: none, but what it passed holds lines refused only for a name the check
+# does not know (check()).
 # A copy with a lineage (the snapshot's: READG, `<lineage> <bytes>`, snapcopy(), lib/snapshot.sh) is not read to sum
 # it: its first bytes are the ones checked while the lineage is the same. What checked of it is kept apart
 # ($STATE.copy.checked, the lineage in place of the sum), so a check of the records themselves and one of the copy,
 # each in turn, never make the other read the whole file again.
+# The checked file's second line is {"check": the sum of jq/check.jq, "unknown": {count, newest, lines}}: how many of
+# the lines it passed this check refused only for a name it does not know, the newest time of them (null with none),
+# and their line numbers in the file (skipunknown()).
+# A file whose second line is not that, or is of another check.jq (an engine copy of another age checked last), is read
+# from its first line again, so each engine copy counts, and its readers drop, the lines its own check does not know.
+# A file read again from its first line is written even when no whole line is new (the records were emptied), so its
+# count is never one of the records before.
 checkpart() (
   flock 5 || exit 1
-  n=0; l=0; sum=''; g=${READG:-}; size=${g#* }; g=${g% *}; cf=$STATE.checked
+  n=0; l=0; sum=''; u=0; un=null; ul=''; lines=0; r=''; g=${READG:-}; size=${g#* }; g=${g% *}; cf=$STATE.checked
   if [[ $g == g* && $size =~ ^[0-9]+$ ]]; then cf=$STATE.copy.checked; else g=''; size=$(($(wc -c < "$READ"))) || exit 1; fi
   { read -r n l sum < "$cf"; } 2>/dev/null
-  [[ "$n,$l" =~ ^[0-9]+,[0-9]+$ ]] && [ "$n" -le "$size" ] \
-    && if [ -n "$g" ]; then [ "$sum" = "$g" ]; else [ "$(head -c "$n" "$READ" | cksum)" = "$sum" ]; fi || { n=0; l=0; }
-  [ "$size" -gt "$n" ] || exit 0
+  ck=$(cksum < "$HERE/jq/check.jq") || exit 1
+  m=$(checkedunknown "$cf" "$ck")
+  [[ "$n,$l" =~ ^[0-9]+,[0-9]+$ ]] && [ -n "$m" ] && [ "$n" -le "$size" ] \
+    && if [ -n "$g" ]; then [ "$sum" = "$g" ]; else [ "$(head -c "$n" "$READ" | cksum)" = "$sum" ]; fi || { n=0; l=0; m=''; r=1; }
+  [ -z "$m" ] || read -r u un ul <<<"$m"
+  save() {
+    { printf '%s %s %s\n{"check":"%s","unknown":{"count":%s,"newest":%s,"lines":[%s]}}\n' "$size" "$((l + lines))" "${g:-$(head -c "$size" "$READ" | cksum)}" "$ck" "$u" "$un" "$ul" > "$cf.new" \
+      && mv -f "$cf.new" "$cf"; } 2>/dev/null
+  }
+  [ "$size" -gt "$n" ] || { [ -z "$r" ] || save; exit $((u ? 4 : 0)); }
   new() { tail -c +$((n + 1)) "$READ" | head -c $((size - n)); }
   # A last line with no newline is not read, so neither passed nor failed: the check does not hold the records' lock,
   # and a long line can reach the file in more than one write. The next check reads it once it is whole.
   # Its whole lines: as many as it has new lines, counted once (#532).
   lines=$(new | wc -l)
   size=$((n + $(new | head -n "$lines" | wc -c)))
-  [ "$size" -gt "$n" ] || exit 0
-  bad=$(new | jq -Rrn -f "$HERE/jq/check.jq" | head -n 1)
-  [ -z "$bad" ] || exit 3
-  { echo "$size $((l + lines)) ${g:-$(head -c "$size" "$READ" | cksum)}" > "$cf.new" && mv -f "$cf.new" "$cf"; } 2>/dev/null
-  exit 0
+  [ "$size" -gt "$n" ] || { [ -z "$r" ] || save; exit $((u ? 4 : 0)); }
+  bad=$(new | jq -Rrn -f "$HERE/jq/check.jq") || exit 1
+  awk -F'\t' 'NF && $3 != "unknown" { exit 1 }' <<<"$bad" || exit 3
+  if [ -n "$bad" ]; then
+    u=$((u + $(grep -c . <<<"$bad")))
+    ul=$(cut -f1 <<<"$bad" | awk -v l="$l" -v ul="$ul" '{ ul = ul (ul == "" ? "" : ",") ($1 + l) } END { print ul }')
+    t=$(new | awk 'NR == FNR { b[$1]; next } FNR in b' <(cut -f1 <<<"$bad") - | jq -r .time | sort | tail -n 1) || exit 1
+    [ "$un" != null ] && [[ "\"$t\"" < "$un" ]] || un="\"$t\""
+  fi
+  save
+  exit $((u ? 4 : 0))
 ) 5>>"$STATE.checked.lock"
+# Health's unknownRecords: {count, newest, line} from the last check ($STATE.checked, or the snapshot's
+# $STATE.copy.checked: the newer of the two that this engine's check wrote), null when it counted none.
+unknownrecs() {
+  local a=$STATE.checked b=$STATE.copy.checked m ck
+  [ ! "$b" -nt "$a" ] || { a=$b; b=$STATE.checked; }
+  ck=$(cksum < "$HERE/jq/check.jq") && { m=$(checkedunknown "$a" "$ck") || m=$(checkedunknown "$b" "$ck"); } && [ "${m%% *}" -gt 0 ] || { echo null; return 0; }
+  m=${m% *}
+  jq -cn --argjson n "${m% *}" --argjson t "${m#* }" '{count: $n, newest: $t,
+    line: "\($n) card records have fields or steps this engine does not know (newest \($t)): a newer engine wrote them; this engine skips them"}'
+}
 
 # A reader that holds no records' lock reads only their whole lines, from a copy (READ, READ_OLD, removed when the
 # script exits) the state database gives in one call: a last line with no newline may still be being written, as
@@ -284,7 +322,9 @@ cards() {
 # pack's test.report ({runner, format, path, env, args, option}: the runner setup found and how its times are read), null with
 # none; routes: each
 # Claude route, subscription and proxy, with its state (routesnow()); quarantined (line, field, time): each line of the
-# card records the check set aside ($QUARANTINE, check()), until the owner removes it from that file or the check accepts it again (putback()); serviceOld
+# card records the check set aside ($QUARANTINE, check()), until the owner removes it from that file or the check accepts it again (putback()); unknownRecords
+# ({count, newest, line}, unknownrecs()): the card records the last check refused only for a field or step it does not
+# know, which stay in the records and this engine skips, null with none; serviceOld
 # (commit: the commit the machine's Conveyor runs, refused: the pack fields its schema does not name, or its check's
 # lines, project: the project's commit, or null): the machine's Conveyor on another commit refuses this pack, so it
 # does not serve the project (machinerefuses(), lib/install.sh); null when it reads it; machineHold ({since, card, sha,
@@ -596,7 +636,7 @@ health() {
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
-    --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd <({ [ -s "$MAINRED" ] && jq -c '[.reds[]? | select(.push != null) | {check: .push.check, card}]' "$MAINRED" 2>/dev/null; } || echo '[]') --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN"'
+    --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd <({ [ -s "$MAINRED" ] && jq -c '[.reds[]? | select(.push != null) | {check: .push.check, card}]' "$MAINRED" 2>/dev/null; } || echo '[]') --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN"'
     $livef[0] as $live | (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
     | ($ahead | split("\n") | map(select(. != "")) | INDEX(.)) as $ahead
     | ([.[], $old[] | select(.step == "picked") | if (.mainRed | type) == "string" then {key: .card, value: "Main is red (\(.mainRed[0:12]))"}
@@ -706,7 +746,7 @@ health() {
        gh: $gh, ghReached: $ghr, ghWhy: (if $gh then null else $ghwhy end), ghRead: $ghread, diskFreeKb: $free, builderCap: $cap, building: $bw.building, waitingCount: $bw.waiting, models: $force.models, efforts: $force.efforts, cycles: $cycles, before: $before[0], homes: $homes,
        refused: [.[] | select(.step == "test" and (.refused | type) == "string" and $now - (.time | fromdate) < 86400) | {card, issue, reason: .refused, since: .time}],
        untimed: untimed, split: splitm([.[], $old[]]),
-       unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, serviceOld: $serviceold, machineHold: ($mh[0] // null),
+       unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, unknownRecords: $unk, serviceOld: $serviceold, machineHold: ($mh[0] // null),
        landingPr: ([.[] | select(.step == "pushed" and (.pr | type) == "number") | {pr, card}] as $pp
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
        landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?)))) | .issue | numbers] as $mi

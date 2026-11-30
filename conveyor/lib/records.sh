@@ -96,12 +96,39 @@ stdbkeeps() { { stdb ask lines cards; stdb ask lines retried; stdb ask lines dec
 # The card records as the loop's turn kept them (stdbkeeps, run()): read once a turn and passed on to the turn's own
 # readers (run(), reopened(), approved(), overlap(), checkheld(), stuckcard() with turn; only the loop calls them), as one reading for the whole turn. The
 # loop keeps them again after each line it writes in the turn, so those readers see the loop's own lines. Asked anew
-# when none are kept. A reader that stops early gets no "Broken pipe" line in the log (stdb, above).
-turncards() { if [ -n "${ASKED_K[lines cards ]:-}" ]; then printf '%s' "${ASKED_V[lines cards ]}" 2>/dev/null; else stdb ask lines cards; fi; }
+# when none are kept. A reader that stops early gets no "Broken pipe" line in the log (stdb, above). The lines the last
+# check refused only for a name it does not know are left out, as recs() leaves them out.
+turncards() { { if [ -n "${ASKED_K[lines cards ]:-}" ]; then printf '%s' "${ASKED_V[lines cards ]}" 2>/dev/null; else stdb ask lines cards; fi; } | skipunknown; }
 # What the readers read (READ, READ_OLD): the state database's whole lines of the card records and of the retried
 # lines, or the copy a snapshot or another folder gave in their place. A dry pick (DRYPICK, drypick()) reads the
 # files themselves even when its folder is the state folder: the helper would write the database there.
-recs() { if [ "$READ" = "$STATE" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines cards; else cat -- "$READ"; fi; }
+# Read from the records themselves, the lines the last check refused only for a name it does not know are left out
+# (skipunknown(), lib/views.sh), as a copy drops them.
+recs() { if [ "$READ" = "$STATE" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines cards | skipunknown; else cat -- "$READ"; fi; }
+# The checked file's count, newest time and line numbers of the lines the check refused only for a name it does not
+# know (checkpart(), lib/views.sh), as `<count> <newest: a JSON text, or null> <lines: comma-separated, or nothing>`;
+# nothing when its second line is not one checkpart() writes with this check.jq (<sum>: its cksum).
+CHECKEDMETA='^\{"check":"([0-9]+ [0-9]+)","unknown":\{"count":([0-9]+),"newest":(null|"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z"),"lines":\[([1-9][0-9]*(,[1-9][0-9]*)*)?\]\}\}$'
+checkedunknown() { # <checked file> <sum>
+  local meta=''
+  { { read -r _; read -r meta; } < "$1"; } 2>/dev/null
+  [[ $meta =~ $CHECKEDMETA ]] && [ "${BASH_REMATCH[1]}" = "$2" ] && echo "${BASH_REMATCH[2]} ${BASH_REMATCH[3]} ${BASH_REMATCH[4]}"
+}
+# The card records on stdin (a reader of $STATE itself: recs(), turncards()), less the lines the last check of them
+# ($STATE.checked) refused only for a name it does not know, as a reader of a copy drops them (check(), lib/views.sh).
+# A line it names is dropped only while this check still calls it unknown: a rewrite since (`retry`, a put-back) moves
+# lines, and the next check names them again. With none named, stdin passes as it is.
+skipunknown() {
+  local m all pick nums drop
+  m=$({ read -r _; read -r m; echo "$m"; } < "$STATE.checked" 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
+    && [ "$(cksum < "$HERE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat; return; }
+  all=$(cat; echo .) || return 1; all=${all%.}
+  pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
+  nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \
+    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$HERE/jq/check.jq" \
+      | awk -F'\t' 'NR == FNR { n[FNR] = $1; next } $3 == "unknown" { print n[$1] }' <(printf '%s\n' "$nums") -) || return 1
+  printf '%s' "$all" | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") -
+}
 olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines retried; else cat -- "$READ_OLD"; fi; }
 # The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs

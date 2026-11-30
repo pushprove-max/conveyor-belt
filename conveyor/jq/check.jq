@@ -1,6 +1,7 @@
-# check() in views.sh: every line that is not one whole record of a known step, as `<line number> TAB <field>`: the
-# field the check refused (one not in the list below, a required one missing, or the first whose value it refuses),
-# "(not JSON)", "(not an object)", or "step" when only the fields together are refused for that step.
+# check() in views.sh: every line that is not one whole record of a known step, as `<line number> TAB <field> TAB
+# <kind>`: the field the check refused (one not in the list below, a required one missing, or the first whose value it
+# refuses), "(not JSON)", "(not an object)", or "step" when only the fields together are refused for that step; the
+# kind, unknown or bad (kind, below).
 # A test run's failures (testfails(), lib/testrun.sh); stopped, only of a run that timed out: the files begun and not
 # ended (testaction.sh testfacts() reads it); notRun, only of a run that stopped at its first failure: the files it did
 # not run or did not finish; ownLimit, only when there is one: the files each stopped by its own time limit. A case
@@ -285,5 +286,11 @@ def good: try ok catch false;
 def why: if type != "object" then "(not an object)" else . as $r
   | first((keys - known - need)[], (need - keys)[], ((keys - need)[] | select(. as $k | $r | del(.[$k]) | good)),
       (need[] | select(. as $k | $r | needok($k) | not)), "step") end;
+# The kind of a refusal: unknown when only a name this check does not know refuses the record (a newer engine wrote it):
+# without its keys not in the lists it passes, or its step is a text not in steps and its other required fields pass.
+# bad for every other refusal.
+def kind: if type != "object" then "bad" else . as $r | ($r | delpaths([(keys - known - need)[] | [.]])) as $k
+  | if ($k | good) or (($k.step | type == "string" and (IN(steps[]) | not)) and all(need[] | select(. != "step"); . as $f | $k | needok($f)))
+    then "unknown" else "bad" end end;
 [inputs] | to_entries[] | (.key + 1) as $n | (try (.value | fromjson | {r: .}) catch null)
-  | if . == null then "\($n)\t(not JSON)" elif .r | good then empty else "\($n)\t\(.r | why)" end
+  | if . == null then "\($n)\t(not JSON)\tbad" elif .r | good then empty else "\($n)\t\(.r | why)\t\(.r | kind)" end

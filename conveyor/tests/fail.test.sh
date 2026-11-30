@@ -426,9 +426,10 @@ t_diffcheckfails() {
 }
 
 # Bugs (#157): a line that does not parse, or parses but is not a whole record of a known step (a landing with no
-# commit, an unknown step, a required field missing), stopped the loop and every snapshot until a hand fixed it; or,
+# commit, a required field missing), stopped the loop and every snapshot until a hand fixed it; or,
 # before that, was skipped or trusted. Now each is set aside: moved out of the records to quarantined.jsonl with its
-# line number and the field the check refused, so no reader trusts it and every reader goes on with the rest.
+# line number and the field the check refused, so no reader trusts it and every reader goes on with the rest. (A step
+# the check does not know stays in the records: t_recunknown, recwriters.test.sh.)
 t_corrupt() {
   setup "[$(issue 7 2026-01-01)]"; mkdir -p "$ST"
   good='{"card":"c0-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}'
@@ -450,35 +451,34 @@ t_corrupt() {
   done <<EOT
 (not JSON)|{"card":"c0-5","iss
 reason|{"card":"c","issue":7,"step":"landed"}
-step|${good/picked/future}
 step|${good/picked/landed}
 step|${good/picked/bugproof}
 pick|${good%\}},"pick":{"group":"small docs","choice":{"model":"m","effort":null},"by":"auto","trial":true,"mode":"on","promoted":true}}
 pick|${good%\}},"pick":{"group":"small docs","choice":{"model":"m","effort":null},"by":"auto","trial":true,"mode":"on","judged":true}}
 EOT
   # A reader of a copy (cards, as the snapshot) that meets the line first sets it aside too, and reads its copy without it.
-  printf '%s\n' "$good" "${good/picked/future}" > "$S"
+  printf '%s\n' "$good" "${good/picked/landed}" > "$S"
   out=$(loop cards 2>/dev/null) && [ "$(jq -c '.cards | map(.card)' <<<"$out")" = '["c0-4"]' ] || fail "cards did not read its copy without the bad line: $out"
   [ "$(grep -c . "$S")" = 1 ] && [ "$(jq -sc 'last | [.line, .field]' "$Q")" = '[2,"step"]' ] || fail "cards did not set the line aside: $(cat "$S" "$Q")"
   # A check reads only the lines no check has passed, so the records can grow without every pick slowing down. What
   # it skips must still be what it passed: a bad line written later and a passed line changed by hand are both set aside.
   printf '%s\n' "$good" "$good" > "$S"
   loop check || fail "two whole records did not check"
-  [ "$(cut -d' ' -f1 "$S.checked")" = "$(wc -c < "$S")" ] || fail "the check did not note how far it has read: $(cat "$S.checked" 2>&1)"
-  echo "${good/picked/future}" >> "$S"; aside 3 step "a bad line written after a check passed"
-  printf '%s\n' "${good/picked/future}" "$good" > "$S"; aside 1 step "a passed line changed by hand"
+  [ "$(head -n 1 "$S.checked" | cut -d' ' -f1)" = "$(wc -c < "$S")" ] || fail "the check did not note how far it has read: $(cat "$S.checked" 2>&1)"
+  echo "${good/picked/landed}" >> "$S"; aside 3 step "a bad line written after a check passed"
+  printf '%s\n' "${good/picked/landed}" "$good" > "$S"; aside 1 step "a passed line changed by hand"
   # Bug: the check reads without the records' lock, so it can see a long line another process is still writing; a
   # half-written last line stopped the loop for minutes though it was whole a moment later.
   printf '%s\n' "$good" > "$S"; printf '%s' "${good:0:40}" >> "$S"
   out=$(loop check 2>&1) || fail "a half-written last line stopped the check: $out"
-  [ "$(cut -d' ' -f1-2 "$S.checked")" = "$(($(wc -c < "$S") - 40)) 1" ] || fail "the check did not stop at the last whole line: $(cat "$S.checked" 2>&1)"
+  [ "$(head -n 1 "$S.checked" | cut -d' ' -f1-2)" = "$(($(wc -c < "$S") - 40)) 1" ] || fail "the check did not stop at the last whole line: $(cat "$S.checked" 2>&1)"
   # What reads the records after the check, holding no lock, reads only those whole lines too.
   out=$(loop cards 2>&1) && [ "$(jq -c '.cards | map(.card)' <<<"$out")" = '["c0-4"]' ] || fail "cards stopped on a half-written last line: $out"
   out=$(loop health 2>&1) && jq -e 'type == "object"' <<<"$out" >/dev/null || fail "no health record with a half-written last line: $out"
   out=$(loop pushable 2>&1) || fail "pushable stopped on a half-written last line: $out"
   printf '%s\n' "${good:40}" >> "$S"
   loop check || fail "the line, once whole, did not check"
-  [ "$(cut -d' ' -f1-2 "$S.checked")" = "$(wc -c < "$S") 2" ] || fail "the check did not pass the line once whole: $(cat "$S.checked" 2>&1)"
+  [ "$(head -n 1 "$S.checked" | cut -d' ' -f1-2)" = "$(wc -c < "$S") 2" ] || fail "the check did not pass the line once whole: $(cat "$S.checked" 2>&1)"
   # The dry pick leaves a bad whole line out, as the loop sets it aside, and stops on it no more.
   mkdir -p "$STUB/dry"; { cat "$S"; echo "${good/picked/future}"; printf '%s' "${good:0:40}"; } > "$STUB/dry/cards.jsonl"; echo '[]' > "$STUB/dry/issues.json"
   cp "$STUB/dry/cards.jsonl" "$STUB/dry.was"
@@ -487,7 +487,7 @@ EOT
   out=$(TMPDIR=$STUB/drytmp loop pick --dry --issues "$STUB/dry/issues.json" --state "$STUB/dry" 2>&1) || fail "a bad line or a half-written last line stopped the dry pick, or it needed somewhere to write: $out"
   chmod 700 "$STUB/drytmp"
   cmp -s "$STUB/dry/cards.jsonl" "$STUB/dry.was" || fail "the dry pick changed the records it read"
-  echo "${good/picked/future}" >> "$S"; aside 3 step "a whole bad line"
+  echo "${good/picked/landed}" >> "$S"; aside 3 step "a whole bad line"
 }
 
 # Bug: a session whose CLI was not logged in ended in 2 s with no token, and its card was blocked with "session failed

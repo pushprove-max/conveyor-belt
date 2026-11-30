@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
-// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
+// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
 // usage-limit reading of this machine's own login: only its Codex reading and, with billing "api", its api block (the week's dollars against the weekly cap) show here), limitError,
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
@@ -244,6 +244,13 @@ window.DASH_APP.panel({
       if (quarantined.length) check(`Records set aside${of}`, ctx.chip(`${quarantined.length} line${quarantined.length === 1 ? '' : 's'}`, 'warn'),
         plain(quarantined.map((q) => `line ${q.line}: ${q.field} refused, ${q.time}`).join('; '))).next =
         'Look at each line in quarantined.jsonl in the state folder: when the record is right, fix conveyor/jq/check.jq and keep the line, as the next record check puts it back; when the writer is wrong, fix the writer, then remove the line from that file.';
+      // The card records the record check refused only for a field or step it does not know (unknownRecords: {count,
+      // newest, line}; conveyor/lib/views.sh unknownrecs()): a newer engine wrote them, so they stay in the records.
+      // The line is drawn whole, not cut as plain() cuts a long one: its end says why no action is needed.
+      const unk = r.unknownRecords && typeof r.unknownRecords === 'object' && typeof r.unknownRecords.count === 'number' ? r.unknownRecords : null;
+      if (unk && unk.count > 0 && typeof unk.line === 'string' && unk.line.trim()) {
+        check(`Records of a newer engine${of}`, ctx.chip(`${unk.count} line${unk.count === 1 ? '' : 's'}`, 'ok'), unk.line.trim());
+      }
       // Each Claude route (routes; conveyor/lib/control.sh routesnow()): the subscription login and the API proxy, each
       // in the state the last session on it found. A failed login is a warning while a fallback proxy works.
       const routes = r.routes && typeof r.routes === 'object' ? r.routes : null;

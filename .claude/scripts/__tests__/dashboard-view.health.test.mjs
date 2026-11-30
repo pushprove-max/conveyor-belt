@@ -509,6 +509,29 @@ test('Health: a card record line set aside names its line and the field the chec
   assert.equal(panel(at([]), 'health').querySelector('dt[data-check="Records set aside"]'), null, 'nothing set aside shows no row');
 });
 
+// Issue 2015. Bug: a record line of a field or step this engine does not know was set aside as broken, though a
+// newer engine wrote it. Now it stays in the records, and Health says so in the engine's line (unknownRecords.line),
+// as a row that is no warning; none, or a record from before the field, shows no row.
+test('Health: card records of a newer engine show the engine line, as no warning', () => {
+  const at = (u) => {
+    const data = full();
+    data.panels.health.data.records[0].unknownRecords = u;
+    const w = page('health');
+    deliver(w, data);
+    return w;
+  };
+  const line = '2 card records have fields or steps this engine does not know (newest 2026-11-01T06:00:00Z): a newer engine wrote them; this engine skips them';
+  const w = at({ count: 2, newest: '2026-11-01T06:00:00Z', line });
+  assert.deepEqual(failingRows(w), [], `unknownRecords ${line} made a failing row`);
+  const row = dd(w, 'Records of a newer engine');
+  assert.equal(row.querySelector(':scope > .chip.chip-ok').textContent, '2 lines', `unknownRecords ${line}`);
+  // The visible text, not the row's whole textContent: a line cut to its start keeps the whole only in a closed output.
+  assert.deepEqual([...row.querySelectorAll(':scope > .detail')].map((x) => x.textContent), [line], `unknownRecords ${line} drew: ${row.innerHTML}`);
+  for (const u of [null, undefined, { count: 0, newest: null, line: '' }, { line }]) {
+    assert.equal(panel(at(u), 'health').querySelector('dt[data-check="Records of a newer engine"]'), null, `unknownRecords ${JSON.stringify(u)} drew a row`);
+  }
+});
+
 // #152. Bug: on a project whose runner setup found (the record's report, the pack's test.report) but whose output
 // Conveyor cannot read, the row said only to print TESTRUN lines. It names the runner and the report option to add.
 test('Health: no test times from a runner Conveyor cannot read names the runner and its report option', () => {

@@ -468,11 +468,15 @@ is.
   command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
   that changes it." The button then files a held card that names the test command. The button shows whenever the row
   shows.
-- **Records set aside** in Health names each line of the card records that the record check refused, with its line
-  number and the field it refused. Each line is in `quarantined.jsonl` in the state folder. When the record is right
+- **Records set aside** in Health names each line of the card records that the record check set aside as broken,
+  with its line number and the field it refused. A line refused only for a field or a step that the check does not
+  know is not set aside: it shows under **Records of a newer engine**. Each line is in `quarantined.jsonl` in the state folder. When the record is right
   and the check is wrong, fix `conveyor/jq/check.jq` and keep the line: the next record check puts it back in the card
   records, in time order, and the row no longer names it. A line whose card was given back with `retry`, or archived,
   stays set aside. When the writer is wrong, fix the writer, then remove the line from that file.
+- **Records of a newer engine** in Health shows how many lines of the card records have a field or a step that this
+  engine does not know, and the time of the newest one. A newer copy of the engine wrote them, so they stay in the
+  card records, and this engine leaves them out. No action is necessary. The row goes away when you update the engine.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.
