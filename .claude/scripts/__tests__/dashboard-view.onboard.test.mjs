@@ -18,7 +18,16 @@ const nextB = (w) => act(box(w), 'onboard-next');
 const count = (w) => box(w).querySelector('.onboard-count').textContent;
 const isSet = (w, k) => box(w).querySelector(`[data-rule="${k}"]`).dataset.set;
 const pressed = (w, a) => act(box(w), a).getAttribute('aria-pressed');
-const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+// The bodies fn sent. Bug it catches: a setup action went without setup: true, so the host could not refuse it for a
+// rule confirmed before; and a Rules tab action (setup false) went with it. Each body is returned without the field.
+const sent = async (w, fn, setup = true) => {
+  fn(); await settle();
+  return w.posts.splice(0).map((p) => {
+    const { setup: s, ...b } = p.body;
+    assert.equal(s, setup ? true : undefined, `setup of ${JSON.stringify(p.body)}`);
+    return b;
+  });
+};
 const pick = (w, a, value) => { const s = act(box(w), a); s.value = value; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
 // A project whose engine knows onboarding (its record has the key), with push, visible, the accounts, Land as and
 // Test before a push known too: 16 rules (ALL), Lanes the one with no default. The pack lands as one pull request.
@@ -111,23 +120,24 @@ test('Setup: a rule is set only once saved; a preselected default sends it; each
   assert.deepEqual(await sent(w, () => act(box(w), 'land-as-pr').click()), [{ action: 'land-as', args: ['default'], repo: 'sample' }]);
   assert.equal(isSet(w, 'land-as'), 'true');
   assert.deepEqual(await sent(w, () => act(box(w), 'push-check-off').click()), [{ action: 'push-check', args: ['off'], repo: 'sample' }]);
-  // Push is on in the record, but the default, Off, is shown selected until the rule is set.
-  assert.equal(pressed(w, 'push-off'), 'true');
-  assert.equal(pressed(w, 'push-on'), 'false');
+  // Push is on in the record, which names no rule confirmed: the setup shows the On the record holds, not the default
+  // Off (#1968: a setup does not replace a setting the record holds).
+  assert.equal(pressed(w, 'push-off'), 'false');
+  assert.equal(pressed(w, 'push-on'), 'true');
   // By keyboard: the focus stays in the setup while the change is out, and comes back to the control after it.
-  act(box(w), 'push-on').focus();
-  act(box(w), 'push-on').click();
+  act(box(w), 'push-off').focus();
+  act(box(w), 'push-off').click();
   assert.ok(box(w).contains(w.document.activeElement), 'the focus is in the setup while the change is out');
   await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['push=on'], repo: 'sample' }]);
-  assert.equal(w.document.activeElement.dataset.act, 'push-on', 'the focus comes back to the control');
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['push=off'], repo: 'sample', setup: true }]);
+  assert.equal(w.document.activeElement.dataset.act, 'push-off', 'the focus comes back to the control');
   assert.equal(count(w), '7 of 16 rules set');
 });
 
 // Bug (issue 402): Next stayed disabled until every rule of the step was set, so a user who took the defaults of Build
 // and Never build without clicking them could not go on. Next is on, sends the default of each rule not set yet
-// (each of the step's four here, so a Next that set only the first would fail), as its "default:" button does, counts
-// them as set and shows the next step.
+// (three of the step's four here, so a Next that set only the first would fail), as its "default:" button does, counts
+// them as set and shows the next step. Never build keeps the area:infra the record holds (#1968): it sends nothing.
 test('Setup: Next with Build and Never build unset writes both defaults and shows step 2', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, stepSnap());
@@ -135,7 +145,7 @@ test('Setup: Next with Build and Never build unset writes both defaults and show
   assert.equal(isSet(w, 'never'), 'false');
   assert.equal(nextB(w).disabled, false, 'Next is on with Build and Never build unset');
   assert.deepEqual(await sent(w, () => nextB(w).click()), [{ action: 'rules', args: ['P0=on', 'P1=on', 'P2=on', 'P3=on', 'followups=on'], repo: 'sample' },
-    { action: 'rules', args: ['area:infra=on'], repo: 'sample' }, { action: 'dep-guard', args: ['on'], repo: 'sample' },
+    { action: 'dep-guard', args: ['on'], repo: 'sample' },
     { action: 'start', args: ['queue'], repo: 'sample' }],
     'the defaults of each, as their default: buttons send them, Your issues start in last as it starts work');
   assert.equal(step(w), '2. Landing and push');
@@ -165,7 +175,7 @@ test('Setup: the Rules tab sends P0_OFF for P0 on the setup\'s snapshot', async 
   const tab = boot({ tab: 'rules' });
   deliver(tab, stepSnap());
   act(box(tab), 'onboard-later').click();
-  assert.deepEqual(await sent(tab, () => act(rulesP(tab), 'rule-P0').click()), P0_OFF);
+  assert.deepEqual(await sent(tab, () => act(rulesP(tab), 'rule-P0').click(), false), P0_OFF);
 });
 
 // Bug guarded: the setup reopened for ever, or not when the engine added a rule; a model picked stayed a draft until

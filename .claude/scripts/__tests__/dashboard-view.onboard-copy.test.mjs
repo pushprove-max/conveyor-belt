@@ -62,8 +62,8 @@ const rulesArgs = (posts) => args(posts, 'rules').flat();
 const far = (w) => box(w).querySelector('.onboard-far');
 
 // Bugs: the box had no way to take another project's rules; each had to be set again by hand. Picking a project
-// shows its values in each step and sends nothing; Next sets them; a rule its record lacks gets this project's default
-// (not the value in force); its accounts and suite machine, from another build machine, are not copied, as one line of
+// shows its values in each step and sends nothing; Next sets them; a rule its record lacks keeps the value this
+// project's record holds (#1968: this record names no rule confirmed, so the setup keeps its settings); its accounts and suite machine, from another build machine, are not copied, as one line of
 // the step says. Also caught: Land as copied from the source's record alone (its pack's pull request lost), Lanes,
 // Done without asking and the Split limits not copied, a Never build label sent with the other project's area prefix
 // (the engine here refuses it), and The Test step solo sent while Only the Test step runs tests is still on (refused).
@@ -81,7 +81,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
   const shown = {};
   const look = (x, name) => {
     if (name === 'Which issues to build') shown[name] = [pressed(x, 'rule-P3'), pressed(x, 'split-doneWhen-3')];
-    if (name === 'Landing and push') shown[name] = [pressed(x, 'land-as-pr'), pressed(x, 'lint-off'), pressed(x, 'visible-off')];
+    if (name === 'Landing and push') shown[name] = [pressed(x, 'land-as-pr'), pressed(x, 'lint-off'), pressed(x, 'visible-on')];
     if (name === 'Models') shown[name] = [pressed(x, 'judge-off')];
     if (name === 'Limits') {
       shown[name] = [box(x).querySelector('.rules-row[data-rule="cap"] .board-value').textContent, pressed(x, 'teststep-solo'), pressed(x, 'teststeponly-off'),
@@ -92,7 +92,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
   const sends = await walk(w, null, look);
   assert.deepEqual(shown, {
     'Which issues to build': ['false', 'true'],
-    // Approve visible changes, a rule widgetshop's record lacks, shows this project's default Off, not its value in force.
+    // Approve visible changes, a rule widgetshop's record lacks, shows the On this project's record holds, not its default Off.
     'Landing and push': ['true', 'true', 'true'],
     Models: ['true'],
     Limits: ['4', 'true', 'true', true, 'Release suite runs on: the default, not copied. widgetshop is on another build machine.'],
@@ -104,7 +104,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
   assert.deepEqual(args(sends['Which issues to build'], 'split-limits'), [['doneWhen=3']], 'Next sets widgetshop\'s Done-when limit');
   assert.deepEqual(args(land, 'land-as'), [['pr']], 'Next sets Land as to widgetshop\'s, from its pack');
   assert.ok(rulesArgs(land).includes('lint=off'), `Next sets Lint check off, as widgetshop has it: ${JSON.stringify(land)}`);
-  assert.ok(rulesArgs(land).includes('visible=off'), `Next sets the default of the rule widgetshop lacks: ${JSON.stringify(land)}`);
+  assert.ok(!rulesArgs(land).some((a) => a.startsWith('visible=')), `Next keeps the value this project holds for the rule widgetshop lacks: ${JSON.stringify(land)}`);
   assert.ok(args(sends.Models, 'judge').some((a) => a[0] === 'off'), `Next sets the Judge off, as widgetshop has it: ${JSON.stringify(sends.Models)}`);
   assert.deepEqual(args(sends.Models, 'account'), [[]], 'the account of a project on another build machine is not copied: the default is sent');
   assert.deepEqual(args(sends.Models, 'review-account'), [[]], 'nor its review account, though widgetshop names one');

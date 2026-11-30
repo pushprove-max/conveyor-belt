@@ -281,8 +281,8 @@
   function run(steps, what, done, undo, to, again) {
     if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out)) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
-    // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
-    const where = S.from, tell = (text, u) => say(text, u, where);
+    // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
+    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r) => postTo(a, as, r, where === ONB);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
     // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
@@ -665,7 +665,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,

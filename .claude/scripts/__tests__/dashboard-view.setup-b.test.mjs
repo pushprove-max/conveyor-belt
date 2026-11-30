@@ -505,8 +505,9 @@ test('Setup B: choosing a preset sets each row that the preset holds to the pres
 });
 
 // Bug it catches: a preset's seat on a CLI the build machine has not installed was sent, and the host refused it, so
-// Next on Models could not move on. That seat keeps its default; the preset's installed seat is sent.
-test('Setup B: a preset seat whose CLI is not installed keeps its default', async () => {
+// Next on Models could not move on. That seat is not copied: it keeps the reviewer the record holds (#1968: this record
+// names no rule confirmed), so nothing is sent for it; the preset's installed seat is sent.
+test('Setup B: a preset seat whose CLI is not installed is not sent', async () => {
   const w = boot(START);
   const away = [{ id: 'away', name: 'Away', from: null, version: 1,
     set: { reviewer: { cli: 'nocli', model: 'some-model' }, model: { cli: 'claude', model: 'claude-opus-5-5' } } }];
@@ -514,7 +515,7 @@ test('Setup B: a preset seat whose CLI is not installed keeps its default', asyn
   pick(w, 'preset:away');
   await settle();
   const sends = await nextAll(w);
-  assert.deepEqual(sends.filter((p) => p.action === 'reviewer').map((p) => p.args), [['default']], 'Reviewer: its default, not the CLI nocli');
+  assert.deepEqual(sends.filter((p) => p.action === 'reviewer').map((p) => p.args), [], 'Reviewer: the seat the record holds, not the CLI nocli');
   assert.deepEqual(sends.filter((p) => p.action === 'model').map((p) => p.args), [['claude', 'claude-opus-5-5']], 'Builder: the preset\'s installed seat');
 });
 

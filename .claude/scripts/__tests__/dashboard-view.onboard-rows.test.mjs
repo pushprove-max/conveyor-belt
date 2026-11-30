@@ -191,15 +191,27 @@ test('Setup: a preset\'s Cards at once 2 and a Lanes edit at cap 2 keep Card 3\'
     'Careful (cap 2), cap 2 and lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone of the two lanes drawn');
 });
 
-// Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap).
-async function limits(cap, lanes) {
-  const d = snap(null);
+// Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap). The
+// record confirms Build alone and Review opens the setup, so Cards at once shows its default: a record that confirms
+// no rule keeps the Cards at once it holds (onbOwn; the case below).
+async function limits(cap, lanes, onboarded = { at: '2026-11-01T00:00:00Z', rules: ['build'] }) {
+  const d = snap(onboarded);
   Object.assign(d.panels.rules.data.control, { cap, lanes });
   const w = boot({ tab: 'rules' });
   deliver(w, d);
+  if (onboarded) act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   await toLimits(w);
   return w;
 }
+
+// Bug (#1968): a record that confirms no rule but holds Cards at once 8 showed it, yet Next measured the lanes against
+// the default 6, stayed, and asked to keep Card 8's Test fixes by hand.
+test('Setup: a record that confirms no rule keeps its Cards at once, and Next cuts no lane below it', async () => {
+  const w = await limits(8, [[], [], [], [], [], [], [], ['test']], null);
+  const nexts = await clickNext(w);
+  assert.ok(!capSent(nexts).length && !step(w).includes('Limits'),
+    `onboard-next with cap 8 held and Card 8 at Test fixes moves on and sends no cap change: ${JSON.stringify(nexts)}`);
+});
 const clickNext = (w) => sent(w, () => act(box(w), 'onboard-next').click());
 const capSent = (posts) => posts.filter((p) => p.action === 'cap').map((p) => p.args);
 

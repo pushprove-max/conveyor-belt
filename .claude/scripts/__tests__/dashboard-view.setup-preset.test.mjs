@@ -97,11 +97,12 @@ test('Setup preset: a record already at the Pack\'s setting is sent no change fo
 });
 
 // Bug it catches: with None, the defaults of Test before a push and Send landed cards to were sent as the pack's
-// values now (push-check on, land-as main), fixed settings in place of the pack's.
+// values now (push-check on, land-as main), fixed settings in place of the pack's. The record holds neither (null): a
+// record that holds one keeps it (#1968, dashboard-view.setup-asks.test.mjs).
 test('Setup preset: with None, Next on Landing and push sends push-check default and land-as default', async () => {
-  const w = await setupAt({ pushCheck: false, landAs: 'pr' }, [], null, /Landing/);
+  const w = await setupAt({ pushCheck: null, landAs: null }, [], null, /Landing/);
   const sends = await click(w, 'onboard-next');
-  const input = 'record pushCheck false and landAs pr, pack push.check on and main, None picked';
+  const input = 'record pushCheck and landAs null, pack push.check on and main, None picked';
   assert.deepEqual(sends.filter((p) => p.action === 'push-check').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends push-check default: ${JSON.stringify(sends)}`);
   assert.deepEqual(sends.filter((p) => p.action === 'land-as').map((p) => p.args), [['default']], `Next on Landing and push (${input}) sends land-as default: ${JSON.stringify(sends)}`);
 });

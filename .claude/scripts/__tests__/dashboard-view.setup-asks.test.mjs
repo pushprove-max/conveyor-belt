@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Setup box changes only the rules it asks (#1968): a Review of new rules, with or without a project or a preset
+// to start from, sends no change to a rule the record confirmed before, each action goes with setup: true, the host's
+// refusal shows, and a record that names no rule confirmed while it holds settings keeps them. The steps and what each
+// sends: dashboard-view.onboard.test.mjs. Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { clone, boot, deliver, next, full, settle, act, rulesP, cases } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
+const box = (w) => w.document.getElementById('onboard');
+const line = (w) => w.document.getElementById('onboard-line');
+const AT = '2026-11-29T08:31:38Z';
+const NEW = ['followupdepth', 'harmbatch'];
+// The three rules the owner set, as the record holds them (the live case: Land as, Merge PR and Start changed).
+const MINE = { landAs: 'pr', prMerge: 'button', start: 'queue' };
+// sample on the build machine buildhost, its record control-defaults.json with MINE and onboarded over it, the pack's
+// push.landAs main; widgetshop, on the same machine, with the other value of each of the three and of the two new
+// rules; and the preset Other, which holds those values too.
+function snap(onboarded) {
+  const d = full(), r = d.panels.rules.data;
+  r.control = { ...clone(DEFAULTS), ...MINE, onboarded };
+  const theirs = { ...clone(DEFAULTS), landAs: 'main', prMerge: 'release', start: 'held', startCollaborator: 'held', onboarded: { at: AT, rules: ['build'] } };
+  Object.assign(theirs.rules, { followupdepth: 2, harmbatch: true });
+  Object.assign(r, { repoUrl: 'https://github.com/example/sample-project', host: 'buildhost', pushCheck: true, packLandAs: 'main', packPrMerge: 'button',
+    presets: { file: 'presets.json', unread: null, here: null, skipped: [],
+      presets: [{ id: 'other', name: 'Other', from: null, version: 1, set: { landAs: 'main', prMerge: 'release', start: 'held', rules: { followupdepth: 2, harmbatch: true } } }] } });
+  r.others = { widgetshop: { ...clone(r), repo: 'widgetshop', control: theirs } };
+  r.repos = ['sample', 'widgetshop'];
+  d.panels.machine.data.repos = ['sample', 'widgetshop'];
+  return d;
+}
+// Every rule the Rules tab draws for this record: the record that confirms each of them but NEW is set up but for NEW.
+const ROWS = (() => {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = snap(null);
+  delete d.panels.rules.data.control.onboarded;
+  deliver(w, d);
+  return Array.from(rulesP(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule);
+})();
+const SETUP = { at: AT, rules: ROWS.filter((k) => !NEW.includes(k)) };
+const open = (w) => act(line(w), 'onboard-open').click();
+const from = (w, v) => { const s = act(box(w), 'onboard-copy'); s.value = v; s.dispatchEvent(new w.Event('change', { bubbles: true })); };
+// Next on each step, Finish on the last, until the setup shuts: the bodies sent.
+async function finish(w) {
+  for (let i = 0; i < 10 && !box(w).hidden; i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  assert.ok(box(w).hidden, 'Finish shut the setup');
+  return w.posts.splice(0).map((p) => p.body);
+}
+// The bodies a Review of NEW sends, its values v (followupdepth, harmbatch), then onboarded with every rule.
+const ONLY_NEW = (v) => [{ action: 'rules', args: [`followupdepth=${v[0]}`], repo: 'sample', setup: true },
+  { action: 'rules', args: [`harmbatch=${v[1]}`], repo: 'sample', setup: true },
+  { action: 'onboarded', args: SETUP.rules.concat(NEW), repo: 'sample', setup: true }];
+// After the setup, the Rules tab still shows the three at the record's values.
+function keeps(w, what) {
+  for (const a of ['land-as-pr', 'pr-merge-button', 'start-queue']) {
+    assert.equal(act(rulesP(w), a).getAttribute('aria-pressed'), 'true', `${what}: the Rules tab shows ${a} after Finish`);
+  }
+}
+
+// Bug it catches: a Review of the two new rules sent changes of rules confirmed before (Land as, Merge PR, Start), or
+// sent its actions without setup: true, so the host could not refuse them.
+test('Setup asks: Review, then Finish, sends only the two new rules and onboarded, with setup: true', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(SETUP));
+  open(w);
+  assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set');
+  assert.deepEqual(await finish(w), ONLY_NEW([3, 'off']), 'Review then Finish, Land as pr, Merge PR button and Start queue confirmed');
+  keeps(w, 'Review');
+});
+
+// Bug it catches: a project picked under Start from a preset or a project gave its values for rules the box does not ask.
+test('Setup asks: Copy from another project gives values only for the two new rules', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(SETUP));
+  open(w);
+  from(w, 'widgetshop');
+  assert.deepEqual(await finish(w), ONLY_NEW([2, 'on']), 'Review from widgetshop (Land as main, Merge PR release, Start held), then Finish');
+  keeps(w, 'Review from widgetshop');
+});
+
+// Bug it catches: a preset gave its values for rules the box does not ask.
+test('Setup asks: a preset gives values only for the two new rules', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(SETUP));
+  open(w);
+  from(w, 'preset:other');
+  assert.deepEqual(await finish(w), ONLY_NEW([2, 'on']), 'Review from the preset Other (Land as main, Merge PR release, Start held), then Finish');
+  keeps(w, 'Review from the preset Other');
+});
+
+// Bug it catches (the path of the live case, traced in jsdom on the Board before this fix over the record's shape: a
+// Review of the two sends no Land as, Merge PR or Start, with None or any preset): a snapshot read while the record
+// named no rule confirmed opened the box on every rule, and a preset whose Start is Held (here Other) was picked; the
+// record read next confirmed all but the two new ones, yet the open box kept asking every rule, and Next through its
+// steps sent `start held` and `land-as default` (the pack's main) over the owner's Queue and Pull request.
+test('Setup asks: a box opened on every rule asks only the new ones once the record confirms the rest', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap({ at: AT, rules: [] }));
+  assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
+  from(w, 'preset:other');
+  next(w, snap(SETUP));
+  await settle();
+  assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set', 'the open setup asks only the two new rules');
+  assert.deepEqual(await finish(w), ONLY_NEW([2, 'on']), 'Finish from the preset Other (Start held) after the record read next confirms all but the two');
+  keeps(w, 'a box opened on every rule');
+});
+
+// Bug it catches: a refresh that confirmed the rule of a step already sent left the step index as it was, so it
+// pointed one step on: Landing and push was passed over, and Finish confirmed Land as without sending it.
+test('Setup asks: a rule confirmed while the setup is open keeps the step shown', async () => {
+  const ASK = ['followupdepth', 'land-as', 'guard'], rest = (ks) => ({ at: AT, rules: ROWS.filter((k) => !ks.includes(k)) });
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(rest(ASK)));
+  open(w);
+  const head = () => box(w).querySelector('.onboard-body h3').textContent;
+  const first = head();
+  act(box(w), 'onboard-next').click(); await settle(); await settle();
+  const second = head();
+  assert.notEqual(second, first, 'Next shows the second step');
+  next(w, snap(rest(['land-as', 'guard'])));
+  await settle();
+  assert.equal(head(), second, `the refresh that confirms followupdepth keeps ${second} shown`);
+  const sends = await finish(w);
+  assert.ok(sends.some((b) => b.action === 'land-as'), `Finish after the refresh sent Land as: ${JSON.stringify(sends)}`);
+});
+
+// Bug it catches: Finish sent onboarded in a run of its own, which read the panel acted in last; a click on the Rules
+// panel while the step's changes were out sent onboarded without setup: true, so the host could not check it.
+test('Setup asks: Finish sends onboarded with setup: true after a click on the Rules panel', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(SETUP));
+  open(w);
+  for (let i = 0; i < 10 && act(box(w), 'onboard-next').textContent !== 'Finish'; i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  let release;
+  w.reply = new Promise((r) => { release = r; });
+  act(box(w), 'onboard-next').click();
+  await settle();
+  w.reply = null;
+  assert.ok(w.posts.length > 0 && w.posts.every((p) => p.body.action !== 'onboarded'), `the step's changes are out: ${JSON.stringify(w.posts)}`);
+  rulesP(w).querySelector('.rules').dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  release({ ok: true, status: 200, text: () => Promise.resolve('sent to main') });
+  for (let i = 0; i < 4; i += 1) await settle();
+  const ob = w.posts.map((p) => p.body).filter((b) => b.action === 'onboarded');
+  assert.equal(ob.length, 1, `Finish sent onboarded once: ${JSON.stringify(w.posts)}`);
+  assert.equal(ob[0].setup, true, `onboarded after a click on the Rules panel: ${JSON.stringify(ob[0])}`);
+});
+
+// Bug it catches: a Review open on the two new rules, which the record read next confirms (saved from another page)
+// while it names another rule new, stayed open on the two, and Next would send them again.
+test('Setup asks: a Review whose rules the record read next confirms shuts, and the line names the rule left', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(SETUP));
+  open(w);
+  assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set');
+  next(w, snap({ at: AT, rules: ROWS.filter((k) => k !== 'docsweeps') }));
+  await settle();
+  assert.ok(box(w).hidden, 'the setup shuts: none of its rules is left to ask');
+  assert.equal(line(w).querySelector('span').textContent, '1 new rule to review.', 'the line names the rule left, docsweeps');
+  assert.deepEqual(w.posts, [], 'nothing was sent');
+});
+
+// Bug it catches: the box hid the host's refusal of a setup action for a rule confirmed before.
+test('Setup asks: the host\'s refusal shows in the box, and the setup stays', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap(SETUP));
+  open(w);
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('land-as is already set; the setup does not change it') };
+  act(box(w), 'onboard-next').click();
+  await settle(); await settle();
+  assert.match(box(w).querySelector('.rules-note').textContent, /land-as is already set; the setup does not change it/, 'the box shows the refusal');
+  assert.ok(!box(w).hidden, 'the setup stays open');
+});
+
+// Bug it catches: a record that holds settings but names no rule confirmed (onboarded null, as a record with no
+// onboarded key reads; rules empty; or no rules list) showed each rule at its default, and Next sent `land-as default`
+// and `start collaborator held` over the record's Pull request and Queue. Start at Queue, its default, sends its
+// default, which changes nothing. A rule the record holds at its default shows the default:
+// dashboard-view.setup-preset.test.mjs.
+for (const [name, onboarded] of [['onboarded null', null], ['an empty list', { at: AT, rules: [] }], ['no rules list', { at: AT }]]) {
+  test(`Setup asks: a record that names no rule confirmed (${name}) shows and keeps its own values`, async () => {
+    const w = boot({ query: '?tab=rules&project=sample' });
+    const d = snap(onboarded);
+    d.panels.rules.data.control.startCollaborator = 'queue';
+    deliver(w, d);
+    assert.ok(!box(w).hidden, 'the setup opens');
+    let shown = null;
+    for (let i = 0; i < 10 && !box(w).hidden; i += 1) {
+      // A click on the selected Pull request keeps it: it sends no `land-as default`.
+      if (box(w).querySelector('[data-act="land-as-pr"]')) { shown = act(box(w), 'land-as-pr').getAttribute('aria-pressed'); act(box(w), 'land-as-pr').click(); await settle(); }
+      act(box(w), 'onboard-next').click(); await settle(); await settle();
+    }
+    assert.equal(shown, 'true', `onboarded ${JSON.stringify(onboarded)}: Send landed cards to shows the record's Pull request, not the pack's Main`);
+    const sent = w.posts.splice(0).map((p) => p.body).filter((b) => ['land-as', 'pr-merge', 'start'].includes(b.action));
+    assert.deepEqual(sent.map((b) => [b.action, b.args]), [['start', ['queue']]], `onboarded ${JSON.stringify(onboarded)}: the setup sends no change of Land as, Merge PR or Start`);
+  });
+}
