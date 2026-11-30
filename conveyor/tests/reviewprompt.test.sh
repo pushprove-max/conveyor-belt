@@ -13,7 +13,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # mistake in several places becomes several findings; a review says only that tests were not run; the card rules'
 # reply lines read as instructions to the reviewer; the lines about user-visible changes and the approved scope
 # changed while the rest was rewritten; the reviewer is not told that a test that only finds text in a source file,
-# where the function it is for could be run, is a finding (the change below adds one, and its review must be told).
+# where the function it is for could be run, is a finding (the change below adds one, and its review must be told);
+# the reviewer is not told that a builder's `Assumed:` line the issue does not support is a finding, so a silent
+# guess named on that line passes the review.
 t_reviewprompt() {
   setup "[$(issue 7 2026-01-01)]"
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
@@ -35,7 +37,7 @@ t_reviewprompt() {
     'Do not write that tests or builds were not run.' \
     "The card rules, under \`# Rules\` below when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
-    'Four checks hold on every review:'; do
+    'Five checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
     grep -qF -- "$l" "$a.flat" || fail "the review prompt lacks: $l"
   done
   # The check's bullet wraps onto indented lines: read it with runs of spaces made one.
@@ -231,4 +233,33 @@ t_prooflines() {
   jpasses 1
   [ "$(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)" = '{"match":1,"differs":1,"none":1}' ] \
     || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)"
+}
+
+# Bug (E1 and E2 of #1952): the review brief asked the reviewer to check the builder's `Assumed:` lines, but reviewseen()
+# (lib/card.sh) handed the review only the trailers, the D<n> lines and the proof; then it read only the last reply,
+# so a Done-when fix session whose reply did not repeat the build's `Assumed:` line hid it from the review.
+# assumedkeep() (lib/donewhen.sh) runs at each session's end as session() calls it, then reviewseen() as cardreview()
+# calls it, with the commit trailers stubbed: no reply and a reply with no `Assumed:` line add nothing; of a stream of
+# two replies only the last one counts (the older one's line is stale); a bullet or indented line is not an `Assumed:`
+# line; a later reply with none keeps the earlier lines; one that repeats a line adds it once; 10 are kept, each cut
+# to 300 characters.
+t_reviewassumed() {
+  local w=$T/$CASE/w long out want i
+  mkdir -p "$T/$CASE"
+  defs() { sed -n "/^ASSUMEDREVIEW='/,/'\$/p; /^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh"
+    sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh"; sed -n '/^assumedkeep() {/,/^}/p' "$SRC/lib/donewhen.sh"; }
+  seen() { ( eval "$(defs)"; trailerview() { :; }; assumedkeep "$w"; reviewseen "$w" proof ); } # one session's end, then the review
+  reply() { jq -cn --arg r "$1" '{type: "result", is_error: false, result: $r}'; }
+  out=$(seen) && [ -z "$out" ] || fail "with no reply ($w.out missing), the review was shown: $out"
+  reply $'Done.\nNo reading was assumed.' > "$w.out"
+  out=$(seen) && [ -z "$out" ] || fail "a reply with no Assumed: line (Done.) showed the review: $out"
+  long="Assumed: long: $(printf 'x%.0s' {1..400})"
+  { reply 'Assumed: stale: an older reply'; reply $'Built it.\n- Assumed: bullet: not a line\n  Assumed: indented: not a line\nAssumed: r1: why 1\n'"$long"$'\n## Done when'; } > "$w.out"
+  want=$(eval "$(defs)"; printf '\n\n%s\nAssumed: r1: why 1\n%s\n' "$ASSUMEDREVIEW" "${long:0:300}")
+  out=$(seen) && [ "$out" = "$want" ] || fail "the build reply's two Assumed: lines (one cut to 300) were not shown under their heading, given a stale older reply, a bullet and an indented line: $out"
+  reply $'Added the missing line.\n## Done when\nD1 met: t_x' > "$w.out"
+  out=$(seen) && [ "$out" = "$want" ] || fail "a Done-when fix reply with no Assumed: line lost the build's Assumed: lines from the review: $out"
+  reply "$(printf 'Assumed: r1: why 1\n'; for i in 3 4 5 6 7 8 9 10 11; do printf 'Assumed: r%s: why %s\n' $i $i; done)" > "$w.out"
+  want+=$(for i in 3 4 5 6 7 8 9 10; do printf '\nAssumed: r%s: why %s' $i $i; done)
+  out=$(seen) && [ "$out" = "$want" ] || fail "a fix reply that repeated r1 and added r3 to r11 did not leave the first 10 unique Assumed: lines: $out"
 }

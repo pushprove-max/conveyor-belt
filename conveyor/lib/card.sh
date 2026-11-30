@@ -170,12 +170,12 @@ rebaseprompt() { # <card prompt> <worktree> <the conflict message> <the commit i
   local p=''; [ -z "${5:-}" ] || p=$'\nOne review of this port alone follows: change nothing else.'
   printf '%s' "$1"$'\n\n'"$REBASE$p"$'\n\n## The conflict message\n'"$3"$'\n\n## The card\'s patch\nThe file '"$2.patch"$', made against commit '"$4"$'.'
 }
-# What a review is shown after the card's prompt, beside the diff: the card's commit trailers, the D<n> lines of the
-# last checked reply, and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
+# What a review is shown after the card's prompt, beside the diff: the card's commit trailers, the D<n> lines of the last checked reply, the
+# `Assumed: ` lines the card's sessions wrote (<worktree>.assumed, assumedkeep(), lib/donewhen.sh), and the proof of a bug or speed card's tests (<its heading>, then the lines of <worktree>.unfixed).
 reviewseen() { # <worktree> <the proof's heading>
-  local m
-  m=$(trailerview "$1") || return 1
+  local m; m=$(trailerview "$1") || return 1
   [ ! -s "$1.donewhen" ] || m+=$'\n\n'"$DONEWHENREVIEW"$'\n'"$(<"$1.donewhen")"
+  [ ! -s "$1.assumed" ] || m+=$'\n\n'"$ASSUMEDREVIEW"$'\n'"$(<"$1.assumed")"
   [ ! -s "$1.unfixed" ] || m+=$'\n\n'"$2"$'\n'"$(<"$1.unfixed")"
   printf '%s' "$m"
 }
@@ -543,16 +543,16 @@ cardreview() {
       if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
       pt=$(git -C "$wt" add -A && git -C "$wt" write-tree); [ -n "$pk" ] || ps=$(stabilised "$wt")
     fi
-    # The review sees the card's commit trailers beside the diff, and the D<n> lines of the last checked reply.
+    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply and its Assumed: lines.
     more=$(reviewseen "$wt" "$(if [ -n "$sk" ]; then echo "$sk"; elif [ -n "$sf" ]; then echo "$SPEEDREVIEW"; else echo "$BUGREVIEW"; fi)") \
       || { block "$c" "$n" "$wt" "review $pass: the engine could not read the commit trailers of the card"; return; }
     # What this review reads, kept on its line: the staged change, the main commit and what it is shown beside the
-    # diff (seen: the trailers and D<n> lines above). A review due on the same three as the card's last review is
+    # diff (seen: the trailers, D<n> lines and Assumed: lines above). A review due on the same three as the card's last review is
     # that review again (reusable()), with no review session. Not the one review of a port, which reads the port's
     # difference, not the change alone.
     cpid=$(cardpatch "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null); cseen=$(git -C "$wt" hash-object --stdin <<<"$more")
     if [ -z "$fin" ] && t=$(reusable "$c" "$cpid" "$chead" "$cseen"); then
-      began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers and D<n> lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused
+      began "$c" "$n" review; echo "conveyor: card $c: its staged change, main, trailers, D<n> lines and Assumed: lines are those of its last review: that review stands, with no review session"; fixtree=$rtree rr=reused
     else
       pretest; sx=$?; [ -z "$go" ] || return $sx; go=end; began "$c" "$n" review; cpid=$(cardpatch "$wt"); chead=$(git -C "$wt" rev-parse HEAD 2>/dev/null) # first the card's changed tests, once before its first review session (pretest(), lib/cardland.sh): a fail goes to a test-fix round, and this pass ends with no review; a fail fitted onto a main that moved (cardfailed()) and passed there leaves the review another patch and main commit, read again; a pass leaves go '', set back to end, so a block below still ends the card
       # The one review of a port reads what the port changed: the kept patch against the staged change.

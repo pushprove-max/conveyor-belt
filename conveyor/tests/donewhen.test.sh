@@ -234,13 +234,13 @@ t_dwrebase() {
 # a build whose reply is in <worktree>.out, with the steps around it stubbed: record() appends the line with the
 # fields the record check needs, session() is the one fix session (its reply $STUB/reply.2, one line in
 # $STUB/sessions), block() keeps its reason in $STUB/blocked. Then reviewseen() (lib/card.sh, with its heading
-# DONEWHENREVIEW from lib/prompts.sh, and no commit trailers) writes what the review is shown to <worktree>.seen. A
+# DONEWHENREVIEW from lib/prompts.sh, lastreply() from lib/followups.sh, and no commit trailers) writes what the review is shown to <worktree>.seen. A
 # whole card run of this cost the case about 4 CPU s more; dwland and dwfix land one.
 dwcall() { # <worktree> <issue json> <the build session's fields>
   # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh (SUITERUNS=${STATE%/*}/...), DWFIX (the fix
   # prompt's heading, which dwfix checks) by donewhen.sh dwchecked()
   ( STATE=$ST/cards.jsonl DWFIX='# The Done-when check failed'; . "$SRC/lib/testrun.sh"
-    eval "$(sed -n "/^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh")"
+    eval "$(sed -n "/^ASSUMEDREVIEW='/,/'\$/p; /^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh"; sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh")"
     trailerview() { :; }
     record() { local x=${5:-}; [ -n "$x" ] || x='{}'
       jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" \

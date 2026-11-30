@@ -2294,10 +2294,12 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Four checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`): each test the change adds names the bug it
+Five checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`): each test the change adds names the bug it
 would catch; a test that only finds text in a source file, where the behaviour could be run, is a finding (one whose
 one-line comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not);
-unrequested placeholder UI is a P1 finding; and a smaller change that fully solves the issue is a finding.
+unrequested placeholder UI is a P1 finding; a smaller change that fully solves the issue is a finding; and an
+`Assumed:` line in the builder's reply that the issue does not support is a finding. The review is shown the
+`Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The

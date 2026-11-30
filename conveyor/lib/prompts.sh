@@ -310,7 +310,7 @@ Read the change from three angles, in this one review:
   a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue.
-Four checks hold on every review:
+Five checks hold on every review:
 - every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
   or whose assertion cannot catch the bug it names, is a finding.
 - a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
@@ -320,6 +320,7 @@ Four checks hold on every review:
   the issue does not ask for) is a P1 finding.
 - a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is
   never a reason to cut scope the issue needs.
+- An `Assumed:` line the issue does not support is a finding.
 A problem outside the issue is one line `NEW CARD: what` and never holds the verdict. A step an operator must take,
 in order, for the change to work once deployed (a migration before the deploy, a new environment value, a flag) is
 no defect: write it as one line `ROLLOUT: <the action> | <what fails without it> | <file:line>`. It never holds the
@@ -560,6 +561,11 @@ For each line, change the page so it is true again, or end your reply with one l
 CHECKFIX='# The project'"'"'s checks failed: fix what they name and nothing else
 These checks run after each session and before any review or test. Their output names each file and line. Fix each
 one in the code: do not turn a check off. The checks run again on your change.'
+# The heading of the `Assumed:` lines of the last session's reply, as reviewseen() (lib/card.sh) shows them.
+# shellcheck disable=SC2034 # used in lib/card.sh
+ASSUMEDREVIEW='# The card'"'"'s Assumed lines
+The last session'"'"'s reply named these readings of an unclear issue. Check each against the issue: an `Assumed:` line
+the issue does not support is a finding, written as any finding is.'
 DONEWHENREVIEW='# The card'"'"'s Done-when lines
 The build session ended its reply with these lines, one for each line of the issue'"'"'s `## Done when`. For each, check
 whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim that is false (the evidence is not

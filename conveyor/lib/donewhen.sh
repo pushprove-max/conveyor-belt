@@ -240,6 +240,15 @@ docdrift() { # <worktree> [<reply file>]
   done
   [ $n = 0 ] || echo "and $n more"
 }
+# The `Assumed: ` lines of a session's reply (card-core.md's rule for an unclear issue), kept for the review in
+# <worktree>.assumed (reviewseen(), lib/card.sh), after the session (session(), lib/session.sh): each session adds the
+# lines its reply has that are not there yet, so a later fix session whose reply does not repeat them loses none. The
+# first 10, each cut to 300 characters.
+assumedkeep() { # <worktree>
+  local a; a=$(lastreply "$1.out" whole 2>/dev/null | awk '/^Assumed: / { print substr($0, 1, 300) }') || :
+  [ -n "$a" ] || return 0
+  { cat "$1.assumed" 2>/dev/null; printf '%s\n' "$a"; } | awk '!seen[$0]++ && n++ < 10' > "$1.assumed.new" && mv -f "$1.assumed.new" "$1.assumed"
+}
 # Each draft reply `conveyor.sh precheck` left out of the change (commands/precheck.sh; their paths in
 # <worktree>.briefs/reply, one a line) is left out of the card's change too, after the session (session(),
 # lib/session.sh), before anything stages the worktree: moved beside it, to <worktree>.reply.kept (then .reply.kept-2

@@ -37,7 +37,7 @@ BOTHTRIES="$TRYFOLD"'
   | if .alsoUsed == [] then del(.alsoUsed) else . end'
 # A review that would read what the card's last review read is not run again. Each review line holds the card's staged
 # change (patch, as cardpatch() gives it), the main commit the card sits on (main) and the hash of what the review is
-# shown beside the diff, its commit trailers and D<n> lines (seen). When a review is due and all three
+# shown beside the diff, its commit trailers, D<n> lines and Assumed: lines (seen). When a review is due and all three
 # equal those of the card's last review line, that review stands: its answer is still beside the worktree, and the
 # loop takes it as if the review had returned it again (its verdict, its findings, the repeats and the round count).
 # Prints the fields of that line: reused (the time of the review it reuses), its model and effort, and its usage at 0

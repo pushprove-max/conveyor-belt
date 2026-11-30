@@ -205,6 +205,11 @@ instead, with its text up to the next empty line or heading. Conveyor then cuts 
 each part as one item (a leading `and ` is dropped). An issue with neither form gets no check. On the Board, open a card's `Done when` line to see each item: its text,
 the builder's line for it, and the reviewer's answer when the review gave one.
 
+A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
+the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
+<why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
+finding. When no reading is safe, the session changes nothing and says what is unclear.
+
 Conveyor also looks for docs lines that the change makes untrue: a line of a page that the change does not change (the
 `.md` files under `docs/` and each `README.md`) that names a function, command, pack setting or rule key that the
 change removes or renames, and a command or pack setting that the change adds and that no page names. The session's precheck lists

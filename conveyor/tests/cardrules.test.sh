@@ -65,6 +65,13 @@ corefinish() { # <p> <rules>
   # The reply's [likely] tag is about what the session verified, not about inputs, so it is left out of this search.
   bar=$(sed 's/\[likely\]//g' <<<"$2" | grep -iE 'likely|probab|plausib|realistic|\brare\b|review\.proof')
   [ -z "$bar" ] || fail "a card's rules ($1 rules of its own) name a bar for how likely an input is: $bar"
+  # Bug: a session that cannot ask a question met an unclear issue and guessed in silence, so the reviewer could not
+  # see the guess. The rules tell it to name the reading on one `Assumed:` line, or change nothing when none is safe.
+  line=$(grep -F 'do not guess in silence.' <<<"$2")
+  [ "$(grep -c . <<<"$line")" = 1 ] && [[ $line == *'When the issue is unclear, or two of its lines conflict, do not guess'* \
+    && $line == *'Build the reading that its Done-when lines support'* \
+    && $line == *'on one line `Assumed: <the reading>: <why>`'* && $line == *'When no reading is safe, change nothing and say what is unclear.'* ]] \
+    || fail "a card's rules ($1 rules of its own) have no single Assumed-line rule for an unclear issue: $line"
 }
 
 # Bug: the test-speed rules lived in one project's own rules, so another project's cards wrote slow tests and their
@@ -76,6 +83,9 @@ t_speedrules() {
   local f=$SRC/rules/card-core.md s r p
   s=$(sed -n '/^Keep tests fast:$/,/^$/p' "$f")
   [ "$(grep -c '^- ' <<<"$s")" = 3 ] && ! grep -qi 'budget' "$f" || fail "the core card rules have no Keep tests fast section of three rules, or name a CPU budget: $s"
+  # Bug: each rule added to the core grows the text every card, fix and review session reads on every turn; the core
+  # stays within 9000 bytes, so a new rule replaces words rather than adds a page.
+  [ "$(wc -c < "$f")" -le 9000 ] || fail "the core card rules ($f) are over 9000 bytes: $(wc -c < "$f")"
   for r in 'No wrapper that only runs other tests again, and no second case of one behaviour' \
     'One fixture, render or build per file where the cases allow it' 'is split into one case per fixture' \
     'Use the project'"'"'s shared fast test helpers rather than the slow real thing, unless the test is about that thing' \
