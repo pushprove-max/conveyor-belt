@@ -267,7 +267,7 @@ fi
 # totals.perLanded, and rates less heat: the METRICS lines draw none of those.
 view='def win: if type == "object" then del(.costly, .stepSec) | if (.totals | type) == "object" then .totals |= del(.perLanded) else . end
     | if (.prev | type) == "object" then .prev |= win else . end else . end;
-  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics")))
+  with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards")))
   | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection")))
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end

@@ -157,7 +157,7 @@ def figures_only(old, new):
 # state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
 # record of the checkout (by its main), and asks the fetch for otherwise. `metrics` is cut to units_metrics, what the
 # METRICS lines draw.
-UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip')
+UNITS_PARTS = ('health', 'needsYou', 'belt', 'landed', 'landedCount', 'queue', 'cost', 'awaitingDeploy', 'suites', 'snapshotAt', 'testMap', 'testSkip', 'pushedCards')
 TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', 'age')
 
 
