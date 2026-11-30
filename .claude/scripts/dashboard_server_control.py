@@ -719,14 +719,14 @@ def control_script(action, args, main, today, record=None, user=None):
     if action in ('approve', 'decline'):
         # The line names the record's pack owner, whose yes it is.
         owner = 'o=$(bash %s get owner.name %s)' % (q(main + '/conveyor/lib/pack.sh'), q((record or main) + '/.conveyor/project.json'))
-        main = record or main
-        n, said = q(args[0]), (args[1] if len(args) > 1 else '')
+        path = f'. {q(main + "/conveyor/lib/portable.sh")} && p_path || exit 1; '  # the engine's PATH for jq and gh (ssh on macOS can lack Homebrew's)
+        main, n, said = record or main, q(args[0]), (args[1] if len(args) > 1 else '')
         if globals()['REDCARD'].fullmatch(args[0]):
-            return card_yes_script(action, args[0], said, conv, owner, main, today, user)
+            return path + card_yes_script(action, args[0], said, conv, owner, main, today, user)
         # w: card (a card waiting for the yes) or before (an issue waiting for it before its build).
-        gate = ('w=$(%s health | jq -r --argjson n %s \'if any(.waiting[]; .issue == $n) then "card"'
+        gate = (f'{path}w=$({conv} health | jq -r --argjson n {n} \'if any(.waiting[]; .issue == $n) then "card"'
                 ' elif any(.before // [] | .[]; .issue == $n) then "before" else empty end\') && [ -n "$w" ]'
-                ' || { echo "conveyor: #%s is not waiting for your yes; nothing changed" >&2; exit 2; }' % (conv, n, args[0]))
+                f' || {{ echo "conveyor: #{args[0]} is not waiting for your yes; nothing changed" >&2; exit 2; }}')
 
         def then(done):  # a card is retried; an issue waiting before its build has no card: it is said what happened
             return '{ if [ "$w" = before ]; then echo %s; else %s retry %s; fi; }' % (q(done), conv, n)

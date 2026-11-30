@@ -22,6 +22,8 @@ same() { # <what> <want> <got>
 # arguments), answers health with issue 12 waiting for a yes, and refuses resume with two lines on stderr.
 M=$T/m H=$M/home
 mkdir -p "$H/.config/conveyor" "$M/clone/conveyor/lib" "$M/bakery" "$M/other" "$M/bin"
+# The engine's portable.sh, as on a real build machine: approve and decline take its PATH (p_path) before their jq.
+ln -s "$DIR/../conveyor/lib/portable.sh" "$M/clone/conveyor/lib/portable.sh"
 jq -n --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "lab", main: $c, records: [{repo: "bakery", main: $b}]}' > "$H/.config/conveyor/host.json"
 printf '%s\n' '#!/usr/bin/env bash' "echo \"\${CONVEYOR_MAIN##*/} \$*\" >> '$M/log'" 'case $*:$2 in' \
   'health:*) echo "{\"waiting\": [{\"issue\": 12}]}" ;;' 'control\ pause:*) echo "conveyor: paused" ;;' \
