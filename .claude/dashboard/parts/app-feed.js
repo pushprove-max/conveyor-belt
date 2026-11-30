@@ -100,7 +100,6 @@
     p.el.dataset.renders = String(p.renders);
     const fault = partFault(part);
     if (keptThrough(p, fault.state, fault.raw)) return;
-    helpLines(p, null);
     const state = drawBody(p, part, fault);
     helpLines(p, state);
     retitle(p.body);
@@ -109,32 +108,32 @@
     setData(p.el, 'state', state);
     if (p.mod.id !== 'health') faultsChanged();
   }
-  // The help lines of panel p (its mod's help: app.js, panel()): each old one taken out, so the body is drawn as it was
-  // without them and a second draw adds none twice; then, only in the state 'ready', each line at its place. A line's
-  // place is the panel's head, or the first element of the body its selector finds: a part that is not drawn has no
-  // line, and an empty, error or project-choice state has none. Lines at one place keep the order of the list. A help
-  // line a panel draws itself (no data-help) is its own.
-  // Lines left as the last call placed them (each with its parent and neighbours), at the same places, stay: taken out
-  // and put back at each equal part, every panel with help lines was written on each refresh (#1972).
+  // The help lines of panel p (its mod's help: app.js, panel()), only in the state 'ready', each line at its place. A
+  // line's place is the panel's head, or the first element of the body its selector finds: a part that is not drawn
+  // has no line, and an empty, error or project-choice state has none. Lines at one place keep the order of the list. A
+  // help line a panel draws itself (no data-help) is its own.
+  // A line at its place with its text stays; only a missing line is added, and only an old line with no place is taken
+  // out: taken out and put back at each draw, the body under it moved down and up at each refresh (#1972, #2012).
   function helpLines(p, state) {
     const help = state === 'ready' && p.mod.help ? p.mod.help : [];
-    const ats = help.map(([sel]) => (sel === '.panel-head' ? p.el.querySelector('.panel-head') : p.body.querySelector(`${sel}:not(.help-line)`)));
-    const was = p.helpAt, kept = was && was.ats.length === ats.length && ats.every((at, i) => at === was.ats[i])
-      && was.lines.every(([n, parent, prev, next]) => n.parentNode === parent && n.previousSibling === prev && n.nextSibling === next);
-    if (kept) return;
-    Array.from(p.el.querySelectorAll('.help-line[data-help]')).forEach((x) => x.remove());
-    const last = new Map(), lines = [];
-    help.forEach(([sel, where, text], i) => {
-      const at = ats[i];
+    const old = new Set(p.el.querySelectorAll('.help-line[data-help]')), last = new Map();
+    // A 'beforeend' line is in place when only help lines come after it in its place.
+    const atEnd = (n) => { for (let x = n.nextElementSibling; x; x = x.nextElementSibling) if (!old.has(x)) return false; return true; };
+    help.forEach(([sel, where, text]) => {
+      const at = sel === '.panel-head' ? p.el.querySelector('.panel-head') : p.body.querySelector(`${sel}:not(.help-line)`);
       if (!at) return;
-      const line = h('p', 'board-from help-line', text), key = `${sel}|${where}`;
-      line.dataset.help = 'panel';
-      if (where === 'afterend' && last.has(key)) last.get(key).insertAdjacentElement('afterend', line);
-      else at.insertAdjacentElement(where, line);
+      const key = `${sel}|${where}`, prev = last.get(key);
+      const here = where === 'afterend' ? (prev || at).nextElementSibling : (prev ? prev.nextElementSibling : Array.from(at.children).find((x) => old.has(x)));
+      let line = here && old.has(here) && here.textContent === text && (where === 'afterend' || (here.parentNode === at && atEnd(here))) ? here : null;
+      if (line) old.delete(line);
+      else {
+        line = h('p', 'board-from help-line', text);
+        line.dataset.help = 'panel';
+        (where === 'afterend' ? (prev || at) : at).insertAdjacentElement(where, line);
+      }
       last.set(key, line);
-      lines.push(line);
     });
-    p.helpAt = { ats, lines: lines.map((n) => [n, n.parentNode, n.previousSibling, n.nextSibling]) };
+    old.forEach((x) => x.remove());
   }
   // The project choice of panel p, built once for each pickKey (see drawBody); the panel's state is then 'empty'.
   function drawPick(p, pick) {
