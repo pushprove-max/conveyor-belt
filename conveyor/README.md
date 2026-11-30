@@ -1147,6 +1147,11 @@ beside it and wraps each file's run, putting the helper's line in that log befor
 cat "$out"; grep '^TESTRUN sec' "$out" >> "$CONVEYOR_TEST_LOG/<its log>"
 ```
 
+When the last card test runs recorded no test times, **Record test times** in the Board's Health does what fits your
+test command (`test-settings record-times`, below). When no plan fits it, such as a test command with a pipe, it
+files a held card with no GitHub issue. The card names the test command and asks to change it so that it prints the
+times. Release the card when you agree.
+
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
 report files, from the repository root (no `path`: the command's own output). After each test run, Conveyor reads
@@ -1402,8 +1407,9 @@ checks its own value (a UTC time, or `clear`) and changes no pack. The Board sav
   recorded no test times. It sets the pack's `test.report` to the report that `setup` knows for the test command
   (`kind` `report`); or wraps a test command that runs one test file in `conveyor/tools/testtime.sh`, as `cpu-time`
   does (`wrap`); or, for a test command that runs a script of the project, files a held card with no GitHub issue whose
-  body gives the steps to wrap each file's run (`card`). Release the card with `control release <card id>`. With no
-  plan, or the same card waiting, it changes nothing and says so.
+  body gives the steps to wrap each file's run (`card`); or, for any other test command, files a held card with no
+  GitHub issue whose body names the test command and the section "Test file times" (`any`). Release the card with
+  `control release <card id>`. With no test command, or the same card waiting, it changes nothing and says so.
 - `test-settings history-start <UTC time | clear>`: the time, such as `2026-11-21T00:00:00Z`, from which the Tests
   snapshot, the test rules and the facts the Tests judge is given count runs, failed steps and flaky entries. Older
   ones are kept and not counted. `clear` counts every run again.

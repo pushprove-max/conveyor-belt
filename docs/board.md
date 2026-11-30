@@ -462,8 +462,10 @@ is.
   command runs only one test file, it wraps that command in `conveyor/tools/testtime.sh`. When the pack sets
   `test.fileCommand`, it wraps that command too. When the test command runs
   a script of your project, it files a held card with no GitHub issue. The card asks to wrap each test file's run
-  in that script, because the script is yours. Release the card when you agree. When no plan applies, the row
-  points to the section "Test file times" in `conveyor/README.md`.
+  in that script, because the script is yours. Release the card when you agree. When no other plan fits the test
+  command, such as a command with a pipe, the row says "No plan fits your test command: Record test times files a card
+  that changes it." The button then files a held card that names the test command. The button shows whenever the row
+  shows.
 - **Records set aside** in Health names each line of the card records that the record check refused, with its line
   number and the field it refused. Each line is in `quarantined.jsonl` in the state folder. When the record is right
   and the check is wrong, fix `conveyor/jq/check.jq` and keep the line: the next record check puts it back in the card

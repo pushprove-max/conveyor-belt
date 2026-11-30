@@ -902,9 +902,12 @@ reportercopy() {
 #                             tools/testtime.sh, as cpuplan() gives it
 #   {kind: "card", file, title, body}  the test command runs a script of the project that prints no test times: a held
 #                             card for the owner, whose body is timinghint()'s wrap steps (the script is the owner's)
+#   {kind: "any", command, title, body}  any other test command: a held card for the owner, whose body names the test
+#                             command and the section Test file times of conveyor/README.md
 timesplan() {
   local cmd fmt r p f
   packget test.command cmd test.report.format fmt || return 1
+  [ -n "$cmd" ] || { echo null; return 0; }
   if [ -z "$fmt" ] && r=$(reportguess "$cmd") && jq -e '.format' <<<"$r" >/dev/null 2>&1; then
     jq -cn --argjson r "$r" '{kind: "report", report: $r}'; return 0
   fi
@@ -914,7 +917,8 @@ timesplan() {
   if [ -n "$f" ]; then
     jq -cn --arg f "$f" --arg b "$(timinghint)" '{kind: "card", file: $f, title: "Record test times: wrap each test file'"'"'s run in \($f)", body: $b}'; return 0
   fi
-  echo null
+  jq -cn --arg c "$cmd" '{kind: "any", command: $c, title: "Record test times: change the test command so that it prints test times",
+    body: "The test command `\($c)` prints no `TESTRUN sec` lines, and Conveyor reads no report of its runner, so cards record no test times. Change it so that each test file'"'"'s run prints its `TESTRUN sec` line, or its runner writes a report that Conveyor reads: the section \"Test file times\" in conveyor/README.md tells how."}'
 }
 # The health record <json> with the plan of Record test times (timesplan()) as timesPlan while the last card test runs
 # recorded no test times (its untimed is above 0), else null: the snapshot's Health part, for the Tests page's action.
@@ -924,9 +928,9 @@ timesadd() { # <health json>
   jq -c --argjson p "$p" '.timesPlan = $p' <<<"$1"
 }
 # conveyor.sh test-settings record-times: the plan of timesplan() run, as an admin's pack change the Board's Tests page
-# makes: a report or a wrapped command saved in the pack (packset()), or the held card filed (testcard(): no GitHub
-# issue; held until `control release`). With no plan, or a card of that title already waiting, it says so and changes
-# nothing.
+# makes: a report or a wrapped command saved in the pack (packset()), or the held card of a card or any plan filed
+# (testcard(): no GitHub issue; held until `control release`). With no plan (no test command), or a card of that title
+# already waiting, it says so and changes nothing.
 recordtimes() {
   local p k t
   [ $# = 0 ] || { echo "usage: conveyor.sh test-settings record-times" >&2; return 2; }
@@ -935,12 +939,14 @@ recordtimes() {
   case $k in
     report) packset --argjson r "$(jq -c .report <<<"$p")" '.test.report = $r' ;;
     wrap) testsettings cpu-time "$(jq -r .file <<<"$p")" ;;
-    card) t=$(jq -r .title <<<"$p")
+    card | any) t=$(jq -r .title <<<"$p")
       if jq -e --arg t "$t" 'any(.cards[]?; .title == $t and .card == null)' "$TACARDS" >/dev/null 2>&1; then
         echo "conveyor: test-settings record-times: the held card \"$t\" is waiting already; nothing changed" >&2; return 1
       fi
       mkdir -p "$TESTACTS" || { echo "conveyor: test-settings record-times: the test actions' folder could not be made; no card filed" >&2; return 1; }
-      testcard "$(jq -r .file <<<"$p")" "$t" "$(jq -r .body <<<"$p")" held "as it asks the owner to change a script of the project" ;;
+      # A card plan names the project's script as its file; an any plan names none (the card is about the test command).
+      testcard "$(jq -r '.file // ""' <<<"$p")" "$t" "$(jq -r .body <<<"$p")" held \
+        "as it asks the owner to change $([ "$k" = card ] && echo 'a script of the project' || echo 'the test command')" ;;
     *) echo "conveyor: test-settings record-times: no plan applies to this test command; nothing changed" >&2; return 1 ;;
   esac
 }

@@ -519,6 +519,9 @@ test('Health: no test times from a runner Conveyor cannot read names the runner 
   const row = dd(w, 'Test times');
   assert.match(row.textContent, /the last 5 card test runs recorded no test times; the test command runs jest, and Conveyor cannot read its output/);
   assert.match(row.textContent, /Next: Add the report option --json --outputFile=<file> to the test command, then run setup again/);
+  // Bug: with no plan the engine sent (none known to the Board, or an older engine's snapshot), the row had no Record
+  // test times button; it shows whenever the row does.
+  assert.ok(row.querySelector('[data-act="record-times"]'), 'the row with no plan has the Record test times button');
 });
 
 // #1355. Bug: the Test times warning only pointed at the README, whatever the test command was. With the engine's plan
@@ -530,6 +533,8 @@ const TIMES_PLANS = {
   // Bug: the wrap words left out test.fileCommand, which the engine's plan also saves, so an admin did not see it.
   'wrap with a file command': [{ kind: 'wrap', file: 'w.test.sh', was: 'bash w.test.sh', command: 'wrapped bash w.test.sh', fileCommand: 'wrapped bash' }, /saves wrapped bash w\.test\.sh as test\.command, and wrapped bash as test\.fileCommand in the pack/],
   card: [{ kind: 'card', file: 'run-all.sh', title: 'Record test times: wrap each test file\'s run in run-all.sh', body: 'steps' }, /files a held card, with no GitHub issue, to wrap each test file's run in run-all\.sh: that script is yours\. Release the card when you agree/],
+  // Bug: a test command no other plan fits (a pipe) got no button, only the README pointer.
+  any: [{ kind: 'any', command: 'make test | tee test.log', title: 'Record test times: change the test command so that it prints test times', body: 'steps' }, /No plan fits your test command: Record test times files a card that changes it\./],
 };
 for (const [kind, [plan, words]] of Object.entries(TIMES_PLANS)) {
   test(`Health: the Test times warning for a ${kind} plan says what it does and its button records the times`, async () => {

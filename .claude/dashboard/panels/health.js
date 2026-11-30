@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
-// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
+// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
 // usage-limit reading of this machine's own login: only its Codex reading and, with billing "api", its api block (the week's dollars against the weekly cap) show here), limitError,
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
@@ -210,14 +210,15 @@ window.DASH_APP.panel({
       // no format), the row names the runner and the report option that would give the times.
       if (typeof r.untimed === 'number' && r.untimed > 0) {
         const rp = r.report && typeof r.report === 'object' && typeof r.report.runner === 'string' && !r.report.format && typeof r.report.option === 'string' ? r.report : null;
-        // With a plan from the engine (timesPlan: report, wrap or card), the row says what the plan does and its button
-        // runs it (an admin's: the Board refuses a member); with none, the row points at the README.
-        const words = timesWords(r.timesPlan);
+        // With a plan from the engine (timesPlan: report, wrap, card or any), the row says what the plan does; with none
+        // the Board knows, the row points at the README. Its button runs the plan (an admin's: the Board refuses a
+        // member) and shows whenever the row does.
+        const words = timesWords(r.timesPlan) || (rp
+          ? `Add the report option ${rp.option} to the test command, then run setup again: Conveyor reads each test file's times from that report. The section "Test file times" in conveyor/README.md tells more.`
+          : 'Add them to the test command: the section "Test file times" in conveyor/README.md tells how.');
         check(`Test times${of}`, ctx.chip('Not recorded', 'warn'),
           `the last ${r.untimed === 1 ? 'card test run' : `${r.untimed} card test runs`} recorded no test times${rp ? `; the test command runs ${rp.runner}, and Conveyor cannot read its output` : ''}`,
-          words ? TIMES_SAID.get(r.repo) : null).next = words ? [words, ' ', timesButton(r.repo, ctx)] : rp
-          ? `Add the report option ${rp.option} to the test command, then run setup again: Conveyor reads each test file's times from that report. The section "Test file times" in conveyor/README.md tells more.`
-          : 'Add them to the test command: the section "Test file times" in conveyor/README.md tells how.';
+          TIMES_SAID.get(r.repo)).next = [words, ' ', timesButton(r.repo, ctx)];
       }
       // The cards the rule Split large issues checked (split: {kept, wouldSplit, split}; conveyor/lib/views.sh SPLITM):
       // how many it kept and would split, and the first-review GO rate and fix rounds of each, side by side.
@@ -492,6 +493,7 @@ function timesWords(p) {
   if (p.kind === 'card' && typeof p.file === 'string') {
     return `Record test times files a held card, with no GitHub issue, to wrap each test file's run in ${p.file}: that script is yours. Release the card when you agree.`;
   }
+  if (p.kind === 'any') return 'No plan fits your test command: Record test times files a card that changes it.';
   return null;
 }
 const TIMES_SAID = new Map();
