@@ -339,6 +339,33 @@ exdetail() { # <card>
   { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '{card: $c, excerpts: [inputs | fromjson? | objects
     | select(.card == $c and .step == "review") | .time as $t | .excerpts | arrays[] | objects | {review: $t} + .]}'
 }
+# A card's reviews with their findings and answers, which the snapshot leaves out: each review line of the card, oldest
+# first, as {round (1 for its first review line, as the track counts them), time, verdict (its result), findings,
+# answers, loopEnd}. findings are the judge's record (judged(), lib/review.sh) when the line has one, or else that of
+# the review it reuses (reused, below): its accepted,
+# declined, outside and selfheals entries in the review's order (their n), each {text, sort: the list it is on, effect,
+# reason}; with no judge record on either, the review's [P<n>] lines (its tail, else its reason) with sort, effect and reason
+# null. answers are the line's answers on the findings fix rounds were told (answers()), each {id, answer, first:
+# {round, line}}; loopEnd is why the fix loop ended on it, as the snapshot gives it (loopend, jq/rows.jq), else null.
+# The page server gives it at GET /reviews (dashboard.sh --reviews, which runs history reviews).
+revdetail() { # <card>
+  # judged($rv; $i): the judge record of review $i, or of the review it reuses (reused: that one's time, reusable(),
+  # lib/review.sh; a reuse of a reuse is followed back), as a reused review runs no judge and its line has none.
+  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$HERE/jq/rows.jq")"'
+    def judged($rv; $i): $rv[$i] as $x | if ($x.judge | type) == "object" then $x.judge
+      elif ($x.reused | type) == "string" then ([range($i) | select($rv[.].time == $x.reused)] | last) as $k
+        | if $k == null then null else judged($rv; $k) end
+      else null end;
+    {card: $c, reviews: ([inputs | fromjson? | objects | select(.card == $c and .step == "review")] as $rv
+    | [$rv | to_entries[] | .key as $i | .value | judged($rv; $i) as $j
+    | {round: ($i + 1), time, verdict: .result,
+       findings: (if ($j.accepted | type) == "array"
+         then [$j | to_entries[] | select(.key | IN("accepted", "declined", "outside", "selfheals")) | .key as $k
+           | .value | arrays[] | objects | {n, text: .finding, sort: $k, effect, reason}] | sort_by(.n) | map(del(.n))
+         else [(.tail // .reason) | strings | splits("\n") | select(test("^\\s*\\[P[0-9]+\\]")) | {text: ., sort: null, effect: null, reason: null}] end),
+       answers: [.answers | arrays[] | objects | {id, answer, first: (.first | if type == "object" then {round, line} else null end)}],
+       loopEnd: loopend}])}'
+}
 # The reply's D<n> lines as donewhen() kept them in <worktree>.donewhen, each with its state (met or not met), cut to
 # 300 characters: a JSON array, for the session's line (doneLines; the pull request of Land as pr lists them). With no
 # such file (the issue has no Done-when section) jq 1.8 still prints the slurped value, [], and then fails, so the file

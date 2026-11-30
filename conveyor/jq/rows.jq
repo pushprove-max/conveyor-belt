@@ -11,6 +11,9 @@
 # closed line of the card follows in the record does not count (a loop restart blocked a card that had landed, and its
 # push still went out). Record order, not time: a push that started before the block is written after it. So it is
 # the last of those lines (le) when that one is a blocked line, else the last landed or closed line (lc).
+# Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
+# own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
+def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
 def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn};
 def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       | (if $s.le.step == "blocked" then $s.le else $s.lc end) as $end
@@ -142,7 +145,7 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                survived: (if .step == "review" then .survived else null end),
                # The review line that ended the fix loop, and the filed line: why it ended (stop), with this card's own reviews
                # (the record's pass, given as own) and rounds then (card.sh loopstop()).
-               loopEnd: (if (.step == "review" or .step == "filed") and (.stop | type) == "string" then {stop, own: .pass, rounds} else null end),
+               loopEnd: (if .step == "review" or .step == "filed" then loopend else null end),
                # A grown line (growcheck(), lib/slices.sh): the files of the change before, and after the split (On); its rule
                # (mode), the slices filed and the judge's why: the track names an On split with none filed "kept whole", with its why.
                # A split part's slice cards (cards): the snapshot's sliceCards of its umbrella waits for them too (SPLITGROWN, lib/grow.sh).

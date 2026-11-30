@@ -575,6 +575,22 @@ d=''; ! d=$(xrun nosuch c1 2>/dev/null) && [ -z "$d" ] || fail "a record the hos
 d=''; ! d=$(xrun widgetshop c1 2>/dev/null) && [ -z "$d" ] || fail "a host that gave no answer was passed off as a card with no reviewed lines: $d"
 ) & started excerpts
 
+# --- --reviews (#2032): a card's reviews with their findings and answers, which data.js does not carry: the named
+# record's `conveyor.sh history reviews <card>` in one host command. Bugs: another record or kind was asked; the card
+# reached the host unquoted; a host that gives no answer is passed off as a card with no review ---
+( fresh reviews
+jq -cn '{card: "c1 x", reviews: [{round: 1, verdict: "GO", findings: [], answers: [], loopEnd: null}]}' > "$T/ssh-out"
+: > "$T/ssh-calls"
+vrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --reviews "$@"; }
+d=$(vrun widgetshop 'c1 x') || fail "--reviews widgetshop 'c1 x' exited non-zero"
+[ "$(jq -c '.reviews | map([.round, .verdict])' <<<"$d")" = '[[1,"GO"]]' ] || fail "--reviews widgetshop 'c1 x' does not give the card's reviews: $d"
+[ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history reviews 'c1 x'" "$T/ssh-calls" \
+  || fail "--reviews widgetshop 'c1 x' does not ask the host once, for the named record and the card quoted: $(cat "$T/ssh-calls")"
+: > "$T/ssh-out"
+d=''; ! d=$(vrun widgetshop c1 2>/dev/null) && [ -z "$d" ] || fail "--reviews widgetshop c1: a host that gave no answer was passed off as a card with no review: $d"
+) & started reviews
+
 # --- --debug: one debug run of the Tests page, which data.js does not carry: the named record's `conveyor.sh history
 # debug <round>` in one host command. Bugs: another record or kind was asked; the round reached the host unquoted; a
 # host whose answer has no debuggers is passed off as a run ---

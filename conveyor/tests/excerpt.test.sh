@@ -100,3 +100,53 @@ EOF
     || fail "history excerpts does not give the card's reviewed lines with the review that kept each: $(loop history excerpts c1)"
   [ "$(loop history excerpts c9)" = '{"card":"c9","excerpts":[]}' ] || fail "a card with no reviewed lines is not an empty list: $(loop history excerpts c9)"
 }
+
+# #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the
+# judge's sort, effect or reason of a finding (or its order in the review), gives a review the judge did not read no
+# findings (its [P<n>] lines are them), or drops an answer's id or its first round and line. The reader is called on
+# record lines alone: three reviews of c1, one of another card between them.
+t_revdetail() {
+  setup '[]'
+  jq -c . >> "$ST/cards.jsonl" <<'EOF'
+{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","result":"NO-GO","reason":"[P1] a.sh:2 x is lost\n[P3] b.sh:1 a name","judge":{"accepted":[{"n":1,"finding":"[P1] a.sh:2 x is lost","reason":"real","cost":"small","effect":"harm"}],"declined":[{"n":2,"finding":"[P3] b.sh:1 a name","reason":"claim wrong: it is used"}]}}
+{"card":"c2","issue":6,"step":"review","time":"2026-01-01T00:01:30Z","result":"NO-GO","reason":"[P0] z.sh:1 other card"}
+{"card":"c1","issue":5,"step":"fix","reason":""}
+{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:02:00Z","result":"NO-GO","reason":"[P2] c.sh:4 a leak","tail":"[P2] c.sh:4 a leak\nOUTSIDE: [P2] d.sh:9 old bug (judge: not this change)","judge":{"accepted":[{"n":2,"finding":"[P2] c.sh:4 a leak","reason":"leaks","cost":"small","effect":"cleanup"}],"declined":[],"outside":[{"n":1,"finding":"[P2] d.sh:9 old bug","reason":"not this change","effect":"harm"}],"selfheals":[{"n":3,"finding":"[P3] e.sh:1 a doc","reason":"drift","effect":"docs drift","outside":true}]},"answers":[{"id":"E1","answer":"[P1] a.sh:2 x is lost","first":{"round":1,"at":"a.sh:2","line":"[P1] a.sh:2 x is lost"}}]}
+{"card":"c1","issue":5,"step":"fix","reason":""}
+{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:03:00Z","result":"NO-GO","reason":"[P1] a.sh:2 x is still lost\nEARLIER: E1 holds\nnot a finding","stop":"max-reviews","pass":3,"rounds":2,"judge":{"failed":"the judge call failed"},"answers":[{"id":"E1","answer":"holds","first":{"round":1,"at":"a.sh:2","line":"[P1] a.sh:2 x is lost"}}]}
+EOF
+  local r
+  r=$(loop history reviews c1) || fail "history reviews c1 failed: $r"
+  [ "$(jq -c '[.card, (.reviews | map([.round, .time, .verdict]))]' <<<"$r")" = '["c1",[[1,"2026-01-01T00:01:00Z","NO-GO"],[2,"2026-01-01T00:02:00Z","NO-GO"],[3,"2026-01-01T00:03:00Z","NO-GO"]]]' ] \
+    || fail "history reviews c1 does not give c1's three reviews alone, numbered from 1: $r"
+  [ "$(jq -c '.reviews[0].findings' <<<"$r")" = '[{"text":"[P1] a.sh:2 x is lost","sort":"accepted","effect":"harm","reason":"real"},{"text":"[P3] b.sh:1 a name","sort":"declined","effect":null,"reason":"claim wrong: it is used"}]' ] \
+    || fail "history reviews c1: review 1 does not give the judge's accepted and declined findings with their sort, effect and reason: $r"
+  [ "$(jq -c '.reviews[1].findings | map([.text, .sort, .effect, .reason])' <<<"$r")" = '[["[P2] d.sh:9 old bug","outside","harm","not this change"],["[P2] c.sh:4 a leak","accepted","cleanup","leaks"],["[P3] e.sh:1 a doc","selfheals","docs drift","drift"]]' ] \
+    || fail "history reviews c1: review 2 does not give its outside, accepted and selfheals findings in the review's order: $r"
+  [ "$(jq -c '.reviews[2].findings' <<<"$r")" = '[{"text":"[P1] a.sh:2 x is still lost","sort":null,"effect":null,"reason":null}]' ] \
+    || fail "history reviews c1: review 3, with no judge record, does not give its [P<n>] lines with sort null: $r"
+  [ "$(jq -c '.reviews | map(.answers)' <<<"$r")" = '[[],[{"id":"E1","answer":"[P1] a.sh:2 x is lost","first":{"round":1,"line":"[P1] a.sh:2 x is lost"}}],[{"id":"E1","answer":"holds","first":{"round":1,"line":"[P1] a.sh:2 x is lost"}}]]' ] \
+    || fail "history reviews c1 does not give each review's answers with their id, answer and first round and line: $r"
+  [ "$(jq -c '.reviews | map(.loopEnd)' <<<"$r")" = '[null,null,{"stop":"max-reviews","own":3,"rounds":2}]' ] \
+    || fail "history reviews c1 does not give the loop's end on the review that ended it alone: $r"
+  [ "$(loop history reviews c9)" = '{"card":"c9","reviews":[]}' ] || fail "history reviews c9, a card with no review, is not an empty list: $(loop history reviews c9)"
+}
+
+# Bug: a review that reuses an earlier one (reusable(), lib/review.sh) runs no judge, so its line has reused (the time of
+# the review it reuses) and no judge field: history reviews gave it no findings, not the judge's ruling it stands on.
+# c7: review 1 is judged (a finding declined); review 2 reuses it; review 3 reuses review 2; review 4 reuses a time no
+# review of c7 has (its [P<n>] lines). Another card's review at review 1's time, with another ruling, is not taken.
+t_revdetailreused() {
+  setup '[]'
+  jq -c . >> "$ST/cards.jsonl" <<'EOF'
+{"card":"c8","issue":8,"step":"review","time":"2026-01-01T00:01:00Z","result":"NO-GO","reason":"[P0] z.sh:1 other","judge":{"accepted":[{"n":1,"finding":"[P0] z.sh:1 other","reason":"other card","effect":"harm"}],"declined":[]}}
+{"card":"c7","issue":7,"step":"review","time":"2026-01-01T00:01:00Z","result":"GO","reason":"[P1] a.txt:2 wrong word","judge":{"accepted":[],"declined":[{"n":1,"finding":"[P1] a.txt:2 wrong word","reason":"claim wrong: the word is right"}]}}
+{"card":"c7","issue":7,"step":"review","time":"2026-01-01T00:02:00Z","result":"GO","reason":"[P1] a.txt:2 wrong word","reused":"2026-01-01T00:01:00Z"}
+{"card":"c7","issue":7,"step":"review","time":"2026-01-01T00:03:00Z","result":"GO","reason":"[P1] a.txt:2 wrong word","reused":"2026-01-01T00:02:00Z"}
+{"card":"c7","issue":7,"step":"review","time":"2026-01-01T00:04:00Z","result":"NO-GO","reason":"[P2] b.txt:1 gone","reused":"2026-01-01T00:00:30Z"}
+EOF
+  local r d='[{"text":"[P1] a.txt:2 wrong word","sort":"declined","effect":null,"reason":"claim wrong: the word is right"}]'
+  r=$(loop history reviews c7) || fail "history reviews c7 failed: $r"
+  [ "$(jq -c '.reviews | map(.findings)' <<<"$r")" = "[$d,$d,$d,[{\"text\":\"[P2] b.txt:1 gone\",\"sort\":null,\"effect\":null,\"reason\":null}]]" ] \
+    || fail "history reviews c7: a reused review (or a reuse of one) does not give the judge's declined finding and reason of the review it reuses, or one that reuses no review of c7 does not give its own [P<n>] lines: $r"
+}

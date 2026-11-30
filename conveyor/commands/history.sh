@@ -4,6 +4,7 @@
 # snapshot leaves out (testolder(), lib/testfiles.sh); `conveyor.sh history donewhen <card id>`: a card's last
 # Done-when check item by item, which the snapshot leaves out too (dwdetail(), lib/donewhen.sh); `conveyor.sh history
 # excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree (exdetail(), lib/donewhen.sh);
+# `conveyor.sh history reviews <card id>`: its reviews' findings, as the judge sorted them, and answers (revdetail(), lib/donewhen.sh);
 # `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
 # (tadebugdetail(), lib/testdebug.sh).
 # Sourced by conveyor.sh.
@@ -33,6 +34,7 @@ case $#:${2:-} in
   3:test) testolder "$3" ;;
   3:donewhen) dwdetail "$3" ;;
   3:excerpts) exdetail "$3" ;;
+  3:reviews) revdetail "$3" ;;
   3:debug) tadebugdetail "$3" ;;
-  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | debug <round>]" >&2; exit 2 ;;
+  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | debug <round>]" >&2; exit 2 ;;
 esac
