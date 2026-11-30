@@ -429,20 +429,33 @@ fi
 # The unfinished-work check reads SENT: the reply's sentences, one a line (a closing quote stays with its sentence),
 # each with its quoted text taken out (straight, curly and single quotes, and backticks): a reply about a phrase names it without
 # leaving work undone. The split comes first, so a quote never joins two sentences. An offer ("want me to", "shall
-# I") is refused in any sentence. A deferral is read from UNDONE: SENT without each sentence that gives its reason
-# ("because", "needs your yes", "it's the owner's call"): the refusal asks for that reason, so a sentence that has
-# it is not work left. A sentence on what was or was not checked is a disclosure the reply owes, not work left:
-# "checked" is no undone word.
+# I") is refused in any sentence. A deferral is read from UNDONE: SENT without each clause that gives its reason
+# ("because", "needs your yes", "it's the owner's call"): the refusal asks for that reason, so a clause that has
+# it is not work left. A closing backtick, "*" or "_" ends a sentence too, so "I logged **`No action.`** I haven't
+# filed it." is two. A sentence on what was or was not checked is a disclosure the reply owes, not work left: "checked" is no
+# undone word.
 LQ=$'\xe2\x80\x9c' RQ=$'\xe2\x80\x9d' LS=$'\xe2\x80\x98' RS=$'\xe2\x80\x99'
-SENT=$(sed -E "s/([.!?][\"$RQ$RS')]*)[[:space:]]+/\\1\\
+SENT=$(sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
 /g" <<<"$REST" | sed -E "s/\`[^\`]*\`//g; s/\"[^\"]*\"//g; s/${LQ}[^$LQ$RQ]*$RQ//g; s/${LS}[^$LS$RS]*$RS//g; s/(^|[^[:alnum:]])'[^']*'([^[:alnum:]]|$)/\\1\\2/g")
-UNDONE=$(grep -viE "\bbecause\b|\b(needs?|waits? (on|for)) (your|the owner'?s)\b|\b(is|it'?s) (your|the owner'?s) (call|decision)\b" <<<"$SENT")
+# bare: the clauses on stdin that give no reason. A reason counts only in its own clause (";", "but", "however",
+# "although" and "whereas" start a new one), so "I haven't filed it, but #7 waits for your yes" and "I haven't
+# filed it; #7 waits for your yes" keep their deferral. A wait on the owner is a reason only when its subject is
+# the deferred work ("it", "this", "that", "which": "it needs your yes", "it's your call"), never another card, so
+# "I haven't filed it, and #7 waits for your yes" keeps its deferral too. A "since" is a reason only in the form
+# "since (only) you or the owner <can, must, ...>" ("since only you can approve it"), never a time ("since your
+# last message").
+bare() {
+  sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
+/g" | grep -viE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that|which)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is|which is) (your|the owner'?s) (call|decision)\b"
+}
+UNDONE=$(bare <<<"$SENT")
 HIT=$({ grep -oiE "want me to|shall i|should i |if you'?d like|i can (also )?(file|fix|send|check|do|open|run)|let me know if" <<<"$SENT"
   grep -oiE "(haven'?t|have not|did not|didn'?t|not yet) (filed|file it|sent|fixed)|not filed yet|\b(i|we) (still|yet) (need|have|got) to|\bi (need|have) to (file|fix|send|check|retry|open|run|hold|release)|\b(next|later),? i('ll| will)" <<<"$UNDONE"
   # An "I'll <verb>" is undone work only in a sentence that ties it to no later event or standing rule ("When the
   # queue empties, I'll release", "Until #361 lands, I'll check ... on every wake" leave nothing undone now). Each line
   # (a list item) and each sentence in it is judged alone, so a later event in one never hides a deferral in another.
-  grep -viE '\b(when|whenever|once|after|until|as soon as|each|every|at the next|if)\b' <<<"$UNDONE" \
+  # The later event is read in the whole sentence, the reason in its own clause (bare).
+  grep -viE '\b(when|whenever|once|after|until|as soon as|each|every|at the next|if)\b' <<<"$SENT" | bare \
     | grep -oiE "\bi('ll| will) (file|fix|send|check|retry|open|run|hold|release)"; } | head -3 | paste -sd'|' -)
 [ -z "$HIT" ] || refuse "Unfinished work in your reply ($HIT). If it is yours to do (file, check, retry, fix), do it now and say it is done. Keep the line only when it truly needs the owner, and say why in the same sentence."
 exit 0

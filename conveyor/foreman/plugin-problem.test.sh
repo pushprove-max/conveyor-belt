@@ -82,7 +82,10 @@ t_unfinishedscope() {
     "I didn't file it, because the rules say no follow-ups for rare cases." \
     'The hook matches phrases like "want me to" and `not yet sent`.' \
     $'The hook matches \xe2\x80\x9cwant me to\xe2\x80\x9d and \xe2\x80\x98not filed yet\xe2\x80\x99.' \
-    "The hook matches 'shall I'."; do
+    "The hook matches 'shall I'." \
+    "I haven't sent the release notice since only you can approve the release." \
+    "I haven't sent it since the owner must approve it." \
+    "I haven't filed the follow-up, and it waits for your yes."; do
     rm -f "$FD/reply-mark"
     out=$(turn u2 "$r")
     ! jq -e '(.reason // "") | contains("Unfinished work")' <<<"$out" >/dev/null \
@@ -90,9 +93,21 @@ t_unfinishedscope() {
   done
   # Each of these leaves work undone: a bare offer, an offer whose words look like a reason ("your decision"), an
   # offer after a quote that ends the sentence before it, and a deferral whose "since" gives a time, not a reason.
+  # Review F1: a reason in another clause ("but #7 waits for your yes") hid the bare deferral before it.
+  # Review F2: with no split after a closing backtick, the "Because" sentence took in the next one's bare deferral.
+  # Review E1: the same after a ";". E2: a "since" with "your" in a time ("since your last message") hid a deferral.
+  # E4: the same after ", and": a wait on the owner whose subject is another card is no reason for this deferral.
+  # E3: bold round a backticked text ("**`No action.`**") kept the split from ending the "Because" sentence.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
-    "I haven't filed it since yesterday."; do
+    "I haven't filed it since yesterday." \
+    "I haven't filed the follow-up, but #7 waits for your yes." \
+    "I'll file the follow-up, but #7 waits for your yes." \
+    'Because the queue is held, I logged `No action.` I haven'"'"'t filed the follow-up.' \
+    "I haven't filed the follow-up; #7 waits for your yes." \
+    "I haven't filed the follow-up, and #7 waits for your yes." \
+    "I haven't filed the follow-up since your last message." \
+    'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.'; do
     rm -f "$FD/reply-mark"
     out=$(turn u3 "$r")
     jq -e '.decision == "block" and (.reason | contains("Unfinished work"))' <<<"$out" >/dev/null \
