@@ -341,8 +341,9 @@ t_ghwrite() {
   # The lines of <file> the scan flags: a write, or a gh api call that is neither a graphql read (`-i` may come first)
   # nor a REST read, two gh api calls on one line, a method or a mutation. A REST read is the endpoint alone, then at
   # most a 2> redirect and the end of the line or of its $( ): a field or --input after it makes gh send a POST
-  # (landingprs(), lib/push.sh, reads its pull requests so). A comment line calls nothing.
-  local rest='api[[:space:]]+"?repos/[^[:space:]"]*"?([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
+  # (landingprs(), lib/push.sh, reads its pull requests so). An expansion in the endpoint must be in double quotes: an
+  # unquoted one can split into field words that post, as conveyor/foreman/files.test.sh says. A comment line calls nothing.
+  local rest='api[[:space:]]+("repos/[^[:space:]"]*"|repos/[^[:space:]"$`]*)([[:space:]]+2>(&1|/dev/null))?[[:space:]]*(\)|$)'
   flagged() {
     grep -nHE "$w" "$1"
     if grep -qE "${g}api" "$1"; then
@@ -357,11 +358,13 @@ t_ghwrite() {
   [ -z "$out" ] || fail "a GitHub write outside gh_write: $out"
   # The examples go through the same scan (#1435: they were matched against `gh api` alone, which a graphql read matches
   # too, so a scan that flagged every gh api call passed). The REST calls flagged: one with a field (gh sends a POST),
-  # one with --input, a REST read with a write after it on its line. The reads not flagged: graphql, graphql with -i
+  # one with --input, a REST read with a write after it on its line, and (review F1 of #2063) a REST endpoint with an
+  # unquoted $ or backtick expansion, which word splitting can make into fields. The reads not flagged: graphql, graphql with -i
   # (ghreset(), lib/ghlimit.sh), a REST endpoint alone (landingprs(), lib/push.sh) and a comment.
   mkdir -p "$T/$CASE"; f=$T/$CASE/example
   for x in 'gh --repo owner/repo issue comment 7 --body x' 'gh -R o/r pr edit 1' 'gh --repo o/r api repos/o/r/issues -f title=x' \
-    'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x'; do
+    'gh api repos/o/r/issues --input body.json' 'out=$(gh api repos/o/r/pulls 2>&1) && gh api repos/o/r/issues -f title=x' \
+    'gh api repos/o/r/x$X' 'gh api repos/o/r/x`echo y`' 'gh api "repos/o/r/x"$X'; do
     printf '%s\n' "$x" > "$f"; [ -n "$(flagged "$f")" ] || fail "the guard misses: $x"
   done
   for x in "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { issue(number: 7) { id } } }'" \

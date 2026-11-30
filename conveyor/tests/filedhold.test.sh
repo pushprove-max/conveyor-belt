@@ -218,6 +218,8 @@ t_filededit() {
   out=$(hook filing "$cmd"); [ -z "$out" ] && [ "$(jq -r .start "$C")" = queue ] || fail "the filing hook read the body edit as a filing (command: $cmd): $out $(cat "$C")"
   o=$(gh api repos/o/r/issues/4 -X PATCH -f body="$body") || fail "the stub did not edit #4"
   out=$(hook filed "$cmd" "$o"$'\n')
+  # Review F2 of #2063: a filed hook that read the edit as a filing told the Foreman "Held in Conveyor" for #4.
+  [ -z "$out" ] || fail "the filed hook spoke after the body edit of #4 (command: $cmd, output: $o): $out"
   [ "$(gh issue view 4 | jq -r .body)" = "$body" ] || fail "the body of #4 was not edited: $(gh issue view 4)"
   [ "$(jq -c '[.start, .held]' "$C")" = '["queue",[4]]' ] || fail "after the filing hooks of the body edit of the held #4 (command: $cmd), #4 is not held alone: $(cat "$C") $out"
   [ ! -e "$ST/holds-dropped.jsonl" ] || fail "the body edit of #4 (command: $cmd) logged a dropped hold: $(cat "$ST/holds-dropped.jsonl")"
