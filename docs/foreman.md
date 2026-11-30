@@ -234,13 +234,22 @@ On a wake for a waiting card, the Foreman does more than report it. It finds why
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your
 rules allow it, it makes a fix by hand. If not, it files an issue.
 
-An issue that the Foreman files is held until you say yes. While the Foreman files it, every record of the host file
-starts new issues held, follow-ups too. When the last filing in progress ends, they start new issues in the queue
+An issue that the Foreman files is held until you say yes. While the Foreman files it, the record of the project it
+files in starts new issues held, follow-ups too. That is the record of the repository that `-R` or `--repo` names,
+or that a `gh api`, `curl` or `wget` post to an issues list names. Else it is the record of the checkout the command
+runs in, after the `cd` commands before it. The records of other projects do not change. If the command does not
+show where it files, as when its options come from a variable or it runs a script, and the host file has two or more
+records, the filing command does not run. The Foreman is told the part it could not read, and files the issue with
+`gh issue create` in the checkout of its project or with `-R <owner>/<name>`. When the last filing in progress ends,
+they start new issues in the queue
 again, unless you had set them to Held. Another hook can refuse the filing command before it runs, so that filing
-never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. A follow-up that review-land files for the finding of the card it gives back
+never ends. After 600 seconds it no longer counts, and the next filing to end sets them back. If a record that
+another filing set to Held cannot be set back, the Foreman is told to change nothing there, and the next filing to
+end tries again. A follow-up that review-land files for the finding of the card it gives back
 is not held, on any file, unless the finding holds a word of `auto.reserved` or an item of your profile
-([Standing yes](#standing-yes)). If the engine of one record cannot hold a follow-up that way, the filing
-command does not run, even when it files in another project, and the Foreman is told to update that engine. After it files the issue, the Foreman holds it in the record for its GitHub repository. That
+([Standing yes](#standing-yes)). If the engine of the record cannot hold a follow-up that way, the filing
+command does not run, and the Foreman is told to update that engine. If a record cannot be set for another reason, the
+filing command does not run, and the Foreman is told the record, its main checkout and the reason. After it files the issue, the Foreman holds it in the record for its GitHub repository. That
 is the record whose main checkout on this machine has a remote (`origin`, or the pack's `remote`) for that
 repository, so the record's name can be different, as when setup named it for its folder. This is also true when the
 Foreman runs in a worktree of that main checkout. The owner and the name of the repository must both agree. A main
@@ -285,7 +294,10 @@ Each issue that the Foreman files needs a line `Benefit: <the live case it fixes
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
 again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. In the JSON
 `body` of a curl or wget post to an issues list, the line must be at the start of the body or after a line break: a
-quoted `"Benefit: ..."` in a sentence does not count. A body that uses a shell variable or `$(...)` is refused, because
+quoted `"Benefit: ..."` in a sentence does not count. When the body is a file (`--body-file <file>`, or
+`--body-file -` with one `< <file>`), the line and the `## Done when` section must be in that file: text in the title
+does not count. A `--body-file` word that is the value of the option before it (`--title --body-file=body.md`)
+is the title, not a body file, so the hook checks the body that gh files. A body that uses a shell variable or `$(...)` is refused, because
 the hook cannot read the text it sends.
 
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`

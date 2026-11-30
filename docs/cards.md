@@ -152,9 +152,11 @@ progress for the pack's `tunables.stuck`. A card and its issue each have a limit
 ([Dollar limits](configuration.md#dollar-limits)).
 
 Before a build or fix session ends, the card rules tell it to read its staged change as the reviewer will and to check
-five points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
+six points: odd data (empty, missing, stale and two or more items), a test that fails without the fix for each
 changed behaviour, the callers and siblings of each shared function it changed, each doc, comment and rule text that
-names what it changed, and each gate reader it changed. The rules also ask for timing cases for paged, background or
+names what it changed, each gate reader it changed, and reuse. The reuse rule tells each session to find the helper,
+parser, formatter, style or data source the project already has and use it, and to read each fact from the file
+that owns it, never copy it. The review gives a P2 finding for a change that writes its own copy of one. The rules also ask for timing cases for paged, background or
 timed work, and for limit cases for text the change cuts or converts. A fix to a reader that guards a gate or a check
 accepts only the shapes it fully understands, and refuses every other one with an error that names the line. These
 rules are in `conveyor/rules/card-core.md`, so every project's cards get them.
@@ -593,7 +595,8 @@ then has `sameClass: true`, and the next fix session is told to name the one fac
 change that removes the whole kind, in place of one guard for each finding.
 
 A finding that a test does not check what its name, its comment or the issue's Done-when says it checks is a real
-defect, not "only a test gap".
+defect, not "only a test gap". A change that writes its own copy of a helper, parser, formatter, style or fact the
+project already has is a P2 finding for the judge too.
 
 Each decline has a kind: `claim wrong`, `cannot happen`, `fixed` (already fixed on main), `rare case`,
 `not this change` or `other`. The declined list keeps it beside the reason. A finding that repeats a declined one is

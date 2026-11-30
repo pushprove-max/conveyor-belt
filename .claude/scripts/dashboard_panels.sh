@@ -355,7 +355,9 @@ PANELS_JQ='
   # cards stopped for the owner from the records now, which stay current while a new snapshot takes minutes (#1101): its
   # waiting, the cards they hold stopped for the owner'"'"'s yes, and its blocked, those they hold blocked otherwise. A card
   # of the snapshot'"'"'s waiting or blocked that the records no longer hold so is left out (a failing push, push true, is no
-  # card'"'"'s block and stays), and a card stopped since is added, its title the one the records give it (recordsNow), else the snapshot'"'"'s belt, and
+  # card'"'"'s block and stays), and a card stopped since is added, its title the one the records give it (recordsNow), else the snapshot'"'"'s belt, a
+  # blocked one with its waitsOn (the sibling a split part is blocked on, else null: panels/needs.js offers Retry fresh only
+  # then; a row with no waitsOn, as an older engine'"'"'s recordsNow gives, or one that is no string, gets none, so no Retry fresh), and
   # fromRecords true: it has no track, reviews or changed files, so the page draws it anew once a snapshot gives them.
   # $behind: each such record, {repo, at (its snapshotAt), building (loop.json'"'"'s count now; 0 once no process of the
   # loop lives, as then none builds)}.
@@ -367,7 +369,8 @@ PANELS_JQ='
         ($now.waiting // [] | .[] | select(.card | IN($r.snap.needsYou.waiting[].card) | not) | stopped($r) + {sentence}))) as $waiting
   | ($R // [] | map(. as $r | nowOf($r) as $now
       | (.snap.needsYou.blocked[] | select($now == null or .push == true or (.card | IN($now.blocked[].card))) | tag($r) | skips($r)),
-        ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}))) as $blocked
+        ($now.blocked // [] | .[] | select(.card | IN($r.snap.needsYou.blocked[].card) | not) | stopped($r) + {reason, tail: null}
+          + (if has("waitsOn") and (.waitsOn | type | IN("string", "null")) then {waitsOn} else {} end)))) as $blocked
   | [$R // [] | .[] | select(nowOf(.) != null) | {repo, at: (.snap.snapshotAt // null), building: ((.snap.recordsNow.building | numbers) // 0)}] as $behind
   # The issues waiting for the yes of the owner before their build; null when a record could not say (GitHub did not
   # list its open issues, or its snapshot is from before it said).

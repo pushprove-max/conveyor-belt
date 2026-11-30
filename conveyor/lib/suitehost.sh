@@ -21,10 +21,11 @@
 #   input from `devbox exec`: what a box over ssh gets on its input, a devbox gets as a file sent first (hostin()).
 # - run: local, tests() on this machine's test slots. ssh: test.full started there with nohup (each run alone of a
 #   failed case too, fullalone()), told the run's CONVEYOR_SUITE_* and its log folder, and given the values the pack's
-#   test.passEnv names, on its start's input, masked in what comes back (hosttests()); a poller copies its output and
+#   test.passEnv names, on its start's input (a devbox's over `devbox ssh`, hostpassin()), masked in what comes back
+#   (hosttests()); a poller copies its output and
 #   log folder back to <worktree>.test and <worktree>.testlog at least every 10 s and writes <worktree>.live, so the
 #   records, the snapshot, the reruns (suitereuse()) and the flaky rule read the same files as of a run here. A run
-#   there takes no test slot of this machine (a devbox's run is started with `devbox exec -d`); one that ends past a run here's time limit (testTimeout) timed out, and
+#   there takes no test slot of this machine (a devbox's run is started with `devbox exec -d`, or with test.passEnv names in a `devbox ssh` session); one that ends past a run here's time limit (testTimeout) timed out, and
 #   one still going a poll's time past it is stopped there.
 # - map: ssh or devbox, when the pack names a coverage map: its command runs there, in the run's checkout, and its map
 #   comes back (hostmap()). A run here, or one with no map, has no such step.
@@ -96,7 +97,8 @@ hostmask() { # <folder>
 # "conveyor-kill: stopped" when it was stopped, "conveyor-kill: ended" when there was none to stop (the run had ended, or
 # none started): its output, not its exit, as `devbox exec` gives 1 for any exit of its command but 0. It removes a
 # devbox's input file (wt.in, hostin()) and the suite's private log folder (wt.logdir, HOSTRUN) too: a stop before the
-# start read the input, or a TERM the run had no time to act on, left the test.passEnv values there.
+# start read the input left the input there, and a TERM the run had no time to act on left the test.passEnv values
+# its suite logged.
 HOSTKILL='r=ended; p=$(cat "$D/wt.pid" 2> /dev/null) && [[ $p =~ ^[1-9][0-9]*$ ]] && { { kill -TERM -- -"$p" 2> /dev/null || kill -TERM "$p" 2> /dev/null; } && r=stopped
 for f in /proc/[0-9]*/stat; do x=$(cat "$f" 2> /dev/null) && x=${x##*) } && read -r _ _ _ s _ <<< "$x" && [ "$s" = "$p" ] && kill -TERM "${f//[!0-9]/}" 2> /dev/null && r=stopped; done; }
 rm -f "$D/wt.pid" "$D/wt.in"; l=$(cat "$D/wt.logdir" 2> /dev/null) && [[ $l =~ ^/.*/conveyor-log\.[A-Za-z0-9]{8}$ ]] && rm -rf -- "$l"
@@ -159,10 +161,20 @@ hostin() { # <script> [seconds] [detach]
 } < "$D/wt.in"; r=$?; rm -f "$D/wt.in"; exit $r' "${2:-}" "${3:-}" < /dev/null && return 0
     rc=$? u=''
   fi
-  # Bug: an upload or a start that failed left the input there, the test.passEnv values with it.
+  # Bug: an upload or a start that failed left the input there.
   hostssh "$SH_D"'; rm -f "$D/wt.in"' 30 < /dev/null > /dev/null 2>&1
   [ -z "$u" ] || echo "the input could not be sent to $SH_NAME with devbox upload (exit $rc): $(grep . <<<"$o" | tail -n 1)" >&2
   return $rc
+}
+# <script> run by bash on the rule's box with this machine's standard input as its input, sent on a session's input and
+# never to a file there: ssh's (hostssh()), or on a devbox `devbox ssh -T` to the box's name (hostboxname()). Ended at
+# <seconds>. Bug (#1971): the test.passEnv values went to a devbox by hostin(), so its disk held them in wt.in until the
+# run removed it.
+hostpassin() { # <script> <seconds>
+  local b
+  [ "$SH_KIND" = devbox ] || { hostssh "$1" "$2"; return; }
+  b=$(hostboxname) && [ -n "$b" ] || { echo "the devbox's name is not known (devbox acquire named none), so no ssh session can be opened to it" >&2; return 1; }
+  timeout --kill-after=5 "$2" devbox ssh -T "$b" -- "bash -c $(hostq "$1")"
 }
 # The rule of this run, in SH_KIND, SH_NAME, SH_POST (the name a commit status gives it: a host's name is never
 # posted, as the status is public; a devbox's is its name), SH_TARGET, SH_SIZE, SH_TAG, SH_IDLE (a devbox's), SH_DIR and SH_D (the shell line that sets D, the run's folder on the
@@ -352,9 +364,9 @@ hostcheckout() { # <command name> <worktree> <commit>
 # six polls in a row (each poll ended at HOSTPOLL), which stops the run there when the box answers that, and 124 when the run ends past the time limit of a run here
 # (testTimeout: HOSTRUN), or is still going a poll's time (HOSTPOLL) past it, which stops it there; its output says which.
 # Each name of the pack's test.passEnv that is set here (SH_PASS) goes, with its value, on the start command's input
-# (hostpass()), never on a command line, and is set only in the process that starts the suite there; no file of the
-# run's folder there keeps it (the suite's log folder is a private one outside it; on a devbox, the input's wt.in is
-# removed before the script runs), and the output and log folder are masked there (HOSTRUN) and again here as they come
+# (hostpass(), hostpassin(): ssh's, or a devbox's `devbox ssh`), never on a command line or in a file there, and is set
+# only in the process that starts the suite there; no file of the run's folder there keeps it (the suite's log folder
+# is a private one outside it), and the output and log folder are masked there (HOSTRUN) and again here as they come
 # back (hostmask()). With no names, the run is as before.
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
@@ -373,15 +385,17 @@ hosttests() { # <worktree> <field> [alone]
   # A run alone starts from the commit's tree there, as fullalone() does here: no quarantine row the suite's run left.
   [ "${3:-}" != alone ] || rs='git reset -q --hard && git clean -fdq && '
   [ ! -s "${CONVEYOR_SUITE_RECORD:-}" ] || { cp "$CONVEYOR_SUITE_RECORD" "$1.send/record" && e+=' CONVEYOR_SUITE_RECORD="$D/in/record"'; } || return 1
-  # Two commands: the files sent on the first's input (hostin()), then the run started (on a devbox, detached with `exec -d`).
-  # With test.passEnv names, the start reads the values on its input first, and the run is told the names and the mask.
+  # Two commands: the files sent on the first's input (hostin()), then the run started (on a devbox with no test.passEnv
+  # names, detached with `exec -d`).
+  # With test.passEnv names, the start reads the values on its input first (hostpassin(): ssh's, or on a devbox `devbox
+  # ssh`'s, never a file), and the run is told the names and the mask.
   st="$SH_D"'; cd "$D/wt" && export '"$e"' || exit 1
       S=$(command -v setsid || :); nohup $S bash -c '"$(hostq "$HOSTRUN")"' _ '"$(hostq "$cmd") $(hostq "$lim") $(hostq "$SH_NAME")"
   [ -z "$SH_PASS" ] || { ra=" $(hostq "$SH_PASS") $(hostq "$HOSTMASK")"
     st='while IFS= read -r -d "" cn && IFS= read -r -d "" cv; do [[ $cn =~ ^[A-Z_][A-Z0-9_]*$ ]] && export "$cn=$cv" || exit 1; done; unset cn cv; '"$st"; }
   st+="$ra"' > /dev/null 2>&1 < /dev/null & echo $! > ../wt.pid'
   if ! out=$({ tar -C "$1.send" -cf - . | hostin "$SH_D"'; cd "$D/wt" && '"$rs"'cd .. && rm -rf wt.test wt.testlog wt.rc wt.pid wt.logdir wt.logs in && mkdir wt.testlog in && : > wt.test && tar -xf - -C in' 60 \
-    && if [ -n "$SH_PASS" ]; then hostin "$st" 60 detach < <(hostpass); else hostssh "$st" 60 detach < /dev/null; fi; } 2>&1); then
+    && if [ -n "$SH_PASS" ]; then hostpassin "$st" 60 < <(hostpass); else hostssh "$st" 60 detach < /dev/null; fi; } 2>&1); then
     printf 'conveyor: the suite could not be started on %s: %s\n' "$SH_NAME" "$(grep . <<<"$out" | tail -n 1)" > "$1.test"; return 1
   fi
   at=$(date -u +%FT%TZ) t0=$SECONDS

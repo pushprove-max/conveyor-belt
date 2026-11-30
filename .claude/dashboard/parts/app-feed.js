@@ -9,14 +9,14 @@
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
     faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
-    readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject, setProjectSort, setTab,
-    pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
+    readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
+    setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
     drawTabs, faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
-    projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setProject,
-    setProjectSort, setTab, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
+    projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
+    setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   function drawnFrom(p, part) {
@@ -81,7 +81,7 @@
     retitle(p.body);
     textParts(p.body);  // the long runs of text drawn as parts (parts/app-parts.js)
     p.state = state;
-    p.el.dataset.state = state;
+    setData(p.el, 'state', state);
     if (p.mod.id !== 'health') faultsChanged();
   }
   // The help lines of panel p (its mod's help: app.js, panel()): each old one taken out, so the body is drawn as it was
@@ -89,19 +89,27 @@
   // place is the panel's head, or the first element of the body its selector finds: a part that is not drawn has no
   // line, and an empty, error or project-choice state has none. Lines at one place keep the order of the list. A help
   // line a panel draws itself (no data-help) is its own.
+  // Lines left as the last call placed them (each with its parent and neighbours), at the same places, stay: taken out
+  // and put back at each equal part, every panel with help lines was written on each refresh (#1972).
   function helpLines(p, state) {
+    const help = state === 'ready' && p.mod.help ? p.mod.help : [];
+    const ats = help.map(([sel]) => (sel === '.panel-head' ? p.el.querySelector('.panel-head') : p.body.querySelector(`${sel}:not(.help-line)`)));
+    const was = p.helpAt, kept = was && was.ats.length === ats.length && ats.every((at, i) => at === was.ats[i])
+      && was.lines.every(([n, parent, prev, next]) => n.parentNode === parent && n.previousSibling === prev && n.nextSibling === next);
+    if (kept) return;
     Array.from(p.el.querySelectorAll('.help-line[data-help]')).forEach((x) => x.remove());
-    if (state !== 'ready' || !p.mod.help) return;
-    const last = new Map();
-    p.mod.help.forEach(([sel, where, text]) => {
-      const at = sel === '.panel-head' ? p.el.querySelector('.panel-head') : p.body.querySelector(`${sel}:not(.help-line)`);
+    const last = new Map(), lines = [];
+    help.forEach(([sel, where, text], i) => {
+      const at = ats[i];
       if (!at) return;
       const line = h('p', 'board-from help-line', text), key = `${sel}|${where}`;
       line.dataset.help = 'panel';
       if (where === 'afterend' && last.has(key)) last.get(key).insertAdjacentElement('afterend', line);
       else at.insertAdjacentElement(where, line);
       last.set(key, line);
+      lines.push(line);
     });
+    p.helpAt = { ats, lines: lines.map((n) => [n, n.parentNode, n.previousSibling, n.nextSibling]) };
   }
   // The project choice of panel p, built once for each pickKey (see drawBody); the panel's state is then 'empty'.
   function drawPick(p, pick) {
@@ -138,8 +146,9 @@
       else if (state === 'empty') mod.empty(p.body, p.ctx, data);
       else mod.render(p.body, data, p.ctx);
       const n = state === 'ready' && mod.count ? mod.count(data) : null;
-      p.count.textContent = n === null || n === undefined ? '' : String(n);
-      p.count.hidden = p.count.textContent === '';
+      // Written only when it differs: a part that moved only its read time (readAt) draws the panel with the same count.
+      setText(p.count, n === null || n === undefined ? '' : String(n));
+      setHidden(p.count, p.count.textContent === '');
     } catch (e) {
       state = 'error';
       p.ctx.headActs();
@@ -275,26 +284,26 @@
       // With no motion the count lands at once, before the other tiles are written: the fit at the end measures it.
       t.value.replaceChildren(counter(app.headView.nums, t.spec.key, known ? r.value : null, (v) => (num(v) ? fmt(v) : DASH), () => { if (!drawingHead) refit(); }));
     }
-    t.sub.textContent = known && r.sub ? ` ${r.sub}` : '';
-    t.sub.hidden = !t.sub.textContent;
-    const tone = known ? r.tone || t.spec.tone : null;
-    if (tone) t.a.dataset.tone = tone; else delete t.a.dataset.tone;
-    t.a.dataset.known = String(known);
+    // Each value is written only when it differs: every refresh draws every tile.
+    setText(t.sub, known && r.sub ? ` ${r.sub}` : '');
+    setHidden(t.sub, !t.sub.textContent);
+    setData(t.a, 'tone', known ? r.tone || t.spec.tone || null : null);
+    setData(t.a, 'known', known);
     tileWords(t, r, known, text);
   }
   // A tile's words, from what its read gave (r), and its title.
   function tileWords(t, r, known, text) {
     // A figure that leaves something out has a mark, its words on hover, on a tap on the mark and to a screen reader.
-    t.mark.hidden = !r.left;
+    setHidden(t.mark, !r.left);
     t.a.classList.toggle('stat-partial', Boolean(r.left));
     const words = [r.left, r.said].filter(Boolean).join('; ');
-    t.said.textContent = words ? `, ${words}` : '';
+    setText(t.said, words ? `, ${words}` : '');
     tip(t.mark, r.left ? words : '');
     // The words a tap shows under the figure: what it leaves out, or why it is a dash (the tile's dash, else not read).
     t.words = known ? r.left || '' : r.dash || 'Not read yet';
-    if (!t.words) t.gap.hidden = true;
-    else if (!t.gap.hidden) t.gap.textContent = t.words;
-    t.a.title = `${t.spec.label}: ${text}${known && r.sub ? ` ${r.sub}` : ''}${known ? '' : ` (${r.dash ? r.dash.toLowerCase() : 'not read'})`}${words ? `. ${words}` : ''}`;
+    if (!t.words) setHidden(t.gap, true);
+    else if (!t.gap.hidden) setText(t.gap, t.words);
+    setAttr(t.a, 'title', `${t.spec.label}: ${text}${known && r.sub ? ` ${r.sub}` : ''}${known ? '' : ` (${r.dash ? r.dash.toLowerCase() : 'not read'})`}${words ? `. ${words}` : ''}`);
   }
   function drawHead() {
     if (!app.headView) return;
@@ -324,7 +333,7 @@
           // The Rules parts keep the setup's ctx as their own until the next snapshot (panels/rules.js take()), so it
           // carries what they draw with: the preset editor's Copy the file (parts/rules-presets.js), and the long texts
           // as parts at the end of each draw (lock, panels/rules.js), and a raw text as rows with Copy (Check the box's refusal, parts/rules-suite.js).
-          copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts,
+          copyActs: (...a) => app.copyActs(...a), textRows: (...a) => app.textRows(...a), textParts, setHidden, setText, setAttr,
           picking: () => idsOf(app.tab).some((id) => panels.has(id) && app.needsPick(panels.get(id).mod)) });
       } catch { /* the overlay is not drawn */ }
     });
@@ -335,12 +344,13 @@
     const el = byId('machine-head'), mod = app.headMod && app.headMod.machine;
     if (!el || !mod || typeof mod.draw !== 'function') return;
     const d = part(mod.part);
-    el.hidden = !d;
+    // Written only when it differs: each head draw runs this, the part read or not.
+    setHidden(el, !d);
     if (!d) return;
     try {
       mod.draw(el, d, { h, chip, money, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
         updatedAt: () => app.updatedAt, get answerer() { return answerer(); } });
-    } catch { el.hidden = true; }
+    } catch { setHidden(el, true); }
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and
   // the tiles never wrap: the ones that always show are the least room the tiles take. The head line is a grid row
@@ -405,19 +415,20 @@
     const rs = byId('restart'), fault = FEED_FAULTS.includes(word);
     // The button takes room in the head line: a head draw queued for this frame fits it then, after its tiles.
     if (rs.hidden === fault) { rs.hidden = !fault; if (!headQueued) refit(); }
-    up.textContent = app.updatedAt === null ? 'never' : `${ago(age)} ago`;
+    // It runs on every 1 s tick: each value is written only when it differs.
+    setText(up, app.updatedAt === null ? 'never' : `${ago(age)} ago`);
     const banner = byId('banner');
     const text = faultSaid(word, age);
-    banner.hidden = !text;
-    banner.dataset.tone = tone;
-    if (banner.textContent !== text) banner.textContent = text;
+    setHidden(banner, !text);
+    setData(banner, 'tone', tone);
+    setText(banner, text);
   }
   // A page in a background tab draws nothing: the 1 s timer does nothing, and an update is only kept (last) until the
   // page is shown again (shownAgain()).
   function tick() {
     if (doc.hidden) return;
     if (app.tipAt && !app.tipAt.isConnected) closeTip();
-    byId('clock').textContent = stamp(now(), { seconds: true });
+    setText(byId('clock'), stamp(now(), { seconds: true }));
     doc.querySelectorAll('time[data-since]').forEach((el) => {
       const off = Number(el.dataset.offset) || 0;
       const text = ago(now() - Date.parse(el.dataset.since) + off * 1000) + el.dataset.suffix;

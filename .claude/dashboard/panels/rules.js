@@ -281,8 +281,8 @@
   function run(steps, what, done, undo, to, again) {
     if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out)) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
-    // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
-    const where = S.from, tell = (text, u) => say(text, u, where);
+    // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
+    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r) => postTo(a, as, r, where === ONB);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
     // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
@@ -665,7 +665,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post, send, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, send, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead,
@@ -784,16 +784,16 @@
     },
   }));
   // The setup, drawn on each draw of the head whichever tab is shown (drawOnboard shows it on the Rules tab only): the
-  // part the Rules tab drew already is not taken again. A part not read hides it.
+  // part the Rules tab drew already, or a copy of it (same read, same content), is not taken again. A part not read hides it.
   window.DASH_APP.overlay({
     part: PART,
     draw(d, ctx) {
       // With the project choice shown (no ?project= and more than one project), the project left in ?repo= is not
       // the one in view: no setup opens over the choice.
       S.choosing = ctx.picking;
-      if (!d || ctx.picking()) { if (OB.box) { OB.open = false; OB.box.hidden = true; OB.line.hidden = true; } return; }
-      // A project picked under Show since (the same part, another project of it) is taken: the setup is for it.
-      if (S.raw && S.raw[0] === d && S.raw[2] === ctx.project(d).repo) { drawOnboard(); return; }
+      if (!d || ctx.picking()) { if (OB.box) { OB.open = false; ctx.setHidden(OB.box, true); ctx.setHidden(OB.line, true); } return; }
+      // The part drawn, or a copy of it (#1972: taken, it drew every Rules panel again), draws the setup and checks the suite machine again (a login made in a terminal turns Check on); another project of it (Show since) is taken.
+      if (S.raw && S.raw[2] === ctx.project(d).repo && (S.raw[0] === d || (S.raw[1] === readOf(ctx.project(d), ctx) && bareOf(d) === S.bare))) { drawOnboard(); suite.suiteAgain(ctl()); return; }
       take(d, ctx, null, false);
     },
   });

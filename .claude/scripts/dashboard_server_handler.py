@@ -78,6 +78,13 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
                 return self.reply(409, 'conveyor/host.json has no record %s; nothing changed' % body['repo'])
             today = datetime.datetime.now(ET).strftime('%Y-%m-%d')
             script = None if files else control_script(action, args, main, today, record, user)
+            # A setup action changes only a rule the setup asks: one already confirmed (onboarded.rules) is refused
+            # on the host, from the record read under the lock its write takes, and nothing changes.
+            if body.get('setup'):
+                keys = globals()['setup_rules'](action, args)  # (from the base part, run in this namespace)
+                if keys is None or files:
+                    return self.reply(400, f'the setup does not send {action}; nothing changed')
+                script = globals()['setup_script'](keys, script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
 
         def on_host(script):

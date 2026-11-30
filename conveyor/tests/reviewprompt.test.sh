@@ -21,6 +21,7 @@ t_reviewprompt() {
   sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
   # The build adds a runnable function and a test that only greps its source.
   printf '%s\n' 'printf "%s\n" "double() { echo \$((\$1 * 2)); }" > f.sh; printf "%s\n" "grep -q \"1 \\* 2\" f.sh" > f.test.sh' > "$STUB/build"
+  # loop: the review brief is built inside the run from the card's staged change and the pack's rules; only a real run shows the brief a card's review gets.
   echo "$GO" > "$STUB/review.1"; loop run >/dev/null || fail "run exited non-zero"
   [ "$(git -C "$R" show HEAD:f.test.sh 2>/dev/null)" = 'grep -q "1 \* 2" f.sh' ] || fail "the reviewed change does not hold the source-text-only test"
   local a=$STUB/asked l
@@ -37,7 +38,7 @@ t_reviewprompt() {
     'Do not write that tests or builds were not run.' \
     "The card rules, under \`# Rules\` below when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
-    'Six checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
+    'Seven checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
     grep -qF -- "$l" "$a.flat" || fail "the review prompt lacks: $l"
   done
   # The check's bullet wraps onto indented lines: read it with runs of spaces made one.
@@ -46,6 +47,10 @@ t_reviewprompt() {
   # Bug (#1953): the review was not told to look for an existing test a card deleted, skipped or weakened to pass.
   # A Delete it or Fix hollow cases issue asks for a test to go or to be fixed in place: that is not a finding.
   l='- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.'
+  tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+  # Bug (#1964): the review was not told to look for a copy of a helper the project already has, so a card that drew
+  # text its own way, in place of the shared part, landed with no finding.
+  l='- A change that writes its own copy of a helper, parser, formatter, style or fact the project already has, in place of using it, is a P2 finding that names the existing one by file and line.'
   tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
   ! grep -qF 'as its own finding' "$a.flat" || fail "the review prompt still asks for each place of one mistake as its own finding"
   # The card rules the reviewer is handed come after that introduction.

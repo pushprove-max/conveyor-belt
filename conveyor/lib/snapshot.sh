@@ -225,10 +225,11 @@
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
 #   the newest SNAPKEEP of those rows, newest first, and past them the newest row of each lane's change (lanekeys), so a
 #   lane left as it was is told its change landed however many land after it.
-# pushedCards: every card whose commit was pushed on a day of the 7 days to today, whenever it landed (metrics.cards
-#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above). The Foreman's watcher wakes on an awaited issue's push
+# pushedCards: every card whose commit was pushed on a day of the 7 days to today, or into the open landing pull
+#   request (its pr, or health.landingPr's carried) on any day, whenever it landed (metrics.cards
+#   and landed go by the landing): card, issue, sha (its landed commit), time (the push), day (the push's day on this host, as day above), and pr (the landing pull request of Land as pr its pushed line names, absent for a push to main: /units draws the cards of the open one as waiting), and for a card of the open one (its pr, or health.landingPr's carried) landed, its entry as landed gives it, also after the day it landed. The Foreman's watcher wakes on an awaited issue's push
 #   from it (#4042), and names its commit from sha: landed holds only today's landings (metrics.cards' sha, each card's
-#   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push: the watcher looks once a minute, and reads
+#   landed commit, names it while the push is in no pushed line yet). It holds the newest PUSHKEEP of them, by the push, and past them each card of the open one (so /units draws every card its header counts): the watcher looks once a minute, and reads
 #   HISTORY for an awaited issue that is in neither this list nor metrics.cards.
 # The lists that grow with every card that lands are cut to their newest SNAPKEEP, so a snapshot read every second
 # stays the same size however many cards land (README.md says its bound): landed, metrics.cards, cost.cards,
@@ -1335,7 +1336,11 @@ snapshot() (
     # weekly limit a card has taken (the rise of the readings since the limit last reset, over the cards that ended
     # in that time), the one that would be picked once the reading has reached the guard. null when no guard is set,
     # there is no reading, nothing to measure a card by, or the queue ends first.
-    | def median: sort | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 end;
+    # The entry of a landed card in landed (below), and in pushedCards for a card of the open landing pull request.
+    | def landedrow: {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
+         parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" or .sha == "" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
+         + (if .issue == 0 then $tac[0][.card] // {} else {} end);
+      def median: sort | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 end;
       def forecast: ($q.order // null) as $o
         | [$all[0][] | select(.step == "landed" and .usd != null) | .usd] as $usd
         | ($usd | median) as $pu
@@ -1619,13 +1624,14 @@ snapshot() (
        waitWake: $ww,
        forecast: forecast,
        awaitingDeploy: ($built | if . == null then null else map(. + byof) end),
-       landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
-         parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" or .sha == "" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
-         + (if .issue == 0 then $tac[0][.card] // {} else {} end)],
+       landed: [$week | sort_by(.x.endAt) | reverse[] | select((.x.endAt | day) == $day) | landedrow],
        branches: ([$c[] | select(.x.branch != null and (.step | IN("landed", "closed")) and .x.blockedAt == null)] | group_by([.issue, .title])
          | map(max_by(.x.endAt) | {card, issue, title, step, time: .x.endAt})),
-       pushedCards: [$c[] | (.x.log | map(select(.step == "pushed")) | last) as $p | select($p != null and ($p.time | day) >= $since)
-         | {card, issue, sha, time: $p.time, day: ($p.time | day)}],
+       pushedCards: (($h.landingPr | objects // null) as $op
+         | [$c[] | (.x.log | map(select(.step == "pushed")) | last) as $p | select($p != null)
+         | ($op != null and ($p.pr == $op.number or (.card | IN($op.carried[]?)))) as $inpr | select($inpr or ($p.time | day) >= $since)
+         | {card, issue, sha, time: $p.time, day: ($p.time | day)} + (if ($p.pr | type) == "number" then {pr: $p.pr} else {} end)
+         + (if $inpr then {landed: landedrow} else {} end)]),
        health: $h,
        testSlots: $ts,
        testSkip: ($control.rules.testskip | if type == "boolean" then . else null end),
@@ -1781,7 +1787,7 @@ snapshot() (
     | (.metrics.cards, .cost.cards, .cost.unpriced, .declinedRest) |= .[:$k]
     | .branches |= (sort_by(.time) | reverse | .[:$k] + [.[$k:] as $o | $lk[] as $l
         | first($o[] | select(.issue == $l.issue and ($l.issue != 0 or .title == $l.title)))] | unique_by(.card) | sort_by(.time) | reverse)
-    | .pushedCards |= (sort_by(.time) | reverse | .[:$p])' "$d/full"
+    | .pushedCards |= (sort_by(.time) | reverse | .[:$p] + [.[$p:][] | select(.landed != null)])' "$d/full"
 )
 # lanekeys -- what the Board finds the card that landed a lane's change by (dashboard_panels.sh landing()), for each lane of
 # MAIN that holds a change (the linked worktrees lanetips counts as lanes): a JSON list of {issue: the issue at the end

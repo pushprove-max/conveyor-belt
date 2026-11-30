@@ -4,7 +4,7 @@
 // controls) is open to a phone, which shows no hover text.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, tick, key, full, trackOf, tile, tabBtn, STORE, $, cases } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, next, tick, key, full, trackOf, tile, tabBtn, STORE, $, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const tipEl = (w) => w.document.getElementById('tip');
@@ -73,7 +73,7 @@ test('a step pill, a fix label, a cut "now:" line and a push failure open their 
   assert.equal(shown(w), `Push failed: ${card.track.reason}`, 'a cut push failure opens in full');
   key(w, w.document.body, 'Escape');
   assert.equal(shown(w), null, 'Escape closes it');
-  const fix = Array.from(panel(w, 'landed').querySelectorAll('.timeline .tl-label')).find((l) => /^Fix 1/.test(l.textContent));
+  const fix = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline .tl-label')).find((l) => /^Fix 1/.test(l.textContent));
   fix.click();
   assert.equal(shown(w), WHY, 'a fix label opens its reason');
   // The line drawn again (the next action streamed in) takes the item it was opened from away: the words close.

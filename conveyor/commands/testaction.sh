@@ -6,7 +6,8 @@
 # testissue <test file> <title> <body>`, an issue about one test file filed from the Board's Tests page (testissue(),
 # the same file); `conveyor.sh cardissue <card id>`, the Board's File on GitHub on a landed card with no GitHub issue
 # (cardissue(), the same file); `conveyor.sh cardyes <card id> <line>`, the Board's Approve or Decline of a card with no
-# GitHub issue that waits for the owner's yes (cardyes(), lib/testcardact.sh); `conveyor.sh card [--release <version>] <title> <body>`, a card the Foreman's owner ordered (cardnew(), the same file); and `conveyor.sh mutate <test file>`, a mutation check of one test file (mutate(), lib/mutate.sh).
+# GitHub issue that waits for the owner's yes (cardyes(), lib/testcardact.sh); `conveyor.sh decide <card id> <decision>`, the
+# owner's decision kept on a review follow-up card that blocked on it (carddecide(), the same file); `conveyor.sh card [--release <version>] <title> <body>`, a card the Foreman's owner ordered (cardnew(), the same file); and `conveyor.sh mutate <test file>`, a mutation check of one test file (mutate(), lib/mutate.sh).
 # Each runs the function of its name. Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -34,4 +35,4 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; mutate) shift; mutate "$@" ;; esac
+case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; esac

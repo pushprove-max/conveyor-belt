@@ -236,11 +236,27 @@
     const pre = onbPreset();
     if (pre) return onbPresetCopy(k, pre, c, d);
     const from = onbFrom();
-    if (!from || (HOSTBOUND.includes(k) && !sameHost(from[1]))) return null;
-    const p = from[1], snap = onbCopySnap(k, p, c, d);
+    return !from || (HOSTBOUND.includes(k) && !sameHost(from[1])) ? null : onbCopyFrom(k, from[1], c, d);
+  }
+  // Rule k as in the part p (a project's, with its control record), in onbCopy's shape, or null.
+  function onbCopyFrom(k, p, c, d) {
+    const snap = onbCopySnap(k, p, c, d);
     if (snap !== undefined) return snap;
     const out = onbCopyOf(k, onbInForce(p.control, p), c, d);
     return out && k === 'pick' ? onbCopyPick(out, p, d) : out;
+  }
+  // Rule k at this project's own value, for a record that names no rule confirmed (onboarded null, as ctlcheck() reads
+  // a record with no onboarded key too, or an object whose rules are missing or an empty list) but holds a setting for
+  // k: a value of k's keys (keysOf) other than its default's (onbDefault). The setup then keeps that value, and sends
+  // nothing for it, in place of the default. null for a rule at its default (the default is shown), and for a record
+  // that confirms a rule (a Review asks only rules added since).
+  function onbOwn(k, c, d) {
+    const me = ctl(), ob = me && me.onboarded;
+    if (!me || !me.rules || typeof me.rules !== 'object') return null;
+    if (ob != null && (typeof ob !== 'object' || Array.isArray(ob) || list(ob.rules).length)) return null;
+    const dflt = onbDefault(k, me)[2];
+    if (keysOf(k).every((x) => same(valOf(me, x), valOf(dflt, x)))) return null;
+    return onbCopyFrom(k, Object.assign({}, S.d, { control: me }), c, d);
   }
   // Rule k as in the preset p picked: each key of its row that p holds (p.set, the record's keys, its rules under
   // rules) at p's value, and the row's other keys at their default (onbDefault), read in force (onbInForce: a Pack's
@@ -354,8 +370,9 @@
     const steps = same((splitShown() || {})[key], x) ? [] : [['split-limits', [`${key}=${word}`]]];
     return [null, steps, c, Object.assign({}, d, { packSplit: Object.assign({}, splitShown(d), { [key]: x }) })];
   }
-  // The value the box shows and Next sets for rule k (in the record c, the snapshot d): the copied one, else the default.
-  const onbValue = (k, c, d) => onbCopy(k, c, d) || onbDefault(k, c);
+  // The value the box shows and Next sets for rule k (in the record c, the snapshot d): the copied one, else the
+  // record's own (onbOwn), else the default.
+  const onbValue = (k, c, d) => onbCopy(k, c, d) || onbOwn(k, c, d) || onbDefault(k, c);
   // The changes a click on the row of rule k sends from the setup (steps), led by that rule's copied values while it is
   // not set: its row shows them, so a click on one choice keeps the others. A copied rule the click sets itself is left
   // out of the lead: a click on The Test step's On sends no copied Off with 1 card before it. Lanes leads with Cards at
@@ -434,15 +451,17 @@
     if (row) say(`${row.querySelector('.board-label').textContent}: save or cancel the change on screen first.`, null, ONB);
     return !!row;
   }
-  // Confirms rule k at the value shown, the copied one (onbCopy) or its default, or at its default (dflt: its
-  // "default:" button): its changes sent, from the setup; none to send (a rule kept as shown) sets it at once, unless
-  // its row shows a draft (onbDrafted). A rule kept as shown whose lead (onbLead) still has changes, as Lanes with a
-  // copied Cards at once this project does not hold, sends that lead: Lanes sets Cards at once too (onbSet).
+  // Confirms rule k at the value shown, the copied one (onbCopy), the record's own (onbOwn) or its default, or at its
+  // default (dflt: its "default:" button): its changes sent, from the setup; none to send (a rule kept as shown, or at
+  // the value the record holds) sets it at once, unless its row shows a draft (onbDrafted). A rule kept as shown whose
+  // lead (onbLead) still has changes, as Lanes with a copied Cards at once this project does not hold, sends that lead:
+  // Lanes sets Cards at once too (onbSet).
   function onbConfirm(k, name, dflt) {
-    const copy = dflt ? null : onbCopy(k, ctl()), [, steps] = copy || onbDefault(k, ctl());
+    const copy = dflt ? null : onbCopy(k, ctl()), own = dflt || copy ? null : onbOwn(k, ctl());
+    const [, steps] = copy || own || onbDefault(k, ctl());
     if (!steps.length && (dflt || !onbLead(k, []).length)) { if (!onbDrafted(k)) { onbSet(k); onbDraw(); } return; }
     S.from = ONB; OB.rule = k; OB.plain = !!dflt;
-    run(steps, copy ? `${name}: as in ${onbFromName()}` : `${name}: the default`);
+    run(steps, copy ? `${name}: as in ${onbFromName()}` : own ? `${name}: as it is` : `${name}: the default`);
     OB.rule = null; OB.plain = false;
   }
   // Shuts the setup; later: Later pressed, which shuts it for this visit and moves the focus to the first panel's heading.
@@ -485,10 +504,11 @@
   // A Cards at once copied with no Lanes copied (a preset holds no lanes) cuts them the same way, at the copied count:
   // Next waits for it too. A Cards at once copied with its project's Lanes sends those lanes, and cuts nothing kept.
   function onbCut() {
-    const c = ctl(), todo = onbSteps()[OB.step][1].filter((k) => !OB.set.has(k)), cp = onbCopy('cap', c);
-    if (!todo.includes('lanes') || !todo.includes('cap') || (cp && onbCopy('lanes', c))) return false;
+    // A Cards at once the record holds (onbOwn) is kept as a copied one is: Next cuts a lane only below it.
+    const c = ctl(), todo = onbSteps()[OB.step][1].filter((k) => !OB.set.has(k)), cc = onbCopy('cap', c), cp = cc || onbOwn('cap', c);
+    if (!todo.includes('lanes') || !todo.includes('cap') || (cc && onbCopy('lanes', c))) return false;
     const v = cp ? num(cp[2].cap) : null, n = v === null ? Number(onbDefault('cap', c)[0]) : v;
-    const what = cp ? `Cards at once as in ${onbFromName()}` : 'the default of Cards at once';
+    const what = cc ? `Cards at once as in ${onbFromName()}` : cp ? 'Cards at once as the record holds it' : 'the default of Cards at once';
     const cut = list(onbValue('lanes', c)[2].lanes).map((l, i) => (list(l).length ? `Card ${i + 1}` : null)).slice(n).filter(Boolean);
     if (cut.length) say(`Lanes: ${what}, ${n}, cuts the kinds of ${cut.join(', ')}. Click Keep this value on Lanes first.`, null, ONB);
     return cut.length > 0;
@@ -505,13 +525,15 @@
     const todo = ks.filter((k) => !OB.set.has(k)), all = onbOrder(todo).flatMap((k) => onbValue(k, ctl())[1]);
     const keep = !all.some(([a, v]) => a === 'lanes' && list(v)[0] !== 'lend');
     const sends = all.map((x) => (x[0] === 'cap' && keep ? [x[0], list(x[1]).concat('keep')].concat(x.slice(2)) : x));
-    const copied = todo.some((k) => onbCopy(k, ctl()));
+    const copied = todo.some((k) => onbCopy(k, ctl()) || onbOwn(k, ctl()));
     const go = () => {
       todo.forEach((k) => OB.set.add(k));
       if (OB.step < steps.length - 1) { OB.step += 1; onbDraw(); onbFocusStep(); return; }
       // Finish: the rules confirmed now and those confirmed before, sent as one action; once saved, the focus goes to
-      // the first panel's heading (the setup is gone).
+      // the first panel's heading (the setup is gone). It goes from the setup (S.from), with setup: true, whatever panel
+      // was clicked while the step's changes were out.
       const c = ctl(), done = list(c && c.onboarded && c.onboarded.rules).filter((k) => typeof k === 'string' && !OB.keys.includes(k));
+      S.from = ONB; OB.rule = null;
       run([['onboarded', done.concat(OB.keys)]], words('onboarded')).then((ok) => { if (ok && !OB.open) onbToPanels(); });
     };
     if (!sends.length) { go(); return; }
@@ -535,7 +557,7 @@
     const [, keys] = steps[OB.step];
     const a = OB.act, set = (k) => OB.set.has(k), n = onbHead(dlg, c, steps, set);
     // A rule not yet set (nor out) shows its default selected, or the value copied from a project, not the value in
-    // force: the rows are drawn from the record with each such rule at that value, and from the snapshot with a copied
+    // force (but for a record whose setup names no rule confirmed: onbOwn): the rows are drawn from the record with each such rule at that value, and from the snapshot with a copied
     // rule of the snapshot (Done without asking, the Split limits) at its value.
     onbCopyDraw(dlg);
     const keep = S.ctl, keepD = S.d;
@@ -620,6 +642,18 @@
   }
   // A project set up before (its record confirms at least one rule): rules added later are only listed on the line.
   const onbSetUp = (c) => list(c && c.onboarded && c.onboarded.rules).length > 0;
+  // An open setup asks only the rules this record does not confirm (todo): a rule confirmed since it opened (a snapshot
+  // read while the record named no rule confirmed opened it on every rule) is no longer asked, and Next does not send
+  // it. With none left the setup shuts. The step shown stays (a step that lost all its rules gives way to the one after
+  // it): its index counts only the steps before it that are left, so no step not yet sent is passed over.
+  function onbKeepAsked(todo) {
+    const before = onbSteps().slice(0, OB.step).map(([name]) => name);
+    OB.keys = OB.keys.filter((k) => todo.includes(k));
+    if (!OB.keys.length) { onbClose(false); return; }
+    OB.step = onbSteps().filter(([name]) => before.includes(name)).length;
+    OB.box.hidden = false;
+    onbDraw();
+  }
   // The line, while the project is not onboarded; the setup below it, unless Later shut it for this visit. Both are on
   // the Rules tab only, in the page above its panels: no other tab draws them, and neither opens a tab or takes the
   // focus by itself. ask: Set up (or Review) was pressed. A project set up before never gets the setup by itself: its
@@ -634,16 +668,17 @@
       OB.box.hidden = true;
     }
     // On the Rules tab only, where the rules are set; a tab switch draws the overlays, and so this, again.
-    if (window.DASH_APP.tab !== 'rules') { OB.line.hidden = true; OB.box.hidden = true; return; }
+    // Each head draw runs this: the line and the box are written only when they change (ctx.setHidden).
+    if (window.DASH_APP.tab !== 'rules') { S.ctx.setHidden(OB.line, true); S.ctx.setHidden(OB.box, true); return; }
     const c = S.d.repo !== null ? ctl() : null, todo = c ? onbTodo(c) : [];
-    OB.line.hidden = !todo.length;
+    S.ctx.setHidden(OB.line, !todo.length);
     if (!todo.length) { if (OB.open) onbClose(false); return; }
     const setUp = onbSetUp(c), open = OB.line.querySelector('button');
-    OB.line.querySelector('span').textContent = setUp
-      ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.';
-    open.textContent = setUp ? 'Review' : 'Set up';
-    open.setAttribute('aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
-    if (OB.open) { OB.box.hidden = false; onbDraw(); return; }
+    S.ctx.setText(OB.line.querySelector('span'), setUp
+      ? `${todo.length} new ${todo.length === 1 ? 'rule' : 'rules'} to review.` : 'Conveyor is not set up for this repository yet.');
+    S.ctx.setText(open, setUp ? 'Review' : 'Set up');
+    S.ctx.setAttr(open, 'aria-label', setUp ? 'Review the new rules' : 'Set up Conveyor for this repository');
+    if (OB.open) { onbKeepAsked(todo); return; }
     if (OB.later.has(S.d.repo) || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false;
     onbDraw();

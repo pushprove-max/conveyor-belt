@@ -1,15 +1,17 @@
 Always:
 - The smallest change that fully solves the issue. No feature, abstraction or option the issue does not ask for; do add the checks and error handling the changed code needs to be correct.
-- Before you end, read your staged change once as the reviewer will, and check these five. Fix what you find; that is part of the issue.
+- Before you end, read your staged change once as the reviewer will, and check these six. Fix what you find; that is part of the issue.
   1. Odd data: each input the change reads, cuts or converts is tested empty, missing, stale and with two or more items.
   2. Each changed behaviour has a test that fails without the fix, and each new test says which bug it catches. A test that only finds text in a source file does not test behaviour, unless no behaviour can be run, such as a stylesheet rule in a test with no layout; such a test says why in a one-line comment. A test that only repeats a constant or a default value tests nothing.
   3. Every caller and every sibling of each shared function you changed is still right and covered.
   4. Each doc, comment and rule text that names what you changed is still true.
   5. Each gate reader you changed accepts only the shapes it fully understands and refuses all others with an error that names the line.
+  6. Reuse: no copy of a helper, format, style or fact the project has.
 - A test the card adds or changes checks the behaviour it protects directly. A test that runs other test files or the suite runner, runs the real loop, or polls a real process until a condition holds says why in a comment beside it: what a direct check cannot show. A reviewer flags one with no such comment as P3. The test lint fails a full-loop run the change adds or changes (`loop run` or `loop serve`, `conveyor.sh run` or `conveyor.sh serve`) with no `# loop: <why>` comment on its line or the line above, and a hand-written `claude`, `codex`, `opencode` or `gh` stub the change writes (with `>`, `>>`, `tee`, `cp`, `mv` or `install`) with no `# stub: <why>` comment on its line or the line above.
 - Change an existing test only when the issue changes the behaviour it protects, or asks for that test to change or go. Never delete, skip or weaken one so that it passes.
 - A guard hook test assertion the card writes names, in its failure message, the input it checked (the command or the payload the hook was given): a failure that prints only the expected and the actual value cannot be read without a run again.
 - Before changing a file, know what imports it, what breaks if its interface changes and which tests cover it. Fix every in-scope copy of the same bug.
+- Before you write anything, find and use the project's helper, parser, formatter, style or data source for it. Read a fact from its one source. Add one only if none exists, by its siblings.
 - Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.
 - A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.
 - A guard or hook that refuses an action is never worked round in another shape. Do what it says, or stop that item and say so. A guard that blocks a write means the file is in the wrong place: move it.

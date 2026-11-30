@@ -231,16 +231,17 @@ command the suite runs; the check does not read the version.
 
 A devbox needs the same bash, jq and git, and gets the commit and `.conveyor/test-machine.sh` as a box over ssh does.
 The devbox keeps the time that script last ran. Each run copies that time into the devbox rule, also when the script did not run again, and the Board shows it on the Box line. Saving the rule again with the same size keeps the time; a new size has none until a run.
-Conveyor starts the run on it with `devbox exec -d`, copies the output back as it does from a box, and gives the lease
+Conveyor starts the run on it with `devbox exec -d`, or in a `devbox ssh` session when the run gets values of
+`test.passEnv` (below). It copies the output back as it does from a box, and gives the lease
 back with `devbox release` when the run ends. It also gives the lease back when a step fails and when you run
 `release-run stop`.
 
 The suite on a box or a devbox does not get this machine's environment. When it needs a value that this machine has,
 such as a secret, name it in the pack's `test.passEnv` ([configuration](configuration.md)). For each run, Conveyor
 reads each named value here and sends it on the input of the command that starts the suite, never on a command line.
-The value is set only in the suite's process there. Conveyor keeps no copy of it in the run's folder on the box. A
-devbox gets the input as a file in that folder. Conveyor removes the file before the suite starts, and also when the
-start fails or the run is stopped. The suite's log folder (`CONVEYOR_TEST_LOG`) is a private folder outside the run's
+Conveyor writes it to no file on the box. A file that the suite writes itself can hold it. On a box over ssh, that
+command runs in an ssh session. On a devbox, it runs in a `devbox ssh` session, so the devbox CLI on this machine must
+be able to open one to the box. The value is set only in the suite's process there. Conveyor keeps no copy of it in the run's folder on the box. The suite's log folder is a private folder outside the run's
 folder. Conveyor copies it into the run's folder every few seconds, and removes it when the suite ends or is stopped.
 Each line of a value shows as `***` in the suite's output and in the copies of its log folder, on the box and here. A name
 that is not set here stays unset there. A suite that runs on this machine has its whole environment.

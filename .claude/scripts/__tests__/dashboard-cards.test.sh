@@ -78,7 +78,7 @@ limit_read() { rm -f "$BIN/python3"; }
 # that folder's lanes were (the research lane's under the home folder, written ~/); the second names no lane.
 FL=$T/lanes/main-fast-lane
 cat > "$T/slow-link.sh" <<'EOF'
-sleep "$(cat "$1" 2>/dev/null || echo 0)"  # sleep: a slow link is time that passes between the host clock and the end of the reply
+sleep "$(cat "$1" 2>/dev/null || echo 0)"  # sleep: a slow link is time that goes by between the host clock and the end of the reply
 EOF
 jq -cn --arg l "$PPL" --arg f "$FL" '{host: "devbox", ssh: "user@devbox", main: "/srv/main",
   records: [{repo: "sample", main: "/srv/main", ledger: $l, lanes: {fast: {worktree: $f}, research: {worktree: "~/lanes/main-research"}}},
@@ -1076,9 +1076,20 @@ q '.panels.machine.data.projects | map({key: .repo, value: .used}) | from_entrie
 at=$(ago 120)
 answer "$(snap "$(jq -cn --arg at "$at" '{snapshotAt: $at, recordsNewer: true, needsYou: {waiting: [], blocked: []},
     belt: [{card: "c5", issue: 15, title: "Fifteen", step: "build", stepAt: $at}],
-    recordsNow: {building: null, waitingCount: null, waiting: [], blocked: [{card: "c5", issue: 15, name: null, reason: "tests failed", since: $at}]}}')")" "$P_URL" 1794000000 "$(snap)" "$C_URL" 0
+    recordsNow: {building: null, waitingCount: null, waiting: [], blocked: [{card: "c5", issue: 15, name: null, reason: "tests failed", since: $at, waitsOn: null},
+      {card: "c7", issue: 0, name: "Split part of #12", reason: "its sibling was shut", since: $at, waitsOn: "c6"},
+      {card: "c8", issue: 0, name: "Split part of #12", reason: "tests failed", since: $at, waitsOn: 6},
+      {card: "c9", issue: 0, name: "Split part of #12", reason: "its sibling was shut", since: $at}]}}')")" "$P_URL" 1794000000 "$(snap)" "$C_URL" 0
 run
 q '.panels.belt.data | .building == 0 and .byRepo.sample.building == 0' "a record behind its card records whose loop has exited counts none building"
+# Bug: a card blocked since the snapshot (recordsNow) reached Needs you with no waitsOn, so a split part blocked on its
+# shut sibling (c7) offered Retry fresh, which drops the sibling's kept work. Each such card says what it waits on: the
+# sibling's card (c7), or null when the records say none (c5).
+# Bug: an older engine's recordsNow row has no waitsOn (c9); the overlay made that null, "waits on none", so Retry fresh
+# came back. A row with no waitsOn, or one that is no string (c8), keeps none: Needs you then offers no Retry fresh.
+q '.panels.needs.data.cards.blocked | map([.card, (if has("waitsOn") then .waitsOn else "none" end)])
+    == [["c5", null], ["c7", "c6"], ["c8", "none"], ["c9", "none"]]' \
+  "Needs you's cards blocked since the snapshot carry the waitsOn the records give them, and none when the records give none or no string"
 ) & started behindgone
 
 # Every part ended and passed; a part that failed stopped at its FAIL line, above.

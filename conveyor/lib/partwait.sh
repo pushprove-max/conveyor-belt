@@ -215,6 +215,24 @@ partdone() { # <card id>
 # flight, landed or closed as already done. The record's lock (TACARDS.lock, after the lock, which pick() and retry()
 # take) is held from the read of the entry to its write, so no card picks the part in between. Exit 2 and a line when
 # refused; 1 when a record does not read or is not written. Nothing changes then.
+# Why the entry of <card>, the card of an entry of TACARDS, may no longer change: "has landed", "is in flight (its last
+# step is <step>): ...", "was closed as already done on main", or nothing for a card given back (no line in the card
+# records), blocked or shut by the owner. Fails when its lines do not read. Its callers change the entry under
+# TACARDS.lock, which a pick holds too: partamendon() and carddecideon() (lib/testcardact.sh).
+tcfixed() { # <card>
+  cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+    | ([$l[] | select(.step | IN("landed", "pushed", "closed", "blocked"))] | last) as $end
+    | if $l == [] then ""
+      elif any($l[]; .step | IN("landed", "pushed")) then "has landed"
+      elif $end == null then "is in flight (its last step is \($l[-1].step)): stop it with `conveyor.sh shut \($c)` first"
+      elif $end.step == "closed" and ($end.reason // "" | IN($shut, $own, $eng) | not) then "was closed as already done on main"
+      else "" end'
+}
+# The first entry of <cards> (the cards array of TACARDS) that <card> names, by its id, its card or a card it was
+# (.was), or null. Its callers: partamendon() and carddecideon() (lib/testcardact.sh).
+tcentry() { # <card> <cards json>
+  jq -c --arg c "$1" 'first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null' <<<"$2"
+}
 partamend() { # <card id> <file>
   local items why lock rc=0
   check || return 1
@@ -238,7 +256,7 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
   local rec ent why cur e sp sc sn old l at body
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
-  ent=$(jq -c --arg c "$1" 'first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null' <<<"$rec") || return 1
+  ent=$(tcentry "$1" "$rec") || return 1
   why=$(jq -r --arg c "$1" 'if . == null then "is in no entry of the record of the cards with no GitHub issue"
     elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
     elif $c != .id and $c != .card then "is no longer the part'"'"'s card: its card is \(.card); amend that card"
@@ -248,13 +266,7 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
   e=$(jq -r .id <<<"$ent"); cur=$(jq -r '.card // "" | strings' <<<"$ent")
   # The state of the part's card now: none (not picked yet), or no line in the card records (given back) is not picked.
   if [ -n "$cur" ]; then
-    why=$(cardall "$cur" | jq -rs --arg c "$cur" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
-      | ([$l[] | select(.step | IN("landed", "pushed", "closed", "blocked"))] | last) as $end
-      | if $l == [] then ""
-        elif any($l[]; .step | IN("landed", "pushed")) then "has landed"
-        elif $end == null then "is in flight (its last step is \($l[-1].step)): stop it with `conveyor.sh shut \($c)` first"
-        elif $end.step == "closed" and ($end.reason // "" | IN($shut, $own, $eng) | not) then "was closed as already done on main"
-        else "" end') || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
+    why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; only a part that is blocked, shut or not picked yet is amended; nothing changed" >&2; return 2; }
   fi
   sp=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') \

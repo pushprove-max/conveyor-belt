@@ -12,10 +12,12 @@
 # and `\c)` are a tab).
 breaks() {
   awk 'function val(t, b,   k, v) { v = 0; for (k = 1; k <= length(t); k++) v = v * b + index("0123456789abcdef", tolower(substr(t, k, 1))) - 1; return v }
+    # upto: a regex for 1 to n of <c>, longest first. Not c c? c?: mawk 1.3.4 20240123 (Ubuntu 24.04) matches a run of
+    # `?` at the end of a regex at its shortest, so `\101` read as `\1`.
+    function upto(c, n,   a, t, k) { for (; n > 0; n--) { t = ""; for (k = 0; k < n; k++) t = t c; a = a (a == "" ? "" : "|") t } return "(" a ")" }
     { s = s (NR > 1 ? "\n" : "") $0 }
     END {
-      h = "[0-9A-Fa-f]"; hx = "^x" h h "?"; ho = "^[0-7][0-7]?[0-7]?"; hu = "^u" h h "?" h "?" h "?"
-      hU = "^U" h h "?" h "?" h "?" h "?" h "?" h "?" h "?"
+      h = "[0-9A-Fa-f]"; hx = "^x" upto(h, 2); ho = "^" upto("[0-7]", 3); hu = "^u" upto(h, 4); hU = "^U" upto(h, 8)
       for (i = 1; i <= length(s); i++) {
         ch = substr(s, i, 1); nx = substr(s, i + 1, 1)
         if (ch == "\\" && nx == "n") { o = o (m == "a" ? "\n" : "\002"); i++; continue }

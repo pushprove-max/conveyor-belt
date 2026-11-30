@@ -196,9 +196,11 @@
   // The setup (ONB) has its own line, in its footer.
   const tabLine = (where = S.from) => (where === ONB ? (OB.box && OB.box.querySelector('.rules-note')) : S.at.has(where) ? S.at.get(where).el.querySelector('.rules-note') : null);
   // One action to the page's host, for the project named: {ok, said, rec, at}. at: when the page's host had the
-  // answer (X-Answered-At: its clock, in whole seconds rounded up), in ms, or null.
-  function post(action, args, repo) {
-    return S.ctx.post('control', { action, args, repo }).then((r) => r.text().then((t) => {
+  // answer (X-Answered-At: its clock, in whole seconds rounded up), in ms, or null. setup: an action of the Setup box,
+  // sent with setup: true, which the host refuses when it changes a rule the record confirmed before (setup_rules(),
+  // dashboard_server_base.py).
+  function post(action, args, repo, setup) {
+    return S.ctx.post('control', Object.assign({ action, args, repo }, setup ? { setup: true } : {})).then((r) => r.text().then((t) => {
       const said = String(t).trim();
       let rec;
       try { rec = JSON.parse(said); } catch { rec = null; }

@@ -9,7 +9,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { T0, iso, VIEW, boot, panel, deliver, next, full, settle, trackOf, timesOf, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, VIEW, boot, panel, deliver, next, full, settle, trackOf, timesOf, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -178,6 +178,7 @@ test('Landed today: the timeline of a card, and of its earlier attempt, has no s
   for (const [repo, skip, k] of RULES.map(([r, , s], i) => [r, s, i])) {
     const det = panel(w, 'landed').querySelector(`details.track-detail[data-card="c4-${51 + k}"]`);
     assert.ok(det, `the landed card of ${repo} has its timeline`);
+    openEvery(w, det);
     assert.deepEqual(bars(det), BARS(skip), `the landed timeline of ${repo} (testSkip ${skip})`);
     assert.deepEqual(bars(det.querySelector(`:scope > details.tl-earlier[data-card="c0-${51 + k}"]`)), BARS(skip), `the earlier attempt's timeline of ${repo} (testSkip ${skip})`);
   }
@@ -195,8 +196,8 @@ test('On the belt and Needs you: the timeline has no skipped test run with the r
     fold.dispatchEvent(new w.Event('toggle'));
     const open = panel(w, 'belt').querySelector(`li[data-key="${repo}:c1-${21 + k}"] .more > details.track-detail`);
     assert.deepEqual(bars(open), BARS(skip), `the belt timeline of ${repo} (testSkip ${skip})`);
-    assert.deepEqual(bars(rowOf(w, 'blocked', `c2-${31 + k}`).querySelector('details.track-detail')), BARS(skip), `the blocked timeline of ${repo} (testSkip ${skip})`);
-    const tests = bars(rowOf(w, 'waiting', `c3-${41 + k}`).querySelector('details.track-detail')).filter((n) => n === 'Tests');
+    assert.deepEqual(bars(openEvery(w, rowOf(w, 'blocked', `c2-${31 + k}`).querySelector('details.track-detail'))), BARS(skip), `the blocked timeline of ${repo} (testSkip ${skip})`);
+    const tests = bars(openEvery(w, rowOf(w, 'waiting', `c3-${41 + k}`).querySelector('details.track-detail'))).filter((n) => n === 'Tests');
     assert.deepEqual(tests, skip === true ? [] : ['Tests'], `the skipped tests slot in the waiting timeline of ${repo} (testSkip ${skip})`);
   }
 });

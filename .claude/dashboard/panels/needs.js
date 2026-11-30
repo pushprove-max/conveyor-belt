@@ -228,8 +228,8 @@ window.DASH_APP.panel({
     // and its chip are set in place (show).
     const foremanChip = () => { const x = ctx.chip('Foreman has it', 'info'); x.dataset.foreman = ''; return x; };
     // The blocked cards whose <details> (.block-more) the owner left open: a row whose key changes (its card retried)
-    // is drawn anew, and opens it again (blockedRow).
-    const opened = new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean));
+    // is drawn anew, and opens it again (blockedRow). stepsOpen: the cards whose "Show the time of every step" the owner left open.
+    const opened = new Set(Array.from(el.querySelectorAll('li[data-card]'), (li) => (li.querySelector(':scope > details.block-more[open]') ? li.dataset.card : null)).filter(Boolean)), stepsOpen = new Set(Array.from(el.querySelectorAll('details.track-detail[open]:not(.tl-earlier)[data-card]'), (x) => x.dataset.card));
     const keyOf = { tests:(x) => `tests:${x.repo}`, engines: (x) => `engine:${x.repo}@${x.commit}`, testRules: (x) => `testrules:${x.repo}@${x.time}`, prices: (x) => `prices:${x.repo}:${x.models.join(',')}`, unserved: (x) => `unserved:${x.repo}:${x.kind}:${x.count}`, before: (x) => `before:${x.repo}#${x.issue}`, pipeline: (x) => `pipeline:${x.repo}#${x.issue}`, farDeps: (x) => `fardep:${x.repo}#${x.issue}:${x.ref}`, waiting: (c) => `waiting:${c.card}`, blocked: (c) => `blocked:${c.card}${isRetried(c) ? ':retried' : ''}`, decisions: (x) => `decision:${x.repo}:${x.id}@${x.askedAt}` };
     const items = itemsOf(d);
     // An entry of a kind with no row of its own (entryRow) keeps its row while its key stays; its new title and reason show in it (show).
@@ -270,15 +270,15 @@ window.DASH_APP.panel({
       li.append(meta, ...history(c), yesActions(c));
       return li;
     };
-    // A card's track and reviews: the step it stopped in (counted among the steps drawn) and how long it ran, its steps
-    // as the belt panel draws them (no Test with testSkip), every recorded step on demand, and one line a finished review.
+    // A card's track and reviews: the step it stopped in (counted among the steps drawn) and how long it ran, its steps as the belt panel draws them (no
+    // Test with testSkip), every recorded step on demand (drawn on its first open, ctx.trackShell, from the kept row's card of the last draw, li.card; and again, open, while the owner has it open: a row drawn anew for its card keeps it open), and one line a finished review.
     const history = (c) => {
       const out = [], track = h('ol', 'track6');
       const steps = ctx.track(track, c.track, c.testSkip), at = steps ? steps.map((s) => s.state).lastIndexOf('failed') : -1;
       if (steps) {
         const sec = at >= 0 && typeof steps[at].sec === 'number' && Number.isFinite(steps[at].sec) ? ctx.took(steps[at].sec) : '';
         if (at >= 0) out.push(h('p', 'stopped', `Failed at ${steps[at].name} (step ${at + 1} of ${steps.length})${sec ? ` after ${sec}` : ''}`));
-        out.push(track, ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip));
+        out.push(track, stepsOpen.has(c.card) ? Object.assign(ctx.trackDetail(c.track, c.card, null, c.earlier, ctx.text.repoOf(c), c.repo, undefined, c.testSkip), { open: true }) : ctx.trackShell(c.track, c.card, c.earlier, (det) => (det.closest('li') || {}).card || c));
       }
       const done = Array.isArray(c.reviews) ? c.reviews : [];
       if (done.length) {
@@ -352,10 +352,11 @@ window.DASH_APP.panel({
     // kept), one click with Undo (control release). A main-red fix card has no issue to hold. A split part (its name the
     // engine's label "Split part of #<n>") also has Retry fresh (retry <card id> --fresh: its kept work dropped) and Change Done-when (parts/needs-amend.js).
     // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
-    // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()).
+    // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
+    // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
     const isPart = (c) => c.issue === 0 && typeof c.name === 'string' && /^Split part of #[1-9][0-9]*$/.test(c.name);
     const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
-      ...(isPart(c) && c.waitsOn == null ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
+      ...(isPart(c) && c.waitsOn === null ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
       ...(c.issue > 0 ? [['unblock', 'Hold', null, null, 'Held']] : [])]);
     // A pipeline change held for the owner is queued (control release), one click with Undo (control hold), or its
@@ -767,7 +768,7 @@ window.DASH_APP.panel({
         ctx.list(rows, xs, keyOf[key], (x) => Object.assign(ctx.marked(make[key](x)), { fresh: true }), (li, x) => {
           const before = li.querySelector(':scope > details.block-more > details.output');
           if (li.fresh) li.fresh = false; else ctx.renew(li, make[key](x));
-          ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
+          li.card = x; ctx.toggle(li, 'is-new', isNew.has(keyOf[key](x)));
           if (key === 'blocked') { ctx.toggle(li, 'is-foreman', hasNote(x)); outputOf(li, x, before); onMainOf(li, x); } else if (key === 'waiting') shotsIn(li, x);
           if (key === 'blocked' || key === 'waiting') window.DASH_APP.cardFoot?.(li, 'needs', x, ctx.redraw, key === 'waiting' || (!x.push && !isRetried(x)));  // seats, Done when (panels/board.js): no buttons where blockedRow has none
         });

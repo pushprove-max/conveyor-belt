@@ -6,10 +6,11 @@
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list, now, num, output,
-    parse, pathsIn, proofAt, rawCopy, repoOf, reviewFold, reviewList, setText, since, testFails, tip, took, verdictSaid, when;
+    parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
+    verdictSaid, when;
   const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, findings, form, h, judged, lintRows, list,
-    now, num, output, parse, pathsIn, rawCopy, reviewFold, reviewList, proofAt, repoOf, setText, since, testFails, tip, took, verdictSaid,
-    when } = app);
+    now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
+    testFails, tip, took, verdictSaid, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
   const STEP_MARK = { done: '✓', now: '▶', skipped: '–', failed: '✗', todo: '·' };
   const STEP_CHIP = { done: ['Done', 'ok'], now: ['Running', 'info'], failed: ['Failed', 'bad'], todo: ['To come', 'quiet'], skipped: ['Skipped', 'quiet'] };
@@ -69,10 +70,11 @@
       return li;
     }, (li, x) => {
       const s = x.s, join = li.children[0], [mark, name, time] = li.children[1].children, label = stepName(s);
-      li.dataset.state = s.state;
-      join.hidden = x.i === 0;
-      join.setAttribute('aria-hidden', 'true');
-      join.dataset.filled = String(s.state !== 'todo');
+      // Each value is written only when it differs: every refresh of a card on the belt runs this for each step.
+      setData(li, 'state', s.state);
+      setHidden(join, x.i === 0);
+      setAttr(join, 'aria-hidden', 'true');
+      setData(join, 'filled', s.state !== 'todo');
       setText(mark, STEP_MARK[s.state]);
       setText(name, label);
       // The step's time is drawn again only when what it shows changed (its key, kept on the node): a running step's
@@ -82,12 +84,12 @@
       const extra = x.i === 5 && num(s.followups) && s.followups > 0 ? `, ${s.followups} follow-up${s.followups === 1 ? '' : 's'} filed` : '';
       const why = s.state === 'failed' && x.i === 5 && six.reason ? `: ${six.reason}` : '';
       const said = `${label}: ${STEP_WORD[s.state]}${s.state === 'done' && testTime(s) ? `, ${testTime(s)}` : s.state === 'done' && num(s.sec) ? `, took ${took(s.sec)}` : ''}${why}${extra}`;
-      li.setAttribute('aria-label', said);
+      setAttr(li, 'aria-label', said);
       tip(li, said);
-      if (s.state === 'now') li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current');
+      setAttr(li, 'aria-current', s.state === 'now' ? 'step' : null);
     });
     const at = num(six.at) ? shown.findIndex((x) => x.i === six.at) : -1;
-    ol.setAttribute('aria-label', at >= 0 ? `Steps: ${stepName(shown[at].s)}, step ${at + 1} of ${shown.length}` : 'Steps of this card');
+    setAttr(ol, 'aria-label', at >= 0 ? `Steps: ${stepName(shown[at].s)}, step ${at + 1} of ${shown.length}` : 'Steps of this card');
     return shown.map((x) => x.s);
   }
   // The changed lines no test reached in a test run, from the coverage report its command wrote (the record's
@@ -483,12 +485,25 @@
   }
   // A closed "Show the time of every step" with no steps drawn in it, only its summary (panels/belt.js draws them when it opens): it is
   // hidden as trackDetail's is, when it has no step and no earlier attempt to show.
-  function trackShell(t, card, earlier) {
+  // newest (panels/landed.js, panels/needs.js): given, the shell draws its steps in itself on its first open, from the
+  // card newest(det) gives then (the row's card of the last draw, as a kept shell's own card can be an older one), and
+  // keeps them when it closes: it opens again with what it drew. A panel draws an open one again as trackDetail, and a
+  // closed one as its shell (it draws its steps again on its next open). The row's record of how it was drawn takes the
+  // steps drawn in it (refill), so a kept row of Needs you that did not change stays as it is.
+  function trackShell(t, card, earlier, newest) {
     const det = h('details', 'track-detail');
     det.append(h('summary', null, 'Show the time of every step'));
     if (typeof card === 'string') det.dataset.card = card;
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;
+    if (typeof newest === 'function') {
+      det.addEventListener('toggle', () => {
+        if (!det.open || det.querySelector(':scope > ol.timeline')) return;
+        const c = newest(det), full = trackDetail(c.track, c.card, null, c.earlier, repoOf(c), c.repo, undefined, c.testSkip);
+        full.open = true;
+        refill(det, full);
+      });
+    }
     return det;
   }
 

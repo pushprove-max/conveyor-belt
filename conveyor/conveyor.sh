@@ -107,6 +107,7 @@ cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hou
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'
+cmd decide testaction.sh 'decide <card id> <decision>'
 cmd card testaction.sh 'card [--release <version>] <title> <body>'
 cmd mutate testaction.sh 'mutate <test file> | mutate ask <test file>...'
 cmd test-settings test-settings.sh 'test-settings <what> [<file>] [<value>]'
@@ -122,5 +123,21 @@ cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --co
 cmd testmap testmap.sh 'testmap [build | stop]'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }
+# The Board's Setup box's rules (CONVEYOR_SETUP_KEYS, setupkept() in lib/control.sh): read here and kept from the
+# processes the command starts, so no inner conveyor.sh checks them again. control() checks them under its own lock;
+# the Setup box's pack commands, which take no lock of the records, run whole under it after the check, so a
+# confirmation (`control onboarded`, under that lock) saved meanwhile is never overwritten. Any other command is refused.
+if [ -n "${CONVEYOR_SETUP_KEYS+x}" ]; then
+  # shellcheck disable=SC2034 # read by setupkept() (lib/control.sh)
+  SETUPKEYS=$CONVEYOR_SETUP_KEYS; unset CONVEYOR_SETUP_KEYS
+  case $CMD_RUN:${2:-} in
+    control.sh:*) ;;
+    split-limits.sh:* | pick.sh:models | auto.sh:standing) { . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh"; } || exit 1
+      # shellcheck disable=SC1090 # the script is the table's, named at run time
+      setupthen() { setupkept "$(ctl)" || exit 1; . "$HERE/commands/$CMD_RUN"; }
+      locked setupthen "$@"; exit ;;
+    *) echo "conveyor: CONVEYOR_SETUP_KEYS is for the Board's Setup box's actions, not conveyor.sh $1; nothing changed" >&2; exit 2 ;;
+  esac
+fi
 # shellcheck disable=SC1090 # the script is the table's, named at run time
 . "$HERE/commands/$CMD_RUN"

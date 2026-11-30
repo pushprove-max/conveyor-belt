@@ -299,6 +299,11 @@ export function bootFiles(w, failing = []) {
   }
 }
 
+// jsdom has no ResizeObserver, and arrange() measures a panel again only when one says its head or body resized
+// (#1972). Given to boot() as `extra` (run before the page starts), this stub one keeps each observer in
+// window.observers ({fn, on: the elements it watches}); a test fires one (o.fn([])) where a browser would.
+export const STUB_RO = 'window.observers = []; window.ResizeObserver = class { constructor(fn) { this.fn = fn; this.on = []; window.observers.push(this); } observe(el) { this.on.push(el); } };';
+
 // One page in jsdom. `store` is what an earlier visit left in localStorage; `list` and `extra` stand in for
 // panels/index.js and for panel files of the test's own; `tab` is the tab the address opens (none: the page's own).
 // `session`, when given, is the page's sessionStorage (one a test shares between two pages, or one that throws).

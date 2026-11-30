@@ -19,7 +19,7 @@ const sameNodes = (now, was, msg) => {
   now.forEach((n, i) => assert.equal(n, was[i], `${msg}: node ${i} is a new node`));
 };
 
-// Bug it catches: the identity checks below used deepEqual, which passes when a row is drawn anew as a new node.
+// Bug it catches: the identity checks below used deepEqual, which succeeds when a row is drawn anew as a new node.
 test('sameNodes: a new node drawn the same as the old one is refused', () => {
   const d = boot().document, draw = () => { const dt = d.createElement('dt'); dt.textContent = 'Codex limit'; return dt; };
   const old = draw(), now = draw();

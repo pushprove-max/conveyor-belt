@@ -2,7 +2,7 @@
 // The Board's Time (12-hour or 24-hour) and Date (mm/dd/yyyy or dd/mm/yyyy), set in Customize (issue 458): the times
 // and dates the panels write follow them, and a change shows at once. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { STORE, T0, $, boot, panel, deliver, next, full, saved, clone, issuesP, cases, iso, trackOf, settle } from './dashboard-view.helpers.mjs';
+import { STORE, T0, $, boot, panel, deliver, next, full, saved, clone, issuesP, cases, iso, trackOf, settle, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const SENT = 'conveyor-board-time-sent';  // app.js TIME_SENT_KEY: set once this browser has sent a Time
@@ -125,7 +125,7 @@ test('Needs you: a blocked card\'s open "Every step" follows a change of Time at
   const said = () => [Array.from(det().querySelectorAll(':scope > details.tl-earlier > summary > .board-from'), (x) => x.textContent).join(', ')
     + `, ended: ${det().querySelector(':scope > details.tl-earlier > summary .earlier-reason').textContent}`, det().querySelector(':scope > .tl-total').textContent,
     det().querySelector(':scope > ol.timeline > li .tl-tip').textContent];
-  det().open = true;
+  openEvery(w, det());
   det().querySelector(':scope > details.tl-earlier').open = true;
   assert.deepEqual(said(), ['11:00 AM to 11:20 AM, 20 min, ended: tests failed', '20 min from 11:25 AM to 11:45 AM, 10 min of it in steps',
     'Build: done, 10 min, 11:25 AM to 11:35 AM']);
@@ -149,6 +149,8 @@ test('Needs you: a blocked card\'s open Show output stays open through a change 
   const more = () => panel(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.block-more');
   const opened = () => [more().querySelector(':scope > details.output').open, Array.from(more().querySelectorAll('details.track-detail details.output'), (x) => x.open)];
   more().open = true;
+  // Its steps (each with an output) are drawn only once "Show the time of every step" opens.
+  openEvery(w, more().querySelector('details.track-detail'));
   more().querySelector(':scope > details.output').open = true;
   assert.equal(more().querySelectorAll('details.track-detail details.output').length, 2, `the fixture's steps each have an output: ${more().innerHTML}`);
   assert.deepEqual(opened(), [true, [false, false]]);

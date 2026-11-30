@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the landing pull request's state brought to GitHub's (lib/push.sh prsync), as health reads it, when the
-# one $LANDPR names was closed and another from LANDING merged on GitHub before Conveyor saw it open. Its cases call
+# one $LANDPR names was closed and another from LANDING merged on GitHub before Conveyor saw it open; and the snapshot's
+# pushedCards (lib/snapshot.sh) for the cards of the open one, as /units draws them. Its cases call
 # la_prstub(), la_land(), la_eng() and la_prset(), defined in landas.test.sh: the runner sources every area file.
 # .conveyor/test-links.json links landas.test.sh to this file, so a change to those helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -100,4 +101,28 @@ t_prmergedbefore() {
   la_prset 8 CLOSED 2026-01-03T00:00:00Z
   out=$(loop health | jq -c '[.landingMerged, .landingPr]')
   [ "$out" = '[null,null]' ] || fail "with #8 closed unmerged, #5 merged before that and only a fork's #6 after it, health names a merged pull request: $out"
+}
+# The lines of cards <first> to <last>, each landed and pushed into pull request <pr> at <time>, in one append.
+ps_pushes() { # <first> <last> <pr> <time>
+  local q l=''
+  for ((q = $1; q <= $2; q++)); do
+    l+=$(line "c$q" "$q" picked ok "{\"title\":\"T$q\"}" && line "c$q" "$q" landed ok "{\"sha\":\"$(printf %040d "$q")\",\"product\":false}" \
+      && line "c$q" "$q" pushed ok "{\"sha\":\"$(printf %040d "$q")\",\"pr\":$3,\"time\":\"$4\"}")$'\n' || return 1
+  done
+  locked append "${l%$'\n'}"
+}
+# Bug it catches: /units drew no row for a card of the open landing pull request whose push was over 7 days old, or
+# not among the newest PUSHKEEP pushes, while its header counted it: the snapshot's pushedCards (prRowsOf() reads it)
+# kept only the pushes of the 7 days and then cut them to the newest PUSHKEEP. Cards 1 and 2, pushed first, wait in
+# #8 behind 100 later pushes into it; then the snapshot is made 8 days after the pushes.
+t_prrowsold() {
+  local out q
+  ps_twoprs
+  la_rec ps_pushes 101 200 8 "$(jq -rn 'now + 60 | todate')" || fail "the 100 later pushes into #8 could not be written"
+  q='[.health.landingPr.number, .health.landingPr.cards, ([.pushedCards[] | select(.landed != null)] | length),
+    ([.pushedCards[] | select(.landed != null and (.card | IN("c1", "c2"))) | .card] | sort)]'
+  out=$(loop snapshot --fresh | jq -c "$q")
+  [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "with 102 cards in #8, the snapshot gives no row to cards 1 and 2, pushed before the newest 100: $out"
+  out=$(CONVEYOR_NOW=$(($(date +%s) + 8 * 86400)) loop snapshot --fresh | jq -c "$q")
+  [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "8 days after the pushes into the open #8, the snapshot gives its cards no row: $out"
 }

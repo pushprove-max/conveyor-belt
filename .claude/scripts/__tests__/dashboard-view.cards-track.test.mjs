@@ -454,7 +454,7 @@ test("a card's steps are bars in order on one time axis, the set-up folded, a re
     { name: 'issue not closed', state: 'failed', sec: 5, at: at(2800), why: 'permission denied' }, { name: 'follow-ups filed', state: 'done', sec: 9, at: at(2809), n: 4 }];
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records: done });
   deliver(w, data);
-  const landed = Array.from(panel(w, 'landed').querySelectorAll('.timeline > li.tl-item'));
+  const landed = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item'));
   assert.deepEqual(landed.slice(-5).map((li) => li.querySelector('.tl-label').textContent), ['Tests', 'Land', 'Push', 'Issue not closed', 'Follow-ups filed (4)'], 'the filing with its count');
   assert.equal(landed[landed.length - 2].querySelector('.tl-tip').textContent, 'Issue not closed: failed, 5 s, 11:46 AM to 11:46 AM: permission denied', 'the failed close with its reason');
   assert.ok(landed.every((li) => li.dataset.state !== 'now' && !li.hasAttribute('aria-current')), 'a landed card has no step in progress');
@@ -490,7 +490,7 @@ test("a judge's bar shows the judge's own seconds, and the time in steps counts 
   const data = full();
   data.panels.landed.data.cards[0].track = trackOf('++++++', '', { at: null, since: null, records });
   deliver(w, data);
-  const judge = Array.from(panel(w, 'landed').querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Judge'));
+  const judge = Array.from(openEvery(w, panel(w, 'landed').querySelector('details.track-detail')).querySelectorAll('.timeline > li.tl-item')).find((li) => li.querySelector('.tl-label').textContent.startsWith('Judge'));
   assert.equal(judge.querySelector('.tl-dur').textContent, '4 min', 'the judge bar of a judge record with sec 290');
   // 1180 s from the pick-up to the landing, 1000 s of it in steps (the judge's 290 s within the review's 300 s).
   assert.equal(panel(w, 'landed').querySelector('.tl-total').textContent, '19 min from 11:00 AM to 11:19 AM, 16 min of it in steps', 'the total of a judge with sec 290 inside a review of 300');

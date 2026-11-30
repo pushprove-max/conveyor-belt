@@ -64,17 +64,16 @@
 #   built before the owner's yes; the Foreman releases it (conveyor.sh control release) once the owner says yes. A fix
 #   issue (a `## What happens now` section or a `bug` label) with no `## Cause` section is refused first (no_cause); an
 #   issue with a `## What to build` section and no `## Design` section is refused next (no_design), then an issue whose `## Done when` section asks a doc or the brief for a flat rule (no, never, only, every, all, nothing, none, always) with no `Exceptions:` line in its `## Design` section (no_exceptions), and after that an issue filed by `issue create` (or `new`), `ask <project> testissue`, `conveyor.sh testissue` or another filing command that carries a body or posts fields, or a curl or wget body written in the command, to an issues list, with no line `Benefit: <text>` or `Guards: <text>` (no_benefit), and last such an issue with no `## Done when` section that holds a `- <text>` bullet (no_donewhen).
-#   filing, before the command runs, marks every record (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to start them held
-#   (another project's too, as the command may file there) (conveyor.sh control start held), so an issue is held from its first sight, however long the command runs on;
-#   when a record cannot be set, or the command is to run in the background, the command is refused. filed holds every
+#   filing, before the command runs, marks each record the command files in and no other project's (filing-target.sh filing_recs: the record of its -R or --repo repository or of the issues list it posts to, else of the checkout it runs in after its `cd` commands; a command whose project cannot be read is refused when the host file has two or more records) (conveyor.sh control filing on: its loop holds a follow-up too) and sets each whose new issues start in the queue to start them held
+#   (conveyor.sh control start held), so an issue is held from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the command is refused, naming each record, its main and why (filing_bad). filed holds every
 #   issue the command's output links (github.com/<owner>/<name>/issues/<n>, but not one in an example line of gh's help text, which starts with "$ ") in the record whose main checkout's GitHub
-#   repository is <owner>/<name> (read on the host file's ssh host for a main not on this machine), else the record named <name> whose main's repository cannot be read, letter case aside (lib.sh record_of; filing needs no lookup,
-#   as it sets every record), unless it was released or held already, or is an older issue opened in the queue (conveyor.sh control adopt; control hold in a
+#   repository is <owner>/<name> (read on the host file's ssh host for a main not on this machine), else the record named <name> whose main's repository cannot be read, letter case aside (lib.sh record_of, which filing_targets uses
+#   too), unless it was released or held already, or is an older issue opened in the queue (conveyor.sh control adopt; control hold in a
 #   record whose engine has no adopt), so a release given before filed runs stays, and tells the Foreman which it holds, which were released and which were older; then it sets back to
 #   the queue each record a filing set to held, and takes each mark off (lib.sh unmark), once no other filing, of any Foreman, is in flight (SF, below), which
 #   holds every open issue opened while it was held, a follow-up too (conveyor.sh control start queue filed), so an
 #   issue the output does not link (`gh issue create ... | grep -oE '[0-9]+$'`) is held too, and one released already
-#   stays released. An output that links fewer issues than the command has `issue create` calls is told to the Foreman,
+#   stays released; of the records it could not set back, the Foreman is asked to set by hand only this filing's (filing_left). An output that links fewer issues than the command has `issue create` calls is told to the Foreman,
 #   who holds the issue it filed at once; in a record that started new issues held before the filing began, filed
 #   then holds every open issue opened since, a follow-up too (conveyor.sh control adopt since). The
 #   research lane (lanes/research.sh) runs these two as well, with CONVEYOR_LANE=research and its own folder as $FD, so an issue it files starts held too.
@@ -623,7 +622,7 @@ context_state() {
 # ends there, before the shim looks for the engine.
 files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
 # filing_read, no_cause, no_design, no_exceptions, no_benefit and no_donewhen, and their refusals NO_CAUSE, NO_DESIGN, NO_EXCEPTIONS, benefit_refusal and donewhen_refusal: filing-cause.sh (no_donewhen and donewhen_refusal in filing-donewhen.sh, no_exceptions and NO_EXCEPTIONS in filing-exceptions.sh, which it sources).
-. "$FHERE/filing-cause.sh" || exit 1
+. "$FHERE/filing-cause.sh" && . "$FHERE/filing-target.sh" || exit 1 # filing_targets, filing_bad, filing_left: filing-target.sh
 # Every Foreman of the host file, and every lane's filer, files against the same records, so what filing set held is
 # kept in one list for all ($SF/held, beside the host file), and each filing in flight adds a line to $SF/in (the
 # session filing, the folder of the Foreman or filer filing, whole, the Bash call's id and the time it was added in epoch
@@ -631,7 +630,7 @@ files() { jq -e -f "$FHERE/files.jq" <<<"$1" >/dev/null 2>&1; }
 # filed ends its own filing and no other): a filing that finds a record held by another's still in flight has set
 # nothing, and only the last filing to end starts them in the queue again (queue_again). No shared lock: it is refused.
 filing() {
-  local in recs repo main c s bad=() kept=() sl
+  local in recs repo main c rc s bad=() kept=() sl
   in=$IN
   if foreman "$SID" && filing_read "$in"; then
     if no_cause; then deny "$(cause_refusal)"; return 0; fi
@@ -642,23 +641,24 @@ filing() {
   # the queue again before it files any, and its output links none, so nothing it files would be held.
   ! jq -e '.tool_input.run_in_background == true' <<<"$in" >/dev/null 2>&1 \
     || { deny "Not run: a command that files an issue runs in the background, so the issues it files would not be held. Run it again in the foreground."; return 0; }
+  # Only the records the command files in, no other project's; one whose project cannot be read is refused (filing_recs).
+  recs=$(records 2>&1) || { bad+=("every record (${recs##*$'\n'})"); recs=''; }
+  [ -z "$recs" ] || recs=$(filing_recs "$in" "$recs") || { deny "Not run: the project this command files an issue in could not be read (${recs:0:400}), so the hook cannot set only that project's new issues to start held. File each issue with gh issue create, in its project's checkout or with -R <owner>/<name>, and with no expansion in its options."; return 0; }
   mkdir -p "$SF" && exec {sl}>>"$SF/lock" && flock -w 300 "$sl" && ends && touch "$SF/held" && printf '%s\t%s\t%s\t%s\n' "$SID" "$FD" "$TID" "$(filing_now)" >> "$SF/in" \
     || { deny "Not run: the filing lock ($SF/lock) was not had, so new issues could not be set to start held, and an issue you file could be built before the owner's yes. Try again; if it fails again, tell the owner."; return 0; }
-  # Every record, not only the Foreman's own: the command may file in another project (`gh issue create -R`), and
-  # that issue must be held from its first sight too.
-  recs=$(records 2>&1) || { bad+=("every record (${recs##*$'\n'})"); recs=''; }
   while IFS=$'\t' read -r repo main; do
     [ -n "$repo" ] || continue
-    c=$(ask "$repo" "$main" control 2>&1 | tail -n 1)
-    s=$(jq -r '.start // empty' <<<"$c" 2>/dev/null)
+    c=$(ask "$repo" "$main" control 2>&1); rc=$?
+    s=$(jq -r '.start // empty' <<<"${c##*$'\n'}" 2>/dev/null)
     # Marked first, held or not, listed in $SF/held or not (one a failed Queue left listed may be unmarked by hand since):
     # the loop's own hold passes over a follow-up while the record is not (lib.sh mark).
-    { [ "$s" = held ] || [ "$s" = queue ]; } && c=$(mark "$repo" "$main") || { bad+=("$repo (${c##*$'\n'})"); continue; }
+    { [ "$s" = held ] || [ "$s" = queue ]; } || { [ "$rc" != 0 ] || c+=$'\n'"its start mode is not held or queue: ${c##*$'\n'}"; filing_bad "$repo" "$main" "$c" "$rc" 'conveyor.sh control'; continue; }
+    c=$(mark "$repo" "$main") || { filing_bad "$repo" "$main" "$c" "$?" 'conveyor.sh control filing on'; continue; }
     # Listed (held by a filing): queue_again sets it back. Else held already (the owner's Held): filed holds what the command files there (lib.sh kept_file).
     if grep -qxF -- "$repo" "$SF/held"; then [ "$s" = held ] && continue; elif [ "$s" = held ]; then kept+=("$repo"); continue; fi
     if c=$(ask "$repo" "$main" control start held 2>&1); then
       grep -qxF -- "$repo" "$SF/held" || printf '%s\n' "$repo" >> "$SF/held"
-    else bad+=("$repo (${c##*$'\n'})"); fi
+    else filing_bad "$repo" "$main" "$c" "$?" 'conveyor.sh control start held'; fi
   done <<<"$recs"
   exec {sl}>&-
   [ ${#kept[@]} = 0 ] || [ ${#bad[@]} != 0 ] || kept_put "${kept[@]}" || bad+=("${kept[*]} (the list $(kept_file) could not be written)")
@@ -702,7 +702,7 @@ queue_again() {
 }
 
 filed() {
-  local in ev recs gh repo main c='' rc h r o n nums left made unlinked='' said=() freed=() old=() bad=()
+  local in ev recs gh repo main c='' rc h r o n nums left lo FILING_OWN FILING_OTHER made unlinked='' said=() freed=() old=() bad=()
   in=$IN
   files "$in" || return 0
   ev=$(jq -r '.hook_event_name // "PostToolUse"' <<<"$in")
@@ -730,8 +730,8 @@ filed() {
       else bad+=("${nums// /, } of $repo (${c##*$'\n'})"); fi
     fi
   done < <(awk '{ print $1 }' <<<"$n" | uniq)
-  # Only once every issue is held do the records start new issues in the queue again.
-  left=$(queue_again | paste -sd' ' -)
+  # Only once every issue is held do the records start new issues in the queue again. Of those left held, the Foreman sets back only this filing's (filing_left).
+  left=$(queue_again | paste -sd' ' -); filing_left "$in" "$recs" "$left"; lo="${FILING_OTHER:+New issues of $FILING_OTHER, which another filing set held, start in the queue again when the next filing ends: change nothing there.}"
   # An output that links fewer issues than the command has `issue create` calls (`gh issue create ... | grep -oE '[0-9]+$'`
   # links none; one linked issue does not cover the others) does not tell which issue was filed: say so, so the Foreman
   # holds it at once, as nothing else can know it is held. With no link at all, files.jq (--arg strict) must read a filing.
@@ -745,10 +745,10 @@ filed() {
   fi
   # A record held before the filing began (lib.sh kept_file): with an output that does not link each issue, what it filed there is held.
   if [ -n "$unlinked" ]; then mapfile -t -O "${#bad[@]}" bad < <(kept_hold "$recs"); else rm -f "$(kept_file)"; fi
-  if [ ${#bad[@]} != 0 ] || [ -n "$left" ]; then
-    jq -cn --arg r "${unlinked}${bad[*]:+Not held in Conveyor: ${bad[*]}. Hold each issue you filed (conveyor.sh control hold <issue>, in its record) unless the owner has said yes to it. }${left:+The filing left $left as it set them: in each, take its mark off (conveyor.sh control filing off), and set new issues back to the queue (conveyor.sh control start queue) unless the owner set them held.}" '{decision: "block", reason: $r}'
-  elif [ -n "$unlinked" ] || [ ${#said[@]} != 0 ] || [ ${#freed[@]} != 0 ] || [ ${#old[@]} != 0 ]; then
-    jq -cn --arg e "$ev" --arg c "${unlinked}${said[*]:+Held in Conveyor (${said[*]}): not built until you release it (conveyor.sh control release <issue>, in its record), which you do only once the owner has said yes to it. }${freed[*]:+Not held, as released already (${freed[*]}). }${old[*]:+Not held, as opened before this filing or in the queue, not by this command: left as it was (${old[*]}).}" \
+  if [ ${#bad[@]} != 0 ] || [ -n "$FILING_OWN" ]; then
+    jq -cn --arg r "${unlinked}${bad[*]:+Not held in Conveyor: ${bad[*]}. Hold each issue you filed (conveyor.sh control hold <issue>, in its record) unless the owner has said yes to it. }${FILING_OWN:+The filing left $FILING_OWN as it set them: in each, take its mark off (conveyor.sh control filing off), and set new issues back to the queue (conveyor.sh control start queue) unless the owner set them held. }$lo" '{decision: "block", reason: $r}'
+  elif [ -n "$unlinked" ] || [ ${#said[@]} != 0 ] || [ ${#freed[@]} != 0 ] || [ ${#old[@]} != 0 ] || [ -n "$lo" ]; then
+    jq -cn --arg e "$ev" --arg c "${unlinked}${said[*]:+Held in Conveyor (${said[*]}): not built until you release it (conveyor.sh control release <issue>, in its record), which you do only once the owner has said yes to it. }${freed[*]:+Not held, as released already (${freed[*]}). }${old[*]:+Not held, as opened before this filing or in the queue, not by this command: left as it was (${old[*]}). }$lo" \
       '{hookSpecificOutput: {hookEventName: $e, additionalContext: $c}}'
   fi
 }

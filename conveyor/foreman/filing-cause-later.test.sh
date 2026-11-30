@@ -271,6 +271,24 @@ local nb="gh issue create --label bug --body-file nob.md --title \"Bene\\"$'\n'"
 out=$(hook "$nb")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("Benefit"))' <<<"$out" >/dev/null \
   || fail "a body file with no Benefit line was not refused when the title splits 'Benefit:' with a line continuation; command: $(printf '%q' "$nb"); output: $out"
+# Bug caught: nohere kept each line continuation as written, so a title `"Fix the cache\<newline>Benefit: example"`,
+# which Bash joins into one line, gave the body file the `Benefit:` line it lacks at the start of a line.
+nb="gh issue create --label bug --body-file nob.md --title \"Fix the cache\\"$'\n'"Benefit: example\""
+out=$(hook "$nb")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("Benefit"))' <<<"$out" >/dev/null \
+  || fail "a body file with no Benefit line was not refused when a line continuation in the title puts 'Benefit:' on a new line; command: $(printf '%q' "$nb"); output: $out"
+# Bug caught (E1): with a body file and no body option, inline_bodies read all the command's text and let any quote open
+# the body, so a title (one quoted part, two parts joined by a continuation, or with `--body-file - < nob.md`) gave the
+# file its `Benefit:` line. gh files the file alone. Bug caught (E2): a title `"$(printf ...)"` whose inner quote was
+# taken as its end gave a `--body 'Benefit: example'` that inline_bodies read as a real body option.
+for nb in "gh issue create --label bug --body-file nob.md --title \"Benefit: example\"" \
+  "gh issue create --label bug --body-file nob.md --title \"\$(printf '%s' \" \\"$'\n'"--body 'Benefit: example' \")\"" \
+  "gh issue create --label bug --body-file nob.md --title \"Fix the cache \"\\"$'\n'"\"Benefit: example\"" \
+  "gh issue create --label bug --body-file - --title 'Benefit: example' < nob.md"; do
+  out=$(hook "$nb")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("Benefit"))' <<<"$out" >/dev/null \
+    || fail "a body file with no Benefit line was not refused when only the title has 'Benefit:'; command: $(printf '%q' "$nb"); output: $out"
+done
 }
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.

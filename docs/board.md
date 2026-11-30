@@ -305,7 +305,9 @@ is.
 - **Retry fresh and Change Done-when.** A blocked split part ("Split part of #<umbrella>") also has these two.
   **Retry fresh** asks once, then runs `conveyor.sh retry <card id> --fresh`: a new card builds the part from nothing.
   A part that waits on a sibling part that was shut without landing has no **Retry fresh**. Its **Retry** retries
-  that sibling, and the part then waits on the sibling again.
+  that sibling, and the part then waits on the sibling again. When the build machine does not say whether a part
+  waits on a sibling, the part has no **Retry fresh**. This can occur when a separate build machine has an older
+  engine: update the engine there to get **Retry fresh** back.
   **Change Done-when** has a box for the part's new Done-when items. Put one item on each line, starting with a dash
   and a space. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
   stays blocked: use **Retry** or **Retry fresh** to build it against the new items. When the Board or the build
@@ -466,7 +468,9 @@ the Rules tab, with the same name and the rules of that group:
 6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
-Rules tab. The default is already selected, also when the rule has another value now. To keep the default, click the
+Rules tab. The default is already selected. There is one exception: when the project's control record marks no rule
+as set, a rule that has a value other than its default shows its value now, and **Next** keeps that value. In a
+review of new rules, the default is selected also when the rule has another value now. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
 **Start from a preset or a project**, at the top of the setup, lists **None: the defaults**, the other projects on
@@ -480,7 +484,7 @@ that project's values in place of the defaults. When that project's **Test step*
 Test step runs tests** is already On in this project, and the setup does not ask that rule, **Test step** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
-with it. A rule that the other project does not have shows its default. A rule that has the same value in both
+with it. A rule that the other project does not have shows the same value as with **None: the defaults**. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Settings by card group**
 is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
 off for a suite machine shown from the project until it is saved. Account, Review
@@ -490,7 +494,8 @@ The Judge's **May decline as a rare case** switches are not part of its default:
 that level off.
 A rule is set when the build machine saves your choice, or when you click **Keep this value**. **Next** sets each rule
 of the step that is not set yet to the value shown: the value of the preset or the project picked under **Start from
-a preset or a project**, else its default, else its value now. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
+a preset or a project**, else its value now in the exception above, else its default, else its value now. A click
+on the selected choice keeps the same value. Then it shows the next step. On the last step it is **Finish**. The footer says how many rules are set.
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
@@ -521,6 +526,11 @@ this repository yet**. Its **Set up** button shows the setup again and moves the
 of the first panel. When a newer Conveyor has a
 rule that you did not set, the setup does not show by itself. A line on the Rules tab says **<n> new rules to review**. Its
 **Review** button shows the setup, titled **New rules for <owner/repo>**, with only the steps that hold the new rules.
+The Setup box changes only the rules it asks. A rule that you set before keeps its value, also when you pick a preset
+or a project under **Start from a preset or a project**. When the control record marks a rule as set while the setup
+is open, for example after a setup on another page or `conveyor.sh control onboarded`, the setup stops asking that
+rule and keeps the step that it shows. The build machine refuses a change from the setup to a rule that
+is already set, and the setup shows its reason, such as **land-as is already set; the setup does not change it**.
 
 On a phone, each rule's controls are below its name and help, and the steps wrap.
 

@@ -3,7 +3,7 @@
 # release <card id>...` and `shut <card id>`. The card is an entry of $TACARDS (testcard(), lib/testaction.sh), and the
 # pick (testpick()) reads that record under the lock of it: a card held here is passed over by the pick that comes
 # after, and a card shut here is not there for it to take. Also the Board's answer to a card with no GitHub issue that
-# waits for the owner's yes (cardyes()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
+# waits for the owner's yes (cardyes()), and the owner's decision on a review follow-up (carddecide()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
 # after lib/testaction.sh.
 # One lock, one write, all or nothing: with any card id of the list not fit for the action, nothing changes. A card id
 # names an entry by its id or by its card. hold: an entry that waits to be picked; release: an entry that is held; shut:
@@ -146,4 +146,58 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
     exec {lock}>&-
   fi
   echo "conveyor: card $1: ${2%%:*} is on its card"
+}
+# `conveyor.sh decide <card id> <decision>` (#1969): the owner's decision on what a review follow-up (an entry of
+# TACARDS of the kind followup, cardkind() of lib/cardlanes.sh: the follow-up label of fufile(), lib/fufile.sh, and no
+# split part) blocked on, which the Foreman records for it. It goes at the
+# end of the entry's body, the card's stand-in issue (testcardissue(), lib/testaction.sh), under a heading that names
+# its time, the first one after DECIDENOTE, so its next card (`retry <card id> [--fresh]`, or its first pick) is built
+# and reviewed with it. Each line of the decision is quoted (`> `), so no reader of the body takes the owner's text for
+# a marker or a heading of its own (cardkind()'s `Release fix:`, DEPS's `Depends on:`, a `## Done when` or DECIDEHEAD
+# line), and the card keeps its kind and scope after a decision. Bug: the Foreman could write the decision only into the parent issue, which a follow-up never
+# reads, and the card built from its finding alone. Runs on a follow-up not picked yet, given back, blocked or shut by
+# the owner; refused, naming its state (tcfixed(), lib/partwait.sh), for one in flight, landed or closed as already done,
+# its entry trimmed from TACARDS after it landed (tcput(), lib/testaction.sh) among them.
+# Under the records' lock, as partamend() is, and TACARDS.lock from the read of the entry to its write, so no card
+# picks it in between. Exit 2 and a line when refused; 1 when a record does not read or is not written. Nothing changes then.
+DECIDEHEAD='## Owner decisions'
+DECIDENOTE='Scope: the Findings section above is the review finding, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and a finding differ, do what the decision says.'
+carddecide() { # <card id> <decision>
+  [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] && [[ -n ${2//[[:space:]]/} ]] \
+    || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
+  local lock rc=0
+  mkdir -p "$TESTACTS" 2>/dev/null
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
+  carddecideon "$1" "$2" || rc=$?
+  exec {lock}>&-
+  return $rc
+}
+carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
+  local rec ent why cur at
+  if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
+  ent=$(tcentry "$1" "$rec") || return 1
+  # An entry the engine trimmed (tcput(), lib/testaction.sh) after its card landed: its card lines name the state.
+  if [ "$ent" = null ]; then
+    why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+    [ -z "$why" ] || { echo "conveyor: card $1 $why; a decision is kept only for a follow-up that is blocked, shut or not picked yet; nothing changed" >&2; return 2; }
+  fi
+  why=$(jq -r --arg c "$1" --arg fu "$FOLLOWUP" "$CARDKIND"'if . == null then "is in no entry of the record of the cards with no GitHub issue"
+    elif cardkind($fu) != "followup" then "is no review follow-up (its kind is \(cardkind($fu))): a decision is kept only on an entry with the \($fu) label that is no split part"
+    elif $c != .id and $c != .card then "is no longer the follow-up'"'"'s card: its card is \(.card); decide on that card"
+    elif (.id | type) != "string" or (.body | type) != "string" then "has an entry with no id or no body"
+    else "" end' <<<"$ent") || return 1
+  [ -z "$why" ] || { echo "conveyor: card $1 $why; nothing changed" >&2; return 2; }
+  cur=$(jq -r '.card // "" | strings' <<<"$ent")
+  if [ -n "$cur" ]; then
+    why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
+    [ -z "$why" ] || { echo "conveyor: card $1 $why; a decision is kept only for a follow-up that is blocked, shut or not picked yet; nothing changed" >&2; return 2; }
+  fi
+  at=$(clock)
+  jq -c --arg e "$(jq -r .id <<<"$ent")" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg n "$DECIDENOTE" '{cards: map(if .id == $e then
+      .body = ((.body | sub("\n+\\z"; "")) + (if .body | split("\n") | index([$h]) then "" else "\n\n" + $h + "\n\n" + $n end)
+        + "\n\n### The owner'"'"'s decision of " + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n") else . end)}' <<<"$rec" > "$TACARDS.new" \
+    && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
+  echo "conveyor: card $1 keeps the owner's decision of $at: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $1 --fresh\`)"
 }

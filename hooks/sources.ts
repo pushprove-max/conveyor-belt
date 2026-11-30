@@ -83,7 +83,9 @@ export type Live = { action: string; turns: number | null; lastOutputAt: number 
 // notPriced, how many are not (null and 0 from a snapshot that does not give them); estimate, true when a step is
 // priced as an estimate (its usage was read only in part, or not at all).
 export type Priced = { usd: number | null; usdKnown: number | null; notPriced: number; estimate: boolean }
-export type Belt = Card & Times & Priced & { step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null }
+// waits: on a row of a card in the open landing pull request of Land as pr (prRowsOf(): such a card is off
+// the belt), "Waiting for pull request #<n> to merge"; else absent.
+export type Belt = Card & Times & Priced & { step: string; review: number | null; of: number | null; stepAt: number | null; model: string | null; tokens: number | null; reading: boolean; atEnd: boolean; parent: number | null; umbrella: number | null; reviews: Review[]; track: Track | null; metrics: Metrics | null; live: Live | null; waitsOn: Card | null; waits?: string | null }
 // room: why the machine holds it back ("waiting for a machine slot: ..."), "" when it does not. release: the version
 // of the release it waits for while the release limit keeps it off the belt, "" when it does not.
 export type Queued = Ref & { priority: string; followup: boolean; retried: boolean; parent: number | null; umbrella: number | null; room: string; release: string }
@@ -119,8 +121,10 @@ export type Landed = Card & Times & Priced & { closed: boolean; at: number | nul
 // loop's count of its cards that wait and do no work, on another card or for main to change (health.waitingCount;
 // while behind, recordsNow's, the loop's count now, when it has one); null when the snapshot does not say. testSkip:
 // the project's rule Skip the Test step (the snapshot's testSkip), null when the snapshot does not say (an older
-// engine): true leaves the Test column out of its BUILD MATRIX (matrixTable()).
-export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; testSkip?: boolean | null }
+// engine): true leaves the Test column out of its BUILD MATRIX (matrixTable()). landingPr: the number of the open
+// landing pull request of Land as pr (landingPrOf()), absent with none; prWait: how many cards wait in it (its card
+// count, never fewer than prRows); prRows: the rows of those cards for the BUILD MATRIX (prRowsOf()).
+export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; testSkip?: boolean | null; landingPr?: number; prWait?: number; prRows?: Belt[] }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
@@ -342,6 +346,35 @@ const pushOf =(repo: string, h: any): Push => {
     last: l && typeof l === 'object' ? { at: time(l.time), by: one(l.by), started: l.started !== false, why: one(l.why), sha: one(l.sha), ok: l.ok === true, ahead: num(l.ahead), check: one(l.check), log: one(l.log) } : null,
   }
 }
+// The open landing pull request of Land as pr, the snapshot's health.landingPr ({number, url, merge, cards, carried},
+// null with none open; the Board's Merge reads it): its number when it is an object with a whole number above 0 and no
+// merged time, with its card count (cards, a whole number, else 0) and the ids of the cards it carried from one closed
+// unmerged (carried: none given, from an older engine, is []), else null (none, or a shape not read: carried that is
+// not a list of ids).
+const landingPrOf = (h: any): { number: number; cards: number; carried: string[] } | null => {
+  const p = h?.landingPr
+  const carried = p?.carried ?? []
+  return p && typeof p === 'object' && Number.isInteger(p.number) && p.number > 0 && (p.merged ?? null) === null
+    && Array.isArray(carried) && carried.every((c: unknown) => typeof c === 'string' && c !== '')
+    ? { number: p.number, cards: Number.isInteger(p.cards) && p.cards > 0 ? p.cards : 0, carried } : null
+}
+// The cards whose commit waits in that pull request until the owner merges it: the snapshot's pushedCards whose pushed
+// line names it (pr), or that it carried from one closed unmerged (their pushed line names that one). They are off the
+// belt (a card on it in Push still owes its push), so each is a row of its own at step push, its Push waiting (‖),
+// with the title, times, cost and track of its landed entry: the one landed lists (today's), else the one the
+// snapshot gives in the pushedCards entry (landed). With no track, the steps before Push are not known, so not drawn as done.
+const prRowsOf = (j: any, pr: { number: number; carried: string[] }, card: (x: any) => Card): Belt[] => {
+  const seen = new Set<string>(), n = pr.number
+  return (Array.isArray(j.pushedCards) ? j.pushedCards : []).filter((p: any) => p && typeof p === 'object' && (p.pr === n || pr.carried.includes(p.card)) && one(p.card) && !seen.has(p.card) && seen.add(p.card))
+    .map((p: any): Belt => {
+      const l = j.landed.find((x: any) => x.card === p.card) ?? (p.landed && typeof p.landed === 'object' && p.landed.card === p.card ? p.landed : {})
+      const t = trackOf(l.track) ?? trackOf({ steps: STEP_NAMES.map(name => ({ name, state: 'todo' })) }), priced = pricedOf(l)
+      return { ...card({ ...l, card: p.card, issue: p.issue }), ...timesOf(l), step: 'push', review: null, of: null, stepAt: null, model: null, tokens: null, ...priced,
+        reading: priced.usd !== null || priced.usdKnown !== null, atEnd: false,
+        parent: parentOf(l), umbrella: umbrellaOf(l), reviews: [], track: t && { ...t, steps: t.steps.map((st, i) => (i === 5 ? { ...st, state: 'now' as const } : st)) },
+        metrics: null, live: null, waitsOn: null, waits: `Waiting for pull request #${n} to merge` }
+    })
+}
 // One record's snapshot. null: it is not the object `conveyor.sh snapshot` prints, so nothing of it is shown.
 // retried: the cards the live feed's last retried line of the host names (given back by a retry or a Hold: a snapshot
 // can come long after it), whose Foreman's note that ended.
@@ -359,12 +392,13 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     const foreman = retried.includes(one(x.card)) ? null : noteOf(x.foreman)
     return { ...card(x), ...timesOf(x), yes: false, text: one(x.reason), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), foreman }
   })
+  const lp = landingPrOf(j.health), pr = lp && { ...lp, rows: prRowsOf(j, lp, card) }
   return {
     loop: { repo, state: one(j.health?.state), reason: one(j.health?.reason), loop: typeof j.health?.loop === 'boolean' ? j.health.loop : null, building: num(j.health?.building),
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
       onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length,
-      testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null },
+      testSkip: typeof j.testSkip === 'boolean' ? j.testSkip : null, ...(pr ? { landingPr: pr.number, prWait: Math.max(pr.cards, pr.rows.length), prRows: pr.rows } : {}) },
     needs: [
       ...j.needsYou.waiting.map((x: any): Need => ({ ...card(x), ...timesOf(x), yes: true, text: one(x.sentence), since: time(x.since), parent: parentOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics) })),
       ...blocked.filter((n: Need) => !n.foreman || n.foreman.ask),
@@ -1570,20 +1604,23 @@ const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
 }
 
 // The step marks of the matrix, as its legend reads: a step the card did not reach, skipped (Fix after a GO) or still
-// to come, is the dim `·`. The current step of a card that waits on another card (its waitsOn) is `‖` (WAIT_MARK).
+// to come, is the dim `·`. The current step of a card that waits on another card (its waitsOn), or for the landing pull
+// request to merge (its waits), is `‖` (WAIT_MARK).
 const WAIT_MARK: Seg = { t: '‖', c: C.work }
 const MARK: Record<Step['state'], Seg> = { done: { t: '✓', c: C.ok }, now: { t: '▶', c: C.work, b: true }, failed: { t: '✗', c: C.you, b: true }, skipped: { t: '·', d: true }, todo: { t: '·', d: true } }
 // A card with no track (an older engine) has only its step: the steps before it done, the ones after not reached.
 const STEP_AT: Record<string, number> = { build: 0, review: 1, fix: 2, tests: 3, landing: 4, push: 5, issue: 5 }
-const markOf = (b: Belt) => (st: Step['state']): Seg => (st === 'now' && b.waitsOn ? WAIT_MARK : MARK[st])
+const markOf = (b: Belt) => (st: Step['state']): Seg => (st === 'now' && (b.waitsOn || b.waits) ? WAIT_MARK : MARK[st])
 const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st => st.state)
   : STEP_NAMES.map((_, i) => { const at = STEP_AT[b.step]; return at === undefined || i > at ? 'todo' : i < at ? 'done' : 'now' }))
 // While the snapshot is behind, the count is loop.json's now; when that is unknown, health.building, then the belt's
 // cards that take a slot (not those in Push), as in the head of ON THE BELT: never 0 for a count nobody knows. The
 // loop's count of cards that wait follows, `· 2 waiting`, when it is above 0 and `wait` is on; with no count, none is shown.
+// Then, with `wait` on, the count of its cards that wait for the landing pull request (prWait), `· 2 wait for PR #1962`,
+// when it is above 0: they are off the belt, so not counted as building.
 const slotsOf = (l: Loop, wait = true) => {
   const n = l.behind ? l.now ?? l.building ?? l.onBelt - l.landing : l.building ?? l.onBelt
-  return `${l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`}${wait && l.waiting ? ` · ${l.waiting} waiting` : ''}`
+  return `${l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`}${wait && l.waiting ? ` · ${l.waiting} waiting` : ''}${wait && l.prWait && l.landingPr ? ` · ${l.prWait} wait for PR #${l.landingPr}` : ''}`
 }
 // A text with its waiting part (text(true)) where it fits `room` columns whole, else the text with none (text(false)):
 // the waiting part goes first, so a narrow pane shows the project, its slots and the legend as before it was added.
@@ -1628,11 +1665,12 @@ const matrixTable = (s: State, cards: Belt[], w: number, testSkip: boolean): Lin
   ]
 }
 // BUILD MATRIX: a matrix for each project with cards on the belt, its name and slots on the right; every other project
-// one dim line. With no card on the belt, the first project's head and one dim line.
+// one dim line. With no card on the belt, the first project's head and one dim line. A project's cards that wait in its
+// landing pull request (its prRows) follow its belt's cards.
 export const matrixModel = (s: State, snap: Snap, w: number): Line[] => {
   const own = snap.own ?? ''
   const groups = [...snap.loops].sort((a, b) => Number(b.repo === own) - Number(a.repo === own))
-    .map(l => ({ l, cards: snap.belt.filter(b => (b.repo || own) === l.repo) }))
+    .map(l => ({ l, cards: [...snap.belt.filter(b => (b.repo || own) === l.repo), ...(l.prRows ?? [])] }))
   const full = groups.filter(g => g.cards.length), idle = groups.filter(g => !g.cards.length)
   // section() (spread) drops a right side wider than w - 3 whole.
   const right = (l: Loop) => withWait(w - 3, wait => `${l.repo} · ${slotsOf(l, wait)}`)
