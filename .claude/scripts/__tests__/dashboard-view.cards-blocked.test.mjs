@@ -255,7 +255,10 @@ test('a number counts from the value shown to the new one', () => {
   deliver(w, full());
   const figure = () => panel(w, 'cost').querySelector('[data-figure="today"] .num');
   assert.equal(figure().textContent, '$4.25', 'the first value is shown at once');
-  assert.equal(w.frames.length, 0);
+  // The frame the first draw asked for is the layout's own round (each panel measured again at its new width), not a
+  // count: run, it leaves the value as it is.
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(figure().textContent, '$4.25', 'the first value does not count up');
   const data = full();
   data.panels.cost.data.cards.todayUsd = 6.25;
   next(w, data);

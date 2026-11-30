@@ -14,6 +14,8 @@ test('under reduced motion nothing animates', () => {
   expand(w, 'cost');  // collapsed, Cost is not drawn until it opens
   assert.equal(w.document.documentElement.dataset.motion, 'off');
   deliver(w, full());
+  // The round the first draw queued (each panel measured again at its new width and with its grip shown): no motion.
+  while (w.frames.length) w.frames.shift()();
   const data = full();
   data.panels.cost.data.cards.todayUsd = 9;
   next(w, data);
@@ -451,6 +453,55 @@ test('a resize of the window cuts a panel to its length again at the height its 
   while (w.frames.length) w.frames.shift()();
   assert.equal(body.style.maxHeight, at(45), 'cut again after its fifth row, now taller');
   assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23');
+});
+
+// On the belt with 23 cards, each card rowH() px tall from the top of its body (two columns wide: 20 px; one column
+// wide, its rows wrap: 45 px), and its body drawn at its maxHeight. No ResizeObserver: no observer queues a round.
+function beltRows() {
+  const w = boot();
+  const belt = () => panel(w, 'belt'), body = () => belt().querySelector('.panel-body');
+  const rowH = () => (/span 2$/.test(belt().style.gridColumn) ? 20 : 45);
+  const real = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    if (this === body()) { const h = parseFloat(this.style.maxHeight) || 0; return { left: 0, right: 300, width: 300, top: 0, bottom: h, height: h }; }
+    if (this.matches('.rows > li') && body().contains(this)) {
+      const i = Array.from(body().querySelectorAll('.rows > li')).indexOf(this);
+      return { left: 0, right: 300, width: 300, top: i * rowH(), bottom: (i + 1) * rowH(), height: rowH() };
+    }
+    return real.call(this);
+  };
+  deliver(w, beltOf(23));
+  while (w.frames.length) w.frames.shift()();
+  return { w, belt, body, at: (h) => `${Math.max(48, Math.ceil(5 * h + 16))}px` };
+}
+
+// Bug it catches: arrange() reads every panel before it writes any, so a panel given a new width was cut at the height
+// its rows wrapped to at its old width, and stayed so until its observer happened to queue another round.
+test('a panel set to a new width is cut again at the height its rows wrap to at that width', () => {
+  const { w, belt, body, at } = beltRows();
+  assert.equal(body().style.maxHeight, at(20), 'On the belt Wide: cut after its fifth row');
+  const size = belt().querySelector('.tool.size');
+  size.value = 'small';
+  size.dispatchEvent(new w.Event('change'));
+  while (w.frames.length) w.frames.shift()();
+  const input = 'On the belt set from Wide to Small';
+  assert.match(belt().style.gridColumn, /span 1$/, `${input}: one column wide`);
+  assert.equal(body().style.maxHeight, at(45), `${input}: cut after its fifth row at the height its rows wrap to`);
+});
+
+// Bug it catches: a drag of the length grip draws a preview maxHeight; let go at the same row count, arrange() wrote
+// nothing (layout, cut and height as they were), so the preview height stayed drawn in place of the cut.
+test('a length drag let go at the same row count puts the body back at its cut', () => {
+  const { w, belt, body, at } = beltRows();
+  const g = belt().querySelector('.panel-length');
+  g.dispatchEvent(Object.assign(new w.Event('pointerdown', { bubbles: true }), { button: 0, clientY: 500 }));
+  w.document.dispatchEvent(Object.assign(new w.Event('pointermove'), { clientY: 490 }));
+  const input = 'On the belt cut at 5 rows, its grip dragged up 10 px and let go';
+  assert.equal(body().style.maxHeight, `${parseFloat(at(20)) - 10}px`, `${input}: the drag draws its preview`);
+  w.document.dispatchEvent(Object.assign(new w.Event('pointerup'), { clientY: 490 }));
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(foot(w, 'belt').querySelector('.panel-rows').textContent, '5 of 23', `${input}: still 5 rows`);
+  assert.equal(body().style.maxHeight, at(20), `${input}: the body is back at its cut`);
 });
 
 // ---- the panels fill the page ----

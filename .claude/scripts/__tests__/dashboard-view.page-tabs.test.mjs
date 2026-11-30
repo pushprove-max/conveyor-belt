@@ -394,6 +394,8 @@ test('the head tiles move with the live feed, counting with motion on and at onc
   assert.equal(fig(w, 'today'), '$6.25');
   const r = boot({ reducedMotion: true });
   deliver(r, full());
+  // The round the first draw queued (each panel measured again at its new width and with its grip shown): no motion.
+  while (r.frames.length) r.frames.shift()();
   const d = full();
   d.panels.landed.data.cards.pop();
   next(r, d);
