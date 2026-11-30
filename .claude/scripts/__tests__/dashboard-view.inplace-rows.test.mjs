@@ -12,6 +12,22 @@ const bodyOf = (w, id) => panel(w, id).querySelector('.panel-body');
 // The patch of the page's parts, as app.js hands it to the panels (DASH_APP.core).
 const coreOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app; };
 const patchOf = (w) => coreOf(w).patch;
+// Each node is the very node it was (===). deepEqual is no identity check here: jsdom keeps a node's state in private
+// fields, so it takes a new node drawn the same as equal to the old one.
+const sameNodes = (now, was, msg) => {
+  assert.equal(now.length, was.length, `${msg}: ${now.length} nodes, not ${was.length}`);
+  now.forEach((n, i) => assert.equal(n, was[i], `${msg}: node ${i} is a new node`));
+};
+
+// Bug it catches: the identity checks below used deepEqual, which passes when a row is drawn anew as a new node.
+test('sameNodes: a new node drawn the same as the old one is refused', () => {
+  const d = boot().document, draw = () => { const dt = d.createElement('dt'); dt.textContent = 'Codex limit'; return dt; };
+  const old = draw(), now = draw();
+  assert.deepEqual([now], [old], 'jsdom: deepEqual takes the two nodes as equal');
+  assert.throws(() => sameNodes([now], [old], 'x'), /node 0 is a new node/, 'a new node is refused');
+  assert.throws(() => sameNodes([], [old], 'x'), /0 nodes, not 1/, 'a node that left is refused');
+  sameNodes([old, now], [old, now], 'the same two nodes');
+});
 
 // Bug it catches: patch matched a key only among one parent's children, so a check that crossed its limit (Codex at
 // 89% then 90%) was taken out of "checks fine" and drawn anew in the failing list, and back.
@@ -25,11 +41,11 @@ test('health: a check that turns failing, then fine again, moves between the fol
   const more = clone(data);
   more.panels.health.data.limit.codex.usedPct = 90;
   next(w, more);
-  assert.deepEqual([dt(), dd()], was, 'at 90% the label and the line are the nodes they were');
+  sameNodes([dt(), dd()], was, 'at 90% the label and the line are the nodes they were');
   assert.equal(dt().closest('details.checks-fine'), null, 'and they are in the failing list, out of the fold');
   assert.equal(dd().querySelector('.chip').textContent, '90% used', 'with the new figure');
   next(w, data);
-  assert.deepEqual([dt(), dd()], was, 'at 89% again the same nodes');
+  sameNodes([dt(), dd()], was, 'at 89% again the same nodes');
   assert.ok(dt().closest('details.checks-fine'), 'back in the fold');
 });
 
@@ -70,7 +86,7 @@ test('machine: a waiting line after one that left stays the node it was', () => 
   const more = clone(data);
   more.panels.machine.data.foremen[0].waiting.shift();
   next(w, more);
-  assert.deepEqual(lines(), [was], 'the line that stays is the node it was, and the one that left is taken out');
+  sameNodes(lines(), [was], 'the line that stays is the node it was, and the one that left is taken out');
 });
 
 // Same bug, on Metrics' step lines and its side-by-side table.
@@ -168,7 +184,7 @@ test('patch: an unkeyed line drawn the same keeps its node when a line before it
   patch(box, draw('one', 'two', 'three'));
   const [, two, three] = box.children;
   patch(box, draw('two', 'three'));
-  assert.deepEqual(Array.from(box.children), [two, three], `the lines that stay are their nodes: ${box.innerHTML}`);
+  sameNodes(Array.from(box.children), [two, three],`the lines that stay are their nodes: ${box.innerHTML}`);
 });
 
 // Bug it catches: a kept row's part that changed (Needs you's fold, whose clock times a new Time wrote again) was
