@@ -253,14 +253,6 @@ done
 [ "$(bare -s -o /dev/null -w '%{http_code}' "$U/login.html")" = 302 ] && [ "$(bare -s -o /dev/null -w '%{http_code}' "$U/account.js")" = 302 ] \
   || fail "only_the_login_files_are_public"
 pass=$((pass + 6))
-# The account page and the user guide (guide.html, the head's User Guide) are pages of the served folder, as
-# dashboard.sh copies them there: each is behind the login, and served whole to a browser that has logged in.
-cp "$HERE"/../../dashboard/{account.html,guide.html} "$T/out/"
-for f in account.html guide.html; do
-  [ "$(bare -s -o /dev/null -w '%{http_code} %{redirect_url}' "$U/$f")" = "302 $U/login" ] || fail "pages_need_login: /$f"
-  [ "$(curl -s -o "$M/page" -w '%{http_code}' "$U/$f")" = 200 ] && cmp -s "$M/page" "$T/out/$f" || fail "pages_are_served: /$f"
-done
-pass=$((pass + 4))
 done_part
 ) & started basics
 

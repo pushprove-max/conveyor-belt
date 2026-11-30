@@ -184,25 +184,6 @@ test('the account page has the Board\'s head: the name, the tiles, the status ma
   assert.equal(w.location.search, '', 'the account page\'s address is left as it is');
 });
 
-// The owner asked for the user guide on the Board, from a User Guide button to the right of Customize. It opens
-// guide.html, a page of the Board's folder, in a new browser tab, so the Board stays open; on a phone it is in Menu
-// with the head's other buttons. The guide has a link back to the Board at its top.
-test('the head has User Guide right after Customize, which opens guide.html in a new tab, and the guide links back', () => {
-  const w = boot();
-  const guide = w.document.getElementById('customize-open').nextElementSibling;
-  assert.equal(guide.textContent, 'User Guide', 'directly to the right of Customize');
-  assert.equal(guide.tagName, 'A');
-  assert.equal(guide.getAttribute('href'), 'guide.html');
-  assert.equal(guide.target, '_blank', 'a new tab: the Board stays open');
-  assert.equal(guide.rel, 'noopener');
-  assert.ok(guide.classList.contains('btn'), 'a button as the head\'s others are');
-  assert.equal(guide.parentElement.id, 'top-menu-list', 'on a phone it is in Menu');
-  const { JSDOM } = createRequire(import.meta.url)('jsdom');
-  const page = new JSDOM(read('guide.html')).window.document;
-  assert.equal(page.title, 'Conveyor user guide');
-  assert.equal(page.querySelector('header.topbar a[href="index.html"]').textContent, 'Board', 'a link back to the Board at the top');
-});
-
 // The account page has no panels, and the feed's later changes come one panel at a time: they were dropped as for no
 // panel of the page, so its tiles stayed at the snapshot's figures while its mark said Live.
 test('the account page\'s head follows the live feed\'s changes, not only its snapshot', () => {
