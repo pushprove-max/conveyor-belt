@@ -396,11 +396,11 @@ window.DASH_APP.panel({
     });
     if (acc && acc.error) check(d.host.local === true ? 'Accounts' : 'Host accounts', ctx.chip('Not read', 'warn'), error(acc.error)).next = 'The Board reads them again in about a minute.';
     // A checkout that could not be brought forward says why; the last move says whether the dashboard restarted on it. main ahead of origin/main (ahead, a count) says so,
-    // with Push landed and Push now (DASH_APP.pushPair) for the steered record on one machine (host.local) only while a card that landed there waits for a push (the engine refuses push-now with none).
+    // with Push landed and Push now (DASH_APP.pushPair) for the steered record on one machine (host.local) only while a card that landed there waits for a push (the engine refuses push-now with none). That record is read from the whole part (ctx.unfiltered): with Show at another project, d holds that project's record alone.
     const u = d.update;
     if (u && typeof u === 'object') {
       const m = u.moved && typeof u.moved === 'object' ? u.moved : null, ahead = u.error && Number.isInteger(u.ahead) && u.ahead > 0 ? u.ahead : null;
-      const own = ahead && d.host.local === true && Array.isArray(d.records) ? d.records.find((r) => r && r.steered === true) : null, pair = own && Array.isArray(own.unpushed) && own.unpushed.length ? window.DASH_APP.pushPair?.(own, ctx, ctx.redraw) || null : null;
+      const recs = (ctx.unfiltered && ctx.unfiltered() || d).records, own = ahead && d.host.local === true && Array.isArray(recs) ? recs.find((r) => r && r.steered === true) : null, pair = own && Array.isArray(own.unpushed) && own.unpushed.length ? window.DASH_APP.pushPair?.(own, ctx, ctx.redraw) || null : null;
       const why = ahead ? [`main has ${ahead} ${ahead === 1 ? 'commit' : 'commits'} that origin/main does not. The Board updates itself after they are pushed.`, ...(pair || [])] : error(u.error);
       check('Dashboard code', u.error ? ctx.chip('Not updated', 'warn') : ctx.chip('Up to date', 'ok'), u.error ? why : (u.head ? `main at ${u.head}` : null),
         m ? `${m.restartFailed ? 'brought forward, restart failed' : m.restart ? 'restarted on new code' : 'brought forward'} ${m.from}..${m.to}` : null, m ? ctx.since(m.at, ' ago') : null).next =
