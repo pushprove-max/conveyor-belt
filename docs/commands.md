@@ -215,7 +215,9 @@ Tests:
   except the runners of the whole suite. It refuses when nothing waits for a push or a full test run is under way. Use it for
   a small change. Use `full-test push` when the whole suite must pass first.
 - `pr merge` merges the open pull request of Land as `pr` now, with a merge commit, whatever the rule Merge PR says
-  ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge.
+  ([Merge PR](configuration.md#merge-pr)). It fails with GitHub's reason when GitHub refuses the merge. When no pull
+  request is open and the last one is merged, it says `pull request #<n> is already merged (<time>, by <who>)` and
+  does not fail. `<who>` is the Merge button, the loop, the release, or GitHub when it was merged on GitHub.
 - `lint` runs the pack's lint commands ([Lint](configuration.md#lint)) on the worktree it is called in. It reads the
   worktree as `git add -A` would stage it, so it sees an edit that is not staged and a file that is not tracked. It
   does not stage them and does not change the worktree or its index. It does add the content of the changed files to

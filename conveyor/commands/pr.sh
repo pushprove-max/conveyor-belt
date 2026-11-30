@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh pr merge` (the Board's Merge): the owner merges the open pull request of Land as pr now, whatever the
-# rule Merge PR says (prmerge(), lib/push.sh). Exit 2: no pull request is open; 1: GitHub refused the merge (the
+# rule Merge PR says (prmerge(), lib/push.sh). With none open and the last one merged, it says so, and exits 0. Exit 2:
+# no pull request is open, and none is recorded merged; 1: GitHub refused the merge (the
 # pull request stays open, and the Board shows why); 3: merged, but main or an issue was not brought in line after it.
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1

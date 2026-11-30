@@ -468,8 +468,9 @@ prmergerule() { local d x; packget push.prMerge d && x=$(ctl 2>/dev/null) && x=$
 # then (prmain()). The issues of the cards in it (those whose pushed line names it, and those it carried
 # from one closed unmerged: $LANDPR's carried) that GitHub still shows open are
 # closed, each with an issue line, and $LANDPR says merged: the next push opens a new pull request (landpr()). A merge
-# GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. Exit 2: no
-# pull request is open; 1: refused, or it could not be asked; 3: merged, but main or an issue was not brought in line
+# GitHub refuses (checks, conflicts) leaves the pull request open, and $LANDPR's merge gives GitHub's reason. With none
+# open and $LANDPR naming one merged, the owner's Merge (button) says that one is already merged, and exit is 0. Exit 2:
+# no pull request is open (for button: and $LANDPR names none merged); 1: refused, or it could not be asked; 3: merged, but main or an issue was not brought in line
 # after it (said on stderr). Idle's merge is not asked, and exit is 0, when idle no longer holds just before it (mergecall()).
 prmerge() { # <who>
   local lk rc
@@ -480,7 +481,16 @@ mergeone() { # <who>
   local n out sha m mc c i st rc=0
   out=$(landingprs) && n=$(jq -er '.[0].number // 0 | numbers' <<<"$out" 2>/dev/null) \
     || { echo "conveyor: the open pull request from $LANDING could not be read: ${out:0:600}" >&2; return 1; }
-  [ "$n" != 0 ] || { echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2; }
+  # None open, and $LANDPR names one merged (a Merge clicked again before the Board saw the first one's merge): that is
+  # said as done, with when, and by whom: our last merge of it, else GitHub (merged there, prsync()). Only for the
+  # owner's Merge: release must merge the pull request it checked, and $LANDPR can still name an older one merged
+  # while the one it checked was closed unmerged, so release (and idle) keep exit 2.
+  if [ "$n" = 0 ]; then
+    [ "$1" = button ] && m=$(jq -er 'objects | select((.number | numbers) and (.merged | strings)) | "pull request #\(.number) is already merged (\(.merged), by \(
+      if .merge.result == "merged" then {button: "the Merge button", idle: "the loop", release: "the release"}[.merge.by | strings] // .merge.by else "GitHub" end))"' "$LANDPR" 2>/dev/null) \
+      && { echo "conveyor: $m"; return 0; }
+    echo "conveyor: no pull request from $LANDING into $BRANCH is open; nothing merged" >&2; return 2
+  fi
   # One $LANDPR does not name (reopened, or opened on GitHub, since the last push or sync) has its carried cards worked
   # out before the merge, while origin's default branch still lacks them: after it, their issues are closed too.
   [ "$n" = "$(jq -r 'objects | .number' "$LANDPR" 2>/dev/null)" ] || { c=$(prcarried "$n") && prstate "$n" '.carried = $c' --argjson c "$c"; } \
