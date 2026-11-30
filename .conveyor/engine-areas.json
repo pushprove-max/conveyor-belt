@@ -1377,6 +1377,7 @@
 {"area": "cmd-release-prep", "file": "conveyor/commands/suite-machine.sh"}
 {"area": "cmd-release-prep", "test": "suitehost.test.sh"}
 {"area": "cmd-release-prep", "test": "devboxstdin.test.sh"}
+{"area": "cmd-release-prep", "test": "boxmain.test.sh"}
 {"area": "cmd-release-prep", "test": "passenv.test.sh"}
 {"area": "cmd-release-prep", "file": "conveyor/tools/notes-check.sh"}
 {"area": "cmd-release-prep", "file": "conveyor/lib/relcov.sh"}

@@ -228,7 +228,11 @@ always run on this machine. Only the release suite moves.
 
 The box needs bash 5.1 or later, jq and git. Conveyor connects with ssh and does not ask for a password, so set up an ssh
 key for the box first. The box needs no access to the repository and gets no GitHub token. Conveyor sends it the
-commit under test as a git bundle, and runs the pack's `worktree.setup` there after the checkout. When the commit
+commit under test as a git bundle, and runs the pack's `worktree.setup` there after the checkout. The bundle also
+holds the commit of `main` on the remote, as the release command last fetched it, and the checkout on the box keeps it
+as `origin/main` (the pack's `remote` and `defaultBranch`). Thus a suite that compares with `main` can run there. When
+the commit under test is the head of `conveyor/landing`, `origin/main` is `main` on the remote, not that head, also
+when your local `main` is at that head. When the commit
 has `.conveyor/test-machine.sh`, Conveyor runs that script on the box first, and runs it again only after the script
 changes. Use it to install what the tests need. A `# needs: <tool> [<version>]` line in it names each tool the suite needs, for the check below. The tool is the
 command the suite runs; the check does not read the version.
