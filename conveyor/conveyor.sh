@@ -57,10 +57,10 @@ git() { command git "$@" 8>&-; }
 # this copy's commit is in that commit's history, as either one's history says; a newer or unrelated commit runs here,
 # and one neither history knows counts as older, as olderthan() takes it. A command run from a checkout or a plugin
 # copy (no OWN), a card's own command (CONVEYOR_CARDRUN: a card ends on the engine it started on), a re-run made here
-# (CONVEYOR_RERAN: one hand-on at most) and the commands below, which choose or start their engine themselves, run on
-# this copy.
-if [ -n "$OWN" ] && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] \
-  && ! [[ ${1:-} =~ ^(|install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
+# (CONVEYOR_RERAN: one hand-on at most), no command (the usage line) and the commands below, which choose or start
+# their engine themselves, run on this copy. The regex has no empty alternative: the macOS regex library refuses one.
+if [ -n "$OWN" ] && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}" ] && [ -n "${1:-}" ] \
+  && ! [[ $1 =~ ^(install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
   . "$HERE/lib/packread.sh" || exit 1
   ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0
   if jq -e '.plugin == null' "$PACK" > /dev/null 2>&1; then
