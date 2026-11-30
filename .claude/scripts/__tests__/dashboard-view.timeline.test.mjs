@@ -77,11 +77,14 @@ test('a tick moves no finished bar, and a running bar that grows past a quarter 
 });
 
 test('the one-second tick moves the running bar and its time texts only: no node added, removed or moved, no height changed, no arrange', () => {
-  // Under reduced motion: with motion on, the beat comes back on in a frame the tick asks for (belt.js, #1975), so
-  // "asks for no frame" below could not tell an arrange from it. The beat has its own case (cards-track).
-  const w = boot({ reducedMotion: true });
+  // With motion on, the Board's default: the tick's beat asks for frames (belt.js, #1975), so each frame the tick asks
+  // for is run as a browser would, and an arrange in one is still counted. Under reduced motion the tick returns before
+  // the beat, so that path would go unchecked.
+  const w = boot();
+  const frames = () => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
   deliver(w, belt3());
   timelines(w, 'belt').forEach((d) => { openEvery(w, d); });
+  frames();
   reading(w, 'belt');
   const p = panel(w, 'belt');
   const nodes = p.querySelectorAll('*').length, was = box(w, 'belt'), where = place(w, 'belt'), drawn = bars(p);
@@ -89,22 +92,22 @@ test('the one-second tick moves the running bar and its time texts only: no node
   assert.equal(now.querySelector('.tl-dur').textContent, '5 s');
   const width = now.querySelector('.tl-bar').style.width;
   // Every node added to or taken from the panel (a text replaced in place is not one), and every arrange: each one
-  // measures every panel, and arrangeSoon asks for a frame.
+  // measures every panel, at once or in the frame arrangeSoon asks for.
   const seen = new w.MutationObserver(() => {});
   seen.observe(p, { childList: true, subtree: true });
   const gbcr = w.Element.prototype.getBoundingClientRect;
   let measured = 0;
   w.Element.prototype.getBoundingClientRect = function () { if (this.classList.contains('panel')) measured += 1; return gbcr.call(this); };
-  const frames = w.frames.length;
-  for (let i = 0; i < 10; i += 1) tick(w, 1000);
+  let beat = 0;
+  for (let i = 0; i < 10; i += 1) { tick(w, 1000); frames(); beat += p.querySelectorAll('.tl-item[data-state="now"] .tl-bar.beat').length; }
   const moved = seen.takeRecords().filter((r) => [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1));
   assert.deepEqual(moved.map((r) => r.target.className), [], 'no element is added, removed or put back by the tick');
   assert.equal(p.querySelectorAll('*').length, nodes, 'the count of nodes in the panel');
   assert.deepEqual(box(w, 'belt'), was, "the panel's height and place");
   assert.deepEqual(bars(p), drawn, 'every finished bar keeps its place and length');
   assert.deepEqual(place(w, 'belt'), where, "the page's and the body's scroll");
-  assert.equal(measured, 0, 'the tick never calls the panel arrange');
-  assert.equal(w.frames.length, frames, 'nor asks for one');
+  assert.ok(beat > 0, 'the tick ran its beat, with motion on');
+  assert.equal(measured, 0, 'the tick never calls the panel arrange, nor does a frame it asks for');
   assert.ok(timelines(w, 'belt').every((d) => d.open), 'every timeline stays open');
   // What does move: the running bar and its time.
   assert.equal(now.querySelector('.tl-dur').textContent, '15 s', "the running bar's time counts on");
