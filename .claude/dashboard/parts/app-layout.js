@@ -295,15 +295,26 @@
   // Then panels that start on the same row and end within SNAP rows of each other end at the same line, and a panel
   // with at most SNAP free rows under it before the next panel in its columns grows down to meet it. Returns each with
   // {id, col, row, w, h}, h the rows it now takes. `at` (optional, id to column) keeps a panel in the column it names:
-  // it is put at the first row free there.
-  function pack(items, cols, at = new Map()) {
-    const c = Math.max(1, cols), cells = [];
+  // it is put at the first row free there. The search for a place starts at each column's first free row (`top`), not
+  // at row 0: no panel fits above it. `seen` (optional, for tests) is called with (id, row, col) at each place tried.
+  function pack(items, cols, at = new Map(), seen = null) {
+    const c = Math.max(1, cols), cells = [], top = new Array(c).fill(0);
     const free = (r, x, w, hh) => { for (let i = r; i < r + hh; i++) for (let j = x; j < x + w; j++) if (cells[i] && cells[i][j]) return false; return true; };
     const take = (r, x, w, hh, id) => { for (let i = r; i < r + hh; i++) { cells[i] = cells[i] || []; for (let j = x; j < x + w; j++) cells[i][j] = id; } };
     const out = items.map((it) => {
       const w = Math.min(c, Math.max(1, it.w)), hh = Math.max(1, Math.ceil(it.h));
       const x0 = at.get(it.id), fixed = Number.isInteger(x0) && x0 >= 0 && x0 + w <= c;
-      for (let r = 0; ; r++) for (let x = fixed ? x0 : 0; x + w <= (fixed ? x0 + w : c); x++) if (free(r, x, w, hh)) { take(r, x, w, hh, it.id); return { id: it.id, col: x, row: r, w, h: hh }; }
+      // The lowest row it fits at in each column it can start at, from the first free row of its span; the first
+      // column of the lowest row wins, the same place as a search row by row and left to right.
+      let row = Infinity, col = 0;
+      for (let x = fixed ? x0 : 0; x + w <= (fixed ? x0 + w : c); x++) {
+        let r = 0;
+        for (let j = x; j < x + w; j++) r = Math.max(r, top[j]);
+        for (; r < row; r++) { if (seen) seen(it.id, r, x); if (free(r, x, w, hh)) { row = r; col = x; break; } }
+      }
+      take(row, col, w, hh, it.id);
+      for (let j = col; j < col + w; j++) while (cells[top[j]] && cells[top[j]][j]) top[j]++;
+      return { id: it.id, col, row, w, h: hh };
     });
     const grow = (p, to) => { if (to > p.row + p.h && free(p.row + p.h, p.col, p.w, to - p.row - p.h)) { take(p.row + p.h, p.col, p.w, to - p.row - p.h, p.id); p.h = to - p.row; } };
     // The same line: panels of one starting row whose ends are close.
