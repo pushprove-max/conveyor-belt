@@ -122,8 +122,11 @@ change does not affect security or introduce a compliance risk.`, `This change i
 run.` and `Because this change does not alter when security checks run, it needs no new audit.` name no risk. A
 sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
 a code fence, a rule or a line that starts with a label such as `Guards:` starts a new one. A line that starts with
-emphasis, such as `*when security checks run*.`, does not. An
-`and`, a `but`, a semicolon or a word that starts a reason or a condition of its own (`because`, `unless`, `while`,
+emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
+before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
+code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark
+in it ends a sentence, stops or starts a denial, or gives a reason. So `This fix prevents data loss after the log says
+"Write failed. Do not retry."` names a risk, and a code span such as `data.loss` is no risk. An `and`, a `but`, a semicolon outside a quote or a code span or a word that starts a reason or a condition of its own (`because`, `unless`, `while`,
 `whereas`, `although`, `though`) stops the denial. So `This fix does not retry failed writes because retrying can
 cause data loss.`, `The new worker won't because retrying can cause data loss.` and `This fix does not restore the
 backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
@@ -136,7 +139,7 @@ new claim, so `This fix does not retry failed writes because retrying can cause 
 shared, it leaves the schedule alone.` names a risk. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
 `This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
 `because` after such a part still stops the denial: `This fix does not retry writes that
-fail because retrying can cause data loss.` names a risk. A `because` inside a quote does not stop it: `This cache fix
+fail because retrying can cause data loss.` names a risk. So a `because` inside a quote does not stop it: `This cache fix
 does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
 is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits
 (`worker's`) and a quote mark alone in brackets (`(")`) are not quotes. A backslash escapes the character after it, as in

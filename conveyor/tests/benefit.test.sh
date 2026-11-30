@@ -171,6 +171,27 @@ benefitcases() {
     89 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache while concurrent writes can cause data loss. This fix adds the lock.'
     90 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss, but because the timer is shared, it leaves the schedule alone.'
   )
+  benefitquotecases
+}
+# The cases of quotes and code spans, added to benefitcases' list.
+benefitquotecases() {
+  cases+=(
+    # Bug: a mark, `but` (98) or `not` (99) in a quote or code span cut the sentence or denied a risk outside it (91-99).
+    95 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says ("Write failed.")'
+    96 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after \'Worker\'s write failed.\''
+    97 held $'Speed up the cache.\n\nNo live case known. This change renames the `data.loss` metric.'
+    98 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed. Try again but log the error."'
+    99 free $'Stop the retry.\n\nNo live case known. This fix prevents data loss after the log says "Write failed. Do not retry."'
+    91 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed."'
+    92 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after “Disk full. Write failed.”'
+    93 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss in `os.write`.'
+    # Bug: a code span (100) or quote (101) that wraps before a label was not read as one, so its period hid the reason;
+    # a risk the quote itself denies (102) released the issue.
+    100 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says `Write failed.\nRetry: log the error.`'
+    101 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed.\nRetry: log the error."'
+    102 held $'Speed up the cache.\n\nNo live case known. The log says "No data loss".'
+    94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
+  )
 }
 t_benefithold() {
   local why='no live benefit: the issue says no live case is known or the gain was not measured, and names no risk it guards against; a line starting "Benefit approved:" releases it only when the repository owner or the GitHub account of Conveyor added that line'
