@@ -57,14 +57,28 @@ t_get() {
   [ "$(cd "$T/co/sub" && pk get defaultBranch)" = trunk ] || fail "the default pack location was not found"
 }
 
-# Bug: a schema keyword pack.sh does not implement (pattern, here) is silently ignored, so a pack goes unchecked,
-# including on an optional field the pack leaves out (foreman.model: the test pack has no foreman).
+# Bug: a schema keyword pack.sh does not implement (maxLength, here, on string fields) is silently ignored, so a pack
+# goes unchecked, including on an optional field the pack leaves out (foreman.model: the test pack has no foreman).
 t_keyword() {
+  known=$(sed -n '/def KNOWN:/,/];/p' "$SRC/pack.sh"); [ -n "$known" ] || fail "pack.sh has no KNOWN list"
+  grep -qF '"maxLength"' <<<"$known" && fail "maxLength is now in pack.sh's KNOWN: pick a keyword it does not check"
   mkdir -p "$T/lib" "$T/schema"; cp "$SRC/pack.sh" "$T/lib/"
-  for e in '.properties.remote.pattern = "^o"' '.properties.foreman.properties.model.pattern = "^x"'; do
+  for e in '.properties.remote.maxLength = 1' '.properties.foreman.properties.model.maxLength = 1'; do
     jq "$e" "$SCHEMA" > "$T/schema/pack.schema.json"
     out=$(bash "$T/lib/pack.sh" check "$PACK" 2>&1) && fail "a schema with $e passed"
-    grep -qF 'pattern' <<<"$out" || fail "the unchecked keyword of $e is not named: $out"
+    grep -qF 'the schema uses maxLength, which pack.sh does not check' <<<"$out" || fail "the unchecked keyword of $e is not named: $out"
+  done
+}
+
+# Bug: a schema's pattern on a string field is not enforced, so a pack value it refuses passes; or a good value, or an
+# optional field the pack leaves out (foreman.model), is refused; or a value with a last newline passes a \z anchor.
+t_pattern() {
+  mkdir -p "$T/lib" "$T/schema"; cp "$SRC/pack.sh" "$T/lib/"
+  jq '.properties.remote.pattern = "\\Aorig[a-z]*\\z" | .properties.foreman.properties.model.pattern = "\\Ax"' "$SCHEMA" > "$T/schema/pack.schema.json"
+  bash "$T/lib/pack.sh" check "$PACK" >/dev/null 2>&1 || fail "a pack whose remote origin matches the pattern was refused"
+  for v in '"upstream"' '""' '"origin\n"'; do
+    out=$(bash "$T/lib/pack.sh" check "$(edited ".remote = $v")" 2>&1) && fail "a pack with remote $v passed the pattern"
+    grep -qF ".remote: $v does not match \\Aorig[a-z]*\\z" <<<"$out" || fail "the failure for remote $v does not name the pattern: $out"
   done
 }
 
@@ -96,7 +110,7 @@ t_lintsize() {
   done
 }
 
-ALL="required mismatch get keyword effort lintsize"
+ALL="required mismatch get keyword pattern effort lintsize"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

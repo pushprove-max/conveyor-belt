@@ -241,7 +241,7 @@ such as a secret, name it in the pack's `test.passEnv` ([configuration](configur
 reads each named value here and sends it on the input of the command that starts the suite, never on a command line.
 Conveyor writes it to no file on the box. A file that the suite writes itself can hold it. On a box over ssh, that
 command runs in an ssh session. On a devbox, it runs in a `devbox ssh` session, so the devbox CLI on this machine must
-be able to open one to the box. The value is set only in the suite's process there. Conveyor keeps no copy of it in the run's folder on the box. The suite's log folder (`CONVEYOR_TEST_LOG`) is a private folder outside the run's
+be able to open one to the box. The value is set only in the suite's process there. Conveyor keeps no copy of it in the run's folder on the box. The suite's log folder is a private folder outside the run's
 folder. Conveyor copies it into the run's folder every few seconds, and removes it when the suite ends or is stopped.
 Each line of a value shows as `***` in the suite's output and in the copies of its log folder, on the box and here. A name
 that is not set here stays unset there. A suite that runs on this machine has its whole environment.
