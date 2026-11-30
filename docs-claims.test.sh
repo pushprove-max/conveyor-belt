@@ -6,7 +6,7 @@
 # file that calls it, `guide` in each Board test file: not in the shared helper files, as the bug check runs only
 # the card's test files on main's code). Three things have no run:
 # - a stylesheet rule with no layout to show it (the tab row's sideways scroll), so its text is read once and the page's line checked;
-# - the comment of a function that a case calls but whose comment no case reads (rules-rows.js, card.sh, control.sh): a
+# - the comment of a function that a case calls but whose comment no case reads (rules-rows.js, control.sh): a
 #   comment that still told the old rule beside a changed behaviour is the bug, so each comment is read for the new words.
 # - the /units guide's short IDs: hooks/sources.test.tsx ('a card with no issue has a short ID in every table' draws `red <commit>`
 #   and `card <N>`, the one for a card id ending in -0 draws `card`, and the Issue 1582 case draws `fu #N`, `split #N`, `red <commit>`
@@ -51,8 +51,9 @@ has conveyor/lib/control.sh 'the review'"'"'s list has the Codex models that Cod
 # Issue 1447 (R-ids are the audit's). Each line is a claim that was wider than the code; the behaviour is run in the case named.
 # R400: a release pushes the default branch (commands/release-prep.sh `git push --atomic`), so Land as pr cannot say never.
 has docs/configuration.md 'Conveyor never pushes the default branch, except that a release pushes its commits and tag.' 'Land as pr says no push of the default branch happens, though a release does it'
-# R401: with no test.fileCommand or test.list form that gives one file, pushtests() runs nothing and idle merges. The merge
-# runs in tests/landas.test.sh t_pridlenofile; the words are read here and in t_pridledocs.
+# R401: with no test.fileCommand or test.list form that gives one file, pushtests() runs nothing and idle merges while Push
+# after a combined test run is off, and does not merge while it is on. The merge runs in tests/landas.test.sh
+# t_pridlenofile; the words are read here and in t_pridledocs.
 has docs/configuration.md 'This run needs a pack that can run one test file at a time' 'Idle promises tests before a merge to a pack that cannot run one file'
 has docs/configuration.md 'When the pack cannot run one test file, Conveyor merges with no test run first while Push after a combined test run is off, and does not merge while it is on' 'Idle leaves out the merge with no test run for such a pack, or that it does not merge while Push after a combined test run is on'
 has docs/board.md 'must pass first, when the pack can run one test file at a time' 'the Board guide promises the idle test run to a pack that cannot run one file'
@@ -128,5 +129,9 @@ has docs/releases/1.12.0.md "When the project's pre-push hook names the push-gat
 has docs/releases/1.12.0.md 'A parent closes when all its parts are done' 'the 1.12.0 notes close a parent on one landed part'
 has docs/releases/1.12.0.md 'a Tests page card by its test file, a main-red fix card by the red commit. Another card with no issue, such as a Foreman order, shows as `card`' 'the 1.12.0 notes give every card with no issue a parent and a finding'
 has docs/releases/1.12.0.md 'The step is to retry or shut the card, to log an act of a standing kind, or to ask you.' 'the 1.12.0 notes say the Foreman must report each blocked card'
+# /conveyor-belt:plan's step 1 is a prompt the model follows, so no test can run it; its text is read. Bug: a refused
+# install (a blocked marketplace, no network) fell into the "already installed" branch and told the user to uninstall.
+has commands/plan.md 'If the install fails and does not say the plugin is already installed (for example, a policy blocks the marketplace or the network is down), show the error the install printed, word for word, and stop: do not give the uninstall commands.' 'plan sends a refused install to the uninstall and install again advice'
+has commands/plan.md 'If the map is still missing and the install says the plugin is already installed, say that the map is still missing' 'plan gives the uninstall advice for any install that leaves the map missing'
 [ "$fails" = 0 ] || exit 1
 echo "ok docs-claims"
