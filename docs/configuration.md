@@ -64,8 +64,10 @@ Some pack settings that this site names:
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the monthly test-speed survey.
   `test.firstSurvey`: the answer to setup's survey question.
 - `test.passEnv`: names of values in this machine's environment that the release suite gets when it runs on a box
-  over ssh or a devbox, for example `["PRERENDER_BOOTSTRAP_SECRET"]`. Each name has capital letters, digits and `_`,
-  and does not start with a digit. The pack check refuses any other entry and names it
+  over ssh or a devbox, for example `["PRERENDER_BOOTSTRAP_SECRET"]`. Each value goes on the input of the command
+  that starts the suite: in an ssh session on a box over ssh, and in a `devbox ssh` session on a devbox. Conveyor writes
+  it to no file on the box, but a file that the suite writes itself can hold it. Each name has capital letters,
+  digits and `_`, and does not start with a digit. The pack check refuses any other entry and names it
   ([Where the suite runs](releases.md#where-the-suite-runs)).
 - `coverageMap`: the coverage map that each release makes again and commits, when its suite passed. `command` writes the map, and `file` is
   the path of the map from the top of your checkout ([Releases](releases.md), step 4). Unset, no release makes a map.
