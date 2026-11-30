@@ -426,8 +426,8 @@ healssweptnow() {
       | select((.time | strings | sec) as $t | $t != null and $n - $t < $gap) | .area // ""] | unique' "$DOCSDRIFT"
 }
 # 0 when a docs sweep card of <area> ("" for no area) is open: the card an entry of the area is held by (batched) is an
-# issue GitHub does not say is closed and with a card in the card records that has no landed or closed line (or with no
-# card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
+# issue GitHub does not say is closed and with a card in the card records or the ended list that has no landed or closed
+# line (or with no card there), or a card with no GitHub issue (TACARDS, lib/testaction.sh) not yet picked or
 # whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
 # no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
 # lib/followups.sh), so it holds none. With <list> the self-heals list (healsharmbatch()), the same for a card that
@@ -437,9 +437,9 @@ healssweepopen() { # <area> [<list>]
   while IFS= read -r b; do
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
-      # An issue whose every card has landed or closed in the card records has ended, though GitHub still has it
-      # open: with Push on landing off a landed card's issue stays open until a push.
-      if ! stdb ask issue cards "$b" 2>/dev/null | jq -es --argjson n "$b" 'map(objects | select(.issue == $n)) | group_by(.card)
+      # An issue whose every card has landed or closed in the card records or the ended list (endedrecs()) has ended,
+      # though GitHub has it open: with Push on landing off until a push, or reopened after the archive run moved it.
+      if ! { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" 'map(objects | select(.issue == $n)) | group_by(.card)
         | length > 0 and all(any(.step | IN("landed", "closed")))' >/dev/null 2>&1; then
         st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
         [ "$st" = true ] || return 0
