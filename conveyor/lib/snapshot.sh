@@ -970,8 +970,10 @@ snapshot() (
   # its hold cannot be saved, the issues are not known: a new issue is never shown queued when it is not held.
   # The loop's own list (ISSUES, asked of GitHub before each pick, a shut card's issue taken out: run.sh) is read in
   # place of the feed's copy when it is newer: a new issue shows at the loop's next pick, not the feed's next read.
+  # Only beside a feed copy: a failed read deletes it (github(), snapask()), and ISSUES can be hours old then (a paused
+  # loop asks nothing), so an edited issue kept its old Depends on: line as its hold (#2005). openissues then gives none.
   saw=$(clock) || exit 1
-  if [ -n "$GITHUB" ] && [ -s "$ISSUES" ] && [ "$ISSUES" -nt "$GITHUB/issues" ]; then issues=$(<"$ISSUES")
+  if [ -n "$GITHUB" ] && [ -s "$GITHUB/issues" ] && [ -s "$ISSUES" ] && [ "$ISSUES" -nt "$GITHUB/issues" ]; then issues=$(<"$ISSUES")
   else issues=$(openissues "$FIELDS" 2>/dev/null) || issues=''; fi
   # A set-aside record the check accepts now goes back before the copy (putback(), lib/views.sh): the copy and what
   # snapcopy reads beside it (the pushes among them) then all hold it.

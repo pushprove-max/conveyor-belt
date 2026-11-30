@@ -332,7 +332,7 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   def heldwhy($h): ($h.reasons | arrays | any(.[]; objects | .kind == "card" and .step == "closed")) as $closed | ((($h.sliceCards // []) | length > 0) and $closed) as $cards | ($cards or ((($h.umbrella // []) | length > 0) and $closed)) as $split
     | if .kind == "you" then (if $split then empty elif (.changed | type) == "string" then "changed by @\(.changed) after your yes: read it again, then control release" else "your hold: control release" end)
     elif .kind == "label" then "label \(.label): remove the label"
-    elif .kind == "rule" then "rule \(.rule): change the rule" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, add a \"Benefit approved:\" line to the issue"
+    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, add a \"Benefit approved:\" line to the issue"
     elif .kind == "waits" then "waits for \(.waitsFor | arrays | map(num) | join(" "))"
     elif .kind == "approve" then "waits for your yes"
     elif .kind == "card" and .step == "closed" and $split then (if $cards then ($h.sliceCards | map(select(.state != "landed") | .card + (if .state == "shut" then " (shut)" else "" end)) | "held as the umbrella of a split: \(if . == [] then "each slice landed; the loop closes it at its next turn" else "waits for \(join(" "))" end)") else "split: waits for its parts \($h.umbrella | map(num) | join(" "))" end)

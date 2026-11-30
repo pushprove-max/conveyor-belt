@@ -30,6 +30,8 @@
   on still holds it. `owner/repo#N` names an issue of another repository
   (`gh issue view --repo`). `repo #N` (a repository name, such as `conveyor-belt` or `3d-tools`, a space, then `#N`) names an issue of another repository of the same
   owner. A repository that gh cannot read counts as open, and Needs you names the issue.
+  A `Depends on:` line in another form holds the issue until you edit that line on GitHub. `control release` does not
+  release this hold.
 - The dependency guard is on by default. It keeps a waiting issue from being picked, whatever you do to it.
   `conveyor.sh control dep-guard off` turns it off (`dep-guard on` turns it on). Only then does
   `conveyor.sh control force <issue>` let that one issue be picked before the issues it depends on land.

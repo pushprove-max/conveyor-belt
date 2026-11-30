@@ -214,6 +214,28 @@ t_dependsedit() {
   jq -c 'map(if .number == 3 then .body += ", o/r#7, r #7" else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
   loop control depends 3 remove 7 >/dev/null 2>&1 && [ "$(body 3)" = $'body of 3\nDepends on: o/r#7, r #7.' ] || fail "removing #7 changed o/r#7 or r #7: $(body 3)"
 }
+# The loop's own issue list (ISSUES) beside the feed's copy (#2005). GitHub's #5 now reads "Depends on: #12"; the
+# loop's list, from before the edit, still has "Depends on: 12". stalefeed builds the snapshot with the feed folder
+# given its copy of GitHub's list (older than ISSUES) or none, as after a failed read, and prints #5's rule holds.
+stalefeed() { # <keep the feed's issues file: 1 or ''>
+  setup "$(jq -cs . <(issue 12 2026-01-01) <(dep "$(issue 5 2026-01-01)" 'Depends on: #12'))"
+  local g=$T/$CASE/feed; mkdir -p "$g"
+  if [ -n "$1" ]; then cp "$STUB/issues.json" "$g/issues"; touch -t 202601010000 "$g/issues"; fi
+  jq -c 'map(if .number == 5 then .body = "body\nDepends on: 12" else . end)' "$STUB/issues.json" > "$ST/issues.json"
+  local out; out=$(CONVEYOR_GITHUB=$g loop snapshot --fresh) || { echo "$out"; return 1; }
+  jq -c '[.open.held // [] | .[] | select(.issue == 5) | .reasons[] | select(.kind == "rule") | .rule]' <<<"$out"
+}
+t_depsstalefeed() {
+  # Bug it catches: with no feed copy (a failed read deleted it) ISSUES was taken however old, so #5 stayed held on the
+  # line its owner had fixed on GitHub, with no word that the issues could not be read.
+  local r; r=$(stalefeed '') || fail "the snapshot with no feed issues file failed: $r"
+  [ "$r" = '[]' ] || fail "with no feed issues file, the old ISSUES copy still holds #5 on its old Depends on: line: $r"
+}
+t_depsnewissues() {
+  # ISSUES newer than a feed copy is still read (a new issue shows at the loop's next pick): the fix keeps that.
+  local r; r=$(stalefeed 1) || fail "the snapshot with an older feed issues file failed: $r"
+  [ "$r" = '["the line \"Depends on: 12\", not a list of issues in the form #N"]' ] || fail "ISSUES, newer than the feed's issues file, was not read: $r"
+}
 t_depguard() {
   setup "$(jq -cs . <(issue 2 2026-01-01 P2) <(dep "$(issue 3 2026-01-02 P1)" 'Depends on: #2') \
     <(dep "$(issue 4 2026-01-03 P1)" 'Depends on: #2') <(dep "$(issue 5 2026-01-04 P1)" 'Depends on: #2'))"
