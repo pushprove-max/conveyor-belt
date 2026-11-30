@@ -625,6 +625,34 @@ test('the page shown again after Belt grows and Health adds a warning keeps ever
   keeps(w, was, 'shown again: Belt grown, Health warning added');
 });
 
+// Bug it catches: a refresh that changed the values of every panel at once moved the page or closed an open fold: only
+// a panel drawn anew loses its place, and holdPlace() and putPlace() (#1915) are gone, so nothing puts the page back.
+// Each part of the snapshot changes (each panel's rename above, the Rules part's issues for All open issues and Queue
+// forecast, which have no rename, and Bench's presets) and Belt, above the panel read, grows.
+test('a polled refresh that changes the values of every panel keeps the page scroll and the open fold, with nothing to put them back', () => {
+  const w = boot({ width: 600 }), data = full();
+  PANELS.forEach((p) => p.base && p.base(data));
+  data.panels.rules.data.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
+  deliver(w, data);
+  frames(w);
+  w.relayout = () => { next(w, data); frames(w); };
+  const was = scrolledDown(w);
+  const texts = new Map(shownPanels(w).map((el) => [el.dataset.panel, el.textContent]));
+  const changed = clone(data);
+  PANELS.forEach((p) => p.rename(changed));
+  const rules = changed.panels.rules.data;
+  [...rules.held, ...rules.queue, ...rules.skipped, ...rules.open.issues].forEach((x) => { x.title += RENAMED; });
+  changed.panels.bench.data.bench.presets.push(100);
+  const belt = changed.panels.belt.data.cards;
+  belt.push(Object.assign(clone(belt[1]), { card: 'c9-99', issue: 99, title: GROWN }));
+  const same = Object.keys(data.panels).filter((id) => JSON.stringify(data.panels[id]) === JSON.stringify(changed.panels[id]));
+  assert.deepEqual(same, [], 'each part of the snapshot has changed values');
+  next(w, changed);
+  keeps(w, was, 'polled refresh: every panel changed');
+  const unchanged = [...texts].filter(([id, text]) => panel(w, id).textContent === text).map(([id]) => id);
+  assert.deepEqual(unchanged, [], 'each shown panel shows its new values');
+});
+
 // ---- Belt's inner scroll through a round that takes its first card off. Belt's body is cut to a box height; its
 // content is 200 px a card, and the scroll it can have is the content less the box. Before the round the box is
 // 200 px, with room for the reader's 120 px. The round takes a card off: in the old box there is no room left, so the
