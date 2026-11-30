@@ -131,6 +131,20 @@ out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason
 [ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
 }
 
+# A command whose project cannot be read is refused when the host file has one record too: that record is not always
+# the project it files in. Bug: with beta as the only record, an issue filed to alpha with an expanded subcommand
+# marked and held beta (a one-record fallback after filing_targets).
+t_onerecord() {
+CASE=onerecord; case_ onerecord
+local c='sub=create; gh issue --repo example/alpha "$sub" --title example' out r
+jq --arg b "$T/beta" '.records = [{repo: "beta", main: $b}] | .foreman.groups = [["beta"]]' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" \
+  && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+out=$(hook filing "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("could not be read ("))' <<<"$out" >/dev/null \
+  || fail "a command whose project cannot be read was not denied with beta the only record (command: $c): $out"
+[ ! -s "$ST/calls" ] || fail "a filing to alpha sent beta, the only record, a command (command: $c): $(cat "$ST/calls")"
+}
+
 # D2: a record command that fails and prints nothing (a host that does not answer) gives a refusal that names the
 # record, its main and the reason, never an empty "()": first the mark, stopped at the ask limit (exit 124, which the
 # refusal said was exit 1), then the read of the control record.
@@ -165,6 +179,8 @@ grep -qx beta "$XDG_CONFIG_HOME/conveyor/filing/held" || fail "beta was dropped 
 # filing_targets reads only the shapes it knows: for each command, the records it files in (alpha's checkout is the
 # folder), or "?" for one it does not read, which the hook refuses in a group of two. Bug caught: an odd shape read as
 # another project's (a value taken for an option, a body or a quoted text taken for a command) moves the hold there.
+# Bug caught (review E1): a body made by an expansion and joined to its option (`--body="$(cat good.md)"`, `-b"$x"`)
+# was read as a word gh does not take, so such a filing was refused; a repository or URL joined that way is not read.
 t_shapes() {
 CASE=shapes; case_ shapes
 local c w got recs
@@ -186,6 +202,12 @@ alpha gh issue create --title x --body-file - < body.md 2>/dev/null
 beta bash conveyor.sh gh-write issue create -R example/beta --title x
 beta foreman.sh ask beta testissue t.sh 'x' 'y'
 beta curl --netrc https://api.github.com/repos/example/beta/issues -d @x.json
+alpha gh issue create --title x --body="$(cat good.md)"
+alpha gh issue create --title x -b"$(cat good.md)"
+? gh issue create -R"$repo" --title x
+? gh issue create --repo="$repo" --title x
+? gh issue create --re"po"="$repo" --title x
+? curl https://api.github.com/repos/example/beta/issues --url="$u"
 ? gh issue create -R example/alpha -R example/beta
 ? gh issue create -R "example/a b"
 ? gh issue create --title x -R
@@ -202,7 +224,7 @@ c=$'gh issue create --body-file - <<BODY\n$(gh issue create -R example/beta)\nBO
 got=$(shot "$c"); [ "$got" = '?' ] || fail "an unquoted here-document's command was not taken as unread ($c): $got"
 }
 
-cases=(other repoflag cdfirst api title quoted unread refusal leftother shapes)
+cases=(other repoflag cdfirst api title quoted unread onerecord refusal leftother shapes)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

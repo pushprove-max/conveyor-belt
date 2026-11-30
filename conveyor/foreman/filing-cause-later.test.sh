@@ -43,6 +43,9 @@ lastonly() { jq -e '.hookSpecificOutput.permissionDecisionReason | startswith("N
 filed() { out=$(hook "$1"); [ -z "$out" ] || lastonly || fail "an issue with its own Cause section and benefit line was refused; command: $1; output: $out"; }
 # passes <command>: the hook lets it through with no word: its Cause, benefit line and Done-when section are all read.
 passes() { out=$(hook "$1"); [ -z "$out" ] || fail "an issue with its own Cause, benefit line and Done-when section was refused; command: $1; output: $out"; }
+# untargeted: 0 when $out denies the command only as the project it files in cannot be read (filing_targets), the
+# check after every body check, with one record in the host file too: that record is not always where it files.
+untargeted() { jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: the project this command files an issue in could not be read ("))' <<<"$out" >/dev/null; }
 
 # The issue's own proof: the Cause text is given to a later `printf`.
 t_inline() {
@@ -69,11 +72,12 @@ filed "sub=create; gh issue \"\$sub\" --title x --label bug --body \$'## Cause\n
 # Bug caught: with `issue` also from a variable (`gh "$noun" "$sub"`), filing_cmd matched no filing command and read the
 # whole line, so the later `printf` gave a body with valid Benefit and Done when sections its Cause. Alone and as the
 # first of two filings; the same command with its own Cause still passes.
-local dw=$'\nBenefit: The form works.\n## Done when\n- The form works.'
+local dw=$'\nBenefit: The form works.\n## Done when\n- The form works.' c
 local nv="noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug --body \$'It breaks.$dw'; printf '%s\n' \$'## Cause\nThe cache is stale.'"
 refused "$nv"
 refused "$nv; gh issue create --title second --label bug --body \$'## Cause\nThe file is old.$dw'"
-filed "noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; printf '%s\n' done"
+c="noun=issue sub=create; gh \"\$noun\" \"\$sub\" --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; printf '%s\n' done"
+out=$(hook "$c"); untargeted || fail "an issue with its own Cause section and benefit line was refused by a body check; command: $c; output: $out"
 # Bug caught: as an `if` condition with a backquoted subcommand, no scan matched the gh call (`if` is no command start,
 # and the later-word scan left out the backquoted subcommand), so the whole line was read as the filing command and a
 # body option of the `printf` in the `then` branch (`--body`, `--body-file`) gave the Cause. The finding's own input
@@ -82,7 +86,8 @@ refused "noun=issue; if gh \"\$noun\" \`echo create\` --title x --label bug --bo
 refused "noun=issue; if gh \"\$noun\" \`echo create\` --title x --label bug --body \$'It breaks.$dw'; then printf '%s\n' --body \$'## Cause\nThe cache is stale.'; fi"
 printf '## Cause\nThe cache is stale.\n' > "$M/good.md"
 refused "if gh issue \`echo create\` --title x --label bug --body \$'It breaks.$dw'; then printf '%s\n' --body-file good.md; fi"
-filed "if gh issue \`echo create\` --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; then printf '%s\n' done; fi"
+c="if gh issue \`echo create\` --title x --label bug --body \$'## Cause\nThe cache is stale.$dw'; then printf '%s\n' done; fi"
+out=$(hook "$c"); untargeted || fail "an issue with its own Cause section and benefit line was refused by a body check; command: $c; output: $out"
 }
 # A later command's here-document (on the next line, or on the filing command's line after a `;`) is no body.
 t_heredoc() {
@@ -221,7 +226,7 @@ refused "gh issue create $T --label bug --body-file b.md"
 # A title's here-document next to the real body, and a title option written in quotes.
 t_titledoc() {
 case_ titledoc
-local D=$C$'\n## Done when\n- The form works.' T="--title \"\$(cat <<'GOOD'"$'\n'"$C"$'\nGOOD\n)"'
+local D=$C$'\n## Done when\n- The form works.' T="--title \"\$(cat <<'GOOD'"$'\n'"$C"$'\nGOOD\n)"' c
 # Bug caught: a quoted option word (`"--title"`) was skipped as a plain word, so its value `-b"$(cat <<B ...)"` was
 # read as the last body option, and the title's here-document passed while gh files `It breaks.`.
 refused "gh issue create --label bug --body \"\$(cat <<A"$'\nIt breaks.\nA\n)" "--title" -b"$(cat <<B'$'\n'"$D"$'\nB\n)"'
@@ -233,7 +238,8 @@ passes "gh issue create $T --label bug --body \"\$(cat good.md)\""
 refused "gh issue create $T --label bug --body \$'It breaks.'"
 # Bug caught (E1): a stderr redirection after the body made body_word refuse the words, so the body's here-document
 # was dropped and a valid issue refused.
-passes "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2>/dev/null'
+c="gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2>/dev/null'
+out=$(hook "$c"); untargeted || fail "a body here-document before a stderr redirection was refused by a body check; command: $c; output: $out"
 # Bug caught (F1): the `|` of `>|` ended the filing command, so the `-bBroken` gh files after `2>|/dev/null` was cut
 # off and the earlier here-document body was checked.
 refused "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2>|/dev/null -bBroken'
@@ -242,10 +248,10 @@ refused "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n
 refused "gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)" 2> out\\ --title -bBroken'
 # Bug caught (E2): in a UTF-8 locale the span of the body's `<<EOF` was cut in characters, not bytes, so 40 `é` before
 # it moved the cut past it and the body went to the inline reader, which refused it.
-local u c
+local u
 u=$(locale -a 2>/dev/null); u=$(grep -im1 'utf-\{0,1\}8$' <<<"$u") || u=${LC_ALL:-${LANG:-C}}
 c="echo $(printf 'é%.0s' {1..40}); gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)"'
-out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || fail "a body here-document after multibyte text was refused in $u; command: $c; output: $out"
+out=$(LC_ALL=$u hook "$c"); untargeted || fail "a body here-document after multibyte text was refused by a body check in $u; command: $c; output: $out"
 }
 # The text gh files with `< good.md` beside other redirections: a `>|` and a here-string of fd 3.
 t_clobber() {

@@ -51,7 +51,8 @@ filing_checkout() {
 }
 # filing_words <simple command>: FW, its words as Bash reads them (shell_word), its redirections left out (each
 # `<file`, `> file`, `2>&1`, `<<'EOF'` and the like). A word that holds an expansion (word_expands) or an unquoted `<`
-# or `>` is FW_X: its value is not known.
+# or `>` is FW_X: its value is not known. An option word with an expansion keeps its plain name before it, then FW_X
+# (`--body="$(cat a.md)"` is `--body=` FW_X, `-b"$x"` is `-b` FW_X), so an option whose value is not needed is read.
 # The words are found in the command with its quoted text made x (unquoted) and then the inside of each `(...)` part
 # (toplevel), so a quoted blank or one in a `$(...)` part cuts no word.
 FW=() FW_X=$'\001'
@@ -66,7 +67,10 @@ filing_words() {
     w=${s:st:i-st} mw=${m:st:i-st}
     if ((skip)); then skip=0; continue; fi
     if [[ $mw =~ $re ]]; then [ -n "${BASH_REMATCH[2]}" ] || skip=1; continue; fi
-    if [[ $mw == *[\<\>]* ]] || word_expands "$w"; then FW+=("$FW_X"); else FW+=("$(shell_word "$w")"); fi
+    if [[ $mw == *[\<\>]* ]]; then FW+=("$FW_X")
+    elif ! word_expands "$w"; then FW+=("$(shell_word "$w")")
+    elif [[ $w =~ ^(--?[A-Za-z][A-Za-z0-9-]*=?) ]]; then FW+=("${BASH_REMATCH[1]}$FW_X")
+    else FW+=("$FW_X"); fi
   done
 }
 # word_expands <word>: 0 when the shell word has a `$` or a backquote outside single quotes and outside a `$'...'`
@@ -138,7 +142,7 @@ filing_gh() {
         ((i < n)) || { echo "$w with no value"; return 1; }; i=$((i + 1)) ;;
       -[abFlmpTt]?* | --assignee=* | --body=* | --body-file=* | --label=* | --milestone=* | --project=* | --recover=* | --template=* | --title=*) ;;
       -e | -w | -h | --editor | --web | --help) ;;
-      *) echo "the gh option $w"; return 1 ;;
+      *) echo "the gh option ${w//$FW_X/<expansion>}"; return 1 ;;
     esac
   done
   [ "${#p[@]}" = 2 ] && [ "${p[0]}" = issue ] && [[ ${p[1]} == create || ${p[1]} == new ]] \
@@ -157,7 +161,7 @@ filing_gh() {
 filing_url() {
   local w s=() re='^(https://api\.github\.com/|/)?repos/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/issues/?([?#].*)?$'
   for w in "${FW[@]:$1}"; do
-    [ "$w" != "$FW_X" ] || { echo 'a word made by an expansion'; return 1; }
+    [[ $w != *"$FW_X"* ]] || { echo "a word made by an expansion: ${w//$FW_X/<expansion>}"; return 1; }
     [ -z "${2-}" ] || case $w in -K* | --config* | -i | -i?* | --input-file* | --next | -:) echo "the option $w"; return 1 ;; esac
     [[ $w =~ $re ]] && s+=("${BASH_REMATCH[2]}")
   done
@@ -168,15 +172,6 @@ filing_url() {
     *) echo "two issues lists: ${s[*]}"; return 1 ;;
   esac
 }
-# filing_recs <hook input> <records>: the records the filing marks and the Foreman sets back (filing_targets). For a
-# command it cannot read, the one record when the host file has one (there is no other project's to touch); with
-# more, nonzero, with what was not read, as the command could file in any of them.
-filing_recs() {
-  local t
-  t=$(filing_targets "$1" "$2") && { printf '%s' "$t"; return 0; }
-  [[ $2 == *$'\n'* ]] || { printf '%s' "$2"; return 0; }
-  printf '%s' "$t"; return 1
-}
 # filing_bad <repo> <main> <output> <exit status> <what ran>: adds to the caller's bad the record, its main and why the
 # command failed there: the output's last line, else (it printed nothing, as a host that does not answer may) what ran
 # and its exit status, so a refusal never gives an empty reason.
@@ -186,13 +181,13 @@ filing_bad() {
   bad+=("$1 (record main $2: $l)")
 }
 # filing_left <hook input> <records> <records queue_again left held, space-separated>: of those, FILING_OWN holds the
-# ones this filing files in (filing_recs), which the Foreman sets back by hand; FILING_OTHER holds the rest, another
+# ones this filing files in (filing_targets), which the Foreman sets back by hand; FILING_OTHER holds the rest, another
 # filing's: they stay listed in $SF/held and the next filing's end sets them back, so the Foreman is never asked to
 # change another project's start mode.
 filing_left() {
   local t r
   FILING_OWN='' FILING_OTHER=''
-  t=$(filing_recs "$1" "$2") || t=''
+  t=$(filing_targets "$1" "$2") || t=''
   for r in $3; do
     if cut -f1 <<<"$t" | grep -qxF -- "$r"; then FILING_OWN+="${FILING_OWN:+ }$r"; else FILING_OTHER+="${FILING_OTHER:+ }$r"; fi
   done

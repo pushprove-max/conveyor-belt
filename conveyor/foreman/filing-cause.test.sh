@@ -43,6 +43,13 @@ nobenefit() {
 }
 # filed <command>: the hook lets it through with no word, or with lastonly (filing-donewhen.test.sh checks that check).
 filed() { out=$(hook "$1"); [ -z "$out" ] || lastonly || fail "an issue with a benefit line was refused; command: $1; output: $out"; }
+# untargeted <command>: every body check lets it through, then the hook denies it as the project it files in cannot
+# be read (filing_targets), with one record in the host file too: that record is not always where it files.
+untargeted() {
+  out=$(hook "$1")
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: the project this command files an issue in could not be read ("))' <<<"$out" >/dev/null \
+    || fail "an issue whose project cannot be read was not denied for that alone; command: $1; output: $out"
+}
 body() { printf 'gh issue create --title "Fix it" %s --body "$(cat <<'"'EOF'"'\n%s\nEOF\n)"' "${2:-}" "$1"; }
 
 # D1: `## What happens now` with no `## Cause` is refused (gh and `ask <project> testissue`); the same body with one passes.
@@ -396,11 +403,12 @@ filed "conveyor/conveyor.sh testissue conveyor/x.test.sh 'Speed up tests' \$'Mea
 filed "gh api repos/example/alpha/issues -f title=example -f 'body=Benefit: the owner asked for it.'"
 filed "sub=create; gh issue \"\$sub\" --title example --body 'Guards: data loss on restart.'"
 # A command taken for filing whose body cannot be read (another client, a subcommand made by an expansion with no body)
-# is held, not refused: refusing it would block the Foreman's reads of the issues list too.
+# passes the body checks: refusing it there would block the Foreman's reads of the issues list too. Where its project
+# cannot be read too (the expanded subcommand), the target check then refuses it.
 filed "curl --netrc https://api.github.com/repos/example/alpha/issues"
 filed 'gh api repos/example/alpha/issues'
-filed 'sub=create; gh issue "$sub" --title x'
-filed 'gh issue "$sub" 7'
+untargeted 'sub=create; gh issue "$sub" --title x'
+untargeted 'gh issue "$sub" 7'
 filed "$(body $'Something is wrong.\n## Cause\nA stale file.\nBenefit: the owner saw the pane empty.' '--label bug')"
 filed "$(body $'## Done when\nThe row shows.\n  Guards: data loss on restart.')"
 filed "gh issue create --title x --body 'Benefit: the owner asked for it.'"
