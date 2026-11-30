@@ -737,13 +737,13 @@ RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
         elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
-# relfixown <fixes json> <control record>: a json list of the closed fix issues whose author the control record lets
-# start (heldnew() not true, adopted(), lib/control.sh), each asked of GitHub (relissue(), lib/relfix.sh), as gh issue
-# list has no author association. An answer of another issue or with no authorAssociation fails, and stderr names the issue.
+# relfixown <fixes json> <control record>: the closed fix issues whose author the control record lets start (heldnew()
+# not true, adopted(), lib/control.sh), asked of GitHub (relissue(), lib/relfix.sh) as gh issue list has no author
+# association; one deleted on GitHub is left out (a card of it still holds the pick). Else a failure fails, naming it.
 relfixown() {
   local n a out='[]'
   for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
-    a=$(relissue "$n" 2>/dev/null) \
+    a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
       && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
         select(.number == $n and (.authorAssociation | type) == "string")
         | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \

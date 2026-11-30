@@ -327,7 +327,8 @@ text has the `Release fix: <version>` line, whatever changed after. But if someo
 issue before a card starts, Conveyor holds the issue again, and it is not a fix. A closed issue is not held again, so
 it stays a fix. If Conveyor kept no copy of that text, the issue is
 not a fix. This occurs, for example, when you released the issue after it closed. If someone deletes such an issue on
-GitHub after Conveyor found it as a fix, it stays a closed fix. If Conveyor had not found it yet, it is not a fix, and
+GitHub after Conveyor found it as a fix, it stays a closed fix. If no card started it, it does not keep this limit
+on, and the run waits for you to run step 4 again. If a card started it, it keeps this limit on as any other fix does. If Conveyor had not found it yet, it is not a fix, and
 the loop log says so. When each
 fix card of the failed run has landed or closed, the loop starts only the fix card for a red `main`. This is also true
 when you close your own fix issue before a card starts it. A closed fix issue that someone outside the project opened,
