@@ -71,15 +71,22 @@ limit_read() { rm -f "$BIN/python3"; }
 
 # Conveyor's host: two records on one machine, reached over ssh. The ssh stub records its arguments and answers
 # with $T/ssh-out, $T/ssh-err and the exit code in $T/ssh-rc, so no test opens a connection. The host's accounts
-# read is answered with $T/ssh-accounts (nothing when there is none).
+# read is answered with $T/ssh-accounts (nothing when there is none). The snapshot read starts with the host's clock:
+# $T/ssh-clock when there is one, else this machine's clock plus the seconds in $T/ssh-ahead (0 when there is none);
+# then the reply waits the seconds in $T/ssh-slow (0 when there is none), as a slow link takes to bring the rest back.
 # The first record names its two lanes' folders on this machine, neither in the worktrees folder ($WS) nor named as
 # that folder's lanes were (the research lane's under the home folder, written ~/); the second names no lane.
 FL=$T/lanes/main-fast-lane
+cat > "$T/slow-link.sh" <<'EOF'
+sleep "$(cat "$1" 2>/dev/null || echo 0)"  # sleep: a slow link is time that passes between the host clock and the end of the reply
+EOF
 jq -cn --arg l "$PPL" --arg f "$FL" '{host: "devbox", ssh: "user@devbox", main: "/srv/main",
   records: [{repo: "sample", main: "/srv/main", ledger: $l, lanes: {fast: {worktree: $f}, research: {worktree: "~/lanes/main-research"}}},
     {repo: "widgetshop", main: "/srv/cd"}]}' > "$MAIN/conveyor/host.json"
 stub ssh 'case "$*" in *"dashboard_limit.py accounts"*) printf "%s\n" "$*" >> "'"$T"'/ssh-accounts-calls"; cat "'"$T"'/ssh-accounts" 2>/dev/null; exit 0 ;; esac
 printf "%s\n" "$*" >> "'"$T"'/ssh-calls"
+case "$*" in *" date +%s && "*) if [ -f "'"$T"'/ssh-clock" ]; then cat "'"$T"'/ssh-clock"; else echo $(( $(date +%s) + $(cat "'"$T"'/ssh-ahead" 2>/dev/null || echo 0) )); fi
+  bash "'"$T"'/slow-link.sh" "'"$T"'/ssh-slow" ;; esac
 cat "'"$T"'/ssh-out" 2>/dev/null
 [ ! -s "'"$T"'/ssh-err" ] || cat "'"$T"'/ssh-err" >&2
 exit "$(cat "'"$T"'/ssh-rc" 2>/dev/null || echo 0)"'
@@ -216,7 +223,10 @@ PU=https://github.com/example/sample-project/issues CU=https://github.com/exampl
 
 ( fresh cards; cards_fixture
 answer "$P" "$P_URL" 1794000000 "$C" "$C_URL" 0
+echo 2 > "$T/ssh-ahead"  # the host's clock runs 2 s ahead of this one
+echo 2 > "$T/ssh-slow"   # and its reply takes 2 s more to come back after it read its clock: a slow link
 run
+rm -f "$T/ssh-slow"
 # Bug: the Release panel gets nothing of a record's main or its release run, or a record from an older engine breaks it;
 # its changes link no issue, for want of the repository's address.
 q '.panels.release == {error: null, data: {records: [{repo: "sample", url: "https://github.com/example/sample-project", release: null, suites: null,
@@ -260,12 +270,21 @@ q '[.panels.health.data.records[] | .unchecked] == [2, null] and .panels.rules.d
 # Issue 398: the host prints its kept snapshot, made before it is read. Health carries when it was made (its row says
 # the age past a minute), and the Rules part's readAt is that time: dated by the read, a move the Board waits on was
 # taken as read by a snapshot made before it.
-q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null] and .panels.rules.data.readAt == "2026-11-05T00:00:02Z"' \
-  "the kept snapshot's time reaches Health and dates the Rules part's read; a snapshot that does not say has none"
+# Bug it catches too: the host's clock runs 2 s ahead, and readAt was its snapshotAt as it stands. A snapshot kept from
+# 12:00:00 by this clock (12:00:02 by the host's) was dated after a pin answered at 12:00:01 (snapshotAt less 1 s), and
+# its old order replaced the pin, as the Board takes a snapshot read at or after a move's answer as showing it
+# (moveJudge, rules-moves.js). readAt is now snapshotAt less the most the host can be ahead, from the clock it read and
+# this machine's clock when the read began: 2 s, 1 s for its whole seconds, and the time ssh took to start, kept under
+# 60 s here. On the slow link above, an offset taken when the reply ended is 1 s at most, and dated the old order at
+# the pin's answer or after it: this check fails then.
+pin=$(( $(jq -rn '"2026-11-05T00:00:02Z" | fromdate') - 1 ))  # the pin's answer, 12:00:01 by this machine's clock
+early() { jq -e --argjson pin "$pin" "($1 | fromdate) as \$r | \$r < \$pin and \$r >= \$pin - 59" <(json) >/dev/null; }
+q '[.panels.health.data.records[] | .snapshotAt] == ["2026-11-05T00:00:02Z", null]' "the kept snapshot's time reaches Health; a snapshot that does not say has none"
+early .panels.rules.data.readAt || fail "with the host 2 s ahead and its reply 2 s slow, the Rules part's readAt is not before the pin's answer at snapshotAt 2026-11-05T00:00:02Z less 1 s (nor within 60 s of it): $(json | jq -c .panels.rules.data.readAt)"
 # The Board part is dated the same way: dated by data.js, a pin was dropped by a live update that still carried the
 # record read before it (Held and queued issues showed the old order, and the next move sent it).
-q '.panels.board.data.readAt == "2026-11-05T00:00:02Z" and ([.panels.board.data.others[] | .readAt] == [null])' \
-  "the kept snapshot's time dates the Board part's read, and each other record's; a snapshot that does not say has none"
+early .panels.board.data.readAt || fail "with the host 2 s ahead and its reply 2 s slow, the Board part's readAt is not before the pin's answer at snapshotAt 2026-11-05T00:00:02Z less 1 s (nor within 60 s of it): $(json | jq -c .panels.board.data.readAt)"
+q '[.panels.board.data.others[] | .readAt] == [null]' "each other record's snapshot that does not say when it was made has no readAt"
 # Issue 346: the machine room is removed; a snapshot of an older engine that still names the pressure (the first
 # record's) does not bring it into the health part.
 q '[.panels.health.data.records[] | has("pressure")] == [false, false]' "the machine's pressure no longer reaches the health part"
@@ -982,6 +1001,16 @@ q '.panels.belt.data == null' "a refused snapshot shows no card"
 printf '%s\n%s\n%s\n@@end\n' "$(snap)" "$P_URL" 0 > "$T/ssh-out"; echo 0 > "$T/ssh-rc"; : > "$T/ssh-err"
 run
 q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "an answer one record short is no answer: never a part of the records"
+# Bug it catches: a host clock line the Board cannot read let the snapshots through, dated by the host's own clock.
+for c in '' '12x' '-5'; do
+  quiet; printf '%s\n' "$c" > "$T/ssh-clock"; run
+  q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "the host's clock line '$c' is no answer"
+done
+# A host clock far behind moves a snapshot after the read ended: it is not believed, and is dated when the read began.
+answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap)" "$C_URL" 0; echo 1000 > "$T/ssh-clock"; b0=$(date +%s); run
+json | jq -e --argjson b "$b0" '(.panels.rules.data.readAt | fromdate) - $b | . >= 0 and . <= 60' >/dev/null \
+  || fail "with the host's clock at 1000 and snapshotAt $NOWISO, readAt is not when the read began: $(json | jq -c .panels.rules.data.readAt)"
+rm -f "$T/ssh-clock"
 answer 'not json' "$P_URL" 0 "$(snap)" "$C_URL" 0
 run
 q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "a record whose answer is not a snapshot leaves every record unread"

@@ -73,7 +73,7 @@ limit_read() { rm -f "$BIN/python3"; }
 
 # Conveyor's host: two records on one machine, reached over ssh. The ssh stub records its arguments and answers
 # with $T/ssh-out, $T/ssh-err and the exit code in $T/ssh-rc, so no test opens a connection. The host's accounts
-# read is answered with $T/ssh-accounts (nothing when there is none).
+# read is answered with $T/ssh-accounts (nothing when there is none). The snapshot read starts with the host's clock.
 # The first record names its two lanes' folders on this machine, neither in the worktrees folder ($WS) nor named as
 # that folder's lanes were (the research lane's under the home folder, written ~/); the second names no lane.
 FL=$T/lanes/main-fast-lane RSL=$T/userhome/lanes/main-research
@@ -82,6 +82,7 @@ jq -cn --arg l "$PPL" --arg f "$FL" '{host: "devbox", ssh: "user@devbox", main: 
     {repo: "widgetshop", main: "/srv/cd"}]}' > "$MAIN/conveyor/host.json"
 stub ssh 'case "$*" in *"dashboard_limit.py accounts"*) printf "%s\n" "$*" >> "'"$T"'/ssh-accounts-calls"; cat "'"$T"'/ssh-accounts" 2>/dev/null; exit 0 ;; esac
 printf "%s\n" "$*" >> "'"$T"'/ssh-calls"
+case "$*" in *" date +%s && "*) date +%s ;; esac
 cat "'"$T"'/ssh-out" 2>/dev/null
 [ ! -s "'"$T"'/ssh-err" ] || cat "'"$T"'/ssh-err" >&2
 exit "$(cat "'"$T"'/ssh-rc" 2>/dev/null || echo 0)"'

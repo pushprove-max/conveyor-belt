@@ -156,12 +156,14 @@ cached() {
 }
 
 # Conveyor's snapshot, read where conveyor/host.json says Conveyor runs (hostof): one fixed command each cycle, over
-# ssh to the build machine, or here on one machine. For
-# every record, in order, three lines: `conveyor.sh snapshot`, the checkout's origin address (empty when it names
+# ssh to the build machine, or here on one machine. Over ssh the host's clock comes first (`date +%s`, a whole number;
+# any other line is no answer), read after this machine's clock at the start (t0). For every record, in order, three lines: `conveyor.sh snapshot`, the checkout's origin address (empty when it names
 # none) and the time its last push that worked was recorded (0 when there is none). Then a marker line, so an answer
 # cut short is no answer. The answer is one object: {host, local (true on one machine), reachable, error, records}; a record is {repo, snap, steered (it is the record on host.json's main: the
 # one the Board steers through POST /control), repoUrl, lastPushAt, readAt (the snapshot's snapshotAt: when the build
-# of the kept snapshot it printed began; null when it does not say)}. reachable is false when ssh itself did not get through (its exit 255, or
+# of the kept snapshot it printed began; null when it does not say; over ssh, by this machine's clock: less the most the
+# host's clock can be ahead, the host's clock + 1 - t0, as dashboard_stream.py's clock_ahead(), so a snapshot built
+# before a control's answer (X-Answered-At) is dated before it; one dated after the read ended once moved is dated t0)}. reachable is false when ssh itself did not get through (its exit 255, or
 # the time limit) and true when the host answered, whatever it said; records is null, with the reason in error, unless
 # every record answered with a snapshot: never an earlier answer, and never a part of the records.
 # hostof -- what the one command of a read needs of the host file, as hostfile.sh (its one reader, which says the
@@ -202,22 +204,25 @@ check() {
 }
 
 conveyor() {
-  local host main engine target recs why remote cmd out rc=0 one=false read=0
+  local host main engine target recs why remote cmd out rc=0 one=false read=0 t0 t1
   hostof || read=1
   [ -n "$remote" ] || one=true
   fail() { jq -cn --arg h "${host:-}" --argjson r "$1" --arg e "$2" --argjson l "$one" '{host: (if $h == "" then null else $h end), local: $l, reachable: $r, error: $e, records: null}'; }
   [ "$read" = 0 ] || { fail null "$why"; return 0; }
   cmd=$(jq -r --arg e "$engine/conveyor/conveyor.sh" 'map((.main | @sh) as $m | "CONVEYOR_MAIN=\($m) bash \($e | @sh) snapshot && { git -C \($m) remote get-url origin 2>/dev/null || echo; } && { stat -c %Y \"$(CONVEYOR_MAIN=\($m) bash \($e | @sh) state-dir)\"/pushed 2>/dev/null || echo 0; }") | join(" && ")
     + " && echo @@end"' <<<"$recs")
-  out=$(onhost "$cmd" 2>"$RUN/err-conveyor") || rc=$?
+  [ -z "$target" ] || cmd="date +%s && $cmd"
+  t0=$EPOCHSECONDS; out=$(onhost "$cmd" 2>"$RUN/err-conveyor") || rc=$?; t1=$EPOCHSECONDS
   case $rc in
     0) ;;
     255|124|137) fail false "$host did not answer: $(tail -n 1 "$RUN/err-conveyor" | tr -d '\r' | cut -c1-160 | grep . || echo "no answer in $SSH_LIMIT s")"; return 0 ;;
     *) fail true "$host answered, but its Conveyor gave no snapshot: $(tail -n 1 "$RUN/err-conveyor" | tr -d '\r' | cut -c1-200 | grep . || echo "exit $rc")"; return 0 ;;
   esac
-  jq -ecRs --arg h "$host" --arg m "$main" --argjson recs "$recs" --argjson one "$one" '
+  jq -ecRs --arg h "$host" --arg m "$main" --argjson recs "$recs" --argjson one "$one" --argjson ssh "$([ -n "$target" ] && echo true || echo false)" \
+    --argjson t0 "$t0" --argjson t1 "$t1" '
     def need(f): if f then . else error("shape") end;
-    split("\n") as $l | ($recs | length) as $n
+    split("\n") as $a | (if $ssh then $a[1:] else $a end) as $l | ($recs | length) as $n
+    | (if $ssh then $a[0] | need(test("^[0-9]{1,11}$")) | tonumber + 1 - $t0 else null end) as $ahead
     | need(($l | index("@@end")) == 3 * $n)
     | {host: $h, local: $one, reachable: true, error: null,
        records: [range(0; $n) as $i | ($l[3 * $i] | fromjson) as $s
@@ -226,7 +231,8 @@ conveyor() {
          | {repo: $recs[$i].repo, snap: $s, steered: ($recs[$i].main == $m),
             repoUrl: ($l[3 * $i + 1] | (capture("github\\.com[:/](?<p>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\\.git)?$") | "https://github.com/\(.p)") // null),
             lastPushAt: ($l[3 * $i + 2] | tonumber? // 0 | if . > 0 then todate else null end),
-            readAt: (($s.snapshotAt | strings) // null)}]}' <<<"$out" 2>/dev/null \
+            readAt: (if $ahead == null then ($s.snapshotAt | strings) // null
+              else ($s.snapshotAt | strings | fromdate? | . - $ahead | if . <= $t1 then . else $t0 end | todate) // null end)}]}' <<<"$out" 2>/dev/null \
     || fail true "$host answered, but not with the snapshot of every record"
 }
 
