@@ -51,7 +51,7 @@
 #     its finding: "pipeline change held: #615 (follow-up of #597): <finding>"
 #   no loop running, a push failing for over 10 minutes or listed under the Board's blocked cards (needsYou.blocked:
 #   it failed twice), a control record the loop cannot read, a dependency cycle among open issues, Conveyor idle
-#   (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records) on two
+#   (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records and to the control record) on two
 #   polls in a row, and, each on three polls in a row, gh signed out
 #   (no token: `gh auth token`; the wake gives health's ghWhy) and GitHub not reached (gh signed in, but `gh auth
 #   status` failed or timed out)
@@ -116,8 +116,8 @@ REF='def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(.)") 
 PROBLEMS=$SUITE$PUSHED$REF'def one: tostring | gsub("\\s+"; " ") | .[0:240];
   def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
   # Not idle when the card records changed after the snapshot was made (recordsNewer, commands/snapshot.sh): its empty
-  # belt can leave out a card begun since (#1032).
-  (type == "object" and .belt == [] and (.queue.next // null) == [] and .recordsNewer != true) as $idle
+  # belt can leave out a card begun since (#1032); nor when the control record did (controlNewer): its next can leave out an issue released since (#1961).
+  (type == "object" and .belt == [] and (.queue.next // null) == [] and .recordsNewer != true and .controlNewer != true) as $idle
   | pushed($hist[0]) as $pushed
   | . as $snap
   # The push the Board lists under blocked (snapshot.sh: a push that failed twice), which health holds only as pushFailingSince.

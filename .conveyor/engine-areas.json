@@ -1726,6 +1726,7 @@
 {"area": "cmd-snapshot", "test": "snapkept.test.sh"}
 {"area": "cmd-snapshot", "test": "snaploop.test.sh"}
 {"area": "cmd-snapshot", "test": "snapflaky.test.sh"}
+{"area": "cmd-snapshot", "test": "snapidle.test.sh"}
 {"area": "cmd-snapshot", "test": "stucksnap.test.sh"}
 {"area": "cmd-snapshot", "test": "stall.test.sh"}
 {"area": "cmd-snapshot", "test": "testaction.test.sh"}

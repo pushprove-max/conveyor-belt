@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh snapshot [--fresh]`: the snapshot the Board reads (snapshot(), lib/snapshot.sh), sourced by conveyor.sh.
-# A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first three fields are
-# snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed) and
-# recordsNewer (the card records changed after that build began: snapprint). The Board,
+# A reader prints the kept snapshot (KEPT, <state>/snapshot.json) at once and builds nothing. Its first four fields are
+# snapshotAt (when the build that made it began, UTC), snapshotAge (its age in seconds as it is printed),
+# recordsNewer (the card records changed after that build began: snapprint) and controlNewer (the control record
+# changed after that build began). The Board,
 # /units and every watcher read the snapshot again and again: each built its own, and on a long history one build took
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
@@ -154,6 +155,9 @@ snapwriter() {
 # the card records or the retried file changed after its build began: its belt can leave out a card begun since. A
 # retry rewrites the records, so the next build reads them whole and can take minutes (#1032: the Foreman's watcher
 # read the snapshot from before the retry, with the belt empty, and woke the Foreman with "Conveyor is idle").
+# controlNewer is true when the control record changed after that build began: a release or a hold since can change
+# what is picked, so the Foreman's watcher calls no such snapshot idle (#1961: `control release` writes the control
+# record alone, and the watcher woke the Foreman with "Conveyor is idle" while the released issue was ready to pick).
 # While recordsNewer is true, or loop.json changed after that build began (its counts are newer than the snapshot's),
 # recordsNow (recordsnow) follows it, and each card of its started is added to the belt (its issue taken out of
 # queue.next, queue.order and queue.waiting, a card with no GitHub issue out of queue.cards, a main-red fix out of
@@ -182,13 +186,13 @@ snapheld() {
   fi
 }
 snapprint() {
-  local k s m now newer=false at rn='' r='' off=''
+  local k s m now newer=false ctl=false at rn='' r='' off=''
   [ "$KEPTREAD" -nt "$KEPT" ] && off=$KEPTREAD
   k=$(p_filekey "$KEPT") && k=${k#* } && [[ $k =~ ^([0-9]+)[.,]([0-9]{3}) ]] || { echo "conveyor: cannot read $KEPT" >&2; return 1; }
   s=${BASH_REMATCH[1]} m=$((BASH_REMATCH[1] * 1000 + 10#${BASH_REMATCH[2]}))
   at=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$s")
   # The shell's own test of the times (to the nanosecond, as find -newer): no program on each read.
-  { [ "$STATE" -nt "$KEPT" ] || [ "$RETRIED" -nt "$KEPT" ]; } && newer=true
+  { [ "$STATE" -nt "$KEPT" ] || [ "$RETRIED" -nt "$KEPT" ]; } && newer=true; [ ! "$CONTROL" -nt "$KEPT" ] || ctl=true
   # The Foreman's notes on blocked cards (NOTES, commands/foreman-note.sh) are read at each print, not by the build:
   # they end when the Foreman's watcher stops renewing them (its session gone), which changes no input of the build.
   # While renewed at most NOTELEASE seconds ago, a blocked card with a note gets it as foreman {note, ask, since}: one
@@ -209,7 +213,7 @@ snapprint() {
     rn="\"recordsNow\":$r,"
   fi
   now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0))
-  printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$rn"
+  printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$rn"
   # A card started since joins the belt (recordsNow's started) and its issue leaves the queue's lists, so it is not
   # shown in Queue and on the belt at once. One with no GitHub issue leaves the waiting cards (queue.cards: the entry
   # its picked line names, or its id among an entry's pins) and the main-red fix cards (queue.red: the commit its
