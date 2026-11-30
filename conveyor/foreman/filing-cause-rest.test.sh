@@ -60,6 +60,10 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # read or only `$GOOD` was. Bug caught (fix E2): a `curl` given as an option's value (`--user-agent 'curl'`) started a
 # part, which cut the body from the target, so the post passed. Bug caught (self-heal): a backslash and newline before
 # `--expand-url` put `curl` and the option in two parts of files.jq's cmds, so the post skipped the checks.
+# part, which cut the body from the target, so the post passed. Bug caught (self-heal E1): the `)` of a `> >(cat)` or a
+# `-o >(cat)` in a post after a good one was read as the end of the command (filing_parts), so the post
+# started no part of its own and only `$GOOD` was read. Bug caught (fix E1): a group nested in the process substitution
+# (`>(cat | (cat))`, `>(tee >(cat) | (cat))`) still ended it at its inner `)`; a curl in a nested group must still be read.
 t_refused() {
   local c out dw='\n\n## Done when\n- The row shows.' sp="--variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues"
   case_ refused
@@ -111,6 +115,11 @@ t_refused() {
     "$GOOD && curl --netrc $sp --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
     "curl --netrc $sp &>/dev/null --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
     "$GOOD && curl --netrc $sp 2>&1 &>/dev/null --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc $sp > >(cat) --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc $sp -o >(cat) $U --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc $sp > >(cat | (cat)) --expand-url '{{a}}{{b}}' --json '{\"title\":\"example\"}'" \
+    "$GOOD && curl --netrc -o >(tee >(cat) | (cat)) $U --json '{\"title\":\"example\"}'" \
+    "$GOOD && cat > >(cat | (curl --netrc $U --json '{\"title\":\"example\"}'))" \
     "$GOOD && curl --netrc &>/dev/null $U --json '{\"title\":\"example\"}'" \
     "curl --netrc $sp --json '{\"title\":\"example\"}' --user-agent 'curl' --expand-url '{{a}}{{b}}'" \
     "curl --netrc --json '{\"title\":\"example\"}' -A curl $U"; do
