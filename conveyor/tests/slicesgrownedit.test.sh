@@ -6,8 +6,8 @@
 # whatever the owner edited in it, and an issue that only quotes one is not taken for it; the slices filed in its place
 # keep what held it back (its hold, and the issues that wait on it), each only for the files it takes, also after a
 # stop between the close and the filing; when that cannot be done, the new slices are withdrawn and the change is kept
-# whole; under a rule that files no slice, a card whose change holds files of an open slice that a stopped filing
-# left is blocked (growleft()). The helpers (grownagain, grownwhy, GROWN) are slices.test.sh's, killatfile is splitresume.test.sh's: the
+# whole; a card whose change holds files of an open slice that a stopped filing left is blocked (growleft()) before
+# each review, also when it files slices of its own for other files. The helpers (grownagain, grownwhy, GROWN) are slices.test.sh's, killatfile is splitresume.test.sh's: the
 # runner sources every case file into one shell.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -286,6 +286,47 @@ t_slicesgrownkeep() {
   [ "$RC" = 1 ] && [ "$(st 'select(.card == "c8") | .step' | tail -n 2 | tr '\n' ' ')" = 'grown blocked ' ] \
     && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh, src/s2.sh)' \
     || fail "growcheck c8 7 under On, the judge keeping a change that holds the files of the open #100102 that the stopped c7 filed, did not block after its grown line (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The same stop of c7, the rule left On, and the judge keeps src/s1.sh and src/s2.sh in c8's core and files a new slice
+# for src/c3.sh alone. Bug caught (review): growprior() closes only open slices that share a file with the new ones, so
+# #100102 stayed open, and with slices filed growcheck() skipped growbeside(): c8's core went to review beside #100102.
+# c8 files #100103 and is then blocked, naming #100102.
+t_slicesgrownfiledbeside() {
+  grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: as above
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; jq -c '.core = ["src/c1.sh","src/c2.sh","src/s1.sh","src/s2.sh"] | .slices[0].files = ["src/c3.sh"]' <<<"$GROWN" > "$STUB/answer"
+  fx_in 'session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief'
+  [ "$RC" = 1 ] && [ "$(st 'select(.card == "c8" and .step == "grown") | .grown.filed | @json')" = '[100103]' ] \
+    && st 'select(.card == "c8" and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh, src/s2.sh)' \
+    || fail "growcheck c8 7 under On, the judge keeping src/s1.sh and src/s2.sh of the open #100102 in the core and filing src/c3.sh, did not block after the filing (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The same stop of c7; the owner sets Shadow, and c8's build is core-only (4 files, past split.growFiles 3), so its
+# first growcheck() finds no overlap with the open #100102 and sets grown. Review 1 is a NO-GO, and its fix session
+# edits src/s1.sh. Bug caught (review): growcheck() runs once a card, so review 2 read the change with src/s1.sh and
+# it landed beside #100102. c8 is blocked before review 2, naming #100102, and does not land.
+t_slicesgrownfixbeside() {
+  grownagain '' 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; ' '["src/s1.sh","src/s2.sh"]' # sleep: as above
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
+    || fail "c7 was not killed after it filed #100102 and before growafter() (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; loop control rules split=shadow > /dev/null || fail "control rules split=shadow failed"
+  # c7's kept patch is core-only (src/c1.sh to src/c4.sh); c7 is blocked as a restart ends a card stuck in flight, and
+  # the owner retries #7, whose card resumes from that patch.
+  git -C "$FXWT" reset -q --hard HEAD && git -C "$FXWT" clean -qfd && (cd "$FXWT" && for f in c1 c2 c3 c4; do echo "$f" > "src/$f.sh"; done) \
+    && git -C "$FXWT" add -A || fail "c7's core-only change could not be staged"
+  fx_in 'block c7 7 "$FXWT" "file: its process is gone"'
+  local out; out=$(loop retry 7 2>&1) || fail "retry 7 did not give back the blocked c7: $out"
+  printf '%s\n' '{"verdict":"keep","why":"one change"}' > "$STUB/answer"
+  # The resumed card's one session builds nothing; the fix session after review 1 edits src/s1.sh.
+  echo 'if [ -e "$STUB/resumed" ]; then echo more >> src/s1.sh; else : > "$STUB/resumed"; fi' > "$STUB/build"
+  printf '%s\n' "$NOGO" > "$STUB/review.1"; printf '%s\n' "$GO" > "$STUB/review.2"
+  # loop: only a card's own review passes show a fix session adding a file after the one growcheck() of the card.
+  loop run 1 > "$T/$CASE/run.out" 2>&1
+  [ -z "$(st 'select(.step == "landed" and .issue == 7) | .card')" ] && [ "$(judged)" = 2 ] \
+    && st 'select(.issue == 7 and .step == "blocked") | .reason' | grep -qF 'this change builds their files too: #100102 (src/s1.sh)' \
+    || fail "under Shadow, the fix after review 1 adding src/s1.sh of the open #100102, the card of #7 was not blocked before review 2 (judged $(judged)): $(st 'select(.issue == 7) | [.step, .reason] | @json') $(cat "$T/$CASE/run.out")"
 }
 
 # The same stop of c7; the owner renames the file heading of #100102 and leaves its note and file list as they are.
