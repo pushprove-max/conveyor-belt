@@ -1371,7 +1371,10 @@ kept text, and no place when a version after it was deleted. Until Conveyor has 
 place stays unknown, release the issue again. When the edit history has more than 100 versions, Conveyor keeps no place and does not read it again, and no
 line counts. No line counts when the version at the kept place has a different text. Conveyor counts the copies of each line, not where they are. Each copy that you add counts, and
 each copy that you remove stops one of yours from counting, even if someone else wrote that copy. If someone else
-removes a copy of your line, your copies still count while the text has that many copies. Split large issues also reads the text that you released, so it does not file parts from the
+removes a copy of your line, your copies still count while the text has that many copies. When a version is deleted
+from the edit history, Conveyor reads it and the next version as one save. If only someone else saved them, your copies
+still count. If you and someone else both saved them, or GitHub does not name who saved one, your copies from before
+them stop counting. Split large issues also reads the text that you released, so it does not file parts from the
 changed text. If you hold the issue after its card was picked, Split large issues does not split that card.
 `foreman status` shows the held
 issue as "changed by @<login> after your yes".

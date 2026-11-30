@@ -409,16 +409,16 @@ t_startoutyesdeleted() {
   startsetup
   add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen; ctl release 5 >/dev/null
   yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"n5\",\"new text\"],[\"m\",\"new text\\n\\n$l\"]]" "$y" "n5's deleted edit, then n5's change, then the Board's yes"
-  # Bug: n5's older deleted edit was still checked, though n5's version with no line came after it and only o and m
-  # saved after that.
+  # Bug: n5's older deleted edit was still checked, though n5's version with no line and only o's and m's came after.
   yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"n5\",\"new text\"],[\"o\",null,true],[\"m\",\"new text\\n\\n$l\"]]" "$y" "n5's deleted edit, n5's change, o's deleted edit, then the Board's yes"
   # Only the last version to add the line is checked, so n5's line that the Board took out and wrote again keeps the
   # yes (no deleted version here: this keeps the rule for deleted versions from checking every earlier add).
   yes5 "[[\"n5\",\"body of 5\"],[\"n5\",\"body of 5\\n\\n$l\"],[\"m\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"]]" "$y" "n5's line, the Board took it out, then the Board's yes"
-  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"n5\",null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, then n5's deleted edit, then n5's text with the line"
-  # Bug: only the versions up to the last add seen and the deleted ones were checked, so n5 writing the line again
-  # after o's deleted edit (which took it out) kept the yes o had taken back.
+  # Bug: n5's two wording edits after the Board's yes, the first deleted (counts 0, 1, unknown, 1), dropped the yes.
+  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"n5\",null,true],[\"n5\",\"new text\\n\\n$l\"]]" "$y" "the Board's yes, then n5's two wording edits, the first deleted"
+  # Bug: n5's line after o's deleted edit (which took it out) kept o's yes; a deleted edit by no known login may be o's.
   yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[\"o\",null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, o's deleted edit, then n5's text with the line"
+  yes5 "[[\"n5\",\"body of 5\"],[\"m\",\"body of 5\\n\\n$l\"],[null,null,true],[\"n5\",\"body of 5\\n\\n$l\"]]" '""' "the Board's yes, a deleted edit by no known account, then n5's text with the line"
   yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null,true],[\"m\",\"body of 5\\n\\n$l\"]]" '""' "n5's deleted edit right before the line"
   yes5 "[[\"n5\",\"body of 5\"],[\"n5\",null],[\"m\",\"body of 5\\n\\n$l\"]]" '""' "a version with no text that is not deleted"
 }
