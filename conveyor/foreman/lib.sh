@@ -139,11 +139,11 @@ ends() {
 # mark <repo> <main>: before a command that may file an issue runs, marks the record (control filing on), so its loop
 # holds every issue opened from now on from its first sight, a follow-up too (adopted(), lib/control.sh), which it
 # otherwise passes over: else it could pick a follow-up the command filed before filed holds it. The record is listed
-# in $SF/marked, where unmark finds it. Prints why when it is not marked. An engine before the mark (the record's pin)
-# refuses it as a usage error (2): its loop reads no mark and passes over a follow-up, so that is not marked either.
+# in $SF/marked, where unmark finds it. Prints why when it is not marked, ending with the record command's status (124 at the ask limit).
+# An engine before the mark (the record's pin) refuses it as a usage error (2): its loop reads no mark and passes over a follow-up, so that is not marked either.
 mark() {
-  local c
-  c=$(ask "$1" "$2" control filing on 2>&1) || { [ $? = 2 ] && [[ $c == *'usage: conveyor.sh control'* ]] && c="its engine has no control filing; update the engine it runs"; printf '%s\n' "${c##*$'\n'}"; return 1; }
+  local c rc
+  c=$(ask "$1" "$2" control filing on 2>&1) || { rc=$?; [ $rc = 2 ] && [[ $c == *'usage: conveyor.sh control'* ]] && c="its engine has no control filing; update the engine it runs"; printf '%s\n' "${c##*$'\n'}"; return "$rc"; }
   grep -qxF -- "$1" "$SF/marked" 2>/dev/null || printf '%s\n' "$1" >> "$SF/marked"
 }
 # unmark: under the shared lock, once no filing is in flight (queue_again, foreman.sh), takes each listed mark off

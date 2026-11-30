@@ -122,7 +122,7 @@ t_filedoldengine() {
   ASKE="[ \"\$CONVEYOR_CMD\" != 'control filing on' ] || { echo 'usage: conveyor.sh control [pause]' >&2; exit 2; }; $ASKE"
   cmd='gh issue create --title example --body example --label conveyor-followup'
   out=$(hook filing "$cmd")
-  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("r \\(its engine has no control filing"))' <<<"$out" >/dev/null \
+  jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("r \\(record main [^:]*: its engine has no control filing"))' <<<"$out" >/dev/null \
     || fail "filing (command: $cmd) ran the command in a record whose engine has no mark: $out"
   jq -e '.start == "queue" and .filing == null' "$C" >/dev/null || fail "the refused filing (command: $cmd) left the record set: $(cat "$C")"
 }

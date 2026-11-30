@@ -370,14 +370,16 @@ jq -e '.decision == "block"' <<<"$out" >/dev/null && [ "$(cat "$FD/reply-mark")"
 t_filing() {
 CASE=filing
 ready
-# An issue the Foreman files is held from its first sight: before the command runs, every record starts new issues
-# held; after it, each issue linked is held in its own record, and the records start new issues in the queue again.
+# An issue the Foreman files is held from its first sight: before the command runs, each record it files in starts new
+# issues held (beta by --repo and -R, alpha as the checkout it runs in, the hook input's cwd); after it, each issue
+# linked is held in its own record, and the records start new issues in the queue again.
 : > "$T/calls"
 fileask; b="\$'Benefit: example\n## Done when\n- It shows.'" # b: a body, as written in the command, that the filing checks let through
 cmd="conveyor.sh gh-write issue create --repo example/beta --title example --body $b; gh issue create -R example/beta --title example --body $b; gh issue create --title example --body $b"
-out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
-[ -z "$out" ] || fail "the filing command was refused: $out"
-[ "$(grep -c 'control start held' "$T/calls")" = 2 ] || fail "not every record starts new issues held before the command runs: $(cat "$T/calls")"
+out=$(jq -cn --arg c "$cmd" --arg d "$M" '{hook_event_name: "PreToolUse", cwd: $d, tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
+[ -z "$out" ] || fail "the filing command was refused (command: $cmd): $out"
+grep -qx 'alpha control start held' "$T/calls" && grep -qx 'beta control start held' "$T/calls" \
+  || fail "a record the command files in does not start new issues held before it runs (command: $cmd): $(cat "$T/calls")"
 : > "$T/calls"
 # Issue 330: three issues filed in one command are all held, and each by `control adopt`, which leaves one the owner
 # released before this hook ran released (startrule.test.sh t_startadopt), where `control hold` held it again.
@@ -422,7 +424,8 @@ grep -q 'control start held' "$T/calls" || fail "a quoted filing command was not
 out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PostToolUse", tool_input: {command: $c}, tool_response: {stdout: "https://github.com/example/alpha/issues/31\n"}}' \
   | bash "$SRC/foreman.sh" filed)
 grep -qx 'alpha control adopt 31' "$T/calls" || fail "a quoted filing command's issue was not held: $(cat "$T/calls")"
-# A subcommand made by an expansion cannot be read, so it is held as filing; flags before the subcommand do not hide it.
+# A subcommand made by an expansion cannot be read, so it is taken as filing (held, or refused when where it files
+# cannot be read); flags before the subcommand do not hide it.
 # Another HTTP client (curl, wget, a script) files an issue on the issues list or GraphQL endpoint just as gh does, and
 # whether it writes cannot be read: a script POSTs whenever it sends a body, a quoted `;` is no command break, and an
 # escape (\u, \x, %) spells the endpoint or createIssue all the same. So naming either endpoint is held, and so is a
@@ -448,7 +451,11 @@ for cmd in "sub=create; gh issue \"\$sub\" --title example --body $b" 'gh issue 
   'curl --netrc https://api.github.com/repos/example/alpha/issues' "curl --netrc https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'"; do
   : > "$T/calls"; : > "$FH"
   out=$(jq -cn --arg c "$cmd" '{hook_event_name: "PreToolUse", tool_input: {command: $c}}' | bash "$SRC/foreman.sh" filing)
-  grep -q 'control start held' "$T/calls" || fail "a filing command was not seen before it ran ($cmd): $(cat "$T/calls")"
+  # alpha and beta are two records: a command whose project cannot be read (filing-target.sh) is refused before it
+  # runs and sets no record; one whose project is read is held there. Either way it never runs unheld.
+  { grep -q 'control start held' "$T/calls" \
+    || { jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | test("could not be read"))' <<<"$out" >/dev/null && [ ! -s "$T/calls" ]; }; } \
+    || fail "a filing command was not seen before it ran ($cmd): $out $(cat "$T/calls")"
 done
 for cmd in 'gh issue view 7 --json "$f"' 'gh issue -R example/alpha view 7 --json "$f"' 'repo=example/alpha; gh issue --repo "$repo" view 7' \
   'gh issue -R $repo view 7' 'gh issue --repo=$repo view 7' 'gh --repo "$repo" issue view 7' 'gh issue -Rexample/alpha view 7' \

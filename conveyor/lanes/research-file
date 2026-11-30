@@ -7,8 +7,8 @@
 # research-file --serve: the filer (research-bash runs it, outside the sandbox, in the lane's worktree, with
 # CONVEYOR_LANE=research and CONVEYOR_FOREMAN_DIR the filer's folder, which the sandbox cannot write): for each request
 # it reads (a JSON line, {title, body}), it files the issue in the worktree's repository (gh issue create) as the
-# Foreman's filing and filed hooks file one (foreman/foreman.sh): every record starts new issues held first, the issue
-# is held, then they start them in the queue again; a record it cannot set held files nothing. One filer of the lane
+# Foreman's filing and filed hooks file one (foreman/foreman.sh): the worktree's record (and no other project's) starts
+# new issues held first, the issue is held, then it starts them in the queue again; a record it cannot set held files nothing. One filer of the lane
 # files at a time (filing.lock in its folder), so none starts new issues in the queue again while another is filing,
 # and nor does the lane's own filed hook, which waits for its turn too (foreman/foreman.sh, queue_again).
 # A request {tell} is a message to the project's Foreman (research-file --tell): the filer puts it in the Foreman's

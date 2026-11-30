@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# The filing hooks (foreman.sh filing and filed) touch only the record of the project whose issue the command files.
+# Bug (#1970): filing marked every record of the host file (control filing on, control start held) for any filing, so
+# a filing in one project changed another project's start mode; filed then told the Foreman to undo the other
+# project's mark by hand, and a refusal could name a record with an empty reason, "conveyor-belt ()".
+set -uo pipefail
+SRC=$(cd "$(dirname "$0")" && pwd -P)
+B=$(mktemp -d) || exit 1
+trap 'rm -rf "$B"' EXIT
+cd "$B" || exit 1
+unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
+# askstub: each record's control state, kept in $ST/<repo>.json ({start, filing}), as `conveyor.sh control` keeps it;
+# every command is noted in $ST/calls, and one listed in $ST/fail ends with the status in $ST/rc (default 1) and
+# prints nothing, as a host that does not answer does (124: stopped at the ask limit).
+askstub() {
+  local f=$ST/$CONVEYOR_REPO.json v
+  echo "$CONVEYOR_REPO $CONVEYOR_CMD" >> "$ST/calls"
+  ! grep -qxF -- "$CONVEYOR_REPO $CONVEYOR_CMD" "$ST/fail" 2>/dev/null || exit "$(cat "$ST/rc" 2>/dev/null || echo 1)"
+  case $CONVEYOR_CMD in
+    control) cat "$f" ;;
+    'control filing '*) jq -c --arg v "${CONVEYOR_CMD#control filing }" '.filing = $v' "$f" > "$f.t" && mv "$f.t" "$f" && cat "$f" ;;
+    'control start '*) v=${CONVEYOR_CMD#control start }
+      jq -c --arg v "${v%% *}" --arg f "${v#* }" '.start = $v | if $f == "filed" then .filing = "off" else . end' "$f" > "$f.t" && mv "$f.t" "$f" && cat "$f" ;;
+    'control adopt '*) echo "{\"held\":[${CONVEYOR_CMD#control adopt }]}" ;;
+  esac
+}
+export -f askstub
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+# case_ <name>: a group of two projects, alpha and beta, each a main checkout whose origin is example/<name>, both
+# starting new issues in the queue with no filing mark; the filing hooks run from alpha's main (cwd) as a research lane.
+case_() {
+  T=$B/$1 ST=$B/$1/st; export ST XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_ASK=askstub
+  local p
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" "$ST" || fail "the fixture was not made"
+  for p in alpha beta; do
+    git init -q "$T/$p" && git -C "$T/$p" remote add origin "https://github.com/example/$p" && echo '{"start":"queue","filing":"off"}' > "$ST/$p.json" \
+      || fail "the fixture was not made"
+  done
+  jq -n --arg a "$T/alpha" --arg b "$T/beta" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}], foreman: {groups: [["alpha", "beta"]]}}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
+}
+# hook <filing|filed> <command> [<issue link>]: runs that hook in alpha's main for the command, as Claude Code gives it.
+hook() {
+  jq -cn --arg c "$2" --arg l "${3:-}" --arg d "$T/alpha" '{session_id: "s1", tool_use_id: "x", cwd: $d, hook_event_name: "PostToolUse",
+      tool_input: {command: $c}, tool_response: {stdout: "\($l)\n", stderr: ""}}' | (cd "$T/alpha" && bash "$SRC/foreman.sh" "$1") 2>&1
+}
+
+# D1: an issue filed in alpha, from alpha's checkout with no -R, leaves beta's control record (start, filing) as it was,
+# and beta gets no command at all; alpha is held while the command runs and set back after.
+t_other() {
+CASE=other; case_ other
+local c='gh issue create --title example --body example' out before
+before=$(cat "$ST/beta.json")
+out=$(hook filing "$c"); [ -z "$out" ] || fail "filing in alpha was refused (command: $c): $out"
+[ "$(jq -r '.start + " " + .filing' "$ST/alpha.json")" = 'held on' ] || fail "alpha was not held and marked before the command ran (command: $c): $(cat "$ST/calls")"
+out=$(hook filed "$c" https://github.com/example/alpha/issues/7)
+[ "$(cat "$ST/beta.json")" = "$before" ] || fail "a filing in alpha changed beta's control record (command: $c): $(cat "$ST/beta.json"), was $before"
+! grep -q '^beta ' "$ST/calls" || fail "a filing in alpha sent beta a command (command: $c): $(grep '^beta ' "$ST/calls")"
+[ "$(jq -r '.start + " " + .filing' "$ST/alpha.json")" = 'queue off' ] || fail "alpha was not set back after the filing (command: $c): $(cat "$ST/alpha.json") $out"
+}
+
+# D1: an issue filed in beta with -R from alpha's checkout holds beta only: alpha's record is left as it was.
+t_repoflag() {
+CASE=repoflag; case_ repoflag
+local c='gh issue create -R example/beta --title example --body example' out
+out=$(hook filing "$c"); [ -z "$out" ] || fail "filing in beta was refused (command: $c): $out"
+grep -qx 'beta control start held' "$ST/calls" || fail "beta was not held before the command ran (command: $c): $(cat "$ST/calls")"
+hook filed "$c" https://github.com/example/beta/issues/8 > /dev/null
+! grep -q '^alpha ' "$ST/calls" || fail "a filing in beta sent alpha a command (command: $c): $(grep '^alpha ' "$ST/calls")"
+# A repository no record is for: no record builds its issues, so none is touched, and the command runs.
+c='gh issue create -R example/gamma --title example --body example'; : > "$ST/calls"
+out=$(hook filing "$c"); [ -z "$out" ] || fail "a filing in a repository with no record was refused (command: $c): $out"
+[ ! -s "$ST/calls" ] || fail "a filing in a repository with no record sent a record a command (command: $c): $(cat "$ST/calls")"
+}
+
+# D1: a command that changes folder to beta first files in beta: beta is held and alpha gets no command. Bug: a cd
+# was not read, so the filing marked every record and set alpha held too.
+t_cdfirst() {
+CASE=cdfirst; case_ cdfirst
+local c='cd ../beta && gh issue create --title example --body example' out
+out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
+grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls" \
+  || fail "a filing in beta after a cd did not hold beta alone (command: $c): $(cat "$ST/calls")"
+}
+
+# D1: a gh api post to beta's issues list, from alpha's checkout, holds beta alone. Bug: a gh api filing was not read,
+# so it marked every record.
+t_api() {
+CASE=api; case_ api
+local c='gh api repos/example/beta/issues -f title=example -f body=example' out
+out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
+grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls" \
+  || fail "a gh api filing in beta did not hold beta alone (command: $c): $(cat "$ST/calls")"
+}
+
+# D1: a title that looks like a repository option is a title: the issue is filed in alpha, so alpha is held and beta
+# gets no command. Bug: the reader passed over --title without its value and read "-Rexample/beta" as -R.
+t_title() {
+CASE=title; case_ title
+local c
+for c in 'gh issue create --title "-Rexample/beta" --body example' 'gh issue create --title --repo=example/beta --body example' \
+  'gh issue create -t --repo --body example/beta'; do
+  : > "$ST/calls"
+  out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
+  grep -qx 'alpha control start held' "$ST/calls" && ! grep -q '^beta ' "$ST/calls" \
+    || fail "a title that looks like a repository option moved the hold to beta (command: $c): $(cat "$ST/calls")"
+  hook filed "$c" https://github.com/example/alpha/issues/7 > /dev/null
+done
+}
+
+# D1: a quoted `<<EOF` is text, not a here-document: the filing on the next line, in beta, holds beta alone. Bug: the
+# reader took it for a here-document and dropped the filing as its body.
+t_quoted() {
+CASE=quoted; case_ quoted
+local c=$'echo \'Use <<EOF\'\ngh issue create -R example/beta --title example --body example' out
+out=$(hook filing "$c"); [ -z "$out" ] || fail "the filing was refused (command: $c): $out"
+grep -qx 'beta control start held' "$ST/calls" && ! grep -q '^alpha ' "$ST/calls" \
+  || fail "a filing after a quoted <<EOF did not hold beta alone (command: $c): $(cat "$ST/calls")"
+}
+
+# D1: a command whose project cannot be read (its repository comes from a variable) could file in alpha or beta: in
+# this group of two it is refused, saying what was not read, and no record gets a command. Bug: it marked every record.
+t_unread() {
+CASE=unread; case_ unread
+local c='gh issue create -R "$repo" --title example --body example' out r
+out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
+[[ $r == *'could not be read (the repository <expansion>, in: gh issue create -R "$repo"'* ]] \
+  || fail "a command whose project cannot be read was not refused with what was not read (command: $c): $out"
+[ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
+}
+
+# D2: a record command that fails and prints nothing (a host that does not answer) gives a refusal that names the
+# record, its main and the reason, never an empty "()": first the mark, stopped at the ask limit (exit 124, which the
+# refusal said was exit 1), then the read of the control record.
+t_refusal() {
+CASE=refusal; case_ refusal
+local c='gh issue create --title example --body example' out r
+echo 'alpha control filing on' > "$ST/fail"; echo 124 > "$ST/rc"
+out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
+[[ $r == *"in alpha (record main $T/alpha: conveyor.sh control filing on printed nothing (exit 124))"* && $r != *'()'* ]] \
+  || fail "a mark stopped at the ask limit was not refused with the record and its exit status (command: $c, alpha's filing on ending 124 silently): $out"
+rm -f "$ST/rc"
+echo 'alpha control' > "$ST/fail"
+out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
+[[ $r == *"in alpha (record main $T/alpha: conveyor.sh control printed nothing (exit 1))"* && $r != *'()'* ]] \
+  || fail "a failed read of the control record was not refused with the record and the reason (command: $c, alpha's control failing silently): $out"
+}
+
+# filed never asks the Foreman to change another project's start mode: beta, held by another filing whose set-back
+# failed, stays listed for the next filing's end, and alpha's filing says to change nothing there.
+t_leftother() {
+CASE=leftother; case_ leftother
+local c='gh issue create --title example --body example' out
+mkdir -p "$XDG_CONFIG_HOME/conveyor/filing" && echo beta > "$XDG_CONFIG_HOME/conveyor/filing/held" && echo '{"start":"held","filing":"on"}' > "$ST/beta.json" \
+  && echo 'beta control start queue filed' > "$ST/fail" || fail "the fixture was not made"
+hook filing "$c" > /dev/null
+out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
+[[ $out != *'The filing left'* && $out != *'conveyor.sh control start queue'* && $out == *'beta, which another filing set held'*'change nothing there'* ]] \
+  || fail "filed in alpha asked the Foreman to change beta's start mode, or did not say to leave it (command: $c, beta's set-back failing): $out"
+grep -qx beta "$XDG_CONFIG_HOME/conveyor/filing/held" || fail "beta was dropped from the list the next filing's end sets back: $(cat "$XDG_CONFIG_HOME/conveyor/filing/held")"
+}
+
+# filing_targets reads only the shapes it knows: for each command, the records it files in (alpha's checkout is the
+# folder), or "?" for one it does not read, which the hook refuses in a group of two. Bug caught: an odd shape read as
+# another project's (a value taken for an option, a body or a quoted text taken for a command) moves the hold there.
+t_shapes() {
+CASE=shapes; case_ shapes
+local c w got recs
+recs=$(printf 'alpha\t%s\nbeta\t%s' "$T/alpha" "$T/beta")
+# shot <command>: the record names filing_targets gives for it, comma-separated, or "?".
+shot() {
+  (. "$SRC/lib.sh" && . "$SRC/filing-cause.sh" && . "$SRC/filing-target.sh" || exit 9
+    got=$(filing_targets "$(jq -cn --arg c "$1" --arg d "$T/alpha" '{cwd: $d, tool_input: {command: $c}}')" "$recs") || { echo '?'; exit 0; }
+    cut -f1 <<<"$got" | paste -sd, -)
+}
+# Each line: what it must give, a space, then the command.
+while read -r w c; do
+  got=$(shot "$c"); [ "$got" = "$w" ] || fail "filing_targets read the command '$c' as $got, not $w"
+done <<'EOF'
+alpha gh issue create --title "a b" --body x
+beta,alpha gh issue create -R example/beta --title x; gh issue create --repo=example/alpha
+beta gh -Rexample/beta issue 'create' --title x 2>&1 | grep -oE x
+alpha gh issue create --title x --body-file - < body.md 2>/dev/null
+beta bash conveyor.sh gh-write issue create -R example/beta --title x
+beta foreman.sh ask beta testissue t.sh 'x' 'y'
+beta curl --netrc https://api.github.com/repos/example/beta/issues -d @x.json
+? gh issue create -R example/alpha -R example/beta
+? gh issue create -R "example/a b"
+? gh issue create --title x -R
+? GH_REPO=example/beta gh issue create
+? env gh issue create -R example/beta
+? gh issue create -ew
+? gh issue "$sub" --title x
+? curl -K req.curl https://api.github.com/repos/example/beta/issues
+? (cd ../beta && gh issue create --title x)
+EOF
+c=$'gh issue create --body-file - <<\'BODY\'\ncd ../beta; gh issue create -R example/beta\nBODY'
+got=$(shot "$c"); [ "$got" = alpha ] || fail "a quoted here-document's body was read as a command ($c): $got"
+c=$'gh issue create --body-file - <<BODY\n$(gh issue create -R example/beta)\nBODY'
+got=$(shot "$c"); [ "$got" = '?' ] || fail "an unquoted here-document's command was not taken as unread ($c): $got"
+}
+
+cases=(other repoflag cdfirst api title quoted unread refusal leftother shapes)
+# The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
+SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
+for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
+read -ra cases <<<"$SEL"
+for c in "${cases[@]}"; do (t_"$c" && : > "$B/$c.passed") > "$B/$c.out" 2>&1 & done
+wait
+. "$SRC/tests/casesreport-helper.sh"
+casesreport "$B" '' "${cases[@]}" || exit 1
+echo "ok [filing-target]"
