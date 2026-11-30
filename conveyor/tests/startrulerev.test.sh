@@ -9,7 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# startsetup, out, edits5 and noyes5 are startrule.test.sh's, readopen is deps.test.sh's: the runner loads every case
+# startsetup, out, edits5, release5, yes5 and noyes5 are startrule.test.sh's, readopen is deps.test.sh's: the runner loads every case
 # file into one shell. A change to either file runs this one too, through its links in .conveyor/test-links.json.
 
 # The kept place of #5 is <place> ('' for none, or an empty one), and no text or place is left half written (a .new file).
@@ -135,6 +135,18 @@ t_startrulerevyes() {
   fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
   [ "$RC" = 0 ] && [ "$(jq -r .body "$STUB/brief")" = $'body of 5\n\nVisible change approved: yes' ] \
     || fail "cardissueof c1-5 5 (exit $RC), o's yes before the pick read the place, did not give it: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
+}
+# The review's proof: #5 released with n5's approval line; o adds the same line, n5 takes out one copy (the text is
+# the released text again), then changes only the prose. o's copy is still there, so it is o's yes. Bug: relyes()
+# counted only the copies past the released text's count, so n5's removal of the released copy dropped o's yes, and
+# approved() never gave the card back.
+t_startrulerevback() {
+  local l='\nVisible change approved: yes'
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen
+  edits5 "[[\"n5\",\"body of 5$l\"]]"; release5
+  yes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"],[\"n5\",\"body of 5$l\"],[\"n5\",\"body of five$l\"]]" "\"$l\\n$l\"" \
+    "o added n5's released line again, n5 took out one copy and then changed the prose"
 }
 # The review's proof: GitHub gives more than 100 versions (relhist() reads 100). Bug: the release was refused at every
 # try, also with the body not changed. Now it goes on and keeps an empty place: no line counts, the history's length is

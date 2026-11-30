@@ -122,7 +122,7 @@ relyes() { # <issue> <the issue json>
     | ($i.body? // "") as $now | (relv($i) // []) as $v
     | (if $v != [] then (($p | select(test("^[0-9]+$")) | tonumber) // null) as $s
         | if $s == null or $s >= ($v | length) or ($v[$s].gone != true and $v[$s].text != $b) then [] else
-        [$now | yes | unique[] | . as $a | ($now | times($a)) - ($b | times($a)) as $more | select($more > 0)
+        [$now | yes | unique[] | . as $a
         | (def c($j): if $j == $s then $b | times($a) elif $v[$j].gone == true then null else $v[$j].text | times($a) end;
             [$s, (range($s + 1; $v | length) | select(c(.) != null))] as $k
             | reduce range(1; $k | length) as $i (0; $v[$k[$i - 1] + 1:$k[$i] + 1] as $r | (c($k[$i]) - c($k[$i - 1])) as $d
@@ -130,7 +130,7 @@ relyes() { # <issue> <the issue json>
               | (if $own then (if $d > 0 then . + $d else [. + $d, 0] | max end)
                 elif any($r[]; .gone == true) and any($r[]; (.by | type) != "string" or (.by | IN($who[]))) then 0 else . end)
               | [., c($k[$i])] | min)) as $t
-        | range([$more, $t] | min) as $_ | $a] end
+        | range($t) as $_ | $a] end
       else [] end) as $add
     | .body = $b + (if $add == [] then "" else "\n\n" + ($add | join("\n")) end)' <<<"$2"
 }
