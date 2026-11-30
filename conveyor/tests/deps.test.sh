@@ -80,6 +80,30 @@ t_dependsforms() {
   [ "$(cat "$T/$CASE/run.out")" = '[[6,"the line \"Depends on: # 2 3\", not a list of issues in the form #N"],[8,"the line \"Depends on: #2 3\", not a list of issues in the form #N"],[9,"the line \"Depends on: conveyor-belt #1993oops\", not a list of issues in the form #N"]]' ] \
     || fail "an issue with a Depends on: line that is not a list of #N is not skipped by a rule that names the line: $(cat "$T/$CASE/run.out")"
 }
+# Bug: DEPS read only lines that start `Depends on:`, so a line in a near form (no colon, a list item, bold, lower
+# case) gave no wait and no hold, and its issue started at once. Each near form with a #N is now a bad-form line
+# (baddeps), and still no wait (needs); the exact form still waits and is not held; a line that names a #N not at its
+# start, and prose with no #N, are neither; a body with an exact and a near line waits on the one and is held by the other;
+# two spaces between the words (`Depends  on: #12`) is a near form too, not a line that is ignored.
+t_dependsnear() {
+  setup "$(jq -cs . <(dep "$(issue 20 2026-01-01)" 'Depends on #12') <(dep "$(issue 21 2026-01-01)" '- Depends on: #12') \
+    <(dep "$(issue 22 2026-01-01)" '**Depends on:** #12') <(dep "$(issue 23 2026-01-01)" 'depends on: #12') \
+    <(dep "$(issue 24 2026-01-01)" 'Depends on: #12') <(dep "$(issue 25 2026-01-01)" 'This depends on #12 landing') \
+    <(dep "$(issue 26 2026-01-01)" 'Depends on how we ship') <(dep "$(issue 27 2026-01-01)" $'Depends on: #12\n  * depends on #13') \
+    <(dep "$(issue 28 2026-01-01)" 'Depends  on: #12'))"
+  fx_in 'jq -c "$DEPS"'"'"'map([.number, needs, baddeps])'"'"' "$STUB/issues.json"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[20,[],["Depends on #12"]],[21,[],["- Depends on: #12"]],[22,[],["**Depends on:** #12"]],[23,[],["depends on: #12"]],[24,[12],[]],[25,[],[]],[26,[],[]],[27,[12],["* depends on #13"]],[28,[],["Depends  on: #12"]]]' ] \
+    || fail "a Depends on line in a near form was not read as a bad-form line, or another line changed how it reads: $(cat "$T/$CASE/run.out")"
+}
+# Bug: an issue whose Depends on line had no colon was picked at once. #20 is P0 and older than #12, so an issue whose
+# line is ignored is picked first; held, it is not picked even once #12 has landed, and its rule quotes the line.
+t_dependsnearpick() {
+  setup "$(jq -cs . <(dep "$(issue 20 2026-01-01 P0)" 'Depends on #12') <(issue 12 2026-01-02))"
+  drypicks; [ "$p" = '12 ' ] || fail "an issue with the line \"Depends on #12\" was picked: $p"
+  fx_in 'upnext "$(cat "$STUB/issues.json")" "" all | jq -c "map(select(.rule != null) | [.number, .rule])"'
+  [ "$(cat "$T/$CASE/run.out")" = '[[20,"the line \"Depends on #12\", not a list of issues in the form #N"]]' ] \
+    || fail "an issue with the line \"Depends on #12\" is not held by a rule that quotes the line: $(cat "$T/$CASE/run.out")"
+}
 t_dependsside() {
   # The third waits for both: #12, P0 and so first if it did not wait, is picked only once the last of #10 and #11 has
   # landed. Each of the two is landed first in turn, so a #12 that waits for only one of them is picked first, ahead of
