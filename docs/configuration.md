@@ -1235,7 +1235,8 @@ Card 1 first, each item a lane's kinds, or `null` to keep that lane. Each lane p
 example, `conveyor.sh control lanes edit '[["issue"], null]'` gives Card 1 GitHub issues and keeps every other lane. A change on Lanes on the
 Rules tab, and its Undo, is sent this way, so it does not remove a lane that it does not show, or one that was given kinds
 after the Board last read the project. A starting shape is different: it sets each lane shown, and keeps only the lanes
-past those. `from '<was>'` after the lanes of an edit works as it does for `control lanes`: the Undo on the Rules tab
+past those. It is sent with `from` the lanes the Board read, so if the lanes changed after the Board last read the
+project, the shape changes nothing and the Rules tab shows why. `from '<was>'` after the lanes of an edit works as it does for `control lanes`: the Undo on the Rules tab
 is sent with it. The Rules tab shows the queue as it goes through the lanes, and each
 card on the belt shows its lane ("Card 2") in the colour of its kind.
 

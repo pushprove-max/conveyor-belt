@@ -33,6 +33,8 @@ const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.p
 const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
 // Its Undo sends the lanes it changes back, from the lanes the host answered the change with (`lanes edit ... from`).
 const undoSent = (edit, held) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit), 'from', JSON.stringify(held)], repo: 'sample' }];
+// A starting shape sends every lane drawn, from the record's lanes as the snapshot has them: the same form.
+const shapeSent = undoSent;
 // Each lane's kinds as shown, in order, with their numbers: ["1 Test fixes", ...] a lane.
 const shown = (w) => Array.from(row(w).querySelectorAll('.lanes-lane'), (l) => Array.from(l.querySelectorAll('.lanes-body .lanes-tok'),
   (t) => `${t.querySelector('.lanes-rank').textContent} ${t.children[1].textContent}`));
@@ -133,9 +135,22 @@ test('Rules lanes: an edit and its Undo send only the lanes they change', async 
 // the lanes it changed, and the host keeps each lane past those drawn (t_lanesedit).
 test('Rules lanes: a starting shape sends every lane drawn, and its Undo only the lanes it changed', async () => {
   const w = shownWith(2, [['issue'], []]);
-  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], []]), 'All open at cap 2 sends both lanes open, Card 2 too');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [['issue'], []]), 'All open at cap 2 sends both lanes open, Card 2 too');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([['issue'], null], [['issue'], []]),
     'Undo of All open sends Card 1 as it was and keeps Card 2 as the host has it');
+});
+
+// Bug this guards: drawn at cap 2 with `[["issue"],[]]`, after a `control lanes '[["issue"],["test"]]'` the Board had
+// not read, All open saved `[[],[]]` and erased Card 2's Test fixes; its Undo, made from the lanes drawn, sent
+// `[["issue"],null]`, so Card 2 stayed open. The shape goes `from` the lanes drawn, and the host, which holds others by
+// now, refuses it (t_laneseditfrom): nothing is erased, and no Undo is offered for a change that was not made.
+test('Rules lanes: a starting shape after a `control lanes` the Board has not read changes nothing', async () => {
+  const w = shownWith(2, [['issue'], []]);
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: control lanes from: the lanes are [["issue"],["test"]] now, not [["issue"],[]]: they changed since; nothing changed') };
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [['issue'], []]),
+    'All open, drawn from [["issue"],[]] at cap 2, is sent from those lanes');
+  assert.match(rulesP(w).querySelector('.rules-note').textContent, /^Not done: .*they changed since/, 'the note shows the host\'s refusal');
+  assert.equal(rulesP(w).querySelector('.rules-note [data-act="undo"]'), null, 'the note offers no Undo of All open');
 });
 
 // Bug this guards: an edit that sent two whole lists went over the Board's control body limit (MAX_CONTROL_BODY,
@@ -147,13 +162,22 @@ test('Rules lanes: at 100 lanes of every kind, a move on Card 1 sends Card 1 alo
   assert.ok(Buffer.byteLength(JSON.stringify(posts[0])) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(posts[0]))}`);
 });
 
+// Bug this guards: a starting shape sent with its `from` list could go over the Board's control body limit (8192
+// bytes) at 100 lanes of every kind, the longest record, and the server answered 413.
+test('Rules lanes: at 100 lanes of every kind, a starting shape and its from list are within the body limit', async () => {
+  const all = ['issue', 'followup', 'test', 'red', 'release', 'hand', 'heal'], lanes = Array.from({ length: 100 }, () => all.slice());
+  const w = shownWith(100, lanes), posts = await sent(w, () => act(row(w), 'lanes-shape-keep').click());
+  assert.deepEqual(posts, shapeSent(Array.from({ length: 100 }, (_, i) => (i === 99 ? ['test', 'red'] : [])), lanes), 'One kept for test fixes sends the 100 lanes from the 100 drawn');
+  assert.ok(Buffer.byteLength(JSON.stringify(posts[0])) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(posts[0]))}`);
+});
+
 // Bug this guards: the three starting shapes sent other lanes than the mockup's, and the lend choice sent nothing.
 test('Rules lanes: the starting shapes and the lend choice', async () => {
   const w = shownWith(3, [[], [], ['test', 'red']]);
   assert.equal(act(row(w), 'lanes-shape-keep').getAttribute('aria-pressed'), 'true', 'the lanes in force are One kept for test fixes');
   assert.equal(act(row(w), 'lanes-lend-off').getAttribute('aria-pressed'), 'true', 'Stays free for them is the default');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-split').click()), lanesSent([['issue'], ['followup'], ['test', 'red']]), 'A lane a kind, cut to 3 lanes');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], [], []]), 'All open');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-split').click()), shapeSent([['issue'], ['followup'], ['test', 'red']], [[], [], ['test', 'red']]), 'A lane a kind, cut to 3 lanes');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], [], []], [[], [], ['test', 'red']]), 'All open');
   assert.deepEqual(await sent(w, () => act(row(w), 'lanes-lend-on').click()), [{ action: 'lanes', args: ['lend', 'on'], repo: 'sample' }]);
 });
 
@@ -179,7 +203,7 @@ test('Rules lanes: at 2 cards at once, a change and its Undo keep the lanes save
   assert.deepEqual(await sent(w, () => lane(w, 1).click()), lanesSent([['issue'], null]), 'GitHub issues on Card 1 keeps Card 3 and Card 4');
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), undoSent([[], null], [[], [], ['test'], ['red']]),
     'Undo puts back Card 1 as it was and keeps Card 3 and Card 4, from the lanes the host answered with');
-  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), lanesSent([[], []]), 'All open opens the 2 lanes shown alone');
+  assert.deepEqual(await sent(w, () => act(row(w), 'lanes-shape-open').click()), shapeSent([[], []], [[], [], ['test'], ['red']]), 'All open opens the 2 lanes shown alone');
 });
 
 // Bug this guards: both Undos of a Lanes change sent the lanes kept when the change was made, so after `control lanes`
