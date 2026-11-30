@@ -74,6 +74,12 @@ t_issueformshapes() {
   for b in $'## Done when\n- x\n```\n## Done when\n- an example\n```' $'## Done when\n- x\n\n## Notes\n\n```\n## Done when\n- an example\n```' $'## Done when\r\n- x\r\n# Notes\r\n~~~\r\n# done when\r\n~~~\r\n```\r\n## Done when'; do
     out=$(issueform "$b") || fail "issueform refused the body '$b' (its only other Done-when heading is fenced, after the real one): $out"
   done
+  # Bug caught: the gate compared every bullet of the section, at any indent, so a fenced sample bullet indented more
+  # than the real one (in the same fence as the repeated heading, or in an earlier one with "## Notes" between) made
+  # the reads differ and a valid body was refused. DONEWHEN keeps only the least-indented bullets, "- x" both ways.
+  for b in $'## Done when\n- x\n```\n  - sample\n## Done when\n```' $'## Done when\n- x\n```\n  - sample\n```\n## Notes\n```\n## Done when\n```'; do
+    out=$(issueform "$b") || fail "issueform refused the body '$b' (a fenced bullet indented more than the real one): $out"
+  done
   b=$'```\r\nx\r\n```\r\n## Done when\r\n- x' # Bug caught: unfenced() did not close a CRLF fence, so it hid the section after it
   out=$(issueform "$b") || fail "issueform refused the body '$b' (a CRLF fence before its section): $out"
   b=$'Fix it.\r\n\r\n## DONE WHEN\r\n  - x\r\n' # any case, CRLF and an indented bullet pass, as DONEWHEN reads them

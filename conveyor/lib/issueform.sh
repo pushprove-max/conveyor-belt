@@ -23,15 +23,19 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # so a quoted example of a section does not pass. A body with a second unfenced "# Done when" or "## Done when" line,
 # or with a fenced one before the first unfenced one or before one of its bullets, does not pass: the Done-when check
 # of a card's reply reads only the first such line, fenced or not, up to the next "#" or "##" line, fenced too
-# (DONEWHEN, lib/donewhen.sh). A fenced one after the last bullet of the section hides no bullet and passes. A CRLF
+# (DONEWHEN, lib/donewhen.sh), and keeps only its bullets at the least indent. A fenced one after the last bullet of
+# the section hides no bullet and passes, and so does a fenced bullet indented more than the section's own. A CRLF
 # body is read as LF. It prints ISSUEFORM_TWICE with the line numbers of each Done-when heading, fenced too, and
 # returns 1. Otherwise prints ISSUEFORM_WHY and returns 1.
 issueform() {
   local b twice dw='tolower($0) ~ /^##?[ \t]+done when[ \t]*$/' sect
   b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() does not close a fence with CR after it
   twice=$(awk "$dw"' { l = l (n++ ? ", " : "") NR } END { if (n > 1) print l }' <<<"$b")
-  # The bullets DONEWHEN reads: of the first Done-when heading, up to the next "#" or "##" line.
-  sect='s && /^##?[ \t]/ { exit } '"$dw"' { s = 1; next } s && /^[ \t]*[-*+][ \t]+[^ \t]/'
+  # The bullets DONEWHEN reads: of the first Done-when heading, up to the next "#" or "##" line, only those at the
+  # least indent (a bullet indented more is part of an item, or a sample in a fenced block, and is no item).
+  sect='s && /^##?[ \t]/ { exit } '"$dw"' { s = 1; next }
+    s && /^[ \t]*[-*+][ \t]+[^ \t]/ { i = match($0, /[^ \t]/); t[++n] = $0; d[n] = i; if (n == 1 || i < m) m = i }
+    END { for (k = 1; k <= n; k++) if (d[k] == m) print t[k] }'
   # With a second heading, DONEWHEN must read the same bullets with the fenced text taken out as with it in: a fenced
   # heading that it reads in place of the section, or that ends the section before a bullet, changes them. A second
   # heading that is not fenced is refused too.
