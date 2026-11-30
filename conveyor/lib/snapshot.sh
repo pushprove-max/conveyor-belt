@@ -567,6 +567,10 @@ snapcopy() { # [<open issues json>]
   local rc=0 c CTL_V r=$STATE.copy.r$BASHPID
   [ -z "${1:-}" ] || { ctlread 2>/dev/null && c=$CTL_V && [ "$(adopted "$c" "$1" 2>/dev/null)" = "$c" ]; } \
     || lockedfor "the snapshot's adopt" adopt "$1" || rc=3
+  # The control record before the card records: a split writes its split line first and then holds its umbrella
+  # (splitcheck(), lib/slices.sh), so a hold this copy shows has its split line in the records copied after it. Bug:
+  # copied after them, a hold put between the two reads showed on the Board with no split, and Queue released it.
+  { [ ! -e "$CONTROL" ] || cp -- "$CONTROL" "$d/control.json"; } || return 1
   # The copy, and what the snapshot reads of the records past their rows, are the state database's answers to one
   # call (state.py), read at one time: the pushes, the cards waiting for the owner's yes (yes), the samples and the
   # declined list.
@@ -601,7 +605,7 @@ snapcopy() { # [<open issues json>]
     # The counts are read by the shell: a program more on each build (t_snapexec) for a file of one line a card.
     { [ -z "${SNAPCOUNTS:-}" ] || if [ -s "$k.counts" ]; then printf '%s\n' "$(<"$k.counts")"; fi > "$SNAPCOUNTS" || rm -f -- "$SNAPCOUNTS"; } \
       && { ln -f -- "$k" "$r" 2>/dev/null || cp -- "$k" "$r"; } && printf '%s %s\n' "$g" "$b" > "$d/lineage" ) 5>>"$STATE.checked.lock" \
-    && { [ ! -e "$CONTROL" ] || cp -- "$CONTROL" "$d/control.json"; } && return $rc
+    && return $rc
 }
 # How many lines each card has in the files given (`<count>\t<card>`, one card a line), a first file of such counts
 # added in: a line counts for the card its text begins with ({"card":"<card>").

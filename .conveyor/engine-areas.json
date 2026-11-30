@@ -204,6 +204,7 @@
 {"area": "snapshot", "test": "viewslive.test.sh"}
 {"area": "snapshot", "test": "viewstrack.test.sh"}
 {"area": "snapshot", "test": "snapblock.test.sh"}
+{"area": "snapshot", "test": "snapsplit.test.sh"}
 {"area": "snapshot", "test": "redcap.test.sh"}
 {"area": "snapshot", "test": "rules.test.sh"}
 {"area": "snapshot", "test": "testruns.test.sh"}
