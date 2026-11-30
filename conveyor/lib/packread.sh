@@ -31,12 +31,15 @@ packok() { # sets PACK_T and SCHEMA_T to the pack's and the schema's text, and c
   PACK_OK=("$PACK_T" "$SCHEMA_T")
 }
 # The commit the project runs, read as plain JSON, never through this engine's check (a pack for newer Conveyor fails
-# that check, and the commit is what names the newer Conveyor): the pack's plugin.commit, or, for a pack with no pin
-# or one that follows main or the releases, the commit taken (ENGINE). Empty when neither names one.
+# that check, and the commit is what names the newer Conveyor), chosen as engine_at() (foreman/lib.sh) chooses: for a
+# pack that follows main or the releases, the commit taken (ENGINE); for any other pack, its plugin.commit. Empty for
+# a pack with no plugin key (it runs the checkout, so an engine file a `take` left in .git names no commit it runs),
+# for one that cannot be read, and when the file read names none.
 packruns() {
   local p
-  p=$(jq -r 'select(.plugin.follow | not) | .plugin.commit | strings' "$PACK" 2>/dev/null)
-  [ -n "$p" ] || p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
+  if jq -e '.plugin.follow' "$PACK" > /dev/null 2>&1; then
+    p=$(jq -r '.commit | strings' "$ENGINE" 2>/dev/null)
+  else p=$(jq -r '.plugin.commit | strings' "$PACK" 2>/dev/null); fi
   printf '%s\n' "$p"
 }
 # The line an engine adds to its check's lines <lines> when they name a pack field its schema does not name: the pack

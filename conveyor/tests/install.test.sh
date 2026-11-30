@@ -334,3 +334,32 @@ t_olderpack() {
   out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
     || fail "conveyor.sh control cap 50 from older install A, with the pack pinned to P and holding P's field probe ($(jq -c '{plugin, probe}' "$R/.conveyor/project.json")), did not run on P: cap $(jq .cap "$ST/control.json"); it printed: $out"
 }
+# Bugs: a pack with no plugin key runs the checkout (engine_at(), foreman/lib.sh), but a command from older install A
+# ran the install the engine file a `take` of B left in .git names, or, with that file no longer read, stayed on A.
+# No loop runs. While the checkout holds no engine (a host project's), `control cap 50` from A runs on A, whose check
+# refuses a record at cap 20. Then the checkout holds the plugin's code at a commit after A whose cap check stops at
+# 60, with B's install (cap to 100) still there: `control cap 50` runs on the checkout and sets 50 (A would refuse),
+# and, with the record at cap 70, `control cap 40` is refused there and the cap stays 70 (B would set 40).
+t_oldercheckout() {
+  setup '[]'; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  local x=$V/$A/conveyor/conveyor.sh out
+  unset CONVEYOR_CARDRUN # the case's own commands are not a card's, even when a card runs the tests
+  { bash "$D/conveyor/conveyor.sh" install "$A" && bash "$D/conveyor/conveyor.sh" install "$B"; } > /dev/null || fail "the installs of A and B failed"
+  loop control cap 20 > /dev/null && [ "$(jq .cap "$ST/control.json")" = 20 ] || fail "control cap 20 from this code was refused"
+  tune 'del(.plugin)' && jq -n --arg c "$B" '{commit: $c}' > "$R/.git/conveyor-engine.json" || fail "the engine file was not written"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) \
+    && fail "conveyor.sh control cap 50 from A, with no plugin key in the pack, no engine in the checkout and the engine file left on B, ran on B, not on A: $out"
+  [ "$(jq .cap "$ST/control.json")" = 20 ] \
+    || fail "conveyor.sh control cap 50 from A, with no plugin key in the pack, no engine in the checkout and the engine file left on B, changed the cap: $(jq .cap "$ST/control.json")"
+  git -C "$R" fetch -q "$D.git" main && git -C "$R" merge -q --allow-unrelated-histories --no-edit FETCH_HEAD \
+    && sed -i 's/\. >= 1 and \. <= 100 and \. == floor/. >= 1 and . <= 60 and . == floor/' "$R/conveyor/lib/control.sh" \
+    && grep -q '<= 60 and . == floor' "$R/conveyor/lib/control.sh" && git -C "$R" commit -qam C60 && [ -d "$V/$B" ] \
+    || fail "the plugin's code with a cap bound of 60 was not committed in the checkout, or B's install is gone"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 50 2>&1) && [ "$(jq .cap "$ST/control.json")" = 50 ] \
+    || fail "conveyor.sh control cap 50 from A, with no plugin key in the pack, the checkout at $(git -C "$R" rev-parse HEAD) after A and B installed, ran on A, not on the checkout: cap $(jq .cap "$ST/control.json"); it printed: $out"
+  loop control cap 70 > /dev/null && [ "$(jq .cap "$ST/control.json")" = 70 ] || fail "control cap 70 from this code was refused"
+  out=$(CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$x" control cap 40 2>&1) \
+    && fail "conveyor.sh control cap 40 from A, with the record at cap 70, no plugin key in the pack, the checkout's engine (cap to 60) and B (cap to 100) installed, ran on B, not on the checkout: $out"
+  [ "$(jq .cap "$ST/control.json")" = 70 ] \
+    || fail "conveyor.sh control cap 40 from A, with the record at cap 70, no plugin key in the pack, the checkout's engine (cap to 60) and B installed, changed the cap: $(jq .cap "$ST/control.json")"
+}

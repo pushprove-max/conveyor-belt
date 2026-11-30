@@ -51,7 +51,8 @@ git() { command git "$@" 8>&-; }
 # issue back to the queue, its older check.jq set records aside) runs on the project's install instead, before it
 # reads or writes the project's state; with that install missing, it changes nothing. The project's commit, each in
 # this order: packruns()'s (lib/packread.sh: read as plain JSON, as a pack for newer Conveyor fails this copy's
-# check), then the commit of the running loop (SAYS), while its pid lives (a loop that ended leaves its record), whose
+# check), or, for a pack with no plugin key, the checkout's HEAD, whose code is the checkout's conveyor/conveyor.sh,
+# as engine_at() (foreman/lib.sh) picks (none when the checkout holds no engine, as a host project's), then the commit of the running loop (SAYS), while its pid lives (a loop that ended leaves its record), whose
 # code is its checkout's conveyor.sh when the record names one (a loop run from a checkout has no install). Older:
 # this copy's commit is in that commit's history, as either one's history says; a newer or unrelated commit runs here,
 # and one neither history knows counts as older, as olderthan() takes it. A command run from a checkout or a plugin
@@ -62,8 +63,12 @@ if [ -n "$OWN" ] && [ -z "${CONVEYOR_CARDRUN:-}" ] && [ -z "${CONVEYOR_RERAN:-}"
   && ! [[ ${1:-} =~ ^(|install|take|install-service|setup|doctor|board|run|serve|machine|machine-restart|state-dir)$ ]]; then
   . "$HERE/lib/packread.sh" || exit 1
   ol=() ol_c='' ol_e='' ol_p='' ol_t='' ol_h='' ol_r='' ol_i=0
-  ol_c=$(packruns)
-  ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh")
+  if jq -e '.plugin == null' "$PACK" > /dev/null 2>&1; then
+    [ ! -f "$MAIN/conveyor/conveyor.sh" ] || ol+=("$(git -C "$MAIN" rev-parse HEAD 2>/dev/null)" "$MAIN/conveyor/conveyor.sh")
+  else
+    ol_c=$(packruns)
+    ol+=("$ol_c" "$VERSIONS/$ol_c/conveyor/conveyor.sh")
+  fi
   if IFS=$'\t' read -r ol_p ol_t ol_c < <(jq -r '[.pid, .started, .commit // ""] | @tsv' "$SAYS" 2>/dev/null) \
     && [[ $ol_p =~ ^[1-9][0-9]*$ ]] && p_alive "$ol_p" "$ol_t"; then
     ol_h=$(jq -r '.checkout | strings' "$SAYS" 2>/dev/null) || ol_h=''

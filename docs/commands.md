@@ -150,8 +150,10 @@
 the project's checkout.
 
 A command started from an older engine copy that has this check runs on the copy the project runs: the pack's
-commit, or the commit and checkout of the running loop. If that copy is not there, the command changes nothing and
-names the two commits. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
+commit, the checkout's `conveyor/conveyor.sh` when the pack has no `plugin` setting, or the commit and checkout of the
+running loop. If the pack's commit or the loop's commit is not installed, the command changes nothing and names the
+two commits. If the pack has no `plugin` setting, the checkout has no `conveyor/conveyor.sh` and no loop runs, the
+command runs on the copy it was started from. `install`, `take`, `install-service`, `setup`, `doctor`, `board`, `run`, `serve`, `machine`,
 `machine-restart` and `state-dir` choose or start their engine themselves, so they always run on the copy they were
 started from. An older copy without this check runs its own code on the project's state, so start each command from
 the copy the project runs.
