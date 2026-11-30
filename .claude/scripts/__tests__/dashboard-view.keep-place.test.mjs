@@ -46,10 +46,17 @@ function phoneLaidOut() {
 }
 // The reader's finger moves the page to y: the browser's touch and scroll events, each named.
 const swipe = (w, y, events = ['touchmove', 'scroll']) => { w.y = y; events.forEach((t) => w.dispatchEvent(new w.Event(t))); };
-// The window's size now (jsdom's own innerWidth and innerHeight replaced), and its resize event.
+// The window's size now (jsdom's own innerWidth and innerHeight replaced), and its resize event. A max-width media
+// query follows the new width, as in a browser (boot() fixes it at the width the page opened at); each query asked is
+// kept in w.mediaAsks once a case sets it.
 const resizeTo = (w, width, height) => {
   Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
   Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
+  w.matchMedia = (q) => {
+    if (w.mediaAsks) w.mediaAsks.push(q);
+    const max = /max-width: (\d+)px/.exec(q);
+    return { matches: max !== null && width <= Number(max[1]), addEventListener() {} };
+  };
   w.dispatchEvent(new w.Event('resize'));
 };
 
@@ -75,8 +82,14 @@ test('on a phone, a scroll down then up keeps the place the reader scrolled to; 
   frames(w);
   assert.equal(w.y, 500, `then resize ${W0}x${H0 - 60} -> ${W0}x${H0}: the page stays`);
   assert.equal(w.measures, 0, `then resize ${W0}x${H0 - 60} -> ${W0}x${H0}: no panel is laid out again`);
-  resizeTo(w, W0 - 20, H0);
-  w.observers.forEach((o) => o.fn([]));  // a new width rewraps each panel's head and body: a browser's observers fire
+  // A new width in the same one column. No panel's observer is fired, so only the window's resize handler can queue a
+  // layout: the frame it asks for runs arrange(), which reads the column count (columns(), a max-width media query).
+  // A layout that finds every panel where it was measures nothing, so the count of measures cannot show it here.
+  const W1 = W0 - 20, wide = `then resize ${W0}x${H0} -> ${W1}x${H0}`;
+  resizeTo(w, W1, H0);
+  assert.ok(w.frames.length > 0, `${wide}: a new width queues a frame to lay the panels out`);
+  w.mediaAsks = [];
   frames(w);
-  assert.ok(w.measures > 0, `then resize ${W0}x${H0} -> ${W0 - 20}x${H0}: a new width lays the panels out again`);
+  assert.ok(w.mediaAsks.includes('(max-width: 700px)'), `${wide}: the queued frame lays the panels out (media asked: ${JSON.stringify(w.mediaAsks)})`);
+  assert.equal(w.document.getElementById('grid').dataset.cols, '1', `${wide}: the grid stays one column`);
 });
