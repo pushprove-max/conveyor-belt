@@ -54,10 +54,13 @@
 # risk at the start denies it (#33's `The security check that runs at startup is not affected`; #83, a review's proof
 # input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it),
 # but a denial inside that clause does not (#84 and #78, review proof inputs, fail when `never` or `do not` in the
-# clause denies the risk); a part after "and" that says something of its own risk is cut from a denial before it, also
-# with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
+# clause denies the risk; #104 and #108, review proof inputs, when an adverb or a subject before `do not` hides that it
+# is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it); a part after
+# "and" that says something of its own risk is cut from a denial before it, also with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
 # inputs, fail when the join takes the part's own verb for part of a list), while a risk with only a `that` clause
-# stays in the denied list (#85, a review's proof input, fails when the clause cuts it out); an `unless` or `while`
+# stays in the denied list (#85, a review's proof input, fails when the clause cuts it out; #103
+# and #106, review proof inputs, when a clause with its own subject before the verb cuts it out; #105, a review's proof
+# input, fails when the join takes a main verb after the clause's verb as part of the clause); an `unless` or `while`
 # part ends a denial, so the risk it names counts (#88 and #89, review proof inputs, fail when an `unless` or a `while`
 # carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial); a
 # `because` part followed by a `but because` with no comma after it is the reason the sentence denies (#80, a review's
@@ -172,6 +175,18 @@ benefitcases() {
     90 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss, but because the timer is shared, it leaves the schedule alone.'
   )
   benefitquotecases
+  benefitclausecases
+}
+# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108).
+benefitclausecases() {
+  cases+=(
+    103 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause.'
+    104 free $'Fix the write order.\n\nNo live case known. Data loss on disks that sometimes do not flush worsens.'
+    105 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused can recur.'
+    106 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that concurrent writes can cause.'
+    107 held $'Speed up the cache.\n\nNo live case known. The security check that runs daily is not affected.'
+    108 free $'Fix the write order.\n\nNo live case known. Data loss on disks that the cache does not flush worsens.'
+  )
 }
 # The cases of quotes and code spans, added to benefitcases' list.
 benefitquotecases() {
