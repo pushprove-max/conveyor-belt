@@ -195,7 +195,7 @@ t_relalonebox() {
   setup '[]'; boxsetup 3; quartree "$BOX/wt"
   mkdir -p "$T/$CASE" && printf 'fail\ta.test\n' > "$w.rerun" || fail "the fixture could not be made"
   # shellcheck disable=SC2034,SC2088 # the variables are suitehost.sh's, read by its functions; ~ is the box's home, as text
-  rc=$(cd "$R" && REPO=main; relrec() { :; }; packget() { printf -v "$2" %s "$c"; }; . "$SRC/lib/suitehost.sh" \
+  rc=$(cd "$R" && REPO=main; relrec() { :; }; packget() { printf -v "$2" %s "$c"; [ $# -lt 4 ] || printf -v "$4" %s '[]'; }; . "$SRC/lib/suitehost.sh" \
     && SH_KIND=ssh SH_NAME=box.example.com SH_TARGET=tester@box.example.com SH_DIR='~/suite' SH_STEP=run && hostd && { hosttests "$w" test.full alone; echo $?; })
   [ "$rc" = 0 ] || fail "hosttests alone on a box whose checkout holds the suite's quarantine row in q.list and an untracked q-new did not run in the commit's tree with deps/x and k.test's committed row kept: exit $rc, output $(cat "$w.test" 2>&1), box tree $(git -C "$BOX/wt" status --porcelain --ignored 2>&1)"
 }

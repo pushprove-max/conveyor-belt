@@ -13,14 +13,14 @@
 # boxsetup [cpus] [ssh's exit]: an ssh on PATH that runs the command here, in $STUB/box (the box's home), with only
 # HOME, PATH (the box's nproc first: <cpus>, 3 by default; then this machine's, or the folder named in $STUB/box/path) and STUB of this machine's environment, and none of its
 # open files but ssh's input and output, as a login there would have: no mark of the release run, no GitHub token and
-# no release lock. It notes each target in $STUB/ssh-calls. With <ssh's
+# no release lock. It notes each target in $STUB/ssh-calls, and each argument it was given in $STUB/ssh-args. With <ssh's
 # exit>, it runs nothing and fails so, as an ssh that cannot reach the box does. BOX is the run's folder there with the
 # rule boxrule sets. The box's host file names testSlots 2, fewer than its CPUs, and a pool folder of its own.
 boxsetup() {
   mkdir -p "$STUB/box/bin" "$STUB/box/.config/conveyor" && printf '#!/usr/bin/env bash\necho %s\n' "${1:-3}" > "$STUB/box/bin/nproc" && chmod +x "$STUB/box/bin/nproc" \
     && jq -cn --arg d "$STUB/box/slots" '{testSlots: 2, testSlotsDir: $d}' > "$STUB/box/.config/conveyor/host.json" || fail "the fixture could not be made"
   # stub: ssh to a box, with no network: the command runs here in the box's folder, its environment cleared
-  printf '%s\n' '#!/usr/bin/env bash' 'while [ "${1:-}" = -o ]; do shift 2; done; [ "$1" != -- ] || shift' 'printf "%s\n" "$1" >> "$STUB/ssh-calls"; shift' \
+  printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$@" >> "$STUB/ssh-args"; while [ "${1:-}" = -o ]; do shift 2; done; [ "$1" != -- ] || shift' 'printf "%s\n" "$1" >> "$STUB/ssh-calls"; shift' \
     "${2:+echo 'ssh: connect to host box.example.com port 22: Connection refused' >&2; exit $2}" \
     'for f in /dev/fd/*; do f=${f##*/}; [ "$f" -le 2 ] || eval "exec $f>&-"; done 2> /dev/null' \
     'cd "$STUB/box" && exec env -i HOME="$STUB/box" PATH="$STUB/box/bin:$(cat "$STUB/box/path" 2> /dev/null || printf %s "$PATH")" STUB="$STUB" bash -c "$*"' > "$STUB/ssh" && chmod +x "$STUB/ssh" || fail "the fixture could not be made"
@@ -218,12 +218,12 @@ t_hostsetuponce() {
     || fail "the setup did not run once for each blob, in the box's folder: counts $(paste -sd' ' <<<"$n"), ran in $(sort -u "$STUB/setups" | paste -sd' ' -)"
 }
 # boxrun <worktree> <suite command> [<name>=<value>...]: hosttests() on the box as relsuite() calls it, the pack's
-# test.full given as <suite command>, with each variable set; prints its exit.
+# test.full given as <suite command> and no test.passEnv, with each variable set; prints its exit.
 boxrun() {
   local w=$1 c=$2; shift 2
   mkdir -p "$BOX/wt" || fail "the fixture could not be made"
   # shellcheck disable=SC2034,SC2088 # the variables are suitehost.sh's, read by its functions; ~ is the box's home, as text
-  (cd "$R" && REPO=main; relrec() { :; }; packget() { printf -v "$2" %s "$c"; }; . "$SRC/lib/suitehost.sh" && for v; do export "${v?}"; done \
+  (cd "$R" && REPO=main; relrec() { :; }; packget() { printf -v "$2" %s "$c"; [ $# -lt 4 ] || printf -v "$4" %s '[]'; }; . "$SRC/lib/suitehost.sh" && for v; do export "${v?}"; done \
     && SH_KIND=ssh SH_NAME=box.example.com SH_TARGET=tester@box.example.com SH_DIR='~/suite' SH_STEP=run && hostd && { hosttests "$w" test.full; echo $?; })
 }
 # Bug: a suite on a box over ssh ran on past the pack's testTimeout, where a run here is stopped there, so the release,
@@ -344,7 +344,7 @@ t_hostnostdinpath() {
   out=$(unset CONVEYOR_TEST_SLOT; CONVEYOR_TEST_POOL=1:$T/$CASE/pool loop release-run atonce 2>&1) && [ "$out" = 2 ] \
     || fail "release-run atonce (hostneeds) did not accept a box whose bash cannot open /dev/stdin by path and print its 2 test slots: $out"
 }
-# The stand-in devbox of the cases below: no case reaches a Namespace account. It notes each call in $STUB/devbox-calls,
+# The stand-in devbox of the cases below: no case reaches a Namespace account. It notes each argument in $STUB/devbox-args, each call in $STUB/devbox-calls,
 # an exec by what its script does (facts, dir, setup, checkout, upload, run, poll or kill: the box's steps), and runs the script in
 # the box's folder as boxsetup's ssh does, with no standard input and its exit 1 for any exit of the script but 0, as the real `devbox exec` gives; a lease it handed out (acquire) is held until release, and an exec or a
 # release of any other lease, or of one given back, fails. `devbox upload <box> <file> <path>` copies the file to the
@@ -356,7 +356,7 @@ t_hostnostdinpath() {
 # the box's name. A file $STUB/devbox-other is another project's box made while acquire runs: a box named devbox, a
 # word of acquire's own lines, joins the list. A file $STUB/devbox-relline: acquire ends with a `devbox release` line, not the id.
 DEVBOX='#!/usr/bin/env bash
-L=lease-1274
+L=lease-1274; printf "%s\n" "$@" >> "$STUB/devbox-args"
 note() { printf "%s\n" "$*" >> "$STUB/devbox-calls"; }
 case $1 in
   auth) note "$@"; [ ! -e "$STUB/devbox-nologin" ] || { echo "not logged in" >&2; exit 1; } ;;

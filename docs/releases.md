@@ -235,6 +235,16 @@ Conveyor starts the run on it with `devbox exec -d`, copies the output back as i
 back with `devbox release` when the run ends. It also gives the lease back when a step fails and when you run
 `release-run stop`.
 
+The suite on a box or a devbox does not get this machine's environment. When it needs a value that this machine has,
+such as a secret, name it in the pack's `test.passEnv` ([configuration](configuration.md)). For each run, Conveyor
+reads each named value here and sends it on the input of the command that starts the suite, never on a command line.
+The value is set only in the suite's process there. Conveyor keeps no copy of it in the run's folder on the box. A
+devbox gets the input as a file in that folder. Conveyor removes the file before the suite starts, and also when the
+start fails or the run is stopped. The suite's log folder (`CONVEYOR_TEST_LOG`) is a private folder outside the run's
+folder. Conveyor copies it into the run's folder every few seconds, and removes it when the suite ends or is stopped.
+Each line of a value shows as `***` in the suite's output and in the copies of its log folder, on the box and here. A name
+that is not set here stays unset there. A suite that runs on this machine has its whole environment.
+
 `conveyor.sh suite-machine check` prints one line for each need of the chosen machine, `ok` or `missing`: ssh reach,
 bash 5.1 or later, jq, git, each tool that `.conveyor/test-machine.sh` names, and the CPU count and test slots.
 For a devbox it prints the Namespace login and the box the run will use. With `--box`, the line says whether
