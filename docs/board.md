@@ -98,6 +98,11 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
+    When today's spend reaches 90% of the daily limit (the rule `dayusd`), the state shows **Paused by daily limit**, on
+    **Pause and stop** and on the project's row of **Projects and Foremen**. A line under it shows today's spend and the
+    limit: "Paused: today's spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules
+    tab, or wait for midnight." Cards in progress finish. Conveyor starts no new card until the next day, or until you
+    raise or turn off the limit.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it
     declined each one, or found it outside the card's change. With no ruling of the judge, the verdict counts. The

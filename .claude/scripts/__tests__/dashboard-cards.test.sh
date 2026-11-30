@@ -346,6 +346,8 @@ q '.panels.health.data.records[1] | .loop == false and (.unpushed | length) == 1
 # The Board is the record on host.json's main (sample here), never another record's cards.
 q '.panels.board.data | .repo == "sample" and .state == "paused" and .loop == true and .control.mode == "pause" and .cap == 3 and .guard.at == 90
   and .limit == {pct: 42, from: "loop"} and .modelSettings.builder.choices == ["claude-x"] and .issuesError == null and .reason == "the loop says why"' "the Board's bar: the loop's state and its reason, the control record, the cap, the guard with the loop's own reading, and the model settings"
+# Bug it catches: the Board part gave no cost.today, so the paused-by-daily-limit line could not say today's spend.
+q '.panels.board.data | .todayUsd == 3.75 and .others.widgetshop.todayUsd == 0.5' "the Board part gives each record's own cost.today as todayUsd"
 q '.panels.board.data | [(.held | map([.issue, .url])), (.queue | map([.issue, .priority])), (.skipped | map([.issue, .rule]))]
   == [[[30, "'"$PU"'/30"]], [[20, "P1"]], [[31, "area:infra"]]]' "the Board's Held, Queue and skipped issues come from the record, in pick order, with their links"
 q '.panels.board.data | [(.building | map(.issue)), (.review | map([.issue, .review, .of])), (.waiting | map([.issue, .sentence])), (.blocked | map([.issue, .reason])), (.landed | map([.issue, .usd, .reviews]))]

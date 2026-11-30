@@ -96,8 +96,9 @@
 #   board   the Board, of the record on host.json's main (repo null when none is), with repos (every record's repo, in
 #           host.json's order) and others ({repo: the same part, of that record} for every other record): repoUrl (its
 #           repository's address, for the file links of a held card's title; null when not known), state (running, paused,
-#           stopped, paused by guard, control record unreadable), reason (why it picks nothing; null when
-#           health gives none), loop, commit (the Conveyor commit the running loop started on, else null), control (the control record), cap (in force), guard ({at, reading, readAt,
+#           stopped, paused by guard, paused by daily limit, control record unreadable), reason (why it picks nothing; null when
+#           health gives none), todayUsd (the snapshot's cost.today: the paused-by-daily-limit line's spend; null when
+#           it has none), loop, commit (the Conveyor commit the running loop started on, else null), control (the control record), cap (in force), guard ({at, reading, readAt,
 #           missing}), modelSettings (the build and review models: the snapshot's, null from one without them), areaPrefix, limit
 #           ({pct, from: loop (the guard's reading) or dashboard (this machine's reading)} | null), and the columns:
 #           held, queue (pick order), skipped and waits (the issues that wait on an open issue they depend on,
@@ -304,7 +305,7 @@ PANELS_JQ='
     or any(.track.detail[]?; .name == "follow-ups filed" and .state == "done")
     or sliced or .track.grown != null;
   def boardOf($r): $r.snap as $s | ([$s.landed[].card]) as $today
-    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
+    | {repo: $r.repo, repoUrl: ($r.repoUrl // null), state: $s.health.state, reason: ($s.health.reason // null), todayUsd: ($s.cost.today | numbers // null), loop: $s.health.loop, commit: ($s.health.commit // null), control: $s.control, cap: $s.health.builderCap,
        guard: $s.health.guard, modelSettings: ($s.modelSettings // null), areaPrefix: ($s.areaPrefix // null), limit: limitOf($s),
        held: ($s.queue.holding | if . == null then null else few($r) end),
        queue: ($s.queue.order | if . == null then null else few($r) end),

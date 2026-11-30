@@ -11,7 +11,7 @@
 // projects named; whether a session holds the role and since when, when it was last woken, and the wakes waiting on
 // it. A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
 (function () {
-  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', 'control record unreadable': 'bad' };
+  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', 'paused by daily limit': 'warn', 'control record unreadable': 'bad' };
   // A state is said in the Board's words: its record's name for an unread record is not one of them.
   const cap1 = (s) => (s === 'control record unreadable' ? 'Settings not read' : s.charAt(0).toUpperCase() + s.slice(1));
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -36,7 +36,7 @@
       h('span', null, `${p.landedToday} landed today`), h('span', 'num', `${ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0)} today${num(p.todayLeftOut) && p.todayLeftOut > 0 ? ` (${p.todayLeftOut} ${p.todayLeftOut === 1 ? 'step has' : 'steps have'} no price)` : ''}`));
     li.append(head);
     // Paused or stopped: who did it and how to start it again, in one line.
-    const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason);
+    const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, limit: p.rules ? p.rules.dayusd : null });
     if (why) li.append(h('p', 'project-paused', why));
     if (p.reason) li.append(h('p', 'reason', p.reason));
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.
