@@ -345,6 +345,37 @@ switchtry() { # <sed script> [<shell>]
     cd \"\$R\" && card c-5 5; declare -F newmark >/dev/null || echo 'none of the new code loaded'; echo \"ran \$RAN\"" 2>&1)
 }
 
+# Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) read the loop's own $A
+# in loop.json at its first step as a newer commit: it said it took $A, made $A its CODESEEN and wrote its build start
+# line with no engine, so prune() could remove the code it runs. The loop's older commit is no switch for the card.
+# cardload() here is the body a loop that predates this fix runs too: the card's guard reads only loop.json and the
+# checkout. Bug: once the checkout is rolled back to $A, the card kept $B's code at its next step.
+# issue and vrule stand for card()'s own, which switchcode() makes the card's rules and header from.
+t_switchstale() {
+  local out
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; adoptrec c-5 5 picked
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" && began c-5 5 build && echo "seen $CODESEEN"
+    git -C "$D" reset -q --hard "$A" && began c-5 5 test && echo "then $CODESEEN" && declare -f ctlcheck | grep -q "<= 8 and" && echo "runs A"' 2>&1)
+  ! awk '/^seen /{exit} 1' <<<"$out" | grep -q 'took commit' && grep -qxF "seen $B" <<<"$out" \
+    || fail "c-5, loaded on $B under a loop on $A, took the loop's older commit at its build step: $out"
+  [ "$(st 'select(.step == "start" and .of == "build") | .engine // ""')" = "$B" ] \
+    || fail "c-5's build start line does not name $B, the commit it runs: $(st 'select(.step == "start")' 2>&1) $out"
+  grep -qF "Conveyor took commit $A; the card goes on with the new code from its test step" <<<"$out" && grep -qxF "then $A" <<<"$out" && grep -qxF "runs A" <<<"$out" \
+    || fail "c-5 did not load $A's code at its test step once the checkout was rolled back to it: $out"
+}
+
+# Bug: a card on installed $B ignored a pin rolled back to $A, an older commit: its next step kept $B's hooks and rules.
+# issue and vrule stand for card()'s own, as in t_switchstale.
+t_switchback() {
+  local out
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; adoptrec c-5 5 picked
+  bash "$D/conveyor/conveyor.sh" install "$A" >/dev/null && bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "the installs failed"
+  out=$(serveeng "$V/$B/conveyor" 'CODESEEN=$RAN self=x issue=5 vrule=""; echo "on $OWN"; sayself "$A" "" && began c-5 5 build && echo "seen $CODESEEN" && declare -f ctlcheck | grep -q "<= 8 and" && echo "runs A"' 2>&1)
+  grep -qxF "on $B" <<<"$out" && grep -qF "Conveyor took commit $A; the card goes on with the new code from its build step" <<<"$out" \
+    && grep -qxF "seen $A" <<<"$out" && grep -qxF "runs A" <<<"$out" \
+    || fail "c-5 on installed $B did not load $A's code, the pin rolled back to, at its build step: $out"
+}
+
 # Bugs (#449): a card in its land step when Conveyor takes a new commit lands on the code it started with (on
 # 2026-11-18 a fix to how cards test missed the three cards running when it landed), or its passed test step runs
 # again after the switch, or its log does not say it switched; its next session runs the old install's hooks
