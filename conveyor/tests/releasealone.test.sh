@@ -10,7 +10,9 @@
   exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # alsetup <cases>: runsetup with a suite of the cases named, each failing in the whole run: flips (flaky) passes in a run
-# alone, breaks fails there too. A run again (CONVEYOR_TEST_RERUN set) runs only the cases its list names to fail,
+# alone, breaks fails there too, and recs passes there only when the Git directory of the checkout it runs in holds no
+# pass-recs, which it writes there as it passes (a host runner that skips, with no `ok`, a case it holds a pass of,
+# its Git directory noted a line a run in $STUB/gitdir). A run again (CONVEYOR_TEST_RERUN set) runs only the cases its list names to fail,
 # notes each in $STUB/alone and the run, its cases on one line, in $STUB/lanes, and prints `ok <case>` for each that
 # passes; given a second argument, the first run alone prints a failed alone.test of one file and
 # leaves one case passed and one failed in the worktree's case results, then writes the Release panel's state and counts,
@@ -43,7 +45,10 @@ EOS
   runsetup "$(printf '%s\n' 'if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then awk -F "\t" '\''$1 == "fail" { print $NF }'\'' "$CONVEYOR_TEST_RERUN" | sort | paste -sd " " - >> "$STUB/lanes"; else echo "the whole run"; fi' "for c in $1; do" \
     '  if [ -n "${CONVEYOR_TEST_RERUN:-}" ]; then awk -F "\t" -v c="$c" '\''$1 == "fail" && $NF == c { f = 1 } END { exit !f }'\'' "$CONVEYOR_TEST_RERUN" || continue; echo "$c" >> "$STUB/alone"' \
     "$snap" '  fi' \
-    '  if [ "$c" = breaks ] || [ -z "${CONVEYOR_TEST_RERUN:-}" ]; then echo "FAIL [$c]: off"; bad=1; else echo "ok $c"; fi' \
+    '  if [ "$c" = breaks ] || [ -z "${CONVEYOR_TEST_RERUN:-}" ]; then echo "FAIL [$c]: off"; bad=1' \
+    '  elif [ "$c" = recs ]; then g=$(git rev-parse --absolute-git-dir) && echo "$g" >> "$STUB/gitdir" || exit 3' \
+    '    if [ -e "$g/pass-recs" ]; then bad=1; else : > "$g/pass-recs" && echo "ok $c"; fi' \
+    '  else echo "ok $c"; fi' \
     'done; [ -z "${bad:-}" ]')"
   loop release-prep 1.1.0 > "$T/$CASE.out" 2>&1; rc=$?
 }
@@ -178,7 +183,7 @@ quartree() {
 t_relaloneunquar() {
   local w=$T/$CASE/wt got
   quartree "$w"
-  got=$( eval "$(sed -n '/^fullalone() {/,/^}/p' "$SRC/lib/fulltest.sh")"
+  got=$( . "$SRC/lib/gitkeep.sh" && eval "$(sed -n '/^fullalone() {/,/^}/p' "$SRC/lib/fulltest.sh")"
     tests() { [ -e "$1/deps/x" ] && grep -qx 'k.test kept at the commit' "$1/q.list" || return 3
       ! grep -q a.test "$1/q.list" && [ ! -e "$1/q/a.test" ] || return 1
       [ -e "$1.hung" ] || { : > "$1.hung"; mkdir -p "$1/q" && : > "$1/q/a.test"; return 124; }; }
@@ -188,16 +193,34 @@ t_relaloneunquar() {
   [ "$(paste -sd, - <<<"$got")" = 'timeout,passed,passed,none failed' ] \
     || fail "fullalone of a.test 3 times, in a worktree whose q.list holds the suite's quarantine row for it (and a missing worktree once), did not start each run from the commit's tree with deps/x and k.test's committed row kept (timeout,passed,passed, then none failed): $got"
 }
+# Bug (#1880 follow-up): a host's runner that records a file's pass in the checkout's Git directory skipped that file
+# on the next run alone there, and reset and clean do not touch that folder: a case that failed in the suite and
+# passed its first run alone was skipped, with no `ok`, on runs two and three, so it blocked the release. release-prep
+# runs the suite and each run alone in the linked worktree it makes for the commit: recs (alsetup) must pass all 3
+# runs alone there, each in that worktree's Git directory, and be judged flaky.
+t_relalonegitrec() {
+  local O RUN rc
+  alsetup recs
+  [ $rc = 0 ] || fail "release-prep 1.1.0 failed on recs, which passes each run alone in a Git directory with no pass of its own and records one there: $(cat "$T/$CASE.out")"
+  jq -e '[.alone[] | [.case, .verdict, (.runs | join(","))]] == [["recs", "flaky", "passed,passed,passed"]]' "$RUN" > /dev/null \
+    || fail "release-prep 1.1.0 did not judge recs flaky from 3 passes alone, with a runner that skips a case whose pass it recorded in the Git directory: $(cat "$RUN")"
+  [ "$(grep -c '/worktrees/' "$STUB/gitdir" 2>&1)" = 3 ] \
+    || fail "release-prep 1.1.0 did not run recs alone 3 times in its linked worktree's Git directory: $(cat "$STUB/gitdir" 2>&1)"
+}
 # #1880 review, on a box over ssh: hosttests() alone runs in the box's checkout, which the suite's run left with its
-# quarantine row too. The box's command passes only in the commit's tree with the ignored deps/x and k.test's committed row kept.
+# quarantine row too. The box's command passes only in the commit's tree with the ignored deps/x and k.test's committed
+# row kept, and (#1880 follow-up) only with no pass of its own in the checkout's Git directory, which it records there
+# as it prints `ok` for the case its list names; it skips, with no `ok`, a case it holds a pass of. The second run alone
+# must pass too. The box's checkout is a repository of its own (`git init`, hostcheckout()), as quartree makes it.
 t_relalonebox() {
-  local w=$T/$CASE/wt rc c='[ "$(cat q.list)" = "k.test kept at the commit" ] && [ ! -e q-new ] && [ -e deps/x ] && grep -q "^fail" "$CONVEYOR_TEST_RERUN"'
+  local w=$T/$CASE/wt rc c='g=$(git rev-parse --absolute-git-dir) && [ "$(cat q.list)" = "k.test kept at the commit" ] && [ ! -e q-new ] && [ -e deps/x ] && c=$(awk -F "\t" '\''$1 == "fail" { print $NF }'\'' "$CONVEYOR_TEST_RERUN") && [ "$c" = flips ] && [ ! -e "$g/pass-$c" ] && : > "$g/pass-$c" && echo "ok $c"'
   setup '[]'; boxsetup 3; quartree "$BOX/wt"
-  mkdir -p "$T/$CASE" && printf 'fail\ta.test\n' > "$w.rerun" || fail "the fixture could not be made"
+  mkdir -p "$T/$CASE" && printf 'fail\ta.test\tflips\n' > "$w.rerun" || fail "the fixture could not be made"
   # shellcheck disable=SC2034,SC2088 # the variables are suitehost.sh's, read by its functions; ~ is the box's home, as text
   rc=$(cd "$R" && REPO=main; relrec() { :; }; packget() { printf -v "$2" %s "$c"; [ $# -lt 4 ] || printf -v "$4" %s '[]'; }; . "$SRC/lib/suitehost.sh" \
-    && SH_KIND=ssh SH_NAME=box.example.com SH_TARGET=tester@box.example.com SH_DIR='~/suite' SH_STEP=run && hostd && { hosttests "$w" test.full alone; echo $?; })
-  [ "$rc" = 0 ] || fail "hosttests alone on a box whose checkout holds the suite's quarantine row in q.list and an untracked q-new did not run in the commit's tree with deps/x and k.test's committed row kept: exit $rc, output $(cat "$w.test" 2>&1), box tree $(git -C "$BOX/wt" status --porcelain --ignored 2>&1)"
+    && SH_KIND=ssh SH_NAME=box.example.com SH_TARGET=tester@box.example.com SH_DIR='~/suite' SH_STEP=run && hostd \
+    && { hosttests "$w" test.full alone; printf '%s,' $?; hosttests "$w" test.full alone; printf '%s,' $?; grep -c '^ok flips$' "$w.test"; })
+  [ "$rc" = 0,0,1 ] || fail "hosttests alone twice, of case flips of a.test, on a box whose checkout holds the suite's quarantine row in q.list and an untracked q-new did not run each time in the commit's tree with deps/x and k.test's committed row kept, and its Git directory with no pass the first run recorded (exits of both runs, then the second's count of ok flips; want 0,0,1): $rc, output $(cat "$w.test" 2>&1), box tree $(git -C "$BOX/wt" status --porcelain --ignored 2>&1)"
 }
 # Bug (#1875 review): a run together cut off part-way (a lost ssh connection: hosttests() fails with the log so far)
 # names only the failures it reached, and the cases it never reported were kept as passed: flaky with no run that

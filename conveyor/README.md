@@ -1912,7 +1912,10 @@ nightly whole test judges them (below). Each run alone, and each run together, s
 tracked files that the suite or an earlier run changed go back to the commit (for example, a quarantine list where the
 runner added a row for a file that ran past its budget: the rows of the commit stay), and the untracked files that
 they added are removed. Ignored files,
-such as the linked dependencies, stay. The verdicts:
+such as the linked dependencies, stay. Each run alone also puts back the files in the checkout's Git directory as it
+found them, and removes the files that the run added there. This does not include the `objects`, `refs`, `logs`,
+`worktrees` and `modules` folders, symbolic links or empty folders. Thus a pass that the runner records in a file there
+does not make it skip the file in the next run alone. The verdicts:
 
 - passed alone 3 of 3: flaky, an entry on the flaky-test record (source `full test <commit>`).
 - failed alone (1 or more of 3), and each run that failed timed out, was killed or failed with words of the machine or

@@ -37,6 +37,7 @@
 # there too (hoststop()). The record's machine is {kind, name (for people: "this machine", or the ssh host), target
 # and dir (ssh's, else null), lease (a devbox's, else null), step, secs, reason}; a devbox's name is "Namespace Devbox
 # <size>". Sourced by commands/release-prep.sh and commands/suite-machine.sh.
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" || return 1 # fullgitkeep(), which hosttests() sends to the box for a run alone
 SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' SH_TARGET='' SH_DIR='' SH_D='' SH_SLOTS='' SH_STEP='' SH_T=0 SH_WHY=''
 SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS=''
 # The `devbox release <name> --lease_id=<id>` (or `--lease_id <id>`) line that `devbox acquire` can print: the box's
@@ -377,7 +378,7 @@ hostcheckout() { # <command name> <worktree> <commit>
 hosttests() { # <worktree> <field> [alone]
   [ "$SH_STEP" = run ] || hoststep run
   [ "$SH_KIND" != local ] || { tests "$@"; return; }
-  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra=''
+  local cmd e i=0 rc at pr='' was='' now out t0 lim=${TEST_TIMEOUT:-} via='' rs='' pe st ra='' gk
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   [ "$SH_KIND" != ssh ] || via=' over ssh'
   packget "$2" cmd test.passEnv pe || return 1
@@ -390,6 +391,12 @@ hosttests() { # <worktree> <field> [alone]
   [ "${3:-}" != alone ] || { cp "$1.rerun" "$1.send/rerun" && e+=' CONVEYOR_TEST_RERUN="$D/in/rerun"'; } || return 1
   # A run alone starts from the commit's tree there, as fullalone() does here: no quarantine row the suite's run left.
   [ "${3:-}" != alone ] || rs='git reset -q --hard && git clean -fdq && '
+  # It keeps the files of the checkout's Git directory there as it found them, as fullalone() does here (lib/gitkeep.sh fullgitkeep()):
+  # a pass the host's runner records there must not skip the file in the next run alone.
+  if [ "${3:-}" = alone ]; then
+    gk=$(declare -f fullgitfiles fullgitkeep fullgitrun) || return 1
+    cmd="$gk"$'\n''fullgitrun . bash -c '"$(hostq "$cmd")"
+  fi
   [ ! -s "${CONVEYOR_SUITE_RECORD:-}" ] || { cp "$CONVEYOR_SUITE_RECORD" "$1.send/record" && e+=' CONVEYOR_SUITE_RECORD="$D/in/record"'; } || return 1
   # Two commands: the files sent on the first's input (hostin()), then the run started (on a devbox with no test.passEnv
   # names, detached with `exec -d`).
