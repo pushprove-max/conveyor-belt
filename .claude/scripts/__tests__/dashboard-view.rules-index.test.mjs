@@ -3,7 +3,7 @@
 // each rule's choices one segmented control. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, record, css, cases, STORE, expand } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, STORE, expand } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
@@ -147,12 +147,7 @@ test('Rules: an On/Off rule is one control with its state pressed and saves at o
 // at its top and bottom. A stylesheet test: jsdom draws no layout, so the rule values are what can be checked.
 // An outline is drawn from outline-offset outward by its width, so it stays inside the part when offset + width <= 0.
 test('Rules: a part of a segmented control draws its focus outline inside the control', () => {
-  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const rule = (sel) => {
-    const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
-    assert.ok(block, `app.css has a rule for ${sel}`);
-    return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
-  };
+  const rule = cssRule;
   assert.equal(rule('.rules-seg').overflow, 'hidden', '.rules-seg clips what overflows it');
   const width = parseFloat(rule(':focus-visible').outline), offset = parseFloat(rule('.rules-seg > .rules-tog:focus-visible')['outline-offset']);
   assert.ok(Number.isFinite(width) && Number.isFinite(offset), `focus outline width ${width}, part offset ${offset}`);

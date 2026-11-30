@@ -116,8 +116,9 @@
       histText = text;
       hist = x.panels;
       histVer += 1;
-      // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed.
-      if (!doc.hidden) drawOlder();
+      // A page not shown draws it when shown again (shownAgain()), as the panels' history version changed. While the
+      // page scrolls, it is drawn when the scroll ends (parts/app-hold.js).
+      if (!doc.hidden) app.hold('history', drawOlder);
     }, () => {});
   }
   function withOlder(mod, live) {

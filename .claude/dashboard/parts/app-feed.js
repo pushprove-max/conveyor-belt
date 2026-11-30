@@ -7,13 +7,13 @@
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
   let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, arrange,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
-    faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
+    dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
     readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
     setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
   const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
-    drawTabs, faultsChanged, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
+    drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
     projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
     setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
@@ -548,19 +548,23 @@
     if (!data || typeof data !== 'object' || !data.panels || typeof data.panels !== 'object') { failed(); return; }
     app.loaded = true; app.failedLoads = 0;
     app.last = { updatedAt: data.updatedAt, panels: Object.assign({}, data.panels), revs: revsOf(data.revs) };
+    // A panel event the scroll holds (app-hold.js) is older than this snapshot: drawn when the hold ends, it would undo it.
+    dropHeld('panel:');
     app.updatedAt = parse(data.updatedAt);
     title();
     if (doc.hidden) return;
-    if (app.grid) app.grid.setAttribute('aria-busy', 'false');
-    const inner = holdInner();
-    // Only the tab in view is drawn; the other's panels are drawn from this data when it is opened.
-    panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, data.panels[partOf(id)]); });
-    putInner(inner);
-    drawTabs();
-    drawHead();
-    arrange();
-    putCut();
-    status();
+    // While the page scrolls, drawn when the scroll ends (app-hold.js), from the newest data, in one arrange() with the rest.
+    hold('apply', () => {
+      if (app.grid) app.grid.setAttribute('aria-busy', 'false');
+      const inner = holdInner();
+      // Only the tab in view is drawn; the other's panels are drawn from this data when it is opened.
+      panels.forEach((p, id) => { if (tabOf(id) === app.tab) draw(p, data.panels[partOf(id)]); });
+      putInner(inner);
+      drawTabs();
+      drawHead();
+      if (holdArrange()) putCutSoon(); else { arrange(); putCut(); }
+      status();
+    });
   }
   // The Board's browser-tab title has the Overview tab's count of cards stopped for you ("Overview · 2"), so a tab in
   // the background shows it too. The account page (no grid) keeps its own title.
@@ -624,8 +628,8 @@
     status();  // Live or Polling
     if (!app.loaded || !hp) return;
     if (tabOf('health') !== app.tab) return;
-    draw(hp, app.last.panels[partOf('health')]);
-    arrangeSoon();
+    // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
+    hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')]); arrangeSoon(); });
   }
   // The page shown again: drawn once from what it kept while hidden. Only a panel whose part changed while hidden is
   // drawn again (draw() leaves one with the part it drew as it is); a refresh skipped while hidden runs now, once.
@@ -653,8 +657,9 @@
     const read = (fn) => (e) => { let m; try { m = JSON.parse(e.data); } catch { return; } fn(m); };
     es.addEventListener('open', () => feedChanged(true));
     es.addEventListener('snapshot', read((m) => { app.feedSeq += 1; feedChanged(true); apply(m); }));
-    es.addEventListener('panel', read(applyPanel));
-    es.addEventListener('updated', read(applyPanel));
+    const onPanel = (m) => hold(`panel:${m && m.id}`,() => applyPanel(m));
+    es.addEventListener('panel', read(onPanel));
+    es.addEventListener('updated', read(onPanel));
     es.addEventListener('error', () => {
       feedChanged(false);
       // The feed did not open at start: the page draws from data.js now, not at the next refresh.

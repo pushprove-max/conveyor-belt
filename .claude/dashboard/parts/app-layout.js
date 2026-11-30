@@ -460,12 +460,15 @@
     }
   }
   // Once a frame, when a panel's content changed its height. Given panel p (its observer saw it resized), the next
-  // round measures p again; a panel out of the page asks for no round.
+  // round measures p again; a panel out of the page asks for no round. While the page scrolls, the round waits for
+  // the scroll to end (parts/app-hold.js), which runs one.
   function arrangeSoon(p) {
     if (p) { p.resized = true; if (!p.el.isConnected) return; }
+    if (app.holdArrange()) return;
     if (app.queued) return;
     app.queued = true;
-    const run = () => { app.queued = false; arrange(); };
+    // A scroll that starts after the frame was asked for, and before it runs, holds it too.
+    const run = () => { app.queued = false; if (!app.holdArrange()) arrange(); };
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
   }
   // Last, so that every name above is set before app.js reads what this part gives back.

@@ -242,6 +242,14 @@ export function cssAt(width) {
   }
   return out + src.slice(i);
 }
+// The declarations of the first rule of app.css whose selector list names sel, as { property: value }: for a
+// stylesheet test, as jsdom lays nothing out. It fails the case when app.css has no such rule.
+export function cssRule(sel) {
+  const plain = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const block = plain.split('}').map((b) => b.split('{')).find((p) => p.length === 2 && p[0].split(',').map((s) => s.trim()).includes(sel));
+  assert.ok(block, `app.css has a rule for ${sel}`);
+  return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
+}
 const PAGE_LISTS = (() => { const window = {}; new Function('window', read('panels/index.js'))(window); return window; })();
 export const LIST = PAGE_LISTS.DASH_PANELS;
 export const PARTS = PAGE_LISTS.DASH_PARTS;
