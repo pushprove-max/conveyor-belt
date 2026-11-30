@@ -290,3 +290,28 @@ t_testreckeptline() {
       || fail "with .keptat '$k', the line's why is not the run's own: $l"
   done
 }
+
+# A fix changes e.txt, which r.test.sh's last pass read: the list for the run again (rerunsince()) drops r.test.sh's
+# pass, and the run stops at a.test.sh's failure before it starts r.test.sh (`-- notrun`). .keptat named r.test.sh,
+# q.test.sh (a `pass` line), o.test.sh (an `ok` line) and z.test.sh (no line) at 0123abc. Bug it catches: rerunsince()
+# left r.test.sh in .keptat, so the failed step's line said "kept from the run at 0123abc" for a file whose inputs had
+# changed. Its line keeps q.test.sh's and o.test.sh's kept commit, and a missing .keptat stays missing. Fixture of
+# testcache.test.sh (cachelistsetup, cachelistrun): rerunsince() reads the card's worktree and the pass cache.
+t_testreckeptstale() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 k want
+  printf 'echo %s > "$CONVEYOR_TEST_LOG/r.log"\n' "'== a.test.sh'; echo '-- fail a.test.sh'; echo '-- notrun r.test.sh'; printf 'TESTRUN why\tr.test.sh\tits inputs changed since its last pass, so the test runs again\n'" > "$T/$CASE/cmd"
+  for k in r q o; do echo "$k" > "$R/$k.test.sh"; done; echo e > "$R/e.txt"; cachelistsetup r.test.sh q.test.sh o.test.sh e.txt
+  for k in kept none; do
+    printf 'change\told\nbase\t%s\ntree\t%s\npass\tr.test.sh\npass\tq.test.sh\nok\to.test.sh\tone\n' "$(git -C "$w" rev-parse HEAD)" "$(git -C "$w" write-tree)" > "$w.rerun" \
+      || fail "the last run's list could not be written"
+    if [ "$k" = none ]; then rm -f "$w.keptat"; else jq -cn '["r", "q", "o", "z"] | map({key: "\(.).test.sh", value: ["kept from the run at 0123abc"]}) | from_entries' > "$w.keptat"; fi
+    git -C "$w" checkout -q e.txt && echo "two $k" >> "$w/e.txt" && git -C "$w" add -A || fail "the fix's change could not be staged"
+    LASTPASS=$'r.test.sh\te.txt' cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)" || exit 1
+      rm -rf "$wt.testlog" && mkdir "$wt.testlog" && (cd "$T/$CASE" && CONVEYOR_TEST_LOG=$wt.testlog bash cmd > "$wt.test" 2>&1); testrec "$wt" 1 1 > "$T/$CASE/line"'
+    want='{"q.test.sh":["kept from the run at 0123abc"],"o.test.sh":["kept from the run at 0123abc"],"r.test.sh":["its inputs changed since its last pass, so the test runs again"]}'
+    [ "$k" = kept ] || { want='{"r.test.sh":["its inputs changed since its last pass, so the test runs again"]}'; [ ! -e "$w.keptat" ] || fail "rerunsince() wrote a .keptat where none was: $(cat "$w.keptat")"; }
+    [ "$(jq -cS .why "$T/$CASE/line")" = "$(jq -cS . <<<"$want")" ] \
+      || fail "with .keptat $k, after a fix changed e.txt that r.test.sh's kept pass read and the run stopped before r.test.sh, the line's why is not $want: $(cat "$T/$CASE/line" "$w.keptat" "$T/$CASE/run.out" 2>&1)"
+  done
+}
