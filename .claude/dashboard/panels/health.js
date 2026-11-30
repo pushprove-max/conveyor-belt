@@ -211,7 +211,7 @@ window.DASH_APP.panel({
         // ctx.tip() sets data-tip with the title, so a tap opens the tip on a phone too.
         ctx.tip(check(`Split check${of}`, ctx.chip(`${k.cards + w.cards + n} checked`, 'ok'),
           `kept ${k.cards} (${rate(k)}); would split ${w.cards} (${rate(w)})${n ? `; split into slices ${n}` : ''}`).dt,
-        'A first review counts as a pass when the judge accepted none of its findings.');
+        'A first review counts as passed when the judge accepted none of its findings.');
       }
       // The landed cards whose last lint line skipped a command for a missing tool (unchecked; conveyor/lib/views.sh):
       // that command checked nothing of their change. A count, as Split check is; none shows no row.
@@ -694,7 +694,7 @@ function dataRow(dd, s, ctx) {
   // past its time is not read for it.
   const behind = Date.now() > until ? [] : (Array.isArray(s.rebuilding) ? s.rebuilding : [])
     .filter((x) => x && typeof x.repo === 'string' && typeof x.lag === 'number' && x.lag > 60)
-    .map((x) => h('span', 'detail', `units: the ${x.repo} snapshot is rebuilding (${Math.floor(x.lag / 60)}m behind; counts are live)`));
+    .map((x) => h('span', 'detail', `the ${x.repo} snapshot is rebuilding (${Math.floor(x.lag / 60)}m behind; counts are live)`));
   if (live && f.open) {
     dd.dataset.liveUntil = String(until);
     dd.replaceChildren(ctx.chip('Live', 'ok'), h('span', 'detail', 'each change as it happens'), ...behind, ...(dd.restart ? [dd.restart] : []));

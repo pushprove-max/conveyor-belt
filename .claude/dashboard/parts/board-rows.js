@@ -130,7 +130,7 @@
   }
   // The Undo of a change to the pins was that pinned or moved the pins moved (panels/board.js withPins and place),
   // worked out when it is clicked from the newest pins (DASH_APP.control.back), so a pin All open issues set since
-  // stays. That order names the pins it was worked out from (--if): the host refuses it when they changed, as a pin
+  // stays. That order names the pins it was worked out from (--was): the host refuses it when they changed, as a pin
   // another tab set that this page has not seen yet would be dropped, and it says so on the line, which keeps the Undo. When none of the pins moved was pinned before the change, it only unpins them (50 at a time, as the host
   // takes them): an unpin keeps each pin set since, even one set in another browser tab that this page has not seen
   // yet, and the engine refuses an order with no issues. The newest pins are those of the project on screen, so an

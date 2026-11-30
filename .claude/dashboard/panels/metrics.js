@@ -30,7 +30,7 @@
   const chart = (label, w, hgt) => s('svg', { viewBox: `0 0 ${w} ${hgt}`, role: 'img', 'aria-label': label, class: 'chart-svg' });
   const DAY = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
   // The tip of the first-review rate (firstReviewPass reads firstReviewOwn, conveyor/jq/metrics.jq).
-  const FIRST_TIP = 'A first review counts as a pass when the judge accepted none of its findings.';
+  const FIRST_TIP = 'A first review counts as passed when the judge accepted none of its findings.';
   // Why cards were blocked ({reason: count}): a segment a reason, the most first; at most five segments, the last
   // "other": the snapshot's own "other" reason and the reasons past the fourth together, never two buckets that sound
   // the same ("other 24" beside "the rest 29", issue 413).

@@ -35,7 +35,7 @@ test("Health: a long 'Next:' text draws one list item a sentence, with its Next:
   assert.ok(feed.textContent.length < 150 && feed.children.length === 0, `a short text stays a line: ${feed.textContent}`);
 });
 
-// Bug it catches: a panel draw that ran the pass twice over the same rows (a refresh with the same part, same()) made
+// Bug it catches: a panel draw that ran textParts() twice over the same rows (a refresh with the same part, same()) made
 // a list of a list, or a second Next: label. The Stuck cards row with one card stopped by a signal and one stuck for
 // another reason says four sentences.
 test("Health: a 'Next:' text drawn again keeps its one list of items, with one Next: label", () => {
@@ -53,16 +53,16 @@ test("Health: a 'Next:' text drawn again keeps its one list of items, with one N
   deliver(w, data);
   assert.deepEqual(items(next()), want, 'drawn again, the same items, none twice');
   assert.equal(next().querySelectorAll('.board-label').length, 1, 'one Next: label');
-  // The redraw above replaced the rows (the snapshot changed), so the pass also runs again on the same rows as drawn.
+  // The redraw above replaced the rows (the snapshot changed), so textParts() also runs again on the same rows as drawn.
   const before = next();
   passOf(w)(panel(w, 'health'));
-  assert.equal(next(), before, 'the pass again on the same rows replaces no row');
-  assert.deepEqual(items(next()), want, `the pass again on the same rows, the same items, none twice: ${next().innerHTML}`);
-  assert.equal(next().querySelectorAll('.board-label').length, 1, `the pass again on the same rows, one Next: label: ${next().innerHTML}`);
-  assert.equal(next().querySelectorAll('ul').length, 1, `the pass again on the same rows, one list: ${next().innerHTML}`);
+  assert.equal(next(), before, 'textParts() again on the same rows replaces no row');
+  assert.deepEqual(items(next()), want, `textParts() again on the same rows, the same items, none twice: ${next().innerHTML}`);
+  assert.equal(next().querySelectorAll('.board-label').length, 1, `textParts() again on the same rows, one Next: label: ${next().innerHTML}`);
+  assert.equal(next().querySelectorAll('ul').length, 1, `textParts() again on the same rows, one list: ${next().innerHTML}`);
 });
 
-// The pass (app-parts.js textParts), as app.js hands it to its parts: called on rows drawn here, as a panel's draw
+// textParts() (app-parts.js), as app.js hands it to its parts: called on rows drawn here, as a panel's draw
 // calls it on the rows it drew.
 const passOf = (w) => { let app = null; w.DASH_APP.core((a) => { app = a; return {}; }); return app.textParts; };
 const three = 'Free space on the disk that holds the cards folder. Picks start again on their own once free space is over the floor. '
@@ -107,7 +107,7 @@ test("Metrics: Show more draws the next cards' long step lines as parts too", ()
 });
 
 // Bug it catches: a held card with no GitHub issue drew its title through fill (a code span or link for its file)
-// before the pass read it, so the pass left the finding raw; and a filter typed in Held and queued issues drew the
+// before textParts() read it, so textParts() left the finding raw; and a filter typed in Held and queued issues drew the
 // rows again outside the panel's draw, raw too. Its level is a chip, its file still links to the repository.
 test('Held and queued issues: a held card with no GitHub issue whose title is a finding is its level chip, through a filter too', () => {
   const d = full();
@@ -160,11 +160,11 @@ test('a code span of more than 56 characters in these parts is its own code bloc
 });
 
 // Bug it catches: a finding title whose place fill linked to GitHub (the Lanes preview, a held follow-up) kept a place
-// of more than 56 characters in the line, as the pass left each code span in a link inline.
+// of more than 56 characters in the line, as textParts() left each code span in a link inline.
 test('a linked place of more than 56 characters in a finding title is its own code block, its link kept', () => {
   const w = boot({ list: ['health'] }), d = w.document, root = d.createElement('div');
   const place = '.claude/scripts/__tests__/dashboard-view.text-parts.test.mjs:71';
-  root.innerHTML = '<div class="row-main"><span class="title">[P2] <a href="https://github.com/example/sample-project/blob/HEAD/x"><code class="why-code"></code></a> The case misses a pass.</span></div>';
+  root.innerHTML = '<div class="row-main"><span class="title">[P2] <a href="https://github.com/example/sample-project/blob/HEAD/x"><code class="why-code"></code></a> The case misses a check.</span></div>';
   root.querySelector('code').textContent = place;
   panel(w, 'health').append(root);
   passOf(w)(root);
@@ -198,7 +198,7 @@ test("Metrics: a step line of 110 characters or more joined with ' · ' is one s
 });
 
 // Bug it catches: the Lanes rule's words ran on as one paragraph of three sentences, on the Rules tab and in the setup
-// (which draws its rows itself, outside a panel's draw: rules.js lock runs the pass there).
+// (which draws its rows itself, outside a panel's draw: rules.js lock runs textParts() there).
 test("Rules and Setup: a rule's words of three sentences are one list item a sentence in both", async () => {
   const d = full(), r = d.panels.rules.data;
   r.control = { ...r.control, cap: 2, lanes: [[], ['test']], onboarded: null };

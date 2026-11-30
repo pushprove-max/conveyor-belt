@@ -315,8 +315,9 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   const text = dd(w, 'Age of the data on this page').textContent;
   const said = `the stream ${JSON.stringify(stream)}`;
   assert.match(text, /Live/, `${said}: ${text}`);
-  assert.match(text, /units: the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `${said}: ${text}`);
-  assert.doesNotMatch(text, /bakery|the live stream is down/, `${said}: ${text}`);
+  assert.match(text, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `${said}: ${text}`);
+  // Bug too: the note began with the prefix of /[u]nits' own note, a word the Board has retired (dashboard-local.test.sh).
+  assert.doesNotMatch(text, /bakery|the live stream is down|[u]nits:/, `${said}: ${text}`);
   // Bug (#1933 review): with two records, the other one's feed going down made the stream not live, and that hid this
   // record's note though stream.rebuilding still listed it (it lists only records whose own stream is up).
   const down = { ...stream, live: false, since: iso(T0), error: 'bakery: no line in 30 s', rebuilding: [{ repo: 'bookstore', lag: 300 }] };
@@ -324,7 +325,7 @@ test('Health: a live stream whose snapshot is rebuilding stays Live and says how
   part.data.stream = down;
   es.emit('panel', { id: 'health', part, updatedAt: iso(T0) });
   const downText = dd(w, 'Age of the data on this page').textContent;
-  assert.match(downText, /units: the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `the stream ${JSON.stringify(down)}: ${downText}`);
+  assert.match(downText, /the bookstore snapshot is rebuilding \(5m behind; counts are live\)/, `the stream ${JSON.stringify(down)}: ${downText}`);
 });
 
 // Issue 407 (UX3). Bug: three words for the same wait ("the next snapshot", "the next reading", "within a minute");

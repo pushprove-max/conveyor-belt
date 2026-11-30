@@ -119,7 +119,7 @@ test('Model prices: an open fold of the other models keeps its node and each lin
   next(w, e);
   assert.equal(pricesP(w).querySelector('details.rules-price-rest'), fold, 'the fold is the node it was');
   assert.ok(fold.open, 'the fold stays open');
-  // Node by node: deepEqual of two arrays of jsdom nodes passes for any two nodes (their state is in private fields).
+  // Node by node: deepEqual of two arrays of jsdom nodes holds for any two nodes (their state is in private fields).
   assert.equal(lines().length, was.length, 'as many lines in the fold');
   lines().forEach((l, i) => assert.equal(l, was[i], `the line of ${l.dataset.model} in the fold is the node it was`));
   assert.notEqual(haiku().textContent, before, 'the new price is drawn');
@@ -178,7 +178,7 @@ test('Lanes: a queue change that moves one lane\'s forecast keeps each lane', ()
   e.panels.rules.data.cards = [];
   next(w, e);
   assert.notEqual(now(), before, `Card 3's forecast changed: ${now()}`);
-  // Node by node: deepEqual of two arrays of jsdom nodes passes for any two nodes (their state is in private fields).
+  // Node by node: deepEqual of two arrays of jsdom nodes holds for any two nodes (their state is in private fields).
   assert.equal(lanes().length, was.length, 'as many lanes');
   lanes().forEach((l, i) => assert.equal(l, was[i], `lane ${i + 1} is the node it was`));
 });

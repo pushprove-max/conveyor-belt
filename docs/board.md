@@ -216,7 +216,7 @@ When the mark says **Stale**, **No data** or **Feed stopped**, a line under the 
 says **Live** or **Polling**, there is no line.
 
 Sometimes a project's snapshot takes too long to make again. The feed then stays live, and the **Age of the data on
-this page** row in Health says `units: the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
+this page** row in Health says `the <repo> snapshot is rebuilding (<n>m behind; counts are live)` while it is
 more than a minute behind. It says this also when the feed of another project is down. The counts on the belt are current. The other data of that project is as old as its last
 snapshot.
 
