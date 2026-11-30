@@ -501,12 +501,8 @@ session, and its line still shows `resumedFix: true`.
 
 ### When the fix loop ends
 
-After a `NO-GO`, a fix session fixes the findings, and the card goes to its next review. The first fix session of a
-card runs at the effort of its seat. The second fix session of the same card, whether it fixes review findings or
-failed tests, runs one effort level above the effort of its seat, and a fix session after it runs at that level too.
-The level never goes above the highest effort that the pack's `pick.builder` list allows for the model, or above the
-highest effort its program takes when the list names no range. A model with no effort, such as an OpenCode builder,
-has no step. The loop ends at the first of these:
+After a `NO-GO`, a fix session fixes the findings, and the card goes to its next review. Every fix session, whether it
+fixes review findings or failed tests, runs at the effort of its seat. The loop ends at the first of these:
 
 - `go`: a review says `GO`.
 - `max-reviews`: the card has had three reviews. One more review follows each fix of a privacy hit on the last review, and one more the fix of a P1 on a last review or of lint findings at the landing gate (below). A card that starts from the kept patch of a blocked card also counts
