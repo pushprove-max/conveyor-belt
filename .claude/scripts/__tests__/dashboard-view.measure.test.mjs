@@ -89,12 +89,11 @@ test('the feed\'s events of one version draw the head once, at the next frame; a
   for (const id of ['belt', 'landed', 'cost']) es.emit('panel', { id, part: clone(d.panels[id]), updatedAt: version });
   // An event that clears Stale hides Restart: a fit at once measures the head before the queued draw.
   assert.equal(restart.hidden, true, 'the new data clears Stale');
-  // The round holds the reader's place before its draws write anything (holdPlace() in parts/app-feed.js): it reads
-  // the line under the sticky head, the head's bottom, once. No tile is read, and the head is not fitted, before the frame.
-  assert.deepEqual(inHead(), [top], 'nothing in the head but its bottom line, for the held place, is measured before the frame');
-  // One frame for the panels' arrange(), one for the tabs and the head and one to put the reader's place back, not one
-  // for each event (putPlaceSoon() asked one an event: five).
-  assert.equal(w.frames.length, 3, `the three events ask for three frames: ${w.frames.length}`);
+  // The round changes the panels in place and reads nothing of the head: no tile is read, and the head is not fitted,
+  // before the frame.
+  assert.deepEqual(inHead(), [], 'nothing in the head is measured before the frame');
+  // One frame for the panels' arrange() and one for the tabs and the head, not one for each event.
+  assert.equal(w.frames.length, 2, `the three events ask for two frames: ${w.frames.length}`);
   assert.equal(w.document.querySelector('#stats > .stat[data-stat="belt"]').textContent.startsWith('2'), true, 'nor drawn');
   asked.length = 0;
   frame(w);
