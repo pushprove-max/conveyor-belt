@@ -23,8 +23,10 @@ Recommend only; do not start the work. The one action it takes is the install th
    "Install (Recommended)" and "Not now". On Install, run
    `claude plugin install mattpocock-skills@claude-plugins-official`, then run the jq command again and check that
    the map is now under the folder it prints. If the map is there, say that the skills are on after a new session or
-   `/reload-plugins`, and stop. If it is still missing (the install says the plugin is already installed), say that
-   the map is still missing, give the commands
+   `/reload-plugins`, and stop. If the install fails and does not say the plugin is already installed (for example, a
+   policy blocks the marketplace or the network is down), show the error the install printed, word for word, and
+   stop: do not give the uninstall commands. If the map is still missing and the install says the plugin is already
+   installed, say that the map is still missing, give the commands
    `claude plugin uninstall mattpocock-skills@claude-plugins-official` and then
    `claude plugin install mattpocock-skills@claude-plugins-official` to install it again, and stop. On Not now, stop.
 2. Classify the prompt against the map: main flow (idea to ship), an on-ramp (triage, diagnosing-bugs, wayfinder),

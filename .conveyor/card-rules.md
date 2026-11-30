@@ -7,7 +7,7 @@
   project only as an example.
 - bash 5.1 + jq for the engine, Python 3 standard library for the Board unless a card names a pinned library; macOS and
   Linux both supported (lib/portable.sh).
-- A test encodes why the behaviour matters and fails if the behaviour breaks; never weaken an existing test to pass.
+- A test encodes why the behaviour matters and fails if the behaviour breaks.
 - A new engine test case goes in the area file it belongs to under `conveyor/tests/`, or a new file there; never in
   the runner, `conveyor/conveyor.test.sh`. No case file over 600 lines.
 - A build or fix that changes a lock, a retry, a snapshot or a merge decision names what must stay true and the other

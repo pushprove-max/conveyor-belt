@@ -247,6 +247,31 @@ u=$(locale -a 2>/dev/null); u=$(grep -im1 'utf-\{0,1\}8$' <<<"$u") || u=${LC_ALL
 c="echo $(printf 'é%.0s' {1..40}); gh issue create $T --label bug --body \"\$(cat <<EOF"$'\n'"$D"$'\nEOF\n)"'
 out=$(LC_ALL=$u hook "$c"); [ -z "$out" ] || fail "a body here-document after multibyte text was refused in $u; command: $c; output: $out"
 }
+# The text gh files with `< good.md` beside other redirections: a `>|` and a here-string of fd 3.
+t_clobber() {
+case_ clobber
+printf '%s\n' "$C" > "$M/good.md" && printf 'It breaks.\n' > "$M/bad.md" || fail "the body files were not made"
+# Bug caught: filing_cmd ended the filing command at the `|` of `>|`, so `< bad.md` after it was not counted and
+# good.md was checked, when Bash gives gh bad.md.
+stdinref "$G --body-file - < good.md 2>|/dev/null < bad.md" '< good.md, < bad.md'
+# Bug caught: clobber took `\\>|` (a literal backslash, then `>|`) for an escaped `>` and a pipe, so `< bad.md` was lost.
+stdinref "$G --body-file - < good.md --title x\\\\>|/dev/null < bad.md" '< good.md, < bad.md'
+# Bug caught: with a body file and no body option, all the command's text was read, also a here-string of fd 3 that
+# gh never files, so its `## What to build` heading asked for a `## Design` section good.md does not need.
+filed "$G --body-file - 3<<<\$'## What to build\nA row.' < good.md"
+filed "$G --body-file good.md 3<<<\$'## What to build\nA row.'"
+# Bug caught (E4): nohere ended the fd 3 word at an escaped blank, so the `## What to build` after `x\ ` was still read.
+filed "$G --body-file - 3<<<x\\ \$'## What to build\nA row.' < good.md"
+# Bug caught: nohere kept the fd 3 here-string when a line continuation split its `<<<`, as Bash joins the two lines.
+filed "$G --body-file - 3<\\"$'\n'"<<\$'## What to build\nA row.' < good.md"
+# Bug caught: nohere joined every line continuation, so a title split as `"Bene\<newline>fit: example"` gave the body
+# file, which has no Benefit line, the `Benefit:` line it lacks.
+printf '## Cause\nThe cache is stale.\n\n## Done when\n- The form works.\n' > "$M/nob.md" || fail "the body file was not made"
+local nb="gh issue create --label bug --body-file nob.md --title \"Bene\\"$'\n'"fit: example\""
+out=$(hook "$nb")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | contains("Benefit"))' <<<"$out" >/dev/null \
+  || fail "a body file with no Benefit line was not refused when the title splits 'Benefit:' with a line continuation; command: $(printf '%q' "$nb"); output: $out"
+}
 # A body piped into the filing command is still its body: with `|`, `|&`, a `2>&1` or `2>file` redirection before the
 # pipe, a line break after it, a `( )` part, a here-string, and a pipeline after an earlier command.
 t_piped() {
@@ -317,7 +342,7 @@ stdinref "exec 3<bad.md; $G --body-file - < good.md 0>&3" '< good.md, 0>&3'
 refused "$G -b\$'Benefit: The form works.\\n## Done when\\n- It saves.' <<EOF <<< \$'\\n## Cause\\nThe cache is stale.\\n'"$'\nUnused\nEOF'
 }
 
-cases=(inline subvar heredoc semi own earlier titledoc piped stdinlast)
+cases=(inline subvar heredoc semi own earlier titledoc clobber piped stdinlast)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

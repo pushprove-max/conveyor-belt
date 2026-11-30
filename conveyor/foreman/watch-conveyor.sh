@@ -52,9 +52,9 @@
 #   no loop running, a push failing for over 10 minutes or listed under the Board's blocked cards (needsYou.blocked:
 #   it failed twice), a control record the loop cannot read, a dependency cycle among open issues, Conveyor idle
 #   (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records and to the control record) on two
-#   polls in a row, and, each on three polls in a row, gh signed out
-#   (no token: `gh auth token`; the wake gives health's ghWhy) and GitHub not reached (gh signed in, but `gh auth
-#   status` failed or timed out)
+#   polls in a row (with two records or more, its snapshot asked for again just before its own wake: reidle()), and,
+#   each on three polls in a row, gh signed out (no token: `gh auth token`; the wake gives health's ghWhy) and GitHub
+#   not reached (gh signed in, but `gh auth status` failed or timed out)
 # Every wake names every item. Its first line lists every issue number by kind, per project:
 #   Conveyor: shop: needs the owner's yes: #12 #15; blocked: #7 | site: needs the owner's yes: #19
 # then one line per item, each cut alone if it must be; the wake as a whole is never cut.
@@ -72,7 +72,7 @@
 # For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0
 # with a wake put, 1 with nothing new).
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 1
 SEEN=$FD/conveyor-reported.txt HELDF=$FD/conveyor-held.txt
 # The poll log, and this poll's outcome a record a line (record(), for the poll log): see the main loop, below.
 PLOG=$FD/conveyor-polls.log POLLF=$FD/conveyor-poll.now PLOG_MAX=1000
@@ -113,11 +113,10 @@ REF='def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(.)") 
 # that ended (snapshot suites) is one item, its line as the status command prints it, the failed cases named.
 # The command that resumes a stopped process health names ({pid, pids}): a SIGCONT to each stopped process of its
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
-PROBLEMS=$SUITE$PUSHED$REF'def one: tostring | gsub("\\s+"; " ") | .[0:240];
+PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240];
   def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
-  # Not idle when the card records changed after the snapshot was made (recordsNewer, commands/snapshot.sh): its empty
-  # belt can leave out a card begun since (#1032); nor when the control record did (controlNewer): its next can leave out an issue released since (#1961).
-  (type == "object" and .belt == [] and (.queue.next // null) == [] and .recordsNewer != true and .controlNewer != true) as $idle
+  # idle: the idle test (lib/reidle.sh), which reidle() makes again before the wake at the end of the poll.
+  idle as $idle
   | pushed($hist[0]) as $pushed
   | . as $snap
   # The push the Board lists under blocked (snapshot.sh: a push that failed twice), which health holds only as pushFailingSince.
@@ -746,21 +745,12 @@ poll() { # 0 when a wake was put in pending; 2 when one was due but the session'
     # card of this one newly blocked or waiting for the owner's yes wakes now, in a wake of its own, marked reported.
     [ "$n" -lt "$all" ] || continue
     soon=$(awk -F'\t' '!cur { seen[$0]; next } $2 != "" && !(($1 "/" $2) in seen) && $5 != "" && ($3 == "blocked" || $3 == "needs the owner'"'"'s yes")' "$SEEN" cur=1 - <<<"$one")
-    [ -n "$soon" ] || continue
-    [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ] || kill -0 "$CONVEYOR_FOREMAN_SESSION_PID" 2>/dev/null || return 2
-    # The landings held of the records read so far go in it too, as they go with any wake: a live waiter can relay
-    # this wake and stop the watcher before the poll ends, and their key would then stay unreported with no new
-    # problem left to send them with. For the same stop, each record failed so far is timed now (downend).
-    downend
-    soon+=$'\n'$(awk -F'\t' -v OFS='\t' '!cur { seen[$0]; next } $3 == "held landing" && $2 != "" && !(($1 "/" $2) in seen) && $5 != "" { $3 = "landed"; print }' \
-      "$SEEN" cur=1 - <<<"$cur" | heldtext)
-    soon=$(grep . <<<"$soon")
-    wake <<<"$soon" | pending_put && awk -F'\t' '{ print $1 "/" $2 }' <<<"$soon" >> "$SEEN" || return 1
-    sent+=$soon$'\n'
+    [ -z "$soon" ] || putnow "$soon" || return
   done <<<"$RECS"
   downend
-  # A stuck card of a record read before the last is checked again now, as its rows are minutes old (restuck()).
-  [ "$all" -lt 2 ] || cur=$(restuck "$(tail -n 1 <<<"$RECS" | cut -f1)" <<<"$cur")
+  # A stuck card of a record read before the last, and each idle record, are checked again now, as their rows are
+  # minutes old (restuck(), reidle(): each idle row still idle wakes at once, in a wake of its own).
+  [ "$all" -lt 2 ] || { cur=$(restuck "$(tail -n 1 <<<"$RECS" | cut -f1)" <<<"$cur"); reidle || return; }
   holdlandings || return 1
   new=$(awk -F'\t' '!cur { seen[$0]; next } $2 != "" && !(($1 "/" $2) in seen) && $5 != ""' "$SEEN" cur=1 - <<<"$cur")
   # A new wake also names each blocked card an earlier wake holds that no session has got (unreported): the new

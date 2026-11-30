@@ -37,11 +37,15 @@ t_reviewprompt() {
     'Do not write that tests or builds were not run.' \
     "The card rules, under \`# Rules\` below when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
-    'Five checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
+    'Six checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
     grep -qF -- "$l" "$a.flat" || fail "the review prompt lacks: $l"
   done
   # The check's bullet wraps onto indented lines: read it with runs of spaces made one.
   l='- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.'
+  tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+  # Bug (#1953): the review was not told to look for an existing test a card deleted, skipped or weakened to pass.
+  # A Delete it or Fix hollow cases issue asks for a test to go or to be fixed in place: that is not a finding.
+  l='- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.'
   tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
   ! grep -qF 'as its own finding' "$a.flat" || fail "the review prompt still asks for each place of one mistake as its own finding"
   # The card rules the reviewer is handed come after that introduction.

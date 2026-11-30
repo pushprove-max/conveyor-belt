@@ -6,7 +6,9 @@
 // jumped, flashed and lost open folds while the owner read it. Later parts of #1930 add their panels to PANELS.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, next, full, clone, P, cases } from './dashboard-view.helpers.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { boot, panel, deliver, next, full, clone, seen, tick, P, VIEW, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const RENAMED = ' (renamed)';
@@ -492,3 +494,220 @@ for (const p of PANELS) {
     assert.deepEqual(calls.filter(inKept).map(where), [], `${p.id}: no replaceChildren on the body, a kept row or a part of one`);
   });
 }
+
+// ---- Panel identity through a round that grows a panel above the one read (#1941). holdPlace() and putPlace() (#1915)
+// scrolled the page by what that panel moved, as each round drew the panels anew. With every panel changed in place
+// they are gone: a round keeps each panel, its body and its rows as the nodes they were, and the Board never scrolls
+// the page. The cases below take the place of the keep-place cases that checked those two functions.
+const GROWN = 'Grown card for the identity test';
+const ROW_PX = 8;  // app.js: the fine row grid arrange() packs the panels on
+// jsdom lays nothing out, so a move of a panel could not be seen and a scroll back would be 0 px. Here a panel is where
+// arrange() put it (its grid row, data-row), 200 px down the page; it is 100 px high, Belt 200 px more once it shows
+// the GROWN card, and Health 20 px more a check row. Each Health check row is 20 px high, the n-th 20 + 20n px below
+// Health's top, so a warning put in above a check moves that check down. The page scroll is w.y (scrollY); each
+// scrollBy or scrollTo of the Board is kept in w.scrolls.
+const CHECK_PX = 20;
+function laidOut(w) {
+  w.y = 0;
+  w.scrolls = [];
+  Object.defineProperty(w, 'scrollY', { configurable: true, get: () => w.y });
+  w.scrollBy = (o) => { w.scrolls.push(clone(o)); w.y += o.top; };
+  w.scrollTo = (...a) => { w.scrolls.push(clone(a)); };
+  const own = w.Element.prototype.getBoundingClientRect;
+  w.Element.prototype.getBoundingClientRect = function () {
+    const p = this.closest('#grid > .panel');
+    if (!p) return own.call(this);
+    const top = 200 + Number(p.dataset.row || 0) * ROW_PX - w.y;
+    const checks = Array.from(p.querySelectorAll('[data-check]'));
+    const at = checks.indexOf(this);
+    if (at >= 0) return { left: 0, right: 300, width: 300, top: top + CHECK_PX * (at + 1), bottom: top + CHECK_PX * (at + 2), height: CHECK_PX };
+    const height = this === p ? 100 + checks.length * CHECK_PX + (p.dataset.panel === 'belt' && p.textContent.includes(GROWN) ? 200 : 0) : 0;
+    return { left: 0, right: 300, width: 300, top, bottom: top + height, height };
+  };
+}
+// The page top of each Health check row, by its label.
+const checkTops = (w) => new Map(Array.from(panel(w, 'health').querySelectorAll('[data-check]')).map((el) => [el.dataset.check, el.getBoundingClientRect().top + w.y]));
+// The frames asked for so far, and those they ask for, up to 5 rounds.
+const frames = (w) => { for (let i = 0; i < 5 && w.frames.length; i += 1) w.frames.splice(0).forEach((f) => f()); };
+const shownPanels = (w) => Array.from(w.document.getElementById('grid').children).filter((el) => !el.hidden);
+// Belt's part with the GROWN card added: Belt is drawn taller.
+function grown() {
+  const part = clone(full().panels.belt), card = clone(part.data.cards[1]);
+  Object.assign(card, { card: 'c9-99', issue: 99, title: GROWN });
+  part.data.cards.push(card);
+  return part;
+}
+// The page laid out by the stub, scrolled down to 50 px into the seventh shown panel, below Belt; Belt's body scrolled
+// 120 px inside. The nodes the round must keep: each shown panel, its body, Belt's cards and Health's checks.
+function scrolledDown(w) {
+  laidOut(w);
+  w.relayout();
+  const read = shownPanels(w)[6];
+  assert.ok(shownPanels(w).indexOf(panel(w, 'belt')) < 6, 'Belt is above the panel read');
+  w.y = read.getBoundingClientRect().top + 50;
+  const body = panel(w, 'belt').querySelector('.panel-body');
+  let inner = 120;
+  Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => inner, set: (v) => { inner = v; } });
+  const health = panel(w, 'health');
+  health.querySelector('details.checks-fine').open = true;
+  const nodes = shownPanels(w).flatMap((el) => [el, el.querySelector('.panel-body')])
+    .concat(Array.from(panel(w, 'belt').querySelectorAll('ul.belt > li')), Array.from(health.querySelectorAll('[data-check]')));
+  return { y: w.y, read, body, nodes, health };
+}
+// What a round with Belt grown must leave: the GROWN card shown, every node kept, no scroll, the inner scroll and the
+// open fold as they were. said: the round, for the failure text.
+function keeps(w, was, said) {
+  frames(w);
+  assert.ok(panel(w, 'belt').textContent.includes(GROWN), `${said}: the new card shows`);
+  const lost = was.nodes.filter((n) => !n.isConnected).map((n) => n.dataset.panel || n.dataset.key || n.dataset.check || n.className);
+  assert.deepEqual(lost, [], `${said}: each panel, its body and its rows are the nodes they were`);
+  assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
+  assert.equal(w.y, was.y, `${said}: the page stays where the reader scrolled it`);
+  assert.equal(was.body.scrollTop, 120, `${said}: Belt's inner scroll stays`);
+  assert.ok(was.health.querySelector('details.checks-fine').open, `${said}: Health's checks fine fold stays open`);
+}
+
+// Bug it catches: a live update that grew Belt, above the panel read, made putPlace() scroll the page by 200 px; a
+// second round within 500 ms, or one during a touch or a wheel, was left to the scroll guard. (Keep-place cases: a live
+// update that grows a panel above; the page left at the top; a round during a touch scroll; the Board's own scroll.)
+test('a live update that grows a panel above the one read keeps every panel node and does not scroll the page', () => {
+  const w = boot({ feed: true, width: 600 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frames(w);
+  w.relayout = () => { es.emit('snapshot', full()); frames(w); };
+  const was = scrolledDown(w);
+  es.emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  keeps(w, was, 'feed event: Belt grown');
+});
+
+// Bug it catches: the polled refresh drew the whole snapshot and putPlace() scrolled the page by what Belt grew, also
+// when the Stale banner above the grid went away in the same round. (Keep-place cases: a polled refresh that grows a
+// panel above; a polled refresh that keeps an inner scroll.)
+test('a polled refresh that grows a panel above and ends the Stale banner keeps every panel node and does not scroll the page', () => {
+  const w = boot({ width: 600 });
+  deliver(w, full());
+  frames(w);
+  w.relayout = () => { next(w, full()); frames(w); };
+  const was = scrolledDown(w);
+  tick(w, 400000);
+  assert.equal(w.document.getElementById('banner').hidden, false, 'the data is old: the Stale banner shows');
+  const snap = full(w.clock); snap.panels.belt = grown();
+  next(w, snap);
+  assert.equal(w.document.getElementById('banner').hidden, true, 'the fresh data takes the banner away');
+  keeps(w, was, 'polled refresh: Belt grown, Stale ended');
+});
+
+// Bug it catches: the page shown again drew what changed while hidden and putPlace() scrolled it, by Belt's growth or
+// by the move of a Health check under a new warning. (Keep-place cases: the page shown again; the Health check read
+// under the head; the Health check read with Health's top on screen; a Health warning with On the belt beside it.)
+test('the page shown again after Belt grows and Health adds a warning keeps every panel node and does not scroll the page', () => {
+  const w = boot({ feed: true, width: 600 });
+  const es = w.sources[0];
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', full());
+  frames(w);
+  w.relayout = () => { es.emit('snapshot', full()); frames(w); };
+  const was = scrolledDown(w);
+  const tops = checkTops(w);
+  seen(w, false);
+  es.emit('panel', { id: 'belt', part: grown(), updatedAt: full().updatedAt });
+  const health = clone(full().panels.health);
+  health.data.pluginBugs = [{ repo: 'sample', projects: ['sample'], count: 1, file: '$HOME/.conveyor/plugin-bugs.md', url: 'plugin-bugs/sample.md' }];
+  es.emit('panel', { id: 'health', part: health, updatedAt: full().updatedAt });
+  assert.ok(!panel(w, 'belt').textContent.includes(GROWN), 'a hidden page draws nothing');
+  seen(w, true);
+  assert.ok(was.health.querySelector('[data-check="Plugin problems"]'), 'the new Health warning shows');
+  // The warning moved a check the reader could read down the page: a scroll by that move would show in w.scrolls.
+  const now = checkTops(w), movedChecks = [...tops].filter(([k, t]) => now.has(k) && now.get(k) !== t).map(([k]) => k);
+  assert.ok(movedChecks.length > 0, `a Health check row moves under the new warning: ${[...now.keys()].join(' | ')}`);
+  keeps(w, was, 'shown again: Belt grown, Health warning added');
+});
+
+// Bug it catches: a refresh that changed the values of every panel at once moved the page or closed an open fold: only
+// a panel drawn anew loses its place, and holdPlace() and putPlace() (#1915) are gone, so nothing puts the page back.
+// Each part of the snapshot changes (each panel's rename above, the Rules part's issues for All open issues and Queue
+// forecast, which have no rename, and Bench's presets) and Belt, above the panel read, grows.
+test('a polled refresh that changes the values of every panel keeps the page scroll and the open fold, with nothing to put them back', () => {
+  const w = boot({ width: 600 }), data = full();
+  PANELS.forEach((p) => p.base && p.base(data));
+  data.panels.rules.data.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
+  deliver(w, data);
+  frames(w);
+  w.relayout = () => { next(w, data); frames(w); };
+  const was = scrolledDown(w);
+  const texts = new Map(shownPanels(w).map((el) => [el.dataset.panel, el.textContent]));
+  const changed = clone(data);
+  PANELS.forEach((p) => p.rename(changed));
+  const rules = changed.panels.rules.data;
+  [...rules.held, ...rules.queue, ...rules.skipped, ...rules.open.issues].forEach((x) => { x.title += RENAMED; });
+  changed.panels.bench.data.bench.presets.push(100);
+  const belt = changed.panels.belt.data.cards;
+  belt.push(Object.assign(clone(belt[1]), { card: 'c9-99', issue: 99, title: GROWN }));
+  const same = Object.keys(data.panels).filter((id) => JSON.stringify(data.panels[id]) === JSON.stringify(changed.panels[id]));
+  assert.deepEqual(same, [], 'each part of the snapshot has changed values');
+  next(w, changed);
+  keeps(w, was, 'polled refresh: every panel changed');
+  const unchanged = [...texts].filter(([id, text]) => panel(w, id).textContent === text).map(([id]) => id);
+  assert.deepEqual(unchanged, [], 'each shown panel shows its new values');
+});
+
+// ---- Belt's inner scroll through a round that takes its first card off. Belt's body is cut to a box height; its
+// content is 200 px a card, and the scroll it can have is the content less the box. Before the round the box is
+// 200 px, with room for the reader's 120 px. The round takes a card off: in the old box there is no room left, so the
+// browser cuts the scroll to 0 as the draws end; arrange() then cuts the body to 50 px (each write of its maxHeight),
+// and 150 px of scroll fits again.
+const CARD_PX = 200;
+function clamped(w) {
+  const p = panel(w, 'belt'), body = p.querySelector('.panel-body');
+  let box = 200, inner = 0;
+  const room = () => Math.max(0, p.querySelectorAll('ul.belt > li').length * CARD_PX - box);
+  // As a browser does, a scroll past the room there is now is cut to it, and stays cut.
+  const cut = (v) => { inner = Math.min(Math.max(0, v), room()); return inner; };
+  Object.defineProperty(body, 'scrollTop', { configurable: true, get: () => cut(inner), set: (v) => { cut(v); } });
+  const style = body.style;
+  let max = style.maxHeight;
+  Object.defineProperty(style, 'maxHeight', { configurable: true, get: () => max, set: (v) => { max = v; box = 50; } });
+  body.scrollTop = 120;
+  assert.equal(body.scrollTop, 120, 'the reader scrolled 120 px inside Belt');
+  return body;
+}
+// Belt's part with its first card taken off.
+function shrunk() {
+  const part = clone(full().panels.belt);
+  part.data.cards.shift();
+  return part;
+}
+// Bug it catches: putInner() put the inner scroll back before arrange() cut Belt's body to its new height, so the
+// browser cut it to 0, and nothing put it back once arrange() made room for it again.
+const innerRounds = [
+  ['a live update', (w) => { const es = w.sources[0]; es.readyState = 1; es.emit('open'); es.emit('snapshot', full()); frames(w); return () => es.emit('panel', { id: 'belt', part: shrunk(), updatedAt: full().updatedAt }); }, { feed: true }],
+  ['a polled refresh', (w) => { deliver(w, full()); frames(w); return () => { const snap = full(); snap.panels.belt = shrunk(); next(w, snap); }; }, {}],
+  ['the page shown again', (w) => {
+    const es = w.sources[0]; es.readyState = 1; es.emit('open'); es.emit('snapshot', full()); frames(w);
+    return () => { seen(w, false); es.emit('panel', { id: 'belt', part: shrunk(), updatedAt: full().updatedAt }); seen(w, true); };
+  }, { feed: true }],
+];
+for (const [said, start, opts] of innerRounds) {
+  test(`${said} that takes Belt's first card off puts Belt's inner scroll back once arrange() made room for it`, () => {
+    const w = boot({ width: 600, ...opts });
+    laidOut(w);
+    const round = start(w);
+    const body = clamped(w);
+    round();
+    frames(w);
+    assert.equal(panel(w, 'belt').querySelectorAll('ul.belt > li').length, 1, `${said}: the first card left`);
+    assert.equal(body.scrollTop, 120, `${said}: Belt's inner scroll is put back after arrange()`);
+    assert.deepEqual(w.scrolls, [], `${said}: the Board does not scroll the page`);
+  });
+}
+
+// Bug it catches: holdPlace() or putPlace() left in a file of the Board, or brought back, scrolls the page again at a
+// refresh. The names are read from the files, as a function no round calls leaves no behaviour to run.
+test('no file of the Board names holdPlace or putPlace', () => {
+  const files = fs.readdirSync(VIEW, { recursive: true }).filter((f) => fs.statSync(path.join(VIEW, f)).isFile());
+  assert.ok(files.includes(path.join('parts', 'app-feed.js')), `the Board's files are read: ${files.length}`);
+  const named = files.filter((f) => /holdPlace|putPlace/.test(fs.readFileSync(path.join(VIEW, f), 'utf8')));
+  assert.deepEqual(named, [], 'files under .claude/dashboard/ that name holdPlace or putPlace');
+});

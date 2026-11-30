@@ -203,6 +203,19 @@ t_pwstatus() {
     || fail "foreman status (watch-conveyor.sh --status on the snapshot with B blocked) does not list B under blocked with the reason: $out"
 }
 
+# Bug it catches: Needs you offered Retry fresh on B, blocked on its shut sibling A, but `retry B --fresh` retries A
+# (partsib(), lib/issues.sh retry()) and drops A's kept work. needsYou.blocked names the sibling as waitsOn, so the
+# Board leaves Retry fresh out; a part blocked for another reason (C, its blocked line with no waitsOn) has null.
+t_pwwaitson() {
+  local snap c=c20261101T000002-main-0
+  pwshut; pwpick
+  jq -cn --arg c "$c" '{card: $c, issue: 0, time: "2026-11-01T00:00:02Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}
+    | (. + {step: "picked", noIssue: "Split part of #7", title: "Part three"}), (. + {step: "blocked", result: "blocked", reason: "tests failed"})' >> "$ST/cards.jsonl"
+  snap=$(loop snapshot --fresh) || fail "the snapshot failed"
+  [ "$(jq -c --arg b "$PWB" --arg c "$c" '[.needsYou.blocked[] | select(.card | IN($b, $c)) | [.card, .waitsOn]] | sort' <<<"$snap")" = "$(jq -cn --arg a "$PWA" --arg b "$PWB" --arg c "$c" '[[$b, $a], [$c, null]]')" ] \
+    || fail "with B blocked on its shut sibling A and C blocked for failed tests, needsYou.blocked does not give B waitsOn A and C waitsOn null: $(jq -c '[.needsYou.blocked[] | {card, waitsOn}]' <<<"$snap")"
+}
+
 # #1909: `shut <card id> --done` (partdone(), lib/partwait.sh) shuts a split part whose work main already has.
 # D1. Bug it catches: a part main already does, once shut, blocked each part that depends on it, and only a rebuild of
 # it, or a shut of each such part, let the loop go on. With A shut and B blocked on it, `shut A --done` writes A a

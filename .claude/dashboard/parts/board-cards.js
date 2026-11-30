@@ -609,7 +609,8 @@
     det.append(sum);
     if (failed.length) {
       const ul = h('ul', 'board-donewhen-list');
-      failed.forEach((x) => ul.append(h('li', null, x)));
+      const T = window.DASH_APP.text, known = new Set(failed.flatMap(T.pathsIn));
+      failed.forEach((x) => ul.append(T.fill(h('li', null), x, S.d.repoUrl, known, 'dw')));
       det.append(ul);
     }
     if (card) {
@@ -623,7 +624,7 @@
       });
       // An open line of a card with a newer check reads its items again, after this draw.
       if (det.open && !got) Promise.resolve().then(() => readDoneWhen(item, stamp));
-      if (got && got.data) det.append(dwItems(got.data));
+      if (got && got.data) det.append(dwItems(got.data, failed));
       else if (got && got.error) det.append(h('p', 'board-from', `The items did not come: ${got.error}`));
       else if (got && got.busy) det.append(h('p', 'board-from', 'Reading the items…'));
     }
@@ -642,18 +643,31 @@
         (e) => { o.error = e && e.message ? e.message : 'no answer'; })
       .then(() => { o.busy = false; if (S.dw.get(k) === o) drawn(); });
   }
-  // Each item of a card's check: `D<n>: <its text>`, then who gave each line: the builder's D<n> line, and the
-  // reviewer's answer when the review gave one.
-  function dwItems(data) {
-    const h = S.ctx.h, list = issues(data.items).filter((x) => x && typeof x === 'object' && num(x.n) !== null);
+  // Each item of a card's check as its own block (.dw-item, a .why-block): a `D<n>` chip and the item's text, then a
+  // Builder row and, when the review gave one, a Reviewer row, each text drawn by the shared fill (code spans, a
+  // sentence a line, file links). The builder's leading `D<n> met:` or `D<n> not met:` (in the form the engine's check
+  // reads it, DONEWHEN in lib/donewhen.sh: a tag such as `[likely]` may stand before the colon, and stays in the text)
+  // is a pill (Met, Not met). The block's rule is the check's result: dw-warn for an item the check failed (a line of
+  // failed, the card's doneWhen.failed, that starts `D<n>:`) or the builder did not meet, dw-ok for one met, dw-none
+  // with no such line. The reviewer's "holds" is the pill Evidence holds.
+  function dwItems(data, failed) {
+    const h = S.ctx.h, T = window.DASH_APP.text, list = issues(data.items).filter((x) => x && typeof x === 'object' && num(x.n) !== null);
     if (!list.length) return h('p', 'board-from', 'No item of this check is on record.');
+    const str = (s) => (typeof s === 'string' ? s : ''), known = new Set(list.flatMap((x) => [x.text, x.builder, x.reviewer].flatMap(T.pathsIn)));
+    const text = (s) => T.fill(h('div', 'dw-text'), s, S.d.repoUrl, known, 'dw');
+    const row = (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; };
     const ul = h('ul', 'board-donewhen-items');
     list.forEach((x) => {
-      const li = h('li', null), said = h('ul', 'board-donewhen-said');
-      li.append(h('p', 'board-donewhen-item', `D${x.n}: ${typeof x.text === 'string' ? x.text : ''}`));
-      said.append(h('li', null, `Builder: ${typeof x.builder === 'string' && x.builder ? x.builder : `no D${x.n} line`}`));
-      if (typeof x.reviewer === 'string' && x.reviewer) said.append(h('li', null, `Reviewer: ${x.reviewer === 'holds' ? 'the evidence holds' : x.reviewer}`));
-      li.append(said);
+      const said = str(x.builder), m = new RegExp(`^\\s*(?:[-*+]\\s+)?\`?D${x.n}\`?\\s+(met|not met)\\s*(\\[[^\\]]*\\]\\s*)?:\\s*`, 'i').exec(said);
+      const met = m && m[1].toLowerCase() === 'met', bad = failed.some((f) => f.startsWith(`D${x.n}:`));
+      const li = h('li', `why-block dw-item ${m ? (met && !bad ? 'dw-ok' : 'dw-warn') : 'dw-none'}`), head = h('div', 'dw-head');
+      head.append(h('span', 'chip chip-quiet', `D${x.n}`), text(str(x.text)));
+      const builder = said ? text(m ? `${m[2] ? `${m[2].trim()} ` : ''}${said.slice(m[0].length)}` : said) : h('div', 'dw-text board-from', `no D${x.n} line`);
+      if (m) builder.prepend(S.ctx.chip(met ? 'Met' : 'Not met', met ? 'ok' : 'warn'));
+      li.append(head, row('Builder', builder));
+      const rv = str(x.reviewer);
+      if (rv === 'holds') { const ok = h('div', 'dw-text'); ok.append(S.ctx.chip('Evidence holds', 'ok')); li.append(row('Reviewer', ok)); }
+      else if (rv) li.append(row('Reviewer', text(rv)));
       ul.append(li);
     });
     return ul;

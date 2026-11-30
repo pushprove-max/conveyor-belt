@@ -108,6 +108,54 @@ dw_word() {
 # otherfd <option>: 0 when the option word a body reader found (inline_bodies, dw_bodies) is the `<<<` here-string of
 # an fd that is not stdin (`3<<<'x'`: a word of digits alone that is not 0), which gh does not read as its body.
 otherfd() { [[ $1 =~ ^([0-9]+)'<<<' && ! ${BASH_REMATCH[1]} =~ ^0+$ ]]; }
+# nohere <text>: the text with each `<<<` and its word (found outside quotes: unquoted, which keeps the length in bytes)
+# made one space, printed; all other text is left as written. inline_bodies reads it when it finds no body word: then no
+# here-string is the body (one of another fd, `3<<<'## What to build'`, or of stdin with no `--body-file -`), so gh
+# files none of its text. The word ends where Bash ends it (here_end): an escaped blank (`3<<<x\ $'## W'`), a quote or
+# a `$(...)`, `${...}` or backquote part is part of it.
+nohere() {
+  local -x LC_ALL=C
+  local s=$1 q i e p='' k=0 at=(); q=$(unquoted "$1")
+  # Bash joins a line continuation outside single quotes (`3<\<newline><<x`) first, and a backslash outside quotes makes
+  # the character after it word text (`\\` then a newline is no continuation, `\<<<` is no here-string): p is the text
+  # with each continuation taken out and each other backslash pair made xx, read left to right. at maps each byte of p to
+  # its place in the text, so only the here-strings' bytes are taken out of the text: a continuation elsewhere (`--title
+  # "Bene\<newline>fit: x"`) is not joined into a `Benefit:` line of the body.
+  while [ "$k" -lt "${#q}" ]; do
+    if [ "${q:k:1}" != '\' ]; then p+=${q:k:1} at+=("$k") k=$((k + 1)); continue; fi
+    [ "${q:k+1:1}" = $'\n' ] || { p+=xx at+=("$k" $((k + 1))); }; k=$((k + 2))
+  done
+  while [[ $p =~ ^(.*)'<<<' ]]; do
+    i=${#BASH_REMATCH[1]}; e=$(here_end "$p" $((i + 3)))
+    e=$((at[e - 1] + 1)); s=${s:0:at[i]}' '${s:e}; p=${p:0:i}
+  done
+  printf '%s' "$s"
+}
+# here_end <text> <at>: the place (in bytes) where the word of the here-string whose `<<<` ends at <at> ends, printed. The
+# text is as nohere makes it: quoted text and backslash pairs made x, no line continuations. Blanks before the word are
+# skipped; the word ends at a blank, a newline, `;&|<>()` or the text's end, but a `$(...)` (to its own `)`), a `${...}`
+# or a backquote part in it is part of it, blanks and all.
+here_end() {
+  local -x LC_ALL=C
+  local t=$1 e=$2 n=${#1} d c
+  while [ "$e" -lt "$n" ] && [[ ${t:e:1} == [[:blank:]] ]]; do e=$((e + 1)); done
+  while [ "$e" -lt "$n" ]; do
+    c=${t:e:1}
+    if [ "${t:e:2}" = '$(' ]; then
+      d=1 e=$((e + 2))
+      while [ "$e" -lt "$n" ] && [ "$d" -gt 0 ]; do
+        case ${t:e:1} in '(') d=$((d + 1)) ;; ')') d=$((d - 1)) ;; esac; e=$((e + 1))
+      done
+    elif [ "${t:e:2}" = '${' ]; then
+      e=$((e + 2)); while [ "$e" -lt "$n" ] && [ "${t:e:1}" != '}' ]; do e=$((e + 1)); done; e=$((e + 1))
+    elif [ "$c" = '`' ]; then
+      e=$((e + 1)); while [ "$e" -lt "$n" ] && [ "${t:e:1}" != '`' ]; do e=$((e + 1)); done; e=$((e + 1))
+    elif [[ $c == [[:space:]\;\&\|\<\>\(\)] ]]; then break
+    else e=$((e + 1)); fi
+  done
+  [ "$e" -le "$n" ] || e=$n
+  printf '%s' "$e"
+}
 # dw_redir <word>: 0 when the word, as the word walks of owned and dw_bodies cut it, is a Bash redirect with its target
 # (`2>/dev/null`, `>>x`, `2>&1`, `&>x`, `{fd}<x`, `<<EOF`), 2 when it is a redirect operator whose target is the next
 # word (`2>`, `>`), 1 when it is no redirect (`<(cmd)` is a process substitution, an argument).

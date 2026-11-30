@@ -220,6 +220,28 @@ export const read = (name) => fs.readFileSync(path.join(VIEW, name), 'utf8');
 export const KINDS = JSON.parse(fs.readFileSync(path.join(VIEW, '..', 'scripts', 'dashboard_needs.json'), 'utf8'));
 export const html = read('index.html');
 export const css = read('app.css');
+// jsdom lays nothing out and applies every @media rule as if it matched, so a case that reads the styles of a window
+// of a given width uses cssAt(): each @media block of app.css that matches a window `width` px wide, unwrapped, and
+// none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
+// any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
+const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
+  const m = /^\((min|max)-width:\s*(\d+)px\)$/.exec(f.trim());
+  if (!m) return false;
+  return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
+}));
+export function cssAt(width) {
+  const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  let out = '', i = 0;
+  for (let at = src.indexOf('@media', i); at >= 0; at = src.indexOf('@media', i)) {
+    out += src.slice(i, at);
+    const open = src.indexOf('{', at);
+    let depth = 1, j = open + 1;
+    for (; depth > 0; j++) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; }
+    if (mediaMatches(src.slice(at + 6, open), width)) out += src.slice(open + 1, j - 1);
+    i = j;
+  }
+  return out + src.slice(i);
+}
 const PAGE_LISTS = (() => { const window = {}; new Function('window', read('panels/index.js'))(window); return window; })();
 export const LIST = PAGE_LISTS.DASH_PANELS;
 export const PARTS = PAGE_LISTS.DASH_PARTS;

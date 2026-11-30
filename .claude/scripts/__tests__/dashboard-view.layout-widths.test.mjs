@@ -5,31 +5,10 @@
 // app.css that match a window of the given width, unwrapped, and drops the others; each case then reads the computed
 // styles of the drawn page. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, css, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { boot, cssAt, deliver, full, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
-// One media condition: a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`. Any other feature
-// (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
-const matches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
-  const m = /^\((min|max)-width:\s*(\d+)px\)$/.exec(f.trim());
-  if (!m) return false;
-  return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
-}));
-// app.css as a window `width` px wide reads it: each matching @media block unwrapped, each other one left out.
-function cssAt(width) {
-  const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  let out = '', i = 0;
-  for (let at = src.indexOf('@media', i); at >= 0; at = src.indexOf('@media', i)) {
-    out += src.slice(i, at);
-    const open = src.indexOf('{', at);
-    let depth = 1, j = open + 1;
-    for (; depth > 0; j++) { if (src[j] === '{') depth++; else if (src[j] === '}') depth--; }
-    if (matches(src.slice(at + 6, open), width)) out += src.slice(open + 1, j - 1);
-    i = j;
-  }
-  return out + src.slice(i);
-}
 function page(width, tab) {
   const w = boot({ width, tab });
   deliver(w, full());
