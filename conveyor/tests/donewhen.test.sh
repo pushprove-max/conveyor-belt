@@ -170,6 +170,25 @@ t_dwasks() {
   [ -z "$(find "$T/$CASE/cards" -maxdepth 1 -name '*.before' 2>/dev/null)" ] || fail "a .before file was left after the card ended: $(ls "$T/$CASE/cards")"
 }
 
+# Bug (#2017): the rules make a reply end with its `## Done when` section, so a question comes just before it; asks()
+# read the section's last D<n> line, found no question, and the card went on to a fix session in the owner's place.
+# A reply that is only that section, or has no question before it, asks nothing.
+t_asksdw() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"; git -C "$R" worktree add -q --detach "$T/$CASE/cards/c0-1" || fail "the worktree"
+  local reply out
+  for reply in $'I changed nothing.\n\nShould the word go in a.txt\nor in b.txt?\n\n## Done when\n- D1 not met: I ask first\n' \
+    $'I changed nothing.\n\n## Done when\n- D1 not met: is it a.txt or b.txt?' $'## Done when\n- D1 not met: which file?\n'; do
+    jq -cn --arg r "$reply" '{type: "result", is_error: false, result: $r}' > "$T/$CASE/cards/c0-1.out"
+    fx_in 'treeof "$CONVEYOR_CARDS/c0-1" > "$CONVEYOR_CARDS/c0-1.before" && asks "$CONVEYOR_CARDS/c0-1"'
+    case $reply in
+      *'b.txt?'$'\n\n'*) out=$'Should the word go in a.txt or in b.txt?' ;;
+      *) out='' ;;
+    esac
+    [ "$(cat "$T/$CASE/run.out")" = "$out" ] && { [ -n "$out" ] || [ "$RC" != 0 ]; } \
+      || fail "asks() on the reply <$reply> gave exit $RC and <$(cat "$T/$CASE/run.out")>, not <$out>"
+  done
+}
+
 # Bug (#466): a fix session that changes nothing and only asks the owner a question is not caught: the build's change
 # is still in the worktree, so it reads as a change, and the fixes inside donewhen.sh checked() never looked. Here the Done-when
 # fix asks: the card is blocked with its question, with no review.
