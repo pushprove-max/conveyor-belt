@@ -392,12 +392,18 @@ noprice() {
 }
 # noprice()'s look, under its lock.
 noprice_() {
-  local a c p q r ms rs k miss gaps m n u l out x y cli ran since st notes rc=0 noted=() lines=()
+  local a c p q r ms rs k miss gaps m n u l out x y cli ran since st notes gone rc=0 noted=() lines=()
   while IFS=$'\t' read -r n m; do
+    # A close that fails as the issue was deleted (HTTP 410) or is not found (HTTP 404, GraphQL's "Could not resolve to
+    # an issue", gh's "issue was not found", REST's "Not Found"; in any case) can never work: the issue leaves filed all
+    # the same. Any other failure keeps it, a shell's "gh: command not found" among them.
+    gone=''
     out=$(gh_write issue close "$n" --comment "Conveyor no longer files an issue for a model with no price: the price now shows on the Board. While the belt runs or offers \`$m\` with no price, the Board lists it under Rules, Model prices, and Needs you counts it until its price is added there." 2>&1 </dev/null) \
+      || { grep -Eiq 'HTTP 410|was deleted|HTTP 404|could not resolve to an|(issue was|^gh:) not found' <<<"$out" && gone='found gone on GitHub'; } \
       || { echo "conveyor: #$n, the issue for the price of $m, could not be closed: ${out:0:300}" >&2; rc=1; continue; }
     jq -c --argjson n "$n" '.filed |= map(select(type != "object" or .issue != $n))' "$NOPRICE" > "$NOPRICE.new" 2>/dev/null && mv -f "$NOPRICE.new" "$NOPRICE" \
-      || { rm -f "$NOPRICE.new"; echo "conveyor: #$n, the issue for the price of $m, was closed, but $NOPRICE could not be written" >&2; rc=1; continue; }
+      || { rm -f "$NOPRICE.new"; echo "conveyor: #$n, the issue for the price of $m, was ${gone:-closed}, but $NOPRICE could not be written" >&2; rc=1; continue; }
+    [ -z "$gone" ] || { echo "conveyor: #$n, the issue for the price of $m, is gone on GitHub: taken off the list"; continue; }
     echo "conveyor: closed #$n, Model price missing: $m (the Board shows it now)"
   done < <(jq -r '.filed | arrays | .[] | objects | select(.issue | type == "number" and . >= 1 and . == floor) | [.issue, (.model | tostring)] | @tsv' "$NOPRICE" 2>/dev/null)
   modelsallowed a || return 1
