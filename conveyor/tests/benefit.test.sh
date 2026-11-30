@@ -51,13 +51,18 @@
 # review's proof input: a `Guards:` line under `Benefit: Not measured`); a denial before
 # a list of risks led by a word that is no risk denies the whole list (#30's `does not affect the cache, security or
 # data loss`, #32's `does not address latency or data loss in the importer`); a denial after a `that` clause on a
-# risk at the start denies it (#33's `The security check that runs at startup is not affected`; #73, a review's proof
-# input, fails when a word between "The" and the risk hides the denial; #77 when five words after the denial hide it),
-# but a denial inside that clause does not (#74 and #78, review proof inputs, fail when `never` or `do not` in the
+# risk at the start denies it (#33's `The security check that runs at startup is not affected`; #83, a review's proof
+# input, fails when a word between "The" and the risk hides the denial; #87 when five words after the denial hide it),
+# but a denial inside that clause does not (#84 and #78, review proof inputs, fail when `never` or `do not` in the
 # clause denies the risk); a part after "and" that says something of its own risk is cut from a denial before it, also
-# with a verb the rule does not list, a `that` clause or a phrase before the verb (#71, #72 and #76, review proof
+# with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
 # inputs, fail when the join takes the part's own verb for part of a list), while a risk with only a `that` clause
-# stays in the denied list (#75, a review's proof input, fails when the clause cuts it out); a `Benefit approved:` line put first in the
+# stays in the denied list (#85, a review's proof input, fails when the clause cuts it out); an `unless` or `while`
+# part ends a denial, so the risk it names counts (#88 and #89, review proof inputs, fail when an `unless` or a `while`
+# carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial); a
+# `because` part followed by a `but because` with no comma after it is the reason the sentence denies (#80, a review's
+# proof input, fails when the denial stops at the first `because`), but a `but because` that starts a clause of its own
+# does not deny it (#90, a review's proof input, fails when the comma is not read); a `Benefit approved:` line put first in the
 # section of what customers or staff will see hides the change below it from the visible-change gate; the benefit rule
 # names an issue whose Depends on: line cannot be read, so a run limited by --only to it waits for a yes that cannot
 # queue it;
@@ -152,14 +157,19 @@ benefitcases() {
     65 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log the Unicode character U+0022 (") because retrying can cause data loss.'
     66 held $'Stop the retry.\n\nNo live case known. This fix does not retry writes that log a 5" disk because retrying can cause data loss.'
     67 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that the worker\'s queue holds because retrying can cause data loss.'
-    71 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss persists with the old write order.'
-    72 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that starts during a restart is possible.'
-    73 held $'Speed up the cache.\n\nNo live case known. The startup security check that runs at boot is not affected.'
-    74 free $'Fix the write order.\n\nNo live case known. Data loss on disks that never report write errors is possible with the old write order.'
-    75 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that can occur during a restart.'
-    76 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes persists.'
-    77 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected by this cache change.'
+    81 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss persists with the old write order.'
+    82 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that starts during a restart is possible.'
+    83 held $'Speed up the cache.\n\nNo live case known. The startup security check that runs at boot is not affected.'
+    84 free $'Fix the write order.\n\nNo live case known. Data loss on disks that never report write errors is possible with the old write order.'
+    85 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that can occur during a restart.'
+    86 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss during writes persists.'
+    87 held $'Speed up the cache.\n\nNo live case known. The security check that runs at boot is not affected by this cache change.'
     78 free $'Fix the write order.\n\nNo live case known. Data loss on disks that do not flush still persists.'
+    79 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security checks run.'
+    80 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer expires.'
+    88 free $'Restore the backup.\n\nNo live case known. This fix does not restore the backup unless the primary copy is at risk of data loss.'
+    89 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache while concurrent writes can cause data loss. This fix adds the lock.'
+    90 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss, but because the timer is shared, it leaves the schedule alone.'
   )
 }
 t_benefithold() {

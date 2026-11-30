@@ -121,14 +121,19 @@ run.` and `Because this change does not alter when security checks run, it needs
 sentence can wrap onto the next line and stays one sentence. A blank line, a list item, a heading, a quote, a table row,
 a code fence, a rule or a line that starts with a label such as `Guards:` starts a new one. A line that starts with
 emphasis, such as `*when security checks run*.`, does not. An
-`and`, a `but`, a semicolon or a word that gives a reason (`because`, `unless`, `while`, `whereas`, `although`,
-`though`) stops the denial. So `This fix does not retry failed writes because retrying can cause data loss.` and `The
-new worker won't because retrying can cause data loss.` name a risk. The denial does not stop in two cases. A `not`
+`and`, a `but`, a semicolon or a word that starts a reason or a condition of its own (`because`, `unless`, `while`,
+`whereas`, `although`, `though`) stops the denial. So `This fix does not retry failed writes because retrying can
+cause data loss.`, `The new worker won't because retrying can cause data loss.` and `This fix does not restore the
+backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
 or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
-option not because security is at risk but because the name is misleading.` And a reason inside a `that`, `which` or
-`where` part of what is denied is denied with it: `This change does not alter the steps that run while security
-checks are active.` and `This cache fix does not change the rule that rejects writes unless the security check
-passes.` name no risk. A `because` after such a part still stops the denial: `This fix does not retry writes that
+option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
+denial: `This change does not touch the cache even while security checks run.` names no risk. A `because` part that a
+`but because` follows, with no comma after it, is the reason that the sentence denies: `This job does not run because
+a security check passes but because the timer expires.` names no risk. A `but because` with a comma after it starts a
+new claim, so `This fix does not retry failed writes because retrying can cause data loss, but because the timer is
+shared, it leaves the schedule alone.` names a risk. And a reason inside a `that`, `which` or `where` part of what is denied is denied with it:
+`This cache fix does not change the rule that keeps writes although the security check fails.` names no risk. A
+`because` after such a part still stops the denial: `This fix does not retry writes that
 fail because retrying can cause data loss.` names a risk. A `because` inside a quote does not stop it: `This cache fix
 does not change the warning that reads "Write failed because the security check rejected it".` names no risk. A quote
 is a pair of `“` and `”`, of `"`, of `‘` and `’` or of `'`, or a code span in backticks. A `'` or `’` between two letters or digits

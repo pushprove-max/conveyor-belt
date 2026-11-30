@@ -38,16 +38,16 @@
 # yes to the benefit, and the rule "visible changes need the owner's yes" does not turn it off. The wording and the
 # risk are read from the issue's other lines: a condition in an approval line (`; condition: security staff only`)
 # names no risk the issue guards. A risk is named in a part of a sentence (benefitparts: cut at . ; ! ? a line end before a blank line, a list item or a heading (its mark then a space, so `*when` is emphasis), a quote, a table row, a code fence, a rule or a label such as `Guards:` (a capital, at most three words, a colon) (any other is a space: a sentence
-# can wrap), "but", a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
+# can wrap), "but" (not one before "because", so benefitinside sees the "but because"), a word that starts a condition or a reason (when, if, unless, because, while, whereas, although, though), and
 # a comma, "and" or "or", except one before a risk word with only "risk(s)", a "caused/followed/led by" phrase and a phrase that starts
 # with during, in, on, ... (as below) after it, each of one to five words and no verb (benefitverb), then at most a "that" (or which, ...)
 # clause whose verbs all come first: `and data loss caused by write errors` and `and data loss that can occur during a restart` join, `and
 # data loss persists ...` and `and data loss that starts during a restart is possible` do not) that has a risk word (benefitrisk), is not
 # under a denial from an earlier part (benefitnamed) and does not deny it. A denial (benefitcarries: a plain one, "without",
-# "unrelated", "irrelevant", "independent", "regardless") goes on past "when", "if" and an "or", and past a comma only
-# in a list that ends in "or"; an "and", a "but", a semicolon or a reason word (unless, because, while, whereas,
-# although, though) ends it (benefitkind). The denial goes on into a reason part only when the part before it
-# (benefitinside) ends in a "not" or "never" with no verb (benefitverb) before it, which denies the reason, or, for a
+# "unrelated", "irrelevant", "independent", "regardless") goes on past "when", "if" and an "or", and past a comma only in a list that ends in "or"; an "and", a "but", a semicolon
+# or a word of a reason or a condition of its own (unless, because, while, whereas, although, though) ends it (benefitkind). The denial goes on into such a part only when the part before it
+# (benefitinside) ends in a "not" or "never" with no verb (benefitverb) before it, which denies the reason, or in "even" before "while" (`does not touch the cache even while
+# security checks run`), or the part starts with "because" and a "but because" with no comma after it follows (`does not run because A but because B`: A is denied), or, for a
 # part that does not start with "because", has a "that", "which", "who", "whom", "whose" or "where" with no denial
 # after it, so the reason is inside the denied thing; a "because" part after such a clause says why the act is denied,
 # unless the sentence has a quote the "because" may be part of (benefitquoted), which keeps it inside the denied thing.
@@ -81,7 +81,7 @@
 BENEFIT='def benefitrisk: "security|compliance|data[- ]loss|silent(ly)? fall[- ]?back|fail[- ]loud";
 def benefitverb: "am|is|are|was|were|be|been|being|can|could|may|might|must|will|would|shall|should|do|does|did|has|have|had|stays?|stayed|remains?|remained|happens?|happened|occurs?|occurred|follows?|followed|results?|resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came|persists?|persisted|continues?|continued|starts?|started|begins?|began|exists?|existed|appears?|appeared|arises?|arose|recurs?|recurred";
 def benefitcond: "when|if|unless|because|while|whereas|although|though";
-def benefitparts: gsub("[\u0001-\u0003]"; " ") | gsub("\n(?![ \\t]*(\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \\t]|$)|[>|]|```|~~~|---|\\*\\*\\*|___|[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}:))"; " ") | splits("[.;!?\n]|\\bbut\\b"; "i")
+def benefitparts: gsub("[\u0001-\u0003]"; " ") | gsub("\n(?![ \\t]*(\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \\t]|$)|[>|]|```|~~~|---|\\*\\*\\*|___|[A-Z][[:alpha:]-]*( [[:alpha:]-]+){0,2}:))"; " ") | splits("[.;!?\n]|\\bbut\\b(?!\\s+because\\b)"; "i")
     | reduce (gsub("(?<s>\\b(\(benefitcond))\\b|,|\\b(and|or)\\b)"; "\u0001\(.s)"; "i") | splits("\u0001")) as $s ([];
         if length > 0 and ($s | test("^\\s*(,|\\b(and|or)\\b)\\s*(nor\\s+)?((a|an|any|the|its)\\s+)?(\(benefitrisk))(\\s+risks?)?(\\s+(caused|followed|led)\\s+by(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\\s+(during|in|on|for|from|at|across|after|before|under|within|through)(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+){1,5})?(\\s+(that|which|who|whom|whose|where)(\\s+((\(benefitverb)|not|never|cannot)\\b|\\s+[a-z]+n[^[:alnum:][:space:]]t\\b))*(\\s+(?!(\(benefitverb))\\b)[a-z0-9-]+)*)?\\s*$"; "i"))
         then if length > 1 and (.[-1] | test("^\\s*,\\s*$")) then .[-1] as $c | .[:-1] | .[-1] += ($c + $s) else .[-1] += $s end else . + [$s] end);
@@ -101,7 +101,7 @@ def benefitquoted: gsub("(?<c>(?<!`)(?<t>`+)(?!`).*?(?<!`)\\k<t>(?!`))"; if (.c 
     | reduce ("\u201c[^\u201c\u201d]*\u201d", "\"[^\"]*\"", "\u2018[^\u2018\u2019]*\u2019", "\u0027[^\u0027]*\u0027") as $q (.;
         gsub("(?<c>\($q))"; if (.c | contains("\u0002")) then "\u0003" else "" end))
     | contains("\u0003") or test("[`\"\u0027\u201c\u201d\u2018\u2019]");
-def benefitinside($r; $s): (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(benefitverb))\\s+(not|never)\\s*$"; "i") | not))
+def benefitinside($r; $s): (test("\\b(not|never)\\s*$"; "i") and (test("\\b(\(benefitverb))\\s+(not|never)\\s*$"; "i") | not)) or ($s | test("\u0002\\s*because\\b((?!\\bbecause\\b).)*\\bbut\\s+because\\b[^,]*$"; "i")) or (($r | test("^\\s*while\\b"; "i")) and test("\\beven\\s*$"; "i"))
     or ((($r | test("^\\s*because\\b"; "i") | not) or ($s | benefitquoted)) and test("\\b(that|which|who|whom|whose|where)\\b((?!(\(benefitdeny))).)*$"; "i"));
 def benefitnamed: [.[] | {t: ., k: benefitkind}] as $p
     | reduce range($p | length) as $i ({carry: false, named: false};
