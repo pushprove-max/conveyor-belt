@@ -106,9 +106,9 @@ def gated_loads(*a, **k):
         pass
     return real_loads(*a, **k)
 class CountedEvents(RealEvents):
-    def __init__(self, data):
+    def __init__(self, data, *rest):
         built.append(data)
-        super().__init__(data)
+        super().__init__(data, *rest)
 data_js(3, 3)
 before = feed.version
 ds.json.loads, ds.Events = gated_loads, CountedEvents
@@ -121,6 +121,49 @@ ds.json.loads, ds.Events = real_loads, RealEvents
 check(feed.version == before + 1 and len(built) == 1 and feed.data['updatedAt'] == 't3',
       'look_loads_a_new_data_js_once: two threads looked at one new data.js at once: the version must go up by 1 '
       'and Events be built once, not %d and %d times' % (feed.version - before, len(built)))
+
+# #1974 D1. The page is to know a panel changed from one number, not from a stringified copy of its data: each panel
+# id has a rev, 1 at its first load, raised only when that panel's data differs from the last load. Bug: the feed had
+# no rev, so a panel event and the snapshot gave the page nothing but the data to compare.
+R = os.path.join(T, 'revs')
+os.makedirs(R)
+def revs_js(n, panels):
+    # A new file each time (new inode), so the look reads it even in the same clock tick.
+    with open(os.path.join(R, 'data.tmp'), 'w') as f:
+        f.write('window.DASH = %s;\n' % json.dumps({'updatedAt': 'r%d' % n, 'panels': panels}))
+    os.replace(os.path.join(R, 'data.tmp'), os.path.join(R, 'data.js'))
+    rfeed.look()
+    return rfeed.version, rfeed.events
+def sent(events, kind, key=None):
+    return json.loads(events.event(kind, key).decode().split('data: ', 1)[1])
+rfeed = ds.Feed(R)
+rfeed.look()
+check(rfeed.version == 0, 'revs: no data.js is no version: %d' % rfeed.version)
+revs_js(1, {})
+check(sent(rfeed.events, 'snapshot')['revs'] == {}, 'revs: a data.js with no panels has no rev: %r' % sent(rfeed.events, 'snapshot'))
+v1, e1 = revs_js(2, {'a': {'n': 1}, 'b': [1, 2], 'c': 'x'})
+snap = sent(e1, 'snapshot')
+check(snap['revs'] == {'a': 1, 'b': 1, 'c': 1} and snap['panels'] == {'a': {'n': 1}, 'b': [1, 2], 'c': 'x'},
+      'revs: each panel starts at rev 1, and the panels the page draws are as data.js has them: %r' % snap)
+check(sent(e1, 'panel', 'a') == {'id': 'a', 'part': {'n': 1}, 'rev': 1, 'updatedAt': 'r2'},
+      'revs: a panel event carries its panel rev: %r' % sent(e1, 'panel', 'a'))
+v2, e2 = revs_js(3, {'a': {'n': 1}, 'b': [1, 2], 'c': 'x'})
+check(v2 == v1 + 1 and sent(e2, 'snapshot')['revs'] == {'a': 1, 'b': 1, 'c': 1},
+      'revs_kept_for_same_data: a new load with the same panels keeps each rev: %r' % sent(e2, 'snapshot')['revs'])
+_, e3 = revs_js(4, {'a': {'n': 2}, 'b': [1, 2], 'c': 'x'})
+check(sent(e3, 'snapshot')['revs'] == {'a': 2, 'b': 1, 'c': 1} and sent(e3, 'panel', 'a')['rev'] == 2,
+      'revs_raised_for_changed_panel: a change to panel a raises its rev alone: %r' % sent(e3, 'snapshot')['revs'])
+# A panel that leaves and comes back with other data gets a rev the page has not seen, not 1 again.
+revs_js(5, {'a': {'n': 2}, 'c': 'x'})
+_, e6 = revs_js(6, {'a': {'n': 2}, 'b': [3], 'c': 'x'})
+check(sent(e6, 'snapshot')['revs'] == {'a': 2, 'b': 2, 'c': 1},
+      'revs: a panel back after a load without it gets a new rev: %r' % sent(e6, 'snapshot')['revs'])
+# Half a file is not a load: the revs stay as they were.
+with open(os.path.join(R, 'data.js'), 'w') as f:
+    f.write('window.DASH = {"updatedAt": "r7", "panels": {"a"')
+rfeed.look()
+check(rfeed.events is e6 and sent(rfeed.events, 'snapshot')['revs'] == {'a': 2, 'b': 2, 'c': 1},
+      'revs: a half-written data.js changes no rev')
 
 # #549. Bug: every logged-in request parsed the login store again, though it had not changed. Ten requests with a
 # session parse it once; a store changed as change_store changes it (a new file) is parsed again, and its change is seen.
