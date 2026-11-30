@@ -315,6 +315,10 @@ error, or a CLI that is not installed. The reason also says what to do. Under it
 each cut short. Conveyor writes your home folder as `~`. It leaves out text that looks like a credential, and each
 line that the privacy check's patterns find.
 
+Sometimes the shell loses the exit status of a build or fix session that ended. If the session's result says that it
+finished, the card goes on to review. If the session failed, the reason `session failed (exit <n>)` shows the shell's
+message on the line `the shell said: <message>`, above the last lines of the CLI's error output.
+
 A failed Codex review has no line of the CLI's output under its reason. The reason names the file that keeps that
 output, such as `<card>.review.events`, in the card's kept folder: `kept/<card>` in the state folder (`conveyor.sh
 state-dir` prints it). The CLI's error output is beside it, as `<card>.review.err`. A later review of the same card

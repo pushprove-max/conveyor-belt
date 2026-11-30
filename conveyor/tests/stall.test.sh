@@ -522,6 +522,40 @@ t_warmfixlosterr() {
     || fail "a resumed fix the CLI answered with an error result of no turns did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
 }
+
+# Issue 2021: the shell lost the exit status of a fix session that finished: watch()'s own wait said "pid N is not a
+# child of this shell" and gave 127, and the card was blocked "session failed (exit 127)" with an empty error log. A
+# fresh fix session runs $LOSTBUILD; with LOSTWAIT set, `wait` loses the builder's status as bash does: `wait -n` reaps
+# the builder (session1()'s bp) and says nothing of it, and a `wait` for that pid prints the message and gives 127
+# ($STUB/waitlost marks that it did). The fix's exit is <exit>.
+lostwait() { # <exit>
+  warmfix 60000 'rm -f "$w.claudelast"; printf "%s\n" "$LOSTBUILD" > "$STUB/build"
+    if [ -n "${LOSTWAIT:-}" ]; then wait() { case " $* " in *" $bp "*) ;; *) builtin wait "$@"; return ;; esac
+      if [ "$1" = -n ]; then builtin wait "$@"; [ "$who" != "$bp" ] || who=""; return 0; fi
+      : > "$STUB/waitlost"; echo "bash: wait: pid $1 is not a child of this shell" >&2; return 127; }; fi' "$1"
+}
+LOSTERR='jq -cn "{type: \"result\", is_error: true, num_turns: 1, usage: {input_tokens: 10, output_tokens: 5}}"'
+# Bug it catches: a session whose result says it finished, and whose status only the shell lost, blocked the card.
+t_lostwaitstatus() {
+  LOSTBUILD='echo fixed > fix.txt && git add fix.txt' LOSTWAIT=1 lostwait 0
+  [ -e "$STUB/waitlost" ] || fail "the fix's wait never lost the builder's status, so the case proves nothing: $(cat "$T/$CASE/run.out")"
+  [ "$(git -C "$T/$CASE/cards/c7" diff --cached --name-only)" = fix.txt ] && jq -e '.reason == null' "$T/$CASE/fix" > /dev/null \
+    || fail "a fix that finished and staged fix.txt, its status lost by the shell, did not go on: $(cat "$T/$CASE/fix")"
+}
+# Guards the other side: a session that itself failed (an error result, exit 127) and whose status the shell kept
+# still blocks, its reason with no shell message.
+t_lostwaitreal() {
+  LOSTBUILD="$LOSTERR; exit 127" lostwait 6
+  [ "$(head -n 1 "$T/$CASE/fix")" = 'session failed (exit 127)' ] && ! grep -q 'the shell said' "$T/$CASE/fix" \
+    || fail "a fix that failed with exit 127 was not blocked \"session failed (exit 127)\" alone: $(cat "$T/$CASE/fix")"
+}
+# Bug it catches: a failed session whose status the shell lost had a reason with only .err (empty), not the shell's message.
+t_lostwaitsaid() {
+  LOSTBUILD="$LOSTERR; exit 0" LOSTWAIT=1 lostwait 6
+  [[ $(sed -n 2p "$T/$CASE/fix") =~ ^the\ shell\ said:\ bash:\ wait:\ pid\ [0-9]+\ is\ not\ a\ child\ of\ this\ shell$ ]] \
+    || fail "a failed fix whose status the shell lost has no line of the shell's message in its reason: $(cat "$T/$CASE/fix")"
+  [ "$(head -n 1 "$T/$CASE/fix")" = 'session failed (exit 127)' ] || fail "a failed fix whose status the shell lost was not blocked as failed: $(cat "$T/$CASE/fix")"
+}
 # Bug it catches: a resumed fix that found its session and worked (turns) before an error result was counted as lost,
 # so any failed warm fix ran once more fresh: it fails as a fresh fix that errs does, with no third session. The error
 # has one turn, the boundary and the real CLI's usual error (an API error such as a 503): a check that needs more than
