@@ -166,7 +166,8 @@ t_repeatyes() {
 # reply: its cause is the one the reply names, one a card, and the owner answers it on the card. Bug it catches: the
 # signature's 60 characters held only the reason's fixed start, so 23 cards that stopped for 23 different causes
 # filed one repeat issue that named no cause; a main-red fix card's block, whose cases on main come before its reply,
-# still counted so. A session that ended with no reply still counts: that is no cause of its own.
+# still counted so. A session that ended with no reply still counts, a main-red fix card's among them: that is no
+# cause of its own.
 t_repeatnochange() {
   setup '[]'
   local i c
@@ -181,13 +182,20 @@ t_repeatnochange() {
   engine_once 'for i in 4 5 6; do c=c20261101T000000-x-$i
       block "$c" 0 "$CARDS/$c" "$NOCHANGE$NCRED\`tests/case$i.test.sh\` still fails on main.$(nckept "$c")$NCREPLY I changed nothing. Cause $i: its own." || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
     && [ "$(rpfiled)" = 0 ] || fail "three main-red no-change blocks, each with its own cases and reply, failed or filed: $(cat "$T/$CASE/block.out" "$STUB/filed" 2>&1)"
-  engine_once 'for i in 7 8 9; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
-    || fail "nochange() on cards 7 to 9, with no reply: $(cat "$T/$CASE/block.out")"
+  # Card 7: a no-change block with no reply; cards 8 and 9: main-red fix cards whose cases still fail and whose session
+  # left no reply, as nochange() blocks them. The last block is a main-red one, so repeatfile() must pass it and
+  # repeatcount() must count cards 8 and 9. Bug it catches: either filter left out every main-red block, with a reply
+  # or not, and the case still passed, as cards 7 to 9 all took the issue path.
+  engine_once 'nochange c20261101T000000-x-7 7 "$CARDS/c20261101T000000-x-7" brief || exit 1; wait
+    for i in 8 9; do c=c20261101T000000-x-$i
+      block "$c" 0 "$CARDS/$c" "$NOCHANGE$NCRED\`tests/case$i.test.sh\` still fails on main.$(nckept "$c") The session ended well (exit 0) but left no reply." || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+    || fail "nochange() on card 7 and main-red blocks on cards 8 and 9, all with no reply: $(cat "$T/$CASE/block.out")"
   for c in 1 3; do
     jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | grep -qF "Its last reply: I changed nothing. Cause $c:" \
       || fail "card $c was not blocked with its reply: $(jq -c 'select(.step == "blocked")' "$ST/cards.jsonl")"
   done
-  [ "$(rpfiled)" = 1 ] && jq -r .title "$STUB/filed" | grep -qF '(3 cards in 30 days)' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-9 (issue #9)' \
+  [ "$(rpfiled)" = 1 ] && jq -r .title "$STUB/filed" | grep -qF '(3 cards in 30 days)' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-7 (issue #7)' \
+    && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-8 ' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-9 ' \
     && ! jq -r .body "$STUB/filed" | grep -qE -- '- c20261101T000000-x-[1-6] ' \
     || fail "three no-change blocks with no reply did not file one issue that names them alone, after six with a reply: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
