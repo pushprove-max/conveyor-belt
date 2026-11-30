@@ -1079,10 +1079,14 @@ strip_prefix() { # reduces WORDS to the real command word and its arguments
             env_split "$EO_V" || STRIP_BAD=$EO_V
             WORDS=("${WORDS[@]}" "${rest[@]}")
           else WORDS=("${rest[@]}"); fi
-        done ;;
+        done
+        # env takes every word with a `=` before the command as an assignment, whatever its name holds.
+        while [[ ${WORDS[0]-} == *=* ]]; do WORDS=("${WORDS[@]:1}"); done ;;
       bash|sh) WORDS=("${WORDS[@]:1}") ;;
       *=*)
-        case "${WORDS[0]}" in */*) break ;; esac
+        # The shell reads a word as an assignment only when a valid name comes before its `=`; its value may hold a
+        # `/` (`X=/tmp aws`, `X+=/tmp aws`), and a word such as `./x=y` is a command.
+        [[ ${WORDS[0]} =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] || break
         WORDS=("${WORDS[@]:1}") ;;
       *) break ;;
     esac
@@ -1168,7 +1172,9 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
     case "$W" in
       env) ;;
       AWS_PROFILE=*) AWS_OWN_SET=1; AWS_OWN=${W#AWS_PROFILE=}; AWS_OWN=${AWS_OWN//[\"\']/} ;;
-      [A-Za-z_]*=*) [[ $W =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && [[ ${W#*=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
+      # `AWS_PROFILE+=x` changes the inherited profile, so it keeps nothing; another `NAME+=VALUE` keeps as `=` does.
+      AWS_PROFILE+=*) AWS_KEEP=0 ;;
+      [A-Za-z_]*=*) [[ $W =~ ^[A-Za-z_][A-Za-z0-9_]*\+?= ]] && [[ ${W#*=} =~ $AWS_PLAIN_RE ]] || AWS_KEEP=0 ;;
       -*)
         # The value is the next word (EO_N = 2, read by the AWS_ARG line above) or the rest of this word. The whole
         # word is checked, as env_opt keeps no value for an option such as `--block-signal=$A`.

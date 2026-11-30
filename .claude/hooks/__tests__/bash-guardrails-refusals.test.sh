@@ -515,6 +515,15 @@ AWS_ROWS+=(sample-dev "env '-S-i\\_aws #/aws' s3 ls" 2  sample-dev 'env -C /tmp 
 AWS_ROWS+=(sample-dev "D='/tmp --unset=AWS_PROFILE'; env --chdir \$D aws s3 ls" 2
   sample-dev "D='/tmp --unset=AWS_PROFILE'; env -C \$D aws s3 ls" 2
   sample-dev "D='/tmp -i'; env --chdir=\$D aws s3 ls" 2  sample-dev "V='1 AWS_PROFILE='; env X=\$V aws s3 ls" 2)
+# Bug: an assignment whose value held a `/` ended the prefix, so the aws call after it was never checked: env -i or an
+# empty AWS_PROFILE then ran it on the default keys while the inherited profile looked set. A plain one still passes.
+AWS_ROWS+=(sample-dev "X=/tmp env -S '-i\\_aws s3 ls'" 2  sample-dev 'env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls' 2
+  sample-dev 'X=/tmp AWS_PROFILE= aws s3 ls' 2  sample-dev 'env a/b=c X=/tmp AWS_PROFILE= aws s3 ls' 2
+  sample-dev 'X=/tmp Y=/a/b aws s3 ls' 0)
+# Bug: an append assignment (`X+=/tmp`) also ended the prefix, so the aws call after it was never checked; an
+# AWS_PROFILE+= word changes the inherited profile, so it vouches for nothing. A plain append still passes.
+AWS_ROWS+=(sample-dev 'X+=/tmp AWS_PROFILE= aws s3 ls' 2  sample-dev "X+=/tmp env -S '-i\\_aws s3 ls'" 2
+  sample-dev 'AWS_PROFILE+=x aws s3 ls' 2  sample-dev 'X+=/tmp Y+=/a/b aws s3 ls' 0)
 for ((i = 0; i < ${#AWS_ROWS[@]}; i += 3)); do
   check "aws_profile_only_effective_vouches: AWS_PROFILE='${AWS_ROWS[i]}' \`${AWS_ROWS[i+1]}\` exits ${AWS_ROWS[i+2]}" "${AWS_ROWS[i+2]}" \
     "$(aws_hook "${AWS_ROWS[i]}" "${AWS_ROWS[i+1]}")"
