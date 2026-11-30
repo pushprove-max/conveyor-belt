@@ -156,7 +156,7 @@ t_dwfixreply() {
     || fail "the fix brief does not hold the build's reply under '## The reply the check read': $(cat "$STUB/brief")"
   grep -q 'xCUT-END-2019$' "$STUB/brief" && ! grep -q 'LATE-TAIL-2019' "$STUB/brief" \
     || fail "the fix brief does not hold exactly the build reply's first 4000 characters: $(tail -c 300 "$STUB/brief")"
-  ! grep -q 'section again' "$STUB/brief" && grep -q '`## Done when` section, every item, not only the failed ones' "$STUB/brief" \
+  ! grep -q 'section again' "$STUB/brief" && grep -q 'end your reply with the whole `## Done when` section, every item, not only the failed ones' "$STUB/brief" \
     || fail "the fix brief does not tell the session to end with every Done-when item: $(head -c 2000 "$STUB/brief")"
 }
 
