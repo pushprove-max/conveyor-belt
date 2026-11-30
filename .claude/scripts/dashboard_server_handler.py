@@ -65,12 +65,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(503, str(e))
         if machine:
             action, args = 'machine', [body['action']]
-            # On one machine main is the Board's own copy of Conveyor: the machine is steered as this checkout's.
             try:
-                at = main if target else board_main()
+                script = globals()['machine_script'](body['action'], main, target)  # the control part's, run in this namespace
             except ValueError as e:
                 return self.reply(503, str(e))
-            script = 'CONVEYOR_MAIN=%s bash %s machine %s' % (shlex.quote(at), shlex.quote(main + '/conveyor/conveyor.sh'), ' '.join(shlex.quote(a) for a in args))
         else:
             action, args = body['action'], body['args']
             record = records.get(body['repo'])  # every action names its record, never main's by default

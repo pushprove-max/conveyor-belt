@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# hooks/units-fetch.sh act <repo> <action> [<arg>...]: the /units pane's press of a Board action runs the command
+# control_cli.py prints for it on the host, the way the snapshots are asked: here when this checkout is a record of
+# the host file, else over ssh. Exit 0 with the host's answer on stdout is done; any other exit is refused, with the
+# reason on stderr. Bugs it catches: the action runs on the wrong machine or checkout; a refusal (by control_cli.py
+# or by the host) reads as done, or comes with no reason; a command with quotes breaks in the host's sh.
+set -uo pipefail
+DIR=$(cd "$(dirname "$0")" && pwd -P)
+FETCH=$DIR/units-fetch.sh
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}
+[ -x "$DATA/conveyor/board-venv/bin/python3" ] || { echo "FAIL [units-fetch-act]: the Board's virtualenv is not there: run conveyor.sh setup" >&2; exit 1; }
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "$T"' EXIT
+fails=0
+same() { # <what> <want> <got>
+  if [ "$2" = "$3" ]; then echo "ok [units-fetch-act]: $1"; else echo "FAIL [units-fetch-act]: $1" >&2; fails=$((fails + 1)); diff <(printf '%s\n' "$2") <(printf '%s\n' "$3") >&2; fi
+}
+# The machine: the host file names the build machine lab, its main the clone, and one record, bakery; a checkout
+# outside its records (other) asks over ssh. The clone's stub engine logs each call (its CONVEYOR_MAIN, then its
+# arguments), answers health with issue 12 waiting for a yes, and refuses resume with two lines on stderr.
+M=$T/m H=$M/home
+mkdir -p "$H/.config/conveyor" "$M/clone/conveyor/lib" "$M/bakery" "$M/other" "$M/bin"
+jq -n --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "lab", main: $c, records: [{repo: "bakery", main: $b}]}' > "$H/.config/conveyor/host.json"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\${CONVEYOR_MAIN##*/} \$*\" >> '$M/log'" 'case $*:$2 in' \
+  'health:*) echo "{\"waiting\": [{\"issue\": 12}]}" ;;' 'control\ pause:*) echo "conveyor: paused" ;;' \
+  'control\ resume:*) echo "conveyor: a warning" >&2; echo "conveyor: not paused; nothing changed" >&2; exit 3 ;;' 'esac' > "$M/clone/conveyor/conveyor.sh"
+# The build machine's ssh: its options skipped, no kept connection (-O check fails), the target noted, and the
+# command run by sh, as a login shell that is not bash would.
+printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' '[ "$1" != -O ] || exit 255' \
+  'echo "$1" >> "$(dirname "$0")/targets"' 'sh -c "$2"' > "$M/bin/ssh" && chmod +x "$M/bin/ssh"
+act() { # <checkout> <arg>...: the fetch's act, its stdout, then ERR and its stderr, then its exit status
+  local o e r
+  o=$(cd "$1" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH bash "$FETCH" act "${@:2}" 2> "$T/err"); r=$?
+  e=$(cat "$T/err"); printf '%s\nERR %s\nexit %s' "$o" "$e" "$r"
+}
+
+same 'a record of the host file: the action runs here, in its record, and the host answer is the output' \
+  "$(printf 'conveyor: paused\nERR \nexit 0')" "$(act "$M/bakery" bakery pause)"
+same 'it ran the engine of the host file once, for the record bakery' 'bakery control pause' "$(cat "$M/log")"
+same 'a refusal by the host: its exit, and the last line of its stderr as the reason' \
+  "$(printf '\nERR conveyor: not paused; nothing changed\nexit 3')" "$(act "$M/bakery" bakery resume)"
+: > "$M/log"
+r=$(act "$M/bakery" bakery retry x)
+same 'a body the Board refuses: exit 2 and a reason, and nothing runs' 'exit 2 1 0' \
+  "${r##*$'\n'} $(grep -c 'control_cli.py: the Board does not send retry x' <<<"$r") $(wc -l < "$M/log" | tr -d ' ')"
+# decline's command has single and double quotes (its jq filter, its answer): sh on the build machine must run it whole.
+same 'outside the records: over ssh to the host file target, quotes and all' \
+  "$(printf 'conveyor: issue #12 is held; it is not built until it is released\nERR \nexit 0')" "$(act "$M/other" bakery decline 12)"
+same 'over ssh: the build machine was asked, and its engine checked, retried and held issue 12' \
+  "$(printf 'lab\n---\nbakery health\nbakery retry 12\nbakery control hold 12')" "$(cat "$M/bin/targets"; echo ---; cat "$M/log")"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 255' > "$M/bin/ssh"
+same 'a build machine that does not answer: said so, not done' "$(printf '\nERR lab did not answer\nexit 255')" "$(act "$M/other" bakery pause)"
+[ "$fails" = 0 ]

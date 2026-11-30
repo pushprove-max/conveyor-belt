@@ -403,6 +403,12 @@ The fetch is
   each part of that subject that the privacy check flags is replaced by a mark. A checkout the host file has no record of shows
   `not read: the host file has no record of this checkout`.
 
+The same script sends one of the Board's actions: `hooks/units-fetch.sh act <repo> <action> [<arg>...]`, run in the
+main checkout. The actions are the ids of `.claude/dashboard/actions.json`, and the actions that their Undo sends.
+The Board's own checks and its own command for that action are used, with the Board's Python, so the script refuses
+what the Board refuses. The command runs on the same machine as the snapshots. Exit 0 means done, and the host's
+answer is on stdout. Any other exit means not done, and the reason is on stderr.
+
 The live feed. Where the Board runs, it keeps `stream.json` in its own folder from one long-lived `conveyor.sh watch`
 per record, the same stream the Board shows, and beside it `units-feed.json`: the same, with each snapshot cut to the
 parts `/units` and the pane draw, so the Tests page's history does not grow it. The mod reads `units-feed.json`. It names that folder at the session's start the way

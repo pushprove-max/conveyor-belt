@@ -387,6 +387,12 @@ def machine_ok(body):
     return set(body) == {'action'} and body['action'] in ('pause', 'resume')
 
 
+def machine_script(action, main, target):
+    """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()), steered as this checkout's (board_main(): ValueError when not found) on one machine (no target)."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}'
+
+
 def board_main():
     """This machine's checkout, by dashboard.sh's rule: CONVEYOR_MAIN, else git. ValueError when it cannot be found."""
     main = os.environ.get('CONVEYOR_MAIN')
