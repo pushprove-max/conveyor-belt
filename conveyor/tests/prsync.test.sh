@@ -165,3 +165,19 @@ t_prrowscut() {
   out=$(sed -n 's/^r\t//p' <<<"$out" | jq -c "$q") || fail "the fetch printed no snapshot of the record: $out"
   [ "$out" = "$want" ] || fail "the host fetch (units-fetch.sh) cut the cards of the reopened #7 from the snapshot: $out"
 }
+# Bug it catches: landingprs() read the open pull request from LANDING through `gh pr list` in place of REST's
+# pulls?head=; and a pull request from a fork of the owner's own (head
+# label {owner}:conveyor/landing, its head repository not this one), or from a fork since deleted (no head repository),
+# taken for Conveyor's own.
+t_prlistrest() {
+  local out
+  setup '[]'; la_prstub
+  jq -n '{number: 7, head: "conveyor/landing", base: "main", title: "ours", body: "ours", state: "OPEN"}' > "$STUB/pr.7"
+  jq -n '{number: 8, head: "conveyor/landing", base: "main", title: "fork", body: "fork", state: "OPEN", cross: true}' > "$STUB/pr.8"
+  jq -n '{number: 9, head: "conveyor/landing", base: "main", title: "gone", body: "gone", state: "OPEN", cross: "gone"}' > "$STUB/pr.9"
+  out=$(la_eng landingprs) || fail "landingprs failed: $out"
+  [ "$out" = '[{"number":7,"url":"https://github.com/o/r/pull/7"}]' ] || fail "landingprs did not give #7 alone, with the fork's #8 and the deleted fork's #9 left out: $out"
+  grep -qxF 'api repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&base=main&state=open&per_page=100' "$STUB/pr-calls" \
+    || fail "landingprs did not ask REST's pulls?head= for the open pull requests from conveyor/landing: $(cat "$STUB/pr-calls")"
+  ! grep -q '^pr list' "$STUB/pr-calls" || fail "landingprs still calls gh pr list: $(cat "$STUB/pr-calls")"
+}

@@ -319,15 +319,19 @@ LANDING=conveyor/landing
 landas() { local d x=${1:-}; packget push.landAs d && { [ -n "$x" ] || x=$(ctl 2>/dev/null); } && x=$(jq -er --arg d "$d" '.landAs // $d' <<<"$x" 2>/dev/null) && echo "$x"; }
 pushto() { local la; la=$(landas) || return 1; if [ "$la" = pr ]; then echo "$LANDING"; else echo "$BRANCH"; fi; }
 # The pull requests GitHub has open from LANDING into the pack's branch, as a JSON array of {number, url}, newest
-# first; or, when GitHub could not be asked, gh's error, and it fails. `gh pr list --head` matches the branch name in
-# any repository, so a fork's pull request from its own conveyor/landing is listed too: it is left out (and any whose
-# isCrossRepository GitHub did not give), as Conveyor would edit or merge it with its own credentials. gh lists 30 by
-# default, so up to PRLIST are asked for: forks' pull requests newer than Conveyor's must not push it off the list.
+# first; or, when GitHub could not be asked, gh's error, and it fails. They are read through REST's pulls?head=
+# {owner}:LANDING, which lists those from a branch of that name in any repository of the owner, so one from a fork of
+# the owner's own is listed too: it is left out (and one whose fork is deleted, with no head repository), as Conveyor
+# would edit or merge it with its own credentials. REST gives up to 100 a page. gh pr list (the merged ones, in
+# prclosed()) lists 30 by default, so up to PRLIST are asked for: forks' pull requests newer than Conveyor's must not
+# push it off the list.
 PRLIST=200
 landingprs() { # [seconds to wait for gh, default 60]
-  local out
-  out=$(timeout "${1:-60}" gh pr list --head "$LANDING" --base "$BRANCH" --state open --limit "$PRLIST" --json number,url,isCrossRepository 2>&1) \
-    && jq -ce 'arrays | map(select(.isCrossRepository == false) | {number, url})' <<<"$out" 2>/dev/null || { echo "$out"; return 1; }
+  local out b
+  b=$(jq -rn --arg b "$BRANCH" '$b | @uri') || return 1
+  out=$(timeout "${1:-60}" gh api "repos/{owner}/{repo}/pulls?head={owner}:$LANDING&base=$b&state=open&per_page=100" 2>&1) \
+    && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
+    || { echo "$out"; return 1; }
 }
 # The one pull request of Land as pr, from LANDING into the pack's branch: the open one is updated, and with none open
 # (the first push, or the first after it was merged) one is opened. Its body is written whole at each push: every card
