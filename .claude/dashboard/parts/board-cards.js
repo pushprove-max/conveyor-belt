@@ -646,8 +646,8 @@
   // Each item of a card's check as its own block (.dw-item, a .why-block): a `D<n>` chip and the item's text, then a
   // Builder row and, when the review gave one, a Reviewer row, each text drawn by the shared fill (code spans, a
   // sentence a line, file links). The builder's leading `D<n> met:` or `D<n> not met:` (in the form the engine's check
-  // reads it, DONEWHEN in lib/donewhen.sh: a tag such as `[likely]` may stand before the colon, and stays in the text)
-  // is a pill (Met, Not met). The block's rule is the check's result: dw-warn for an item the check failed (a line of
+  // reads it, DONEWHEN in lib/donewhen.sh: a tag such as `[likely]` may stand before the colon, and stays in the text,
+  // where fill draws it as its chip, after the pill) is a pill (Met, Not met). The block's rule is the check's result: dw-warn for an item the check failed (a line of
   // failed, the card's doneWhen.failed, that starts `D<n>:`) or the builder did not meet, dw-ok for one met, dw-none
   // with no such line. The reviewer's "holds" is the pill Evidence holds.
   function dwItems(data, failed) {

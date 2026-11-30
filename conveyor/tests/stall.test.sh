@@ -542,12 +542,14 @@ t_lostwaitstatus() {
   [ "$(git -C "$T/$CASE/cards/c7" diff --cached --name-only)" = fix.txt ] && jq -e '.reason == null' "$T/$CASE/fix" > /dev/null \
     || fail "a fix that finished and staged fix.txt, its status lost by the shell, did not go on: $(cat "$T/$CASE/fix")"
 }
-# Guards the other side: a session that itself failed (an error result, exit 127) and whose status the shell kept
-# still blocks, its reason with no shell message.
+# Bug it catches: a real non-zero exit let through when the result says success (an exit 127 allowed without the
+# shell's lost status): a session that itself exits 127 after a success result, its status kept by the shell, still
+# blocks, its reason with no shell message. The success result is what makes the exit alone decide.
 t_lostwaitreal() {
-  LOSTBUILD="$LOSTERR; exit 127" lostwait 6
+  LOSTBUILD="answer '{\"type\":\"result\",\"is_error\":false,\"num_turns\":1,\"usage\":{\"input_tokens\":10,\"output_tokens\":5}}'; exit 127" lostwait 6
+  [ ! -e "$STUB/waitlost" ] || fail "the fix's wait lost the builder's status, so the exit was not the session's own: $(cat "$T/$CASE/run.out")"
   [ "$(head -n 1 "$T/$CASE/fix")" = 'session failed (exit 127)' ] && ! grep -q 'the shell said' "$T/$CASE/fix" \
-    || fail "a fix that failed with exit 127 was not blocked \"session failed (exit 127)\" alone: $(cat "$T/$CASE/fix")"
+    || fail "a fix with a success result that exited 127 itself was not blocked \"session failed (exit 127)\" alone: $(cat "$T/$CASE/fix")"
 }
 # Bug it catches: a failed session whose status the shell lost had a reason with only .err (empty), not the shell's message.
 t_lostwaitsaid() {

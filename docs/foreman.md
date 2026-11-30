@@ -418,7 +418,8 @@ standing yes since its last reply. While a push is blocked, the reply can also h
 the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
 block, not a new one. When the push goes through after such a wake, one more wake comes, and the reply says
-`Push went through: <what>.` If none of these is owed, the reply is the one word Idle. But while a wake names a
+`Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
+answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
 blocked card as `not yet reported`, or names it in its own first wake (`<project>: <card> is blocked since <time>:
 <why>`), the Foreman cannot end its turn until it takes a step on that card: it logs an act
 for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
@@ -435,7 +436,7 @@ text that you paste into your own message does not start this check. A problem t
   `Plugin problem (for the conveyor-belt repo): <the command or step>, <what it did>, <what it expected>[, cause not checked: <what the Foreman thinks the cause is>], card <card>, evidence <path>`
 
 - In the plugin's own repository, the Foreman files it there at once, as it files any other issue. The issue is held
-  until you say yes. The line ends with the issue number:
+  until you say yes. The line names the issue number. Other words can come after the number:
 
   `Plugin problem (for the conveyor-belt repo): <the command or step>, <what it did>, <what it expected>[, cause not checked: <what the Foreman thinks the cause is>], card <card>, evidence <path>, filed as #<n>`
 

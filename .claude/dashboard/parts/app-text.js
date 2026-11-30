@@ -6,9 +6,9 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ago, chip, form, goTo, h, helpLine, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp;
-  const bindNames = () => ({ ago, chip, form, goTo, h, helpLine, modules, now, num, param, params, parse, projectOnly, redrawAll,
-    setData, stamp } = app);
+  let app, ago, chip, form, goTo, h, helpLine, levelChip, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp, tagged;
+  const bindNames = () => ({ ago, chip, form, goTo, h, helpLine, levelChip, modules, now, num, param, params, parse, projectOnly, redrawAll,
+    setData, stamp, tagged } = app);
   const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null);
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
@@ -227,7 +227,7 @@
     q.split(/(,\s*)/).forEach((p, i) => (i % 2 ? plain(p) : code(p)));
   }
   // Text s drawn into el: a span of class `${cls}-line` a sentence, its code spans (eachPlace) and bare file paths as
-  // codeEl draws them (links of class `${cls}-at`), the rest as text.
+  // codeEl draws them (links of class `${cls}-at`), its tags as chips (tagged, in app-parts.js), the rest as text.
   function fill(el, s, repoUrl, known, cls) {
     for (const parts of sentences(s)) el.append(sentenceEl(parts, repoUrl, known, cls));
     return el;
@@ -236,9 +236,9 @@
   function sentenceEl(parts, repoUrl, known, cls) {
     const line = h('span', `${cls}-line`);
     const code = (q) => line.append(codeEl(repoUrl, q, known, `${cls}-at`).el);
-    for (const p of parts) {
+    for (const [i, p] of parts.entries()) {
       if ('code' in p) eachPlace(p.code, code, (q) => line.append(q));
-      else barePaths(p.text, code, (q) => line.append(q));
+      else tagged(p.text, i === 0, (t) => barePaths(t, code, (q) => line.append(q)), (c) => line.append(c));
     }
     return line;
   }
@@ -376,7 +376,7 @@
   // or "Self-heals list" or "Docs list" for one it wrote to that list.
   function findingChips(p, { heal, no, out }, kind) {
     const sort = heal ? (healKind(heal) === 'docs drift' ? 'Docs list' : 'Self-heals list') : no ? 'Declined' : out ? 'Outside the change' : '';
-    return [chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet'), ...(kind ? [chip(KINDS[kind.effect], 'quiet')] : []), ...(sort ? [chip(sort, 'quiet')] : [])];
+    return [levelChip(p), ...(kind ? [chip(KINDS[kind.effect], 'quiet')] : []), ...(sort ? [chip(sort, 'quiet')] : [])];
   }
   // The judge's reason for the kind it gave a finding with no judge mark in its line (findingRows), or null when the
   // judge gave it no kind or no reason.

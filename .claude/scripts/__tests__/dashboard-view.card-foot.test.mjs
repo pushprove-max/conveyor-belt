@@ -175,7 +175,7 @@ test('a stalled card says how many times the engine ended its step on its On the
 // #1963. And: the open list drew each item, the builder's line and the reviewer's line as plain text, so a phone showed
 // raw backticks and one wall of text with "D1:", "Builder:" and "Reviewer:" no different from the text after them. Each
 // item must be a block drawn with the shared fill (code spans linked to GitHub, a sentence a line), with a Met or Not
-// met pill read in the engine's line form (a tag such as [likely] before the colon too), an Evidence holds pill, a rule
+// met pill read in the engine's line form (a tag such as [likely] before the colon too, drawn as its chip after the pill), an Evidence holds pill, a rule
 // in the check's result and not the builder's claim (D4 met: none is failed), and no block wider than its card at 375px.
 test("a landed card's Done-when line on its Landed today row opens to each item as a block of formatted text, read when opened", async () => {
   const w = boot({ tab: 'control', width: 375, open: ['landed'] });  // Landed today starts collapsed
@@ -183,7 +183,7 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   data.panels.board.data.repoUrl = 'https://github.com/example/sample';
   data.panels.board.data.landed[0].doneWhen = { items: 5, met: 1, failed: ['D3: no line, see `lib/b.sh:3`', 'D4: met, with no evidence'] };
   w.donewhenReply = { ok: true, status: 200, json: () => Promise.resolve({ card: 'c5-7', items: [
-    { n: 1, text: 'the `a.sh` case', builder: 'D1 met: `lib/t.test.sh:12` case `one` succeeds. It prints ok.', reviewer: 'holds' },
+    { n: 1, text: 'the `a.sh` case', builder: 'D1 met [likely]: `lib/t.test.sh:12` case `one` succeeds. It prints ok.', reviewer: 'holds' },
     { n: 2, text: 'the second thing', builder: 'D2 not met [likely]: no test of `b.sh` yet', reviewer: 'D2 has no proof. No case runs `b.sh`.' },
     { n: 3, text: 'the third thing', builder: null, reviewer: null },
     { n: 4, text: 'the fourth thing', builder: 'D4 met: none', reviewer: null },
@@ -198,10 +198,10 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   for (let i = 0; i < 5; i += 1) await settle();
   assert.deepEqual(w.donewhenAsks, ['donewhen?repo=sample&card=c5-7'], "the card's own items are asked for, once");
   const items = () => Array.from(det().querySelectorAll('.board-donewhen-items > li'), dwParts);
-  const given = 'donewhen items of c5-7: D1 met with backticks and holds, D2 not met [likely] with a two-sentence reviewer finding with a code span, D3 with no builder line, D4 met: none (failed), D5 with a D6 line';
+  const given = 'donewhen items of c5-7: D1 met [likely] with backticks and holds, D2 not met [likely] with a two-sentence reviewer finding with a code span, D3 with no builder line, D4 met: none (failed), D5 with a D6 line';
   const want = [
-    ['D1', 'the a.sh case', 'Builder', 'Met', 'lib/t.test.sh:12 case one succeeds.', 'It prints ok.', 'Reviewer', 'Evidence holds'],
-    ['D2', 'the second thing', 'Builder', 'Not met', '[likely] no test of b.sh yet', 'Reviewer', 'D2 has no proof.', 'No case runs b.sh.'],
+    ['D1', 'the a.sh case', 'Builder', 'Met', 'Likely lib/t.test.sh:12 case one succeeds.', 'Likely', 'It prints ok.', 'Reviewer', 'Evidence holds'],
+    ['D2', 'the second thing', 'Builder', 'Not met', 'Likely no test of b.sh yet', 'Likely', 'Reviewer', 'D2 has no proof.', 'No case runs b.sh.'],
     ['D3', 'the third thing', 'Builder'],
     ['D4', 'the fourth thing', 'Builder', 'Met', 'none'],
     ['D5', 'the fifth thing', 'Builder', 'D6 met: the line of another item']];
@@ -211,6 +211,11 @@ test("a landed card's Done-when line on its Landed today row opens to each item 
   assert.deepEqual(Array.from(d1.querySelectorAll('code'), (c) => [c.textContent, c.closest('a') && c.closest('a').href]),
     [['lib/t.test.sh:12', 'https://github.com/example/sample/blob/HEAD/lib/t.test.sh#L12'], ['one', null]], `D1's builder code spans and their links, for ${given}`);
   assert.equal(d1.querySelectorAll('.dw-line').length, 2, `D1's builder line: one .dw-line a sentence, for ${given}`);
+  // Catches a builder's [likely] tag drawn as bracketed text beside the Met pill (#2029): the Met or Not met pill, then
+  // the Likely chip, then the builder's words, with no "[likely]" left.
+  assert.deepEqual([blocks[0], blocks[1]].map((b) => { const t = b.querySelector('.dw-row .dw-text'); return [Array.from(t.querySelectorAll('.chip'), (c) => [c.className, c.textContent]), t.textContent]; }),
+    [[[['chip chip-ok', 'Met'], ['chip chip-info', 'Likely']], 'MetLikely lib/t.test.sh:12 case one succeeds. It prints ok.'],
+      [[['chip chip-warn', 'Not met'], ['chip chip-info', 'Likely']], 'Not metLikely no test of b.sh yet']], `D1's and D2's Builder rows, for ${given}`);
   // Catches a reviewer's finding drawn as one plain line, not by fill: its sentences and code span are its own parts.
   const d2Reviewer = blocks[1].querySelectorAll('.dw-row')[1];
   assert.deepEqual([d2Reviewer.querySelectorAll('.dw-line').length, Array.from(d2Reviewer.querySelectorAll('code'), (c) => c.textContent)], [2, ['b.sh']], `D2's Reviewer row: one .dw-line a sentence and b.sh a code span, for ${given}`);
