@@ -87,7 +87,7 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 };</script>
 '''
 # POST /control is {action, args, repo}: an action of `conveyor.sh control`, or approve, decline, retry (with --fresh:
-# a blocked card's Fix), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card,
+# a blocked card's Fix, by its issue, or a blocked split part's Retry fresh, by its card id), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card,
 # or build of a declined finding (the Declined panel's "File as issue": the id of its line in the record's declined list),
 # or dismiss of declined findings (its "Dismiss" and "Dismiss all shown": the ids of their lines),
 # or heals batch of an area's entries of the self-heals list (its Self-heals list's "File a batch card": the area, - for none),
@@ -119,6 +119,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
 # a saved revision's ID; Start and a check answer their receipt; an admin's alone),
 # or card-issue (Landed today's File on GitHub on a landed card with no GitHub issue, by its card id: `conveyor.sh
 # cardissue <card id>`, which answers the issue's address),
+# or part (Needs you's Change Done-when on a blocked split part: `conveyor.sh part <card id> amend --done-when <file>`,
+# the file holding the items sent, one `- <text>` a line; part_ok(), part_script()),
 # or the Tests page's actions: testaction (`conveyor.sh testaction`: judge, explain or run one file, stop one, debug
 # one case of a file with 1 to 3 debuggers, each <cli>:<model>:<effort>, cli claude or codex; an
 # explain sends --time <zone> <12-hour | 24-hour>, the browser's time zone and its Time setting, first), tests
@@ -520,3 +522,34 @@ def pick_model_ok(x):
         return True
     lo, dash, hi = r.partition('-')
     return dash == '-' and all(e == '' or e in EFFORTS for e in (lo, hi))
+
+
+PART_DONE_WHEN = 2500  # the most characters of the Done-when items Needs you sends for a split part: 3 bytes each still fit MAX_CONTROL_BODY
+PART_ITEM = re.compile(r'- \S.*')  # one Done-when item, as partamend() (conveyor/lib/partwait.sh) reads it
+
+
+def part_ok(v):
+    """Whether v is the one shape of POST /control action part: <card id of no issue> amend <items>, the items one
+    `- <text>` a line (blank lines between them allowed), printable, at most PART_DONE_WHEN characters. Any other
+    shape is refused; partamend() checks the items again (their count and length) and the card."""
+    if len(v) != 3 or REDCARD.fullmatch(v[0]) is None or v[1] != 'amend':
+        return False
+    lines = [x for x in v[2].split('\n') if x.strip()]
+    return 0 < len(lines) and len(v[2]) <= PART_DONE_WHEN and all(x.isprintable() and PART_ITEM.fullmatch(x) for x in lines)
+
+
+def part_script(args, conv):
+    """The command of one checked part action: the items put in a file of their own on the host for `conveyor.sh part
+    <card id> amend --done-when <file>`, then removed."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    return (f'f=$(mktemp) || exit 1; printf "%s\\n" {q(args[2])} > "$f"; {conv} part {q(args[0])} amend --done-when "$f"; '
+            'rc=$?; rm -f "$f"; exit $rc')
+
+
+def preset_script(args, conv):
+    """The command of one checked `conveyor.sh preset` action (the Rules tab's presets). An import's file is the text
+    the page read: put in a file of its own on the host for the command, then removed."""
+    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
+    if args[0] == 'import':
+        return f'f=$(mktemp) || exit 1; printf %s {q(args[1])} > "$f"; {conv} preset import "$f"; rc=$?; rm -f "$f"; exit $rc'
+    return f'{conv} preset ' + ' '.join(q(x) for x in args)

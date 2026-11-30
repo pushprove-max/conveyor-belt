@@ -5,7 +5,7 @@
 // sentence and its first finding or failing test (ctx.failureShort), then its next step and its buttons; the rest of
 // it is in one <details> under them (blockedRow). It has Retry and Close, each sent as POST /control retry or close on
 // a second click (Retry costs a new build; Close cannot be undone, and says so), and Hold (POST /control unblock: one
-// click with Undo, a release). A card whose reason has a fix Conveyor runs itself (FIXES) also has Fix, which says
+// click with Undo, a release); a split part also Retry fresh and Change Done-when (blockedActions). A card whose reason has a fix Conveyor runs itself (FIXES) also has Fix, which says
 // what it does. The line above its buttons names the step its kind of block takes (STEPS). One its host already gave back by a retry (retried, not held) shows "Retried, waiting for its
 // turn", with no buttons. A blocked card the Foreman has (its note, foreman/note.sh) is marked "Foreman has it", says the note and its
 // age above why it failed, and comes after the cards that wait for the owner; one that waits for the owner's answer
@@ -324,7 +324,7 @@ window.DASH_APP.panel({
         const fix = fixOf(c);
         li.append(h('p', 'hint block-step', stepOf(c, ctx.failure(c).said)));
         if (fix) li.append(h('p', 'hint fix-does', fix[2](n)));
-        li.append(blockedActions(c, fix));
+        li.append(blockedActions(c, fix), ...(isPart(c) ? [window.DASH_APP.use('needs-amend', {}).amendBox(c, named(c), ctx)] : []));
         more.append(does);
       } else li.append(does);
       more.append(...history(c));
@@ -349,8 +349,13 @@ window.DASH_APP.panel({
     const named = (c) => (c.issue === 0 ? (typeof c.name === 'string' && c.name ? c.name : target(c)) : `#${c.issue}`);
     // A blocked card of an issue also has Fix, when its reason has one (fixOf: retry with the fix's arguments, on a
     // second click, as it costs a build), and Hold (unblock: its issue held, its card off the belt and its kept work
-    // kept), one click with Undo (control release). A main-red fix card has no issue to hold.
+    // kept), one click with Undo (control release). A main-red fix card has no issue to hold. A split part (its name the
+    // engine's label "Split part of #<n>") also has Retry fresh (retry <card id> --fresh: its kept work dropped) and Change Done-when (parts/needs-amend.js).
+    // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
+    // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()).
+    const isPart = (c) => c.issue === 0 && typeof c.name === 'string' && /^Split part of #[1-9][0-9]*$/.test(c.name);
     const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
+      ...(isPart(c) && c.waitsOn == null ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
       ...(c.issue > 0 ? [['unblock', 'Hold', null, null, 'Held']] : [])]);
     // A pipeline change held for the owner is queued (control release), one click with Undo (control hold), or its

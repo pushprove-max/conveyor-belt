@@ -189,7 +189,7 @@ whole() {
 # rows() is every card as such a row, whenever it ended; cards() and snapshot() both read it, so they cannot name a
 # card's step differently. A row's x holds what only the snapshot shows: at (the step in progress as the snapshot
 # names it), review (the number of the review in progress, else null), the card's fresh tokens so far, when it ended
-# (endAt, null while open), the follow-ups and rollout actions its landed line names, its last review's USER-VISIBLE answer and the
+# (endAt, null while open), the sibling a split part is blocked on (waitsOn), the follow-ups and rollout actions its landed line names, its last review's USER-VISIBLE answer and the
 # branch a land-branch card lands (null for a card of the loop), and log: every line of the card in order, marks
 # included, cut to what the reviews list and the track are built from (step, of, result, time, counts, created, n: how
 # many follow-ups a filed line names, reason: why an issue line failed, stop: on a blocked line, what its reason says of where the card stopped (worktree,

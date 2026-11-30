@@ -8,7 +8,7 @@
 #   hash of its kept patch now; both null when it kept none) and blocked
 #   (every other blocked card: card, issue, title, reason: the sentence, onMain: true on a land-branch card whose
 #   branch's change is already on main (it can be shut), tail: the end of the output that failed, with its
-#   newlines, "" for none, since; and, while a push of main has failed again on its next try, one item for it:
+#   newlines, "" for none, since, waitsOn: the sibling card a split part is blocked on, whose retry its retry runs, else null; and, while a push of main has failed again on its next try, one item for it:
 #   push true, under the card of the last landing not pushed, reason naming the cards not pushed, unpushed: their
 #   {card, issue}, tail: the push error, since: the first failure), and before (the issues waiting for the owner's yes
 #   before their build, as health names them: issue, title, section, since; null when gh cannot list the issues), and
@@ -1509,7 +1509,7 @@ snapshot() (
              + ((.reason | capture("\\(it goes beyond the yes of #(?<from>[0-9]+): (?<what>.*)\\)") | {beyond: {from: (.from | tonumber), what}}) // {})
              + byof + times],
          blocked: [$c[] | select(.step == "blocked" and (.reason | startswith($yes) or startswith($lintyes) | not))
-             | {card, issue, title, reason, tail, since: .x.endAt, parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls}
+             | {card, issue, title, reason, tail, since: .x.endAt, parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, waitsOn: .x.waitsOn}
              # A land-branch card with the change of its branch already on main ($onm) says so apart from its reason,
              # which the Board reads by its form (the finding of a review, the failing tests): shut is all it needs.
              + (if .card | IN($onm[0][]) then {onMain: true} else {} end) + umbrella + byof + times]

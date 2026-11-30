@@ -302,6 +302,14 @@ is.
   holds the issue and takes the card off the belt and out of Needs you. Conveyor keeps the card's work. **Undo**
   releases the issue. A released issue is built in its turn, from the kept work. A main-red fix card has no issue,
   so it has no Hold button.
+- **Retry fresh and Change Done-when.** A blocked split part ("Split part of #<umbrella>") also has these two.
+  **Retry fresh** asks once, then runs `conveyor.sh retry <card id> --fresh`: a new card builds the part from nothing.
+  A part that waits on a sibling part that was shut without landing has no **Retry fresh**. Its **Retry** retries
+  that sibling, and the part then waits on the sibling again.
+  **Change Done-when** has a box for the part's new Done-when items. Put one item on each line, starting with a dash
+  and a space. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
+  stays blocked: use **Retry** or **Retry fresh** to build it against the new items. When the Board or the build
+  machine refuses the items, the line under the box says why.
 - **Fix.** A blocked card shows a **Fix** button only when Conveyor can fix the reason itself. A line above the
   buttons says what Fix does. Fix asks once, then runs the fix. These reasons have a Fix:
   - "the kept patch of card ... could not be taken out of the worktree", and "the engine could not compare the

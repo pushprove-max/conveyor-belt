@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: Apache-2.0
+// Change Done-when on a blocked split part of Needs you (panels/needs.js, which asks for it by name: DASH_APP.use):
+// the owner writes the part's new Done-when items, one "- <text>" a line, and Change Done-when sends them as POST
+// /control part <card id> amend <items> (`conveyor.sh part <card id> amend --done-when <file>`, which keeps the old
+// items on an amend line of the card records). The part stays blocked: Retry or Retry fresh then builds it against
+// the new items. Items that the server would refuse are not sent, and the note under the box says why; the host's
+// answer to a refusal shows there too, its parts in backticks as code spans.
+(() => {
+  'use strict';
+  const MAX = 2500;  // the most characters the server takes (PART_DONE_WHEN, .claude/scripts/dashboard_server_base.py)
+  const ITEM = /^- \S/;  // one item, as the server and partamend() (conveyor/lib/partwait.sh) read it
+  // Why the items x are not sent, or '' when they can be: no item, a line that is not one item, or too long.
+  function whyNot(x) {
+    const lines = x.split('\n').map((l, i) => [l, i + 1]).filter(([l]) => l.trim());
+    if (!lines.length) return 'write at least one item: a line that starts with a dash and a space';
+    const control = (l) => Array.from(l).some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127);  // a tab, a CR or another control character
+    const bad = lines.find(([l]) => !ITEM.test(l) || control(l));
+    if (bad) return `line ${bad[1]} is not one item: start it with a dash and a space, and use no tab`;
+    return x.length > MAX ? `the items have ${x.length} characters, more than ${MAX}` : '';
+  }
+  // The box for the blocked split part c, named t on the page.
+  function amendBox(c, t, ctx) {
+    const h = ctx.h, box = h('div', 'answer part-amend'), note = h('p', 'answer-note');
+    note.setAttribute('aria-live', 'polite');
+    const items = h('textarea', 'field');
+    items.rows = 3; items.maxLength = MAX; items.placeholder = '- <new Done-when item>';
+    items.setAttribute('aria-label', `New Done-when items of ${t}, one a line`);
+    const b = h('button', 'btn', 'Change Done-when');
+    b.type = 'button';
+    b.dataset.act = 'part-amend';
+    b.addEventListener('click', () => {
+      const why = typeof c.repo === 'string' && c.repo ? whyNot(items.value) : `the Board does not know which repository ${t} is in`;
+      if (why) { note.textContent = `Not sent: ${why}.`; return; }
+      b.disabled = true;
+      note.textContent = 'Sending…';
+      ctx.post('control', { action: 'part', args: [c.card, 'amend', items.value], repo: c.repo })
+        .then((r) => r.text().then((x) => String(x).trim(), () => '').then((x) => ({ ok: r.ok, said: x || `the build machine answered ${r.status}` })),
+          () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+        .then((r) => {
+          b.disabled = false;
+          // The host's refusal is drawn as a finding's text (app-text.js fill()): a part of it in backticks is a code span.
+          note.textContent = r.ok ? `Done-when changed. Retry or Retry fresh builds ${t} against the new items.` : '';
+          if (!r.ok) window.DASH_APP.text.fill(note, `Not done: ${r.said}`, null, new Set(), 'declined');
+        });
+    });
+    box.append(items, b, note);
+    return box;
+  }
+  window.DASH_APP.part('needs-amend', () => ({ amendBox }));
+})();

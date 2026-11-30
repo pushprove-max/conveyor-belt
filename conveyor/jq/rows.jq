@@ -11,7 +11,7 @@
 # closed line of the card follows in the record does not count (a loop restart blocked a card that had landed, and its
 # push still went out). Record order, not time: a push that started before the block is written after it. So it is
 # the last of those lines (le) when that one is a blocked line, else the last landed or closed line (lc).
-def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit};
+def endline: {step, result, sha, reason, retriedWhy, tail, kept, time, retriedAt, followups, rollout, diff, paths, batch, limit, waitsOn};
 def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
       | (if $s.le.step == "blocked" then $s.le else $s.lc end) as $end
       | (if $l.step == "brief" then (if $f.branch then "review" elif $s.wl then "landing"
@@ -38,6 +38,8 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              review: (if $at == "review" then $r + 1 else null end),
              tokens: {claude: $s.tc, codex: $s.tx},
              endAt: ($end.time // null), retriedAt: ($end.retriedAt // null), retriedWhy: ($end.retriedWhy // null),
+             # The sibling card a split part is blocked on (partshut(), lib/partwait.sh; retry of the part retries it), else null.
+             waitsOn: ([$end | select(.step == "blocked") | .waitsOn | strings] | first),
              # When a card whose issue was closed while it was blocked, or that the owner shut (shut()), was blocked,
              # else null: from then to its end it waited on the owner, and none of that time is a landing's.
              blockedAt: (if $end.step == "closed" and ($end.reason | IN($shut, $ownshut, $engshut)) then $s.lb else null end), followups: ($end.followups // []), rollout: ($end.rollout // []), branch: ($f.branch // null), base: ($f.base // null),

@@ -165,8 +165,8 @@ def control_ok(body):
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
     if a == 'force':  # one waiting issue built before its dependencies land (the host refuses it while the guard is on)
         return issues(1, 1)
-    if a == 'retry' and n == 2 and v[1] == '--fresh':  # a blocked card's Fix that drops its kept work, by its issue
-        return ISSUE.fullmatch(v[0]) is not None
+    if a == 'retry' and n == 2 and v[1] == '--fresh':  # a blocked card's Fix that drops its kept work, by its issue; a split part's Retry fresh, by its card id
+        return any(globals()[k].fullmatch(v[0]) is not None for k in ('ISSUE', 'REDCARD'))  # the base part's, run in this namespace
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
         return issues(1, 1) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
     if a == 'unblock':  # a blocked card's Hold, by its issue (conveyor.sh unblock <issue> --hold)
@@ -313,6 +313,8 @@ def control_ok(body):
     if a == 'card-issue':  # Landed today's File on GitHub on a landed card with no GitHub issue, by its card id
         # (REDCARD comes from the base part, run in this namespace: globals() names it where a linter reads this file alone.)
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
+    if a == 'part':  # Needs you's Change Done-when on a blocked split part (part_ok(), the base part)
+        return globals()['part_ok'](v)
     return False
 
 
@@ -564,15 +566,6 @@ def card_yes_script(action, card, said, conv, owner, main, today, user):
     return f'cd {q(main)} || exit 1; {gate} && {owner} && {conv} cardyes {n} "Visible change approved: $o"{q(rest)} >/dev/null && {conv} retry {n}'
 
 
-def preset_script(args, conv):
-    """The command of one checked `conveyor.sh preset` action (the Rules tab's presets). An import's file is the text
-    the page read: put in a file of its own on the host for the command, then removed."""
-    q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
-    if args[0] == 'import':
-        return f'f=$(mktemp) || exit 1; printf %s {q(args[1])} > "$f"; {conv} preset import "$f"; rc=$?; rm -f "$f"; exit $rc'
-    return f'{conv} preset ' + ' '.join(q(x) for x in args)
-
-
 def control_script(action, args, main, today, record=None, user=None):
     """The command the host runs for one checked action. Every value is quoted, though each was checked already.
     approve and decline act only on a card blocked for the owner's yes (the health record's waiting), or on an issue waiting
@@ -624,8 +617,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action == 'preset':
-        return preset_script(args, conv)
+    if action in ('preset', 'part'):  # preset_script() or part_script(), the base part's, run in this namespace
+        return globals()[action + '_script'](args, conv)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':
