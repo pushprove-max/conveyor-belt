@@ -210,6 +210,34 @@ t_restartidleserve() {
   mrrun 'sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with only beta's idle loop of no record left did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
 }
+# Bug it catches: a `serve` started by hand for beta from a checkout of another folder name, beta's record removed
+# while a card ran, restarted on new code under the same pid (turnrestart(), lib/run.sh) and wrote its slot under the
+# folder's name; its old beta.json, which nothing writes again, kept 1 card for that live pid, so every
+# machine-restart timed out. Its state folder can change with the name too (a host file with a stateDir and no main
+# gives the first record's checkout that folder, lib/paths.sh), and with it the run lock; the loop then holds only the
+# new lock (run(), lib/run.sh), and a card it started before still holds the old one. Here the live loop writes
+# beta-co.json (0, newer, its run lock held as the loop holds it, its loop.json at 0), and beta.json (1, older) is:
+# 1. of the same run lock by another path (a stateDir of `<checkout>/conveyor/state/.`, then removed): machine-restart
+#    restarts the service once (the older file is the newer one's);
+# 2. of beta's state folder, its lock held as the old card holds it: machine-restart restarts nothing, names beta;
+# 3. the same once that lock is free (the card ended): machine-restart restarts the service once.
+t_restartrenamedserve() {
+  mrsetup 0 0
+  jq -n --arg a "$A" '{records: [{repo: "alpha", main: $a}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  local sl=$XDG_CONFIG_HOME/conveyor/machine/slots co=$T/$CASE/co; mkdir -p "$sl" "$co/conveyor/state"; says "$co" 0
+  slot() { jq -cn --argjson p "$$" --arg t "$(p_started $$)" --argjson r "$2" --arg u "$3/conveyor/state/cards.jsonl.run" '{pid: $p, started: $t, running: $r, wants: false, last: 1, run: $u}' > "$sl/$1.json"; }
+  slot beta-co 0 "$co"; slot beta 1 "$co/."; touch -t 202601010000 "$sl/beta.json"
+  mrrun 'exec 6>>"$T/$CASE/co/conveyor/state/cards.jsonl.run"; flock -n 6 || exit 8
+    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with beta.json (older, 1 card) and beta-co.json (newer, 0) of one live loop and one held run lock did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  rm -f "$T/$CASE/kicks"; slot beta 1 "$B"; touch -t 202601010000 "$sl/beta.json"
+  mrrun 'exec 6>>"$T/$CASE/co/conveyor/state/cards.jsonl.run" 7>>"$B/conveyor/state/cards.jsonl.run"; flock -n 6 && flock -n 7 || exit 8
+    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 1 ] && [ ! -e "$T/$CASE/kicks" ] && grep -qF 'beta (1 card running' "$T/$CASE/run.out" || fail "machine-restart with beta.json (older, 1 card, its run lock in beta's state folder held) and beta-co.json (newer, 0) of one live loop restarted or did not name beta's card (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  mrrun 'exec 6>>"$T/$CASE/co/conveyor/state/cards.jsonl.run"; flock -n 6 || exit 8
+    sleep() { SECONDS=$((SECONDS + 30)); }; CONVEYOR_RESTART_LIMIT=1 machinerestart'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with beta.json (older, 1 card, its run lock in beta's state folder free) and beta-co.json (newer, 0) of one live loop did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: the go let the machine's lock open before the service was restarted, so a loop on an older pin,
 # which reads no marker, took a slot after the go's last count and the restart stopped that new card. Here beta's
 # older roomed() asks through the real lock while the service restarts (onkick), its wait for the lock cut to 1 s:
