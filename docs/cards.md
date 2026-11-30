@@ -435,7 +435,9 @@ To approve, add a `Visible change approved:` line to the issue, as for a visible
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
 condition (below). A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
-changes a policy file, the card stops again for a new yes. This stop is not controlled by the rule "visible changes
+changes a policy file, the card stops again for a new yes. Your yes stays when a later card of the issue blocks in its
+Test step or on a landing conflict. A yes to a stop for lint policy alone is no yes to a visible change: if a later
+card of the issue adds a visible change, it stops for your yes to that change. This stop is not controlled by the rule "visible changes
 need the owner's yes". It waits for your yes when that rule is off too. To say no, hold the issue.
 
 A card with no GitHub issue, such as a Tests page card or a main-red fix card, has no issue to edit or hold. To

@@ -188,7 +188,8 @@ yessetup() { # <build> [<review>]
 yesdid() { paste -sd' ' "$STUB/did" 2>/dev/null; }
 yessteps() { st 'select(.issue == 7) | "\(.step) \(.result) \(.reason // "" | .[0:200])"' | paste -sd, -; }
 # The reasons of #7's blocked lines, those `retry` moved out of the card records first.
-blocks() { cat "$ST/retried.jsonl" "$ST/cards.jsonl" 2>/dev/null | jq -r 'select(.issue == 7 and .step == "blocked") | .reason'; }
+blocks() { allblocks 'and .issue == 7'; }
+allblocks() { cat "$ST/retried.jsonl" "$ST/cards.jsonl" 2>/dev/null | jq -r "select(.step == \"blocked\" ${1:-}) | .reason"; } # [<more of the select>]: of every card
 approve() { issue 7 2026-01-01 | jq -c --arg a "${1:-}" '[.body += "\n\(if $a == "" then "" else $a + "\n" end)\nVisible change approved: Dana 2026-01-02 (yes)\n"]' > "$STUB/issues.json"; } # [another line of the ask]
 # Named apart from lib.sh's landed(), which the runner's other case files call after sourcing this one.
 yeslanded() { [ "$(st 'select(.issue == 7 and .step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ]; }
@@ -427,11 +428,25 @@ t_lintyesfastwidth() {
 # line on the entry's yes) never covered the policy diff: each next fix card that staged the same repair stopped for
 # the yes again. redpick() keeps the given-back card on the entry's was (redwas()), and the gate reads its kept body.
 t_lintyesred() {
-  local old new out
-  redrunner '' # main's runner (mainredproof.test.sh): a.test.sh's t_one passes once ok.txt names it
+  local old new
+  redyes 'echo strict > .lintrc; echo t_one > ok.txt'
+  # loop: as above
+  loop run 1 > "$T/$CASE/run2.log" 2>&1 || fail "the run after the approval exited non-zero: $(tail -n 20 "$T/$CASE/run2.log")"
+  new=$(jq -r '.reds[0].card // ""' "$ST/mainred.json")
+  [ "$(jq -c '.reds[0].was' "$ST/mainred.json")" = "[\"$old\"]" ] && [ "$new" != "$old" ] \
+    || fail "redpick did not keep the given-back card $old on the entry's was when it named $new: $(cat "$ST/mainred.json")"
+  [ "$(st "select(.card == \"$new\" and .step == \"landed\") | .sha")" = "$(git -C "$R" rev-parse HEAD)" ] && [ "$(git -C "$R" show HEAD:.lintrc)" = strict ] \
+    && [ "$(allblocks | grep -c '^lint policy')" = 1 ] \
+    || fail "the next fix card $new of the approved entry did not land its same .lintrc repair, or stopped for the yes again: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+}
+# A main-red fix card for a.test.sh's t_one, built by <build>, that stops for the owner's yes to its lint policy change
+# alone, then the Board's Approve and retry; old is that card. Main's ok.txt holds <ok.txt on main> (redrunner()).
+redyes() { # <build> [<ok.txt on main>]
+  local out i
+  redrunner "${2:-}" # main's runner (mainredproof.test.sh): a.test.sh's t_one passes once ok.txt names it
   tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: [".lintrc"]}'
-  printf '%s\n' "$GO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
-  printf '%s\n' 'echo build >> "$STUB/did"' 'echo strict > .lintrc; echo t_one > ok.txt' > "$STUB/build"
+  for i in 1 2 3 4 5 6 7 8 9; do echo "$GO" > "$STUB/review.$i"; done
+  printf '%s\n' 'echo build >> "$STUB/did"' "$1" > "$STUB/build"
   # The session's reply answers the fix card's one Done-when line (redissue()), as its precheck asks.
   jq -cn '{type: "system", subtype: "init"}, {type: "result", is_error: false, result: "## Done when\nD1 met: a.test.sh t_one passes", usage: {input_tokens: 10, output_tokens: 5}}' > "$STUB/claude-usage"
   eng 'mainred c1 "a.test.sh: t_one" a.test.sh '"$(git -C "$R" rev-parse HEAD)" || fail "the red case was not recorded"
@@ -442,12 +457,104 @@ t_lintyesred() {
     || fail "the main-red fix card ${old:-(none)} did not stop for Dana's yes naming .lintrc: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
   out=$(loop cardyes "$old" 'Visible change approved: Dana 2026-01-02 (yes)' 2>&1) || fail "cardyes $old 'Visible change approved: Dana 2026-01-02 (yes)' was refused: $out"
   out=$(loop retry "$old" 2>&1) || fail "retry $old was refused: $out"
-  # loop: as above
+}
+# Bug (review of #1853, F1, F3 and E1): the Board's Approve of a main-red fix card held for its lint policy alone
+# writes an approval line, which the visible-change gate counted as a yes to a visible change. With the rule Lint
+# check turned off after it, the gate did not read the kept count at all (cardready()). The next fix card, built
+# again on the retry, adds a visible change under web/ and landed with no yes to it. It stops for that yes.
+t_lintyesredvisible() {
+  local old new
+  redyes 'echo strict > .lintrc; echo t_one > ok.txt; [ "$(wc -l < "$STUB/did")" -lt 2 ] || { mkdir -p web; echo pay >> web/pay.ts; }'
+  printf '%s\n' 'USER-VISIBLE: yes: guests see a new Pay button' 'VERDICT: GO' > "$STUB/review.2"
+  loop control rules lint=off > /dev/null || fail "control rules lint=off was refused"
+  # loop: the retried entry's next fix card (redpick()), its build, review and visible gate are turns of a main-red entry's path
   loop run 1 > "$T/$CASE/run2.log" 2>&1 || fail "the run after the approval exited non-zero: $(tail -n 20 "$T/$CASE/run2.log")"
   new=$(jq -r '.reds[0].card // ""' "$ST/mainred.json")
-  [ "$(jq -c '.reds[0].was' "$ST/mainred.json")" = "[\"$old\"]" ] && [ "$new" != "$old" ] \
-    || fail "redpick did not keep the given-back card $old on the entry's was when it named $new: $(cat "$ST/mainred.json")"
-  [ "$(st "select(.card == \"$new\" and .step == \"landed\") | .sha")" = "$(git -C "$R" rev-parse HEAD)" ] && [ "$(git -C "$R" show HEAD:.lintrc)" = strict ] \
-    && [ "$(cat "$ST/retried.jsonl" "$ST/cards.jsonl" 2>/dev/null | jq -r 'select(.step == "blocked") | .reason' | grep -c '^lint policy')" = 1 ] \
-    || fail "the next fix card $new of the approved entry did not land its same .lintrc repair, or stopped for the yes again: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+  [ "$new" != "$old" ] && [ "$(yesdid)" = 'build build' ] && ! git -C "$R" cat-file -e HEAD:web/pay.ts 2>/dev/null \
+    && [ "$(st "select(.card == \"$new\" and .step == \"blocked\") | .reason")" = "visible to customers or staff: needs Dana's yes: guests see a new Pay button" ] \
+    || fail "after the Board's yes to $old's policy alone and Lint check off, the next fix card ${new:-(none)}'s visible change did not stop for its own yes: $(yesdid); $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+}
+# Bug (review of #1853, F2, F4 and E3): a main-red fix card that passed the lint gate on the Board's yes and then
+# blocked in its Test step kept a body with no policy hash (keepbody()), and the entry's next fix card, which reads
+# that body (redwas()), stopped for the same yes again. Here t_two fails on the second card through its fix rounds and
+# passes on main; once it passes on the card, the third card lands the same .lintrc repair on the one yes.
+t_lintyesredkept() {
+  local old two three out
+  redyes 'echo strict > .lintrc; echo t_one > ok.txt; echo two >> b.txt' t_two
+  # The card's change to b.txt runs main's b.test.sh, whose t_two fails on the card until the case removes
+  # $STUB/twofail and passes on main (main's ok.txt names it: redrunner()), so the failure is the card's own.
+  echo '# The stub test file of b.txt.' > "$R/b.test.sh"; git -C "$R" add b.test.sh || fail "main's b.test.sh could not be staged"
+  linkset '{"a.txt": ["a.test.sh"], "b.txt": ["b.test.sh"]}'
+  echo '[ "$CONVEYOR_TEST_FILE" != b.test.sh ] || [ ! -e "$STUB/twofail" ] || { echo "FAIL [t_two]: broken"; exit 1; }' > "$STUB/test-cmd"; touch "$STUB/twofail"
+  # loop: the retried entry's next fix card, its Test step and its fix rounds are turns of a main-red entry's path
+  loop run 1 > "$T/$CASE/run2.log" 2>&1 || fail "the run after the approval exited non-zero: $(tail -n 20 "$T/$CASE/run2.log")"
+  two=$(jq -r '.reds[0].card // ""' "$ST/mainred.json")
+  [[ $(st "select(.card == \"$two\" and .step == \"blocked\") | .reason") == "the changed tests failed again after their 3 fix rounds"* ]] \
+    || fail "the second fix card ${two:-(none)} did not block in its Test step: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+  rm "$STUB/twofail"
+  out=$(loop retry "$two" 2>&1) || fail "retry $two was refused: $out"
+  # loop: as above
+  loop run 1 > "$T/$CASE/run3.log" 2>&1 || fail "the run after the Test-step block exited non-zero: $(tail -n 20 "$T/$CASE/run3.log")"
+  three=$(jq -r '.reds[0].card // ""' "$ST/mainred.json")
+  [ "$(st "select(.card == \"$three\" and .step == \"landed\") | .sha")" = "$(git -C "$R" rev-parse HEAD)" ] && [ "$(git -C "$R" show HEAD:.lintrc)" = strict ] \
+    && [ "$(allblocks | grep -c '^lint policy')" = 1 ] \
+    || fail "after $two blocked in its Test step, the next fix card ${three:-(none)} did not land its same .lintrc repair on the one yes: $(st '"\(.card) \(.step) \(.reason)"' | paste -sd,)"
+}
+# Bug (review of #1853, E2): a stop for lint policy alone kept the approval lines the issue held then (visibleyes),
+# and the visible-change gate counted that number even after the owner removed the line. The next card, built again
+# as the ask changed, drops the policy edit and adds a visible change under web/: it stops for the owner's yes.
+t_lintyesvisiblegone() {
+  local out
+  yessetup 'echo two >> a.txt; if [ "$(wc -l < "$STUB/did")" -lt 2 ]; then echo strict > .lintrc; else git checkout -q HEAD -- .lintrc 2>/dev/null || git rm -qf .lintrc; mkdir -p web; echo pay >> web/pay.ts; fi'
+  printf '%s\n' 'USER-VISIBLE: yes: guests see a new Pay button' 'VERDICT: GO' > "$STUB/review.2"
+  approve
+  # loop: the policy stop, the removed approval line and the next card's session, review and visible gate are turns of a card's path
+  loop run > /dev/null || fail "run exited non-zero"
+  [ "$(blocks)" = "lint policy: needs Dana's yes: it changes lint policy: .lintrc" ] || fail "the first card did not stop for the policy alone: $(blocks)"
+  issue 7 2026-01-01 | jq -c '[.body += "\nKeep a.txt short.\n"]' > "$STUB/issues.json"
+  out=$(loop retry 7 2>&1) || fail "retry 7 was refused: $out"
+  # loop: as above
+  loop run > /dev/null || fail "the run after the retry exited non-zero"
+  [ "$(yesdid)" = 'build build' ] && ! yeslanded \
+    && [ "$(blocks | tail -n 1)" = "visible to customers or staff: needs Dana's yes: guests see a new Pay button" ] \
+    || fail "with its approval line removed, the next card's visible change did not stop for the owner's yes: $(yesdid); $(yessteps)"
+}
+
+# Bug (review of #1853, F1 and F3): the approval line after a stop for a lint policy change alone counted as a yes to
+# a visible change too (visplan()'s nyes). The next card, built again as the ask changed, kept the approved .lintrc
+# edit and added a visible change under web/, and it landed with no yes to that change. It stops for that yes.
+t_lintyesvisiblelater() {
+  yessetup 'echo strict > .lintrc; echo two >> a.txt; [ "$(wc -l < "$STUB/did")" -lt 2 ] || { mkdir -p web; echo pay >> web/pay.ts; }'
+  printf '%s\n' 'USER-VISIBLE: yes: guests see a new Pay button' 'VERDICT: GO' > "$STUB/review.2"
+  # loop: the policy stop, its approval line and the next card's session, review and visible gate are turns of a card's path (cardready(), visgate())
+  loop run > /dev/null || fail "run exited non-zero"
+  [ "$(blocks)" = "lint policy: needs Dana's yes: it changes lint policy: .lintrc" ] || fail "the first card did not stop for the policy alone: $(blocks)"
+  approve 'Keep a.txt short.'
+  # loop: as above
+  loop run > /dev/null || fail "the run after the approval line exited non-zero"
+  [ "$(yesdid)" = 'build build' ] && [ "$(blocks | wc -l)" = 2 ] && ! yeslanded \
+    && [ "$(blocks | tail -n 1)" = "visible to customers or staff: needs Dana's yes: guests see a new Pay button" ] \
+    || fail "after the yes to the policy alone, the next card's new visible change did not stop for its own yes: $(yesdid); $(yessteps)"
+}
+# Bug (review of #1853, F2 and F4): a card that passed the lint gate on the owner's yes and then blocked in its Test
+# step kept a body with no policy hash (keepbody()), and the next card, which resumes that body, asked for the same
+# yes again. keepbody() carries the hash and the approval count the yes is counted from; the cases below are each
+# kept body a card can resume: the stop's own, one a Test-step block kept, none, one that is no JSON, one with no policy.
+t_lintyeskeepbody() {
+  setup '[]'
+  approve
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'i=$(jq -c ".[0]" "$STUB/issues.json"); n=7 c=c9 fromk=$STUB
+    printf "%s\n" "{\"body\": \"body of 7\", \"policy\": \"abc {}\", \"visibleyes\": 0}" > "$STUB/c6.body"
+    from=c6; keepbody "$STUB/c7" "$i"; lintyes "$i" "$STUB/c7.body" "abc {}"; echo "kept: $? $(jq -c "del(.body)" "$STUB/c7.body")"
+    from=c7; keepbody "$STUB/c8" "$i"; lintyes "$i" "$STUB/c8.body" "abc {}"; echo "twice: $? $(jq -c "del(.body)" "$STUB/c8.body")"
+    lintyes "$i" "$STUB/c8.body" "def {}"; echo "other hash: $?"
+    from=gone; keepbody "$STUB/c9" "$i"; echo "none: $(jq -c "del(.body)" "$STUB/c9.body")"
+    echo "{" > "$STUB/bad.body"; from=bad; keepbody "$STUB/c10" "$i"; echo "no json: $(jq -c "del(.body)" "$STUB/c10.body")"
+    jq -cn "{body: \"body of 7\"}" > "$STUB/plain.body"; from=plain; keepbody "$STUB/c11" "$i"; echo "no policy: $(jq -c "del(.body)" "$STUB/c11.body")"
+    jq -cn "{body: \"body of 7\", policy: \"abc {}\", policyyes: \"0\"}" > "$STUB/str.body"; lintyes "$i" "$STUB/str.body" "abc {}" && echo "string count: covered" || echo "string count: refused"'
+  local want; want=$(printf '%s\n' 'kept: 0 {"policy":"abc {}","policyyes":0,"visibleyes":0}' 'twice: 0 {"policy":"abc {}","policyyes":0,"visibleyes":0}' \
+    'other hash: 1' 'none: {}' 'no json: {}' 'no policy: {}' 'string count: refused')
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "keepbody() and lintyes() on the kept bodies of a yes to the policy hash 'abc {}' (one approval line on #7) gave, exit $RC:"$'\n'"$(cat "$T/$CASE/run.out")"$'\n'"not:"$'\n'"$want"
 }

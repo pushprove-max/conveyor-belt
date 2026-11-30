@@ -22,11 +22,11 @@ cardready() {
   # A change of lint policy (lintpolicy(), lib/lint.sh) needs the owner's yes too, with the rule Lint check on,
   # whatever the rule on visible changes says. The card that stops for it keeps the hash of its policy diff in its
   # .body (policy), and the yes covers that diff only (lintyes()): an approval line after that stop. A card that
-  # stops for a visible change as well stops once, its reason naming the policy files (pf) too. A main-red fix card
-  # is built from nothing on a retry (resumeplan()): its body is that of its entry's last given-back card (redwas()).
-  yesfrom='' ph='' pf=''; if lintrule; then
-    pb=''; [ -z "$from" ] || { pb=$fromk/$from.body; [ -e "$pb" ] || pb=$CARDS/$from.body; }
-    [ -n "$pb" ] || [ "$n" != 0 ] || { pb=$(prior 0 "$(redwas "$c")") && pb=$(jq -r --arg cs "$CARDS" 'select(.card != "") | if .kept != "" then .kept else $cs end + "/\(.card).body"' <<<"$pb"); } || pb=''
+  # stops for a visible change as well stops once, its reason naming the policy files (pf) too. The body is lintkept()'s. A stop for lint policy alone keeps the approval lines
+  # there were then (visibleyes): those after it are yeses to the policy alone, so the visible-change gate counts only the first (vy, visgate()), with Lint check off too, and never more than the issue holds now (nyes): a removed line is no yes.
+  yesfrom='' ph='' pf='' vy=''; pb=$(lintkept); [ -z "$pb" ] || ! jq -e 'objects' "$pb" >/dev/null 2>&1 || vy=$(jq -er 'if all(.policyyes, .visibleyes; . == null or (type == "number" and . >= 0 and . < 10000 and . == floor)) then .visibleyes // "" else error end' "$pb" 2>/dev/null) \
+    || { block "$c" "$n" "$wt" "lint: the body $pb, kept for the owner's yes, has a policyyes or visibleyes that is no count of approval lines, so nothing landed"; return; }
+  [ -z "$vy" ] || [ "$vrule" != on ] || [ "$vy" -le "$nyes" ] || vy=$nyes; if lintrule; then
     # The places of the diff are widened at least as far as in the hash the owner approved (lintpolicy()): all after
     # its hash, as a path in its widths can hold a space.
     ph=''; [ -z "$pb" ] || ph=$(jq -r '.policy // "" | index(" ") as $i | if $i then .[$i + 1:] else "" end' "$pb" 2>/dev/null) || ph=''
@@ -42,7 +42,7 @@ cardready() {
   fi
   # The visible-change gate after the review (visgate()): a stop blocks the card, its reason in err.
   visgate || { block "$c" "$n" "$wt" "$err" post; return; }
-  [ -z "$pf" ] || { jq -c --arg p "$ph" '{body, policy: $p}' <<<"$issue" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
+  [ -z "$pf" ] || { jq -c --arg p "$ph" --arg v "$vy" "$SEE"'{body, policy: $p, visibleyes: (if $v == "" then approvals else $v | tonumber end)}' <<<"$issue" > "$wt.body"; block "$c" "$n" "$wt" "${LINTYES}it changes lint policy: $pf" post; return; }
   # The trailers the pack requires of the files this change adds (commit.trailers): one session per card writes
   # those the card has not; still missing, the card blocks, never committing without them. A session that changed
   # the change or its trailers goes round to be reviewed again.
@@ -698,9 +698,16 @@ cardland() {
 }
 # Keep the issue body the card's last review read, in <worktree>.body, for the card that block() stops (keptway(): a
 # retry takes up its kept patch with no build and no review only on that body). None when the issue is not known.
+# The yes to a lint policy diff of the body the card resumed (lintkept()) goes with it: its hash, the count that yes is counted
+# from (policyyes, lintyes()) and its visibleyes (cardready()). Without them the next card asked again for a yes it had.
 keepbody() { # <worktree> <issue json>
-  [ -z "$2" ] || jq -c '{body}' <<<"$2" > "$1.body" 2>/dev/null || rm -f "$1.body"
+  local pb; [ -n "$2" ] || return 0; pb=$(lintkept); [ -n "$pb" ] && jq -e 'objects' "$pb" >/dev/null 2>&1 || pb=/dev/null
+  jq -c --slurpfile was "$pb" "$SEE"'{body} + (first($was[] | objects | select(.policy | strings) | {policy, policyyes: (.policyyes // approvals)} + (if .visibleyes == null then {} else {visibleyes} end)) // {})' <<<"$2" > "$1.body" 2>/dev/null || rm -f "$1.body"
 }
+# The kept body the lint gate reads the owner's yes from (cardready()), by card()'s from, fromk, n and c: the resumed card's (resumeplan()), or
+# for a main-red fix card, built from nothing on a retry, its entry's last given-back card's (redwas()). Nothing when none.
+lintkept() { local pb=''; [ -z "$from" ] || { pb=$fromk/$from.body; [ -e "$pb" ] || pb=$CARDS/$from.body; }
+  [ -n "$pb" ] || [ "$n" != 0 ] || { pb=$(prior 0 "$(redwas "$c")") && pb=$(jq -r --arg cs "$CARDS" 'select(.card != "") | if .kept != "" then .kept else $cs end + "/\(.card).body"' <<<"$pb"); } || pb=''; printf '%s' "$pb"; }
 # Whether the `Visible change approved:` lines of an issue ($2, its json) are those of the kept body ($1, a .body file),
 # in order, word for word. keptway() only counts them, so a condition edited in a line that was there shows only here.
 sameyes() { # <kept body file> <issue json>

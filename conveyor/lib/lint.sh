@@ -567,10 +567,11 @@ lintpolicyhunks() { # <worktree> <base> <path> <width>
 }
 # Whether the owner's yes covers the policy diff hashed <hash> (lintpolicy()'s `<hash> <widths>`; the hashes alone are
 # compared): the card that stopped for it kept that hash in its <kept body file> (policy), and the issue now holds more
-# approval lines than that body did. A yes covers one diff: a change to a policy file after it gives another hash.
+# approval lines than that body did, or than its policyyes says the stop's body did (a body a later card kept,
+# keepbody(), lib/cardland.sh). A yes covers one diff: a change to a policy file after it gives another hash.
 lintyes() { # <issue json> <kept body file> <hash>
   [ -n "$3" ] && jq -en --argjson now "$1" --slurpfile was "$2" --arg h "$3" "$SEE"'
-    ($was[0] | objects) as $w | ($w.policy | split(" ")[0]) == ($h | split(" ")[0]) and ($now | approvals) > ($w | approvals)' >/dev/null 2>&1
+    ($was[0] | objects) as $w | ($w.policy | split(" ")[0]) == ($h | split(" ")[0]) and ($now | approvals) > ($w | if .policyyes == null then approvals else .policyyes | numbers end)' >/dev/null 2>&1
 }
 # The brief's # Lint section, with the rule Lint check on and a pack that sets lint commands; nothing otherwise. Given
 # the worktree, it writes the section's lint command line to <worktree>.briefs/lint.cmd (lintstop.sh), else removes it.
