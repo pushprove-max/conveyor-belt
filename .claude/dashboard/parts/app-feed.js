@@ -499,9 +499,13 @@
     putY = window.scrollY;
   }
   // After the arrange() that arrangeSoon() and the head draw that headSoon() queued: a frame asked for later runs after
-  // them in the same frame.
+  // them in the same frame. The events of one version ask for one frame, not one each: the place is put back once.
+  let placeQueued = false;
   function putPlaceSoon() {
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(putPlace); else putPlace();
+    if (typeof window.requestAnimationFrame !== 'function') { putPlace(); return; }
+    if (placeQueued) return;
+    placeQueued = true;
+    window.requestAnimationFrame(() => { placeQueued = false; putPlace(); });
   }
   // The inner scroll of each panel body scrolled down, held for one round's draws and put back as they end, before the
   // next frame, so no scroll of the reader's own comes in between: [{ p, y }, ...]. A body whose new content is

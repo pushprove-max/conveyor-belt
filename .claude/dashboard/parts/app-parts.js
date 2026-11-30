@@ -108,6 +108,24 @@
     return n;
   }
   function marked(box) { Array.from(box.children).forEach(mark); return box; }
+  // A part drawn anew (f, in place of o) keeps the folds the reader left open in o: each open <details> of o, the part
+  // itself or one in it, opens the one of f at the same place: the same path of tags and classes down from the part,
+  // each step the same place among its parent's children of that tag and classes (the second "track-detail" of o is
+  // the second of f). A fold that is in o and not in f (a part drawn after the patch) moves no other fold's place.
+  // Needs you's "Every step" in a row whose times a new Time drew again.
+  function keepOpen(o, f) {
+    const placeOf = (n, top) => {
+      const path = [];
+      for (let x = n; x !== top; x = x.parentElement) {
+        const same = Array.from(x.parentElement.children).filter((y) => y.tagName === x.tagName && y.className === x.className);
+        path.unshift(`${x.tagName}.${x.className}#${same.indexOf(x)}`);
+      }
+      return path.join('/');
+    };
+    const folds = (n) => [n, ...n.querySelectorAll('details')].filter((d) => d.tagName === 'DETAILS').map((d) => [placeOf(d, n), d]);
+    const open = new Set(folds(o).filter(([, d]) => d.open).map(([k]) => k));
+    folds(f).forEach(([k, d]) => { if (open.has(k)) d.open = true; });
+  }
   // The kept part o of text alone shows the text of f. A card's title (TITLES) is drawn as a finding on f first (f is
   // not on the page), and o takes f's parts node by node: a chip or place drawn the same stays, a text has its new
   // words, and another part is put in its place. So a kept title that is a finding is never drawn anew (#1936).
@@ -133,7 +151,7 @@
       if (o && o.made !== f.made) {
         if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
         else if (o.shell === f.shell && o.matches('.row-main')) { renew(o, f); o.made = f.made; }
-        else { o.replaceWith(f); o = f; }
+        else { keepOpen(o, f); o.replaceWith(f); o = f; }
       } else if (!o) {
         if (prev) prev.after(f); else box.prepend(f);
         o = f;

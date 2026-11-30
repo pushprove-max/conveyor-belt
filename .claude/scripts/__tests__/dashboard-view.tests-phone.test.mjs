@@ -11,11 +11,36 @@ import { fileURLToPath } from 'node:url';
 const css = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../dashboard/app.css'), 'utf8')
   .replace(/\/\*[\s\S]*?\*\//g, '');
 
-// The declarations of every rule whose selector list names `sel` exactly, merged in order (a later one wins).
+// A phone's width in px. These cases read the rules that apply at it.
+const PHONE = 390;
+// Each style rule of app.css with the at-rules it sits in: [{ sels, body, at: ['@media (max-width: 700px)', ...] }].
+const rules = (() => {
+  const out = [], at = [];
+  let sels = null;
+  for (const [, text, ch] of css.matchAll(/([^{}]*)([{}])/g)) {
+    if (ch === '{') { if (text.trim().startsWith('@')) at.push(text.trim()); else sels = text; }
+    else if (sels !== null) { out.push({ sels, body: text, at: [...at] }); sels = null; }
+    else at.pop();
+  }
+  return out;
+})();
+// Whether at-rule q holds on a phone. Only the shapes known here are read: a @media or @container of (min-width: Npx)
+// and (max-width: Npx) parts joined by "and" (a container is taken as the phone's width), and a @media of
+// prefers-color-scheme: dark or prefers-reduced-motion: reduce (a phone at its default: no). Any other throws with it.
+function holds(q) {
+  const m = /^@(media|container)(?: [a-z-]+)? (.+)$/.exec(q);
+  if (m && m[1] === 'media' && /^\((prefers-color-scheme: dark|prefers-reduced-motion: reduce)\)$/.test(m[2])) return false;
+  const parts = m ? m[2].split(' and ').map((p) => /^\((min|max)-width: (\d+)px\)$/.exec(p)) : [null];
+  if (parts.some((p) => !p)) throw new Error(`app.css: an at-rule these cases cannot read: ${q}`);
+  return parts.every(([, k, n]) => (k === 'min' ? PHONE >= Number(n) : PHONE <= Number(n)));
+}
+// The declarations on a phone of every rule whose selector list names `sel` exactly, merged in order (a later one
+// wins): a rule in an at-rule that does not hold on a phone is left out.
 function decls(sel) {
   const out = {};
-  for (const [, sels, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  for (const { sels, body, at } of rules) {
     if (!sels.split(',').map((s) => s.trim()).includes(sel)) continue;
+    if (at.some((q) => q.startsWith('@keyframes')) || !at.every(holds)) continue;
     for (const d of body.split(';')) {
       const i = d.indexOf(':');
       if (i > 0) out[d.slice(0, i).trim()] = d.slice(i + 1).trim();
@@ -57,6 +82,7 @@ const HOLDS = {
   '.tests-overview': 'the Overview of an opened row: the diagnosis, .tests-acts, the tiles and the latest events',
   '.tests-acts': 'the actions of a row, .tests-preview and .tests-box',
   '.tests-box': 'the progress output, <pre class="tests-out">',
+  '.tests-debug-cols': 'a debug run\'s reports, each a .tests-box with its diff in a <pre>',
   '.tests-preview': 'the text fields of an issue, a close or a case kept off',
   '.tests-rule': 'the fields of one auto-file rule',
 };
