@@ -491,12 +491,12 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
 # picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
-  local issues=${3:-} n card l again c u m f RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY=''
+  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY=''
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
   [ -z "$issues" ] || { adopt "$issues" && rehold "$issues"; } || return 1
-  [ "$(state "$c" "${2:-}")" = running ] || return 0
+  s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh)
   # The accounts changed since the loop read the record: its reading is another account's; the next turn reads again.
   # The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }

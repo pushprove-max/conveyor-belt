@@ -35,7 +35,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    prints the path of the draft. If the draft still breaks a rule
    of the style, the command says so, and a note at the top of the draft lists the lines the check refuses, with
    their line numbers in the draft as saved. Delete that note when you fix the lines. The head of `main` on GitHub has no notes yet, so no suite runs.
-   A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. When the card has
+   A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. The notes card runs
+   while the belt is paused (`conveyor.sh control pause`), and it is the only card that does. `conveyor.sh control stop`
+   stops it too. The usage guard (`conveyor.sh control guard`), the free disk floor (`tunables.minFreeDiskGb` in the
+   pack) and the lanes (`conveyor.sh control lanes`) still hold it, as they hold every card. When the card has
    landed, its commit is in the commit that step 4 tests and no other card is open, `release-prep` starts again by itself, as
    `conveyor.sh serve` sees it, and goes on to step 4. A push still owed holds it. With Land as `pr` and the rule
    Merge PR set to `button` or `idle`, it waits until the pull request is merged. A draft that still breaks the style

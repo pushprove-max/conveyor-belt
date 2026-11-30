@@ -229,3 +229,36 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
     echo "conveyor: you released a new text of #$n while the same-file check ran; no card starts in this turn, and the next turn picks from that text" >&2
   done <<<"$x"
 }
+# The notes card a pause lets through: the card release-prep started that the project's release record waits on (state
+# waiting, ended, not started again or stopped, notes.card: relnoteswait(), lib/fulltest.sh). Prints its id, or nothing
+# when no record is there or it waits on no notes card. A record that is not a JSON object, or that waits on notes with
+# no card id, fails, and the log names the file: the pause then holds every card.
+pausenotes() {
+  local f=$CARDS/release/run.json r
+  [ -e "$f" ] || return 0
+  r=$(jq -r 'if type != "object" then error("not an object") else . end
+    | select(.step == "release-prep" and .state == "waiting" and (.ended | type) == "string" and .restarted == null and .waitStopped == null and .notes != null)
+    | .notes.card | if type == "string" and test("^[!-~]+$") then . else error("no card id") end' "$f" 2>/dev/null) \
+    || { echo "conveyor: the release record $f could not be read as a release that waits on its notes card; the pause holds every card" >&2; return 1; }
+  printf '%s' "$r"
+}
+# pick()'s pick (lib/pick.sh) while the control record says paused (`control pause`; a stop, a guard or a full disk
+# holds every card): the notes card of the release under way (pausenotes()) alone, by the pick of the cards with no
+# GitHub issue (testpick(), lib/testaction.sh) under a release limit of that one card. Every other card waits, so a
+# release started on a paused belt gets its notes with no resume (#1986). A `pick retried` takes none, as it takes no
+# card with no issue when the loop runs. The guard and the disk floor hold it as they hold a running loop's pick: the
+# record read as if it ran (state(), lib/control.sh). The lanes hold it too: below the cap (LANESHELD), with lanes that
+# have kinds, it starts only on a free lane that takes its kind (lanejq(), lib/cardlanes.sh). PAUSEONLY tells testpick()
+# to write nothing for the other cards (no card given back, no part blocked): they wait as the pause says.
+pausepick() { # <control record> <the reading's percent> <retried or "">
+  local k l r on='' of='' take=''
+  [ -z "${3:-}" ] && [ -z "${BEYOND:-}" ] && k=$(pausenotes) && [ -n "$k" ] || return 0
+  [ "$(state "$(jq -c 'del(.mode)' <<<"$1")" "${2:-}")" = running ] || return 0
+  r=$(jq -cn --arg k "$k" '{issues: [], cards: [$k]}') || return 1
+  if [ -n "${LANESHELD:-}" ]; then
+    k=$(PAUSEONLY=1 RELONLY=$r TCPROBE=1 testpick '[]') && l=$(lanejq "$1" "$LANESHELD" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")") \
+      && of=$(jq -c .of <<<"$l") && k=$(jq -r .narrow <<<"$l") || return 1
+    [ "$k" != true ] || { on=1; take=" $(jq -r '.take | join(" ")' <<<"$l") "; }
+  fi
+  PAUSEONLY=1 RELONLY=$r LANEON=$on LANEOF=$of LANETAKE=$take testpick '[]'
+}
