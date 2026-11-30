@@ -87,16 +87,20 @@ standingon() { # <kind>: 0 when the pack turns that kind on
   local s_; packget auto.standing s_ && jq -e --arg k "$1" 'index($k) != null' <<<"$s_" >/dev/null
 }
 # <kind> <what was done>: the act's row in the ruling log, as ruling-log.sh writes a row (its id, utc, time; source
-# "standing", kind, the act as its answer, pick "standing"), under the log's own lock. Prints the row's id.
-standinglog() {
+# "standing", kind, the act as its answer, pick "standing"), under the log's own lock. Prints the row's id. With a third
+# word "engine" (the engine's own log of a follow-up it let through, fufile()), the row has by "engine": the Foreman's
+# stop check (foreman/stop.sh) takes no such row for an act on a blocked card, as its answer quotes findings, which can
+# name any card.
+standinglog() { # <kind> <what was done> [engine]
   local rl pre now stamp utc time id row
   rl=$(rulingslog) && [ -n "$rl" ] || { echo "conveyor: the ruling log cannot be named, so the $1 act was not logged" >&2; return 1; }
   pre=$(bash -c '. "$1" && rulings_prefix' _ "$HERE/../.claude/hooks/lib/rulings.sh") || { echo "conveyor: the host file's rulingPrefix is not letters and digits, so the $1 act was not logged" >&2; return 1; }
   now=$(date +%s); printf -v stamp '%(%Y%m%d-%H%M%S)T' "$now"; printf -v time '%(%Y-%m-%d %H:%M:%S %Z)T' "$now"
   utc=$(TZ=UTC printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$now")
   id=$pre-$stamp-s-$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
-  row=$(jq -cn --arg id "$id" --arg utc "$utc" --arg time "$time" --arg k "$1" --arg w "$2" \
-    '{id: $id, utc: $utc, time: $time, source: "standing", kind: $k, question: null, answer: $w, pick: "standing"}') || return 1
+  row=$(jq -cn --arg id "$id" --arg utc "$utc" --arg time "$time" --arg k "$1" --arg w "$2" --arg by "${3:-}" \
+    '{id: $id, utc: $utc, time: $time, source: "standing", kind: $k, question: null, answer: $w, pick: "standing"}
+      + (if $by == "" then {} else {by: $by} end)') || return 1
   mkdir -p "${rl%/*}" 2>/dev/null
   { { flock -w 10 9 && printf '%s\n' "$row" >&9; } 9>>"$rl"; } 2>/dev/null || { echo "conveyor: the ruling log $rl could not be written, so the $1 act was not logged" >&2; return 1; }
   printf '%s\n' "$id"

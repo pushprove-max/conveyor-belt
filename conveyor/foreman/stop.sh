@@ -306,7 +306,8 @@ fi
 # "not yet reported" line: the ref before the first " is blocked since "), needs, since it
 # blocked, a change of its state (health no longer holds it blocked as the line says: lib.sh blocked_now and FRESH),
 # an act logged under a standing kind (a row of a ruling log written at or after the block time health gives, and not
-# marked void) or an AskUserQuestion of this turn whose one question names it and whose result is no error (one a hook
+# marked void, nor the engine's log of a follow-up it let through, which quotes findings that can name any card:
+# lib.sh ACTROW) or an AskUserQuestion of this turn whose one question names it and whose result is no error (one a hook
 # denied never reached the owner). The lines are read from last-wake.txt (the text the waiter relayed) only in a turn
 # that the wake opens: a meta entry (the waiter's hook feedback, which no owner types) that holds W, and only for a
 # project this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another
@@ -375,8 +376,8 @@ if [ -n "$LEFT" ]; then
     any(.[] | strings; ($c != "" and word($c | esc))
       or ($n != "" and (word("(?<!/)" + ($r | esc) + "(?:'\''s)?(?:\\s+issue)?\\s*#" + $n)
         or ($g != "" and test("(?:^|[^A-Za-z0-9._/-]|://[A-Za-z0-9.-]+/)" + ($g | esc) + "(?:#|/issues/)" + $n + "(?![0-9])"; "i")))))'
-  # This Foreman's own ruling log, read once: rows of an act not marked void, {utc, answer}.
-  MINE=$(jq -cRs '[split("\n")[] | fromjson? | objects | select(.source == "standing" and .void != true) | {utc, answer}]' "$FD/rulings.jsonl" 2>/dev/null) || MINE='[]'
+  # This Foreman's own ruling log, read once: rows of an act (lib.sh ACTROW), {utc, answer}.
+  MINE=$(jq -cRs '[split("\n")[] | fromjson? | objects | '"$ACTROW"' | {utc, answer}]' "$FD/rulings.jsonl" 2>/dev/null) || MINE='[]'
   declare -A ACTS=() SLUG=()
   # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
   WT=$(p_mtimes "$FD/last-wake.txt" | jq -Rr 'split(" ")[0] | tonumber | todate' 2>/dev/null) || WT=''

@@ -411,16 +411,16 @@ engine_at() {
   printf 'cd %q && if jq -e ".plugin == null" .conveyor/project.json >/dev/null 2>&1; then e=$PWD/conveyor/conveyor.sh; else p=$(if jq -e .plugin.follow .conveyor/project.json >/dev/null 2>&1; then jq -er %q .git/conveyor-engine.json; else jq -er %q .conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi' \
     "$1" '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))'
 }
-# hostacts <main>: the acts logged under a standing kind (lib/standing.sh standinglog) in the ruling log of the
-# record's host, where ask runs, one JSON line each, {utc, answer}; a row marked void is left out. The engine ask runs
-# there names the log (its .claude/hooks/lib/rulings.sh rulings_log, as its `auto act` does), and the log is read as it
-# is, by no command of that engine, so an engine pinned before this hook read acts gives them too. Nothing when the
-# log is not there.
+# ACTROW (jq, for hostacts and stop.sh): a standing act's row (lib/standing.sh standinglog), not void, and not the engine's
+# log of a follow-up (lib/fufile.sh: its findings can name any card), by "engine" or, from an older pin, unmarked.
+ACTROW='select(.source == "standing" and .void != true and .by != "engine" and ((.kind == "review-followup" and (.answer | type == "string" and test(" was not held: [^:]* only files of that card.s change: "))) | not))'
+# hostacts <main>: the acts (ACTROW) in the ruling log of the record's host, where ask runs, one JSON line each, {utc,
+# answer}, read as it is (rulings.sh rulings_log), so an older pinned engine's acts count too. Nothing with no log.
 hostacts() {
   local cmd
   printf -v cmd '%s && CONVEYOR_MAIN=%q bash -c %q _ "$e"' "$(engine_at "$1")" "$1" \
     '. "${1%/conveyor/conveyor.sh}/.claude/hooks/lib/rulings.sh" && l=$(rulings_log) && [ -n "$l" ] && { [ ! -e "$l" ] || cat -- "$l"; }'
-  ASK_LIMIT=10 askrun "$cmd" | jq -cR 'fromjson? | objects | select(.source == "standing" and .void != true) | {utc, answer}'
+  ASK_LIMIT=10 askrun "$cmd" | jq -cR "fromjson? | objects | $ACTROW | {utc, answer}"
 }
 # renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
 # cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE

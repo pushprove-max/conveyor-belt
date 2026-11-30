@@ -32,7 +32,9 @@ fufile() { # <card> <issue json> <review file> <group> <from> <index>...
 
 Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$from}"
   [ "$grp" != held ] || hold=1
-  # The standing yes of review-followup: the count of the findings it let through, and each of them (frf).
+  # The standing yes of review-followup: the count of the findings it let through, and each of them (frf). Logged as
+  # the engine's (standinglog engine): a finding's text can name a blocked card, and the Foreman's stop check reads no
+  # engine row as an act on one.
   local sl="its finding names"; [ $# = 1 ] || sl="its $# findings name"; [ "$fre" = $# ] || sl="$fre of its $# findings name"
   sl="was not held: $sl only files of that card's change: $frf"
   if [ -n "$nocard" ]; then
@@ -58,12 +60,12 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
     # The standing yes is logged once the card exists, so the line names its id. One that cannot be logged holds the
     # card (testcardact(), lib/testcardact.sh), as an issue is held below: no pick takes it first, as it waits on its
     # parent card (<card>), which lands only after this.
-    [ "$fre" = 0 ] || standinglog review-followup "card $id, a follow-up of $pn (card $c), $sl" >/dev/null 2>&1 \
+    [ "$fre" = 0 ] || standinglog review-followup "card $id, a follow-up of $pn (card $c), $sl" engine >/dev/null 2>&1 \
       || { . "$HERE/lib/testcardact.sh" && out=$(testcardact hold "$num" 2>&1 >/dev/null); } \
       || { unfile "$n" "$r"; echo "a follow-up that changes a pipeline file could not be held, so nothing landed (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
     return 0
   fi
-  [ "$fre" = 0 ] || standinglog review-followup "#$num, a follow-up of $pn (card $c), $sl" >/dev/null 2>&1 || hold=1
+  [ "$fre" = 0 ] || standinglog review-followup "#$num, a follow-up of $pn (card $c), $sl" engine >/dev/null 2>&1 || hold=1
   [ -z "$hold" ] || out=$(locked control hold "$num" 2>&1 >/dev/null) \
     || { unfile "$n" "$r"; echo "a follow-up that changes a pipeline file could not be held, so nothing landed (finding: ${ff[$1]:0:200}): ${out:0:400}"; return 1; }
   [ "$grp" != rl ] || out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$num" 2>&1 >/dev/null) \

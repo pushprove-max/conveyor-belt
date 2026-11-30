@@ -141,13 +141,18 @@ t_standingfupart() {
   [ "$(jq -c .held "$ST/control.json")" = '[]' ] || fail "the follow-up of a finding on docs/x.md and one on a.txt alone was held: $(jq -c .held "$ST/control.json")"
   [ "$(jq -r 'select(.source == "standing") | .answer' "$CONVEYOR_RULING_LOG")" = "#100101, a follow-up of #7 (card c1-7), was not held: 1 of its 2 findings name only files of that card's change: F2: [P1] a.txt:2 the new line is wrong" ] \
     || fail "the log of the follow-up of a finding on docs/x.md and one on a.txt alone does not count 1 of 2 and name F2: $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
+  # Bug: the row was not marked the engine's, so the Foreman's stop check (foreman/stop.sh) took it for an act on any
+  # blocked card a quoted finding cites (foreman/stop-blocked.test.sh t_fake shows that check skips a row by "engine").
+  [ "$(jq -r 'select(.source == "standing") | .by' "$CONVEYOR_RULING_LOG")" = engine ] \
+    || fail "the log of the follow-up of the findings on docs/x.md and a.txt is not by \"engine\": $(cat "$CONVEYOR_RULING_LOG" 2>&1)"
 }
-# Bug: the log of a follow-up card with no GitHub issue did not name the card's id.
+# Bug: the log of a follow-up card with no GitHub issue did not name the card's id, or was not marked by "engine".
 t_standingfucard() {
   local id
   stfu '["review-followup"]' '[]' "$STFU2" card
   id=$(jq -r '[.cards[] | .id] | if length == 1 then .[0] else "not one card: \(.)" end' "$ST/testactions/cards.json")
   [ "$(jq -r 'select(.source == "standing") | .answer' "$CONVEYOR_RULING_LOG")" = "card $id, a follow-up of #7 (card c1-7), $STFU2LOG" ] \
+    && [ "$(jq -r 'select(.source == "standing") | .by' "$CONVEYOR_RULING_LOG")" = engine ] \
     && [ "$(jq -c '[.cards[] | .held // false]' "$ST/testactions/cards.json")" = '[false]' ] \
     || fail "the follow-up card $id of the findings \"$STFU2\" was held, or its log does not name it: $(cat "$CONVEYOR_RULING_LOG" 2>&1) $(cat "$ST/testactions/cards.json")"
 }

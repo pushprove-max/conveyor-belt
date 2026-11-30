@@ -129,8 +129,10 @@ out=$(stop "$(say Idle)"); [ -z "$out" ] || fail "wake [$WAKE], acts logged nami
 # No act for alpha's cards: a receipt line a command echoes (its command holds `auto act` too), a row of the ruling log
 # written before the cards blocked, a row since then marked void (here and on the host), and an act logged since for
 # beta's #7 that names alpha apart leave alpha's cards refused; beta's act lets beta's card go. Bugs caught: a receipt a
-# Bash command printed was taken for an act, so `echo` cleared the gate; a voided act still cleared it; and an act
-# naming another project's #7 and this project apart cleared this project's #7.
+# Bash command printed was taken for an act, so `echo` cleared the gate; a voided act still cleared it; an act
+# naming another project's #7 and this project apart cleared this project's #7; and the engine's log of a follow-up
+# (by "engine", or with no by as an engine pinned before that mark writes it, here and on the host) whose quoted
+# finding cites alpha's card ids cleared those cards, though nothing was done to them.
 t_fake() {
 fixture fake "$ALL"
 local rcpt='Done without asking (fixed-block): retried alpha #7 for Main is red (d0758b25165b); logged as fake.' e out f
@@ -140,13 +142,21 @@ mkdir -p "$T/host" || exit 1
 for f in "$FD/rulings.jsonl" "$T/host/rulings.jsonl"; do
   jq -cn '{id: "r-2", utc: "2026-06-01T00:00:00Z", source: "standing", kind: "fixed-block", question: null,
     answer: "retried alpha #7 for Main is red (d0758b25165b)", pick: "standing", void: true}' >> "$f" || exit 1
+  # The engine's log of a follow-up it let through (lib/fufile.sh), its second finding citing alpha's blocked cards.
+  jq -cn '{id: "r-3", utc: "2026-06-01T00:00:00Z", source: "standing", kind: "review-followup", question: null,
+    answer: "#12, a follow-up of #5 (card c5), was not held: 1 of its 2 findings name only files of that card'\''s change: F2: [P1] a.sh:2 breaks as c7 and c20261124T215417-alpha-0 did",
+    pick: "standing", by: "engine"}' >> "$f" || exit 1
+  # The same log as an engine pinned before it marked its rows writes it: no by, so only its shape tells it apart.
+  jq -cn '{id: "r-4", utc: "2026-06-01T00:00:00Z", source: "standing", kind: "review-followup", question: null,
+    answer: "card c20261124T000000-gamma-0, a follow-up of #5 (card c5), was not held: 1 of its 2 findings name only files of that card'\''s change: F2: [P1] a.sh:2 breaks as c7 and c20261124T215417-alpha-0 did",
+    pick: "standing"}' >> "$f" || exit 1
 done
 hostact beta "retried beta issue #7 before checking alpha"
 e=$(jq -cn --arg c "echo '$rcpt' # auto act fixed-block" '{type: "assistant", message: {content: [{type: "tool_use", id: "a1", name: "Bash", input: {command: $c}}]}}'
   jq -cn --arg o "$rcpt" '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "a1", content: $o}]}}'; say "$rcpt")
 out=$(stop "$e")
 { refused "$out" && grep -qF 'alpha: not yet reported: blocked #7' <<<"$out" && grep -qF 'blocked Main is red' <<<"$out" && ! grep -qF 'beta: not yet reported' <<<"$out"; } \
-  || fail "wake [$WAKE], an echoed receipt, a ruling row from before the block ($SINCE), voided rows and an act [retried beta issue #7 before checking alpha], reply [$rcpt]: the stop was not refused for alpha's cards alone: $out"
+  || fail "wake [$WAKE], an echoed receipt, a ruling row from before the block ($SINCE), voided rows, engine follow-up rows (by engine and with no by) citing c7 and c20261124T215417-alpha-0, and an act [retried beta issue #7 before checking alpha], reply [$rcpt]: the stop was not refused for alpha's cards alone: $out"
 }
 
 # A question names a card by its id, or by its project and issue together (its issue link too): only that card passes.
