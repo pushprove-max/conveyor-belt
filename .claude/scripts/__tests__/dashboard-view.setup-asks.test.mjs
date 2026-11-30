@@ -89,11 +89,47 @@ test('Setup asks: a preset gives values only for the two new rules', async () =>
   keeps(w, 'Review from the preset Other');
 });
 
-// Bug it catches (the path of the live case, traced in jsdom on the Board before this fix over the record's shape: a
-// Review of the two sends no Land as, Merge PR or Start, with None or any preset): a snapshot read while the record
-// named no rule confirmed opened the box on every rule, and a preset whose Start is Held (here Other) was picked; the
-// record read next confirmed all but the two new ones, yet the open box kept asking every rule, and Next through its
-// steps sent `start held` and `land-as default` (the pack's main) over the owner's Queue and Pull request.
+// The live record's onboarded.rules as its Finish wrote them, in order (the engine then kept the list sent, as sent):
+// names the Rules tab no longer draws (wholeSuite, split-donewhen) come from the record read at Finish, and the two new
+// rules are last. Finish sends the record's list less the rules the box asks, then the rules it asks.
+const LIVE = ['build', 'never', 'land-as', 'push', 'push-check', 'dep-guard', 'start', 'wholeSuite', 'builder', 'reviewer',
+  'judge', 'account', 'review-account', 'cap', 'guard', 'visible', 'split', 'split-donewhen', 'split-files', 'split-areas',
+  'split-chars', 'pick', 'healsdays', 'pr-merge', 'pushbatch', 'lint', 'serena', 'lanes', 'atonce', 'suite-mode', 'suite',
+  'failfast', 'teststep', 'teststeponly', 'testskip', 'cardusd', 'issueusd', 'standing-asked-fix', 'standing-review-followup',
+  'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues',
+  'followupissues', 'releaseissues', 'splitissues', 'flakyheld', 'start-collaborator', 'docsweeps', 'followupdepth', 'harmbatch'];
+const inLive = (ks) => ks.filter((k) => LIVE.includes(k));
+
+// Bug it catches: the live case's setup was taken for a Review that changed Land as and Start. A Review on the live
+// record's list, the two new rules not yet confirmed, sends no Land as, Merge PR or Start, and its Finish writes the
+// live record's list in its order. Rows the record predates count as confirmed, so the box asks only the two.
+test('Setup asks: a Review on the live record\'s list sends none of the three and writes that list in its order', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap({ at: AT, rules: LIVE.filter((k) => !NEW.includes(k)).concat(ROWS.filter((k) => !LIVE.includes(k))) }));
+  open(w);
+  assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set');
+  const sends = await finish(w);
+  assert.deepEqual(sends.filter((b) => ['land-as', 'pr-merge', 'start'].includes(b.action)), [], `Review on the live list sent: ${JSON.stringify(sends)}`);
+  assert.deepEqual(inLive(sends.find((b) => b.action === 'onboarded').args), LIVE, 'Finish writes the live record\'s list in its order');
+});
+
+// Bug it catches: the live record was taken for the Finish of a box opened on every rule (the path of the next test).
+// Such a box's Finish writes the rules in the Rules tab's order, Follow-up depth before Never, which the live record
+// does not have: the box that wrote it asked only the two new rules.
+test('Setup asks: a box opened on every rule writes onboarded in another order than the live record', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap({ at: AT, rules: [] }));
+  assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
+  const ob = inLive((await finish(w)).find((b) => b.action === 'onboarded').args);
+  assert.ok(ob.indexOf('followupdepth') < ob.indexOf('never'), `the box on every rule writes the Rules tab's order: ${JSON.stringify(ob)}`);
+  assert.notDeepEqual(ob, LIVE, 'the box on every rule does not write the live record\'s list');
+});
+
+// Bug it catches: a snapshot read while the record named no rule confirmed opened the box on every rule, and a preset
+// whose Start is Held (here Other) was picked; the record read next confirmed all but the two new ones, yet the open
+// box kept asking every rule, and Next through its steps sent `start held` and `land-as default` (the pack's main) over
+// the owner's Queue and Pull request. A path the old Board had, but not the live case's: its Finish would have written
+// another list than the live record holds (the test above).
 test('Setup asks: a box opened on every rule asks only the new ones once the record confirms the rest', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: [] }));
