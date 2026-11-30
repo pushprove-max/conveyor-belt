@@ -753,8 +753,8 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # Dependencies. An issue body may hold lines `Depends on: #N` (several on a line, each with its own #, split by spaces or commas); `owner/repo#N`
 # there names issue N of another repository (farneeds, as "owner/repo#N"), and `repo #N` (a name with a letter, `3d-tools` too, spaces, then #N: depref, deprepo)
 # issue N of this repository's owner's repo (as "repo #N"), never this one's #N. baddeps is each such line that names no #N, or that keeps
-# a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`): the pick does not take that issue (upnext.jq), and
-# its rule names the line. openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open,
+# a digit or a # once its #N are taken out (`Depends on: # 12 13`, `Depends on: #12 13`, `repo #12oops`: a #N with a letter
+# or _ right after it is no #N): the pick does not take that issue (upnext.jq), and its rule names the line. openissues() asks GitHub for the state of each and keeps it on the issue as far: {"owner/repo#N": {open,
 # error}}; one with no state kept, or one that could not be read (error: what gh said), counts as open.
 # An issue waits while any issue it depends on is open, and while any follow-up Conveyor filed from one
 # of them is open, and theirs through the chain (a card is not built on work whose known
@@ -772,7 +772,7 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # waitsof($fc; $open; $done) is waits with what it reads of the lines worked out once for every issue: $fc the lines that name follow-ups, $done landed($cards);
 # graph reads it so, and cyclesof($g) is cycles of a graph made already. Worked out again for each open issue, they were most of a snapshot's time on a long history.
 # shellcheck disable=SC2034 # used in lib/issues.sh, lib/pick.sh, lib/run.sh, lib/snapshot.sh, lib/views.sh and lib/control.sh
-DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[ \\t]+"; def depref: "(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|\(deprepo))?#([0-9]+)";
+DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[ \\t]+"; def depref: "(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|\(deprepo))?#([0-9]+)(?![A-Za-z0-9_])";
   def deprefs: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan(depref)];
   def baddeps: [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | sub("^\\s+"; "")
     | select((test("#[0-9]") | not) or (sub("^Depends on:"; "") | gsub(depref; "") | test("[0-9#]")))];

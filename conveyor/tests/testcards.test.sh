@@ -457,6 +457,15 @@ t_nifar() {
   fx_in 'locked testpick "[]"'
   [ "$(cat "$T/$CASE/run.out")" = "$id 0 false" ] || fail "the pick did not take the Foreman order $id once other/repo#600 closed: $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: a card with `Depends on: conveyor-belt #1993oops` was picked at once, as depref no longer reads
+# `#1993oops` as #1993 and testpick() did not hold a card for a line that is not a list of #N (baddeps), as upnext() does.
+t_nibaddep() {
+  nisetup foremanissues; local id
+  loop card 'Add a Rules row' $'Make it so.\n\nDepends on: conveyor-belt #1993oops' > /dev/null 2>&1 || fail "card with a bad Depends on line failed"
+  id=$(jq -r '.cards[0].id' "$(nicards)"); loop control release "$id" > /dev/null || fail "control release $id failed"
+  fx_in 'locked testpick "[]"'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the Foreman order $id (Depends on: conveyor-belt #1993oops): $(cat "$T/$CASE/run.out")"
+}
 
 # Bug it catches: a run limited to an issue (run --only 7) left the review follow-ups and the split parts of that issue
 # queued, as the pick took no card with no issue under --only. It takes the cards that follow up the issues it names, and
