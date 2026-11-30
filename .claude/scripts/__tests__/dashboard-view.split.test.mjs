@@ -42,14 +42,15 @@ test('Rules: Split large issues, unset, is not sent to an engine that does not k
 });
 
 // Bug this guards: the setup (#250) asks every project rule, and it left Split large issues unasked. Its default,
-// On, is shown selected until the rule is set, whatever the record holds, and that choice sends it.
+// On, is shown selected until the rule is set, whatever the record holds, and that choice sends it. It is asked on
+// the first step, Which issues to build, with the other rows of that Rules group the record holds.
 test('Setup: a project not yet onboarded is asked Split large issues, with On as its default', async () => {
   const w = boot({ tab: 'rules' });
   const d = rules('off');
   d.panels.rules.data.control.onboarded = null;
   deliver(w, d);
   const box = w.document.getElementById('onboard');
-  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule), ['build', 'never', 'split']);
+  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-body .rules-row'), (r) => r.dataset.rule), ['build', 'never', 'start', 'dep-guard', 'split']);
   assert.equal(act(box, 'onboard-default-split').textContent, 'default: On');
   assert.equal(act(box, 'split-on').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(box, 'split-on').click()), [{ action: 'rules', args: ['split=on'], repo: 'sample' }]);

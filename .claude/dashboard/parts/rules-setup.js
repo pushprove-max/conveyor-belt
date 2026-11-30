@@ -261,6 +261,11 @@
     ks.filter(held).forEach((x) => { if (x.startsWith('rules.')) to.rules[x.slice(6)] = r[x.slice(6)]; else to[x] = set[x]; });
     if (pair !== undefined) to.rules[k] = pair;
     const src = onbInForce(to, S.d);
+    // Test step and Only the Test step runs tests, when p holds one of them and not the other, are a pair p breaks:
+    // the rule p does not hold is this project's own value here (onbDefault's record is c), and its own row sends the
+    // value that goes with p's (onbPresetPair). So onbCopyOf's check of a pair the source picked on together reads that
+    // value. Skip the Test step has no such row: this project's value stays, and the check keeps p's rule unoffered.
+    ['teststep', 'teststeponly'].forEach((x) => { const v = x === k || own(r, x) ? undefined : onbPresetPair(x, r, c); if (v !== undefined && v !== null) src.rules[x] = v; });
     ['pushCheck', 'landAs', 'prMerge'].forEach((x) => { if (own(to, x) && to[x] === null) src[x] = null; });
     return onbCopyOf(k, src, c, d);
   }
