@@ -412,14 +412,13 @@ desktopbundle() {
 # and the files in .conveyor/reporters/ (progresswire() writes them), those git tracks there and that are gone from
 # the disk taken out; other changes in the checkout,
 # staged or not, are left as they are. The commit is "Add the Conveyor pack" when the default branch has no
-# pack yet, else "Update the Conveyor pack"; it is pushed to the pack's remote when the control record's rule "Push
-# when a card lands" (rules.push) is on; no commits nothing and says the pack stays on this machine. With the default
-# branch not checked out, or a conflict in the pack, it says so, asks nothing and commits nothing (exit 1). A push
-# that takes more than PACK_PUSH seconds is stopped: the commit stays, and it says so (exit 1).
-# CONVEYOR_PACK_PUSH, when set, is used in place of the 30 s limit (the tests' seam).
-PACK_PUSH=${CONVEYOR_PACK_PUSH:-30}
+# pack yet, else "Update the Conveyor pack"; when the control record's rule "Push when a card lands" (rules.push) is
+# on, it is pushed to the pack's remote in the background, and pack-commit returns at once, naming the push's log
+# ($PUSHLOGS/<UTC time>-pack-<pid>.log); a push that fails leaves the commit, and main's next push takes it. no commits
+# nothing and says the pack stays on this machine. With the default branch not checked out, or a conflict in the
+# pack, it says so, asks nothing and commits nothing (exit 1).
 packcommit() {
-  local f=.conveyor/project.json st on msg out rc o p x
+  local f=.conveyor/project.json st on msg out o x
   local -a fs
   [ $# -le 1 ] && [[ ${1-ask} =~ ^(ask|yes|no)$ ]] || { echo "usage: conveyor.sh setup pack-commit [yes | no]" >&2; return 2; }
   # The pack's size entries' exempt files go with it: a card reads them from main (lintsize()), so a pack committed
@@ -457,29 +456,21 @@ packcommit() {
   # A commit with a path commits that path alone (git commit --only): the index's other entries stay staged.
   out=$(git -C "$MAIN" add -- "${fs[@]}" 2>&1 && git -C "$MAIN" commit -q -m "$msg" -- "${fs[@]}" 2>&1) \
     || { echo "conveyor: the pack was not committed: $out" >&2; return 1; }
-  echo "conveyor: committed ${fs[*]} on $BRANCH: $msg ($(git -C "$MAIN" rev-parse --short HEAD))"
   if [ "$(ctl 2>/dev/null | jq -r '.rules.push')" = true ]; then
-    # The push runs under PACK_PUSH seconds, in a process group of its own (timeout's) that is ended whole at the limit,
-    # with no terminal prompt and no stdin. The project's pre-push hook can wait minutes for a test slot that the
-    # cards of a running engine hold, and git can wait for a password. foreman.sh ask ends its command at ASK_LIMIT
-    # (45 s), so with no limit here the ask ended pack-commit after its commit, in the middle of the push (#1106).
-    # The ask's limit ends only its own process group, which the push's is not: pack-commit ended by a signal (TERM,
-    # INT or HUP) first ends the push, as timeout ends its group on TERM. The push writes to a file, holding no copy
-    # of the caller's output (the $( ) of the ask, or LOGFD, the engine's stderr), so none is held open after that.
-    o=$(mktemp) || { echo "conveyor: the pack's commit was not pushed: no temporary file for the push's output" >&2; return 1; }
-    GIT_TERMINAL_PROMPT=0 timeout -k 2 "$PACK_PUSH" git -C "$MAIN" push -q "$REMOTE" "$BRANCH" > "$o" 2>&1 < /dev/null 8>&- {LOGFD}>&- &
-    p=$!
-    trap 'kill -TERM "$p" 2>/dev/null; rm -f "$o"; exit 143' TERM INT HUP # run in wait, below: p and o are in scope
-    wait "$p"; rc=$?
-    trap - TERM INT HUP
-    out=$(cat "$o"); rm -f "$o"
-    case $rc in
-      0) ;;
-      124 | 137) echo "conveyor: the pack's commit was not pushed to $REMOTE $BRANCH: the push took more than ${PACK_PUSH}s, so it was stopped; it goes with main's next push" >&2; return 1 ;;
-      *) echo "conveyor: the pack's commit was not pushed to $REMOTE $BRANCH: $out" >&2; return 1 ;;
-    esac
-    echo "conveyor: pushed it to $REMOTE $BRANCH"
+    # The push runs in the background, as Push now's does (pushnow(), lib/fulltest.sh), with no limit of its own: the
+    # project's pre-push hook can run its checks for minutes, under a timeout of its own whose process group no limit
+    # here reaches, so a limit only dropped the push (#2013). It runs in a session of its own (p_setsid), so the end of
+    # the caller (foreman.sh ask ends its command's process group at ASK_LIMIT) does not end it, with no terminal
+    # prompt and no stdin, its output in a log of its own; it holds no copy of the caller's output (the $( ) of the
+    # ask, or LOGFD, the engine's stderr), so the caller is not kept waiting.
+    # Named as push()'s logs are, by time first, so its pruning to the newest PUSHLOG_KEEP counts this one in its turn.
+    o=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-pack-$$.log
+    mkdir -p "$PUSHLOGS" 2>/dev/null && : > "$o" 2>/dev/null \
+      || { echo "conveyor: the pack's commit was not pushed: $o could not be written; it goes with main's next push" >&2; return 1; }
+    GIT_TERMINAL_PROMPT=0 p_setsid git -C "$MAIN" push "$REMOTE" "$BRANCH" > "$o" 2>&1 < /dev/null 8>&- {LOGFD}>&- &
+    echo "conveyor: committed $(git -C "$MAIN" rev-parse --short HEAD) (${fs[*]}); it is being pushed in the background through the pre-push hook: $o"
   else
+    echo "conveyor: committed ${fs[*]} on $BRANCH: $msg ($(git -C "$MAIN" rev-parse --short HEAD))"
     echo "conveyor: not pushed, as the rule \"Push when a card lands\" is off: it goes with main's next push"
   fi
 }

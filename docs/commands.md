@@ -373,8 +373,9 @@ Setup and the engine:
   not called) ([Lint](configuration.md#lint)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
-  lands" is on, `yes` also pushes the commit. If that push does not end in 30 seconds, it is stopped. The commit
-  stays, and main's next push takes it.
+  lands" is on, `yes` also pushes the commit, through the project's pre-push hook. The push runs in the background,
+  so the command does not wait for the hook. The command names the push's log, in `pushlogs/` in the state folder.
+  If the push fails, the commit stays, and main's next push takes it.
 - `install <commit>` installs that commit read-only.
 - `take`: a project that follows main takes main's newest commit when it passes its check.
 - `wording adversarial|review` prints the review wording.

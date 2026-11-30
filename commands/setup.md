@@ -123,9 +123,11 @@ First install the requirements, then sign in, before step 1:
    pack. When it prints an `ask:` line, ask the user that question with AskUserQuestion ("Commit the Conveyor pack
    (.conveyor/project.json) on <default branch> now?", yes / no), with the change it printed shown in the question.
    On yes, run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup pack-commit yes`; on no, run
-   `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup pack-commit no`. Show its output: it says what it committed and
-   pushed, or that the pack is not committed and stays on this machine, as cards read the pack from the default
-   branch. Never ask the user to type a git command for the pack.
+   `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" setup pack-commit no`. Show its output: it says what it committed,
+   or that the pack is not committed and stays on this machine, as cards read the pack from the default branch. When
+   the push rule is on, the push runs in the background, through the project's pre-push hook, and the output names
+   its log (in `pushlogs/` in the state folder): do not wait for it. Never ask the user to type a git command for the
+   pack.
 4. For each `missing: CLAUDE.md` or `missing: AGENTS.md` line doctor printed, ask the user "Write an optimized
    CLAUDE.md (or AGENTS.md) for this project?" (yes / no). On no, write nothing. On yes, write that file in the folder
    the `missing:` line names after "at the root of" (the main checkout, which doctor checks; from a linked worktree it
