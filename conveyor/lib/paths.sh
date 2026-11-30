@@ -172,9 +172,11 @@ DECLINED=${STATE%/*}/declined.jsonl
 # and sightings (how many times it was seen again, healsagain(), lib/healslist.sh).
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/heals.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 SELFHEALS=${STATE%/*}/selfheals.jsonl
-# Its mark, an empty file: the one-time fix that marks the list's parked findings as harm ran (healsparked(), lib/heals.sh).
+# Its mark, a file holding the line HEALSPARKEDAS: the one-time fix that marks the list's parked findings as harm ran
+# (healsparked(), lib/heals.sh). A mark that holds anything else (an empty one, as older code wrote it before a
+# `land-branch` card on that code could still write a parked finding) is not one: the fix runs again.
 # shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
-HEALSPARKED=${STATE%/*}/selfheals.parked
+HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. Kept, not erased: the same
