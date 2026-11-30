@@ -128,8 +128,8 @@ test('Setup asks: a box opened on every rule writes onboarded in another order t
 // Bug it catches: a snapshot read while the record named no rule confirmed opened the box on every rule, and a preset
 // whose Start is Held (here Other) was picked; the record read next confirmed all but the two new ones, yet the open
 // box kept asking every rule, and Next through its steps sent `start held` and `land-as default` (the pack's main) over
-// the owner's Queue and Pull request. A path the old Board had, but not the live case's: its Finish would have written
-// another list than the live record holds (the test above).
+// the owner's Queue and Pull request. A path the old Board had. Its Finish writes another list than the live record
+// holds (the test above), but Next then Later on it writes no list at all: the next test.
 test('Setup asks: a box opened on every rule asks only the new ones once the record confirms the rest', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
   deliver(w, snap({ at: AT, rules: [] }));
@@ -140,6 +140,39 @@ test('Setup asks: a box opened on every rule asks only the new ones once the rec
   assert.equal(box(w).querySelector('.onboard-count').textContent, '0 of 2 rules set', 'the open setup asks only the two new rules');
   assert.deepEqual(await finish(w), ONLY_NEW([2, 'on']), 'Finish from the preset Other (Start held) after the record read next confirms all but the two');
   keeps(w, 'a box opened on every rule');
+});
+
+// Bug it catches: the live record's order was taken to rule out a box opened on every rule. Next sends each step's
+// rules at once and only Finish writes onboarded, so that box can send `start held` and `land-as default`, be shut with
+// Later, and a Review of the two new rules on the record read next then writes the live record's list in its order:
+// the order cannot tell the two apart (from the preset Other here, Land as goes as main). Each of those sends goes with
+// setup: true: the host refuses it for a rule the record confirms when it reads it (confirmed_land_as_refused,
+// dashboard-server-setup.test.sh), and takes it on a record that confirms none, as here.
+test('Setup asks: Next then Later on a box opened on every rule, then a Review, writes the live record\'s list', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, snap({ at: AT, rules: [] }));
+  assert.ok(!box(w).hidden, 'a record that confirms no rule opens the setup');
+  from(w, 'preset:other');
+  const sent = (a) => w.posts.some((p) => p.body.action === a);
+  for (let i = 0; i < 10 && !(sent('land-as') && sent('start')); i += 1) { act(box(w), 'onboard-next').click(); await settle(); await settle(); }
+  const early = w.posts.splice(0).map((p) => p.body);
+  const two = early.filter((b) => b.action === 'land-as' || (b.action === 'start' && b.args[0] !== 'collaborator'));
+  assert.deepEqual(two.map((b) => [b.action, b.args[0], b.setup]).sort(), [['land-as', 'main', true], ['start', 'held', true]], `Next on the box from the preset Other sent: ${JSON.stringify(early)}`);
+  assert.ok(early.every((b) => b.action !== 'onboarded'), `Next wrote no onboarded list: ${JSON.stringify(early)}`);
+  act(box(w), 'onboard-later').click();
+  assert.ok(box(w).hidden, 'Later shut the setup');
+  assert.deepEqual(w.posts, [], 'Later sent nothing');
+  // The record read next holds what Next saved (the preset's values over the owner's) and confirms all but the two.
+  const after = snap({ at: AT, rules: LIVE.filter((k) => !NEW.includes(k)).concat(ROWS.filter((k) => !LIVE.includes(k))) });
+  Object.assign(after.panels.rules.data.control, { landAs: 'main', prMerge: 'release', start: 'held', startCollaborator: 'held' });
+  Object.assign(after.panels.rules.data.control.rules, { followupdepth: 2, harmbatch: true });
+  next(w, after);
+  await settle();
+  open(w);
+  // Next saved the two in this visit already, so the Review counts them set.
+  assert.equal(box(w).querySelector('.onboard-count').textContent, '2 of 2 rules set', 'the Review asks only the two new rules');
+  const sends = await finish(w);
+  assert.deepEqual(inLive(sends.find((b) => b.action === 'onboarded').args), LIVE, `the Review after Next then Later writes the live record's list in its order: ${JSON.stringify(sends)}`);
 });
 
 // Bug it catches: a refresh that confirmed the rule of a step already sent left the step index as it was, so it
