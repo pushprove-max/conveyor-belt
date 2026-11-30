@@ -266,6 +266,24 @@ check "conditional_reassignment_drops_alias: after ||, \$F is judged computed, n
 OUT=$(pin_out 'F=/tmp/x; rg foo "$F"')
 check "assignment_after_semicolon_still_resolves" "rc=0 0" "$(printf '%s\n' "$OUT" | tail -1) $(grep -c computed <<<"$OUT")"
 
+# --- a glob is judged again only at the matches that are folders (MAINBOX, under scratch, so no /tmp pass) ---
+# glob_over_many_files_is_fast: catches the guard resolving every file match (two forks and two execs each), which
+# took a 1,206-file search past the hook's 30 s limit. Before the fix this took about 7 s here.
+(cd src/services && touch test-{1..1500}.mjs)
+T0=${EPOCHREALTIME/./}
+RC=$(run_hook "$(json 'rg -n foo src/services/test-*.mjs')")
+MS=$(( (${EPOCHREALTIME/./} - T0) / 1000 ))
+check "glob_over_many_files_is_fast: rg -n foo src/services/test-*.mjs over 1,500 files passes within 5 s" "0 fast" \
+  "$RC $([ "$MS" -lt 5000 ] && echo fast || echo "slow ${MS}ms")"
+# Pin: a glob that matches the checkout folder is still refused.
+check "glob_matching_checkout_refused: rg x ../${MAINBOX##*/}* exits 2" 2 "$(run_hook "$(json "rg x ../${MAINBOX##*/}*")")"
+# glob_folder_match_still_checked: catches a skip that drops folder matches too: only the per-match check sees that
+# src/n* matches a nested checkout, and that src/l* matches a link to one ([ -d ] follows the link).
+mkdir -p src/nest/.git; ln -s nest src/link
+check "glob_folder_match_still_checked: rg x src/n* over a nested checkout exits 2" 2 "$(run_hook "$(json 'rg x src/n*')")"
+check "glob_folder_match_still_checked: rg x src/l* over a link to a nested checkout exits 2" 2 \
+  "$(run_hook "$(json 'rg x src/l*')")"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

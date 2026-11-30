@@ -704,7 +704,7 @@ caller_hunt() {
 # and one with no path must read a pipe. Bounded is any path, relative ones
 # resolved against the command's own `cd`, that does not normalize to the
 # filesystem root, a checkout root, a parent of one, or a bare wildcard; a glob
-# is judged again per match (a top-level folder off an old allowlist, a
+# is judged again per folder match (a top-level folder off an old allowlist, a
 # glob and a path after a `cd` were all refused). An unresolved variable is not
 # bounded. The pattern and option values are not paths, so a slash in the
 # pattern proves nothing and `-g '*.ts'` is not an operand.
@@ -715,13 +715,15 @@ GREP_SHORT_VALUED=ABCDdefm
 RG_LONG_VALUED=" --glob --iglob --type --type-not --type-add --type-clear --max-count --context --after-context --before-context --max-depth --maxdepth --threads --sort --sortr --encoding --max-columns --max-filesize --replace --path-separator --pre --pre-glob --ignore-file --colors --color --context-separator --field-match-separator --field-context-separator --dfa-size-limit --regex-size-limit --engine --hyperlink-format "
 GREP_LONG_VALUED=" --include --exclude --exclude-dir --exclude-from --max-count --context --after-context --before-context --devices --directories --label --binary-files --group-separator "
 SEARCH_ROOTS=""
+SEARCH_HOME=""
 SEARCH_WARN=""
 
 root_like() { # $1 = normalized absolute path
   local P=$1 R Q=${1%/*}
   [ "$P" = / ] && return 0
   # Home holds every checkout even when this one lives elsewhere (a Mac /tmp checkout).
-  [ "$P" = "$(p_realpath "$HOME")" ] && return 0
+  [ -n "$SEARCH_HOME" ] || SEARCH_HOME=$(p_realpath "$HOME") # once per hook run, not once per call
+  [ "$P" = "$SEARCH_HOME" ] && return 0
   case "$Q" in *[*?[{]*) return 0 ;; esac
   # A bare wildcard is every entry of its folder: as wide as that folder.
   case "${P##*/}" in *[!*?]*) ;; *) root_like "${Q:-/}"; return ;; esac
@@ -770,7 +772,8 @@ search_bounded() {
   esac
   root_like "$P" && return 1
   case "$P" in *[*?[]*)
-    while IFS= read -r M; do root_like "$(p_realpath "$M")" && return 1; done < <(compgen -G "$P")
+    # Only a folder can be a root, a checkout or a parent of one; a file match is no wider than itself.
+    while IFS= read -r M; do [ -d "$M" ] || continue; root_like "$(p_realpath "$M")" && return 1; done < <(compgen -G "$P")
   esac
   return 0
 }
