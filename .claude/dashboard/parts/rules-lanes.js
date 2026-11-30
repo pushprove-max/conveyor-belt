@@ -65,7 +65,7 @@
   function queueNow() {
     const order = list((ctl() || {}).order);
     const pin = (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
-    const place = (x) => Math.min(...(list(x.pins).length ? list(x.pins) : [x.card]).map(pin));
+    const place = (x) => window.DASH_APP.control.place(order, x);
     const ready = list(S.d.cards).filter((x) => !x.held && !x.rule && !list(x.waitsFor).length && !x.release).sort((x, y) => place(x) - place(y));
     const out = list(S.d.red).map((x) => ({ ...x, cardKind: 'red' }));
     let k = 0;

@@ -7,10 +7,10 @@
 (() => {
   'use strict';
   let S, issues, ctl, say, send;  // panels/board.js's state and what pinsBack uses, set when board.js asks for the part (DASH_APP.part, at the end)
-  // A row that holds rows (a group, a parent, its head and its list of parts or cards, the push actions, each push
+  // A row that holds rows (a group, a parent, its head and its list of parts or cards, numbered or not, the push actions, each push
   // action with its landed cards and its last run, a check run with its lanes, the control bar and its buttons) is put
   // in place a level down; any other row shows its new copy's parts (ctx.renew).
-  const NEST = ['details, summary, ul, .board-push, .board-bar, .board-bar > .board-acts, .board-push > .board-ctl',
+  const NEST = ['details, summary, ul, ol, .board-push, .board-bar, .board-bar > .board-acts, .board-push > .board-ctl',
     '.board-push-list, .board-push-last, .board-checkrun, .board-checkrun > .board-ctl'].join(', ');
   // A row's key: the id its data gives it (a card's issue or id, a part, a project, an action, a failed case or a check
   // run's lane by its name), else its tag and class. Rows of one box with the same key (two reasons a button cannot

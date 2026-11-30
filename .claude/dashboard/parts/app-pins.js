@@ -18,6 +18,15 @@
     return out;
   }
   window.DASH_APP.control.back = back;
+  // A card's place in the control record's order (order: `control order`'s pins): the first place of its pins (its
+  // id, its parent issue and that issue's umbrellas: the snapshot's queue.cards), else of its id; Infinity when none
+  // is placed. Pick takes the placed cards first, lowest first, and the rest in record order (testpick(),
+  // conveyor/lib/testaction.sh).
+  function place(order, x) {
+    const at = (p) => { const k = order.indexOf(p); return k < 0 ? Infinity : k; };
+    return Math.min(...(Array.isArray(x.pins) && x.pins.length ? x.pins : [x.card]).map(at));
+  }
+  window.DASH_APP.control.place = place;
   // A control record one tab of the page was answered with goes to the page's other open tabs as well (BroadcastChannel),
   // where each panel hears it as one from another panel (control.answered): so an Undo there that sends a whole order
   // checks it against the newest pins, not against those of that tab's last snapshot, and a whole order starts from

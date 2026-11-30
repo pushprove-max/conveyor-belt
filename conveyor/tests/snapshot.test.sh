@@ -212,3 +212,40 @@ t_snaptestskipped() {
   s=$(loop snapshot --fresh | jq -c '[.belt[] | [.issue, .testSkipped]] | sort')
   [ "$s" = '[[1,false],[2,true],[3,false],[4,true]]' ] || fail "testSkipped of cards whose last test line is none, skipped after a fail, passed after a skip, skipped: $s"
 }
+
+# Bug it catches (#2004): a review follow-up that Conveyor picked as a GitHub issue has cardKind issue, so the Board's
+# follow-up counts lost it once it left Queue. followup is true for a card of kind followup and for a card whose open
+# issue has the follow-up label; false for a plain issue and for an issue that is not open.
+t_snapbeltfollowup() {
+  local s
+  setup "$(jq -cs . <(issue 1 2026-11-01 conveyor-followup P2) <(issue 2 2026-11-01 P2))"
+  # A card's picked line: <issue> <card> [extra json].
+  snapbeltfollowup_line() { jq -cn --argjson n "$1" --arg c "$2" --argjson x "${3:-{\}}" \
+    '{card: $c, issue: $n, step: "picked", time: "2026-11-17T10:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r", title: "t"} * $x'; }
+  { snapbeltfollowup_line 1 c20261117T100000-r-1 '{"cardKind": "issue"}'; snapbeltfollowup_line 2 c20261117T100000-r-2 '{"cardKind": "issue"}'
+    snapbeltfollowup_line 3 c20261117T100000-r-3 '{"cardKind": "issue"}'
+    snapbeltfollowup_line 0 c20261117T100000-r-0 '{"cardKind": "followup", "noIssue": "Review follow-up of #2"}'; } > "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh | jq -c '[.belt[] | [.card[-1:], .followup]] | sort')
+  [ "$s" = '[["0",true],["1",true],["2",false],["3",false]]' ] \
+    || fail "followup of a no-issue follow-up card, of #1 (follow-up label), of #2 (plain) and of #3 (not open): $s"
+}
+
+# Bug it catches: the Board's live feed reads the kept snapshot (no --fresh), which adds a card picked since to its
+# belt from the records; that card had no followup, so a follow-up issue picked from Queue left both the Queue count
+# and the belt count until the next full build. #1 has the follow-up label, #2 has not, and the card of no GitHub
+# issue is of kind followup. The kept snapshot is read with its lock held, so no build replaces it.
+t_snapkeptfollowup() {
+  local s t lk now
+  setup "$(jq -cs . <(issue 1 2026-11-01 conveyor-followup P2) <(issue 2 2026-11-01 P2))"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+  jq -cn --arg t "$now" '({issue: 1, card: "c20261117T100000-r-1", cardKind: "issue"}, {issue: 2, card: "c20261117T100000-r-2", cardKind: "issue"},
+      {issue: 0, card: "c20261117T100000-r-0", cardKind: "followup", noIssue: "Review follow-up of #2"})
+    | {card} + . + {step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r", title: "t"}' >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  s=$(loop snapshot | jq -c '[.belt[] | select(.fromRecords) | [.issue, .followup]] | sort')
+  exec {lk}>&-
+  [ "$s" = '[[0,true],[1,true],[2,false]]' ] \
+    || fail "followup of the cards the kept snapshot adds to its belt: the follow-up card, #1 (follow-up label), #2 (plain): $s"
+}

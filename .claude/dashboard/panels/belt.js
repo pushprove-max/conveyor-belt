@@ -3,7 +3,7 @@
 // while a snapshot is behind the card records, else null), behind ([{repo, at}]: ctx.behind)}; a card is {repo, card,
 // issue, title, url, parent, step, review, of, stepAt, landed, model, tokens, usd, reading, atEnd, live ({turns, lastOutputAt,
 // action} | null), reviews, track, start, pickedAt, priorSec, earlier, totalSec, fromRecords, lane (the card at once it
-// started on, 1 for Card 1, else null), cardKind (its kind: lib/cardlanes.sh), testSkipped (its last test line was
+// started on, 1 for Card 1, else null), cardKind (its kind: lib/cardlanes.sh), followup (a review follow-up, with or without a GitHub issue), testSkipped (its last test line was
 // skipped: unless a Test run is in work again, its Test step stays drawn skipped and it waits to land)}, as `conveyor.sh snapshot` gives its
 // belt (fromRecords: a card started since the kept snapshot, from the card records, with no track or cost yet). track is the six steps Build, Review, Fix,
 // Test, Land, Push, each done, now, skipped, failed or todo with its measured seconds, the step in progress (at, label,
@@ -159,6 +159,11 @@
     },
     render(el, d, ctx) {
       const h = ctx.h;
+      // After the count, the follow-up cards on the belt (followup: with or without a GitHub issue), each once, but one
+      // that landed and waits for its push or for its issue to close, as the count leaves it out: "2 follow-ups". None
+      // with none.
+      const fu = new Set(d.cards.filter((c) => c && c.followup === true && !c.landed).map((c) => `${c.repo}:${c.card}`)).size;
+      ctx.headActs(...(fu ? [ctx.chip(`${fu} ${fu === 1 ? 'follow-up' : 'follow-ups'}`, 'info')] : []));
       if (!el.firstChild) el.append(h('ul', 'rows belt'));
       // A panel drawn whole (ctx.whole: a new time format, project or model name) keeps no row as it was.
       const again = ctx.whole;

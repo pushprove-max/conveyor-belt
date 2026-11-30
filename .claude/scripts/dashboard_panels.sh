@@ -298,6 +298,9 @@ PANELS_JQ='
   # cards building, in review, that need the owner and that landed today, whose own lines the rows of Overview show.
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
   # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown).
+  # A card in building or review carries followup (a review follow-up, with or without a GitHub issue: the belt of
+  # the snapshot), and one in building whether it landed: the Board counts the follow-up cards on the belt from them
+  # (parts/board-followups.js).
   # sliced: the card has filed the slices of its split, as GitHub issues (split.filed) or as cards with no GitHub
   # issue (split.cards, with filed []), as halt() reads them.
   def sliced: any(.split | objects | (.filed, .cards); type == "array" and length > 0);
@@ -315,8 +318,8 @@ PANELS_JQ='
        # A card that landed on an earlier day and is still on the belt (its push or the close of its issue has not
        # gone through) is in Building with its Push step: Landed today holds only the cards of this day.
        building: [$s.belt[] | select((.landed != true and .step != "review") or (.landed == true and (.card as $c | $today | index($c) | not)))
-         | {card, issue, name: (.name // null), title, step, waitsOn: (.waitsOn // null), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, pickedAt: (.pickedAt // null), files: (.track.files // null), tests: (.track.tests // null), usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),reason: (.track.reason // null), stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
-       review: [$s.belt[] | select(.landed != true and .step == "review") | {card, issue, name: (.name // null), title, review, of, gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
+         | {card, issue, name: (.name // null), title, step, followup: (.followup == true), landed: (.landed == true), waitsOn: (.waitsOn // null), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, pickedAt: (.pickedAt // null), files: (.track.files // null), tests: (.track.tests // null), usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),reason: (.track.reason // null), stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
+       review: [$s.belt[] | select(.landed != true and .step == "review") | {card, issue, name: (.name // null), title, review, of, followup: (.followup == true), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
        waiting: [$s.needsYou.waiting[] | {card, issue, name: (.name // null), title, sentence, since, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you.
        # And the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), as in Needs you: none on a

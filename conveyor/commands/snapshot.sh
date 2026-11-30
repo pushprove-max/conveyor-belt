@@ -270,7 +270,7 @@ snapprint() {
         then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
         else . end'
   [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
-      | .belt = (.belt // []) + ($r.started | map(. + bykept | del(.mainRed, .entry)))
+      | [.queue | objects | (.next, .order, .holding, .waiting) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
       | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
       | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))
@@ -308,7 +308,10 @@ snapprint() {
 # each card picked since that the kept belt does not hold, with no closing line since and still in the records, as a
 # belt card {card, issue, name, title, step (from its last step line, as rows.jq names it, roughly), stepAt, landed
 # false, fromRecords true: it is in no full build yet, so it has no track, model or cost; lane and cardKind: those its
-# picked line names, else null (lib/cardlanes.sh), so the Board's belt shows its lane at once; mainRed and entry: the
+# picked line names, else null (lib/cardlanes.sh), so the Board's belt shows its lane at once (as it joins the kept
+# belt, snapprint() adds followup, as a build gives it: true when its kind is followup or the kept queue's next, order,
+# holding or waiting lists its issue as a follow-up, so the Board's follow-up counts keep a card that moves from
+# Queue to the belt); mainRed and entry: the
 # main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; lines, each card with a line
 # since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck()). Nothing is
 # printed when the pack names no owner. A line since is one stamped at <snapshotAt> or later, or a card's line past

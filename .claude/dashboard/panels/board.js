@@ -564,7 +564,7 @@
     else {
       const list = h('ul', 'board-cards');
       list.setAttribute('aria-labelledby', head.id);
-      col.append(list);
+      col.append(list, h('div', 'board-followups'));  // the queued follow-up cards with no issue (followGroups)
     }
     if (key === 'held' || key === 'queue') {
       col.addEventListener('dragover', (e) => {
@@ -650,7 +650,7 @@
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now
     fit();
   }
-  // The Board panel: the row that filters, the split, the tab's line and the columns.
+  // The Board panel: the row that filters, the splits (open issues, follow-ups()), the tab's line and the columns.
   function cards(el, motion) {
     const h = S.ctx.h;
     if (!el.querySelector('.board')) {
@@ -660,9 +660,9 @@
       el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(), board,
         h('p', 'foot', 'Drag a card between Held and Queue, or onto a queued card to put it first. On a card, the arrow keys do the same.'));
     }
-    const before = boxes(el, motion);
+    const before = boxes(el, motion), fu = followups();
     rows(el.querySelector('.board-viewbar'), viewParts());
-    rows(el.querySelector('.board-counts'), [split()]);
+    rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean));
     const pa = el.querySelector('.board-parents'), pf = parents();
     pa.hidden = pf.hidden;
     rows(pa, Array.from(pf.children));
@@ -682,13 +682,16 @@
       } else {
         // The Queue, the one column but Held.
         const list = col.querySelector('.board-cards');
-        const none = () => (filtering() && raw[k] && raw[k].length ? unmatched('li', UNMATCHED[k]) : queueEmpty(raw.held));
-        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()])); lock(list); }, PAGE, old);
+        // "Nothing queued", but not over a follow-up card to build next (soon); filtered, "no match" when one is hidden.
+        const fg = followGroups(fu), soon = fg.some((g) => g.dataset.group === 'followups-next'), listed = (raw[k] || []).length + fu.next.length + fu.held.length;
+        const none = () => (filtering() && listed ? unmatched('li', UNMATCHED[k]) : soon ? null : queueEmpty(raw.held));
+        more = cx(PART).more(k, got || [], (xs) => { rows(list, withPins(xs, xs.length || got === null ? xs.map((x) => card(k, x)) : [none()].filter(Boolean))); lock(list); }, PAGE, old);
+        rows(col.querySelector(':scope > .board-followups'), fg); one(col.querySelector('.board-head'), col.querySelector('.board-head > .chip'), queueChip(fu));
       }
       // The group of issues built and waiting for a deploy, under Queue: kept in place too, with Show more over it.
       one(col, col.querySelector(':scope > .board-built'), k === 'queue' ? built() : null);
       if (old && old !== more) old.remove();
-      if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-built'));
+      if (more && more !== old) col.insertBefore(more, col.querySelector(':scope > .board-followups, :scope > .board-built'));
       // Held counts its held cards with no GitHub issue too.
       const n = (got || []).length + cards.shown.length, of = (raw[k] || []).length + cards.all.length;
       S.ctx.setText(col.querySelector('.board-head .panel-count'), n === of ? String(n) : `${n} of ${of}`);
@@ -751,13 +754,10 @@
   const shared = { STEP, KINDS, S, DEPENDS_MAX, num, waitsOn, issues, ctl, waiting, forced, waitsOf, lanes, kinds,
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG };
-  Object.assign(shared, window.DASH_APP.use('board-rows', shared));
-  Object.assign(shared, window.DASH_APP.use('board-filters', shared));
-  Object.assign(shared, window.DASH_APP.use('board-push', shared));
-  Object.assign(shared, window.DASH_APP.use('board-cards', shared));
+  ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;
