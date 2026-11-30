@@ -107,6 +107,7 @@ cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hou
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'
+cmd decide testaction.sh 'decide <card id> <decision>'
 cmd card testaction.sh 'card [--release <version>] <title> <body>'
 cmd mutate testaction.sh 'mutate <test file> | mutate ask <test file>...'
 cmd test-settings test-settings.sh 'test-settings <what> [<file>] [<value>]'
