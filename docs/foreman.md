@@ -225,6 +225,10 @@ it up:
   while its process runs.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
+- A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
+  idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
+  end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is
+  not idle at that read, for example after a `control release` or a `shut --done`, gives no idle wake.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your
