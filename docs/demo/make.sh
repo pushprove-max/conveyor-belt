@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# make.sh [--terms <file>] -- rebuilds the README's product demo, docs/demo.mp4 and docs/demo.gif, and its Belt 3D
-# GIF, docs/belt-3d.gif, from this folder alone: the terminal beat recorded in a neutral Docker container
+# make.sh [--terms <file>] -- rebuilds the product demo, docs/demo.mp4 and docs/demo.gif (no page shows them), and
+# the README's Belt 3D GIF, docs/belt-3d.gif, from this folder alone: the terminal beat recorded in a neutral Docker container
 # (record-terminal.sh, its lines kept as captures/beat2.txt), the Board beats captured from the real Board page served from the mock timeline
 # (capture-board.js, timeline.js), beat 10 (/units) from captures/beat9.mp4 and beat 11 (the Foreman) from
 # captures/foreman.mp4, cut together by the HyperFrames composition (index.html). The two clips are recorded by

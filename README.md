@@ -349,7 +349,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Bug reproduction check.** Bug cards run new tests on main without the fix first to prove they fail.
 - **Flaky test tracking.** Conveyor files flaky-test issues and skips known flakes on cards while full suites still run them.
 - **Main regressions and machine faults.** Main failures open a fix card for regressions, or pause picks and wake the Foreman for machine faults.
-- **Reruns and test fixes.** Failed tests rerun once before fixing, and retried cards resume at Test from kept work.
+- **Reruns and test fixes.** Failed tests rerun once before fixing, and a card retried after a test failure resumes at Test when its kept work still applies to main.
 - **Timing and edit audit.** Track CPU and clock time against each file's median and flag edits that weaken tests.
 - **Test analysis and fixes.** On the Tests page, judge health, explain slowdowns, debug across models, run mutation checks, or file fix cards.
 - **Auto-filing test rules.** Automatically file rate-limited issues for slow, waiting, flaky, or failing tests while skipping slow-on-purpose files.
@@ -362,7 +362,8 @@ Next: [set up, start and start the Foreman](#quick-start).
 [How a card goes](docs/cards.md)
 
 - **Isolated worktrees.** Each card builds in its own git worktree with dependency setup, keeping personal MCP connectors and auto-memory off.
-- **Parallel landing.** Overlapping cards review in parallel and land via stacked rebases and failure-isolating batches.- **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
+- **Parallel landing.** Overlapping cards review in parallel and land via stacked rebases and failure-isolating batches.
+- **Large issue splitting.** The judge splits oversized issues and growing changes into smaller cards.
 - **Done-when checks.** Conveyor verifies every `## Done when` item before review and handles already-done outcomes.
 - **Lint gates.** Lint runs ratchet past existing warnings, check file length, and require approval for policy changes.
 - **Push modes.** Hold commits for manual push, push on landing, batch pushes after combined tests, or use a rolling pull request.
@@ -412,7 +413,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 
 - **Card guards.** Guard hooks block unsafe git commands, direct shell writes to code, uncapped Node heaps, unauthorized MCP tools, and service restarts.
 - **Privacy checks.** Conveyor scans GitHub writes, commits, and releases for secrets, emails, home paths, and custom terms, blocking leaks and masking local records.
-- **Owner approvals.** Changes to pipeline or lint policy files always pause for owner approval. Visible changes pause with optional screenshots until you approve them, and follow-ups inherit approval.
+- **Owner approvals.** Changes to pipeline or lint policy files always pause for owner approval. With **Approve visible changes** on (off by default), visible changes pause with optional screenshots until you approve them. A follow-up inherits its parent's approval when the review says the parent's approval covers the change.
 - **Author trust rules.** Set Queue or Held defaults for you and collaborators, while outside issues start held and re-hold on edits.
 - **Needs-you webhooks.** Send a short HTTPS alert without code or machine names when a card stops in Needs you.
 

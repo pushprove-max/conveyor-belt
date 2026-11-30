@@ -25,11 +25,11 @@ got=$(sed -n 's/^## //p' "$R" | tr ' ' _ | grep -xF -f <(tr ' ' '\n' <<<"$want")
 # right after Set up says what the map does and links its settings (a page has no behaviour to run, so its text is
 # checked).
 [ "$(sed -n 's/^### //p' "$R" | grep -A1 -xF 'Set up' | sed -n 2p)" = 'The test map' ] || fail "the README's part after Set up is not The test map"
-awk '/^##+ / { on = ($0 == "### The test map"); next } on' "$R" | grep -qF '](docs/configuration.md#the-test-map)' \
+grep -qF '](docs/configuration.md#the-test-map)' <(awk '/^##+ / { on = ($0 == "### The test map"); next } on' "$R") \
   || fail "the README's test map part does not link docs/configuration.md#the-test-map"
 # Bug (#638): the front page did not name the Tests page, one of the Board's main parts. The Tests part of All
 # features links it.
-awk '/^##+ / { on = ($0 == "### Tests"); next } on' "$R" | grep -qF '](docs/board.md#tests-page)' \
+grep -qF '](docs/board.md#tests-page)' <(awk '/^##+ / { on = ($0 == "### Tests"); next } on' "$R") \
   || fail "the README's Tests part does not link docs/board.md#tests-page"
 ! grep -qw OWNER "$R" || fail "the README still says OWNER where the account name belongs"
 for s in 'judge' 'Declined' 'with no second run' '/conveyor-belt:foreman' 'setup --foreman' 'lane fast review' \
@@ -71,12 +71,13 @@ while read -r c; do
 done <<<"$cmds"
 # Bug (#630): the user's steps on the front page asked for a clone, a host file and a terms file written by hand, and
 # a foreground run with CONVEYOR_MAIN, which setup does or the docs hold. Install and Quick start's Set up and Start:
-# each line of their code blocks is a Claude Code slash command (the plugin's install and setup), and
-# none of those. Nor conveyor.sh: setup does not put it on PATH, so a bare `conveyor.sh` command there fails with
-# "command not found" on a fresh machine.
+# each line of their code blocks is a Claude Code slash command (the plugin's install, `/plugin ...`, and its own
+# commands, `/conveyor-belt:...`), and none of those. A line such as `/usr/bin/git status` starts with a slash too,
+# but is a shell command. Nor conveyor.sh: setup does not put it on PATH, so a bare `conveyor.sh` command there fails
+# with "command not found" on a fresh machine.
 steps=$(awk '/^##+ / { on = ($0 ~ /^(## Install|### Set up|### Start)$/); next } on' "$R")
 [ -n "$steps" ] || fail "the README has no Install, Set up or Start part"
-shell=$(awk '/^```/ { code = !code; next } code' <<<"$steps" | grep -vE '^/[a-z]')
+shell=$(awk '/^```/ { code = !code; next } code' <<<"$steps" | grep -vE '^/(plugin [a-z]|conveyor-belt:[a-z])')
 [ -z "$shell" ] || fail "the README's Install, Set up and Start parts hold a step that is not a Claude Code slash command: $shell"
 for s in host.json terms CONVEYOR_MAIN 'git clone' conveyor.sh; do
   ! grep -qF -- "$s" <<<"$steps" || fail "the README's Install, Set up and Start parts name $s"
