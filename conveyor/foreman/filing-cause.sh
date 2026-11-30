@@ -332,8 +332,8 @@ filing_parts() {
         if (!st) st = i
         if (c == "\\" && nx == "\n") { i++; continue }
         if (c == "\"" || c == q || (c == "$" && (nx == "\"" || nx == q))) continue
-        if (c == "\\") { i++; c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`]/) c = "x" }
-        else if (c == "x") { c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`]/) c = "x" }
+        if (c == "\\") { i++; c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`<>]/) c = "x" }
+        else if (c == "x") { c = substr(h, i, 1); if (c ~ /[ \t\n;&|()`<>]/) c = "x" }
         t = t c; p[++n] = st; st = 0 }
       # In a process substitution (`>(...)`, `<(...)`) each nested `(` and `)` is made a space (d: its depth), so r
       # reads the group whole at any depth (`> >(cat | (cat))`) and a `(curl` in it still starts a word.

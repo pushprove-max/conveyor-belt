@@ -298,6 +298,15 @@ passes "$G --body-file - < good.md 2>|/dev/null"
 refused "cat <<<'It breaks.' | $G --body-file - --title \\>| cat < good.md"
 refused "cat <<<'It breaks.' | $G --body-file - --title \\>& cat < good.md"
 passes "cat <<<'It breaks.' | $G --body-file - --title \\\\>|/dev/null < good.md"
+# Bug caught (E1): filing_parts read an escaped or quoted `>` as a redirection, so `\>|`, `\>&` and `'>'|` ran its
+# part on past the pipe and the second issue, with no Cause, was never checked.
+local esc two="gh issue create --label bug --title second --body 'It breaks.'" parts=()
+for esc in '\>|' '\>&' "'>'|" '\<&'; do
+  refused "gh issue create --label bug --body-file good.md --title $esc $two"
+  mapfile -d '' parts < <(source "$SRC/filing-cause.sh" && filing_parts "gh issue create --label bug --body-file good.md --title $esc $two")
+  [ "${#parts[@]}" -eq 2 ] && [ "${parts[1]}" = "$two" ] \
+    || fail "filing_parts did not start a part at the second issue; command: gh issue create --label bug --body-file good.md --title $esc $two; parts: $(printf '[%s] ' "${parts[@]}")"
+done
 stdinref "exec 3<bad.md; $G --body-file - < good.md 0>&3" '< good.md, 0>&3'
 refused "$G -b\$'Benefit: The form works.\\n## Done when\\n- It saves.' <<EOF <<< \$'\\n## Cause\\nThe cache is stale.\\n'"$'\nUnused\nEOF'
 }
