@@ -97,6 +97,7 @@ t_unfinishedscope() {
   # Review F2: with no split after a closing backtick, the "Because" sentence took in the next one's bare deferral.
   # Review E1: the same after a ";". E2: a "since" with "your" in a time ("since your last message") hid a deferral.
   # E4: the same after ", and": a wait on the owner whose subject is another card is no reason for this deferral.
+  # E4 again: a ", which" aside about #7 ("#7, which waits for your yes,") hid the deferral as if "which" were it.
   # E3: bold round a backticked text ("**`No action.`**") kept the split from ending the "Because" sentence.
   for r in 'Want me to file it?' 'Want me to file the issue with your decision in the body?' \
     'Because the queue is held, I logged "No action." Want me to file the issue?' \
@@ -106,6 +107,8 @@ t_unfinishedscope() {
     'Because the queue is held, I logged `No action.` I haven'"'"'t filed the follow-up.' \
     "I haven't filed the follow-up; #7 waits for your yes." \
     "I haven't filed the follow-up, and #7 waits for your yes." \
+    "I haven't filed the follow-up, and #7, which waits for your yes, is still open." \
+    "I haven't filed the follow-up, and #7, which is your call, is still open." \
     "I haven't filed the follow-up since your last message." \
     'Because the queue is held, I logged **`No action.`** I haven'"'"'t filed the follow-up.'; do
     rm -f "$FD/reply-mark"

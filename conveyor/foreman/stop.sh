@@ -440,13 +440,14 @@ SENT=$(sed -E "s/([.!?][\"$RQ$RS')\`*_]*)[[:space:]]+/\\1\\
 # bare: the clauses on stdin that give no reason. A reason counts only in its own clause (";", "but", "however",
 # "although" and "whereas" start a new one), so "I haven't filed it, but #7 waits for your yes" and "I haven't
 # filed it; #7 waits for your yes" keep their deferral. A wait on the owner is a reason only when its subject is
-# the deferred work ("it", "this", "that", "which": "it needs your yes", "it's your call"), never another card, so
-# "I haven't filed it, and #7 waits for your yes" keeps its deferral too. A "since" is a reason only in the form
+# the deferred work ("it", "this", "that": "it needs your yes", "it's your call"), never another card, so
+# "I haven't filed it, and #7 waits for your yes" keeps its deferral too. "which" is never such a subject: it can
+# point at any noun before it ("and #7, which waits for your yes, is open"). A "since" is a reason only in the form
 # "since (only) you or the owner <can, must, ...>" ("since only you can approve it"), never a time ("since your
 # last message").
 bare() {
   sed -E "s/[[:space:]]*;[[:space:]]*|,?[[:space:]]+([Bb]ut|[Hh]owever|[Aa]lthough|[Ww]hereas)([[:space:],]+|$)/\\
-/g" | grep -viE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that|which)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is|which is) (your|the owner'?s) (call|decision)\b"
+/g" | grep -viE "\bbecause\b|\bsince (only )?(you|the owner) (alone )?(can|must|need to|needs to|have to|has to|should|decide|decides|approve|approves)\b|\b(it|this|that)( still| only)? (needs|waits (on|for)) (your|the owner'?s)\b|\b(it'?s|it is|this is|that is) (your|the owner'?s) (call|decision)\b"
 }
 UNDONE=$(bare <<<"$SENT")
 HIT=$({ grep -oiE "want me to|shall i|should i |if you'?d like|i can (also )?(file|fix|send|check|do|open|run)|let me know if" <<<"$SENT"
