@@ -820,7 +820,7 @@ test('PICK ORDER counts an issue with a Depends on line of no #N as bad Depends 
   expect(line.length).toBe(150)
   const s = board({ queue: { next: [], skipped: [{ issue: 4335, title: 'Bad line', rule: badDeps(line) }] } })
   const part = section(paneModel(s, 72, 0).map(plain).join('\n'), 'PICK ORDER').split('\n')
-  expect(part.slice(1)).toEqual([expect.stringMatching(/^Waiting +Requires$/), expect.stringMatching(/^#4335 +a Depends on line with no #N$/), 'held back: 1 bad Depends on'])
+  expect(part.slice(1)).toEqual([expect.stringMatching(/^Waiting +Requires$/), expect.stringMatching(/^#4335 +a Depends on line not in the form Depends on: #N$/), 'held back: 1 bad Depends on'])
   for (const text of [paneModel(s, 72, 0).map(plain).join('\n'), tableText(s, 72)]) expect(text).not.toContain('a note of the writer')
 })
 
@@ -831,8 +831,20 @@ test('two issues with different bad Depends on lines count as 2 bad Depends on, 
     { issue: 4337, title: 'Urgent', rule: 'P0' }, { issue: 4338, title: 'Later', rule: 'follow-ups' }]
   const s = board({ queue: { next: [], skipped: skip, holding: [{ issue: 4339, title: 'Held' }] } })
   const part = section(paneModel(s, 72, 0).map(plain).join('\n'), 'PICK ORDER').split('\n')
-  expect(part.slice(1)).toEqual([expect.stringMatching(/^Waiting +Requires$/), expect.stringMatching(/^#4335 +a Depends on line with no #N$/),
-    expect.stringMatching(/^#4336 +a Depends on line with no #N$/), 'held back: 2 bad Depends on · 1 follow-ups · 1 held · 1 P0'])
+  expect(part.slice(1)).toEqual([expect.stringMatching(/^Waiting +Requires$/), expect.stringMatching(/^#4335 +a Depends on line not in the form Depends on: #N$/),
+    expect.stringMatching(/^#4336 +a Depends on line not in the form Depends on: #N$/), 'held back: 2 bad Depends on · 1 follow-ups · 1 held · 1 P0'])
+})
+
+// Bug it catches: a held line that does name a #N (`Depends on #12`, no colon; `Depends on: #12 13`) showed under
+// Requires as `a Depends on line with no #N`, so the reader looked for a missing number and not at the line's form.
+test('an issue held for a Depends on line that names a #N in the wrong form is not said to have no #N', () => {
+  const skip = [{ issue: 4340, title: 'No colon', rule: badDeps('Depends on #12') }, { issue: 4341, title: 'Loose digit', rule: badDeps('Depends on: #12 13') }]
+  const s = board({ queue: { next: [], skipped: skip } })
+  const pane = paneModel(s, 72, 0).map(plain).join('\n'), part = section(pane, 'PICK ORDER').split('\n')
+  expect(part.slice(1), `skipped: ${JSON.stringify(skip)}`).toEqual([expect.stringMatching(/^Waiting +Requires$/),
+    expect.stringMatching(/^#4340 +a Depends on line not in the form Depends on: #N$/),
+    expect.stringMatching(/^#4341 +a Depends on line not in the form Depends on: #N$/), 'held back: 2 bad Depends on'])
+  expect(pane, `skipped: ${JSON.stringify(skip)}`).not.toContain('with no #N')
 })
 
 // Bug (#1438, O371): the mod sorted queue.next by follow-up and priority, so a pinned P2 issue the engine picks first

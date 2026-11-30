@@ -310,8 +310,10 @@ A word wider than the pane breaks between whole characters.
   release ([Releases](releases.md)) says `waits for release <version>` on a line under it. Then two columns, `Waiting` and
   `Requires`: each issue that waits on other issues and is not forced, and the issues it waits for (`#489  #485  #486  #487  #488`), in
   the order that the loop picks them. When the issues it waits for do not fit on one line, they go on to more lines
-  under `Requires`, so none is lost. An issue whose `Depends on:` line names no issue in the form `#N` is a row too,
-  with `a Depends on line with no #N` under `Requires`: correct that line in the issue. In QUEUE, when every issue
+  under `Requires`, so none is lost. An issue that its `Depends on` line holds ([Issues](commands.md)) is a row too,
+  with `a Depends on line not in the form Depends on: #N` under `Requires`. Such a line is a `Depends on:` line that is
+  not a list of issues (`Depends on: #12 13`), or a line that names a `#N` in a near form (`Depends on #12`). A list
+  such as `Depends on: #7, #9` is correct and shows no such row. Correct the held line in the issue. In QUEUE, when every issue
   waits on another, the line says `nothing can be picked: waiting for` and the issues they wait on. When a card with no
   GitHub issue can be picked now, it says `no issue can be picked: waiting for` in its place. With nothing ready and
   nothing waiting it reads `the queue is empty`, and with a queue GitHub did not list, `not read: GitHub did not list the

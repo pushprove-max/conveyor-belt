@@ -301,11 +301,13 @@ const mergeQueues = (queues: Queued[][]): Queued[] => {
     rest.find(q => q[q.length - 1] === best)?.pop()
   }
 }
-// The rule the pick (conveyor/jq/upnext.jq) gives an issue whose Depends on: line names no issue in the form #N: a
-// sentence that holds the whole line, up to 200 characters. /units counts these under BAD_DEPS, as one rule however
-// the lines differ, and lists each issue in PICK ORDER's Waiting table with BAD_DEPS_ROW: the line itself is not shown.
+// The rule the pick (conveyor/jq/upnext.jq, baddeps in conveyor/lib/prompts.sh) gives an issue whose Depends on line
+// is not a list of issues after the exact `Depends on:` (a list such as `Depends on: #7, #9` is not held): one with no
+// #N, one with more after its #N (`Depends on: #12 13`), or a near form that names a #N (`Depends on #12`). The rule
+// is a sentence that holds the whole line, up to 200 characters. /units counts these under BAD_DEPS, as one rule however the lines differ, and lists each issue in PICK
+// ORDER's Waiting table with BAD_DEPS_ROW, which names the form and not a missing #N: the line itself is not shown.
 const BAD_DEPS_RULE = /^the line "[\s\S]*", not a list of issues in the form #N$/
-const BAD_DEPS = 'bad Depends on', BAD_DEPS_ROW = 'a Depends on line with no #N'
+const BAD_DEPS = 'bad Depends on', BAD_DEPS_ROW = 'a Depends on line not in the form Depends on: #N'
 const ruleLabel = (rule: string) => (BAD_DEPS_RULE.test(rule) ? BAD_DEPS : rule)
 const heldCounts =(skipped: unknown, holding: unknown): Record<string, number> => {
   const out: Record<string, number> = {}
@@ -441,7 +443,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     cardsReady: (Array.isArray(j.queue.cards) ? j.queue.cards : []).filter((x: any) => x && typeof x === 'object' && x.held !== true
       && !(Array.isArray(x.waitsFor) && x.waitsFor.length) && (x.rule ?? null) === null).length,
     followups: followupsOf(j, repo),
-    // The issues skipped for a Depends on: line with no #N, by number; one with no number shows in the count only.
+    // The issues skipped for a held Depends on line (BAD_DEPS_RULE, above), by number; one with no number shows in the count only.
     badDeps: (Array.isArray(j.queue.skipped) ? j.queue.skipped : []).filter((x: any) => x && typeof x === 'object' && num(x.issue) !== null && BAD_DEPS_RULE.test(one(x.rule)))
       .map((x: any): Ref => ({ repo, issue: num(x.issue) as number, title: one(x.title) })),
     // A record whose loop does not give the list (or whose issues GitHub did not list) has none to show.
@@ -1798,7 +1800,7 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
   const pidOf = (u: Umbrella): string => (u.repo ? `${u.repo}#${u.issue}` : `#${u.issue}`)
   const pids = snap.umbrellas.map(pidOf)
   // A waiting part whose parent has no entry (the snapshot does not list it) keeps its own row, so it is not lost.
-  // An issue skipped for a Depends on: line with no #N is a row too, with BAD_DEPS_ROW under Requires (requires()).
+  // An issue skipped for a held Depends on line (BAD_DEPS_RULE) is a row too, with BAD_DEPS_ROW under Requires (requires()).
   const waits: (Waiting & { bad?: true })[] = [...snap.waits.filter(x => x.umbrella === null || !pids.includes(x.repo ? `${x.repo}#${x.umbrella}` : `#${x.umbrella}`)),
     ...(snap.badDeps ?? []).map(x => ({ ...x, waitsFor: [], states: {}, umbrella: null, bad: true as const }))]
   const ids = waits.map(x => (x.repo ? `${x.repo}#${x.issue}` : `#${x.issue}`))
