@@ -1090,6 +1090,14 @@ command; other commands still run. The refusal tells the session to narrow to on
 output it has, or to stop and report what it knows. The card's test step still runs the tests before the card lands. Not counted: a command that sets its own EXIT trap, and a test run from a
 script or `bash -c` text.
 
+### The session deadline
+
+A card's build or fix session runs under the pack's `tunables.buildTimeout`. When that time ends, the session stops
+and the card is blocked with no result. So the guard refuses a command whose `timeout` lets it run until the session
+ends or after it, and the refusal gives the seconds left. It also refuses a `timeout` duration it cannot read, such as
+`timeout $T`, and a duration of 0. The guard does not check a command with no `timeout`, a wait loop, or a `timeout`
+in script text.
+
 ### Test file times
 
 Conveyor records the clock seconds and the CPU seconds of each test file it runs, and the Board's Tests page shows

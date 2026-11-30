@@ -72,6 +72,29 @@ EOF
     || fail "the builder sessions (rule off, then on) were not given CONVEYOR_TESTSTEPONLY 0 then 1: $(cat "$STUB/calls" 2>&1) $out"
 }
 
+# The session's end reaches the card's command guard as CONVEYOR_DEADLINE: the time builder() started it plus
+# BUILD_TIMEOUT, the timeout its CLI runs under. Bug it catches: the guard had no deadline, so a session started a
+# `timeout 7000` run in a 3600 s session, waited on it, and its card blocked on "session failed (exit 124, ...)".
+t_sessiondeadline() {
+  local out t0 t1 d
+  setup "[$(issue 7 2026-01-01)]"
+  # stub: one line per call, the deadline the session was given; any call answers one result line.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; echo "${CONVEYOR_DEADLINE:-unset}" >> "$STUB/calls"
+echo '{"type":"result","is_error":false,"result":"done","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
+EOF
+  chmod +x "$STUB/claude"; mkdir -p "$T/$CASE/cards"
+  t0=$(date +%s)
+  out=$( ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_DEADLINE=1
+    . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" || exit 1
+    ( BUILD_TIMEOUT=1234 builder "$w" brief m medium "" claude ) ) 2>&1 )
+  t1=$(date +%s); d=$(cat "$STUB/calls" 2>/dev/null)
+  [[ $d =~ ^[0-9]+$ ]] && [ "$d" -ge $((t0 + 1234)) ] && [ "$d" -le $((t1 + 1234)) ] \
+    || fail "the builder session (BUILD_TIMEOUT 1234, started between $t0 and $t1) was given CONVEYOR_DEADLINE ${d:-none}, not its start plus 1234: $out"
+}
+
 # Bugs: a build or fix session (Claude, Codex or OpenCode) in a project with ast-grep installed could not run `ast-grep`
 # by its bare name, as a card session loads no plugin, so its CLI puts no plugin bin/ on its PATH; or, with ast-grep not
 # installed, the session's PATH changed. builder() (a fix runs on it too) is called alone in the engine shell, as

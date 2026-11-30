@@ -30,7 +30,7 @@ STATE=$T/state
 guard() {
   RC=0
   OUT=$(jq -cn --arg c "$2" --arg d "$T/p" --arg s "$1" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' \
-    | (cd "$T/p" && CONVEYOR_CARD=c1 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$STATE HOME=$T/home bash "$HOOK") 2> "$T/err") || RC=$?
+    | (cd "$T/p" && CONVEYOR_DEADLINE='' CONVEYOR_CARD=c1 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$STATE HOME=$T/home bash "$HOOK") 2> "$T/err") || RC=$?
 }
 # run [<shell>]: the command as the guard rewrote it, run by <shell> (bash by default) as the session's shell runs it;
 # what the session sees in $T/run.out.

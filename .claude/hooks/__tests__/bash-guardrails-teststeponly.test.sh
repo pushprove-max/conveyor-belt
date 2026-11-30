@@ -16,7 +16,7 @@ N=0
 check() {
   local rc=0; N=$((N + 1))
   jq -cn --arg c "$4" --arg d "$T/p" --arg s "s$N" '{tool_input: {command: $c}, cwd: $d, session_id: $s}' \
-    | (cd "$T/p" && CONVEYOR_TESTSTEPONLY=$1 CONVEYOR_CARD=$2 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > /dev/null 2> "$T/err" || rc=$?
+    | (cd "$T/p" && CONVEYOR_DEADLINE='' CONVEYOR_TESTSTEPONLY=$1 CONVEYOR_CARD=$2 CLAUDE_PROJECT_DIR=$T/p CONVEYOR_GUARD_STATE=$T/state bash "$HOOK") > /dev/null 2> "$T/err" || rc=$?
   if [ "$rc" = "$3" ] && { [ "$3" = 0 ] || grep -qF 'the Test step runs the tests' "$T/err"; }; then echo "ok   rule=$1 card=${2:-none} $4"
   else echo "FAIL rule=$1 card=${2:-none} $4 (exit $rc, wanted $3): $5"; sed 's/^/     /' "$T/err"; FAIL=1; fi
 }

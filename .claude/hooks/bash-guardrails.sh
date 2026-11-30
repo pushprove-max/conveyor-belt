@@ -1247,6 +1247,26 @@ wr_args() {
     i=$((i + 1))
   done
 }
+# wr_deadline <the duration word after a timeout>: a card session's CLI runs under the engine's timeout, which ends at
+# CONVEYOR_DEADLINE (epoch seconds, conveyor/lib/session.sh builder()); a session that waits on a command whose own
+# timeout ends at or past it is killed there and its card blocks with no result (one started `timeout 7000` on a run
+# in a 3600 s session). Such a timeout is refused, as is a duration the guard cannot read: an allowlist of a number of
+# seconds, minutes (m), hours (h) or days (d) over 0. A timeout in `$( )` is read, as search_text() puts its commands
+# on their own lines of SEARCH_CMD. Accepted gaps: a command run with no timeout, a wait loop and a timeout in script
+# text are not seen.
+wr_deadline() {
+  [ -n "${CONVEYOR_DEADLINE:-}" ] || return 0
+  [[ $CONVEYOR_DEADLINE =~ ^[0-9]+$ ]] || { echo "BLOCKED: CONVEYOR_DEADLINE=$CONVEYOR_DEADLINE is not a time in epoch seconds, so the guard cannot tell whether \`timeout $1\` ends before this session does.
+Instead: stop and report this: the engine set the session's deadline wrong (conveyor/lib/session.sh builder())." >&2; exit 2; }
+  local left=$((CONVEYOR_DEADLINE - $(printf '%(%s)T' -1)))
+  [[ $1 =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)([smhd]?)$ ]] || { echo "BLOCKED: the guard cannot read the duration \`$1\` of \`timeout $1\`, so it cannot tell whether the command ends before this session does (${left}s left).
+Instead: write the duration as a number of seconds under ${left}, such as \`timeout 600\`." >&2; exit 2; }
+  awk -v n="${BASH_REMATCH[1]}" -v u="${BASH_REMATCH[3]}" -v l="$left" \
+    'BEGIN { s = n * (u == "m" ? 60 : u == "h" ? 3600 : u == "d" ? 86400 : 1); exit !(s > 0 && s < l) }' && return 0
+  echo "BLOCKED: \`timeout $1\` lets the command run until or past the end of this session, which has ${left}s left: the session's own timeout then stops it, and the card blocks with no result.
+Instead: give the command a timeout under ${left}s, or start no more long runs and end with what you know." >&2
+  exit 2
+}
 if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conveyor/project.json" 2>/dev/null); then
   mapfile -t WR_WHOLE < <(jq -r '.test.wholeCommands // [] | .[] | strings' <<<"$WR_PACK" 2>/dev/null)
   WR_CHANGED=$(jq -r '.test.changed // "" | strings' <<<"$WR_PACK" 2>/dev/null)
@@ -1276,7 +1296,7 @@ if [ -n "${CONVEYOR_CARD:-}" ] && WR_PACK=$(cat "${CLAUDE_PROJECT_DIR:-.}/.conve
     # the directory, and env -S's text is read as the words it runs. CONVEYOR_SHELL_TEST_CASE names cases only while
     # set and not empty: env -i, or env -u of it, clears it. A wrapper is known by its name, so one named by its path
     # (/bin/bash, /usr/bin/env) is passed over too.
-    WR_I=0; WR_WRAP=''; WR_SB=0
+    WR_I=0; WR_WRAP=''; WR_SB=0; WR_TO=0 # WR_TO: 1 on the word after `timeout` and its options, its duration (wr_deadline)
     while [ $WR_I -lt ${#WR_W[@]} ]; do
       WR_X=${WR_W[WR_I]}; WR_V=${WR_W[WR_I + 1]:-}
       case "$WR_WRAP:$WR_X" in
@@ -1297,8 +1317,9 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
         timeout:-k|timeout:--kill-after|timeout:-s|timeout:--signal|nice:-n|nice:--adjustment|exec:-a|time:-f|time:--format|time:-o|time:--output|bash:-o|bash:-O|bash:+o|bash:+O|bash:--rcfile|bash:--init-file|sh:-o|sh:+o|stdbuf:-i|stdbuf:-o|stdbuf:-e)
           WR_I=$((WR_I + 1)) ;;
         *:[A-Za-z_]*=*|*:-*|*:+*) ;;
-        *) case "${WR_X##*/}" in
-             env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) WR_WRAP=${WR_X##*/} ;;
+        *) [ "$WR_TO" = 0 ] || wr_deadline "$WR_X"; WR_TO=0
+           case "${WR_X##*/}" in
+             env|bash|sh|timeout|nice|time|command|exec|nohup|setsid|stdbuf) WR_WRAP=${WR_X##*/}; [ "$WR_WRAP" != timeout ] || WR_TO=1 ;;
              testbrief.sh) WR_WRAP=testbrief.sh; [ "$(wr_real "$WR_CWD" "$WR_X")" != "$WR_TB" ] || WR_SB=1 ;;
              *) [[ $WR_X =~ ^[0-9.]+[smhd]?$ ]] || break ;;
            esac ;;
