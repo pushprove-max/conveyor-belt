@@ -697,6 +697,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
       draw } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote };
   });
 })();

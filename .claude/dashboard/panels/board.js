@@ -230,7 +230,7 @@
       if (!r.ok) { tell(`Not done: ${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
       let rec = null;
       try { rec = JSON.parse(said); } catch (e) { rec = null; }
-      const here = to === S.d.repo;
+      const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn
       // When the page's host had the answer (X-Answered-At: its clock, in whole seconds rounded up). A snapshot the
       // collector began at or after it read the record, and the issues, after this change.
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
@@ -410,7 +410,7 @@
   function arm(what) {
     S.armed = what; draw();
     if (S.unarm) window.clearTimeout(S.unarm);
-    S.unarm = window.setTimeout(() => { if (S.armed === what) { S.armed = false; draw(); } }, ARM_MS);
+    S.unarm = window.setTimeout(() => { if (S.armed === what) { S.armed = false; draw(); shared.armRedraw(); } }, ARM_MS);
   }
   // The check runs (each record's pack's checks.progress, as its snapshot gives it, with its repo): while one runs
   // and for an hour after it ends (the snapshot drops it after that), its name, commit, elapsed time, lanes done of
@@ -605,7 +605,7 @@
   // panel once; relength() here would measure each panel's rows a second time.
   function draw(only, rendered) {
     const fit = () => { if (!rendered) relength(); };
-    if (S.ctx.picking()) return;  // Show at every project: the page shows the project choice, a timer or a reply draws no project over it
+    if (!S.d || S.ctx.picking()) return;  // No S.d: no Board panel drawn yet (Health's push buttons, healthPair, arm and send all the same). Show at every project: the page shows the project choice, a timer or a reply draws no project over it
     const h = S.ctx.h, motion = S.ctx.motion(), at = (id) => (!only || only === id ? elOf(id) : null);
     const top = at(LOOP), pushes = at(PUSH), el = at(PART);
     // No record steered, and another record's check run to show: the empty Board, then the runs (in Push landed and

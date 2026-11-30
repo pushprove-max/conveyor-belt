@@ -372,6 +372,8 @@ q '.panels.rules.data | .repo == "sample" and .repoUrl == "https://github.com/ex
 q '.panels.board.data | (.unpushed | map([.issue, .card, .url])) == [[7, "c5-7", "'"$PU"'/7"]] and .fullTest.command == true and .fullTest.last.state == "failed"
   and (.others.widgetshop.unpushed | map(.issue)) == [2] and .others.widgetshop.fullTest == null' "the Board part: the landed cards not pushed and the full test suite"
 q '.panels.rules.data | has("unpushed") or has("fullTest") | not' "the Rules part carries neither: its tab has no Push landed or Run full test suite"
+# Bug caught: Health's Push landed had no full test record, so it could not say why it cannot run (no suite, a run under way).
+q '[.panels.health.data.records[] | .fullTest] | (.[0].command == true and .[0].last.state == "failed" and .[1] == null)' "each Health record carries its snapshot's full test, null without one"
 # Bug (#1714): the part dropped the snapshot's waiting cards with no GitHub issue, so the Rules tab could show none.
 q '.panels.rules.data.cards == [{card: "c20261102T000001-sample-0", kind: "Docs sweep"}]' "the Rules part gives the snapshot's queue.cards"
 # The Held column of Held and queued issues draws the held ones of these cards: the Board's part gives them too.

@@ -477,6 +477,12 @@ is.
 - **Records of a newer engine** in Health shows how many lines of the card records have a field or a step that this
   engine does not know, and the time of the newest one. A newer copy of the engine wrote them, so they stay in the
   card records, and this engine leaves them out. No action is necessary. The row goes away when you update the engine.
+- **Dashboard code** in Health says when the main checkout of the Board has commits that origin/main does not have,
+  for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
+  Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
+  and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
+  the Board shows. Click one, then click again. The answer shows under the buttons. When no card that landed waits
+  for a push, push main to origin/main by hand.
 - A Health row whose error is one line says what failed in a short sentence, for example "The Board could not get
   main from GitHub." Click **Raw error** to read the error one row for each line, with **Copy the raw text** to copy
   it as it came.

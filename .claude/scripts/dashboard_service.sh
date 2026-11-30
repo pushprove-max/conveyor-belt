@@ -102,10 +102,11 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # origin/main does not have is left as it is; a fast-forward that would overwrite a changed file is git's to refuse,
 # with autostash off, so a changed file is never merged into the new code.
 # Each run writes $OUT/update.json, which the Health part carries: {checkedAt, head, error (why the checkout was not
-# brought forward), moved (the last move, kept across runs, so the page says the restart was on new code; with
+# brought forward), ahead (the count of main's commits that origin/main does not have, beside that error; else null),
+# moved (the last move, kept across runs, so the page says the restart was on new code; with
 # restartFailed while its restart has not succeeded, which each run retries)}.
 update() {
-  local m=$PP_MAIN br out err='' moved from to n restart=false
+  local m=$PP_MAIN br out err='' ahead=null moved from to n restart=false
   moved=$(jq -ce '.moved | objects' "$OUT/update.json" 2>/dev/null) || moved=null
   # A restart that failed is still owed, through any later move too.
   if [ "$(jq -r '.restartFailed == true' <<<"$moved")" = true ]; then restart=true; moved=$(jq -c 'del(.restartFailed)' <<<"$moved"); fi
@@ -114,7 +115,7 @@ update() {
   elif git -C "$m" rev-parse -q --verify MERGE_HEAD >/dev/null; then err="a merge is in progress in the checkout; it is left as it is"
   elif ! out=$(fetch_main "$m" 2>&1); then err="origin/main could not be fetched: $({ grep -m 1 '^fatal:' <<<"$out" || tail -n 1 <<<"$out"; } | cut -c1-200)"
   elif ! n=$(git -C "$m" rev-list --count origin/main..main 2>&1); then err="origin/main could not be compared: $(tail -n 1 <<<"$n" | cut -c1-200)"
-  elif [ "$n" -gt 0 ]; then err="main has $n commit(s) that origin/main does not; it is left as it is"
+  elif [ "$n" -gt 0 ]; then err="main has $n commit(s) that origin/main does not; it is left as it is" ahead=$n
   elif [ "$(git -C "$m" rev-list --count main..origin/main)" -gt 0 ]; then
     from=$(git -C "$m" rev-parse HEAD)
     if ! out=$(git -C "$m" merge -q --ff-only --no-autostash origin/main 2>&1); then
@@ -126,7 +127,7 @@ update() {
       echo "$(date +%FT%T) dashboard: brought main forward ${from:0:12}..${to:0:12}$([ $restart = false ] || echo '; restarting on the new code')" >&2
     fi
   fi
-  write_update "$err" "$moved" || return 1
+  write_update "$err" "$moved" "$ahead" || return 1
   [ $restart = true ] || return 0
   restart && return 0
   write_update "the checkout moved to new code, but the restart failed; the dashboard still runs the old code" "$(jq -c '.restartFailed = true' <<<"$moved")"
@@ -143,10 +144,10 @@ fetch_main() {
   timeout 120 git -C "$1" fetch -q origin main || return 1
   mkdir -p "$CACHE" && echo "$now" > "$CACHE/update-fetched"
 }
-# write_update <error> <moved> -- update.json, written whole.
+# write_update <error> <moved> [<ahead>] -- update.json, written whole; ahead is a count, or null when not given.
 write_update() {
-  jq -cn --arg at "$(iso "$(date +%s)")" --arg h "$(git -C "$PP_MAIN" rev-parse --short=12 HEAD 2>/dev/null)" --arg e "$1" --argjson mv "$2" \
-    '{checkedAt: $at, head: (if $h == "" then null else $h end), error: (if $e == "" then null else $e end), moved: $mv}' > "$OUT/.update.json.$$" \
+  jq -cn --arg at "$(iso "$(date +%s)")" --arg h "$(git -C "$PP_MAIN" rev-parse --short=12 HEAD 2>/dev/null)" --arg e "$1" --argjson mv "$2" --argjson a "${3:-null}" \
+    '{checkedAt: $at, head: (if $h == "" then null else $h end), error: (if $e == "" then null else $e end), ahead: $a, moved: $mv}' > "$OUT/.update.json.$$" \
     && mv -f "$OUT/.update.json.$$" "$OUT/update.json"
 }
 

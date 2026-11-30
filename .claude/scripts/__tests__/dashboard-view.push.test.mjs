@@ -4,7 +4,7 @@
 // Needs you. Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, ruled, panel, board, pushP } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, later, full, act, rulesP, ruled, panel, board, pushP, STORE, OVERVIEW_IDS, OVERVIEW_SIZES, OVERVIEW_CLOSED } from './dashboard-view.helpers.mjs';
 
 const A = 'a'.repeat(40);
 const RED = { time: '2026-11-14T08:00:00Z', id: '0123456789ab', kind: 'run', push: true, sha: A, state: 'failed', exit: 1, pushed: null, cases: [
@@ -232,4 +232,73 @@ test('Needs you: a push that failed its check names the check, shows its failing
   // and the row does not read the rule, so the hint names both cases, not an automatic push alone.
   assert.equal(item.querySelector('.hint').textContent, 'Land a fix for typecheck-web on main. It does not retry until main moves. Then Conveyor pushes again by itself if Push on landing is on. If it is off, use Push now.');
   assert.equal(item.querySelector('button[data-act="retry"]'), null, 'its card has landed: nothing to retry');
+});
+
+// Health with the Board checkout 3 commits ahead of origin/main, on one machine: its own project (the steered record,
+// belt) has a card landing to push, and the Board shows another project (sample).
+function ahead({ unpushed = [{ card: 'c4-9', issue: 9, since: '2026-11-14T07:00:00Z' }] } = {}) {
+  const d = data(), hd = d.panels.health.data;
+  hd.host = { ...hd.host, local: true };
+  hd.records = [{ ...hd.records[0], steered: false }, { ...hd.records[0], repo: 'belt', steered: true, unpushed, fullTest: { command: true, why: null, running: null, last: null } }];
+  hd.update = { checkedAt: '2026-11-14T08:00:00Z', head: 'bbbbbbbbbbbb', error: 'main has 3 commit(s) that origin/main does not; it is left as it is', ahead: 3, moved: null };
+  return d;
+}
+const codeRow = (w) => panel(w, 'health').querySelector('dt[data-check="Dashboard code"]').nextElementSibling;
+
+// Bug this guards (#2014): with main ahead of origin/main, Health's Dashboard code row said so only as the raw error,
+// with no count a person reads at once and no way to push from there. With ahead it says the count in words, and has
+// Push landed and Push now as the Board has them: each posts only on a second click, and forgets the first one after a
+// while. Also caught: they pushed the project the Board shows, not the checkout's own (belt); a first click on the
+// Board's Push now armed Health's copy, so one Health click pushed; a refusal showed in another panel, not in Health;
+// and with no card landing to push (a commit made by hand, which push-now refuses) the row still offered the buttons.
+test('Health: Dashboard code row with main 3 commits ahead says so, and Push landed and Push now post on a second click', async () => {
+  const w = boot();
+  const d = ahead();
+  deliver(w, d);
+  const row = () => codeRow(w);
+  assert.match(row().textContent, /main has 3 commits that origin\/main does not\. The Board updates itself after they are pushed\./);
+  assert.ok(!row().textContent.includes('commit(s)'), 'the count replaces the raw error');
+  assert.deepEqual(await sent(w, () => act(row(), 'push-landed').click()), [], 'the first click of Push landed only asks');
+  assert.equal(act(row(), 'push-landed').textContent, 'Click again to run the full suite, then push', 'the row shows the second click it waits for');
+  assert.deepEqual(await sent(w, () => act(row(), 'push-landed').click()), [{ action: 'full-test', args: ['push'], repo: 'belt' }], 'it pushes the checkout\'s project, not the one the Board shows');
+  assert.equal(act(row(), 'push-landed').textContent, 'Push landed', 'once sent, it no longer asks for a second click');
+  assert.match(row().textContent, /Done\. The Board shows it in about a minute\./, 'the answer shows in Health');
+  assert.deepEqual(await sent(w, () => act(part(w, 'landed'), 'push-now').click()), [], 'the Board\'s Push now only asks');
+  assert.deepEqual(await sent(w, () => act(row(), 'push-now').click()), [], 'Health\'s Push now is not armed by the Board\'s first click');
+  later(w);
+  assert.equal(act(row(), 'push-now').textContent, 'Push now', 'the first click is forgotten after a while');
+  assert.deepEqual(await sent(w, () => act(row(), 'push-now').click()), [], 'so the next click is a first one again');
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('a release run is under way') };
+  assert.deepEqual(await sent(w, () => act(row(), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
+  assert.match(row().textContent, /Not done: .*release run is under way/, 'the refusal shows in Health');
+  d.panels.health.data.records[1].unpushed = [];
+  next(w, d);
+  assert.match(row().textContent, /main has 3 commits/);
+  assert.deepEqual(['push-landed', 'push-now'].map((a) => act(row(), a)), [null, null], 'no push button with no card landing to push');
+  assert.match(panel(w, 'health').textContent, /Push main to origin\/main by hand/);
+  d.panels.health.data.update = { ...d.panels.health.data.update, error: 'a merge is in progress in the checkout; it is left as it is', ahead: null };
+  d.panels.health.data.records[1].unpushed = [{ card: 'c4-9', issue: 9, since: '2026-11-14T07:00:00Z' }];
+  next(w, d);
+  assert.match(row().textContent, /a merge is in progress in the checkout; it is left as it is/);
+  assert.deepEqual(['push-landed', 'push-now'].map((a) => act(row(), a)), [null, null], 'no push button for a reason a push does not fix');
+});
+
+// Bug this guards: Health drew the buttons only once a Board panel had been drawn, and not under All projects, so
+// with Pause and stop, Held and queued issues and Push and tests folded the row named buttons it did not show.
+test('Health: the Dashboard code row has its push buttons with each Board panel folded, and they post', async () => {
+  const layout = { order: OVERVIEW_IDS, sizes: OVERVIEW_SIZES, lengths: {}, collapsed: OVERVIEW_CLOSED.concat('board-loop', 'board', 'board-push'), hidden: [] };
+  const w = boot({ store: { [STORE]: JSON.stringify({ tabs: { overview: layout } }) } });
+  deliver(w, ahead());
+  assert.equal(pushP(w).querySelector('[data-push]'), null, 'Push and tests is folded, so not drawn');
+  assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), []);
+  assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-now').click()), [{ action: 'push-now', args: [], repo: 'belt' }]);
+});
+
+test('Health: the Dashboard code row has its push buttons under All projects', async () => {
+  const w = boot();
+  const d = ahead();
+  d.panels.machine.data.repos = ['sample', 'belt'];
+  deliver(w, d);
+  assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-landed').click()), []);
+  assert.deepEqual(await sent(w, () => act(codeRow(w), 'push-landed').click()), [{ action: 'full-test', args: ['push'], repo: 'belt' }]);
 });

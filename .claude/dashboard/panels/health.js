@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // Health: is the machinery running. Its part: {host: {name, reachable, error}, records | null (one per Conveyor
-// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
+// record: repoUrl (its repository's https address, else null), snapshotAt (when its kept snapshot was made, or null), loop, state (as its control record says: a loop it stops is off, not stopped), newest, stuck, unpushed, fullTest, pushError, pushFailingSince, lastPushAt, gh, diskFreeKb, cycles, flaky: [{case, count, issue, files, url}] | null, untimed: the last card test runs that recorded no test times, 0 when one did | null, split: {kept, wouldSplit: {cards, reviewed, go, fixes}, split} | null: the cards the rule Split large issues checked, report: {runner, format, path, env, args, option}, the pack's test.report | null, timesPlan: {kind: report | wrap | card | any, ...} | null (what Record test times would do), quarantined: [{line, field, time}] | null: the card records' lines set aside, unknownRecords: {count, newest, line} | null: the card records of a field or step the engine does not know, serviceOld: {commit, refused, project} | null: the machine's Conveyor runs another commit, whose check refuses the pack), limit | null (the
 // usage-limit reading of this machine's own login: only its Codex reading and, with billing "api", its api block (the week's dollars against the weekly cap) show here), limitError,
 // limits: [{repo, account (null: the default login), uses (build, review), pct, readAt, email}] | null (the weekly limit of each account the cards run on, as the build machine's guard reads it),
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
 // usedFor: [what it is used for] | null, cards (a card runs on it; null: not known), others (the Rules tab can move its work to another account)}]} | null,
-// stream: {live, heardAt, since, error, writtenAt} | null (Conveyor's live stream), update: {checkedAt, head, error, moved: {from, to, at,
+// stream: {live, heardAt, since, error, writtenAt} | null (Conveyor's live stream), update: {checkedAt, head, error, ahead, moved: {from, to, at,
 // restart, restartFailed?} | null} | null (the main checkout brought forward to origin/main), pluginBugs: [{repo, projects, count, file, url}] (the plugin
 // problems each Foreman noted, their file, and the Board's copy of it)}.
 // A row whose chip is a fault or a warning is failing: the failing rows come first, faults before warnings, each with
@@ -395,13 +395,17 @@ window.DASH_APP.panel({
         : [`Wait for its reset${reset}. To move its work to another account, add one to `, h('code', null, 'accounts'), ` in ${ctx.machine === 'the build machine' ? "the build machine's" : 'the'} host file (`, doc, ').'];
     });
     if (acc && acc.error) check(d.host.local === true ? 'Accounts' : 'Host accounts', ctx.chip('Not read', 'warn'), error(acc.error)).next = 'The Board reads them again in about a minute.';
-    // A checkout that could not be brought forward says why; the last move says whether the dashboard restarted on it.
+    // A checkout that could not be brought forward says why; the last move says whether the dashboard restarted on it. main ahead of origin/main (ahead, a count) says so,
+    // with Push landed and Push now (DASH_APP.pushPair) for the steered record on one machine (host.local) only while a card that landed there waits for a push (the engine refuses push-now with none).
     const u = d.update;
     if (u && typeof u === 'object') {
-      const m = u.moved && typeof u.moved === 'object' ? u.moved : null;
-      check('Dashboard code', u.error ? ctx.chip('Not updated', 'warn') : ctx.chip('Up to date', 'ok'), u.error ? error(u.error) : (u.head ? `main at ${u.head}` : null),
+      const m = u.moved && typeof u.moved === 'object' ? u.moved : null, ahead = u.error && Number.isInteger(u.ahead) && u.ahead > 0 ? u.ahead : null;
+      const own = ahead && d.host.local === true && Array.isArray(d.records) ? d.records.find((r) => r && r.steered === true) : null, pair = own && Array.isArray(own.unpushed) && own.unpushed.length ? window.DASH_APP.pushPair?.(own, ctx, ctx.redraw) || null : null;
+      const why = ahead ? [`main has ${ahead} ${ahead === 1 ? 'commit' : 'commits'} that origin/main does not. The Board updates itself after they are pushed.`, ...(pair || [])] : error(u.error);
+      check('Dashboard code', u.error ? ctx.chip('Not updated', 'warn') : ctx.chip('Up to date', 'ok'), u.error ? why : (u.head ? `main at ${u.head}` : null),
         m ? `${m.restartFailed ? 'brought forward, restart failed' : m.restart ? 'restarted on new code' : 'brought forward'} ${m.from}..${m.to}` : null, m ? ctx.since(m.at, ' ago') : null).next =
-        m && m.restartFailed ? 'Restart the Board on this machine to run the new code.' : 'Make the main checkout the same as origin/main by hand. The reason is beside it.';
+        m && m.restartFailed ? 'Restart the Board on this machine to run the new code.' : pair ? 'Push what landed: click Push landed or Push now, then click again.'
+          : ahead ? 'Push main to origin/main by hand. Push landed and Push now push only the cards that landed in this checkout.' : 'Make the main checkout the same as origin/main by hand. The reason is beside it.';
     }
     // The plugin problems a Foreman noted (conveyor/foreman/stop.sh): only the owner can fix or file them in the
     // plugin's repository, so each Foreman that noted one has a warning row, with a link to the Board's copy of its
