@@ -76,6 +76,23 @@ t_splitreviveholdfails() {
     || fail "revive \"\" then retry 7 of c7-7, which split #7, with control hold 7 failing, gave #7 back or did not name the failure (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
+# Card c7-7 recorded its split line, slices filed, and its process is gone; #7 is not held. The loop holds #7 (a new
+# write of control.json) and blocks c7-7 (revive()). Bug caught (review of the split's revive): the hold's rename was not
+# synced before the blocked line was appended, so a second power cut could keep that line and lose the hold, and the
+# next revive() skips a blocked card: #7 stayed blocked and unheld. control.json is synced, with #7 in it, before any
+# blocked line is appended.
+t_splitrevivenewhold() {
+  splitgone
+  fx_in 'eval "real_$(declare -f stdb)"; stdb() { local l
+      if [ "$1" = sync ]; then printf "sync %s\n" "$(jq -c .held "$2")" >> "$STUB/order"
+      elif [ "$1 $2" = "append cards" ]; then l=$(cat); jq -r "\"append \" + .step" <<<"$l" >> "$STUB/order"; printf "%s\n" "$l" | real_stdb "$@"; return; fi
+      real_stdb "$@"; }
+    revive ""'
+  [ "$RC" = 0 ] && [ "$(grep -m1 -E '^(sync|append blocked)' "$STUB/order" 2>/dev/null)" = 'sync [7]' ] && grep -qx 'append blocked' "$STUB/order" \
+    && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
+    || fail "revive \"\" of c7-7, which split #7 with #7 not held, appended its blocked line before the hold of #7 was synced (exit $RC): $(cat "$STUB/order" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7-7 recorded its split line, slices filed, and its process is gone; #7 is held already, by a write that may not
 # be on disk. The loop holds #7 again and blocks c7-7 (revive()), and the owner presses Retry on c7-7 (retry 7, as the
 # Board's Retry runs it). Bugs caught (review of the split's revive): retry moved the split line to the retried file,
