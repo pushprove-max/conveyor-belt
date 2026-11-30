@@ -155,10 +155,11 @@ t_voidhost() {
 # run with no result for a host problem is not counted: the card runs its step a fourth time and passes.
 t_voidhostcard() {
   voidsetup '1 fail three' '2 fail three' '3 fail three' '4 fail three' '5 fail three' '6 fail three'
-  # The runner's log of a file it did not start for want of room, as .conveyor/test-changed.sh writes it; the file's
-  # end mark ($S/<its place>) is left, as the stub's files after it wait for it.
+  # The runner's log of a file it did not start for want of room after its wait for room (share_run's `TESTRUN wait`
+  # line), as .conveyor/test-changed.sh writes it; the file's end mark ($S/<its place>) is left, as the stub's files
+  # after it wait for it.
   # shellcheck disable=SC2016 # expanded where the test command sources it
-  echo '[ "$CONVEYOR_TEST_FILE" != b.test ] || case $n in 1 | 2 | 3 | 4 | 5 | 6) mkdir -p "$S" && : > "$S/${CONVEYOR_TEST_N:-1}"; printf "== b.test\nTESTRUN host\tb.test\tb.test did not start: no room\n-- notrun b.test\n" >> "$L"; exit 1 ;; esac' > "$STUB/pre"
+  echo '[ "$CONVEYOR_TEST_FILE" != b.test ] || case $n in 1 | 2 | 3 | 4 | 5 | 6) mkdir -p "$S" && : > "$S/${CONVEYOR_TEST_N:-1}"; printf "== b.test\nTESTRUN wait\tb.test\nTESTRUN host\tb.test\tb.test did not start: no room\n-- notrun b.test\n" >> "$L"; exit 1 ;; esac' > "$STUB/pre"
   # loop: only a whole card shows its test line and the test step run again after a run with no result
   loop run 1 > "$STUB/run.out" 2>&1 || fail "run exited non-zero: $(cat "$STUB/run.out")"
   [ "$(voidsteps)" = "test fail no result,test fail no result,test fail no result,test pass," ] \
@@ -167,6 +168,39 @@ t_voidhostcard() {
   [ "$(tline 1 .reason)" = "no result: exit 1: a problem of the host, not of a test: b.test did not start: no room" ] \
     || fail "the no-result test line does not name the file that did not start: $(tline 1 .reason)"
   [ ! -e "$STUB/rerun.main" ] && [ ! -e "$ST/mainred.json" ] || fail "the run with no result ran on main: $(cat "$STUB/rerun.main" "$ST/mainred.json" 2>&1)"
+}
+
+# Second follow-up of issue 1696. Bug it catches: when /tmp has no free inodes, the runner cannot make its temp file
+# (.conveyor/test-changed.sh nostart()) and logs b.test as a host problem at once, with no wait for room (no
+# `TESTRUN wait` line). Such a run was not counted, so the test step ran again with no wait and no cap until a person
+# freed inodes. Now it counts: the third such run in a row blocks the card, which shows in Needs you.
+t_voidhostnowait() {
+  voidsetup '1 fail three' '2 fail three' '3 fail three' '4 fail three' '5 fail three' '6 fail three'
+  # shellcheck disable=SC2016 # expanded where the test command sources it
+  echo '[ "$CONVEYOR_TEST_FILE" != b.test ] || case $n in 1 | 2 | 3 | 4 | 5 | 6) mkdir -p "$S" && : > "$S/${CONVEYOR_TEST_N:-1}"; printf "== b.test\nTESTRUN host\tb.test\ttest-changed: no temp file could be made in /tmp\n-- notrun b.test\n" >> "$L"; exit 1 ;; esac' > "$STUB/pre"
+  # loop: only a whole card shows its count of runs with no result reach the block across Test steps
+  loop run 1 > "$STUB/run.out" 2>&1 || fail "run exited non-zero: $(cat "$STUB/run.out")"
+  [ "$(voidsteps)" = "test fail no result,test fail no result,test fail no result," ] \
+    || fail "the card whose runs logged b.test as a host problem with no wait for room did not write three no-result test lines and stop: $(voidsteps) $(cat "$STUB/run.out")"
+  [ "$(st 'select(.step == "blocked") | .reason')" = "the changed tests gave no result 3 times in a row (exit 1: a problem of the host, not of a test: test-changed: no temp file could be made in /tmp); nothing landed." ] \
+    || fail "the card whose runs logged b.test as a host problem with no TESTRUN wait line (no temp file could be made in /tmp) did not block: $(st 'select(.step == "blocked") | .reason')"
+}
+# The same follow-up. Bug it catches: a run in which only one of two files that did not start had waited for room, or
+# whose wait line is in another log than its host line, was taken as one that waited, so it was not counted.
+t_hostwaited() {
+  local w=$T/$CASE/wt got='' s
+  mkdir -p "$w" || fail "the worktree could not be made"
+  s=$(sed -n '/^hostwaited() {/,/^}/p' "$SRC/lib/testlist.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")
+  hw() { rm -rf "$w.testlog"; mkdir -p "$w.testlog"; [ $# -lt 1 ] || printf '%b' "$1" > "$w.testlog/a"; [ $# -lt 2 ] || printf '%b' "$2" > "$w.testlog/b"
+    ( eval "$s"; hostwaited "$w" ) && echo yes || echo no; }
+  got+="$(hw) "
+  got+="$(hw '== b.test\nTESTRUN host\tb.test\tno room\n') "
+  got+="$(hw 'TESTRUN wait\tb.test\nTESTRUN host\tb.test\tno room\n') "
+  got+="$(hw 'TESTRUN wait\tb.test\nTESTRUN host\tb.test\tno room\nTESTRUN host\tc.test\tno temp file\n') "
+  got+="$(hw 'TESTRUN host\tb.test\tno room\n' 'TESTRUN wait\tb.test\n') "
+  got+="$(hw 'TESTRUN wait\tb.test\n-- FAIL b.test\n')"
+  [ "$got" = "no no yes no no no" ] \
+    || fail "hostwaited() on logs with: none; a host line alone; a wait then a host line; two host lines, one waited; a wait line in another log; a wait line and no host line: '$got' (expected 'no no yes no no no')"
 }
 
 # Issue 1662 (E5, review). Bug it catches: in a run (exit 124) where a.test.sh ran past its limit and the runner did
