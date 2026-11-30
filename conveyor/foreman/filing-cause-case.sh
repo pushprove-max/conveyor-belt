@@ -16,8 +16,9 @@
 # part of one word, so `case $(printf x) in` has its word and then `in`. redirand(q, i): 1 when the `&` at i of q is
 # part of a redirection (`2>&1`, `<&0`, `&>x`): the character after it is `>` or the one before it is `<` or `>`, with
 # line continuations taken out, as Bash joins `2>\<newline>&1` into `2>&1`. redirbar(q, i): 1 when the `|` at i of q is
-# the `|` of a `>|` redirection (`2>|x`, `>\<newline>|x` too): the character before it is `>`. In both, that `<` or
-# `>` is no escaped one (unesc: an even run of backslashes before it), as `\>|` and `\>&` are a word, then a `|` or `&`.
+# the `|` of a `>|` redirection (`2>|x`, `>\<newline>|x` too), which ends no command: the character before it is `>`.
+# In both, that `<` or `>` is no escaped one (unesc: an even run of backslashes before it), as `\>|` and `\>&` are a
+# word, then a `|` or `&`, and `x\\>|y` has a literal backslash and then `>|`.
 # shellcheck disable=SC2034 # read by the awk programs of filing-cause.sh
 FC_CASE='function subend(t, i,  j, n, ch, dp, z) {
   n = length(t); dp = 0

@@ -388,7 +388,7 @@ shell_word() {
 # `testissue`; with none, a `gh issue` whose subcommand is made by an expansion and that carries a body option, then
 # gh's `api`), printed; with neither at a command's start, the one command that names one in a later word, and nothing
 # when more than one does or one beside a match at a start (`... | xargs gh api ...; gh api ...`); the text whole when
-# no command does. A command ends at an unquoted `;`, `&`, `|` or newline (a `&` of a redirection, `2>&1`, `<&0` or `&>x`, ends none, nor does the `|` of `>|`, `2>|x`), or at the `)` or backquote that closes
+# no command does. A command ends at an unquoted `;`, `&`, `|` or newline (a `&` of a redirection, `2>&1`, `<&0` or `&>x`, ends none, nor does the `|` of `>|`, `2>|x`: redirbar), or at the `)` or backquote that closes
 # the `(` or backquote it is in; a `$(...)` or a backquote
 # part in it (`--body "$(cat x.md)"`, `--title "`printf x`"`) is part of it. The words of a nested part are not read when a command is matched, so `u=$(gh issue create ...)` is
 # the command in the `$(`; of two matches the one that starts first is taken, so a `gh issue create` in a title's
@@ -610,8 +610,8 @@ inline_bodies() {
   done
   # The body is the last body word alone, as gh files the last of a repeated `--body` (an earlier one with a line never
   # stands in), and as Bash joins its quotes (`'-'$'\t~~~'` is `-`, a tab and `~~~`): the text around it (a title's
-  # `$'x\nBenefit: y'`) is none of it. With no body option found, all the text is read, and either quote may open the body.
-  [ "${#ats[@]}" -gt 0 ] || { IB_TEXT=$(unfenced 1 '' "$(breaks "$s")")$'\n'; return 0; }
+  # `$'x\nBenefit: y'`) is none of it. With no body option found, all the text but its here-strings (nohere) is read, and either quote may open the body.
+  [ "${#ats[@]}" -gt 0 ] || { IB_TEXT=$(unfenced 1 '' "$(breaks "$(nohere "$s")")")$'\n'; return 0; }
   IB_TEXT=$(unfenced 0 '' "$(shell_word "$(breaks "${s:ats[-1]}")")")$'\n'
 }
 # filing_part <part> [<k>] [<dir>] [<before>]: reads one issue's part of a filing command (filing_parts): FT_TEXT the text it carries (see
@@ -795,6 +795,6 @@ issue_files() {
 # benefit_refusal: the refusal text of no_benefit: NO_BENEFIT, or, when the body the command gives cannot be read, a text
 # that names its file or its stdin redirections (unread_refusal).
 benefit_refusal() { unread_refusal '"Benefit:" line' || printf '%s' "$NO_BENEFIT"; }
-# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, dw_bodies, dw_part, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
+# rest_data, rest_body, rest_post: filing-cause-rest.sh; no_donewhen, nohere, dw_bodies, dw_part, donewhen_refusal: filing-donewhen.sh; no_exceptions, NO_EXCEPTIONS: filing-exceptions.sh.
 . "${BASH_SOURCE[0]%/*}/filing-cause-rest.sh" && . "${BASH_SOURCE[0]%/*}/filing-donewhen.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/filing-exceptions.sh" || return 1

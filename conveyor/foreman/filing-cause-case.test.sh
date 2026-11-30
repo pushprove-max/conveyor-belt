@@ -227,6 +227,42 @@ at 'gh issue create &>x <<B' '0 23'
 at 'gh issue create & echo <<B' '0 16'
 at 'gh issue create && echo <<B' '0 16'
 at 'gh issue create &&>x <<B' '0 16'
+# Bug caught: filing_cmd ended the command at the `|` of `>|` (also with a line continuation between them), so a
+# `< bad.md` after it was no redirection of the filing command; a `|` after a blank, `||` and an escaped `\>` still end it.
+at 'gh issue create 2>|x <y' '0 23'
+at 'gh issue create 2>\'$'\n''|x <y' '0 25'
+at 'gh issue create 2>x | cat <y' '0 20'
+at 'gh issue create 2>x || cat <y' '0 20'
+at 'gh issue create \>| cat <y' '0 18'
+# Bug caught: clobber read `\\>|` as an escaped `>`: two backslashes are one literal backslash, so `>|` is a redirection.
+at 'gh issue create x\\>|x <y' '0 25'
+at 'gh issue create x\\\>| cat <y' '0 21'
+# nh <text> <want>: nohere (filing-donewhen.sh) prints want. Bug caught: with no body word, inline_bodies read all the
+# text, also a `3<<<` here-string gh never files; each here-string word is left out, one in a quote is text.
+nh() { local got; got=$(nohere "$1"); [ "$got" = "$2" ] || fail "nohere of '$1' printed '$got', not '$2'"; }
+nh '' ''
+nh 'gh x --title y' 'gh x --title y'
+nh "gh x 3<<<\$'## W\nA row.' < good.md" 'gh x 3  < good.md'
+# Bug caught: a line continuation in `<<<` (outside quotes, as Bash joins it first) hid the here-string; `\\` and then a
+# newline is no continuation, and one in single quotes is text.
+nh "gh x 3<\\"$'\n'"<<\$'## W\nA row.' < good.md" 'gh x 3  < good.md'
+nh "gh x 3<\\"$'\n'"<\\"$'\n'"<w \\"$'\n'"-l bug" "gh x 3  \\"$'\n'"-l bug"
+nh 'gh x a\\'$'\n''b' 'gh x a\\'$'\n''b'
+# Bug caught: nohere joined each line continuation, also one in a title (`"Bene\<newline>fit: x"`), which then read
+# as a `Benefit:` line of the body; only the here-string's bytes are taken out.
+nh 'gh x --title "Bene\'$'\n''fit: x" 3<\'$'\n''<<w' 'gh x --title "Bene\'$'\n''fit: x" 3 '
+nh "gh x --title 'a\\"$'\n'"b'" "gh x --title 'a\\"$'\n'"b'"
+nh "gh x --title 'a <<<b' 3<<< w <<<\"q r\" -l bug" "gh x --title 'a <<<b' 3    -l bug"
+# Bug caught (E4): the word of a here-string ended at an escaped blank, so `$'## W...'` after `x\ ` stayed in the text;
+# the word ends where Bash ends it: a backslash pair, a `$(...)`, `${...}` or backquote part is part of it, `\<<<` is
+# no here-string, and an unclosed part runs to the end.
+nh "gh x 3<<<x\\ \$'## W\nA row.' < good.md" 'gh x 3  < good.md'
+nh 'gh x 3<<<a\ b 4<<<c\;d;e' 'gh x 3  4 ;e'
+nh 'gh x 3<<<$(printf "a b") -l bug' 'gh x 3  -l bug'
+nh 'gh x 3<<<`echo a b` -l bug' 'gh x 3  -l bug'
+nh 'gh x 3<<<${v:-a b} -l bug' 'gh x 3  -l bug'
+nh 'gh x \<<<w -l bug' 'gh x \<<<w -l bug'
+nh 'gh x 3<<<$(a b' 'gh x 3 '
 }
 
 # own_heredoc, called directly on odd text (as piped_from is given it: quoted text made x). Bug caught: a here-document
