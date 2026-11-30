@@ -58,6 +58,23 @@ test('a panel message that changes nothing drawn and five ticks write nothing to
   assert.deepEqual(got, [], `a Rules part with only a new readAt, then 5 ticks, changed:\n${got.join('\n')}`);
 });
 
+// Bug it catches: a Belt redraw whose steps are as drawn wrote each step's aria-label, aria-current, title and
+// data-state (and the track's aria-label) again with the same value: track() runs for each card at every Belt part,
+// and the Rules part and the tick above never call it.
+test('a Belt redraw with the same steps writes nothing to its step tracks', () => {
+  const { w, es, data, seen } = drawn();
+  const belt = panel(w, 'belt'), tracks = Array.from(belt.querySelectorAll('ol.track6'));
+  assert.equal(tracks.filter((ol) => ol.children.length).length, 2, 'both Belt cards draw their steps');
+  const renders = belt.dataset.renders;
+  const part = clone(data.panels.belt);
+  part.data.cards[0].tokens.claude += 1000;
+  es.emit('panel', { id: 'belt', part, updatedAt: iso(T0 - 5000) });
+  frames(w);
+  assert.notEqual(belt.dataset.renders, renders, 'the Belt part with more tokens is drawn');
+  const got = seen.takeRecords().filter((m) => tracks.some((ol) => ol.contains(m.target))).map(said);
+  assert.deepEqual(got, [], `a Belt part with only card c3-63's tokens changed, its steps as drawn, changed in the tracks:\n${got.join('\n')}`);
+});
+
 // Bug it catches: a panel message that changed one panel's count rewrote the frame of every panel (its rows, length
 // and grip, its Show all, its place in the grid), the tabs and the head line, and took every other panel's packed
 // height (minHeight) off and put it back, so one change cost a style recalculation of the whole page.
