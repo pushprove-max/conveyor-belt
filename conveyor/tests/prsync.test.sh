@@ -51,6 +51,20 @@ t_prmergedlater() {
   [ "$out" = '[7,"2026-01-04T00:00:00Z",[1,2]]' ] \
     || fail "with #8 recorded closed, then #7 reopened and merged on GitHub, the next health does not name #7 merged with issues 1 and 2: $out"
 }
+# Bug it catches: a snapshot with no `watch` feed asked GitHub into SNAPGH (snapask()) without prsync(), and its
+# health, which skips prsync() under a feed, read $LANDPR as the last health left it: a Foreman that polls snapshots
+# with the Board closed never saw #7 reopened and merged after #8 closed.
+t_prmergedsnap() {
+  local out
+  ps_twoprs
+  la_prset 8 CLOSED 2026-01-03T00:00:00Z
+  out=$(loop health | jq -c '[.landingMerged, .landingPr]')
+  [ "$out" = '[null,null]' ] || fail "with #8 closed and no merge yet, health names a pull request: $out"
+  la_prset 7 MERGED 2026-01-04T00:00:00Z
+  out=$(loop snapshot --fresh | jq -c '[.health.landingMerged.number, .health.landingMerged.issues]')
+  [ "$out" = '[7,[1,2]]' ] \
+    || fail "with #8 recorded closed, then #7 reopened and merged on GitHub, a snapshot with no feed does not name #7 merged with issues 1 and 2: $out"
+}
 # Bug it catches: when the list of merged ones timed out, prsync() recorded #8 closed unmerged, and no later sync asked
 # of it again, so #7's merge was never seen even once GitHub answered.
 t_prmergedretry() {

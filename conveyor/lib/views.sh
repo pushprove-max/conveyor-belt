@@ -583,7 +583,8 @@ health() {
   # cards' pushed lines. A record with no base: past the remote now.
   carry=''; ps=$(jq -r '.sha | strings' <<<"$pu" 2>/dev/null) && [ -n "$ps" ] && mapfile -t a < <(jq -r '.base[]' <<<"$pu") \
     && { [ ${#a[@]} != 0 ] || a=("${not[@]}"); } && carry=$(git rev-list "$ps" --not "${a[@]}" 2>/dev/null) || carry=''
-  # The landing pull request as GitHub has it (prsync(), lib/push.sh); under `watch`, its slower timer asks (github()).
+  # The landing pull request as GitHub has it (prsync(), lib/push.sh); under `watch`, its slower timer asks (github()); in a
+  # snapshot with no feed, snapask() asks (commands/snapshot.sh).
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
   jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson stopped "$stopped" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
