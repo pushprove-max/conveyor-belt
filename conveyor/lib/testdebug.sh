@@ -6,7 +6,8 @@
 # limit TADEBUGLIMIT (the seconds its session may run) and round (the id of the first debugger of the same ask). Each
 # works in a detached worktree of its own of commit, main at the ask ($CARDS/testactions/<id>), which it may write, and
 # nothing out of it but the temp folders (tadebugstart(), tadebugbox()), and runs the case alone through the run list (<worktree>.rerun, `fail<TAB><file><TAB><case>`, read
-# by the pack's test.fileCommand or by Conveyor's own runner, lib/filerun.sh) with <worktree>.run, which its brief
+# by the pack's test.fileCommand or by Conveyor's own runner, lib/filerun.sh; and CONVEYOR_TEST_CASES,
+# `<file><TAB><case>`, which a runner that runs a card's named cases reads) with <worktree>.run, which its brief
 # (TADEBUG) names. Its report is <id>.txt; <id>.diff is its worktree's diff against commit, kept before the worktree
 # is removed (tadebugkeep(), from tarun()); a diff that cannot be kept fails the debugger, and its worktree is left.
 # A debugger past TADEBUGMAX, a path that is no test file of main, a case the file does not define at that commit by its
@@ -239,7 +240,9 @@ casetemplates() { # <worktree> <test file>
 # A queued debugger <id> started (tastart(), which holds the queue's lock and waits for its runner's record): its
 # worktree of commit, writable, with the main checkout's dependencies (deps()); its run list and the script that runs
 # the case alone with it (the pack's test.fileCommand, else Conveyor's own runner: ownrunner()), beside the worktree;
-# then its session (tarun()). One that cannot start is failed, with the reason (tafail()).
+# then its session (tarun()). The script names the case in CONVEYOR_TEST_CASES too: a one-file runner may pick a
+# file's cases from that alone, and with the run list only it ran every case of the file. One that cannot start is
+# failed, with the reason (tafail()).
 tadebugstart() { # <id> <the record, running> <worktree>
   local f=$TESTACTS/$1 wt=$3 sha t c cmd='' out p
   jqget "$2" commit sha file t case c || { tafail "$1" "the record of the debugger could not be read"; return; }
@@ -247,7 +250,7 @@ tadebugstart() { # <id> <the record, running> <worktree>
     || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the debugger works in could not be made: ${out:0:300}"; return; }
   { packget test.fileCommand cmd && { [ -n "$cmd" ] || cmd=$(ownrunner "$wt" "$t"); }; } 2>/dev/null \
     || { tadrop "$wt"; tafail "$1" "no command runs $t alone: ${cmd:0:300}"; return; }
-  printf 'fail\t%s\t%s\n' "$t" "$c" > "$wt.rerun" && printf '#!/usr/bin/env bash\ncd %q || exit 1\nexport CONVEYOR_TEST_RERUN=%q\n%s %q\n' "$wt" "$wt.rerun" "$cmd" "$t" > "$wt.run" \
+  printf 'fail\t%s\t%s\n' "$t" "$c" > "$wt.rerun" && printf '#!/usr/bin/env bash\ncd %q || exit 1\nexport CONVEYOR_TEST_RERUN=%q CONVEYOR_TEST_CASES=%q\n%s %q\n' "$wt" "$wt.rerun" "$t"$'\t'"$c" "$cmd" "$t" > "$wt.run" \
     || { tadrop "$wt"; rm -f "$wt.rerun" "$wt.run"; tafail "$1" "the run list of the case could not be written"; return; }
   p=$TADEBUG$'\n\n'"Test file: $t"$'\n'"Case: $c"$'\n'"Run the case alone: bash $(printf %q "$wt.run")"
   # The session's runner holds no descriptor of this process's (nor the queue's lock), as a judge's (tastart()).
