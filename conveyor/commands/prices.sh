@@ -10,9 +10,11 @@
 #   remove <model>                                                the model's entry taken out whole
 #   name <model> [<name>]                                         its display name, or none (the ID is kept)
 #   alias <model> add|remove <id>                                 another model ID that means the model
+#   missing                                                       the models with no price, one a line (pricesmissing)
 # An entry left with nothing is taken out, and so is prices with none. A bad value is refused with why, and the pack
 # is left as it was. Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
+. "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/run.sh" || exit 1
@@ -20,7 +22,7 @@
 . "$HERE/lib/install.sh" || exit 1
 PRICES_USAGE='usage: conveyor.sh prices set <model> <input> <output> <cache read> [<cache write>] | clear <model>
        | add <model> <claude|openai|opencode|antigravity|other> <name> <input> <output> <cache read> [<cache write>] | remove <model>
-       | name <model> [<name>] | alias <model> add|remove <id>'
+       | name <model> [<name>] | alias <model> add|remove <id> | missing'
 # Drops an entry left empty, then prices when it has none.
 PRICES_TIDY='if (.prices[$m] // {}) == {} then del(.prices[$m]) else . end | if .prices == {} then del(.prices) else . end'
 priceset() {
@@ -72,4 +74,13 @@ priceset() {
       elif .prices[\$m] == null then . else .prices[\$m].aliases -= [\$a] | if .prices[\$m].aliases == [] then .prices[\$m] |= del(.aliases) else . end | $PRICES_TIDY end" ;;
   esac
 }
-shift; priceset "$@"
+# The models with no price as serve's last look found them ($NOPRICE's missing, noprice(), lib/control.sh), printed
+# one a line in its order. None when the list is empty, the file has none or there is no file yet. A file that does not
+# read, or a missing that is not a list of model IDs, is refused with the file's name: exit 1.
+pricesmissing() {
+  [ -e "$NOPRICE" ] || return 0
+  jq -r '.missing | if . == null then empty elif type == "array" and all(type == "string") then .[] else error("not a list") end' "$NOPRICE" 2>/dev/null \
+    || { echo "conveyor: prices missing: $NOPRICE does not read as {missing: [model ID]}" >&2; return 1; }
+}
+shift
+if [ "${1:-}:$#" = missing:1 ]; then pricesmissing; else priceset "$@"; fi

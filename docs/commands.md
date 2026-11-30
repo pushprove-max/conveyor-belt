@@ -295,6 +295,9 @@ Tests:
     model that the Board does not know, and `prices remove <model>` removes it.
   - `prices name <model> [<name>]` sets or removes the model's display name.
   - `prices alias <model> add|remove <id>` adds or removes another model ID for the model.
+  - `prices missing` prints the models that had no price at the loop's last check, one a line. These are the models
+    that Needs you counts. A price that you add shows in this list only after the loop's next check, but Rules, Model
+    prices can show the price before then. It prints nothing when no model was missing a price at that check.
 - `testrules` sets the test rules that file issues about test files (`conveyor/README.md`, Test rules).
 
 Declined findings:

@@ -176,3 +176,27 @@ t_pricesjudge() {
     == [[["build", 1], ["judge", 3], ["review", 1], ["fix", 1], ["review", 1]], 7, 0]' <<<"$out" > /dev/null \
     || fail "the judge with a call is not priced as a step of the card, or the one with none is a step: $(jq -c '.landed[0].metrics | {timeline, usd, unpriced}' <<<"$out")"
 }
+
+# `prices missing` prints the models with no price as serve's last look found them (noprice.json's missing, noprice(),
+# lib/control.sh), one a line in the file's order: all 27 of a list that long; none for an empty list, a file with no
+# missing or no file yet. A file that does not read, or a missing that is not a list of model IDs, is refused with the
+# file's name. Bug caught: no command printed the list, so the models with no price could only be read on the Board.
+t_pricesmissing() {
+  local out want x
+  setup '[]'; mkdir -p "$ST"
+  want=$(for i in $(seq 1 27); do printf 'model-%02d\n' "$i"; done)
+  jq -Rn '{missing: [inputs], noted: ["model-01"]}' <<<"$want" > "$ST/noprice.json"
+  # The trailing x keeps the output's own end: $(...) drops every trailing newline, so with no x a missing last newline
+  # or extra blank lines would pass.
+  out=$(loop prices missing && printf x) || fail "prices missing exited non-zero: $out"
+  [ "$out" = "$want"$'\n'x ] || fail "prices missing did not print the 27 models of $(jq -c .missing "$ST/noprice.json"), one a line: $out"
+  for x in '{"missing": []}' '{"noted": ["a"]}' ''; do
+    if [ -n "$x" ]; then printf '%s\n' "$x" > "$ST/noprice.json"; else rm -f "$ST/noprice.json"; fi
+    out=$(loop prices missing 2>&1 && printf x) && [ "$out" = x ] || fail "prices missing with noprice.json ${x:-absent} printed: $out"
+  done
+  for x in '{"missing": "a"}' '{"missing": ["a", 1]}' '{'; do
+    printf '%s\n' "$x" > "$ST/noprice.json"
+    out=$(loop prices missing 2>&1) && fail "prices missing with noprice.json $x was not refused: $out"
+    [[ $out == *"noprice.json"* ]] || fail "prices missing with noprice.json $x did not name the file: $out"
+  done
+}
