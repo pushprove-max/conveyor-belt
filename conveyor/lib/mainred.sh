@@ -719,7 +719,7 @@ redhere() { # <the card's id> [<a worktree>]
   sha=$now; [ -z "${2:-}" ] || sha=$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null) || return 1
   out=$(jq -r --arg s "$sha" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
   [ "$(wc -l <<<"$out")" -gt 1 ] && { [ "$sha" != "$now" ] || redopen "$(head -n 1 <<<"$out")"; } || return 1
-  [ ! -s "${TACARDS:-}" ] || ! tail -n +2 <<<"$out" | jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1 || return 1
+  ! tail -n +2 <<<"$out" | redtacard "$1" || return 1
   printf '%s\n' "$sha"; tail -n +2 <<<"$out"
 }
 # A card waits here, in its test step, for main to change as long as main is red at its commit (redhere()): it ends when

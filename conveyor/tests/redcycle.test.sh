@@ -4,7 +4,7 @@
 # Engine cases: a main-red fix card whose failures are all main's goes on as passed when each is a case an open other
 # entry holds; else (a case of its own entry or one no open other entry holds, or its run left some files not run or
 # a file ran out of time) its failure goes to a fix round, and it never waits for main (cardland.sh cardfailed(),
-# redelse()).
+# redelse()). So does a Tests page card about the file of a case it fails on main (redfix.sh redtacard()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -103,4 +103,23 @@ t_redcyclelanded() {
 t_redcycletimeout() {
   redcycle 'd.test' '{"timeout": {"sec": 60, "file": "d.test"}, "stopped": ["d.test"]}'
   fixround "its run out of time in d.test (entry B's case, failing on main)"
+}
+
+# Bug it catches (follow-up of #1813): the Foreman's fix for a red main is a Tests page card ($TACARDS) that no entry
+# of the main-red record names. Its first patch left a.test: one failing on main and in its worktree, so redelse()
+# returned 1 and it waited for main: for its own repair, with nothing to end that wait. Card cT, the Tests page card
+# about a.test (and a.test listed for another card too), goes to a fix round.
+t_redcycletests() {
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  redcycle 'a.test: one' '' 'c=cT; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"file\": \"a.test\", \"card\": \"c9\"}, {\"file\": \"a.test\", \"card\": \"cT\"}]}" > "$TACARDS"'
+  fixround 'the Tests page card cT about a.test, failing a.test: one (on main too)'
+}
+
+# Bug it catches: the exemption of t_redcycletests taken too wide. Card cT, a Tests page card about z.test, failing
+# only a.test: one (on main too), is not the fix for that case: it waits for main to change on it, with no fix round.
+t_redcycletestsother() {
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  redcycle 'a.test: one' '' 'c=cT; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"file\": \"z.test\", \"card\": \"cT\"}, {\"file\": \"a.test\", \"card\": \"c9\"}]}" > "$TACARDS"'
+  grep -qx 'waited for main on a.test: one' "$T/$CASE/run.out" && ! grep -qx 'a fix session ran' "$T/$CASE/run.out" \
+    || fail "the Tests page card cT about z.test, failing only a.test: one (on main too), did not wait for main, or had a fix round: $(tr '\n' '|' < "$T/$CASE/run.out")"
 }

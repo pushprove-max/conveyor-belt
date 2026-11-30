@@ -78,3 +78,9 @@ redwas() { # <card>
 redtitles() {
   jq -ce "$REDTITLE"'[.reds[]? | select(.card) | {key: .card, value: redtitle}] | from_entries' "$MAINRED" 2>/dev/null || echo '{}'
 }
+# Whether <card> is a Tests page card ($TACARDS; one that cannot be read names none) about the file of a case on its
+# input, one a line (`<file>: <name>`, or a file): the fix a Foreman files for main, so the case is its own to fix
+# (mainred.sh redhere(), cardland.sh redelse()).
+redtacard() { # <the card's id>; the cases on its input
+  [ -s "${TACARDS:-}" ] && jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1
+}

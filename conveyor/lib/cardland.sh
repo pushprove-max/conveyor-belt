@@ -324,7 +324,9 @@ mainredhold() {
 # mainred(), which can be its own) is not one it fixes when another entry holds it too: else its own failure of
 # another entry's case would hold it. Only an entry whose fix card is open (redopen()) holds a case: one whose card
 # landed or closed stays in the record, but no card is left to fix a case that fails there again. Fails with 1 for
-# any other card, and when the record cannot be read (the card then waits for main, as before). Fails with 2, the
+# any other card, and when the record cannot be read (the card then waits for main, as before); but with 2 for a Tests
+# page card about the file of a case its run fails on main (redfix.sh redtacard()): the fix a Foreman files for main,
+# which no entry names, would wait for its own repair, and nothing would end that wait. Fails with 2, the
 # failure the fix card's own to fix, for a case of its own entry, for a case no open other entry holds (one it found
 # itself on its own entry's commit is for it to fix), for a run that stopped before some files ran (testfails()
 # notRun: rules.failfast, which a fix card's run does not keep: testrun.sh listcmd()) or in which a file did not
@@ -333,7 +335,9 @@ mainredhold() {
 # its file, named as the case, fails on main and another entry holds that file's name).
 redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
   local o=() l
-  [ "$2" = 0 ] && [ -z "$3" ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1 || return 1
+  if ! { [ "$2" = 0 ] && [ -z "$3" ] && jq -e --arg c "$1" 'any(.reds[]; .card == $c)' "$MAINRED" > /dev/null 2>&1; }; then
+    jq -r '.verdicts[]? | select(.verdict == "main") | .case' <<<"${4:-null}" 2>/dev/null | redtacard "$1" && return 2; return 1
+  fi
   jq -e '(.notRun // []) == [] and (.host // []) == [] and .timeout == null and (.stopped // []) == [] and (.ownLimit // []) == []' <<<"${5:-null}" > /dev/null 2>&1 || return 2
   while IFS= read -r l; do ! redopen "$l" || o+=("$l"); done < <(jq -r --arg c "$1" '[.reds[] | select(.card != $c) | .card // ""] | unique[]' "$MAINRED" 2>/dev/null)
   jq -re --arg c "$1" --slurpfile v <(printf '%s' "$4") --argjson o "$(jq -cn '$ARGS.positional' --args "${o[@]}")" '[.reds[] | select(.card == $c) | .cases[] | select(.by != $c) | .case] as $own
@@ -420,7 +424,8 @@ tstep() { if [ -n "${tbefore:-}" ]; then echo test; else echo land; fi; }
 # all fail on main, but are its own to fix (redelse() 2, read as $? by the elif after its call), does not wait for
 # main: its own entry holds main red for them (mainred.sh redlisted()), and the loop starts no fix card for an entry
 # whose card it took before, its own or one that landed or closed (run.sh redfix()), so with no other landing under
-# way nothing would end that wait. Its failure goes to a fix round instead. A run with no result because a file did not
+# way nothing would end that wait. Its failure goes to a fix round instead, as does that of a Tests page card about the
+# file of such a case (redelse() 2): the Foreman's fix for main. A run with no result because a file did not
 # start for a problem of the host (voidrun()'s hostonly() reason, as no room in the temp space) is not counted among
 # the runs with no result in a row when the runner waited for room for each such file (hostwaited(): up to the host
 # file's testTmpWaitSec), as a block would keep the card in Needs you after the room comes back. One where a temp file

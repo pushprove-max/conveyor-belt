@@ -830,7 +830,8 @@ failure gets a verdict:
   list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
-  fix card does not wait for main. When each case it fails is held by another open entry of the main-red record,
+  fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails: its
+  failure goes to a fix round. When each case it fails is held by another open entry of the main-red record,
   none is a case that it fixes, and every file of its run ran to its end, it goes on as if it passed (`redelse()`):
   the other entries' fix cards fix those cases. Otherwise, when main moved since its commit, its change first goes onto
   main as it is now and what failed runs again there, once before each fix round. When that run passes, the card goes
