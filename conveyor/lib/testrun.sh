@@ -262,7 +262,7 @@ testrec() { # <worktree> <exit> <seconds>
 # tests too; every other case that passed is kept as passed. A change on another HEAD (moved onto a newer main: the
 # owner, 2026-11-14) keeps its passes too, and runs what had not passed, the tests of the files of the card's change
 # that differ between the two trees, and those of the files main changed between the two HEADs that the card's own
-# selection holds too (rerunsince()); it runs the whole selection when the merge is in doubt: a session that brought
+# selection holds too (rerunsince()), of only the files the fast resolver merged after it did (claim.sh fastfit()); it runs the whole selection when the merge is in doubt: a session that brought
 # the change onto main edited it outside the conflicts (settle() writes <worktree>.whole; rerunsince() sees a rebuild's
 # or a port's edit outside the files main changed), or the merge left a file that does not parse (card() writes
 # <worktree>.whole). A run that passed keeps what it
@@ -399,9 +399,9 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   return $rc
 }
 # The parts of tests() kept apart from it, each called by tests() alone: each reads and sets tests()'s own variables.
-# testkeep(), given tests()'s arguments: what a run that is not alone keeps of the list before it.
+# testkeep(), given tests()'s arguments: what a run that is not alone keeps of the list before it. The files the fast resolver merged (ff: <worktree>.fastfit, claim.sh fastfit()), read once, are the only ones that drop passes (rerunsince()), unless the merge is in doubt (mw: <worktree>.whole).
 testkeep() { # <worktree> [the pack's field of the command] [pretest]
-    rerunsince "$1" "$p" "$b" "$t"; r=$?
+    local ff; ff=$(cat "$1.fastfit" 2>/dev/null); rm -f "$1.fastfit"; [ -z "$mw" ] || ff=''; rerunsince "$1" "$p" "$b" "$t" "$ff"; r=$?
     # A card's run that would run its whole selection, and is none of a first run, a merge in doubt or the full test
     # suite (the owner, 2026-11-14): refused. It runs what the list did not keep as passed, and says why on its line.
     # With no HEAD or tree now, it keeps no list (testlist.sh rerunlist()): the whole selection runs.
@@ -415,8 +415,8 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
     # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
-    # test suite, which runs whole. A card's run on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()).
-    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
+    # test suite, which runs whole. A card's run on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()), or changed with no conflict after a fast resolver merge (RERUN_FF, #2172).
+    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1" "${RERUN_FF:-}"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
 testslot() { # <worktree>

@@ -610,11 +610,11 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 # trees or HEADs cannot be compared, RERUN_WHY saying which (tests() refuses such a full run unless it is allowed).
 # Fails (2), the whole selection to run, when HEAD moved and a file of the card's change that main did not change
 # differs: the session that brought the change onto main (the rebuild, the port) edited it outside what main changed,
-# a merge in doubt.
-# shellcheck disable=SC2034 # RERUN_WHY is read by tests() in lib/testrun.sh
-rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
-  local ot ob ch m='' c rd co
-  RERUN_WHY='no list of what the last run passed'
+# a merge in doubt. Given <merged files> on another HEAD (fastfitonly(): the fast resolver's), only they drop passes and are `changed` and `main` lines (#2172), and RERUN_FF names them.
+# shellcheck disable=SC2034 # RERUN_WHY and RERUN_FF are read by tests() in lib/testrun.sh
+rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged files>]
+  local ot ob ch m='' c rd co ff=''
+  RERUN_WHY='no list of what the last run passed'; RERUN_FF=''
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
   [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || return 0
@@ -626,7 +626,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
     RERUN_WHY="the commit last tested on ($ob) cannot be compared with HEAD"
     m=$(treediff "$1" "$ob" "$3") && c=$(treediff "$1" "$ob" "$ot" && treediff "$1" "$3" "$4") || return 1
     ch=$(grep -xF -f <(grep . <<<"$c") <<<"$ch")
-    ! grep -vxF -f <(grep . <<<"$m") <<<"$ch" | grep -q . || return 2
+    [ -z "$(grep -vxF -f <(grep . <<<"$m") <<<"$ch")" ] || return 2; [ -z "${5:-}" ] || ! ff=$(fastfitonly "$1" "$5" "$c" "$m" "$4") || m=$(grep -xF -f <(printf '%s\n' "$ff") <<<"$m"); RERUN_FF=$ff
   fi
   # A test file whose last pass on record read a file that differs between the two trees (cachereaders(), #1619) keeps
   # no `pass`, `ok` or `fail` line, so it runs whole though the command selects none of it (runfiles()): bug, a fix
@@ -640,8 +640,8 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
   rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) || return 1
   # A file whose change between the two trees is of comments or whitespace alone (codesame(), lib/testlines.sh) is left
   # out of both: it drops no pass and is no `changed` line. Bug (#2140): a fix that edited only comments ran again each
-  # test of the files it touched. On a HEAD that moved, the check for a merge in doubt (2, above) still reads each file.
-  co=$(cut -f2 <<<"$rd" | codesame "$1" "$ot" "$4")
+  # test of the files it touched. On a HEAD that moved, the check for a merge in doubt (2, above) still reads each file. So is each file the fast resolver did not merge (ff).
+  co=$(cut -f2 <<<"$rd" | codesame "$1" "$ot" "$4"; [ -z "$ff" ] || cut -f2 <<<"$rd" | grep -vxF -f <(printf '%s\n' "$ff"))
   [ -z "$co" ] || { rd=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$co") <(printf '%s\n' "$rd"))
     ch=$(grep -vxF -f <(printf '%s\n' "$co") <<<"$ch"); }
   # rd: the lines kept (rerunkeep(), lib/testlines.sh: a test file edited inside some cases alone keeps its others).

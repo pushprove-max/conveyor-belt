@@ -121,6 +121,28 @@ codesame() { # <worktree> <tree a> <tree b>
       && printf '%s\n' "$f"
   done
 }
+# The files the fast resolver merged (<list>: <worktree>.fastfit, fastfit() in lib/claim.sh, which testkeep() reads:
+# a line `tree<TAB><id>`, the tree it left, then the files, one a line), that rerunsince() keeps alone of what differs
+# on a main that moved: the files printed as given when each names a file of both <the card's files> and <main's
+# files>, as a conflict's file is, and no other file differs between that tree and <the tree now>. A file main changed
+# that merged with no conflict then drops no pass of its tests (#1777). Bug (#2172): a 1-file fast resolver merge
+# dropped the passes of the tests of each file main changed. Else nothing is printed, a line on stderr names the first
+# other line, or the file edited after the merge (a fix session's edit outside the files merged, which its tests must
+# see), and it fails (1): each file counts, as with no list.
+fastfitonly() { # <worktree> <list> <the card's files> <main's files> <the tree now>
+  local f fs t x=1
+  [[ ${2%%$'\n'*} =~ ^tree$'\t'([0-9a-f]{40}|[0-9a-f]{64})$ ]] && t=${BASH_REMATCH[1]} \
+    || { printf "conveyor: %s line 1: '%s' is no line 'tree<TAB><id>', so each file main changed drops passes\n" "$1.fastfit" "${2%%$'\n'*}" >&2; return 1; }
+  fs=$(tail -n +2 <<<"$2")
+  while IFS= read -r f; do x=$((x + 1))
+    [ -n "$f" ] && grep -qxF -- "$f" <<<"$3" && grep -qxF -- "$f" <<<"$4" && continue
+    printf "conveyor: %s line %s: '%s' is no file that both the card's change and main changed, so each file main changed drops passes\n" "$1.fastfit" "$x" "$f" >&2; return 1
+  done <<<"$fs"
+  f=$(treediff "$1" "$t" "$5") || { printf "conveyor: %s line 1: the tree %s cannot be compared with the tree now, so each file main changed drops passes\n" "$1.fastfit" "$t" >&2; return 1; }
+  ! f=$(grep -vxF -f <(printf '%s\n' "$fs") <<<"$f" | grep .) \
+    || { f=${f%%$'\n'*}; printf "conveyor: %s: '%s' changed after the fast resolver's merge and is no file it merged, so each file main changed drops passes\n" "$1.fastfit" "$f" >&2; return 1; }
+  printf '%s\n' "$fs"
+}
 # The `pass`, `ok` and `fail` lines of <worktree>.rerun that the list for a run after a fix keeps (rerunsince()), given
 # <changes> (`<status>\t<file>` a line: the files that differ between <tree a>, the tree last tested, and <tree b>, the
 # tree now): none of a test file whose last pass read one of them (cachereaders()). But a test file the fix edited (M)

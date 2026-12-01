@@ -2291,7 +2291,9 @@ When the merge leaves a conflict and the judge is on in the control record, the 
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
 is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
-session and no second review. When the answer does not count, or the call fails, the session below fits the card, as before.
+session and no second review. Of the tests that passed before, only the tests of the merged files run again: a test
+that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
+then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the

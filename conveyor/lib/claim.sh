@@ -252,6 +252,9 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
   fi
   rm -rf "$d"
   [ $rc = 0 ] || git -C "$1" reset -q --hard "$3" 2>/dev/null
+  # The tree it left (`tree<TAB><id>`), then the files it merged, one a line, in <worktree>.fastfit: the card's next run (testkeep(), lib/testrun.sh) drops only the passes of the
+  # tests of those files, not of each file main changed (rerunsince(), lib/testlist.sh), unless a file it did not merge changed after it (a fix session's edit). Unwritten, all are dropped.
+  [ $rc != 0 ] || { f=$(git -C "$1" write-tree) && printf 'tree\t%s\n%s\n' "$f" "$2" > "$1.fastfit"; } 2>/dev/null || rm -f "$1.fastfit"
   return $rc
 }
 # After a merge at landing (settle(): a clean three-way merge, a union merge or the session that brings the card onto
@@ -571,6 +574,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # The test files the change names (tf: unionfit()), and its own lines outside them (ix).
     tf=$(git -C "$3" diff --cached --name-only --no-renames 2>/dev/null | testpaths | grep -Ex '[A-Za-z0-9 ._/@+,=~-]+'); ix=''
     [ -z "$tf" ] || ix=$(unionx "$3" "$tf")
+    # A list of the fast resolver's from an earlier move (fastfit()) is no list of this one's: only a fast resolver merge below writes it again.
+    rm -f "$3.fastfit"
     err=$(git -C "$3" diff --cached --binary --no-renames > "$3.patch" && printf '%s\n' "$old" > "$3.base" && git -C "$3" reset -q --hard "$onto" 2>&1) \
       || { block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${err:0:300}"; return 1; }
     git -C "$3" apply --index "$3.patch" 2>/dev/null && { rm -f "$3.base"; return $moved; }
@@ -714,9 +719,13 @@ testedhere() { jq -e --arg p "$(cardpatch "$1")" '.tested == true and $p != "" a
 # and one an `off` line keeps off whole already (cacheoff(), flakyoff()). Prints the why line of each such file that
 # the card's list holds (TEST_FILES), as cacheoff() does, for the run's log; that of a kept file starts with its
 # <worktree>.keptat entry's "kept from the run at <sha>: ", so the test line (testrec(), which puts that entry in place
-# of a why that names no kept run) says both where the pass came from and why it still holds.
-sharedtests() { # <worktree>
-  local f k c h mode fc TC_CMD keep=() drop=(); local -A skip=()
+# of a why that names no kept run) says both where the pass came from and why it still holds. Given <merged files>
+# (RERUN_FF: the files the fast resolver merged, to which rerunsince() narrowed the list), a pass that does not hold
+# only as main changed a file it read with no conflict (no kept manifest of it reads a merged file or lists its folder)
+# is kept off too, its why saying so (#2172: bug, it was dropped, so its test ran again though only the tests of the
+# merged files may).
+sharedtests() { # <worktree> [<merged files, one a line>]
+  local f k c h mode fc TC_CMD keep=() clean=() drop=(); local -A skip=()
   grep -q $'^main\t' "$1.rerun" 2>/dev/null || return 0
   packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] && cachedeps > /dev/null 2>&1 || return 0
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check()
@@ -726,11 +735,17 @@ sharedtests() { # <worktree>
   while IFS= read -r f; do
     [ -n "$f" ] && [ -z "${skip[$f]:-}" ] || continue
     if tc_check "$1" "$f" 2>/dev/null; then keep+=("$f")
-    elif compgen -G "${ST:?}/testcache/v1/$(tc_key "$f")-*" > /dev/null; then drop+=("$f"); fi
+    elif compgen -G "${ST:?}/testcache/v1/$(tc_key "$f")-*" > /dev/null; then
+      # clean: no kept manifest of it reads a merged file (F, M) or lists its folder (D); one that cannot be read drops it.
+      if [ -n "${2:-}" ] && M=$2 awk 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { m[a[i]] = 1
+          p = a[i]; if (!sub(/\/[^\/]*$/, "", p)) p = "."; d[p] = 1 } }
+          (/^[FM] / && (substr($0, 3) in m)) || (/^D / && (substr($0, 3) in d)) { r = 1; exit } END { exit r }' "$ST/testcache/v1/$(tc_key "$f")"-*; then
+        clean+=("$f"); else drop+=("$f"); fi
+    fi
   done < <(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" | sort -u)
-  [ ${#keep[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
+  [ ${#keep[@]} -gt 0 ] || [ ${#clean[@]} -gt 0 ] || [ ${#drop[@]} -gt 0 ] || return 0
   { D=$(printf '%s\n' "${drop[@]}") awk -F'\t' 'BEGIN { n = split(ENVIRON["D"], a, "\n"); for (i = 1; i <= n; i++) d[a[i]] = 1 }
-      !(($1 == "pass" || $1 == "ok") && ($2 in d))' "$1.rerun"; [ ${#keep[@]} = 0 ] || printf 'off\t%s\n' "${keep[@]}"; } > "$1.rerun.new" \
+      !(($1 == "pass" || $1 == "ok") && ($2 in d))' "$1.rerun"; for f in "${keep[@]}" "${clean[@]}"; do printf 'off\t%s\n' "$f"; done; } > "$1.rerun.new" \
     && mv -f "$1.rerun.new" "$1.rerun" || { rm -f "$1.rerun.new"; return 0; }
   [ ${#drop[@]} = 0 ] || [ ! -e "$1.keptat" ] || { jq -c 'del(.[$ARGS.positional[]])' "$1.keptat" --args "${drop[@]}" > "$1.keptat.new" \
     && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"
@@ -738,6 +753,10 @@ sharedtests() { # <worktree>
     [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
     h=$(jq -r --arg f "$f" 'first(.[$f] | arrays | .[] | strings | capture("^kept from the run at (?<h>[0-9a-f]+)").h) // empty' "$1.keptat" 2>/dev/null)
     printf 'TESTRUN why\t%s\t%smain changed no file its last pass read, so the test does not run again\n' "$f" "${h:+kept from the run at $h: }"
+  done
+  for f in "${clean[@]}"; do
+    [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
+    printf 'TESTRUN why\t%s\tmain changed a file its last pass read with no conflict, and the fast resolver merged no file it read, so the test does not run again\n' "$f"
   done
   for f in "${drop[@]}"; do
     [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
