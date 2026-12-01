@@ -249,7 +249,7 @@
     return { at: -1, label: '' };
   }
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, get KINDS() { return KINDS; } };
+  const findingText = { dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -673,12 +673,12 @@
   }
   // An issue a Depends on: line names: #N in this project, or "owner/repo#N" (a string) in another repository.
   function depRef(n) { return typeof n === 'string' ? n : `#${n}`; }
-  // A card by its issue; a main-red fix card (issue 0) by the name the snapshot gives it, "Main is red (<commit>)".
+  // splitPart(): a split part's name, the engine's label "Split part of #<n>" (Needs you's and issueLink()'s one test). issueLink(): a card by its issue; one of issue 0 by its snapshot name ("Main is red (<commit>)"), a split part's with " (<n>/<of>)" when its row has part: {n, of}, 1 <= n <= of.
+  function splitPart(name) { return typeof name === 'string' && /^Split part of #[1-9][0-9]*$/.test(name); }
   function issueLink(item) {
-    const n = item && item.issue, label = item && typeof item.name === 'string' && item.name ? item.name : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
+    const n = item && item.issue, p = item && item.part, at = p && Number.isInteger(p.n) && Number.isInteger(p.of) && p.n >= 1 && p.n <= p.of && splitPart(item.name) ? ` (${p.n}/${p.of})` : '', label = item && typeof item.name === 'string' && item.name ? item.name + at : typeof n === 'number' && n > 0 ? `#${n}` : 'branch';
     if (item && typeof item.url === 'string' && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/\d+$/.test(item.url)) {
-      const a = h('a', 'issue', label);
-      a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      const a = h('a', 'issue', label); a.href = item.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
       return a;
     }
     return h('span', 'issue', label);

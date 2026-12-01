@@ -354,7 +354,7 @@ window.DASH_APP.panel({
     // A part blocked on a sibling shut without landing (waitsOn) has no Retry fresh: `retry` of it retries the sibling,
     // so --fresh would drop the sibling's kept work, not the part's (lib/issues.sh retry(), partsib()). Only a row that
     // says it waits on none (waitsOn null) has it: a row with no waitsOn at all cannot tell, so it has no Retry fresh.
-    const isPart = (c) => c.issue === 0 && typeof c.name === 'string' && /^Split part of #[1-9][0-9]*$/.test(c.name);
+    const isPart = (c) => c.issue === 0 && window.DASH_APP.text.splitPart(c.name);
     const blockedActions = (c, fix) => issueActions(c, [['retry', 'Retry', 'spend', `Click again to retry ${named(c)}`, 'Retried'],
       ...(isPart(c) && c.waitsOn === null ? [['fresh', 'Retry fresh', 'spend', `Click again to retry ${named(c)} without its kept work`, 'Retried', ['retry', '--fresh']]] : []),
       ...(fix ? [['fix', 'Fix', 'spend', `Click again to fix ${named(c)}`, 'Fixed', ['retry', ...fix[1]]]] : []),
