@@ -132,6 +132,15 @@ t_keptfirsts() {
   [ "$(cat "$ST/kept/c7/c7.out.first" "$ST/kept/c7/c7.out.first-2" "$ST/kept/c7/c7.out" 2>&1 | paste -sd ' ')" = 'try1 try2 try3' ] \
     || fail "the blocked card did not keep each try's output: $(ls "$ST/kept/c7" 2>&1)"
 }
+# Bug it catches (#2182): tidy() and block()'s remove lists read "$1".trust"$1".carried as one path, so neither
+# <worktree>.trust (lib/trust.sh) nor <worktree>.carried (carried(), lib/issues.sh) was removed when the card ended.
+t_kepttidy() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"
+  fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] \
+    || fail "block c7 (exit $RC) left .trust or .carried beside its worktree: $(ls "$(dirname "$FXWT")")"
+}
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.
 t_keptfirstsleft() {
