@@ -146,12 +146,15 @@ t_refused() {
 # Bug caught (E3): the Done-when check did not read a `-d` body, so a post whose JSON body has a benefit line and a
 # `\n`-written Done-when section was refused. Bug caught (E6): two good posts joined with `&&` were read as one request
 # with two bodies and refused; a list read with curl's `-fsS` before a good post was read as a gh api field post.
+# Bug caught: an escaped backslash (`\\`) before a newline was joined like a line continuation, so the list read on the
+# next line was read as part of the `echo` before it, not dropped as a read, and was refused as a filing.
 t_passes() {
   local c out
   case_ passes
   for c in "$GOOD" "$GOOD && $GOOD" "curl -fsS '$U?state=open' | jq length; $GOOD" \
-    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD"; do
-    out=$(hook "$c"); [ -z "$out" ] || fail "a curl post with a benefit line and a Done-when section was refused; command: $c; output: $out"
+    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD" "echo a \\\\
+curl -fsS '$U?state=open'"; do
+    out=$(hook "$c"); [ -z "$out" ] || fail "a curl post with a benefit line and a Done-when section, or a read, was refused; command: $c; output: $out"
   done
 }
 
