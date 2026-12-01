@@ -117,7 +117,7 @@ case $1 in
     || { [ "$1" = filed ] && [ -n "$SID" ] && K="$SID"$'\t'"$FD"$'\t'"$TID" awk -F'\t' '($1 FS $2 FS $3) == ENVIRON["K"] { f = 1 } END { exit !f }' "$SF/in" 2>/dev/null; } || exit 0 ;;
 esac
 MAIN=${CONVEYOR_MAIN:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')}
-CAP=5000 LIVE_CAP=1500 CTX_LIMIT=9000 RULES_LIMIT=9000
+CAP=8000 LIVE_CAP=1500 CTX_LIMIT=9000 RULES_LIMIT=9000
 # What the words hook adds around the claim (words()), in bytes: its two lines, the title, the \ JSON puts before each
 # newline. claim_cmd leaves it room (CLAIM_ADD), and the claim's lines, measured (bug: a guess cut the saved state).
 WORDS_ADD=300
@@ -498,7 +498,7 @@ context_head() {
 $plug
 # Check status with conveyor.sh foreman status, not your own snapshot reads. Run a command that ends in under 2 minutes in the foreground, several checks in one command; start a background command only for a long run. Read an image (a screenshot, a GIF frame) only when the owner asks or a check needs it.
 # To be woken when a card's issue lands, append its number to $FD/await-<project>.txt (append only; -<n> ends a wait); not for a batch, which the idle wake ("Conveyor is idle") awaits.
-# Your saved state is $s: keep it current, its open lines under $CAP bytes; begin the line of a finished item with "- DONE" to archive it at the next start.
+# Your saved state is $s: keep it current, its open lines under $CAP bytes; begin the line of a finished item with "- DONE" to archive it at the next stop.
 EOF
   # An empty state.md still runs archive: only archive reports a late write kept beside it.
   [ ! -e "$s" ] || err=$(python3 -I "$FHERE/archive.py" "$s" 2>&1) \

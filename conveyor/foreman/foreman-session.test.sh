@@ -72,38 +72,58 @@ snap() { jq -cn --argjson h "$(health "$@")" '{health: $h, belt: [{card: "x"}], 
 ctx() { jq -r '.hookSpecificOutput.additionalContext // empty'; } # the text a start's JSON output gives the session
 sess() { jq -cn --arg s "$1" --arg src "${2:-startup}" --arg t "${3:-}" '{session_id: $s, source: $src, transcript_path: $t, stop_hook_active: false}'; }
 
+# Bug (#2042): at a 5,000-byte cap a busy Foreman was refused stop after stop, and trimmed only just under the cap. The
+# cap is 8,000 bytes, and the block asks to cut to 5,500, so the next turns have room. A missing state.md passes.
 t_state_stop() {
 CASE=state-stop
 ready
-lines 6000 '- open' > "$FD/state.md"
+lines 7000 '- open' > "$FD/state.md"
+out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "7000 open bytes, under the 8000-byte cap, blocked the input {\"stop_hook_active\": false}: $out"
+lines 8100 '- open' > "$FD/state.md"
 out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-jq -e '.decision == "block" and (.reason | test("6000 bytes"))' <<<"$out" >/dev/null || fail "a state over its cap did not block the stop: $out"
+jq -e '.decision == "block" and (.reason | test("8100 bytes of open lines, over its 8000-byte cap: cut them to 5500 bytes"))' <<<"$out" >/dev/null \
+  || fail "8100 open bytes did not block the input {\"stop_hook_active\": false} with a request to cut to 5500 bytes: $out"
+jq -e '.reason | test("begin the line of a finished item with .- DONE.")' <<<"$out" >/dev/null || fail "the block text for the input {\"stop_hook_active\": false} does not say the line must begin with - DONE: $out"
+# The second stop archives too (bug caught: a retry that skipped the archive left the DONE item in the open lines).
+printf -- '- DONE 2026-11-21 08:20 ET: finished on the retry\n' >> "$FD/state.md"
 out=$(echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state)
-[ -z "$out" ] || fail "the second stop was blocked again: $out"
-echo small > "$FD/state.md"
-out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "a state under its cap blocked: $out"
+[ -z "$out" ] || fail "the second stop was blocked again; the input was {\"stop_hook_active\": true}: $out"
+! grep -qF 'finished on the retry' "$FD/state.md" || fail "the second stop, input {\"stop_hook_active\": true}, did not archive the DONE item of state.md"
+grep -qF 'finished on the retry' "$FD"/state-archive-*.md 2>/dev/null || fail "the second stop, input {\"stop_hook_active\": true}, did not write the DONE item to the archive: $(ls "$FD")"
+rm "$FD/state.md"
+out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "a missing state.md blocked the input {\"stop_hook_active\": false}: $out"
 out=$(echo '{"stop_hook_active": false}' | CONVEYOR_FOREMAN='' bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "another session was checked"
 }
 
-# Bug: the stop counted the '- DONE' items too, which the next start archives, so a state of open lines under the cap
-# was refused for the DONE lines it carried.
+# Bug (#2042): the '- DONE' items stayed in state.md until the next start, so a long session filled the cap with
+# finished work. Each stop archives them, with their indented lines, beside state.md, and only the open lines stay.
+# An archive that fails (a write kept from an earlier run) blocks the stop once with its error, so it is not lost.
 t_state_stop_done() {
-  local out
+  local out open a
   ready
-  { lines 4000 '- open'; lines 3000 '- DONE'; } > "$FD/state.md"
-  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "4000 open bytes and 3000 DONE bytes blocked the stop: $out"
-  { lines 5100 '- open'; lines 3000 '- DONE'; } > "$FD/state.md"
+  open=$(lines 4000 '- open')
+  { echo "$open"; printf -- '- DONE 2026-11-21 08:20 ET: first\n  its indented line\n'; lines 3000 '- DONE'; } > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "4000 open bytes and two DONE items blocked the input {\"stop_hook_active\": false}: $out"
+  [ "$(cat "$FD/state.md")" = "$open" ] || fail "state.md does not hold only its open lines after a stop: $(grep -c DONE "$FD/state.md") DONE lines left"
+  a=$(cat "$FD"/state-archive-*.md 2>/dev/null)
+  grep -qF -- '- DONE 2026-11-21 08:20 ET: first' <<<"$a" && grep -qxF '  its indented line' <<<"$a" && [ "$(grep -c '^- DONE' <<<"$a")" -gt 50 ] \
+    || fail "the archive beside state.md does not hold both DONE items with the indented line: $(ls "$FD")"
+  echo held > "$FD/.state.md.archiving.0.0.x"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | test("5100 bytes of open lines"))' <<<"$out" >/dev/null || fail "5100 open bytes did not block with that size: $out"
-  jq -e '.reason | test("begin the line of a finished item with .- DONE.")' <<<"$out" >/dev/null || fail "the block text for the input {\"stop_hook_active\": false} does not say the line must begin with - DONE: $out"
+  jq -e '.decision == "block" and (.reason | test("not archived: .*state.md.archiving.0.0.x was written"))' <<<"$out" >/dev/null \
+    || fail "an archive that failed on a kept write did not block the input {\"stop_hook_active\": false} with its error: $out"
 }
 # Bug (issue 1218): finished items whose line ENDS with ' - DONE' were counted as open, so the cap blocked a stop for lines the
-# next start archives.
+# stop archives.
 t_state_stop_done_end() {
   local out
   ready
-  { lines 4000 '- open'; lines 3000 '- shipped item' | sed 's/$/ - DONE/'; printf '  an indented line of it\n'; } > "$FD/state.md"
-  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "4000 open bytes and 3000 bytes of items ending ' - DONE' blocked the stop; the input was {\"stop_hook_active\": false}: $out"
+  local open
+  # The whole file is over the 8,000-byte cap, so a stop that counted these items as open would block.
+  open=$(lines 4000 '- open')
+  { echo "$open"; lines 5000 '- shipped item' | sed 's/$/ - DONE/'; printf '  an indented line of it\n'; } > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "4000 open bytes and 5000 bytes of items ending ' - DONE' blocked the stop; the input was {\"stop_hook_active\": false}: $out"
+  [ "$(cat "$FD/state.md")" = "$open" ] || fail "the stop, input {\"stop_hook_active\": false}, left items ending ' - DONE' in state.md: $(grep -c ' - DONE' "$FD/state.md") left"
 }
 # Bug: the stop kept its own copy of the cap, so a change of CAP in foreman.sh left the stop on the old one. The stop runs
 # from a copy of the plugin with a changed CAP.
@@ -111,15 +131,15 @@ t_state_stop_cap() {
   local out
   ready
   mkdir -p "$T/copy/conveyor" && cp -R "$SRC" "$T/copy/conveyor/foreman" && cp -R "$SRC/../lib" "$T/copy/conveyor/lib"
-  sed -i.bak 's/^CAP=5000 /CAP=7000 /' "$T/copy/conveyor/foreman/foreman.sh"
-  grep -q '^CAP=7000 ' "$T/copy/conveyor/foreman/foreman.sh" || fail "the copy of foreman.sh has no CAP=7000"
-  lines 6000 '- open' > "$FD/state.md"
+  sed -i.bak 's/^CAP=8000 /CAP=10000 /' "$T/copy/conveyor/foreman/foreman.sh"
+  grep -q '^CAP=10000 ' "$T/copy/conveyor/foreman/foreman.sh" || fail "the copy of foreman.sh has no CAP=10000"
+  lines 9000 '- open' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | test("5000-byte cap"))' <<<"$out" >/dev/null || fail "6000 open bytes under CAP=5000 did not block: $out"
-  out=$(echo '{"stop_hook_active": false}' | bash "$T/copy/conveyor/foreman/stop.sh" state); [ -z "$out" ] || fail "6000 open bytes blocked under CAP=7000: $out"
-  lines 8000 '- open' > "$FD/state.md"
+  jq -e '.decision == "block" and (.reason | test("8000-byte cap"))' <<<"$out" >/dev/null || fail "9000 open bytes under CAP=8000 did not block the input {\"stop_hook_active\": false}: $out"
+  out=$(echo '{"stop_hook_active": false}' | bash "$T/copy/conveyor/foreman/stop.sh" state); [ -z "$out" ] || fail "9000 open bytes blocked the input {\"stop_hook_active\": false} under CAP=10000: $out"
+  lines 11000 '- open' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$T/copy/conveyor/foreman/stop.sh" state)
-  jq -e '.decision == "block" and (.reason | test("7000-byte cap"))' <<<"$out" >/dev/null || fail "8000 open bytes under CAP=7000 did not block with that cap: $out"
+  jq -e '.decision == "block" and (.reason | test("10000-byte cap"))' <<<"$out" >/dev/null || fail "11000 open bytes under CAP=10000 did not block the input {\"stop_hook_active\": false} with that cap: $out"
 }
 # Bug (the owner, 2026-11-27): only the size of state.md was checked, so finished items stayed open until it filled its cap
 # again. A line that waits on an issue no snapshot holds open, or says to remove a path that is gone, refuses the stop
@@ -556,7 +576,8 @@ jq '.foreman.name = "Ada"' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv 
 unset CONVEYOR_FOREMAN
 rm -f "$FD"/pending/*.wake
 }
-big() { head -c 6000 /dev/zero | tr '\0' x > "$FD/state.md"; }
+# Over the 8,000-byte cap (CAP in foreman.sh), so a stop that runs the Foreman's hook is blocked.
+big() { head -c 9000 /dev/zero | tr '\0' x > "$FD/state.md"; }
 t_session() {
 CASE=session
 # The Foreman is marked by session, not by environment: a session started with no CONVEYOR_FOREMAN (claude

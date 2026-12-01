@@ -23,10 +23,12 @@ name when you send your next message. A session that is not the Foreman gets no 
 ends the role but leaves the name.
 
 The Foreman keeps its saved state in `state.md`, in the Foreman's folder (`foreman` in the folder that
-`conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`, and the next start moves those
-items to an archive file. The cap on the saved state counts only its open lines, not the `- DONE` items. When the open
-lines go over the cap, the first try to end the turn is refused, with a request to mark the finished items and make
-the rest shorter. The next try ends the turn. The same first try is refused when an open line waits on something that is over: an
+`conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`. Each try to end a turn, and each
+start, moves those items, with their indented lines, to `state-archive-<date>.md` beside `state.md`. If that move
+fails, the first try to end the turn is refused with the error.
+The cap on the saved state counts only its open lines, not the `- DONE` items. The cap is 8,000 bytes. When the open
+lines go over the cap, the first try to end the turn is refused, with a request to cut them to 5,500 bytes: mark the finished items and make the rest shorter. The next try
+ends the turn. The same first try is refused when an open line waits on something that is over: an
 issue it waits on ("after #<n> lands", "close #<n>") that is no longer open, or a path it says to remove that is gone,
 on this machine and on the build host. The request names each line and why. The open issues come from the last
 status that the Foreman kept of each project of its group. While one of these projects has no kept status with a list

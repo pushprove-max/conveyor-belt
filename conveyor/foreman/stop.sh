@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # stop.sh state | reply -- the Foreman's Stop hooks (the Foreman session only; every other session passes).
-# state: while the open lines of the saved state ($FD/state.md: all but the '- DONE' items, with their indented lines,
-#   which the next start archives, archive.py) are over the cap (CAP in foreman.sh), the stop is blocked once with their size; the
+# state: each stop first archives the '- DONE' items of the saved state ($FD/state.md), with their indented lines
+#   (archive.py; a failure blocks the stop once with its error). While the open lines (all but those items) are over the
+#   cap (CAP in foreman.sh), the stop is blocked once with their size and a request to cut them to TRIM bytes; the
 #   second stop (stop_hook_active) passes, so it never loops. A warning at startup alone was ignored. So are open lines that wait
 #   on something that is over (overlines(): an issue no longer open, a path to remove that is gone), with each line and why. First, each stop
 #   sends the owner's profile items to the build hosts when they changed since last sent (`conveyor.sh auto send`); when
@@ -129,16 +130,24 @@ case ${1:-} in
     # it last got, so the stop is refused once with why, for the owner; each later stop sends them again. Only exit 1 is
     # that failure (a host not reached, the profile not read): another code (no conveyor.sh beside it) is not.
     sent=$(bash "$(dirname "${BASH_SOURCE[0]}")/../conveyor.sh" auto send 2>&1 < /dev/null > /dev/null); rc=$?
+    # Every stop, the second one too, moves the finished items out, so the open lines counted below are what is left.
+    # A missing state.md has nothing to archive; archive.py's last line says why it failed.
+    arch=''
+    if [ -e "$FD/state.md" ] && ! arch=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/archive.py" "$FD/state.md" 2>&1); then
+      arch="The DONE items of state.md were not archived: ${arch##*$'\n'}"
+    else arch=''; fi
     [ "$(jq -r '.stop_hook_active // false' <<<"$INPUT" 2>/dev/null)" != true ] || exit 0
     [ "$rc" != 1 ] || block "The owner's profile items (owner-way.md) did not reach a build host, so the engine there can still decide what a new item holds, until a later stop sends them: ${sent//$'\n'/ } Tell the owner."
     cap=$(sed -n 's/^CAP=\([0-9][0-9]*\)[ ;].*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/foreman.sh" 2>/dev/null)
     [ -n "$cap" ] || { echo "stop.sh: no CAP=<bytes> line in foreman.sh" >&2; exit 2; }
+    # Over the cap, the open lines are cut well under it, so the next turns have room before it refuses a stop again.
+    TRIM=5500
     # The same split archive.py makes: an item starts at a line beginning '- DONE', or beginning '- ' and ending ' - DONE', and runs over the indented lines after it.
     ow='/^- DONE/ || /^- .* - DONE[ \t]*$/ { skip = 1; next } /^[ \t]/ { if (!skip) print; next } { skip = 0; print }'
     open=$(LC_ALL=C awk "$ow" "$FD/state.md" 2>/dev/null)
     n=$(LC_ALL=C awk "$ow" "$FD/state.md" 2>/dev/null | wc -c | tr -d ' ')
-    msg=''
-    [ "${n:-0}" -le "$cap" ] || msg="state.md has $n bytes of open lines, over its $cap-byte cap: begin the line of a finished item with '- DONE', as '- DONE 2026-11-21 08:20 ET: ...' (they are archived at the next start) and shorten the rest"
+    msg=$arch
+    [ "${n:-0}" -le "$cap" ] || msg="${msg:+$msg. }state.md has $n bytes of open lines, over its $cap-byte cap: cut them to $TRIM bytes: begin the line of a finished item with '- DONE', as '- DONE 2026-11-21 08:20 ET: ...' (they are archived at the next stop) and shorten the rest"
     over=$(overlines <<<"$open")
     [ -z "$over" ] || msg="${msg:+$msg. }These open lines of state.md wait on something that is over: $over. Do what each still owes now, then begin its line with '- DONE', or write in it what is still owed"
     [ -z "$msg" ] || block "$msg"

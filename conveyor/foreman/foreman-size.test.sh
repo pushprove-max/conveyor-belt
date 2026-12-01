@@ -62,7 +62,7 @@ t_fit() {
   ! grep -qE 'did not fit|Read .* now' <<<"$st$ru" || fail "an output that fits has a Read line: $(grep -E 'did not fit' <<<"$st$ru")"
   # Bug caught: the start text said the whole state.md stays under the cap, while stop.sh counts its open lines only, so
   # a Foreman cut finished items it could have marked done. The docs page is checked as text, as no behaviour reads it.
-  grep -qF 'keep it current, its open lines under 5000 bytes' <<<"$st" || fail "the start text does not say the cap counts open lines only: $st"
+  grep -qF 'keep it current, its open lines under 8000 bytes' <<<"$st" || fail "the start text does not say the cap counts open lines only: $st"
   grep -qF 'The cap on the saved state counts only its open lines, not the `- DONE` items.' "$SRC/../../docs/foreman.md" || fail "docs/foreman.md does not say the cap counts open lines only"
   # Bug caught: with rules.testissues false, testissue makes a held card with no issue, and the start text gave only
   # `control release <issue>`, so the Foreman had no number to release it by.
@@ -102,10 +102,9 @@ t_fixed() {
 t_big() {
   local st ru last
   fixture big
-  # Every standing kind is on: the fixed text is trimmed, so a state of 6,100 bytes (over the cap's 5,000) fits a start of
-  # the test pack on its own, and the state has no room only beside the standing kinds of this repository's pack.
+  # Every standing kind is on, and a state of 8,540 bytes (over the cap's 8,000) has no room beside the fixed text.
   allkinds
-  text RULESBODY 200 > "$FD/rules.md"; text STATEBODY 100 > "$FD/state.md"
+  text RULESBODY 200 > "$FD/rules.md"; text STATEBODY 140 > "$FD/state.md"
   marked; st=$(hook start sA --rules-apart); ru=$(hook rules sA)
   [ "${#ru}" -lt 10000 ] || fail "the rules output is ${#ru} characters, not under 10000"
   last=$(grep RULESBODY <<<"$ru" | tail -1)
@@ -412,8 +411,8 @@ t_words_notes_full() {
   export ENGINE=$SRC/../conveyor.sh
   marked
   # After the claim of sA, whose start would archive it first.
-  for ((i = 1; i <= 80; i++)); do printf -- '- DONE 2026-11-22 10:%02d ET: card %d landed, its issue closed and its await line removed\n' "$((i % 60))" "$i"; done > "$FD/state.md"
-  [ "$(wc -c < "$FD/state.md")" -gt 5000 ] || fail "the fixture's state.md is not over its 5000-byte cap"
+  for ((i = 1; i <= 120; i++)); do printf -- '- DONE 2026-11-22 10:%02d ET: card %d landed, its issue closed and its await line removed\n' "$((i % 60))" "$i"; done > "$FD/state.md"
+  [ "$(wc -c < "$FD/state.md")" -gt 8000 ] || fail "the fixture's state.md is not over its 8000-byte cap"
   out=$(jq -cn --arg c "$M" '{session_id: "sB", prompt: "you are the foreman", cwd: $c}' | (cd "$M" && bash "$SRC/foreman.sh" words)) || fail "the words hook failed"
   c=$(ctx <<<"$out")
   grep -qF '# STANDING YES' "$FD/start-rest.md" || fail "start-rest.md has no standing kinds, so the fixture does not test the real pack: $(head -c 400 "$FD/start-rest.md" 2>&1)"
