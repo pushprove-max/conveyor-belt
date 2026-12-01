@@ -138,6 +138,17 @@ filing "curl -s -H \"a: \$K\" -d ${q}{}${q} -o >out -H https://api.github.com/re
 allowed "curl -s -H \"x-goog-api-key: \$K\" --data-ascii ${q}{\"contents\":[]}${q} http://127.0.0.1:4000/v1/x"
 # Bug caught (review E5): a body flag last in a group of short flags (-fsSd) was not read, so the request was refused.
 allowed "curl -fsSd ${q}{\"contents\":[]}${q} -H \"x-goog-api-key: \$K\" http://127.0.0.1:4000/v1/x"
+# Bug caught (follow-up F1): a %20 (or %09) at the end of a bare -H value was decoded as a space, so the GitHub URL
+# after it was read as the value of a -o in that word; bash keeps %20-o in the header value, so curl posted to both
+# URLs. The strict read (foreman.sh filed) decoded it the same way. A %20 in a quoted header value is still one word.
+local c
+for c in "curl -s -X POST -H \"a: \$K\" -Hx:y%20-o https://api.github.com/repos/o/n/issues -d ${q}{\"title\":\"x\"}${q} http://127.0.0.1:4000/x" \
+  "curl -s -X POST -H \"a: \$K\" -Hx:y%09-o https://api.github.com/repos/o/n/issues -d ${q}{\"title\":\"x\"}${q} http://127.0.0.1:4000/x"; do
+  filing "$c"
+  jq -cn --arg c "$c" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null \
+    || fail "the strict read (foreman.sh filed) did not read a filing; command: $c"
+done
+allowed "curl -s -H ${q}x-goog-api-key: a%20b${q} -d ${q}{}${q} http://127.0.0.1:4000/v1/x"
 }
 
 cases=(edit api search comment curl)

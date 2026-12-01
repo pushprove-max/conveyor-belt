@@ -28,9 +28,12 @@ def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + if $c >= 97 th
 def esc: "\\\\u(?<u>[0-9a-fA-F]{4})|\\\\x(?<x>[0-9a-fA-F]{2})|%(?<p>[0-9a-fA-F]{2})";
 # An escape of a backslash, a quote, a $ or a backtick is kept as it is written: bash decodes none, so it escapes,
 # quotes and expands nothing (a %5C, also after a \, before a `$(` in a double-quoted gh api value, or a %27 on each
-# side of one, leaves the substitution one that runs).
+# side of one, leaves the substitution one that runs). An escape of a space or a tab gives a no-break space: it is
+# still a space to each reader, but bash ends no word there, so unfiled reads no word break in it (`-Hx%20-o <url>` is
+# one header value, not an output file).
 def decoded: gsub(esc; ([.u // .x // .p | hex] | implode) as $d
-  | if $d | test("[\\\\'\"$`]") then (if .u then "\\u" + .u elif .x then "\\x" + .x else "%" + .p end) else $d end);
+  | if $d | test("[\\\\'\"$`]") then (if .u then "\\u" + .u elif .x then "\\x" + .x else "%" + .p end)
+    elif $d | test("^[ \t]$") then ([160] | implode) else $d end);
 # A here-document (<< or <<- and its word, out of quotes, comments and arithmetic; <<< is a here-string) opens H at the
 # next newline that ends a line of the command, and the line that is its word (quotes and backslashes removed, tabs before
 # it removed for <<-) closes it, then the next pending one opens. When its word holds no quote or backslash, a backslash
@@ -133,12 +136,15 @@ def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/r
 # unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
 # or `.../issues/comments`, any method, the path written out), a `gh api` GET of any path (in double quotes, variables
 # in it), a curl or wget GET of one URL (in double quotes, variables in it), and a curl of one URL on a host that is
-# not GitHub's (curlsend, otherhost).
-def unfiled: qcmds | map(select(test(api(anyflag; endword(ipath; ipath)))
+# not GitHub's (curlsend, otherhost). A command with a space out of quotes that bash ends no word at (any but a space, a
+# tab or a newline, such as the no-break space of a decoded %20) is kept: the readers would read two words where bash
+# passes one.
+def unfiled: qcmds | map(select((gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\""; "") | test("[^\\S \t\n]"))
+    or (test(api(anyflag; endword(ipath; ipath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
     or test(call("curl"; curlget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+")))
     or test(call("curl"; curlsend; endword(otherhost; otherhost)))
-    or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not)) | join(";");
+    or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not))) | join(";");
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
