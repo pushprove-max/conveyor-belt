@@ -213,7 +213,7 @@ EOT
 # Bug it catches: a test fix 100 s after a warm build started fresh (session1() resumed only on the fix seat), was told
 # another prompt, its line lacks resumedFix, or <worktree>.claudelast still names the build, not the test fix.
 t_warmtestfix() {
-  warmfix 60000 'cl ".end -= 100"' 0 testFix
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"' 0 testFix
   [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a test fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
   [ "$(cat "$STUB/brief")" = "the fix brief" ] || fail "the resumed test fix was not told the fix prompt: $(cat "$STUB/brief")"
   [ "$(jq -c '[.resumedFix, .resumed, .resumeLost]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the resumed test fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
@@ -256,7 +256,7 @@ t_warmtestfixaccount() {
 # Bug it catches: a resumed test fix the CLI found no session for (no result event) failed the step, did not run once
 # more fresh (fixlost()), or its line does not say resumeLost.
 t_warmtestfixlost() {
-  warmfix 60000 'cl ".end -= 100"; resumed "exit 0"' 0 testFix
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"; resumed "exit 0"' 0 testFix
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
     || fail "a resumed test fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the test fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"

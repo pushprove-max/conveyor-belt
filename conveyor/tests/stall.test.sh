@@ -432,7 +432,7 @@ t_stallturnfresh() {
 # warmcall and warmrecok: helpers/warmfix.sh, which this file sources).
 # Bug it catches: the fix started fresh after a warm build (D1), was told another prompt (D3), or its line lacks resumedFix (D7).
 t_warmfixresume() {
-  warmfix 60000 'cl ".end -= 100"'
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"'
   [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
   [ "$(cat "$STUB/brief")" = "the fix brief" ] || fail "the resumed fix was not told the fix prompt: $(cat "$STUB/brief")"
   [ "$(jq -c '[.resumedFix, .resumed, .resumeLost]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the resumed fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
@@ -479,7 +479,7 @@ t_warmfixnotjson() {
 # Bug it catches: a resumed fix the CLI found no session for (no result event) failed the step, ran fresh more than
 # once, or its line does not say so (D6). The stub's session prints nothing when it is asked to resume.
 t_warmfixlost() {
-  warmfix 60000 'cl ".end -= 100"; resumed "exit 0"'
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"; resumed "exit 0"'
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
     || fail "a resumed fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
@@ -559,7 +559,7 @@ t_warmfixtimeout() {
 }
 # Bug it catches: a resumed fix that stalled and then passed on its fresh try lost resumedFix from its line (D7).
 t_warmfixstall() {
-  warmfix 60000 'cl ".end -= 100"; STUCK=2; resumed "exec sleep 30"' # sleep: the resumed session prints nothing until watch() ends it as stalled
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"; STUCK=2; resumed "exec sleep 30"' # sleep: the resumed session prints nothing until watch() ends it as stalled
   [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
     || fail "a resumed fix that stalled did not run once more fresh: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumedFix, .stalls, .resumeLost]' "$T/$CASE/fix")" = '[true,1,null]' ] || fail "the stalled resumed fix's line lost resumedFix: $(cat "$T/$CASE/fix")"
@@ -576,7 +576,7 @@ warmapi() { # <what the resumed call does>
 # Bug it catches: a resumed fix that stalled, whose fresh try the model API refused, lost resumedFix from its line when
 # the try after the refusal (fresh, as the refused try left no session to resume) passed: APIFOLD dropped it.
 t_warmfixstallapi() {
-  warmfix 60000 "$(warmapi 'exec sleep 30')" # sleep: the resumed session prints nothing until watch() ends it as stalled
+  WARMREC=1 warmfix 60000 "$(warmapi 'exec sleep 30')" # sleep: the resumed session prints nothing until watch() ends it as stalled
   [ "$(wc -l < "$STUB/sessions")" = 4 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [ "$(grep -c -- --resume "$STUB/sessions")" = 1 ] \
     || fail "a resumed fix that stalled, then was refused by the API, did not run fresh twice: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumedFix, .resumeLost, .resumed]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the fix line lost resumedFix after the API refused a try: $(cat "$T/$CASE/fix")"
@@ -585,7 +585,7 @@ t_warmfixstallapi() {
 # Bug it catches: a resumed fix the CLI found no session for, whose fresh try the model API refused, lost resumeLost
 # from its line when the try after the refusal passed: APIFOLD dropped it.
 t_warmfixlostapi() {
-  warmfix 60000 "$(warmapi 'exit 0')"
+  WARMREC=1 warmfix 60000 "$(warmapi 'exit 0')"
   [ "$(wc -l < "$STUB/sessions")" = 4 ] && [ "$(grep -c -- --resume "$STUB/sessions")" = 1 ] \
     || fail "a lost resumed fix, then refused by the API, did not run fresh twice: $(cat "$STUB/sessions")"
   [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line lost resumeLost after the API refused a try: $(cat "$T/$CASE/fix")"

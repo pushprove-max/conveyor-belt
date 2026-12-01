@@ -7,7 +7,9 @@
 # (session1()), its last answer's context <ctx>, and writes <worktree>.claudelast; <change> (shell, with cl <jq filter>
 # to edit that file, and resumed <shell> to put <shell> first in the stub's session when it is asked to resume) runs;
 # then the fix session runs on <seat> (fix, a review fix, by default; testFix, a test fix), and exits <exit> (0 by
-# default). Each session's claude arguments are in $STUB/sessions, one a line; the fix's fields in $T/$CASE/fix. The
+# default). Each session's claude arguments are in $STUB/sessions, one a line; the fix's fields in $T/$CASE/fix. With
+# WARMREC set (a case that calls warmrecok), the fix's fields then go to the card records through checked(), as
+# cardland.sh and card.sh write a fix's step line: only then, as checked() stages the worktree's whole change. The
 # build's stream has two answers, the first of context 500000: a .claudelast that took its context from the first
 # answer, not the last, fails each case.
 warmfix() { # <ctx> <change> [<exit>] [<seat>]
@@ -23,16 +25,20 @@ warmfix() { # <ctx> <change> [<exit>] [<seat>]
     session1 "$w" brief build > /dev/null || exit 4
     jq -e ".id == \"b1-2\" and .ctx == '"$1"' and .step == \"build\" and (.end | type) == \"number\"" "$w.claudelast" > /dev/null || { echo "claudelast: $(cat "$w.claudelast")"; exit 5; }
     '"$2"'
-    fixrun "$w" "the fix brief" fix '"${4:-fix}"' > "$T/$CASE/fix" || exit 6'
+    fixrun "$w" "the fix brief" fix '"${4:-fix}"' > "$T/$CASE/fix" || exit 6
+    '"${WARMREC:+checked c7 7 \"\$w\" \"\$(issue 7 2026-01-01)\" \"the fix brief\" fix \"\$(cat \"\$T/\$CASE/fix\")\" || exit 7}"
   [ "$RC" = "${3:-0}" ] || fail "warmfix $1 '$2' (seat ${4:-fix}): the build or the fix exited $RC, not ${3:-0}: $(cat "$T/$CASE/run.out")"
 }
 # What the fix's claude call (line <n> of $STUB/sessions, 2 by default) was given: resumed, or fresh.
 warmcall() { sed -n "${1:-2}p" "$STUB/sessions"; }
-# Fails when the record check (jq/check.jq) refuses the fix's fields ($T/$CASE/fix) on a whole fix step line: a check
-# that did not know resumedFix or resumeLost set each such line aside, and reading the fields alone does not show that.
-# The fields go on the line with `*`, as the step writer puts them on (lib/records.sh).
+# Fails when the fix step line that checked() wrote to the card records (WARMREC=1 warmfix, above) lacks the fix's resumedFix or resumeLost ($T/$CASE/fix), or the record check (jq/check.jq) refuses
+# it: a writer that dropped them, or a check that did not know them and set each such line aside, loses them.
 warmrecok() {
-  jq -c '{card: "c7", issue: 7, reason: "", result: "ok", sha: "", step: "fix", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} * .' \
-    "$T/$CASE/fix" > "$T/$CASE/fixrec" || fail "the fix's fields are not one JSON object: $(cat "$T/$CASE/fix")"
+  local want got
+  want=$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix") || fail "the fix's fields are not one JSON object: $(cat "$T/$CASE/fix")"
+  jq -c 'select(.card == "c7" and .step == "fix")' "$ST/cards.jsonl" > "$T/$CASE/fixrec"
+  [ "$(wc -l < "$T/$CASE/fixrec")" = 1 ] || fail "checked c7 7 <worktree> <issue 7> \"the fix brief\" fix <fields $(cat "$T/$CASE/fix")> did not write one fix line: $(cat "$T/$CASE/fixrec")"
+  got=$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fixrec")
+  [ "$got" = "$want" ] || fail "checked c7 7 <worktree> <issue 7> \"the fix brief\" fix <fields $(cat "$T/$CASE/fix")> wrote resumedFix, resumeLost $got, not $want: $(cat "$T/$CASE/fixrec")"
   recok "$T/$CASE/fixrec" "the fix step"
 }
