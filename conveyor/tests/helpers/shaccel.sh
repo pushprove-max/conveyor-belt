@@ -5,5 +5,5 @@
 shaccel_host() { [ "$(uname -s)" = Linux ] && command -v gcc > /dev/null; }
 
 # Runs <command> with the NAME=value pairs given, and without the loader's names that the run inherits: a test runner
-# can set BASH_ENV (test-changed.sh sets its hook there), and a shell that has loaded the builtins sets the other two.
-shaccel_env() { env -u BASH_ENV -u CONVEYOR_SH_ACCEL_SO -u CONVEYOR_SH_ACCEL_NEXT "$@"; } # [NAME=value ...] <command> [args]
+# can set BASH_ENV (test-changed.sh sets its hook there), and a shell that has loaded the builtins sets the others.
+shaccel_env() { env -u BASH_ENV -u CONVEYOR_SH_ACCEL_SO -u CONVEYOR_SH_ACCEL_NEXT -u CONVEYOR_SH_ACCEL_CACHED_ONLY "$@"; } # [NAME=value ...] <command> [args]

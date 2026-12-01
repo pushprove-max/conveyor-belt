@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
 
 # grcall <worktree> <timeout> <command>...: one call through the guard runner ($GR: guardrun.sh, or guard-dispatch.sh,
 # which takes the same arguments for one hook and more pairs for more), as Claude Code runs the hook; prints its
@@ -287,4 +288,65 @@ ruling-cite-gate|.claude/rules/a.md|as ruled ruling:20260101T000000-made-up
 ruling-cite-gate|link/a.md|as ruled ruling:20260101T000000-made-up
 ruling-cite-gate|m/../.claude/rules/b.md|as ruled ruling:20260101T000000-made-up
 EOF
+}
+
+# gdjq [NAME=value ...]: a Bash call of `ls` through the dispatcher, with the loader's names the run inherits taken out
+# (shaccel_env) and the pairs given set, /usr/bin first on PATH (where the jq builtin runs jq itself) and a gcc before
+# it that records each run in $d/bin/gcc.ran; the guards: the stock git-safety.sh (its fast-path parses the call) and
+# twice $d/hook.sh, which answers in JSON with its own jq: what jq is in its bash and its CONVEYOR_SH_ACCEL_CACHED_ONLY.
+# Prints the dispatcher's stdout, its stderr, then rc=<exit>. The builtin logs each filter it compiles to $d/jq.log.
+gdjq() {
+  local root=${SRC%/*} q
+  q="'${root//\'/\'\\\'\'}'"
+  mkdir -p "$d/bin" "$d/wt" && printf '#!/bin/sh\necho "$*" >> "$0.ran"; exit 1\n' > "$d/bin/gcc" && chmod +x "$d/bin/gcc" || fail "the fixture could not be made"
+  cat > "$d/hook.sh" <<'EOF' && chmod +x "$d/hook.sh" || fail "the fixture could not be made"
+jq -cn --arg a "jq $(type -t jq), cached-only ${CONVEYOR_SH_ACCEL_CACHED_ONLY:-}" '{hookSpecificOutput: {hookEventName: "PreToolUse", additionalContext: $a}}'
+EOF
+  echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | shaccel_env "PATH=$d/bin:/usr/bin:$PATH" "CONVEYOR_SH_ACCEL_JQ_LOG=$d/jq.log" "CLAUDE_PROJECT_DIR=$d/wt" "$@" \
+    bash "$SRC/guard-dispatch.sh" 30 "$q/.claude/hooks/git-safety.sh" 30 "'$d'/hook.sh" 30 "'$d'/hook.sh" 2>&1
+  echo "rc=$?"
+}
+
+# Bug caught (issue 2116): with the jq builtin's build in the cache, the dispatcher or a bash guard it runs still starts
+# the jq program for its calls (a process start each), or the guard's bash can compile the builtins (no
+# CONVEYOR_SH_ACCEL_CACHED_ONLY), or a hook call runs gcc. Each jq call of the dispatcher on this call (the fast-path's
+# parse, the answers' kinds, the rewrite check, the join) and the guards' own must be in the builtin's log of compiles.
+t_dispatchjqhit() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local d=$T/$CASE out f
+  shaccel_env XDG_CACHE_HOME=$T/shaccel-cache bash "$SRC/tools/sh-accel/load.sh" || fail "the builtins could not be built"
+  out=$(gdjq "XDG_CACHE_HOME=$T/shaccel-cache")
+  [ "$out" = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"jq builtin, cached-only 1\njq builtin, cached-only 1"}}
+rc=0' ] || fail "a Bash call of ls through git-safety.sh and two JSON guards, with the build in the cache: not one joined answer from two guards that ran jq as a builtin with cached-only on: $out"
+  for f in 'def str($k)' 'if length == 1 and (.[0] | type) == "object"' '.hookSpecificOutput.updatedInput != null' 'def join2(f)' '{hookSpecificOutput: {hookEventName'; do
+    grep -qF "compile $f" "$d/jq.log" || fail "a Bash call of ls through git-safety.sh and two JSON guards, with the build in the cache: the jq filter '$f' did not run in the builtin; its log: $(cat "$d/jq.log" 2>&1)"
+  done
+  [ ! -e "$d/bin/gcc.ran" ] || fail "a Bash call of ls through the dispatcher, with the build in the cache, ran gcc: $(cat "$d/bin/gcc.ran")"
+}
+
+# Bug caught (issue 2116): with no build in the cache, a hook call compiles one (gcc on every call that finds none), or
+# fails, or its failure is counted against a guard (<worktree>.guardfail), where each jq call must run the jq program.
+t_dispatchjqmiss() {
+  local d=$T/$CASE out
+  out=$(gdjq "XDG_CACHE_HOME=$d/cache")
+  [ "$out" = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"jq file, cached-only \njq file, cached-only "}}
+rc=0' ] || fail "a Bash call of ls through git-safety.sh and two JSON guards, with no build in the cache: not one joined answer from two guards that ran the jq program: $out"
+  [ ! -e "$d/bin/gcc.ran" ] && [ ! -e "$d/cache" ] && [ ! -e "$d/wt.guardfail" ] \
+    || fail "a Bash call of ls through the dispatcher, with no build in the cache, ran gcc ($(cat "$d/bin/gcc.ran" 2>&1)), made the cache folder ($(ls -R "$d/cache" 2>&1)) or recorded a guard failure ($(cat "$d/wt.guardfail" 2>&1))"
+}
+
+# Bug caught (issue 2116): a build in the cache that bash cannot load (a bad file, here at the cached name and named by
+# CONVEYOR_SH_ACCEL_SO too) makes the hook call compile another, fail, or record a guard failure, where each jq call
+# must run the jq program.
+t_dispatchjqbad() {
+  local d=$T/$CASE out sum so
+  [[ ${OSTYPE:-} == linux* ]] || return 0
+  sum=$(p_sha256 < "$SRC/tools/sh-accel/conveyor_builtins.c") || fail "the C file could not be hashed"
+  so=$d/cache/conveyor/builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-${sum:0:16}.so
+  mkdir -p "${so%/*}" && echo 'not a shared object' > "$so" || fail "the fixture could not be made"
+  out=$(gdjq "XDG_CACHE_HOME=$d/cache" "CONVEYOR_SH_ACCEL_SO=$so")
+  [ "$out" = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"jq file, cached-only \njq file, cached-only "}}
+rc=0' ] || fail "a Bash call of ls through git-safety.sh and two JSON guards, with a bad build at $so: not one joined answer from two guards that ran the jq program: $out"
+  [ ! -e "$d/bin/gcc.ran" ] && [ ! -e "$d/wt.guardfail" ] && [ "$(ls -A "${so%/*}")" = "${so##*/}" ] \
+    || fail "a Bash call of ls through the dispatcher, with a bad build at $so, ran gcc ($(cat "$d/bin/gcc.ran" 2>&1)), recorded a guard failure ($(cat "$d/wt.guardfail" 2>&1)) or wrote to the cache ($(ls -A "${so%/*}"))"
 }

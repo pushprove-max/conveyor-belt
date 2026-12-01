@@ -27,6 +27,10 @@ for ((i = 1; i < $#; i += 2)); do
   j=$((i + 1))
   [[ ${!i} =~ ^[0-9]+$ ]] && [ -n "${!j}" ] || no "conveyor: the guard dispatcher was given no time-out or no hook command, so no guard ran: the call is refused"
 done
+# The jq builtin (tools/sh-accel/load.sh), here and through BASH_ENV in each bash hook, when its build is in the cache
+# already: --cached-only never compiles, and with no build, a bad one or no libjq.so.1, each jq call runs the jq on PATH.
+# shellcheck source=tools/sh-accel/load.sh
+[ ! -f "$here/tools/sh-accel/load.sh" ] || . "$here/tools/sh-accel/load.sh" --cached-only
 in=$(cat && printf x) || no "conveyor: the guard dispatcher cannot read the call: the call is refused"
 in=${in%x}
 # fast <hook command>: the hook is a stock one and this call is on its fast-path, so it need not run. Each test is the

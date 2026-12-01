@@ -1647,6 +1647,10 @@ write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A 
 string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
 `file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
 
+When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
+starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
+build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
+
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
 names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
