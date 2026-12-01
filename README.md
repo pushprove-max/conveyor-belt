@@ -33,6 +33,11 @@ Then install the plugin:
 /plugin install conveyor-belt@conveyor-belt
 ```
 
+Setup turns on auto-update for this marketplace, so you get each new release. It writes
+`extraKnownMarketplaces.conveyor-belt.autoUpdate: true` in your Claude Code settings file (`~/.claude/settings.json`).
+The `/plugin` toggle cannot turn it off: to turn it off, change that key to `false`
+([Install](docs/setup.md#install)).
+
 Next: [set up, start and start the Foreman](#quick-start).
 
 ## Core features

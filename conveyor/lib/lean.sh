@@ -10,7 +10,8 @@
 # it is absent and not in added, so a key the user set is never changed, and a key the user removed after Conveyor
 # wrote it stays removed. Loaded when first needed by install() (lib/install.sh),
 # which runs leansettings after it installs a new commit, so each engine update writes again only the keys never
-# written, and by setup() and doctor() (lib/setup.sh).
+# written, and by setup() and doctor() (lib/setup.sh). The same callers, and a take (taken(), lib/install.sh), run
+# auto-update for Conveyor's marketplace, below (autoupdate, aucatchup, audoctor).
 LEANKEYS='[{"key": "env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "path": ["env", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"], "value": "false"},
   {"key": "env.CLAUDE_CODE_ENABLE_AWAY_SUMMARY", "path": ["env", "CLAUDE_CODE_ENABLE_AWAY_SUMMARY"], "value": "0"},
   {"key": "skillListingMaxDescChars", "path": ["skillListingMaxDescChars"], "value": 400}]'
@@ -36,7 +37,7 @@ leanpath() { # <claude|serena>
     | (if .v == 2 then "new " else "old " end) + (.[$f] | strings // "")' "$r" 2>/dev/null) || k=''
   p=${k#* }
   case $k in
-    '') case $1 in claude) echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" ;; *) echo "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ;; esac
+    '') case $1 in claude) leanclaudeenv ;; *) echo "${SERENA_HOME:-$HOME/.serena}/serena_config.yml" ;; esac
       return 0 ;;
     'new /'*) t=$(p_realpath "$p") || t=''
       [ "$t" != "$p" ] || { echo "$p"; return 0; }
@@ -47,6 +48,8 @@ leanpath() { # <claude|serena>
   return 1
 }
 leanclaudef() { local p; p=$(leanpath claude) && p_realpath "$p"; }
+# The Claude settings file of the Claude Code folder the environment names now (no link followed).
+leanclaudeenv() { echo "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; }
 leanserenaf() { local p; p=$(leanpath serena) && p_realpath "$p"; }
 # Runs <command> with the record's lock held: two engine updates of this machine at once, or one beside setup, would
 # each read the settings file and write it whole, and the second write would lose the first one's keys.
@@ -68,10 +71,14 @@ leanput() { # <answer> <added keys, JSON>
     || { rm -f "$t"; echo "conveyor: the lean settings' record $r could not be written" >&2; return 1; }
 }
 # <file> written by <command> [args] (its output is the file's new text), kept whole: copied first to
-# <file>.conveyor-<UTC time>.bak, written beside it with the file's mode and moved in.
+# <file>.conveyor-<UTC time>.bak, written beside it with the file's mode and moved in. A backup already there (a write
+# before in the same second: setup's auto-update step, then its lean settings) is kept, and this one is named
+# <file>.conveyor-<UTC time>.<n>.bak, so the file as it was before Conveyor's first write is never lost.
 leanwritef() { # <file> <command> [args]
-  local f=$1 t; shift
-  [ ! -e "$f" ] || cp -p "$f" "$f.conveyor-$(date -u +%Y%m%dT%H%M%SZ).bak" || return 1
+  local f=$1 t b n=1; shift
+  t=$(date -u +%Y%m%dT%H%M%SZ) && b=$f.conveyor-$t.bak || return 1
+  while [ -e "$b" ] || [ -L "$b" ]; do b=$f.conveyor-$t.$n.bak; n=$((n + 1)); done
+  [ ! -e "$f" ] || cp -p "$f" "$b" || return 1
   mkdir -p "${f%/*}" && t=$(mktemp "$f.XXXXXX") || return 1
   { [ ! -e "$f" ] || cp -p "$f" "$t"; } && "$@" > "$t" && mv "$t" "$f" || { rm -f "$t"; return 1; }
 }
@@ -161,4 +168,65 @@ leandoctor() {
     else s='web_dashboard set by the user'; fi
   fi
   echo "note: lean settings (setup --lean-settings): answer $a; $f; Serena config: $s"
+}
+
+# Auto-update for Conveyor's marketplace (#2112). Claude Code keeps background auto-update off for a marketplace that
+# is not Anthropic's, and marketplace.json has no field to turn it on; extraKnownMarketplaces.<name>.autoUpdate in the
+# user's settings does, and Claude Code reads it before the /plugin toggle, so the user turns it off only in that file.
+# Written in the settings file of the Claude Code folder the environment names now (leanclaudeenv, its link followed),
+# the folder whose known_marketplaces.json gives the source Claude Code recorded for the marketplace: the lean
+# settings' record may name another profile's file. Only while autoUpdate is absent: a value the user set is never
+# changed. The record ({file, at}, aurec) names the file written, which doctor reads (audoctor).
+AUNAME=conveyor-belt
+aurec() { echo "${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/autoupdate.json"; }
+# setup's step, and an engine update's (install(), lib/install.sh) with --quiet: a line only for a write or a failure.
+autoupdate() { leanlocked auwrite "${1-}"; }
+# A take's (taken(), lib/install.sh) while no write is recorded: an engine update by an older engine's install(), which
+# had no auto-update step, put this engine in place, so the engine now taken writes it at its next take.
+aucatchup() { [ -e "$(aurec)" ] || autoupdate --quiet; }
+auwrite() { # [--quiet]
+  local q=${1-} l="Auto-update for the $AUNAME marketplace:" m f s r t
+  m=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/known_marketplaces.json
+  # The source object of the entry, "none" with no entry (or no file), "bad" for any shape not read here.
+  s=$(jq -sc --arg n "$AUNAME" 'if length != 1 or (.[0] | type) != "object" then "bad" else .[0]
+    | if has($n) | not then "none" elif (.[$n] | type) == "object" and (.[$n].source | type) == "object" then .[$n].source else "bad" end end' "$m" 2>/dev/null) || s='"bad"'
+  [ -e "$m" ] || s='"none"'
+  case $s in
+    '"none"') [ -n "$q" ] || echo "$l not written: no marketplace named $AUNAME"; return 0 ;;
+    '"bad"') echo "$l not written: $m has no source object for $AUNAME" >&2; return 1 ;;
+  esac
+  f=$(p_realpath "$(leanclaudeenv)") || return 1
+  if [ -e "$f" ] && ! leanjson "$f"; then echo "$l not written: $f is not valid JSON" >&2; return 1; fi
+  # absent: no autoUpdate in an entry that is an object or absent; on: true; set: any other value; bad: a parent that
+  # is not an object. true in the file the record names is Conveyor's own write (setup's install() may have made it).
+  t=$({ cat "$f" 2>/dev/null || echo '{}'; } | jq -r --arg n "$AUNAME" '.extraKnownMarketplaces as $x
+    | if $x == null then "absent" elif ($x | type) != "object" then "bad" elif $x[$n] == null then "absent"
+      elif ($x[$n] | type) != "object" then "bad" elif $x[$n].autoUpdate == true then "on"
+      elif $x[$n] | has("autoUpdate") then "set" else "absent" end') || return 1
+  [ "$t" != on ] || [ "$(jq -r '.file' "$(aurec)" 2>/dev/null)" != "$f" ] || t=ours
+  case $t in
+    ours) [ -n "$q" ] || echo "$l on (written to $f)"; return 0 ;;
+    on | set) [ -n "$q" ] || echo "$l already set by you"; return 0 ;;
+    bad) echo "$l not written: extraKnownMarketplaces.$AUNAME in $f is not an object" >&2; return 1 ;;
+  esac
+  # The entry's other keys are kept, a source the user wrote too.
+  leanwritef "$f" jq --arg n "$AUNAME" --argjson s "$s" '.extraKnownMarketplaces[$n] |= ({source: $s} + (. // {}) + {autoUpdate: true})' \
+    <(cat "$f" 2>/dev/null || echo '{}') || { echo "conveyor: the Claude settings $f could not be written" >&2; return 1; }
+  r=$(aurec); t=$(mktemp "$r.XXXXXX") && jq -n --arg f "$f" '{file: $f, at: (now | todate)}' > "$t" && mv "$t" "$r" \
+    || { rm -f "$t"; echo "conveyor: the auto-update record $r could not be written" >&2; return 1; }
+  echo "$l on (written to $f)"
+}
+# doctor's line: autoUpdate in the file the record names (else the one autoupdate would write), on only when true.
+audoctor() {
+  local f v l="note: auto-update for the $AUNAME marketplace (extraKnownMarketplaces.$AUNAME.autoUpdate):"
+  f=$(jq -r '.file | strings' "$(aurec)" 2>/dev/null) && [ -n "$f" ] || f=$(p_realpath "$(leanclaudeenv)" 2>/dev/null) \
+    || { echo "$l not read: the path $(leanclaudeenv) could not be followed"; return 0; }
+  if [ ! -e "$f" ]; then echo "$l off, not set: $f is not there"; return 0; fi
+  leanjson "$f" || { echo "$l not read: $f is not valid JSON"; return 0; }
+  v=$(jq -c --arg n "$AUNAME" 'try .extraKnownMarketplaces[$n].autoUpdate catch null' "$f")
+  case $v in
+    true) echo "$l on, in $f" ;;
+    null) echo "$l off, not set in $f; setup or an engine update writes it" ;;
+    *) echo "$l off, $v in $f" ;;
+  esac
 }

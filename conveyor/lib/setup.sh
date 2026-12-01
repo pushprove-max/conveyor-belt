@@ -239,6 +239,10 @@ setup() { # as SETUP_USAGE
       || { rm -f "$PACK.new"; echo "conveyor: the pack's plugin could not be written" >&2; return 1; }
     echo "conveyor: the project follows the plugin's releases"
   fi
+  # Auto-update on for Conveyor's marketplace, with no question (autoupdate(), lib/lean.sh): one line says what it did,
+  # and a failure does not stop setup. Before the install or take below, whose own step then finds it written and
+  # prints no second line.
+  { declare -F autoupdate >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && autoupdate || :
   if [ -n "$f" ]; then take wait && enginepin p && [ -n "$p" ] || { echo "conveyor: no commit of the plugin's $f is taken on this machine; conveyor.sh doctor says why" >&2; return 1; }
   else install "$p" || return 1; fi
   # Before hostadd: once the host file names the project, a machine's service already running serves it.
@@ -1557,7 +1561,7 @@ doctor() {
   else no "the plugin $MPS, for /conveyor-belt:plan" "run claude plugin install $MPS"; fi
   ! command -v jq >/dev/null || serenadoctor # Serena, for the rule Serena (lib/serena.sh): optional, so never a missing: line
   # The machine's lean settings (lib/lean.sh, loaded from this file's folder): optional too.
-  ! command -v jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor; }
+  ! command -v jq >/dev/null || { { declare -F leandoctor >/dev/null || . "${BASH_SOURCE[0]%/*}/lean.sh"; } && leandoctor && audoctor; }
   if [ ! -e "$HOST" ]; then no "the host file $HOST" "run /conveyor-belt:setup, which writes it"
   elif ! command -v jq >/dev/null; then echo "not checked: the host file $HOST: it is read with jq"
   elif ! jq -e 'type == "object"' "$HOST" >/dev/null 2>&1; then no "a readable host file at $HOST" "make it a JSON object"
