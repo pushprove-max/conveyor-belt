@@ -374,17 +374,18 @@
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}` : STATES.find(([k]) => k === x.state)[1]);
   function issueChoice() {
     const p = S.ctx.param, sort = ISORTS.some(([k]) => k === p('isort')) ? p('isort') : 'priority';
-    const dir = p('idir') === 'asc' || p('idir') === 'desc' ? p('idir') : sort === 'age' ? 'desc' : 'asc';  // by age: the oldest first
+    const dir = p('idir') === 'desc' ? 'desc' : 'asc';
     const by = IBY.some(([k]) => k && k === p('iby')) ? p('iby') : '';
     return { q: p('iq') || '', state: p('istate') || '', pri: p('iprio') || '', area: p('iarea') || '', label: p('ilabel') || '', by, sort, dir };
   }
   function shownIssues(all) {
     const v = issueChoice(), q = v.q.trim().toLowerCase().replace(/^#/, '');
-    const now = Date.now();
+    // The sort's groups in one fixed order (P0 to P3, oldest first, area A to Z with none last, STATES, IBY); the
+    // direction is the issue number order inside a group (Ascending: the lowest first). Number: a group a row.
     const key = (x) => {
       if (v.sort === 'priority') return prio(x);
-      if (v.sort === 'number') return x.issue;
-      if (v.sort === 'age') { const t = Date.parse(x.created || ''); return Number.isNaN(t) ? -Infinity : now - t; }
+      if (v.sort === 'number') return 0;
+      if (v.sort === 'age') { const t = Date.parse(x.created || ''); return Number.isNaN(t) ? Infinity : t; }
       if (v.sort === 'area') return x.areas[0] || '~';
       if (v.sort === 'opened') { const r = byRole(x); return r ? IBY.findIndex(([k]) => k === r) : IBY.length; }
       return STATES.findIndex(([k]) => k === x.state);
@@ -393,7 +394,7 @@
     return all.filter((x) => (!q || String(x.issue).includes(q) || String(x.title || '').toLowerCase().includes(q))
         && (!v.state || x.state === v.state) && (!v.pri || prio(x) === v.pri) && (!v.area || x.areas.includes(v.area)) && (!v.label || list(x.labels).includes(v.label))
         && (!v.by || byRole(x) === v.by))
-      .map((x) => [x, key(x)]).sort((a, b) => (a[1] === b[1] ? a[0].issue - b[0].issue : a[1] < b[1] ? -s : s)).map((x) => x[0]);
+      .map((x) => [x, key(x)]).sort((a, b) => (a[1] === b[1] ? (a[0].issue - b[0].issue) * s : a[1] < b[1] ? -1 : 1)).map((x) => x[0]);
   }
   // The pinned order with these issues first, ahead of the pins already there.
   const pinnedFirst = (ns) => ns.concat(list((ctl() || {}).order).map(String).filter((n) => !ns.includes(n)));

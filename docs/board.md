@@ -1037,6 +1037,12 @@ use **Queue** to release the issue again.
 **Collaborators** or **You**) and the sort **Opened by** (outside, collaborators, you). The filter shows only the
 issues of its group. It is kept in the address, so it stays after a reload, as the other filters do.
 
+The sort of **All open issues** puts the issues in groups, always in the same order: **Priority** P0 to P3, **Age**
+oldest first, **Area** A to Z with no area last, **State** and **Opened by** in the order of their filters. The sort
+direction sets the issue number order in each group: **Ascending** shows the lowest number first, and **Descending**
+shows the highest (newest) number first. With **Number**, the direction is the order of the whole list. A new sort
+starts at **Ascending**.
+
 An issue that [Split large issues](configuration.md#split-large-issues) split is the umbrella of its slices. It stays
 in Held until each slice lands, and then Conveyor closes it. Its card says "Split into #a, #b; closes when they land"
 and lists each slice with its state: landed, building, blocked, waiting or held. The umbrella has no **Queue**, and
