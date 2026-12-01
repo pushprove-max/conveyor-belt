@@ -201,8 +201,9 @@ t_tcsplit() {
   echo 8 > "$STUB/cpu-f1.test.sh"; echo 8 > "$STUB/cpu-f2.test.sh"
   echo 'rm f.test.sh; echo one > f1.test.sh; echo two > f2.test.sh' > "$STUB/build"
   tcask f.test.sh 'Split the test file f.test.sh' 'Split this test file into two or more test files.'
-  # loop: only a whole card shows that card() picks the Optimize check for a Split card of no issue and blocks on it.
-  loop run > /dev/null || fail "run exited non-zero"
+  # The card as the loop runs it: its pick, then card() (cardrun(), lib/run.sh), which must take the Optimize check.
+  fx_in 'read -r c _ < <(locked pick "" "" "[]") && [ -n "$c" ] && card "$c" 0'
+  [ "$RC" = 0 ] || fail "the pick and card() of the Split card exited non-zero (exit $RC): $(cat "$T/$CASE/run.out")"
   [[ $(st 'select(.step == "blocked") | .reason') == 'build: the split does not fit: the files take 16 CPU s summed, 4 over the 12 CPU s a split of f.test.sh may take: '* ]] \
     && [ -n "$(st 'select(.step == "blocked") | .speedcheck // empty')" ] && [ -z "$(st 'select(.step == "review")')" ] \
     || fail "a Split card of no issue over its allowance was not blocked by the split check before review: $(st 'select(.step | IN("review", "blocked", "landed"))')"
