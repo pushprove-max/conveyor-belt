@@ -139,6 +139,8 @@ ev_wait() { local evp fd t=${2:-${WAIT_CEILING:-120}} # a kept pipe no longer at
   ev_pipe "$1" || return; fd=${EV_FD[$evp]:-}
   [ -n "$fd" ] && [ "/dev/fd/$fd" -ef "$evp" ] || { [ -z "$fd" ] || exec {fd}<&-; exec {fd}<> "$evp" || return 2; EV_FD[$evp]=$fd; }
   read -r -t "$t" -u "$fd" _ || { echo "ev_wait: no ev_signal $1 within $t s ($evp)" >&2; return 1; }; }
+# The virtual clock: clock_advance <sec> moves CONVEYOR_NOW (what clock() in lib/control.sh reads) on by <sec> whole seconds at once, with no wait; unset or empty, it starts at now. Seconds or a CONVEYOR_NOW that are not whole: 2.
+clock_advance() { [[ $1 =~ ^[0-9]+$ && ${CONVEYOR_NOW:-0} =~ ^[0-9]+$ ]] || { echo "clock_advance: '$1' s on from CONVEYOR_NOW '${CONVEYOR_NOW:-}': each must be whole seconds" >&2; return 2; }; export CONVEYOR_NOW=$((10#${CONVEYOR_NOW:-$(date +%s)} + 10#$1)); }
 # Fails naming each line of the records file the record check (jq/check.jq) refuses, with the field it refused. A case
 # that proves a writer's line checks calls this, not `loop check`: that sets a refused line aside and still exits 0.
 recok() { # <records file> <what wrote them>
@@ -384,7 +386,6 @@ conflicted() {
   OUTCOME=$(cat "$T/$CASE/outcome" 2>/dev/null)
   [ "$RC" = 0 ] || fail "landconflict could not be called on #$1, or the commands after it failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
-
 setup() { # <issues json>: a fresh main repo, the three stubs, one billing and one prism ruling
   export R=$T/$CASE/main STUB=$T/$CASE/stub ST
   # The fixture of this run (fixture, below), copied whole in one cp: main, with its per-file test links committed and
@@ -512,7 +513,6 @@ landed() { # <issue> [follow-ups json]: the landed line of an earlier card for t
   jq -cn --argjson n "$1" --argjson f "${2:-null}" '{card:"c0-\($n)",issue:$n,step:"landed",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"abc",reason:"",product:false}
     + if $f then {leftover:true,followups:$f} else {} end'
 }
-
 # <text> as a JSON string, quotes and all, in bash alone: run_case writes a record for each of thousands of cases, and a
 # jq for each was one process start more for every case. Backslash and quote first, then each control character as
 # \uXXXX (a bash string holds no NUL). Set in <variable>, so no subshell is started either.

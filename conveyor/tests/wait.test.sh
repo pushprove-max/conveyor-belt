@@ -232,3 +232,34 @@ t_evtimeout() {
   ev_wait file 1 2> "$d/f.err"; rc=$?
   [ "$rc" = 2 ] && grep -q "is not a named pipe" "$d/f.err" || fail "ev_wait file 1 on a plain file returned $rc, not 2: $(cat "$d/f.err")"
 }
+# Bugs (the virtual clock, lib.sh): clock() (lib/control.sh) does not print the time CONVEYOR_NOW sets; clock_advance
+# waits the seconds out, or moves the clock by another amount, or leaves CONVEYOR_NOW out of the environment, so clock()
+# (a jq that reads $ENV) does not see it; a second advance starts from the first one's start; a number with a leading 0
+# is read as octal; seconds or a CONVEYOR_NOW that are not whole move the clock to a time no case set.
+t_clockadvance() {
+  local d=$T/$CASE; mkdir -p "$d"
+  ( eval "$(grep '^clock() {' "$SRC/lib/control.sh")"; declare -F clock > /dev/null || fail "clock() could not be read from lib/control.sh"
+    local s e a rc n
+    export CONVEYOR_NOW=1700000000
+    [ "$(clock)" = 2023-11-14T22:13:20Z ] || fail "clock with CONVEYOR_NOW=1700000000 printed $(clock), not 2023-11-14T22:13:20Z"
+    s=$EPOCHREALTIME; clock_advance 60 2> "$d/err" || fail "clock_advance 60 failed: $(cat "$d/err")"; e=$EPOCHREALTIME
+    [ "$CONVEYOR_NOW" = 1700000060 ] && [ "$(clock)" = 2023-11-14T22:14:20Z ] \
+      || fail "clock_advance 60 from 1700000000 left CONVEYOR_NOW $CONVEYOR_NOW and clock $(clock), not 1700000060 and 2023-11-14T22:14:20Z"
+    awk -v s="$s" -v e="$e" 'BEGIN { exit !(e - s < 0.5) }' || fail "clock_advance 60 took $s to $e of wall time: it waited"
+    clock_advance 30; clock_advance 08
+    [ "$CONVEYOR_NOW" = 1700000098 ] || fail "clock_advance 30 then 08 from 1700000060 left CONVEYOR_NOW $CONVEYOR_NOW, not 1700000098"
+    # Unset, the clock starts at now, and clock() sees the variable clock_advance sets.
+    unset CONVEYOR_NOW; n=$(date +%s); clock_advance 60
+    [ "$CONVEYOR_NOW" -ge $((n + 60)) ] && [ "$CONVEYOR_NOW" -le $((n + 62)) ] || fail "clock_advance 60 with CONVEYOR_NOW unset at $n set it to ${CONVEYOR_NOW:-nothing}"
+    [ "$(clock)" = "$(jq -rn --argjson n "$CONVEYOR_NOW" '$n | todate')" ] || fail "clock printed $(clock) after clock_advance 60 set CONVEYOR_NOW $CONVEYOR_NOW unset: it was not exported"
+    for a in '' 1.5 -3 x 1s '1 2'; do
+      CONVEYOR_NOW=1700000000; clock_advance "$a" 2> "$d/err"; rc=$?
+      [ "$rc" = 2 ] && [ "$CONVEYOR_NOW" = 1700000000 ] && grep -q "must be whole seconds" "$d/err" \
+        || fail "clock_advance '$a' from 1700000000 returned $rc and left CONVEYOR_NOW $CONVEYOR_NOW, not 2 and 1700000000: $(cat "$d/err")"
+    done
+    for a in abc 1.5 -3; do
+      CONVEYOR_NOW=$a; clock_advance 60 2> "$d/err"; rc=$?
+      [ "$rc" = 2 ] && [ "$CONVEYOR_NOW" = "$a" ] && grep -q "CONVEYOR_NOW '$a'" "$d/err" \
+        || fail "clock_advance 60 from CONVEYOR_NOW '$a' returned $rc and left it $CONVEYOR_NOW, not 2 with it kept: $(cat "$d/err")"
+    done ) || exit 1
+}
