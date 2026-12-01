@@ -118,3 +118,133 @@ t_shimmarket() {
   [ "$(cat "$err")" = "conveyor: the project's main checkout cannot be found: $(cd "$n" && pwd) is in no git checkout; run conveyor.sh in the project's checkout, or name it in CONVEYOR_MAIN" ] \
     || fail "the empty lookup did not stop with its message alone: $(cat "$err")"
 }
+
+# The shim's cache fixture: the installs C1 and C2, each with a probe.sh that prints its commit; a jq on PATH that
+# writes each of its runs to $T/$CASE/jq.log and then runs the real jq; and $T/$CASE/shm as /dev/shm.
+shc_setup() {
+  setup '[]'; local c j
+  C1=1111111111111111111111111111111111111111 C2=2222222222222222222222222222222222222222
+  export XDG_DATA_HOME=$T/$CASE/data; VS=$XDG_DATA_HOME/conveyor/versions; j=$(type -P jq) || fail "no jq program on PATH"
+  for c in "$C1" "$C2"; do
+    mkdir -p "$VS/$c" && printf '#!/bin/sh\necho %s\n' "$c" > "$VS/$c/probe.sh" && chmod +x "$VS/$c/probe.sh" || fail "the install $c"
+  done
+  # stub: jq that counts its runs, to show that a warm call runs none
+  mkdir -p "$T/$CASE/jqbin" "$T/$CASE/shm" && printf '#!/bin/sh\necho "$*" >> "%s"\nexec "%s" "$@"\n' "$T/$CASE/jq.log" "$j" > "$T/$CASE/jqbin/jq" \
+    && chmod +x "$T/$CASE/jqbin/jq" || fail "the jq stub"
+}
+# shc <checkout> [<var>=<value>...]: shim.sh probe.sh run in that checkout, its stdout and stderr; jq.log emptied first.
+shc() {
+  : > "$T/$CASE/jq.log"
+  (cd "$1" && exec env -u CONVEYOR_MAIN -u CONVEYOR_PIN -u CONVEYOR_LANE -u CONVEYOR_HOOK CLAUDE_PROJECT_DIR="$1" PATH="$T/$CASE/jqbin:$PATH" \
+    CONVEYOR_TEST_SHM="$T/$CASE/shm" "${@:2}" bash "$SRC/../shim.sh" probe.sh 2>&1 < /dev/null)
+}
+# old <file>...: written long ago. A cache file's time is the second its call began, so a pack written in that same
+# second is newer than it and the next call reads the pack again: the cases that want a warm call set the pack back.
+old() { touch -t 200001010000 "$@"; }
+
+# Bugs it catches: each hook call ran jq on the pack, several times for each tool call; a cached commit outlived a
+# pack that names another commit, an install that is gone, or its 30 seconds.
+t_shimcachehit() {
+  shc_setup; local out f t
+  tune --arg c "$C1" '.plugin.commit = $c'; old "$R/.conveyor/project.json"
+  out=$(shc "$R") && [ "$out" = "$C1" ] && [ -s "$T/$CASE/jq.log" ] || fail "the first call did not read the pack and run $C1: $out"
+  out=$(shc "$R") && [ "$out" = "$C1" ] && [ ! -s "$T/$CASE/jq.log" ] \
+    || fail "the warm call did not run $C1 with no jq: $out; jq ran: $(cat "$T/$CASE/jq.log")"
+  f=("$T/$CASE/shm/conveyor-shim.$EUID"/*); [ "${#f[@]}" = 1 ] && [ -f "${f[0]}" ] || fail "not one cache file in $T/$CASE/shm: ${f[*]}"
+  tune --arg c "$C2" '.plugin.commit = $c'
+  out=$(shc "$R") && [ "$out" = "$C2" ] || fail "the call after the pack named $C2 ran on the cached commit: $out"
+  old "$R/.conveyor/project.json"; shc "$R" >/dev/null
+  out=$(shc "$R") && [ "$out" = "$C2" ] && [ ! -s "$T/$CASE/jq.log" ] || fail "the call after $C2 was cached did not run it with no jq: $out"
+  mv "$VS/$C2" "$VS/gone" || fail "the install $C2 could not be moved away"
+  out=$(shc "$R") && fail "the call ran with the install $C2 gone: $out"
+  [ "$out" = "conveyor: the project's Conveyor commit $C2 is not installed; run /conveyor-belt:setup" ] && [ -s "$T/$CASE/jq.log" ] \
+    || fail "the call with the install $C2 gone did not read the pack again and say so: $out"
+  mv "$VS/gone" "$VS/$C2" && shc "$R" >/dev/null || fail "the install $C2 could not be put back"
+  # The time in the cache file: 5 seconds ago it is used, 31 seconds ago it is not.
+  for t in 5 31; do
+    { echo $((EPOCHSECONDS - t)); sed -n '2,$p' "${f[0]}"; } > "$T/$CASE/cache.new" && mv "$T/$CASE/cache.new" "${f[0]}" || fail "the cache file"
+    out=$(shc "$R") && [ "$out" = "$C2" ] || fail "the call with a cache file of $t seconds did not run $C2: $out"
+    if [ "$t" = 5 ]; then [ ! -s "$T/$CASE/jq.log" ] || fail "a cache file of 5 seconds was not used"
+    else [ -s "$T/$CASE/jq.log" ] || fail "a cache file of 31 seconds was used, the pack not read again"; fi
+  done
+}
+
+# Bugs it catches: a following project's warm call ran on the engine cached before a take wrote a new engine record,
+# or started no take of main once a minute when its call used the cache.
+t_shimcachefollow() {
+  shc_setup; local out e=$R/.git/conveyor-engine.json fifo=$T/$CASE/fifo
+  tune '.plugin = {follow: "main"}' && jq -n --arg c "$C1" '{commit: $c}' > "$e" && old "$R/.conveyor/project.json" "$e" \
+    && touch "$R/.git/conveyor-engine.look" || fail "the following pack and its engine record"
+  out=$(shc "$R") && [ "$out" = "$C1" ] || fail "the first call did not run the engine record's $C1: $out"
+  out=$(shc "$R") && [ "$out" = "$C1" ] && [ ! -s "$T/$CASE/jq.log" ] || fail "the warm call did not run $C1 with no jq: $out"
+  jq -n --arg c "$C2" '{commit: $c}' > "$e" || fail "the engine record"
+  out=$(shc "$R") && [ "$out" = "$C2" ] || fail "the call after the engine record named $C2 ran on the cached commit: $out"
+  old "$e"; shc "$R" >/dev/null
+  # C2's take waits on a FIFO, so the check of jq.log below sees no jq of the take's log, which comes after it.
+  mkfifo "$fifo" && mkdir -p "$VS/$C2/conveyor" \
+    && printf '#!/bin/sh\necho "$*" > "%s"\nread x < "%s"\n' "$T/$CASE/took" "$fifo" > "$VS/$C2/conveyor/conveyor.sh" || fail "the take stub"
+  touch -t 200001010000 "$R/.git/conveyor-engine.look"
+  out=$(shc "$R") && [ "$out" = "$C2" ] && [ ! -s "$T/$CASE/jq.log" ] || fail "the warm call with an old look did not run $C2 with no jq: $out"
+  [ -n "$(find "$R/.git/conveyor-engine.look" -mmin -1)" ] || fail "the warm call with an old look did not look again"
+  timeout "$(loadlimit 30)" sh -c 'echo go > "$1"' _ "$fifo" || fail "the warm call with an old look started no take"
+  [ "$(cat "$T/$CASE/took")" = take ] || fail "the take started was not a take: $(cat "$T/$CASE/took")"
+  # A poll: the take runs detached from the shim, which has ended, and writes its log after the FIFO's stub returns;
+  # nothing signals that write, and the case must not end while the take still runs.
+  wait_until '[ -s "$R/.git/conveyor-engine.log" ]' 'ls -la "$R/.git"' || fail "the take beside the warm call kept no log"
+}
+
+# Bugs it catches: a lane (CONVEYOR_LANE) reads the main checkout's pack, and a cache shared with the same checkout
+# without the lane ran the lane on the checkout's own pack, or the checkout on the lane's; a fast lane sealed after a
+# warm call (protocol.allow never: it reads the main checkout's pack) kept running on its own pack's cached commit.
+t_shimcachelane() {
+  shc_setup; local w=$T/$CASE/lane out i
+  tune --arg c "$C1" '.plugin.commit = $c'
+  git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w/.conveyor" \
+    && jq --arg c "$C2" '.plugin.commit = $c' "$R/.conveyor/project.json" > "$w/.conveyor/project.json" \
+    && old "$R/.conveyor/project.json" "$w/.conveyor/project.json" || fail "the worktree with its own pack"
+  for i in cold warm; do
+    out=$(shc "$w") && [ "$out" = "$C2" ] || fail "the $i call in $w with no lane did not run its own pack's $C2: $out"
+    [ "$i" = cold ] || [ ! -s "$T/$CASE/jq.log" ] || fail "the warm call in $w with no lane ran jq"
+    out=$(shc "$w" CONVEYOR_LANE=research) && [ "$out" = "$C1" ] || fail "the $i call in $w as lane research did not run the main pack's $C1: $out"
+    [ "$i" = cold ] || [ ! -s "$T/$CASE/jq.log" ] || fail "the warm call in $w as lane research ran jq"
+  done
+  # The worktree sealed as a fast lane (lib/lane.sh laneseal), both packs older than its warm cache file.
+  git -C "$R" config extensions.worktreeConfig true && git -C "$w" config --worktree protocol.allow never || fail "the seal of $w"
+  out=$(shc "$w") && [ "$out" = "$C1" ] || fail "the call in $w after its seal as a fast lane did not run the main pack's $C1: $out"
+}
+
+# Bug it catches: the cache folder made first by another user, or one other users can write in, let them put or swap a
+# cache file that names another commit or checkout, and the shim ran it. A folder this user owns but others can write
+# in stands for the other user's folder, as a case cannot make a folder of another user.
+t_shimcacheowner() {
+  shc_setup; local d=$T/$CASE/shm/conveyor-shim.$EUID f out
+  tune --arg c "$C1" '.plugin.commit = $c'; old "$R/.conveyor/project.json"
+  shc "$R" >/dev/null; f=("$d"/*); [ -f "${f[0]}" ] || fail "the first call kept no cache file in $d"
+  # A planted entry, of now, that names C2 and another main checkout.
+  printf '%s\n' "$EPOCHSECONDS" "$C2" "$T/$CASE/other" 0 > "${f[0]}" && chmod 777 "$d" || fail "the planted entry"
+  out=$(shc "$R") && [ "$out" = "$C1" ] && [ -s "$T/$CASE/jq.log" ] \
+    || fail "the call ran a cache entry in $d that other users can write in: $out"
+  [ "$(sed -n 2p "${f[0]}")" = "$C2" ] || fail "the call wrote its cache file into $d that other users can write in"
+}
+
+# Bugs it catches: on macOS (no /dev/shm) the cache was never kept, or kept outside TMPDIR; a bash with no
+# EPOCHSECONDS stopped the shim (set -u) or never used the cache.
+t_shimcacheplaces() {
+  shc_setup; local out d=$T/$CASE/tmp/conveyor-shim.$EUID f t
+  tune --arg c "$C1" '.plugin.commit = $c'; old "$R/.conveyor/project.json"; mkdir -p "$T/$CASE/tmp"
+  shc "$R" CONVEYOR_TEST_SHM="$T/$CASE/none" TMPDIR="$T/$CASE/tmp" >/dev/null
+  out=$(shc "$R" CONVEYOR_TEST_SHM="$T/$CASE/none" TMPDIR="$T/$CASE/tmp") && [ "$out" = "$C1" ] && [ ! -s "$T/$CASE/jq.log" ] \
+    || fail "with no /dev/shm the warm call did not run $C1 with no jq: $out"
+  f=("$d"/*); [ -f "${f[0]}" ] && [ -z "$(ls -A "$T/$CASE/shm")" ] || fail "with no /dev/shm the cache was not kept in TMPDIR: $(ls -R "$T/$CASE/tmp")"
+  # The shim sourced by a bash with EPOCHSECONDS unset, as a bash before 5.0 has none; its own cache folder.
+  noepoch() {
+    : > "$T/$CASE/jq.log"
+    (cd "$R" && exec env -u CONVEYOR_MAIN -u CONVEYOR_PIN -u CONVEYOR_LANE -u CONVEYOR_HOOK CLAUDE_PROJECT_DIR="$R" PATH="$T/$CASE/jqbin:$PATH" \
+      CONVEYOR_TEST_SHM="$T/$CASE/shm" bash -c 'unset EPOCHSECONDS; . "$0" probe.sh' "$SRC/../shim.sh" 2>&1 < /dev/null)
+  }
+  noepoch >/dev/null
+  out=$(noepoch) && [ "$out" = "$C1" ] && [ ! -s "$T/$CASE/jq.log" ] || fail "with no EPOCHSECONDS the warm call did not run $C1 with no jq: $out"
+  f=("$T/$CASE/shm/conveyor-shim.$EUID"/*); t=$(head -n 1 "${f[0]}")
+  [[ $t =~ ^[0-9]+$ ]] && [ $((EPOCHSECONDS - t)) -ge 0 ] && [ $((EPOCHSECONDS - t)) -lt 30 ] \
+    || fail "with no EPOCHSECONDS the cache file's time is not now: $t"
+}

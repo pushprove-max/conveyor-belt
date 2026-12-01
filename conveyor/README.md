@@ -2524,6 +2524,24 @@ It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/thre
 file's sha256 in the README there, and fetched only when the panel is first shown: the page loads nothing from another
 site.
 
+## The shim's cache
+
+Each plugin hook and command runs through `shim.sh`, which finds the engine commit of the project and runs the path
+from that commit's install. The shim keeps what it found for 30 seconds in a cache file, so a hook that runs again in
+that time does not read the pack or the engine record with `jq`. Each checkout has its own cache file. A lane of a
+checkout (`CONVEYOR_LANE`, or a fast lane with its push refusal) reads the main checkout's pack, and has its own file
+too. The files are in the folder `conveyor-shim.<uid>` in `/dev/shm`, or in `TMPDIR` (else `/tmp`) where there is no
+`/dev/shm`, as on macOS. The shim uses that folder only when your user owns it and no other user can write in it.
+
+The shim does not use a cache file in these cases, and finds the commit again:
+
+- `.conveyor/project.json` or `.git/conveyor-engine.json` changed after the cache file was written.
+- The install of the commit in the cache file is gone.
+- The cache file is 30 seconds old.
+
+The hooks of a Foreman session start (`CONVEYOR_PIN`) do not use the cache. A project that follows the plugin's
+`main` still starts a take in the background at most once a minute when the shim uses the cache.
+
 ## Foreman
 
 The Foreman is a Claude Code session in a project's main checkout that watches that project's Conveyor and brings
