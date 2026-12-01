@@ -108,5 +108,21 @@ got=$(paste -sd'|' "$T/sl")
 [ "$got" = $'TESTRUN wait\tt/a.test.sh|TESTRUN start\tt/a.test.sh|TESTRUN wait\tt/b.test.sh' ] \
   || no "share_run of t/a.test.sh with room, then of t/b.test.sh with none ($((df * 2)) KB asked, $df KB free), did not log a wait and a start for a and a wait alone for b: '$got'"
 
-[ "$fails" = 0 ] && echo "ok - the room check takes the lesser of the free space and the user's quota left, a want of quota names the biggest folders, and the wait for room ends before the file's own limit; a file whose temp folder cannot be made did not start"
+# Bug it catches: share_guard stopped a file at its share only after `pkill -TERM -P` had read every process, 0.2 s
+# and more on a busy machine, and the file wrote on meanwhile: test-full-share.test.sh's surge file, run beside 8
+# files, was at 18 of its 64 KB parts at the look and wrote all 32. The pkill here (a function, which the guard's
+# subshell inherits) takes 0.3 s more, as that machine's did: the wait in it is the slow scan, not a poll. The file
+# writes a part each 15 ms and must write none from the guard's pkill to its end. The guard's 10 s wait before its
+# KILL is left out (sleep 10), so it ends with the file; the file ends by itself at 64 parts, past any look.
+mkdir "$T/gd"
+pkill() { if [ "$1" = -TERM ]; then cat "$T/gd.n" > "$T/gd.at"; command sleep 0.3; cat "$T/gd.n" >> "$T/gd.at"; fi; command pkill "$@"; }
+sleep() { [ "$1" = 10 ] || command sleep "$@"; }
+bash -c 'echo "$$" > "$1.pid"; i=0; while [ $i -lt 64 ]; do i=$((i + 1)); echo "$i" > "$1.n"; head -c 65536 /dev/zero > "$1/p$i"; sleep 0.015; done' _ "$T/gd" & w=$!
+share_guard "$T/gd" "$T/gd.pid" "$T/gd.over" & g=$!
+wait "$w"; wait "$g"; unset -f pkill sleep
+got=$(paste -sd' ' "$T/gd.at" 2>/dev/null)
+[ -s "$T/gd.over" ] && [ -n "$got" ] && [ "${got% *}" = "${got#* }" ] \
+  || no "share_guard $T/gd $T/gd.pid $T/gd.over, with a pkill 0.3 s slow, did not stop a file writing 64 KB each 15 ms before its pkill: parts begun at the pkill and after it: '$got', the mark: '$(cat "$T/gd.over" 2>/dev/null)'"
+
+[ "$fails" = 0 ] && echo "ok - the room check takes the lesser of the free space and the user's quota left, a want of quota names the biggest folders, and the wait for room ends before the file's own limit; a file whose temp folder cannot be made did not start; a file at its share writes nothing more while the guard stops it"
 exit $fails
