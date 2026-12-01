@@ -49,8 +49,9 @@ t_casetimeout() {
 # function and the shared ones, and not another case's; as it leaves nothing, its keeper has nothing to end.
 t_casekeep() {
   local d=$T/$CASE; mkdir -p "$d/in"
-  # What case_end would end, with each one's command as case_end found it.
-  ( T=$d/in; CASE=keep_one; case_end() { local k; for k in $(case_left "$1"); do echo "$k $(ps -o args= -p "$k")"; done > "$T/left"; }; run_case ) > "$d/report" 2>&1
+  # What case_end would end, with each one's command as case_end found it. case_none is false, so the keeper looks
+  # (case_end) even where no child of its own is left: the look also finds what is not its child (case_left).
+  ( T=$d/in; CASE=keep_one; case_none() { return 1; }; case_end() { local k; for k in $(case_left "$1"); do echo "$k $(ps -o args= -p "$k")"; done > "$T/left"; }; run_case ) > "$d/report" 2>&1
   [ "$(cat "$d/in/keep_one.rc" 2>/dev/null)" = 0 ] && [ -e "$d/in/left" ] \
     || fail "the case inside failed, or did not end through its keeper: $(cat "$d/report")"
   [ ! -s "$d/in/left" ] || fail "a case that left nothing left its keeper processes to end: $(cat "$d/in/left")"
@@ -77,6 +78,8 @@ keepstuck() {
   ( ( T=$d/in; CASE=keep_one; CASE_LOAD=1; declare -gA CASE_LIMITS=([keep_one]=1); echo "$BASHPID" > "$T/worker.pid"
       # shellcheck source=/dev/null # the real case_end (lib.sh), named case_end_real
       source <(declare -f case_end | sed '1s/^case_end /case_end_real /')
+      # The keeper runs case_end, as for a case that left a process: with nothing left (case_none) it would skip it.
+      case_none() { return 1; }
       case_end() { echo "${EPOCHREALTIME/[.,]/}" > "$T/end.from"; case_end_real "$@"; ps -o stat= -p "${guard:-0}" | grep -qv '^Z' && : > "$T/guard.live"
         : "$(trap '' TERM; echo "$BASHPID" > "$T/hold.pid"; read -r <> "$T/hold")"; } # lint-traps: the case checks by its PID that this waiting subshell was killed
       # The first STOP is the guard's of the keeper; wait_end's of each of its subshells come after it.
