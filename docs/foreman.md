@@ -29,8 +29,19 @@ fails, the first try to end the turn is refused with the error.
 The cap on the saved state counts only its open lines, not the `- DONE` items. The cap is 8,000 bytes. When the open
 lines go over the cap, the first try to end the turn is refused, with a request to cut them to 5,500 bytes: mark the finished items and make the rest shorter. The next try
 ends the turn. The same first try is refused when an open line waits on something that is over: an
-issue it waits on ("after #<n> lands", "close #<n>") that is no longer open, or a path it says to remove that is gone,
-on this machine and on the build host. The request names each line and why. The open issues come from the last
+issue it waits on that is no longer open, a commit it waits on that origin has, or a path it says to remove that is gone,
+on this machine and on the build host. These are the waits that a line can say:
+
+- `after #<n> lands` (or `once`, `when`, `until`, `till` in place of `after`; `landed`, `closes`, `is closed` in place of
+  `lands`), and `close #<n>`: the issue it names.
+- `after #<a>, #<b> and #<c> land`: each issue in the list.
+- `after it lands`, `after both land`, `after each lands`: each issue that the line names. A line that names no issue
+  is never refused.
+- `once origin has <sha>`: the commit, when a branch of `origin` in the project's checkout on this machine has it, as
+  that checkout last fetched it. With the Foreman on your own machine (below), this is your checkout of the project.
+- `remove <path>` (or `remove the worktree <path>`, `clone`, `folder`, `file`): the path.
+
+A wait on two or more issues is over only when each of them is closed. The request names each line and why. The open issues come from the last
 status that the Foreman kept of each project of its group. While one of these projects has no kept status with a list
 of its open issues, no issue is checked. Each project's status is a limit of its own, as issue numbers are per
 project: an issue that has a higher number than all the issues in any one of these statuses is not checked on a line
