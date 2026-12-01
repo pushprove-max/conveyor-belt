@@ -180,13 +180,26 @@ snapwriter() {
 # (no held key: its defaults' none); any other record, or one that cannot be read, leaves the kept held. It is read
 # once, into snapprint's ct (jq's $ctl): one replaced or removed while jq starts is not read half. Adds to snapprint's
 # jf. One grep more while the record is newer or gone, and one jq after a match.
+# The same record's held for open.held: an issue whose reasons give your hold ({kind: "you"}) that the record no
+# longer holds loses that reason, and gets released as the record's released dates it (a date, or {at} with one; else
+# null), so `foreman status` says "you released it <at>" and names only what still holds it. Bug (#2038): after a
+# release, the kept snapshot said "your hold: control release" until the next build, while `control release` said the
+# issue was not held, so the owner ran the command that had done its work again and again.
 snapheld() {
-  local cn=''
+  local cn='' ch
   if [ ! -s "$CONTROL" ]; then cn=1
   elif [ "$CONTROL" -nt "$KEPT" ]; then { ct=$(< "$CONTROL"); } 2>/dev/null && cn=1 || [ -e "$CONTROL" ] || cn=1; fi
-  if [ -n "$cn" ] && LC_ALL=C grep -q '"pushFlaky":{' "$KEPT"; then
-    jf+=' | (if $ctl == "" then [] else ($ctl | fromjson? | objects | if has("held") then .held else [] end | select(type == "array" and all(type == "number"))) end // null) as $ch
-      | if $ch == null then . else (.health | objects | .pushFlaky | objects | select(.issues | type == "array")) |= (.held = [.issues[] | select(IN($ch[]))]) end'
+  [ -n "$cn" ] || return 0
+  ch=' | (if $ctl == "" then [] else ($ctl | fromjson? | objects | if has("held") then .held else [] end | select(type == "array" and all(type == "number"))) end // null) as $ch'
+  if LC_ALL=C grep -q '"pushFlaky":{' "$KEPT"; then
+    jf+="$ch"' | if $ch == null then . else (.health | objects | .pushFlaky | objects | select(.issues | type == "array")) |= (.held = [.issues[] | select(IN($ch[]))]) end'
+  fi
+  if LC_ALL=C grep -q '"kind":"you"' "$KEPT"; then
+    jf+="$ch"' | (if $ctl == "" then {} else ($ctl | fromjson? | objects | .released | objects) // {} end) as $rel
+      | if $ch == null then . else (.open | objects | .held | arrays | .[] | objects
+          | select((.issue | numbers | IN($ch[]) | not) and any(.reasons | arrays | .[]; objects | .kind == "you")))
+          |= (.reasons |= map(select((objects | .kind == "you") | not))
+            | .released = ($rel[.issue | tostring] | if type == "object" then .at else . end | strings // null)) end'
   fi
 }
 # Of the main-red fix cards started since the build ($z, snapprint()), the one of the commit whose push failed its

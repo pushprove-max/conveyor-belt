@@ -1779,6 +1779,7 @@
 {"area": "cmd-snapshot", "test": "snapkept.test.sh"}
 {"area": "cmd-snapshot", "test": "snaploop.test.sh"}
 {"area": "cmd-snapshot", "test": "snapflaky.test.sh"}
+{"area": "cmd-snapshot", "test": "snapyou.test.sh"}
 {"area": "cmd-snapshot", "test": "snapidle.test.sh"}
 {"area": "cmd-snapshot", "file": "conveyor/lib/reidle.sh"}
 {"area": "cmd-snapshot", "test": "stucksnap.test.sh"}

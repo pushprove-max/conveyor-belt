@@ -185,7 +185,9 @@ see only that project. It shows:
   prints a line on stderr that says so; the bracket names what to do instead. A held issue that you released, with
   **Queue** or **Remove the label and queue it** on the Board, with "Release it, first in the order" in **Needs you**
   on the Board, or with `control release`, also shows when: `#7 (waits for your yes; you released it
-  2026-11-24T10:15:00Z)`. An issue you released that is now in the queue shows on its own line:
+  2026-11-24T10:15:00Z)`. Your hold goes from the line as soon as you release the issue. Until the next snapshot, an
+  issue that nothing else holds shows as `#7 (you released it 2026-11-24T10:15:00Z)`, and the next snapshot puts it
+  in the queue. An issue you released that is now in the queue shows on its own line:
   `released by you: #9 at 2026-11-24T10:15:00Z`. The Foreman does not hold such an issue again. When auto gives
   that answer, the release does not show as yours. When the Foreman, the standing kind `review-retry` or auto retries
   the card of a held issue, the card goes back, but the issue stays held until you release it. To see who or what took a hold off, look in
