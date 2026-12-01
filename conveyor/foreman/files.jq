@@ -26,9 +26,11 @@ def vword: if strict then "(?!)" else "(?!-)\\S*[$`]" end;
 # not make the # after it start a comment.
 def hex: ascii_downcase | explode | reduce .[] as $c (0; . * 16 + if $c >= 97 then $c - 87 else $c - 48 end);
 def esc: "\\\\u(?<u>[0-9a-fA-F]{4})|\\\\x(?<x>[0-9a-fA-F]{2})|%(?<p>[0-9a-fA-F]{2})";
-# A backslash it gives is written as an escaped pair (\\): bash decodes none, so it escapes nothing after it (a %5C
-# before a `$(` in a double-quoted gh api value leaves the substitution one that runs).
-def decoded: gsub(esc; [.u // .x // .p | hex] | implode | if . == "\\" then "\\\\" else . end);
+# An escape of a backslash, a quote, a $ or a backtick is kept as it is written: bash decodes none, so it escapes,
+# quotes and expands nothing (a %5C, also after a \, before a `$(` in a double-quoted gh api value, or a %27 on each
+# side of one, leaves the substitution one that runs).
+def decoded: gsub(esc; ([.u // .x // .p | hex] | implode) as $d
+  | if $d | test("[\\\\'\"$`]") then (if .u then "\\u" + .u elif .x then "\\x" + .x else "%" + .p end) else $d end);
 # A here-document (<< or <<- and its word, out of quotes, comments and arithmetic; <<< is a here-string) opens H at the
 # next newline that ends a line of the command, and the line that is its word (quotes and backslashes removed, tabs before
 # it removed for <<-) closes it, then the next pending one opens. When its word holds no quote or backslash, a backslash

@@ -99,6 +99,12 @@ filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\\\\$(gh issue cr
 # Bug caught (review E1): the hook decodes %5C to a backslash, which bash does not, so the `$(` after it was read as
 # escaped text and the edit was let through while bash runs the filing in it.
 filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"%5C\$(gh issue create -t y --body-file b.md)\""
+# Bug caught (review E1 again): a \ before the %5C, which bash keeps as text, paired with the backslashes the hook
+# decoded it to, so the last of them was read as escaping the `$(`; a \x5c after a \ did the same.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\%5C\$(gh issue create -t y --body-file b.md)\""
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\\\x5c\$(gh issue create -t y --body-file b.md)\""
+# Bug caught: a %27 on each side was decoded to single quotes, so the `$(` between them was read as quoted text.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=%27\$(gh issue create -t y --body-file b.md)%27"
 local c="gh api repos/o/n/issues -f title=x -f body='The \`Depends\` line let #2057 build; it costs \$5.'"
 out=$(hook "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
