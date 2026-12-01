@@ -14,7 +14,7 @@ def fails: type == "object" and (keys - ["stopped", "notRun", "ownLimit"]) == ["
   and (.timeout | . == null or (type == "object" and keys == ["file", "sec"]));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers",
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
   "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend"];
 # Each required field's own test.
@@ -112,6 +112,8 @@ def ok: . as $r | (keys - known) == need
         and (.survived // [] | type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.rounds | type == "number")))
         # A NO-GO review that found more of the same kind after a fix round (donewhen.sh sameclass()): only ever true.
         and ((has("sameClass") | not) or .sameClass == true)
+        # A review that was given the security check (card.sh cardreview(), lib/trust.sh): only ever true, on a review line.
+        and ((has("trust") | not) or (.trust == true and .step == "review"))
         # Why the fix loop ended (card.sh, loopstop()), on the review that ended it and the filed line, with the
         # reviews counted then: this card's (pass) and its earlier cards' (rounds).
         and (has("stop") | not) == ((has("pass") or has("rounds")) | not)

@@ -17,6 +17,13 @@ Some pack settings that this site names:
 
 - `review.proof`: the proof a review finding needs. `any`, the default, takes any proof that can be reproduced. `real`
   asks for a proof with what the project really runs ([How a card goes](cards.md#review-and-the-judge)).
+- `review.trustPaths`: globs of your project's files at a trust boundary, written as `tests.patterns` takes them
+  ([How test files are found](#how-test-files-are-found)). It is empty by default and takes at most 50 globs. A card whose change changes a file that one of them matches gets a
+  security checklist in its review. A change that adds a line with a shell call, a fetch, a file read or write, a
+  password, secret, token or permission word, an SQL query or page markup gets it too, with no glob. The checklist
+  asks the reviewer to trace untrusted input to where it is used, to check who may act, to find a check that fails
+  open and to find a secret in code, a log or a fixture. Each such finding needs a concrete attack path, else it is an
+  `UNPROVEN:` line ([conveyor/README.md](../conveyor/README.md)).
 - `review.wording`: a file with the wording of `/conveyor-belt:review` in place of `conveyor/rules/review.md`.
 - `review.screenshots`: the folder where your project's own run writes screenshots. The Board shows them beside the
   approval of a visible change ([Board](board.md#needs-you)). Conveyor does not take screenshots.

@@ -2365,6 +2365,18 @@ Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
 - A test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh
   schema is a finding.
 
+When the staged change touches a trust boundary, the review also gets a security checklist (`SECURITYCHECK`,
+`lib/trust.sh`) after these checks. The change touches a trust boundary when a changed file matches a glob of the
+pack's `review.trustPaths`, or when an added line holds one of the fixed strings of `TRUSTRE`, in any case: a shell
+call (`eval `, `exec(`, `child_process`, `subprocess`, `os.system`, `shell=True`, `Popen(`, `sh -c`, `bash -c`), a
+fetch (`curl `, `fetch(`), a file read or write (`open(`, `readFile`, `writeFile`), a secret or a right (`password`,
+`secret`, `token`, `auth`, `permission`), a query (`SELECT `, `INSERT `, `UPDATE `, `DELETE FROM`) or page markup
+(`innerHTML`, `dangerouslySetInnerHTML`). The checklist asks the reviewer to trace untrusted input to where it is
+used, to check who may act, to find a check that fails open and to find a secret in code, a log or a fixture. Each
+such finding names a concrete attack path. A problem with no attack path is an `UNPROVEN:` line. Other reviews do
+not change, and no extra review session runs. The review's line in the card's record has `"trust": true` when its
+review got the checklist.
+
 The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
 is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
 

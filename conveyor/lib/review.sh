@@ -78,11 +78,11 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
   newtexts ins; newtexts br # the new code's texts in place of the old code's, for a card that switched (newtexts(), lib/session.sh)
   s=$(seat reviewer) && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no reviewer model"; return 1; }
   rc=$(seatwait reviewer "$s" "$1" review) || { echo "$rc"; return 1; } # the CLI the seat names, never another; one gone for a moment is waited for
-  rm -f "$1.review.new" "$1.spent"
+  rm -f "$1.review.new" "$1.spent" "$1.trust"
   # A review of a change (its instructions begin with REVIEW, or REVIEWOFF, or FIXREVIEW for the review of a fix
-  # alone) is told what not to raise; the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks,
-  # and is not.
-  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || ins+=$(donotraise)
+  # alone) is told what not to raise, and gets the security check when its staged change touches a trust boundary
+  # (trustreview(), lib/trust.sh); the check of an ALREADY-DONE claim (CONFIRM) lists what the issue still lacks, and is not.
+  [[ $ins != "$REVIEW"* && $ins != "$REVIEWOFF"* && $ins != "$FIXREVIEW"* ]] || { trustreview ins "$1"; ins+=$(donotraise); }
   if [ "$agent" = claude ]; then apitries "$1" review "$1.events" claudereview "$1" "$br" "$ins" "$model" "$effort"
   elif [[ $agent =~ ^(opencode|antigravity)$ ]]; then apitries "$1" review "$1.events" "${agent}review" "$1" "$br" "$ins" "$model" "$effort"
   else
