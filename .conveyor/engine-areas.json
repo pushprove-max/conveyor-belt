@@ -5,6 +5,7 @@
 {"outside": "conveyor/tools/closure.sh"}
 {"outside": "conveyor/tests/speed/"}
 {"outside": "conveyor/unit/"}
+{"outside": "conveyor/bench/swe_harness.test.py"}
 {"area": "core", "tests": "all"}
 {"area": "core", "file": "conveyor/conveyor.sh"}
 {"area": "core", "file": "conveyor/conveyor.slowest"}
