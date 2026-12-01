@@ -457,7 +457,8 @@
   ],
   "conveyor/tests/lib.sh": [
     "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/snapexec.test.sh"
+    "conveyor/tests/snapexec.test.sh",
+    "conveyor/tests/testcountrunner.test.sh"
   ],
   "conveyor/tests/ownbudget.test.sh": [
     "conveyor/tests/snapexec.test.sh"
@@ -1259,5 +1260,11 @@
   ],
   "conveyor/tests/*.test.sh": [
     "conveyor/tests/testcountrunner.test.sh#casefnclash"
+  ],
+  "conveyor/tests/sessionenv.test.sh": [
+    "conveyor/tests/testcountrunner.test.sh"
+  ],
+  "conveyor/tests/stubs/claude": [
+    "conveyor/tests/testcountrunner.test.sh"
   ]
 }

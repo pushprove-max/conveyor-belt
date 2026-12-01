@@ -2000,6 +2000,7 @@
 {"area": "pick", "test": "snapkeyed.test.sh"}
 {"area": "metrics", "test": "snapkeyed.test.sh"}
 {"area": "helper-shaccel", "file": "conveyor/tests/helpers/shaccel.sh"}
+{"area": "helper-shaccel", "test": "guardrun.test.sh"}
 {"area": "helper-shaccel", "test": "shaccel.test.sh"}
 {"area": "helper-shaccel", "test": "stdbdaemon.test.sh"}
 {"area": "helper-shaccel", "test": "zygote.test.sh"}
