@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-# The card's last Claude session, so that a fix session resumes it while its prompt cache is warm (session1(),
-# lib/session.sh, which sources this file). <worktree>.claudelast is one JSON object: id (the session id its output
+# The card's last Claude session, so that a fix session (a review fix, seat fix, or a test fix, seat testFix) resumes
+# it while its prompt cache is warm (session1(), lib/session.sh, which sources this file). <worktree>.claudelast is one JSON object: id (the session id its output
 # names, SESSID), end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens),
 # model, account (the account folder it ran on, "" for the default login) and step. It is written when a Claude build,
-# fix or rebase session ends, and removed when a session on another agent ends, or when the output names no id or no
+# fix (on either seat) or rebase session ends, and removed when a session on another agent ends, or when the output names no id or no
 # context. It goes with the card's other worktree files (tidy(), lib/push.sh).
 # FIXRESUMEAGE: a fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
 # sessions keep their prompt cache (CLAUDE_CODE_PROMPT_CACHE_TTL, card-settings.json), with room for the start.

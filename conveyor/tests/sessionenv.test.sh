@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -205,4 +206,59 @@ EOT
     || fail "session \"\$FXWT\" \"Build the issue.\" over 2 tries did not read claude --help exactly once: $(cat "$STUB/helps" 2>&1)"
   [ "$(grep -c -- ' --exclude-dynamic-system-prompt-sections\( \|$\)' "$STUB/sessions")" = 2 ] \
     || fail "session \"\$FXWT\" \"Build the issue.\": not both tries were given the flag: $(cat "$STUB/sessions")"
+}
+
+# Issue 2158: a test fix (step fix, seat testFix) resumes the card's last Claude session while its prompt cache is warm,
+# as a review fix does (warmfix, helpers/warmfix.sh), and starts fresh in the same cases.
+# Bug it catches: a test fix 100 s after a warm build started fresh (session1() resumed only on the fix seat), was told
+# another prompt, its line lacks resumedFix, or <worktree>.claudelast still names the build, not the test fix.
+t_warmtestfix() {
+  warmfix 60000 'cl ".end -= 100"' 0 testFix
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a test fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  [ "$(cat "$STUB/brief")" = "the fix brief" ] || fail "the resumed test fix was not told the fix prompt: $(cat "$STUB/brief")"
+  [ "$(jq -c '[.resumedFix, .resumed, .resumeLost]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the resumed test fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
+  warmrecok
+  # A blank model would make the next fix on the same model start fresh: the model is the one the test fix ran on.
+  local m; m=$(warmcall | sed -n 's/.*--model \([^ ]*\) .*/\1/p')
+  [ -n "$m" ] || fail "the test fix's claude call names no --model: $(warmcall)"
+  jq -e --arg m "$m" '.step == "fix" and .ctx == 60000 and .model == $m and .account == ""' "$T/$CASE/cards/c7.claudelast" > /dev/null \
+    || fail "after the test fix on model $m and the default login, <worktree>.claudelast does not name the test fix's session, model and account: $(cat "$T/$CASE/cards/c7.claudelast" 2>&1)"
+}
+# Bug it catches: a test fix resumed a session whose cache had gone cold (older than FIXRESUMEAGE).
+t_warmtestfixlate() {
+  warmfix 60000 'cl ".end -= 300"' 0 testFix
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && [[ $(warmcall) != *--resume* ]] || fail "a test fix 300 s after the build resumed it: $(cat "$STUB/sessions")"
+  [ "$(jq -c .resumedFix "$T/$CASE/fix")" = null ] || fail "a fresh test fix's line has resumedFix: $(cat "$T/$CASE/fix")"
+}
+# Bug it catches: a test fix resumed a session whose context is over FIXRESUMECTX.
+t_warmtestfixbig() {
+  warmfix 130000 'cl ".end -= 100"' 0 testFix
+  [[ $(warmcall) != *--resume* ]] || fail "a test fix after a build of context 130000 resumed it: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a test fix on a testFix seat of another model than the build's resumed the build's session, whose
+# cache it cannot read: the control record gives the testFix seat its own model after the build.
+t_warmtestfixmodel() {
+  warmfix 60000 'cl ".end -= 100"; jq -cn --slurpfile c <(cat "$ST/control.json" 2>/dev/null) "(\$c[0] // {}) + {testFix: {model: \"claude-sonnet-5-5\"}}" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"' 0 testFix
+  [[ $(warmcall 1) != *"--model claude-sonnet-5-5 "* ]] && [[ $(warmcall) == *"--model claude-sonnet-5-5 "* ]] && [[ $(warmcall) != *--resume* ]] \
+    || fail "a test fix on another model than the build's resumed it, or the testFix seat's model was not the one set: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a test fix on another account folder than the build's resumed the build's session, which that folder
+# does not hold: the build ran on the default login, the test fix on the host file's account b (ACCT).
+t_warmtestfixaccount() {
+  warmfix 60000 'cl ".end -= 100"; mkdir -p "$T/$CASE/acctb"; HOST=$T/$CASE/host.json ACCT=b
+    jq -cn --arg d "$T/$CASE/acctb" "{accounts: [{name: \"b\", configDir: \$d}]}" > "$HOST"' 0 testFix
+  [[ $(warmcall 1) != *--resume* ]] && [[ $(warmcall) != *--resume* ]] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+    || fail "a test fix on another account than the build's resumed it: $(cat "$STUB/sessions")"
+  # A blank account would make the next fix on account b start fresh: the test fix's own account folder is kept.
+  jq -e --arg a "$T/$CASE/acctb" '.step == "fix" and .account == $a and (.model | length) > 0' "$T/$CASE/cards/c7.claudelast" > /dev/null \
+    || fail "after the test fix on account b ($T/$CASE/acctb), <worktree>.claudelast does not name its account and model: $(cat "$T/$CASE/cards/c7.claudelast" 2>&1)"
+}
+# Bug it catches: a resumed test fix the CLI found no session for (no result event) failed the step, did not run once
+# more fresh (fixlost()), or its line does not say resumeLost.
+t_warmtestfixlost() {
+  warmfix 60000 'cl ".end -= 100"; resumed "exit 0"' 0 testFix
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
+    || fail "a resumed test fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the test fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+  warmrecok
 }
