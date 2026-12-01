@@ -91,6 +91,14 @@ case_ comment
 allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body='The \`Depends\` line let #2057 build; it costs \$5.
 It stays.'"
 allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"Depends on #2056; it stays.\""
+# Bug caught (follow-up F1 of #2117): a backslash in a double-quoted body was not read, so an escaped code span or `$`,
+# which bash sends as text, was taken for an expansion and the edit was refused for a missing Benefit line.
+allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"The \\\`Depends\\\` line costs \\\$5.\""
+# An escaped backslash ends its escape: the `$(` after it still runs, so the command still files.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\\\\$(gh issue create -t y --body-file b.md)\""
+# Bug caught (review E1): the hook decodes %5C to a backslash, which bash does not, so the `$(` after it was read as
+# escaped text and the edit was let through while bash runs the filing in it.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"%5C\$(gh issue create -t y --body-file b.md)\""
 local c="gh api repos/o/n/issues -f title=x -f body='The \`Depends\` line let #2057 build; it costs \$5.'"
 out=$(hook "$c")
 jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
