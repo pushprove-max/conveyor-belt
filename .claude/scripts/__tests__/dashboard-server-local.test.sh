@@ -23,7 +23,7 @@ import functools, http.client, io, json, os, subprocess, sys, threading
 sys.path.insert(0, sys.argv[1])
 import dashboard_server as ds
 
-# The passwords here only log the two users in from another device; how they are hashed is dashboard-server.test.sh's.
+# The passwords here only log the two users in from another device; how they are set and checked is dashboard-handlers.test.py's.
 # The cheapest scrypt the server takes, so its four hashes (two set, two checked) cost no time.
 ds.SCRYPT = {'n': 2, 'r': 1, 'p': 1}
 

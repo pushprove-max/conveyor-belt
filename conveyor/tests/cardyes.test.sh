@@ -5,7 +5,7 @@
 # visible change (#1853). The Board writes the line with `conveyor.sh cardyes <card id> <line>` (cardyes(),
 # lib/testcardact.sh), on the body that stands in for the card's issue (testcardissue(), lib/testaction.sh), then
 # retries (Approve) or shuts (Decline) the card by its card id (control_script(), dashboard_server_control.py; the
-# Board's commands are pinned in .claude/scripts/__tests__/dashboard-server.test.sh).
+# Board's commands are pinned in .claude/scripts/__tests__/dashboard-handlers-control.test.py).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \

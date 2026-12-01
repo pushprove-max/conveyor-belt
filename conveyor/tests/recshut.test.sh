@@ -203,7 +203,7 @@ t_shutnoanswer() {
 # cannot take its lock. Bug: shut exited with the code of "shut nothing" (1 then, 4 now, t_shutboard), which the
 # Board's Close takes as no failure (control_script(), dashboard_server_control.py), so it answered success though
 # #8's card stays blocked under Needs you. The Board's side is close_shows_a_shut_that_could_not_lock
-# (dashboard-server.test.sh).
+# (dashboard-handlers-control.test.py).
 t_shutlocked() {
   setup "[$(issue 8 2026-02-01)]"; shutrec 8
   local lock=$ST/cards.jsonl.checked.lock before out RC

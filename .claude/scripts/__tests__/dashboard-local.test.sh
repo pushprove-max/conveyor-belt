@@ -705,16 +705,15 @@ dcurl -sf -m "$(loadlimit 5)" -c "$AUTHL/jar" -o /dev/null -X POST -H "Origin: $
   --data-binary "{\"user\":\"max\",\"password\":\"$DPW\",\"trust\":false,\"label\":\"\"}" "$DU/login" || stop "the loop's login was refused"
 dcurl -sf -m "$(loadlimit 5)" "$DU/index.html" > "$T/served.html" || stop "the page is not served after the login"
 cmp -s "$OUT/index.html" "$T/served.html" || stop "the served page must be the installed one"
-dcurl -sf -m "$(loadlimit 5)" "$DU/panels/belt.js" > "$T/served-belt.js" || stop "a panel's file is not served from its folder"
-# The header's mark is the Conveyor logo (the C path and the card rectangle), and the tab icon is served as SVG.
+# The header's mark is the Conveyor logo (the C path and the card rectangle), and the tab icon is installed beside the
+# page. How the server serves a panel's file and the icon (image/svg+xml), and that it takes no layout (PUT /layout is a
+# 501), is dashboard-handlers.test.py's, through the handler in process.
 grep -qF '<svg class="brand-mark" aria-hidden="true"' "$T/served.html" \
   && grep -qF '<path d="M42.5 20.5A16 16 0 1 0 42.5 43.5"' "$T/served.html" \
   && grep -qF '<rect x="35" y="26.5" width="16" height="11" rx="3"' "$T/served.html" \
   || stop "page_shows_the_logo: the header must hold the Conveyor mark's SVG"
 grep -qF '<link rel="icon" type="image/svg+xml" href="icon.svg">' "$T/served.html" || stop "page_names_its_tab_icon: no SVG icon link"
-dcurl -sf -m "$(loadlimit 5)" -D "$T/icon.head" -o "$T/served-icon.svg" "$DU/icon.svg" || stop "page_names_its_tab_icon: icon.svg is not served"
-grep -qi '^content-type: image/svg+xml' "$T/icon.head" && cmp -s "$MAIN/.claude/dashboard/icon.svg" "$T/served-icon.svg" \
-  || stop "page_names_its_tab_icon: icon.svg must be served as image/svg+xml: $(cat "$T/icon.head")"
+cmp -s "$MAIN/.claude/dashboard/icon.svg" "$OUT/icon.svg" || stop "page_names_its_tab_icon: icon.svg is not installed beside the page: $(ls "$OUT")"
 # The server starts before the first collect publishes data.js, so wait for that too, while the loop lives.
 wait_until '[ -s "$OUT/data.js" ] || ! kill -0 "$loop" 2>/dev/null' || :
 [ -s "$OUT/data.js" ] || stop "data.js must be served beside the page: the loop ended, or hung, before its first collect: $(cat "$T/loop.log")"
@@ -740,9 +739,6 @@ cmp -s "$MAIN/.claude/dashboard/app.css" "$OUT/app.css" && cmp -s "$MAIN/.claude
 # The heartbeat carries a stamp of the installed page files, so a page left open sees an update and reloads.
 [ "$(sed -e '1s/^window\.DASH_ALIVE = //' -e '$s/;$//' "$OUT/alive.js" | jq -r .view)" = "$(view_list | (cd "$OUT" && xargs -d '\n' cat) | cksum | cut -d' ' -f1)" ] \
   || stop "heartbeat_stamps_the_page: alive.js must carry the checksum of every installed page file: $(cat "$OUT/alive.js")"
-# The page keeps its layout in the browser: the loop's server takes no layout and writes none.
-[ "$(dcurl -s -m "$(loadlimit 2)" -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -H "Origin: $DU" --data-binary '{"order":["belt"]}' "$DU/layout")" = 501 ] \
-  && [ ! -e "$OUT/layout.js" ] || stop "loop_keeps_no_layout: the server took a layout, or a layout file was written: $(ls "$OUT")"
 # On the main checkout the live dashboard service is another `dashboard.sh --loop` of this very script, hours old.
 # A stand-in plays it: only the loop this test started, and its children, must be gone.
 ( exec -a "bash $DASH --loop" sleep 30 ) & standin=$! # sleep: the stand-in, alive under the live service's name

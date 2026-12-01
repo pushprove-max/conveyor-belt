@@ -216,6 +216,29 @@ p_partpy() {
     && ok "a change to a part of dashboard_server.py selects dashboard_server.py's tests and linked tests" \
     || no "dashboard_server_auth.py changed: ran '$got': $(cat "$T/out")"
 }
+# dashboard_server.py's handler is tested in process by files named after no part of it (TESTS_OF), beside the
+# harness they share (dashboard_handlers.py). Bug it catches: a change to a part selected only the dashboard-server
+# tests, so the handler's in-process tests never ran for it. dashboard-stream.test.sh runs its live feed (GET /events)
+# over TLS: a change to the handler takes it too, or the feed's socket checks never ran for it. A change to dashboard.sh
+# takes the one that runs its --restart and --history (TESTS_OF), and not the others by their name.
+handlers463() {
+  local s=$R/.claude/scripts/__tests__ f
+  mkdir -p "$s"; echo 'pass' > "$s/dashboard_handlers.py"; echo 'exit 0' > "$s/dashboard-stream.test.sh"; echo one > "$s/../dashboard_stream.py"
+  for f in dashboard-handlers dashboard-handlers-control dashboard-handlers-users; do echo 'pass' > "$s/$f.test.py"; done
+  board463 "$1"
+}
+p_handlers() {
+  got=$(handlers463 dashboard_server_handler.py)
+  [ "$got" = "dashboard-handlers-control.test.py dashboard-handlers-users.test.py dashboard-handlers.test.py dashboard-server-local.test.sh dashboard-server.test.sh dashboard-stream.test.sh " ] \
+    && ok "a change to a part of dashboard_server.py selects the handler's in-process tests" \
+    || no "dashboard_server_handler.py changed: ran '$got': $(cat "$T/out")"
+}
+p_handlersname() {
+  got=$(handlers463 dashboard.sh)
+  [ "$got" = "dashboard-collector-incremental.test.mjs dashboard-handlers.test.py dashboard-limit-wait.test.sh dashboard-limit.test.sh dashboard-server.test.sh dashboard.test.sh " ] \
+    && ok "a change to dashboard.sh takes the handler test that runs it, and not the others by their name" \
+    || no "dashboard.sh changed with the handler's tests beside it: ran '$got': $(cat "$T/out")"
+}
 
 # A deleted engine file's area is gone from the map with it (its case file listed by another area, as the check
 # asks), so its change runs every case, in a session and the step.
@@ -441,7 +464,7 @@ p_cpuload() {
   done
 }
 
-for p in checkout area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy deleted mapadd \
+for p in checkout area selected boardcount shellcount ended realstate filter named owned ownedpy partsh partpy handlers handlersname deleted mapadd \
   mapareas maplinks mapmove mapcore emptyarea casefile caseshared casetimeout scnew scold enginetime cputime cpuload badline union; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do

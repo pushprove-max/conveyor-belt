@@ -499,8 +499,9 @@ RANKED=
 all=
 # A source file's test files that are not named after it (pick), space-separated: Rules' Undo is tested in
 # dashboard-view.needs; dashboard.sh, the collector, is run by dashboard-limit and dashboard-limit-wait (through the
-# collector) and dashboard-server (--restart, and the standalone Board), named after dashboard_limit.py and
-# dashboard_server.py.
+# collector), dashboard-server (the standalone Board) and dashboard-handlers (--restart and --history, through
+# dashboard_server.py's request handler, which the dashboard-handlers files test in process), named after
+# dashboard_limit.py and dashboard_server.py; dashboard-stream runs dashboard_server.py's live feed (GET /events) over TLS.
 # The engine's foreman command (conveyor/commands/foreman.sh, outside the map: it starts conveyor/foreman/foreman.sh)
 # is run by the Foreman's tests. The /units mod's views (hooks/units.tsx) are drawn by sources.ts with elements.ts, so
 # units.test.tsx tests them too; its two-project fixture is the fetch's test's and the views' tests'. The area map and
@@ -511,7 +512,9 @@ all=
 # of upnext.jq's area's case files, and a card's cap of its first few left it out.
 declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests__/dashboard-view.needs.test.mjs
   [.claude/scripts/dashboard.sh]=".claude/scripts/__tests__/dashboard-limit.test.sh .claude/scripts/__tests__/dashboard-limit-wait.test.sh
-    .claude/scripts/__tests__/dashboard-server.test.sh"
+    .claude/scripts/__tests__/dashboard-server.test.sh .claude/scripts/__tests__/dashboard-handlers.test.py"
+  [.claude/scripts/dashboard_server.py]=".claude/scripts/__tests__/dashboard-handlers.test.py .claude/scripts/__tests__/dashboard-handlers-control.test.py
+    .claude/scripts/__tests__/dashboard-handlers-users.test.py .claude/scripts/__tests__/dashboard-stream.test.sh"
   [conveyor/commands/foreman.sh]="conveyor/foreman/foreman.test.sh conveyor/foreman/foreman-session.test.sh conveyor/foreman/foreman-claims.test.sh
     conveyor/foreman/foreman-projects.test.sh"
   [hooks/sources.ts]=hooks/units.test.tsx [hooks/elements.ts]="hooks/sources.test.tsx hooks/units.test.tsx"
