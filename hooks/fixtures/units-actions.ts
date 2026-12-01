@@ -21,7 +21,8 @@ export const ACTIONS = [
   "  {\"id\": \"close\", \"presses\": 2, \"undo\": null, \"key\": null},",
   "  {\"id\": \"approve\", \"presses\": 2, \"undo\": null, \"key\": null},",
   "  {\"id\": \"decline\", \"presses\": 2, \"undo\": null, \"key\": null},",
-  "  {\"id\": \"release\", \"presses\": 1, \"undo\": \"hold\", \"key\": null}",
+  "  {\"id\": \"release\", \"presses\": 1, \"undo\": \"hold\", \"key\": null},",
+  "  {\"id\": \"release-skip\", \"presses\": 2, \"undo\": null, \"key\": null}",
   "]",
 ].join('\n') + '\n'
 

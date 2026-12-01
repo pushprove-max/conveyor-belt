@@ -1862,6 +1862,54 @@ test('g twice runs act merge-pr with the number of the pull request the pane sho
   expect(acts(w), 'commands after g g on the Actions tab showing pull request #2011').toEqual([['bookstore', 'merge-pr', '2011']])
 })
 
+// Bug it catches: the pane offered no Release without tests, sent it on one press (a release cannot be undone), sent
+// it with no version or another one than its words named, or still offered it once the release record was released.
+test('Release without tests arms on its first press with its version in the words, sends act release-skip <version> on the second, and is gone once released', async ($, on) => {
+  const rel = (state: string) => JSON.stringify({ ...JSON.parse(ACTING), suites: [{ kind: 'release', version: '1.3.0', step: 'release-prep', sha: 'b'.repeat(40), since: ago(12), ended: ago(10), state, reasons: [] }] })
+  const w = world(on, 'main', answer(rel('refused')))
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const press = async () => {
+    const ui = await mountPane($)
+    await ui.press({ key: 'release-skip:1.3.0' })
+    await ui.unmount()
+    await w.clock.settle()
+  }
+  expect((await buttons($)).find(b => b.key === 'release-skip:1.3.0')?.props.label, 'the button for release 1.3.0, refused').toBe('Release without tests')
+  await press()
+  expect(acts(w), 'commands after one press of Release without tests').toEqual([])
+  expect((await buttons($)).find(b => b.key === 'release-skip:1.3.0')?.props.label, 'the armed words').toBe('Click again: release 1.3.0 without tests')
+  await press()
+  expect(acts(w), 'commands after two presses of Release without tests').toEqual([['bookstore', 'release-skip', '1.3.0']])
+  w.fetch = answer(rel('released'))
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  expect((await buttons($)).map(b => b.key), 'the buttons once release 1.3.0 is released').not.toContain('release-skip:1.3.0')
+})
+
+// Bug it catches: the pane offered Release without tests where the Board hides it and the engine refuses or harms:
+// for a refused record whose tag v1.3.0 exists already (relskip() refuses a tag that exists), and while the release
+// step of 1.3.0 runs (a second skip stops that release). Each is one fetch the 5 s check reads.
+test('Release without tests is not offered for a version tagged already, nor while the release step runs', async ($, on) => {
+  const rel = (over: object, tag: string) => JSON.stringify({ ...JSON.parse(ACTING), release: { tag },
+    suites: [{ kind: 'release', version: '1.3.0', step: 'release-prep', sha: 'b'.repeat(40), since: ago(12), ended: ago(10), state: 'refused', reasons: [], ...over }] })
+  const w = world(on, 'main', answer(rel({}, 'v1.3.0')))
+  await start($, 'main')
+  await w.clock.settle()
+  await key($, '2')
+  const keys = async () => (await buttons($)).map(b => b.key)
+  expect(await keys(), 'the buttons for release 1.3.0 refused, with the tag v1.3.0 on main').not.toContain('release-skip:1.3.0')
+  w.fetch = answer(rel({ step: 'release', ended: null, state: 'running' }, 'v1.2.0'))
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  expect(await keys(), 'the buttons while the release step of 1.3.0 runs').not.toContain('release-skip:1.3.0')
+  w.fetch = answer(rel({}, 'v1.2.0'))
+  await w.clock.advance(60_000)
+  await w.clock.settle()
+  expect(await keys(), 'the buttons for release 1.3.0 refused, with v1.2.0 the newest tag').toContain('release-skip:1.3.0')
+})
+
 // Bug it catches (#2011, review E1): a first g for #2011 armed Merge for any pull request, so when the 5 s check
 // fetched a snapshot with #2012 in its place, the next g sent merge-pr 2012 with no press that asked for #2012.
 test('g for #2011, then a fetch that shows #2012, then g only arms Merge for #2012; g again sends merge-pr 2012', async ($, on) => {
@@ -2235,7 +2283,7 @@ test('Fix is offered for a reason in panels/needs.js FIXES and sends fix with it
 // The snapshot of the Board's case of the same actions (.claude/scripts/__tests__/dashboard-view.same-actions.test.mjs),
 // as the fetch gives it: the own project running, one landed card not pushed, a full test suite and no run of it under
 // way, an open pull request, #12 waiting for your yes, #13 blocked for a reason that has a Fix, the split part c9-0
-// blocked on no sibling and the held pipeline change #90. paused: the same, with the project and the machine paused, so
+// blocked on no sibling, the held pipeline change #90 and release 1.3.0 refused (its record not released). paused: the same, with the project and the machine paused, so
 // Resume and Resume all projects show.
 const same = (paused: boolean) => snapshot({
   needsYou: { waiting: [{ card: 'c1-12', issue: 12, title: 'Button copy', sentence: 'Staff see a new button.', since: ago(10) }],
@@ -2244,6 +2292,7 @@ const same = (paused: boolean) => snapshot({
     pipeline: [{ issue: 90, title: 'Deploy step change' }] },
   health: { state: paused ? 'paused' : 'running', loop: true, machine: paused ? { paused: true } : null, unpushed: [{ card: 'c1-7', issue: 7 }], landingPr: { number: 2011, cards: 2 } },
   control: { mode: paused ? 'pause' : 'run' }, fullTest: { command: true, why: null, running: null, last: null },
+  suites: [{ kind: 'release', version: '1.3.0', step: 'release-prep', sha: 'b'.repeat(40), since: ago(12), ended: ago(10), state: 'refused', reasons: [] }],
 })
 // Bug it catches (issue 2011): the pane and the Board out of step, an action of actions.json that the pane never
 // sends, a button that sends nothing, or one the pane sends that the file does not name. The Board's case asserts the

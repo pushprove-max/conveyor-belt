@@ -65,7 +65,7 @@ SENT = {
     'fix': (['12', '--fresh'], 'retry', ['12', '--fresh']), 'unblock': (['12'], 'unblock', ['12']),
     'close': (['12'], 'close', ['12']), 'approve': (['12', 'after the release'], 'approve', ['12', 'after the release']),
     'decline': (['12', 'not this one'], 'decline', ['12', 'not this one']), 'release': (['12'], 'release', ['12']),
-    'hold': (['12'], 'hold', ['12']),
+    'hold': (['12'], 'hold', ['12']), 'release-skip': (['1.2.0'], 'release-run', ['skip', '1.2.0']),
 }
 MACHINE = {'machine-pause': 'pause', 'machine-resume': 'resume'}
 names = [a['id'] for a in acts] + [a['undo'] for a in acts if a['undo']]
@@ -85,7 +85,9 @@ for name in dict.fromkeys(names):
 # Refused as the server refuses it, or as no action of the list: exit 2, nothing printed, the reason said.
 for case, argv in (('server_refuses_retry_of_no_issue', ['retry', 'alpha', 'x']), ('server_refuses_pause_with_args', ['pause', 'alpha', '1']),
                    ('fix_needs_its_arguments', ['fix', 'alpha', '12']), ('machine_takes_no_args', ['machine-pause', 'alpha', 'x']),
-                   ('not_in_the_list', ['cap', 'alpha', '5']), ('no_such_record', ['pause', 'gamma']), ('no_repo', ['pause'])):
+                   ('not_in_the_list', ['cap', 'alpha', '5']), ('no_such_record', ['pause', 'gamma']), ('no_repo', ['pause']),
+                   # Bug: release-skip sent `release-run skip` with no version, or a suite mode a release with no suite cannot take.
+                   ('release_skip_needs_a_version', ['release-skip', 'alpha']), ('release_skip_takes_no_mode', ['release-skip', 'alpha', '1.2.0', '--serial'])):
     if argv[0] in SENT and case.startswith('server_'):
         check('control_ok_refuses_' + case, not ds.control_ok({'action': argv[0], 'args': argv[2:], 'repo': argv[1]}), argv)
     rc, out, err = run(argv)

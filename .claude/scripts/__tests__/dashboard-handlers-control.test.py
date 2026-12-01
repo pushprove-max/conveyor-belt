@@ -290,12 +290,16 @@ class Control(unittest.TestCase):
             with self.subTest(args=a):
                 self.runs(f'CONVEYOR_MAIN={HM} release-run {a}', act('release-run', *a.split()), 'release_run_reaches_conveyor')
         self.runs(f'CONVEYOR_MAIN={HM} release-run anyway 1.2.0 --by Board user max', act('release-run', 'anyway', '1.2.0'), 'release_run_anyway_names_the_user')
+        # Release without tests is logged under the Board user who confirmed it. Bug: the press reaches no command, or
+        # the release with no suite run is logged as no one's.
+        self.runs(f'CONVEYOR_MAIN={HM} release-run skip 1.2.0 --by Board user max', act('release-run', 'skip', '1.2.0'), 'release_run_skip_names_the_user')
         # Bug: a Stop with no version reached the engine, which stopped whatever run was under way.
         bad = ('', 'stop', 'stop 1.2', 'stop 1.2.0 1.3.0', '1.2', '01.2.0', 'v1.2.0', '1.2.0 stop', '1.2.0;id', 'prep', 'prep stop',
                'prep 1.2', '1.2.0 prep', 'anyway', 'anyway 1.2', 'anyway 1.2.0 --by', '--parallel', 'prep --parallel', 'stop --serial',
                'anyway 1.2.0 --parallel', '1.2.0 --fast', '1.2.0 --serial --parallel', '--machine local', 'stop --machine local',
                'stop 2026-11-14', 'stop 2026-11-14T08:00:00Z;id', 'anyway 1.2.0 --machine local', 'prep 1.2.0 --machine ssh',
-               'prep 1.2.0 --machine local --serial', 'prep 1.2.0 --machine')
+               'prep 1.2.0 --machine local --serial', 'prep 1.2.0 --machine',
+               'skip', 'skip 1.2', 'skip 1.2.0 --by', 'skip 1.2.0 --parallel', 'skip 1.2.0 --machine local', '1.2.0 skip')
         self.refused([act('release-run', *a.split()) for a in bad], 'release_run_takes_a_version_or_stop')
 
     def test_test_settings_and_standing(self):

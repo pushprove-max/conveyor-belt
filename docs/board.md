@@ -1259,7 +1259,14 @@ says "v<version> is already released".
   When the suite of that version passed on the head of `main`, and `main` did not move after it, Conveyor uses that
   pass and runs `conveyor.sh release <version>` ([Releases](releases.md)). Else Conveyor runs
   `conveyor.sh release-prep <version>`, which runs the whole suite first, and runs `conveyor.sh release <version>` when
-  the suite passes. The second click's text says which of the two occurs. Nothing else starts a release.
+  the suite passes. The second click's text says which of the two occurs. Release anyway and Release without tests, below, also start
+  a release.
+- **Release without tests** shows in each state but released. It acts on the version of the last release run, or,
+  when there is none, on the version in the box. It does not show when that version already has its tag. It is off
+  while its request is sent, and while the release step of that version runs. The first click reads `Release <version> without
+  tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
+  `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the
+  test suite". See [A release without the test suite](releases.md#a-release-without-the-test-suite).
 - **Release anyway** shows beside a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,

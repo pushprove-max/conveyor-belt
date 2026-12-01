@@ -840,6 +840,8 @@ strong.text-pill { font-weight: 700; }
 .release-line { min-width: 0; overflow-wrap: anywhere; }
 .release-go { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .release-version { width: 10ch; }
+/* Release without tests sits in the row as the other buttons do: its box adds no box of its own. */
+.release-skip { display: contents; }
 /* The suite's mode question under the buttons: each choice its name over its one line. */
 .release-mode { margin-top: var(--sp-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .release-mode > p { flex-basis: 100%; margin: 0; }

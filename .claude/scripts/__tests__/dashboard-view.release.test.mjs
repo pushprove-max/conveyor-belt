@@ -53,8 +53,8 @@ test('D1: one card, for the project that releases with Conveyor: No release yet,
   assert.equal(act(card(w), 'release-prep').textContent, 'Run the full test suite');
   assert.equal(act(card(w), 'release-stop'), null, 'Stop is hidden when no run is under way or waiting');
   // Bug (#413): with no suite run the panel showed Run suite alone, and Release was hidden, so the owner could not see
-  // how to release or what it waits for.
-  assert.deepEqual(Array.from(card(w).querySelectorAll('.release-go button'), (b) => b.dataset.act), ['release-prep', 'release']);
+  // how to release or what it waits for. Release without tests shows in each state but released.
+  assert.deepEqual(Array.from(card(w).querySelectorAll('.release-go button'), (b) => b.dataset.act), ['release-prep', 'release', 'release-skip']);
   assert.ok(shown(w, act(card(w), 'release-prep')) && shown(w, act(card(w), 'release')), 'both buttons show');
   const release = act(card(w), 'release');
   assert.equal(release.disabled, true);
