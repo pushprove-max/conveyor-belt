@@ -138,6 +138,7 @@ upnext() { # <open issues json> [retried] [all] [the control record, when the ca
 upkey() { # <variable> <upnext()'s arguments>
   printf -v "$1" '%s\n' "${ONLY:-}" "${RELONLY:-}" "${READ:-}" "${UPREC:-}" "${UPOLD:-}" "${3:-}" "${4:-}" "${5:-}" "$2"
 }
+tckept() { [ -n "$1" ] && [ "${TCKEPT%%$'\n'*}" = "$1" ] && printf '%s\n' "${TCKEPT#*$'\n'}"; } # <key>: the reading of the cards with no GitHub issue pick() keeps (TCKEPT, testpick()) less its key line, when its key is <key>; else false
 # upnext()'s reading of the queue, every time it is called.
 upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
   local c=${4:-} sh cards old gd n tsv e
@@ -487,11 +488,10 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
 # relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
-# below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
-# picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
+# below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
-  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY=''
+  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT=''
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
@@ -513,8 +513,8 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     if [ "$k" = true ]; then
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
-      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick.
-      UPKEPT=$(upnext "$issues" "${1:-}") || return 1; upkey UPKEY "$issues" "${1:-}"
+      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it.
+      UPKEPT=$(upnext "$issues" "${1:-}") || return 1; upkey UPKEY "$issues" "${1:-}"; [ -n "${1:-}" ] || [ ! -s "${TACARDS:-}" ] || TCKEPT=$(TCKEEP=1 testpick "$issues") || TCKEPT=''
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
@@ -679,9 +679,9 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   belt=$(jq -cs '[group_by(.card)[] | select(.[0].issue != 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not)) | .[0].issue] | unique' <<<"$all" 2>/dev/null) || return 0
   # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
   # issues the picks take are the first ones a free lane starts (lanefirst()), so those are judged: under the lanes of
-  # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()).
+  # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()). With no issue queued, nothing is judged, and the lanes' queue (lanequeue(): the cards with no GitHub issue, testpick()) is not read.
   ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
-  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst "$k"); else
+  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null); else
     q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number'); fi || return 0
   q=$(jq -Rcn '[inputs | select(test("^[0-9]+$")) | tonumber]' <<<"$q") && [ "$q" != '[]' ] || return 0
   OVLN=$(jq length <<<"$q")

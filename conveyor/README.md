@@ -249,6 +249,11 @@ free again. The turn counts the pick as failed, and the next turn picks again. T
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
 `conveyor: the snapshot's adopt ran out of time`.
 
+A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
+their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
+for the cards that the `Depends on:` lines name all at once, and only for cards that it can start: a held card and a
+card on the belt are not read. When no issue is queued, the same-file check does not read the card queue.
+
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
 push must also close or check that issue. When the card's `pushed` line names a pull request, that pull request
