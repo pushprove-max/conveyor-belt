@@ -448,9 +448,14 @@ same 'the snapshot the host fallback prints holds only what the pane draws, what
 # engine adds it to PATH itself (lib/portable.sh p_path), so the snapshot was made and the cut then failed, and the
 # pane read null. The ssh stub runs the command on a PATH with no jq, on a host that says Darwin, whose Homebrew folder
 # ($M/bin, by the brew stub's place) holds jq: the cut must take that folder from p_path.
+# Bug (#2050, review): with the sh-accel jq builtin loaded (load.sh, which a shell's BASH_ENV can name), command -v jq
+# prints jq, not jq's file, so the link pointed to itself and the cut had no jq. The suite's runner does not load the
+# builtins, so the link is made in a subshell that sources load.sh (its build cached in T), where it loads (Linux, gcc,
+# libjq); elsewhere the link is made without it.
 machine darwin
 mkdir -p "$M/rbin" "$M/elsewhere"
-ln -s "$(command -v jq)" "$M/bin/jq"; ln -s "$(command -v dirname)" "$M/rbin/dirname"; ln -s "$(command -v env)" "$M/rbin/env"; ln -s "$(command -v bash)" "$M/rbin/bash"
+(export XDG_CACHE_HOME=$T/shaccel; . "$DIR/../conveyor/tools/sh-accel/load.sh"; [ "$(type -t jq)" = builtin ] || echo "note [units-fetch]: the jq builtin did not load here: the ssh cut's jq link is made without it"
+  ln -s "$(type -P jq)" "$M/bin/jq"); ln -s "$(command -v dirname)" "$M/rbin/dirname"; ln -s "$(command -v env)" "$M/rbin/env"; ln -s "$(command -v bash)" "$M/rbin/bash"
 printf '%s\n' '#!/bin/sh' 'echo Darwin' > "$M/rbin/uname"; printf '%s\n' '#!/bin/sh' 'exit 0' > "$M/rbin/brew"; chmod +x "$M/rbin/uname" "$M/rbin/brew"
 printf '%s\n' '#!/usr/bin/env bash' "printf '%s\\n' '{\"health\":{\"state\":\"ok\"},\"tests\":[1,2]}'" > "$M/clone/conveyor/conveyor.sh"
 printf '%s\n' '#!/usr/bin/env bash' 'while [ "$1" = -o ]; do shift 2; done' "PATH=$M/rbin $(command -v bash) -c \"\$2\"" > "$M/bin/ssh" && chmod +x "$M/bin/ssh"
