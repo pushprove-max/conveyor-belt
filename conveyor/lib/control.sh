@@ -1717,9 +1717,9 @@ control() { # [action [arguments]]
   case $a in hold) movedlocked movedhold hold "$new" "$@" ;; adopt | start | filing) x=$(jq -r --argjson c "$c" '.held - $c.held | .[]' <<<"$new")
     [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release) x=$(jq -r '.held as $h | $ARGS.positional[] | select(tonumber | IN($h[]))' --args "$@" <<<"$c")
     [ -z "$x" ] || movedlocked movedhold release "$new" $x ;; esac
-  # A hold, a release and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed) wake the
-  # running loop, so it picks from the new record now, not once its turn's timer ends.
-  case $a in hold | release | adopt | start) wakeloop ;; esac
+  # A hold, a release, an order and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed)
+  # wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
+  case $a in hold | release | order | adopt | start) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
   [ "$a" != resume ] || signinback
   printf '%s\n' "$new"

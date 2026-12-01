@@ -630,7 +630,8 @@ turnask() {
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()).
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ]; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ]; then
-    if apifresh || ! healsonce; then waits=1; else asking=1; [ "$now" != running ] || issues=$(asked) || asking=failed; fi
+    # shellcheck disable=SC2034 # ISSUESAT (the time of the issues' read) and ISSUESWOKE (the wakes before it began) are read by turnpicks() in lib/pick.sh
+    if apifresh || ! healsonce; then waits=1; else asking=1; [ "$now" != running ] || ISSUESAT=$SECONDS ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
     [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t; fi # --only's closed parts, read again as they close or move
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
@@ -735,11 +736,10 @@ run() { # [max-cards] [serve]
   # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files
   # loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
   sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"
-  # A wake (wakeloop(), lib/control.sh, on a hold, a release or a filing) is URG: it kills the turn's timer, as the
-  # turn's own end does, and sets nudged, which turnwait() reads. A trapped signal also cuts short a `wait` this shell
-  # runs, so no wait of this shell's own may read its status as a job's (the cards' and other jobs' are subshells,
-  # where the trap is not set).
-  trap 'nudged=1; [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
+  # A wake (wakeloop(), lib/control.sh, on a hold, a release, an order or a filing) is URG: it kills the turn's timer, as the turn's own end does,
+  # and counts itself in nudged, which turnwait() and turnpicks() read. A trapped signal also cuts short a `wait` this shell runs, so no wait of
+  # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
+  trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
   speedretry
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi

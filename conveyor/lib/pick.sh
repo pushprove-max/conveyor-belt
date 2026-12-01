@@ -608,13 +608,13 @@ drypick() { # <open issues file> <state folder>
 # The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the
 # belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
-# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
+# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), stops when the turn's issues are stale or a wake came since their read (TURNFRESH), then runs every check
 # the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it.
-# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
-# more picks this turn; the next one restarts).
+# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no more picks this turn; the next one restarts).
+TURNFRESH=60 # seconds: no pick after the first is made once the issues the turn read (ISSUESAT, turnask()) are this old, or a wake came after that read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began); checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads them again
 turnpicks() {
   # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh
   local r k OVLTURN=open OVLN=''
@@ -624,7 +624,7 @@ turnpicks() {
     k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] && ! apifresh || break
-    stdbkeeps
+    stdbkeeps; [ "$((SECONDS - ${ISSUESAT:-$SECONDS}))" -lt "$TURNFRESH" ] && [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || break
     turnpick; r=$?
     [ "$r" != 2 ] || return 2
     [ "$r" = 0 ] || break

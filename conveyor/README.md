@@ -236,10 +236,12 @@ goes turn after turn. Each turn calls these functions in this order:
   so.
 - `turnask` gets what the pick reads: the open issues, the urgent and main-red cards, and the blocked cards whose
   issue is closed.
-- `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn fills
-  every free slot. Each further pick reads the cap again from the control record, stops while a session's API-side
+- `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
+  the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
-  the next turn starts. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  the next turn starts. The turn also ends before a further pick when its list of issues is 60 seconds old, or when a
+  `control hold`, `release` or `order` woke the loop after the turn read that list. The next turn then starts at once
+  and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
 A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is

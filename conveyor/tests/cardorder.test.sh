@@ -165,3 +165,17 @@ t_cardorderif() {
   [ "$rc" = 2 ] && [[ $out == *'the pins changed since this order was worked out; nothing changed'* ]] && [ "$(cat "$ST/control.json")" = "$before" ] \
     || fail "control order --was [22, B, 23] 22 23 B, with pins [22, B] after #23 was unpinned: exit $rc, said: $out; record $(jq -c .order "$ST/control.json")"
 }
+
+# Bug (issue 2095): `control order` sent the running loop nothing, so an issue pinned first waited for the loop's turn
+# to end on its own. An order wakes (URG) the process loop.json names, as a hold or a release does. The stand-in loop
+# notes each URG its trap gets.
+t_cardorderwake() {
+  setup "$(jq -cs . <(issue 4 2026-01-01))"
+  # The stand-in writes its timer's pid as it is ready, so the case stops the timer as well as the stand-in.
+  bash -c 'trap "echo urg >> \"\$0.urg\"" URG; sleep 60 & s=$!; echo "$s" > "$0.ready"; while kill -0 "$s" 2>/dev/null; do wait "$s"; done' "$STUB/loop" & e=$! # sleep: the stand-in loop's own wait
+  wait_until '[ -s "$STUB/loop.ready" ]' || fail "the stand-in loop did not start"
+  jq -cn --argjson p "$e" --arg t "$(p_started "$e")" '{pid: $p, started: $t}' > "$ST/loop.json"
+  loop control order 4 > /dev/null || fail "control order 4 was refused"
+  WAIT_CEILING=$(loadlimit 10) wait_until '[ -s "$STUB/loop.urg" ]' || fail "control order 4 did not wake the loop loop.json names: $(cat "$ST/loop.json")"
+  kill "$(cat "$STUB/loop.ready")" "$e" 2>/dev/null; wait "$e" 2>/dev/null; return 0
+}

@@ -142,7 +142,9 @@
   order given. A card also takes the place of its parent issue, or of the umbrella of that parent: an umbrella issue in
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
   other issues. `control unpin` takes an issue number or a card ID. Any other word is refused, and the order
-  stays as it was.
+  stays as it was. An order wakes the running loop, as a hold or a release does. A turn that is filling free slots
+  then makes no more picks, and the next turn starts at once with the issues read again. A turn also reads the issues
+  again when its list is 60 seconds old.
 
 ## Every command `conveyor.sh` takes
 
@@ -164,8 +166,9 @@ The loop:
   starts at most `max-cards` cards. With `--only`, it builds those issues and the follow-ups filed from them, and
   the open parts of a parent among them, and `max-cards` is how many build at once.
 - `serve` runs the same loop with no end, for one project.
-- At each turn, the loop starts a card in every free slot, up to the number of cards at once (`conveyor.sh control
-  cap`). It stops at the first pick that starts no card, and tries again at the next turn.
+- At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
+  cap`). It stops at the first pick that starts no card, and tries again at the next turn. It also stops when a hold,
+  a release or an order wakes it, or when its list of issues is 60 seconds old. The next turn then starts at once.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine-restart` restarts the machine's service once no project
   has a card running ([Run](setup.md#run)).
