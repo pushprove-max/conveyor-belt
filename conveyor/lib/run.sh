@@ -630,8 +630,8 @@ turnask() {
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()).
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ]; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ]; then
-    # shellcheck disable=SC2034 # ISSUESAT (the time of the issues' read) and ISSUESWOKE (the wakes before it began) are read by turnpicks() in lib/pick.sh
-    if apifresh || ! healsonce; then waits=1; else asking=1; [ "$now" != running ] || ISSUESAT=$SECONDS ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
+    # shellcheck disable=SC2034 # ISSUESWOKE (the wakes before the issues' read began) is read by turnpicks() in lib/pick.sh
+    if apifresh || ! healsonce; then waits=1; else asking=1; [ "$now" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
     [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t; fi # --only's closed parts, read again as they close or move
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
