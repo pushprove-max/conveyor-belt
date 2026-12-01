@@ -77,7 +77,13 @@ export function cases(file) {
       });
       // A worker that dies (an uncaught error outside a case's promise) fails the case it ran and every one left.
       wk.on('error', (e) => { for (const j of [wk.job, ...queue.splice(0)]) if (j) j.fail(e); wk.job = null; if (FAST) halt(); });
-      wk.on('exit', (code) => { const j = wk.job; wk.job = null; if (j) j.fail(new Error(`the case's worker exited (${code})`)); });
+      wk.on('exit', (code) => {
+        wk.gone = true;
+        const j = wk.job; wk.job = null; if (j) j.fail(new Error(`the case's worker exited (${code})`));
+        // With the last worker gone, no worker is left to run the queued cases. Each one fails here; without this
+        // its promise stays pending and node:test ends the file with "Promise resolution is still pending".
+        if (pool.every((x) => x.gone)) for (const q of queue.splice(0)) q.fail(new Error(`no case worker is left to run it: the last one exited (${code})`));
+      });
       wk.on('online', () => take(wk));
       return wk;
     });
@@ -99,7 +105,11 @@ export function cases(file) {
 // does (no case is run).
 export function caseNames(file) {
   const wk = new Worker(new URL(import.meta.url), { workerData: { dashboardCases: file, listCases: true }, execArgv: [] });
-  return new Promise((res, rej) => { wk.once('message', res); wk.once('error', rej); }).finally(() => wk.terminate());
+  // A worker that exits with no list and no error rejects too: a promise left pending ends node:test's file.
+  return new Promise((res, rej) => {
+    wk.once('message', res); wk.once('error', rej);
+    wk.once('exit', (code) => rej(new Error(`the worker that lists the cases of ${file} exited (${code}) with no list`)));
+  }).finally(() => wk.terminate());
 }
 // The lines a file's cases ran of each page script (a .js file under .claude/dashboard that a case ran with eval), for
 // the engine's record of them (conveyor/README.md, `TESTRUN lines`): with CONVEYOR_TEST_LINES=<folder>, which
