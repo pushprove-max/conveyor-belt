@@ -142,8 +142,9 @@ skipunknown() {
 olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines retried; else cat -- "$READ_OLD"; fi; }
 # The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
-# prints them and then the live records (recs). Only the all-time totals read allrecs (the snapshot's cost, tokens,
-# metrics and history: archrows(), lib/snapshot.sh), never a step under the card records' lock: every other reader
+# prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
+# history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock: every other reader
 # reads the live records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
 # under the lock an archive run writes them under (snapcopy(), lib/snapshot.sh), it prints those files to those sizes
 # only: a gzip member appended after the copy holds lines the copy holds too.

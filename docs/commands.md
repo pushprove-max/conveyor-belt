@@ -375,6 +375,21 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
   all other files. With no map in the pack, it changes nothing and exits 2.
 
+Findings that repeat:
+
+- `pitfalls` prints the kinds of mistake that the review finds again and again, with a rule line for each that you can
+  add to the project's card rules. It reads the findings the judge accepted in the last 30 days, also on cards that
+  you gave back with `retry`. A finding that a later review of the same card gives again counts once. It groups them by
+  the area of the file each one names (the pack's `labels.areaPaths`) and by the judge's kind (`harm`, `self-heals`,
+  `cleanup`, `already guarded` or `docs drift`). A `LIMIT CONFLICT:` finding is in the area of its own wrong output,
+  not of the listed line that it quotes. A group shows when it has 3 findings or more from 3 cards or more.
+  At most 3 groups show, the largest first. Each group shows its count, 3 example findings with their cards and a
+  proposed rule line from the judge's model. The judge runs on the account and the route that a review's judge uses. A
+  finding that names no file is in the area "no area". The command writes no file. The Foreman runs it once a week
+  and asks you about each proposed line. When you say yes, it files an issue, and a card adds the line to the card
+  rules. When the judge gives no usable line for a group, the group shows why, and the command exits 1. With no
+  group, it prints one line that says so.
+
 Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`

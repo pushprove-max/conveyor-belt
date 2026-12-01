@@ -162,6 +162,7 @@ cmd survey survey.sh -
 cmd declined declined.sh -
 cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas'
 cmd testmap testmap.sh 'testmap [build | stop]'
+cmd pitfalls pitfalls.sh 'pitfalls'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }
 # The Board's Setup box's rules (CONVEYOR_SETUP_KEYS, setupkept() in lib/control.sh): read here and kept from the
