@@ -227,7 +227,8 @@ lines of its own, then retry the card.
 
 ## Which tests a card runs
 
-A card never runs the whole suite. It runs each of its test files alone with the pack's `test.fileCommand`. Conveyor
+A card never runs the whole suite. It runs each of its test files alone with the pack's `test.fileCommand`, or on the
+workers of `test.poolCommand` (below). Conveyor
 adds the path of the file at the end of the command. The files run at the same time, each on a test slot of its own:
 a file uses the slot of the card's test run when no other file of the card uses it, else a free slot of the pool. A card never
 runs more files at once than it holds slots. A file waits until a slot is free. The output shows each file whole, in
@@ -240,6 +241,26 @@ A change to the `test` settings of the pack, or to a file that its suite command
 ([releases.md](releases.md)). In this repository the suite is `.conveyor/test-full.sh`. It runs each area file under
 `conveyor/tests/`. It does not run the whole engine test, even when `test.command` picks
 it, so each engine case runs once. The whole test on main runs `test.main`.
+
+To save the start time of your test runtime on each file, set `test.poolCommand` in the pack. It is a command that
+starts one test worker, which runs many test files one after another. A card's test step then starts one worker on
+each test slot that the run holds, and no more workers than files. It sends each worker the path of one file at a time
+from the top of your checkout, one path a line on the worker's stdin. For each file, the worker prints these lines on
+its stdout:
+
+```
+== <file>
+<the output of the file>
+TESTRUN sec<TAB><file><TAB><clock seconds><TAB><CPU seconds>
+-- ok <file>
+```
+
+It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. The card's
+output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
+stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
+file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
+first file that fails stops every worker. A run of failed files alone, and the check of a bug card, use
+`test.fileCommand`.
 
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.

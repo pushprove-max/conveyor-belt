@@ -2,7 +2,7 @@
 # The list of the tests a card's run is given, and the command that runs it (listcmd()): sourced by lib/testrun.sh.
 # The command of a card's run (tests()) given the list of the tests its change touches (README.md, The list of tests a
 # card's run is given), in LISTCMD: test.fileCommand, which runs each file of the list alone (filecmd() files, the
-# files in TEST_FILES). A card never runs the whole suite: the list is the test files its own change adds or changes
+# files in TEST_FILES), or through test.poolCommand's workers when the pack sets it. A card never runs the whole suite: the list is the test files its own change adds or changes
 # (by: "own"), of each only the cases its change adds or changes where testlist.sh owncases() can name them (TEST_CASES; the
 # list's cases, [{file, case}], and its why, OWNCASES, say so); with none, testsel()'s narrow one, the test files the
 # test map and the links give the changed files, up to CARDLINKED of them and each the changed-tests command selects when it narrows the list (testcap(); the output says so, LINKED, and
@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by testlist.sh alsoin()
-  local s fs=() by fc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED='' capd=0
+  local s fs=() by fc pc rn='' f c nf=0 nw=0 lk=() READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED='' capd=0
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -99,11 +99,11 @@ listcmd() { # <worktree> [report args]
     + ([$sr | split("\n")[] | select(. != "")] | if . == [] then {} else {sharedRead: .} + (if $n == 0 then {} else {why: $c} end) end)' > "$1.testlist" || return 1
   # shellcheck disable=SC2034 # LISTNONE is read by tests() in lib/testrun.sh
   [ ${#fs[@]} != 0 ] || { LISTNONE=1; return 0; }
-  packget test.fileCommand fc || return 1
+  packget test.fileCommand fc test.poolCommand pc || return 1
   [ -n "$fc" ] || fc=$(ownrunner "$1" "${fs[@]}") || { narrowstop "$fc" > "$1.stop"; return 1; }
   TEST_FAST=; ! failfast || jq -e --arg c "${1##*/}" 'any(.reds[]?; .card == $c)' "$MAINRED" > /dev/null 2>&1 || TEST_FAST=fast
   # shellcheck disable=SC2034 # LISTCMD, TEST_FILES and TEST_GIVEN are read by tests() in lib/testrun.sh
-  { LISTCMD=$(filecmd "$fc${2:+ $2}" files "$TEST_FAST"); TEST_FILES=$(printf '%s\n' "${fs[@]}"); TEST_GIVEN=${#fs[@]}; }
+  { LISTCMD=$(filecmd "$fc${2:+ $2}" files "$TEST_FAST" "$pc"); TEST_FILES=$(printf '%s\n' "${fs[@]}"); TEST_GIVEN=${#fs[@]}; }
 }
 # The list of listcmd() for a change with test files of its own (fs), called by listcmd() alone: it reads and sets
 # listcmd()'s own variables, and fails when testsel() does, with <worktree>.stop saying why.

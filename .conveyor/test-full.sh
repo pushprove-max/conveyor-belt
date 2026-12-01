@@ -37,6 +37,13 @@ RECORD=${CONVEYOR_SUITE_RECORD:-}; unset CONVEYOR_SUITE_RECORD
 case $MODE in serial | parallel) ;; *) echo "test-full: CONVEYOR_SUITE_MODE is '$MODE', not serial or parallel; nothing run" >&2; exit 2 ;; esac
 AT=${CONVEYOR_SUITE_AT_ONCE:-2}; unset CONVEYOR_SUITE_AT_ONCE
 [[ $AT =~ ^[1-9][0-9]{0,5}$ ]] || { echo "test-full: CONVEYOR_SUITE_AT_ONCE is '$AT', not a whole number from 1; nothing run" >&2; exit 2; }
+# CONVEYOR_SUITE_POOL, a command that starts one persistent test worker (the protocol of the pack's test.poolCommand,
+# docs/configuration.md), runs the files whose paths match the shell pattern CONVEYOR_SUITE_POOLFILES through such
+# workers (fileeach(), conveyor/lib/fileeach.sh), before the other files: one worker in serial mode, in parallel mode
+# one on each slot it takes, at most CONVEYOR_SUITE_AT_ONCE. Each prints as a file run alone does (poolrun, below).
+# A run of failed files alone (CONVEYOR_TEST_RERUN, below) runs each file alone. Unset: every file runs alone.
+POOL=${CONVEYOR_SUITE_POOL:-} PMATCH=${CONVEYOR_SUITE_POOLFILES:-}; unset CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES
+[ -z "$POOL" ] || [ -n "$PMATCH" ] || { echo "test-full: CONVEYOR_SUITE_POOL is set and CONVEYOR_SUITE_POOLFILES is not, so no file is named for the pool; nothing run" >&2; exit 2; }
 # The host file's testTmpMB (docs/setup.md) is each test file's share, in MB, of the space its temp files go in (the
 # file system of TMPDIR, else /tmp), 2048 when unset: a file that writes past it fails alone, and the others and the
 # belt keep their space (runone; .conveyor/test-share.sh, which the card's test step uses too).
@@ -91,6 +98,7 @@ if [ -s "$RERUN" ] && grep -q $'^fail\t' "$RERUN" \
   ! grep -qxF $'fail\tconveyor/conveyor.test.sh' "$RERUN" || again=()
   mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -xFf <({ awk -F'\t' '$1 == "fail" && !($3 != "" && $2 ~ /^conveyor\/tests\//) { print $2 }' "$RERUN"
     [ ${#again[@]} = 0 ] || echo conveyor/conveyor.test.sh; } | grep .))
+  POOL='' # each failed file runs alone, with its case filter
 else
   mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -vxF -e conveyor/conveyor.test.sh -e '') # '': no file
 fi
@@ -147,7 +155,32 @@ runone() { # <test file> <n>
   [ ! -d "$LOG" ] || [ "$(marks)" != "$n" ] || [ "$(marks -newer "$stamp")" != 0 ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
   [ "$st" = 0 ]
 }
+# The files of the pool (POOL and PMATCH, above), taken out of the run's list and run through its workers: fileeach()
+# side, its output a file's whole as a file run alone prints it, with the workers' `TESTRUN sec` lines and less their
+# `TESTRUN cases=|files=` lines. Its temp files are in a folder of its own in $tmp. Each file is named in the run's
+# log, and with the engine's test log folder, there as a case of its own: the workers are given no log folder, so they
+# name none. A file that failed sets rc to 1.
+poolrun() {
+  local pooled=() rest=() t r
+  [ -n "$POOL" ] || return 0
+  # shellcheck disable=SC2053 # PMATCH is a shell pattern, matched as one
+  for t in "${files[@]}"; do if [[ $t == $PMATCH ]]; then pooled+=("$t"); else rest+=("$t"); fi; done
+  [ ${#pooled[@]} != 0 ] || return 0
+  files=("${rest[@]}")
+  mkdir -p "$tmp/pool/log" "$tmp/pool/tmp" || { rc=1; return 1; }
+  # shellcheck source=conveyor/lib/fileeach.sh
+  ( . conveyor/lib/fileeach.sh || exit 1
+    unset CONVEYOR_TEST_LOG CONVEYOR_TEST_FAILFAST; export TMPDIR=$tmp/pool/tmp
+    if [ "$MODE" = parallel ]; then export CONVEYOR_TEST_SLOTS=$SLOTS; else unset CONVEYOR_TEST_SLOTS; fi
+    CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' '' '' "$tmp/pool/log/files" "${pooled[@]}" ) < /dev/null 2>&1 \
+    | grep -avE '^TESTRUN (cases|files)='
+  for t in "${pooled[@]}"; do
+    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null; then r=ok; runlog "== $t" "-- ok $t"; else r=failed; rc=1; runlog "== $t" "-- FAIL $t"; fi
+    [ ! -d "$LOG" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
+  done
+}
 if [ "$MODE" = serial ]; then
+  poolrun
   i=0; for t in "${files[@]}"; do i=$((i + 1)); runlog "== $t"; if runone "$t" "$i"; then runlog "-- ok $t"; else rc=1; runlog "-- FAIL $t"; fi; done
   ended
 fi
@@ -202,6 +235,7 @@ reap() { # one file that ended: its output printed, its result counted
   if [ "$st" = 0 ]; then runlog "== $t" "-- ok $t"; else runlog "== $t" "-- FAIL $t"; fi
   rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"
 }
+poolrun
 i=0
 for t in "${files[@]}"; do
   # A file waits for one that runs to end while the space cannot hold its share (share_noroom); with none running, it

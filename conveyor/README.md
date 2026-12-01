@@ -966,7 +966,9 @@ A card never runs the suite command (`test.command`, `test.full`) to run tests; 
 lists the files to start is described above, with the test command. Each run of a card's tests runs each test file
 of its list alone, one process a file, through `test.fileCommand`: the card's test step, the run again after a
 failure, the bug-card check, the run on main, the main-red check, the checks of Fix hollow cases, Fix the waiting,
-Make it run alone and the speed-up cards, the mutation check and `testaction run`. Each process has the file's own
+Make it run alone and the speed-up cards, the mutation check and `testaction run`. When the pack sets
+`test.poolCommand`, the card's test step and its run again after a failure run their files on the workers of that command in place of one process a file
+([Which tests a card runs](../docs/configuration.md#which-tests-a-card-runs)). Each process has the file's own
 time limit, its `# timeout: <seconds>` line, if it has one. When the file runs past it, Conveyor stops the file
 and every process it started, and the file fails. A file with no such line has no limit of its own: the `testTimeout`
 setting limits the whole run, shared by all its files. The `# timeout:` limit is multiplied by the run's load factor, the

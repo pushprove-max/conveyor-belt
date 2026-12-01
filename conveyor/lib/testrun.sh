@@ -645,11 +645,11 @@ NOTPASSED='def notpassed: [.failures.files[] | .file as $f | if .cases == [] the
 # command selects nothing of (testlist.sh runfiles()).
 # With fast too (the rule Stop a card's tests at the first failure: failfast()), the run stops at its first failure:
 # the command exports CONVEYOR_TEST_FAILFAST=1, which fileeach() and each file's command read (lib/fileeach.sh).
-# The command holds fileeach()'s own text, so it needs no file of the engine's where it runs.
-filecmd() { # <the pack's test.fileCommand> [files [fast]]
-  local q m=one; q=$(printf %q "$1")
-  if [ "${2:-}" = files ]; then m=side
-    [ "${3:-}" != fast ] || echo 'export CONVEYOR_TEST_FAILFAST=1'
+# With files and test.poolCommand, they run on its workers (CONVEYOR_TEST_POOLCMD, fe_pool); `fail` lines alone never do.
+# The command holds fileeach()'s own text and its parts', so it needs no file of the engine's where it runs.
+filecmd() { # <the pack's test.fileCommand> [files [fast [the pack's test.poolCommand]]]
+  local q m=one p=''; q=$(printf %q "$1")
+  if [ "${2:-}" = files ]; then m=side; [ -z "${4:-}" ] || p="CONVEYOR_TEST_POOLCMD=$(printf %q "$4") "; [ "${3:-}" != fast ] || echo 'export CONVEYOR_TEST_FAILFAST=1'
     printf '%s\n' 'fs=() t=$'"'"'\t'"'"' c=; l=$CONVEYOR_TEST_LOG/files' \
       '! grep -qE "^(changed|main)$t" "${CONVEYOR_TEST_RERUN:-/dev/null}" 2>/dev/null || c=1' \
       'while IFS= read -r f; do' \
@@ -662,7 +662,7 @@ filecmd() { # <the pack's test.fileCommand> [files [fast]]
       '  [ "$k" = fail ] && [ -n "$f" ] || continue; [ ${#fs[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf "%s\n" "${fs[@]}")" || continue; fs+=("$f")' \
       'done < "${CONVEYOR_TEST_RERUN:-/dev/null}"'
   fi
-  printf '%s\n' "$(declare -f fileeach)" "fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
+  printf '%s\n' "$(declare -f fileeach fe_begin fe_end fe_pool)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
 }
 # The awk program that prints a test file's own time limit: the number of its `# timeout: <seconds>` line in the
 # comments the file starts with (as the engine's runner reads it for its cases), words after the number (a note) left
