@@ -42,10 +42,13 @@ siderun() { # <file>...
 }
 # A pool command (test.poolCommand) of the case, $T/$CASE/pool.sh: each worker adds its pid to $T/$CASE/workers as it
 # starts, then for each path it reads prints `== <file>`, runs the file with bash, prints a `TESTRUN sec` line of fixed
-# numbers and its end line. On die.test.sh it prints `dying` and ends with no end line, as a worker that crashed.
+# numbers and its end line. On die.test.sh it prints `dying` and ends with no end line, as a worker that crashed. On
+# late.test.sh, the worker's end (TERM) prints `-- ok late.test.sh` as it ends: a file that ended after the run's last
+# read of its worker and before the run stopped that worker.
 poolcmd() {
   printf '%s\n' "echo \$\$ >> '$T/$CASE/workers'" 'while IFS= read -r f; do' '  echo "== $f"' \
-    '  [ "$f" != die.test.sh ] || { echo dying; exit 3; }' '  if bash "$f"; then r=ok; else r=FAIL; fi' \
+    '  [ "$f" != die.test.sh ] || { echo dying; exit 3; }' \
+    '  [ "$f" != late.test.sh ] || trap '\''echo "-- ok $f"; exit 143'\'' TERM' '  if bash "$f"; then r=ok; else r=FAIL; fi' \
     '  printf "TESTRUN sec\t%s\t0.1\t0.0\n" "$f"; echo "-- $r $f"' 'done' > "$T/$CASE/pool.sh"
   echo "bash $T/$CASE/pool.sh"
 }
@@ -281,6 +284,35 @@ t_fileeachpoolhalt() {
   [ "$rc" = 1 ] || fail "the fast pool run with a failing file exited $rc, not 1: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
   [ "$(sed -n '/^== b.test.sh$/,$p' "$T/$CASE/wt.test" | tr '\n' '|')" = "== b.test.sh|begun|conveyor: b.test.sh did not finish, and is not run: the run stopped at its first failure|" ] \
     || fail "b.test.sh, stopped by a.test.sh's failure, is not printed with its output and as not finished: $(cat "$T/$CASE/wt.test")"
+}
+
+# Bug it catches (#2049 follow-up): a pool file whose worker wrote `-- ok <file>` after the run's last read of it and
+# before the run's limit stopped it (fe_stop) was printed as passed, but the run's log had no end line for it.
+# late.test.sh's worker writes its end line as it is stopped (poolcmd): the output and the log both say it passed.
+t_fileeachpoollatestop() {
+  local rc pc
+  sidewt 1; pc=$(poolcmd)
+  echo 'echo begun; exec sleep 300' > "$T/$CASE/wt/late.test.sh" # sleep: a file that runs until the run's limit stops it
+  SIDELIMIT=2 SIDEPOOL=$pc siderun late.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 124 ] || fail "the pool run stopped at its limit did not time out (exit $rc): $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  grep -qxF -- '-- ok late.test.sh' "$T/$CASE/wt.test" && grep -qxF -- '-- ok late.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "late.test.sh, whose worker wrote its end line as the run's limit stopped it, is not ok in both the output and the log: $(cat "$T/$CASE/wt.test" "$T/$CASE/wt.testlog/files")"
+}
+
+# Bug it catches (#2049 follow-up): as above, when a fast pool run's first failure stopped the worker (fe_halt): the
+# output printed the file's `-- ok` line and that it did not finish, and the log said it was not run.
+t_fileeachpoollatehalt() {
+  local rc pc
+  sidewt 2; pc=$(poolcmd)
+  printf '%s\n' "$(wait_fn 30)" "wait_poll [ -e '$T/$CASE/late' ]" 'echo "FAIL [bad]: wrong"; exit 1' > "$T/$CASE/wt/a.test.sh" # the file's own shell (no wait_until there)
+  echo "echo begun; : > '$T/$CASE/late'; exec sleep 300" > "$T/$CASE/wt/late.test.sh" # sleep: a file that runs until the run's first failure stops it
+  SIDEFAST=1 SIDEPOOL=$pc siderun a.test.sh late.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "the fast pool run with a failing file exited $rc, not 1: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  # The worker's shell may print its own `Terminated` line for the stopped file, between the two.
+  sed -n '/^== late.test.sh$/,$p' "$T/$CASE/wt.test" | grep -vx 'Terminated.*' | tr '\n' '|' | grep -qxF '== late.test.sh|begun|-- ok late.test.sh|' \
+    || fail "late.test.sh, whose worker wrote its end line as a.test.sh's failure stopped it, is not printed ok alone: $(cat "$T/$CASE/wt.test")"
+  grep -qxF -- '-- ok late.test.sh' "$T/$CASE/wt.testlog/files" && ! grep -qxF -- '-- notrun late.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "late.test.sh is not logged ok alone: $(cat "$T/$CASE/wt.testlog/files")"
 }
 
 # Bug it catches (#2049): a fast pool run went on past its first failure, and a run of failed files alone (fileeach()
