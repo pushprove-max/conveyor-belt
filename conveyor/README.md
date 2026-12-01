@@ -599,7 +599,10 @@ all the command started have ended, and a test runner holds one more for each wo
 The host file's `testSlots` is the size of the pool (the default, and the most, is the machine's cores); the pool is the folder
 `/tmp/conveyor-test-slots`, the same for every Conveyor on the machine (`testSlotsDir` names another, for a test of
 the slots themselves). A slot is a core: on Linux a test command is pinned to its slot's core, so the workers it
-starts without a slot of their own share that one core, and one that cannot be pinned does not start. A project's runner that wants more cores sources the file
+starts without a slot of their own share that one core, and one that cannot be pinned does not start. A pinned test
+command gets `GOMAXPROCS=1`, `RAYON_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`,
+`UV_THREADPOOL_SIZE=2` and `CONVEYOR_WORKER_THREADS=1`, so its thread pools fit the one core; a value already set in
+its environment is kept. A project's runner that wants more cores sources the file
 `CONVEYOR_TEST_SLOTS` names and, for each worker, calls `slot_pool` once, then `slot_take` before the worker,
 `slot_mine` in it and `slot_free` after starting it. When Conveyor runs a card's failing tests on main next to the
 controls, it sets `CONVEYOR_TEST_ONESLOT`: `slot_take` then gives each worker the run's own slot, one at a time, so
