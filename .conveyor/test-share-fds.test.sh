@@ -8,6 +8,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# share_run looks for files new in its working folder ($PWD) once its command ends: in the checkout, that look read
+# every file of it, and a test run that traces what each test file reads named them all inputs of this file.
+cd "$T" || exit 1
 mkdir "$T/config"; export XDG_CONFIG_HOME=$T/config
 # shellcheck source=.conveyor/test-share.sh
 . "$HERE/test-share.sh" && share_init "$T" > "$T/why" || { echo "not ok - share_init failed: $(cat "$T/why")"; exit 1; }

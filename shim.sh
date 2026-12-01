@@ -8,7 +8,8 @@
 # with this copy's engine (a hook starts that take and does not wait for it). On a machine that has, it starts a take
 # of main with that engine once a minute at most, beside the hook and never waited for, so a machine that runs hooks
 # and commands but no loop moves with main too:
-# the hook runs on the engine it has, and a later one on the commit taken. Otherwise it only resolves and execs.
+# the hook runs on the engine it has, and a later one on the commit taken. Otherwise it only resolves (from a cache of
+# 30 seconds when it can, below) and execs; the hook `waiter.sh --check` it may end first (waitercheck, below).
 # import.sh places it at the plugin's top as shim.sh.
 # A plugin hook (hooks/hooks.json sets CONVEYOR_HOOK=1) must never cost a session its tools, as the plugin is on in
 # every project of its user: outside a Conveyor project (no git checkout, or no .conveyor/project.json) it does
@@ -17,6 +18,41 @@
 set -uo pipefail
 [ $# -ge 1 ] || { echo "usage: shim.sh <path in the plugin> [<arg>...]" >&2; exit 2; }
 top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
+# waitercheck: the hook `waiter.sh --check` (each tool call and prompt of every session runs it) ends here, before the
+# shim reads the pack or runs the engine, when it has nothing to do; else it returns and the hook goes on. The session
+# is the input's session_id, read only as its first key in its first 256 bytes (a tool's output in the rest can be
+# large, and a "session_id" further on may be one of a tool's input). The Foreman's folder is CONVEYOR_FOREMAN_DIR,
+# else the one the session's file in the machine's index of marked sessions names (MARKS in conveyor/foreman/marks.sh;
+# the claim writes it before the mark): a session with no file is marked in no folder. The hook ends as waiter.sh
+# would end at once: the session has no file and is no launcher's (CONVEYOR_FOREMAN); the folder has no mark (session)
+# while the session is no launcher's; its mark names no session or another; or a waiter holds waiter.lock and the
+# session's process waiter.pid names is alive. Anything else (an input that does not start with its session_id, a lock
+# flock cannot read) goes on to waiter.sh, with the input whole, which decides. Ending is safe outside a Conveyor
+# project too, where the hook does nothing (below).
+waitercheck() {
+  local fd=${CONVEYOR_FOREMAN_DIR:-} marks=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-marks pre sid='' s='' osp
+  IFS= read -r -N 256 pre || :
+  [[ $pre =~ ^\{[[:space:]]*\"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9_-]{1,128})\" ]] && sid=${BASH_REMATCH[1]}
+  if [ -z "$fd" ] && [ -n "$sid" ]; then
+    if [ -e "$marks/$sid" ]; then
+      { IFS= read -r fd < "$marks/$sid"; } 2>/dev/null; [[ $fd == /* ]] || fd=''
+    elif [ "${CONVEYOR_FOREMAN:-}" != 1 ]; then exit 0; fi
+  fi
+  if [ -n "$fd" ]; then
+    # As waiter.sh's foreman() reads the mark: its first word; no mark is the Foreman only in a launcher's session.
+    if [ -e "$fd/session" ]; then
+      read -r s _ < "$fd/session" 2>/dev/null
+      [ -n "$s" ] && { [ -z "$sid" ] || [ "$s" = "$sid" ]; } || exit 0
+    elif [ "${CONVEYOR_FOREMAN:-}" != 1 ]; then exit 0; fi
+    # flock -n exits 1 when another holds the lock; any other status (no flock on the PATH) says nothing.
+    if [ -e "$fd/waiter.lock" ] && { flock -n "$fd/waiter.lock" true 2>/dev/null; [ $? = 1 ]; } \
+      && { read -r _ _ osp _ < "$fd/waiter.pid"; } 2>/dev/null && [[ $osp =~ ^[0-9]+$ ]] && kill -0 "$osp" 2>/dev/null; then
+      exit 0
+    fi
+  fi
+  exec < <(printf '%s' "$pre"; exec cat)
+}
+[ -z "${CONVEYOR_HOOK:-}" ] || [ $# != 2 ] || [ "$1" != conveyor/foreman/waiter.sh ] || [ "$2" != --check ] || waitercheck
 pack=$top/.conveyor/project.json
 # A lane (the research lane's hooks name it, CONVEYOR_LANE; the fast lane has its push refusal in its own config,
 # lib/lane.sh laneseal) made by the first setup, before the pack was committed, has no pack of its own: its project's
@@ -43,14 +79,47 @@ off() {
   jq -cn '{systemMessage: "Conveyor'"'"'s guards are off in this project until /conveyor-belt:setup installs its commit"}'
   exit 0
 }
-commit=$(jq -r '.plugin.commit // empty' "$pack" 2>/dev/null); look=''
-# The project's main checkout (empty outside a git checkout): the command run below works on it, not on the version
-# folder it runs from, which has no .git (CONVEYOR_MAIN, lib/paths.sh).
-main=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=${main%/.git} || main=''
-if [ -z "$commit" ] && [ -n "$(jq -r '.plugin.follow // empty' "$pack" 2>/dev/null)" ]; then
+versions=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
+# The resolution cache: a call that found its version folder keeps what it read (the commit, the main checkout and
+# whether the pack follows the plugin's main) for 30 seconds, so a warm call (each tool call runs several hooks) runs
+# no jq. One file for each checkout and lane (a hash of $top, CONVEYOR_LANE and the pack read, as a lane reads another pack), in a
+# folder of this user's alone in /dev/shm (CONVEYOR_TEST_SHM names another folder, for a test), or in TMPDIR where
+# there is none (macOS). The file's time is the time its call began: a pack or engine record written since is newer
+# (-nt), and the file is not read. The Foreman's pinned hooks (CONVEYOR_PIN) read no cache and keep none.
+now=${EPOCHSECONDS:-$(date +%s)}; cache=''; hit=''; follow=0; look=''
+if [ -n "$top" ] && [ -z "${CONVEYOR_PIN:-}" ]; then
+  cache=${CONVEYOR_TEST_SHM:-/dev/shm}; { [ -d "$cache" ] && [ -w "$cache" ]; } || cache=${TMPDIR:-/tmp}
+  # The pack read is in the key too: a fast lane sealed (or unsealed) since reads another pack with the same $top.
+  key=$(printf '%s\n%s\n%s' "$top" "${CONVEYOR_LANE:-}" "$pack" | cksum) && cache=$cache/conveyor-shim.$EUID/${key// /-} || cache=''
+fi
+# ownfolder <folder>: true when the folder (not a link) is this user's and no other user can write in it, so no one
+# else can put or swap a file there between a check and a read. A folder made first by another user is never used.
+ownfolder() { [ -O "$1" ] && [ ! -L "$1" ] && [ -n "$(find "$1" -maxdepth 0 -type d ! -perm -020 ! -perm -002 2>/dev/null)" ]; }
+# cached: the cache file's commit, main checkout and follow, set when the file and its folder are this user's alone, of
+# the last 30 seconds, older than the pack and the engine record, and its version folder is there; else fails.
+cached() {
+  local t c m w
+  [ -n "$cache" ] && [ -f "$cache" ] && [ ! -L "$cache" ] && [ -O "$cache" ] && ownfolder "${cache%/*}" \
+    && [ -f "$pack" ] && [ ! "$pack" -nt "$cache" ] || return 1
+  { IFS= read -r t && IFS= read -r c && IFS= read -r m && IFS= read -r w; } < "$cache" || return 1
+  [[ $t =~ ^[0-9]+$ && $c =~ ^[0-9a-f]{40}$ && $w =~ ^[01]$ ]] && [ "$t" -le "$now" ] && [ $((now - t)) -lt 30 ] \
+    && [ -d "$versions/$c" ] || return 1
+  [ -z "$m" ] || [ ! "$m/.git/conveyor-engine.json" -nt "$cache" ] || return 1
+  [ "$w" = 0 ] || { [ -n "$m" ] && [ -f "$m/.git/conveyor-engine.json" ]; } || return 1
+  commit=$c main=$m follow=$w
+}
+cached && hit=1
+if [ -z "$hit" ]; then
+  commit=$(jq -r '.plugin.commit // empty' "$pack" 2>/dev/null)
+  # The project's main checkout (empty outside a git checkout): the command run below works on it, not on the version
+  # folder it runs from, which has no .git (CONVEYOR_MAIN, lib/paths.sh).
+  main=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=${main%/.git} || main=''
+  [ -z "$commit" ] && [ -n "$(jq -r '.plugin.follow // empty' "$pack" 2>/dev/null)" ] && follow=1
+fi
+if [ "$follow" = 1 ]; then
   [ -n "$main" ] || off "$top is no git checkout: its engine cannot be found"
   engine() { jq -r '.commit // empty' "$main/.git/conveyor-engine.json" 2>/dev/null; }
-  commit=$(engine)
+  [ -n "$hit" ] || commit=$(engine)
   # The hooks that set CONVEYOR_PIN (the Foreman's two SessionStart hooks, which together make its context) run on one
   # engine: the first to read the engine record keeps its commit for the session (the session_id of its input) for a
   # minute, as a file made with ln, which only one of them can make; each then reads it. A take that publishes
@@ -121,7 +190,7 @@ if [ -z "$commit" ] && [ -n "$(jq -r '.plugin.follow // empty' "$pack" 2>/dev/nu
 fi
 # A pin names a version folder, so only a full commit id may: anything else could name a path outside versions/.
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || off "this project pins no Conveyor Belt commit; run /conveyor-belt:setup"
-dir=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$commit
+dir=$versions/$commit
 # A following project's taken commit whose install is gone (removed by a prune, or by hand) is repaired, not run with
 # the guards off: the plugin copy's take runs here, waited for, which takes the newest commit the pack follows or
 # installs the taken one again, and the command runs on what it took. Once repaired, the next call finds it installed, so this
@@ -133,6 +202,13 @@ if [ -n "$look" ] && [ ! -e "$dir" ]; then
     && echo "conveyor: the project's Conveyor commit $was was not installed; the plugin's $(jq -r .plugin.follow "$pack") was taken again, and this runs on $commit" >&2
 fi
 [ -f "$dir/$1" ] || off "the project's Conveyor commit $commit is not installed; run /conveyor-belt:setup"
+# This resolution is kept for the next call (cached()), the file's time set back to the second this call began, so a
+# pack or engine record written while it ran is newer than it.
+if [ -z "$hit" ] && [ -n "$cache" ]; then
+  { mkdir -m 700 "${cache%/*}" 2>/dev/null || [ -d "${cache%/*}" ]; } && ownfolder "${cache%/*}" \
+    && printf -v stamp '%(%Y%m%d%H%M.%S)T' "$now" && printf '%s\n' "$now" "$commit" "$main" "$follow" > "$cache.$$" \
+    && touch -t "$stamp" "$cache.$$" && mv -f "$cache.$$" "$cache" || rm -f "$cache.$$"
+fi
 # A following project's take of main, by its current engine (bgtake): its outcome is in the engine record (refused:
 # Needs you on the Board) and in the log.
 if [ -n "$look" ] && [ -f "$dir/conveyor/conveyor.sh" ] && [ -z "$(find "$look" -mmin -1 2>/dev/null)" ] && touch "$look"; then

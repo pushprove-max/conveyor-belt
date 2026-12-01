@@ -145,7 +145,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     # A card that gave way (giveway()): once a card took its turn, the live record names it (gaveWay: its issue); no jq while it has no claim (#1542).
     [ -s "${out%.live}.claim" ] && new=$(jq -c --argjson st "$st" 'select(.away == true and (.to | type) == "number" and .to != $st.gaveWay) | $st + {gaveWay: .to}' "${out%.live}.claim" 2>/dev/null) \
       && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
-    # A guard that failed twice (guardrun.sh) ends the session, as OpenCode and Codex ignore "continue": false: at the look after the one that saw it (gk), as guardrun.sh records the failure before it gives the session the refusal, which the session reads in between.
+    # A guard that failed twice (guard-dispatch.sh or guardrun.sh) ends the session, as OpenCode and Codex ignore "continue": false: at the look after the one that saw it (gk), as each of them records the failure before it gives the session the refusal, which the session reads in between.
     [ "$4" = test ] || [ ! -s "$wt.guardfail" ] || ! awk -F'\t' '++n[$1] == 2 { f = 1 } END { exit !f }' "$wt.guardfail" || { [ -z "$gk" ] && gk=1 || { kill "$pid" 2>/dev/null; wait "$pid" 2> "$f.wait"; rc=$?; break; }; }
     if [ "$4" = test ]; then
       mapfile -t logs < <(testlogs "${f%.test}")
@@ -601,7 +601,7 @@ session1() {
   [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" # claudelast: the session a fix after this one resumes (lib/claudelast.sh)
   [ "$agent" != claude ] || proxypack
   [[ $agent =~ ^(opencode|antigravity)$ ]] || f=$(routed "$f" "$agent")
-  s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guardrun.sh: blocks the card
+  s=$(awk -F'\t' '++n[$1] == 2 { print "guard " $1 " is failing: " $2; exit }' "$1.guardfail" 2>/dev/null); rm -f "$1.guardfail" # guard-dispatch.sh, guardrun.sh: blocks the card
   [ -z "$s" ] || { [ "$agent" != claude ] || routedone 1; jq -c --arg st "${3:-build}" '{step: $st} + del(.ok)' <<<"$f" > "$1.spent"; printf '%s\n' "$s"; return 1; }
   # A session whose last result says it succeeded goes on, its usage or stats read or not (unread says why not), its exit 0 or lost by the shell alone (wl: watch()'s WAITLOST).
   if { [ $rc = 0 ] || [ -n "$wl" ]; } && [ "$(jq -r .ok <<<"$f")" = true ]; then [ "$agent" != claude ] || routedone 1; jq -c 'del(.ok)' <<<"$f"; return 0; fi

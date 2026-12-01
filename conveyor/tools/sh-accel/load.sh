@@ -14,24 +14,36 @@
 # On a host that is not Linux, or has no gcc, or where the compile or the load fails, it loads nothing and returns 0:
 # the scripts run as they do without it (a failed compile or load says why on stderr). Run as a program, not sourced,
 # it compiles the file and exits 0: a shell loads builtins only into itself.
+# Sourced as `. load.sh --cached-only` (guard-dispatch.sh, on each hook call), it only enables a build that is in the
+# cache already: no gcc, no lock and no message; with no build, or one that does not load, it loads nothing and exports
+# nothing. With the build loaded, it exports CONVEYOR_SH_ACCEL_CACHED_ONLY=1 with BASH_ENV, so each bash the shell
+# starts loads the same way, and never compiles.
 shaccel_load() {
-  local self dir src sum so tmp out lk=
+  local self dir src sum so='' tmp out lk='' only=${CONVEYOR_SH_ACCEL_CACHED_ONLY:-}
+  [ "${1:-}" != --cached-only ] || only=1
   case ${OSTYPE:-} in linux*) ;; *) return 0 ;; esac
+  self=${BASH_SOURCE[0]}
+  [ "${self#/}" != "$self" ] || self=$PWD/$self
   # A child of a shell that has loaded them: the same file, no compile, no hash; unless the child is another bash (or
   # arch), whose build is another file.
   if [[ ${CONVEYOR_SH_ACCEL_SO:-} == */builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-*.so ]] && [ -f "$CONVEYOR_SH_ACCEL_SO" ]; then
     if enable -f "$CONVEYOR_SH_ACCEL_SO" subreaper stdb_rpc zygote_serve zygote_call 2> /dev/null; then
       enable -f "$CONVEYOR_SH_ACCEL_SO" jq 2> /dev/null || :
-      return 0
+      [ -n "$only" ] || return 0
+      so=$CONVEYOR_SH_ACCEL_SO
     fi
   fi
-  command -v gcc > /dev/null || return 0
-  self=${BASH_SOURCE[0]}
-  [ "${self#/}" != "$self" ] || self=$PWD/$self
+  [ -z "$so" ] || { shaccel_export "$self" "$so" "$only"; return 0; }
+  [ -n "$only" ] || command -v gcc > /dev/null || return 0
   dir=${self%/*} src=${self%/*}/conveyor_builtins.c
   sum=$(. "$dir/../../lib/portable.sh" && p_sha256 < "$src") && [ -n "$sum" ] \
-    || { echo "conveyor: sh-accel: could not hash $src: the builtins are not loaded" >&2; return 0; }
-  so=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-${sum:0:16}.so
+    || { [ -n "$only" ] || echo "conveyor: sh-accel: could not hash $src: the builtins are not loaded" >&2; return 0; }
+  so=${XDG_CACHE_HOME:-${HOME:-}/.cache}/conveyor/builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-${sum:0:16}.so
+  if [ -n "$only" ]; then
+    [ -f "$so" ] && enable -f "$so" subreaper stdb_rpc zygote_serve zygote_call 2> /dev/null || return 0
+    enable -f "$so" jq 2> /dev/null || :
+    shaccel_export "$self" "$so" "$only"; return 0
+  fi
   if [ ! -f "$so" ]; then
     # One compile for each build: shells that start at once wait on the build's lock, and one that finds the build
     # there once it has the lock loads that one. The compile goes to a file of this shell's own, moved into place, so
@@ -49,14 +61,20 @@ shaccel_load() {
   enable -f "$so" subreaper stdb_rpc zygote_serve zygote_call \
     || { echo "conveyor: sh-accel: bash could not load $so: the builtins are not loaded" >&2; return 0; }
   enable -f "$so" jq 2> /dev/null || :
-  [ -z "${BASH_ENV:-}" ] || [ "$BASH_ENV" = "$self" ] || export CONVEYOR_SH_ACCEL_NEXT=$BASH_ENV
-  export CONVEYOR_SH_ACCEL_SO=$so BASH_ENV=$self
+  shaccel_export "$self" "$so" ''
+}
+# shaccel_export <this file> <build> <1 for --cached-only, or empty>: each bash this shell starts loads <build> through
+# this file (BASH_ENV), the BASH_ENV file it had kept to run after.
+shaccel_export() {
+  [ -z "${BASH_ENV:-}" ] || [ "$BASH_ENV" = "$1" ] || export CONVEYOR_SH_ACCEL_NEXT=$BASH_ENV
+  [ -z "$3" ] || export CONVEYOR_SH_ACCEL_CACHED_ONLY=1
+  export CONVEYOR_SH_ACCEL_SO=$2 BASH_ENV=$1
 }
 # The file BASH_ENV named before is sourced only where it came from the shell that started this one: the shell that
 # sets it here has run that file already, when it started.
 SHACCEL_NEXT=${CONVEYOR_SH_ACCEL_NEXT:-}
-shaccel_load
-unset -f shaccel_load
+shaccel_load "$@"
+unset -f shaccel_load shaccel_export
 # shellcheck disable=SC1090 # the BASH_ENV file this one took the place of
 [ -z "$SHACCEL_NEXT" ] || . "$SHACCEL_NEXT"
 unset SHACCEL_NEXT

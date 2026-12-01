@@ -97,7 +97,8 @@
 # keeps off for its CPU seconds) does not run at all, nor, of an engine case file, any of its cases. After a session changed the change
 # (the list's `changed` lines: the files whose content it changed), the tests those files select, picked as above (an
 # "all" area's file runs the whole engine test; a changed map runs what the map rule says), run too, whether or not
-# they passed before. After the change moved onto a newer main (the list's `main` lines: the files main changed since
+# they passed before; of such an engine case file, the cases the session changed since the tree the list's `tested`
+# line names (the tree last tested: rerunsince() keeps the `ok` lines of the file's other cases). After the change moved onto a newer main (the list's `main` lines: the files main changed since
 # the list was made), the tests those files select run too, only where the change's own selection holds them: a test
 # file it selects, of the engine's runner the cases both select. Each file such a run runs, and each file a first run
 # of the loop's test step runs (CONVEYOR_TEST_LOG set, no list), its log says why
@@ -152,7 +153,7 @@ NOCASE=${CONVEYOR_TEST_NOCASE:-}; unset CONVEYOR_TEST_NOCASE
 # The file the loop names for the test files this script adds for the change that no map, link or pass gives the loop
 # (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page, issue 1829, and those callersof gives), a line
 # `<file>` for a file to run whole or `<file><TAB><case>` for each case of it to run. The loop lists them
-# (conveyor/lib/testlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
+# (conveyor/lib/cardlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
 ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
 # The file the list mode makes when the coverage map chose its cases (cnarrow, below; CONVEYOR_TEST_NARROWED): the loop
 # then runs each file the list names past its cap (conveyor/lib/testlist.sh selfirst()); unset, as the list is.
@@ -646,8 +647,10 @@ linesof() {
 # by the engine (conveyor/lib/mainred.sh brokeby(), testlinks()) and committed by the main-red fix card. LINKS holds
 # one `<changed file><TAB><test file>` a line; a link whose test file no longer exists is dropped as it is read, and a
 # file that cannot be read links nothing. A key with a * links each file it matches, the * standing for any characters
-# but / (conveyor/tests/*.test.sh brings testcountrunner.test.sh for each case file: the owner, 2026-11-27), as the
-# engine reads it (conveyor/lib/testlist.sh linksto()). Each test file a link adds to a pick (an engine case file to the engine's
+# but / (conveyor/tests/*.test.sh brings testcountrunner.test.sh#casefnclash for each case file: the owner, 2026-11-27),
+# as the engine reads it (conveyor/lib/testlist.sh linksto()). A link `<case file>#<case>` names one case of an engine
+# case file, which runs alone (ccase); a link of another shape after the # links nothing, with an error that names it.
+# Each test file a link adds to a pick (an engine case file to the engine's
 # runner, as a changed one; a meta-runner by its pack mark, below) the log names: linked, `<test file><TAB><changed file>`.
 # The links are read as the engine reads them (conveyor/lib/testlist.sh linkslive(), by its conveyor/jq/linkslive.jq):
 # less each link to a test file that has a pass on record in the engine's state folder (testpasses.tsv), which the
@@ -663,7 +666,13 @@ livelinks() {
     || cat .conveyor/test-links.json 2>/dev/null
 }
 LINKS=$(livelinks | jq -r 'to_entries[] | .key as $k | .value | arrays[] | strings | "\($k)\t\(.)"' 2>/dev/null \
-  | while IFS=$'\t' read -r f t; do [ ! -f "$t" ] || printf '%s\t%s\n' "$f" "$t"; done)
+  | while IFS=$'\t' read -r f t; do [ ! -f "${t%%#*}" ] || printf '%s\t%s\n' "$f" "$t"; done)
+# linkcase <link> <its key> <changed file>: a link `<case file>#<case>` (LINKS) of the changed file, its case into
+# ccase and the link into linked; any other link with a # links nothing, and the error names it.
+linkcase() {
+  if [[ $1 =~ ^conveyor/tests/[^/]+\.test\.sh#([a-z0-9]+)$ ]]; then ccase[${BASH_REMATCH[1]}]=1; linked[${1%%#*}$'\t'$3]=1
+  else echo "test-changed: .conveyor/test-links.json: the link $1 of $2 is no <case file>#<case>: it links nothing" >&2; fi
+}
 declare -A linked=()
 # Test names that are no source file's beside them (<folder>/<name>): dashboard-view.* test the page in
 # .claude/dashboard, not dashboard.sh (owned).
@@ -903,7 +912,7 @@ lang != "sh" {
   s = ""
 }
 END { if (bad || q || inhd || lv != "") print "U" }'
-NOTEXT=; TXFROM=HEAD; TXTO=
+NOTEXT=; TXFROM=HEAD; TXTO=; CASEFROM=
 declare -A parse=()
 # needles <piece>...: what a test that checks one of these texts holds: a piece whole, or any 3 words of it in a row (a
 # test checks part of a message).
@@ -953,40 +962,10 @@ textonly() {
   parse[$f]=1
 }
 # CODE, an awk program (lang: sh, py, yml, js, css or html): the lines of a file that are not comment or blank lines, as
-# they are (commentonly). A comment line: in shell, Python and YAML a line that starts with `#` (never the #! first
-# line, nor a shell file's `# shellcheck` directive, which changes what the shellcheck of the run checks, nor its
-# `# timeout: <seconds>` line, the file's time limit that fileeach() (FILELIMIT) and conveyor.test.sh read); in JS and TS
-# a line that starts with `//` (not in CSS, where `//` is no comment and drops the next rule); in JS, TS and CSS a line
-# inside `/* */`, and in HTML inside `<!-- -->`, with nothing else on it. A line of a shell heredoc, of a Python triple-quoted string or of a JS template string
-# is data, and counted as code, though it starts with `#` or `//` or is blank. A block comment that opens after code on
-# a line is not followed: its next lines count as code. With keep, a comment or blank line is printed as one \001
-# character, so each line keeps its number (codehunks).
-CODE='function heredoc(x) {
-  x = $0; gsub(/<<</, "", x)
-  if (match(x, /<<-?[ \t]*[\047"\\]?[A-Za-z_0-9.-]+/)) { x = substr(x, RSTART, RLENGTH); hdt = (x ~ /^<<-/); sub(/^<<-?[ \t]*[\047"\\]?/, "", x); hd = x }
-}
-function blk(o, c, s, i) {
-  s = $0
-  while (1) {
-    if (inb) { i = index(s, c); if (!i) return 1; s = substr(s, i + length(c)); inb = 0; continue }
-    sub(/^[ \t]+/, "", s)
-    if (s == "" || (lang == "js" && substr(s, 1, 2) == "//")) return 1
-    if (substr(s, 1, length(o)) != o) return 0
-    s = substr(s, length(o) + 1); inb = 1
-  }
-}
-lang == "sh" && hd != "" { print; x = $0; if (hdt) sub(/^\t+/, "", x); if (x == hd) hd = ""; next }
-q != "" { print; x = $0; gsub(/\\./, "", x); if (gsub(q, "", x) % 2) q = ""; next }
-NR == 1 && /^#!/ { print; next }
-lang == "sh" && /^[ \t]*#[ \t]*shellcheck[ \t]/ { print; next }
-lang == "sh" && /^#[ \t]*timeout:[ \t]*[0-9]/ { print; next }
-lang ~ /^(sh|py|yml)$/ && /^[ \t]*(#|$)/ { if (keep) print "\001"; next }
-lang ~ /^(js|css)$/ && blk("/*", "*/") { if (keep) print "\001"; next }
-lang == "html" && blk("<!--", "-->") { if (keep) print "\001"; next }
-{ print; x = $0; gsub(/\\./, "", x)
-  if (lang == "sh") heredoc()
-  else if (lang == "py") { if (gsub(/"""/, "", x) % 2) q = "\"\"\""; else if (gsub(/\047\047\047/, "", x) % 2) q = "\047\047\047" }
-  else if (lang == "js" && gsub(/`/, "", x) % 2) q = "`" }'
+# they are (commentonly), with keep each comment or blank line as one \001 character (codehunks). It is the engine's
+# conveyor/lib/code.awk, which says what a comment line is; the engine reads it too (rerunsince(), #2140).
+CODE=$(cat "${BASH_SOURCE[0]%/*}/../conveyor/lib/code.awk") \
+  || { echo "test-changed: ${BASH_SOURCE[0]%/*}/../conveyor/lib/code.awk could not be read; nothing run"; exit 1; }
 # commentonly <file> (issue 640): when the change of <file> (TXFROM to TXTO, as textonly reads it) adds, removes or
 # edits its comment and blank lines alone (CODE the same both sides): it selects its linked tests alone (pick), and a
 # shell file's parse check (bash -n), and the run says so (conly). It fails, and pick goes on as for any change, for another file type
@@ -1064,14 +1043,15 @@ c != "" {
 }
 { print "S\t" $0 }
 END { if (!u && c != "") print "U" }'
-# casesof <case file>: when the change of <file> (TXFROM to TXTO, as textonly reads it) leaves its shared part (CASES)
+# casesof <case file>: when the change of <file> (TXFROM, or CASEFROM when set: the tree a run again's list last tested,
+# to TXTO, as textonly reads it) leaves its shared part (CASES)
 # the same but for comments and blanks (its code and texts, TEXT, the same both sides), its changed and added cases,
 # into ccase (a removed case runs nothing). It fails, and the file runs whole, when the file cannot be read either side,
 # CASES or TEXT cannot read it, or its shared part changed: a helper or setup line that the cases share.
 casesof() {
-  local f=$1 a b sa sb n
-  [ -n "$TXFROM" ] || return 1
-  a=$(git show "$TXFROM:$f" 2>/dev/null) && a=$(awk "$CASES" <<<"$a") || return 1
+  local f=$1 a b sa sb n x=${CASEFROM:-$TXFROM}
+  [ -n "$x" ] || return 1
+  a=$(git show "$x:$f" 2>/dev/null) && a=$(awk "$CASES" <<<"$a") || return 1
   if [ -n "$TXTO" ]; then b=$(git show "$TXTO:$f" 2>/dev/null) && b=$(awk "$CASES" <<<"$b") || return 1
   else b=$(awk "$CASES" "$f") || return 1; fi
   ! grep -qx U <<<"$a"$'\n'"$b" || return 1
@@ -1680,7 +1660,7 @@ for f; do
   [ -z "$LINKS" ] || [ -n "$NOTEXT" ] || while IFS=$'\t' read -r s t; do
     [ "$s" = "$f" ] || [ "$s" = "$of" ] || { [[ $s == *'*'* ]] && [ "$t" != "$f" ] \
       && [[ $f =~ ^$(sed 's/[.+?^${}()|[\]\\]/\\&/g; s/\*/[^\/]*/g' <<<"$s")$ ]]; } || continue
-    case $t in conveyor/tests/*.test.sh) [ -z "$helpers" ] || ! grep -qwF -f <(printf '%s\n' "$helpers") -- "$t" || continue ;; esac
+    case $t in *'#'*) linkcase "$t" "$s" "$f"; continue ;; conveyor/tests/*.test.sh) [ -z "$helpers" ] || ! grep -qwF -f <(printf '%s\n' "$helpers") -- "$t" || continue ;; esac
     case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
@@ -1978,7 +1958,10 @@ fi
 if [ -s "$RERUN" ]; then
   mapfile -t since < <(awk -F'\t' '$1 == "changed" {print $2}' "$RERUN")
   mapfile -t moved < <(awk -F'\t' '$1 == "main" {print $2}' "$RERUN")
-  [ ${#since[@]} = 0 ] || freshen "the card changed" '' "${since[@]}"
+  # An engine case file the session changed runs the cases changed since the tree last tested (the `tested` line), not
+  # since HEAD. Bug (#2140): a fix to 1 failing case ran the card's other changed cases, which had passed, and not it.
+  lasttree=$(awk -F'\t' '$1 == "tested" {print $2; exit}' "$RERUN")
+  [ ${#since[@]} = 0 ] || CASEFROM=$lasttree freshen "the card changed" '' "${since[@]}"
   [ ${#moved[@]} = 0 ] || freshen "main changed" 1 "${moved[@]}"
   run=(); for t in "${!full[@]}"; do run[$t]=1; done; cases=$fullcases
 fi
@@ -2016,10 +1999,11 @@ if [ -s "$RERUN" ]; then
   done < "$RERUN"
   sel=$cases; [ -z "$again" ] || cases=$again
   # Cases of the runner that passed in a run of it that did not (one killed part-way, after or before a case failed):
-  # the rest of its selection runs, not only the cases that failed.
+  # the rest of its selection runs, not only the cases that failed, and the cases that failed too. Bug (#2140): a fix
+  # whose list kept the `ok` lines of the selection's every case skipped its failed cases outside the selection.
   oks=$(awk -F'\t' '$1 == "ok" && $2 == "conveyor/conveyor.test.sh" {print $3}' "$RERUN")
   if [ -n "$oks" ] && [ -z "$rpass" ] && [ -n "${run[conveyor/conveyor.test.sh]:-}" ]; then
-    left=$(tr ' ' '\n' <<<"${sel:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' conveyor/tests/*.test.sh)}" | grep . | grep -vFxf <(echo "$oks") | sort -u | tr '\n' ' ')
+    left=$(tr ' ' '\n' <<<"${sel:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' conveyor/tests/*.test.sh)} $again" | grep . | grep -vFxf <(echo "$oks") | sort -u | tr '\n' ' ')
     if [ -n "$left" ]; then cases=$left; else unset "run[conveyor/conveyor.test.sh]"; fi
   fi
   [ -n "$first" ] || for t in "${!run[@]}"; do

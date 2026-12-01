@@ -329,7 +329,11 @@ If the change adds or changes no test file, the card runs 5 of the test files li
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
 With or without a test file in the change, the card also runs each test file that `.conveyor/test-links.json` links
-to a changed file. It runs each such file whole. With a test file in the change, such a file takes none of the 5
+to a changed file. It runs each such file whole. A link can also name one case of a test file, as
+`"<test file>#<case>"`, with a case name of letters, digits, `_` and `-`. The card then runs only that case of the
+file, together with the cases of the file that the card changes. If another link names the same file without a case,
+the file runs whole. Conveyor ignores a link with any other text after the `#` and gives an error that names that
+link. With a test file in the change, such a file takes none of the 5
 places: it runs past them. With no test file in the change, such a file takes one of the 5 places, after the files
 that `test.command` lists when the pack sets `test.changed`. Each one that the 5 leave out runs past them, and the
 card's test step says how many of them ran past the 5.

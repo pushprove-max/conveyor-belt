@@ -245,19 +245,41 @@ Make each file pass in the pre-push hook on a busy machine, or remove it.
   jq -cn --argjson i "$(printf '%s\n' "${iss[@]}" | jq -cs 'unique')" '{files: $ARGS.positional, issues: $i}' --args "$@"
   return $rc
 }
+# The test files the run in <worktree> reported ok without running them (#2139), a JSON array: each a line
+# `-- ok <file> (cached)` of its output (<worktree>.test) or its logs (testlogs()) names (a pass the test cache kept:
+# fullcache.sh fullkept()), and each whose own run said it selected no test: the first `TESTRUN files=<n>` line of
+# the output after the file's `== <file>` line, and before its end line (`-- ok|FAIL|timeout|notrun <file>`), has n 0
+# (as `no test touches this change` runs print it, the count a file's own run prints: fileeach()). Such a file passed
+# nothing: no pass of it counts for the flaky-test record (flakyrun(), mainprobe()'s mp for flakycard()). [] when
+# nothing can be read.
+okempty() { # <worktree>
+  local l=()
+  mapfile -t l < <(testlogs "$1")
+  [ ! -f "$1.test" ] || l=("$1.test" "${l[@]}") # mawk stops at a file it cannot open
+  [ ${#l[@]} != 0 ] || { echo '[]'; return 0; }
+  awk -v out="$1.test" 'FNR == 1 { cur = "" }
+    FILENAME == out && /^== / { cur = substr($0, 4); seen = 0; next }
+    FILENAME == out && cur != "" && !seen && /^TESTRUN files=[0-9]+( |$)/ { seen = 1; n = $2; sub(/^files=/, "", n); if (n + 0 == 0) print cur; next }
+    /^-- (ok|FAIL|timeout|notrun) / { f = $0; sub(/^-- [^ ]+ /, "", f); if ($2 == "ok" && sub(/ \(cached\)$/, "", f)) print f; else if (f == cur) cur = "" }' \
+    "${l[@]}" 2>/dev/null | jq -cRn '[inputs | select(. != "")] | unique' 2>/dev/null || echo '[]'
+}
 # A card's test run that passed on re-run (<worktree>.first), recorded by tests() as it ends: one entry for each case
 # that had not passed, the card its source (the worktree's name; its issue the number that ends it, none for 0:
 # lib/pick.sh). A run again that failed, given its failures (testfails()), adds only the cases that passed in it (PASSEDAGAIN): their
-# file passed, or the case printed ok; a case it did not run, or that failed again, is no entry. A batch's run in the
+# file passed, or the case printed ok; a case it did not run, or that failed again, is no entry. Nor, either way, is a
+# case of a file the run again reported ok without running it (okempty(): #2139). A batch's run in the
 # card's worktree is the card's. A failure here is said and leaves the card as it is.
 flakyrun() { # <worktree> [testfails() of the run again, when it failed]
-  local e c=${1##*/} n
+  local e c=${1##*/} n z
   n=${c##*-}; [[ $n =~ ^[1-9][0-9]*$ ]] || n=null # a main-red fix card or a land-branch card ends in -0: no issue
+  z=$(okempty "$1")
+  # A unit is `<file>` or `<file>: <case>`: one of a file in $z is left out.
+  local nz='select(. as $u | any($z[]; $u == . or ($u | startswith(. + ": "))) | not)'
   if [ $# -ge 2 ]; then
     # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
-    e=$(jq -ce --arg c "$c" --argjson n "$n" --slurpfile l <(printf '%s' "${2:-null}") "$NOTPASSED$PASSEDAGAIN"'$l[0] as $l | [passedagain($l)[] | {case: ., card: $c, issue: $n}] | select(length > 0)' "$1.first" 2>/dev/null) || return 0
+    e=$(jq -ce --arg c "$c" --argjson n "$n" --argjson z "$z" --slurpfile l <(printf '%s' "${2:-null}") "$NOTPASSED$PASSEDAGAIN"'$l[0] as $l | [passedagain($l)[] | '"$nz"' | {case: ., card: $c, issue: $n}] | select(length > 0)' "$1.first" 2>/dev/null) || return 0
   else
-    e=$(jq -ce --arg c "$c" --argjson n "$n" "$NOTPASSED"'[notpassed[] | {case: ., card: $c, issue: $n}] | select(length > 0)' "$1.first" 2>/dev/null) || return 0
+    e=$(jq -ce --arg c "$c" --argjson n "$n" --argjson z "$z" "$NOTPASSED"'[notpassed[] | '"$nz"' | {case: ., card: $c, issue: $n}] | select(length > 0)' "$1.first" 2>/dev/null) || return 0
   fi
   flaky "$c" "$e" || echo "conveyor: card $c: its flaky-test entries were not all recorded" >&2
 }
@@ -265,7 +287,8 @@ flakyrun() { # <worktree> [testfails() of the run again, when it failed]
 # (mainred.sh verdicts()) and was never a flaky entry, however many cards it failed in. Each such case adds one entry,
 # the card its source: its verdict card, and main's run at <main's commit> names it passed (mainprobe() mp: its file
 # passed, for a unit naming no case; the case printed ok, for a case), so a case main's run did not run (not started
-# for want of room: testfails() host; a case its file does not hold) adds none; a file the card's change (staged in
+# for want of room: testfails() host; a case its file does not hold; a file it reported ok without running it:
+# okempty(), #2139) adds none; a file the card's change (staged in
 # <worktree>) adds, edits, renames or deletes is the card's own, and adds none, as does every case when the change
 # cannot be read. A file the step's time limit stopped in the card's last run (<last run>: testfails() stopped and
 # timeout) adds none either, unless NOTPASSED names it for that run (failed with no case, or stopped by its own limit:

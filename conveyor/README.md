@@ -769,7 +769,11 @@ card's staged change as it was is followed by a run of only the cases that had n
 A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
 last run (failed, killed or timed out) and the tests the command selects for the files the session changed: the files
 whose content differs between the staged change last tested and the staged change now (the two trees are compared,
-not the two patches, so a whitespace edit counts). Every other case that passed in the last run is not run again and
+not the two patches). A change to only comments, blank lines, trailing spaces or indentation in a `.sh`, `.js`,
+`.mjs` or `.py` file does not count: the passes of the tests that read that file stay, and those tests do not run
+again. In any other file type, any edit counts. When the session edits only the bodies of some cases in a test file
+that had a failed case, only those cases and the failed ones run again. The file's other passed cases stay passed. An
+edit outside the cases, such as a helper, runs the whole file again. Every other case that passed in the last run is not run again and
 counts as passed. Each run has the same time limit.
 
 A run after the card's change moved onto a newer main (merged there, or rebuilt there by a session, or a retried
@@ -866,8 +870,9 @@ failure gets a verdict:
   `.txt`, `.rst`). It does not ignore a document that the case's test file names, or that the test map or
   `.conveyor/test-links.json` links to that file. If two or more commits stay, Conveyor cannot tell which one broke the
   case, and names none. For a named landing, the case's entry keeps a link from each file that landing changed to the
-  case's test file, and the fix card stages those links in `.conveyor/test-links.json`
-  (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix.
+  case's test file. If the test file's last pass read some of those files, or the test map links some of them to it,
+  only those get a link. A document (`.md`) gets a link only if that last pass read it. The fix card stages those links
+  in `.conveyor/test-links.json` (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix.
   From then on, a card that changes a linked file runs its linked test files too (a whole-only file in its card
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
@@ -961,8 +966,9 @@ line `ok <case>` says it passed (a file killed part-way), and `fail<TAB><file><T
 A command that reads it runs no file it lists as passed; of a file it names passed cases of, the rest of its cases;
 of a file it names only failed cases of, only those cases; a file it does not name (one that failed naming no case, never finished or never
 began) runs whole. After a session changed the staged change, the file also has a line `changed<TAB><file>` for each
-file the session changed: the command runs the tests it selects for those files too, whether or not they passed, and
-says in its log how many cases of its selection it kept as passed and did not run (`TESTRUN kept=<n>`; the test line's
+file the session changed, and a line `tested<TAB><tree>` that names the tree of the change it last tested. The
+command runs the tests it selects for those files too, whether or not they passed. Of a test file the session changed,
+it can run only the cases that changed since that tree. The command also says in its log how many cases of its selection it kept as passed and did not run (`TESTRUN kept=<n>`; the test line's
 `selected.kept`). When the pack sets `test.changed` and the list has a `changed` or `main` line, the step first runs
 `test.command` once with `CONVEYOR_TEST_LIST` (the file it writes the selected test files to, one a line),
 `CONVEYOR_TEST_RERUN`, `CONVEYOR_TEST_FILELIST` and `CONVEYOR_TEST_CASES` (the cases the card named of each file, as
@@ -1033,7 +1039,8 @@ gives only the card's own files. A change with none runs at most 5 of the test f
 way, each test file that `.conveyor/test-links.json` links to a changed file also runs, whole, and the note says how
 many of them ran past the 5. A link to a test file that has a pass on record with the files it read is not used:
 that test file runs when its last pass read a file that the change touches. A link between two engine files is always
-used. When the
+used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
+the test cache reads, are also always used. When the
 pack sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list.
 When the list leaves out a linked file, all the files on it run, also past the 5 and also a file that is not linked.
 When the list keeps every linked file, 5 of them run. But when the command also makes the file
@@ -1047,7 +1054,13 @@ Then the files that failed most recently run. A change with no linked test file 
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
 line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map" or "name", "age": <commits>}` (`age`, the
-commits the made test map is behind, only with one). The Board shows it with the test step (`changed: 7 files (map)
+commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
+reason it is on the list. The reason is `own` (a test file of the change), `link:<key>` (the key in
+`.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
+`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<src>`
+(the test map gives it to `<src>`; with no map entry, `<src>` is the first changed file that is not a test file) or
+`rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
+given. The Board shows it with the test step (`changed: 7 files (map)
 · map 12 commits old`, `changed: 7 files (by name)`); `/units` shows `changed: 7 files`. Before each push, the loop
 runs the test files the test map and the links give each landing since the last push, each alone, once a commit,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
@@ -1284,7 +1297,12 @@ of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to
 file. A whole run of the engine's runner loads every case file, and every case loads every library file, so a pass of a
 case file can read all of them. A run of one case file loads only that file, `conveyor/tests/lib.sh` and the
 `conveyor/tests/helpers/*.sh` files it names. The test map gives a card the case files of a library file. A test file that is not an engine case
-file and read the changed file still gets on the list. A file that the change adds or deletes changes only the folder
+file and read the changed file still gets on the list, unless the changed file is a test file too (a path that ends
+`.test.sh`, `.test.mjs` or `.test.py`): a change to one test file adds no other test file through the cache. The test
+map and the test links give a card the tests of a test file. A kept pass that names more inputs than half the files
+that the repository tracks (and more than `TESTCACHE_WHOLE` in `lib/testcache.sh`) adds no test file at all: such a
+test file reads most of the repository, and it would get on every card's list. The card's test log, and the log of the test run
+before a push, name such a pass with a `conveyor: <file> read <n> paths` line. A file that the change adds or deletes changes only the folder
 that holds it, not the folders above it. The test map and the test
 links still give the tests that have no kept pass. Each
 other file on the card's list gets a `TESTRUN why` line that tells why it runs: its inputs changed since its last
@@ -1619,8 +1637,33 @@ that names the commands and the engine's own `conveyor.sh lint`. With that secti
 exact lint command line to `<worktree>.briefs/lint.cmd`; the file is removed when the brief has no `# Lint` section,
 and goes with the card's briefs folder.
 
-`card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh` as
-the blocking PreToolUse hooks are. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
+The card's settings file runs each hook marked `onFailure: block` so that a hook that fails to run refuses the call
+and names itself. The blocking `PreToolUse` hooks of one matcher group run as one hook, `guard-dispatch.sh`: it reads
+the call once and runs each hook of the group in the group's order, in one process, and a call that passes makes no
+temporary file. The first hook that refuses the call (exit 2, or a JSON answer that blocks, denies or stops) ends the
+run, and its answer goes to the session as it is. When all the hooks allow the call, their JSON answers become one
+answer. When two hooks each rewrite the call, the call is refused. A hook that crashes, runs past its `timeout` or is
+missing refuses the call as `guardrun.sh` does: the same message, the same `<hook>\t<why>` line in
+`<worktree>.guardfail`, and on the second failure of that hook the session stops (`"continue": false` and the deny)
+and the card blocks. Each `Stop` hook runs behind `guardrun.sh`, one hook at a time. The `timeout` that Claude Code gets
+for the dispatcher is the sum of its hooks' timeouts, plus 10 seconds for each hook, so the dispatcher ends a hook
+that hangs before Claude Code does.
+
+The dispatcher does not start five of the generic hooks on a call that the hook's own first check lets pass:
+`git-safety.sh` when the command has no `git`, `machine-service-guard.sh` when it has no `systemctl`,
+`adversarial-review-gate.sh` when it has no `deploy.sh`, `dependency-addition-guard.sh` when a Bash command names no
+`npm`, `yarn`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
+`ruling-cite-gate.sh` when an edit's absolute path has no `.claude`, no `..` and no symlink on the way. Quotes and
+backslashes in the command do not hide a word. A hook is skipped only when its command is the one the card's settings
+write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A call that is not one JSON object with a
+string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
+`file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
+
+When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, the dispatcher and each bash hook it
+starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
+build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
+
+`card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
 names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
 output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has
@@ -1669,7 +1712,9 @@ printed `ok`); a case that failed again, or did not run, adds none from that run
 (it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
 printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A file
 that only the Test step's time limit stopped in the card's last run adds no entry: that stop is not a failure. A file
-that its own time limit stopped is a failure, and adds an entry as above. A later fix
+that its own time limit stopped is a failure, and adds an entry as above. A file that a run again or the run on main
+shows as `ok` but did not run passed nothing, so it adds no entry. This is a file with the line `-- ok <file> (cached)`,
+or a file whose own run printed `TESTRUN files=0` (it selected no test). A later fix
 round of the same card adds no second entry.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue
@@ -2504,6 +2549,40 @@ in view; with motion off nothing glides and the belts stand still.
 It draws with three.js 0.170.0 (MIT), vendored in `.claude/dashboard/vendor/three/` with its licence and each
 file's sha256 in the README there, and fetched only when the panel is first shown: the page loads nothing from another
 site.
+
+## The shim's cache
+
+Each plugin hook and command runs through `shim.sh`, which finds the engine commit of the project and runs the path
+from that commit's install. The shim keeps what it found for 30 seconds in a cache file, so a hook that runs again in
+that time does not read the pack or the engine record with `jq`. Each checkout has its own cache file. A lane of a
+checkout (`CONVEYOR_LANE`, or a fast lane with its push refusal) reads the main checkout's pack, and has its own file
+too. The files are in the folder `conveyor-shim.<uid>` in `/dev/shm`, or in `TMPDIR` (else `/tmp`) where there is no
+`/dev/shm`, as on macOS. The shim uses that folder only when your user owns it and no other user can write in it.
+
+The shim does not use a cache file in these cases, and finds the commit again:
+
+- `.conveyor/project.json` or `.git/conveyor-engine.json` changed after the cache file was written.
+- The install of the commit in the cache file is gone.
+- The cache file is 30 seconds old.
+
+The hooks of a Foreman session start (`CONVEYOR_PIN`) do not use the cache. A project that follows the plugin's
+`main` still starts a take in the background at most once a minute when the shim uses the cache.
+
+Each tool call and each prompt runs the hook `waiter.sh --check`, which starts the Foreman's waiter again when it is
+down. The shim ends this hook before it finds the commit, with no `jq` and no engine run, in these cases:
+
+- No Foreman claim marked the session, and the session is not the launcher's (`CONVEYOR_FOREMAN=1`). The launcher's
+  session is the Foreman before it has a mark, so its hook goes on.
+- The Foreman's folder has no mark (`session`), and the session is not the launcher's.
+- The mark names no session, or names a session other than the `session_id` at the start of the hook's input.
+- A waiter holds `waiter.lock`, and the session process that `waiter.pid` names is alive.
+
+The shim reads the session from the `session_id` at the start of the hook's input. It finds the Foreman's folder in
+`CONVEYOR_FOREMAN_DIR`. Else it reads the session's file in `conveyor/foreman-marks` under `XDG_STATE_HOME` (by
+default `~/.local/state`). Each Foreman claim writes this file with the folder it marks, and a later claim or
+`/conveyor-belt:foreman off` removes it. A session marked by an older engine gets its file at its next waiter run,
+at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, which starts a waiter when
+`waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
 ## Foreman
 

@@ -96,7 +96,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     # never of a file whose run failed (a `fail` line in <worktree>.rerun), though its log has `-- ok` for it: a check
     # of the command after its tests (mapcheck, .conveyor/test-changed.sh) can fail the file alone.
     { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
-    cachekeep "$wt" 2>/dev/null || :
+    cachekeep "$wt" "$wt.log" 2>/dev/null || :
     for f in "${bad[@]}"; do
       by=''
       for ((i = ${#lands[@]} - 1; i >= 0; i--)); do

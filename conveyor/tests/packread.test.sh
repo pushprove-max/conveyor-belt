@@ -6,6 +6,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -19,7 +20,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # own, on an engine copy of its own (packread_start), so they run side by side.
 packread_start() { # <issue>: a main with that one issue, the engine copied to $E (eng), the good pack kept
   setup "[$(issue "$1" 2026-01-01)]"
-  E=$T/$CASE/eng; mkdir -p "$E"; cp -r "$SRC"/* "$E/"; rm -rf "$E/state"; ln -s "$SRC/../.claude" "$T/$CASE/.claude"
+  E=$T/$CASE/eng; copy_engine "$E" --with-tests; ln -s "$SRC/../.claude" "$T/$CASE/.claude"
   eng() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$E/conveyor.sh" "$@"; }
   P=$R/.conveyor/project.json; S=$E/schema/pack.schema.json; cp "$P" "$STUB/pack.good"
   for i in 1 2; do echo "$GO" > "$STUB/review.$i"; done

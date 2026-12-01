@@ -216,12 +216,16 @@ build still fails, the blocked line names the cause in its `class`: `stall`, `ap
 
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
 hook that `onFailure: block` marks (all the guards of Conveyor, and each guard of `.conveyor/hooks.json` with that
-field) runs behind Conveyor's guard runner. When such a guard fails to run, the runner refuses the call. The text that
+field) runs behind Conveyor's guard dispatcher (`guard-dispatch.sh`). The guards of one tool run one after another, and the first guard that
+refuses the call stops the guards after it. When such a guard fails to run, the dispatcher refuses the call. The text that
 the session sees names the guard and the cause:
 
 - it crashed: the exit code and the last error line, for example `the guard git-safety.sh failed to run: it crashed with exit 1: <error>`;
 - it ran past its time-out (the hook's `timeout` setting);
 - its file is missing.
+
+Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
+no `git`. Each guard of `.conveyor/hooks.json` always runs.
 
 When the same guard fails a second time in one session, the session stops at once and the card blocks. The reason
 names the guard and the cause, for example `build: guard git-safety.sh is failing: it crashed with exit 1: <error>`. The card

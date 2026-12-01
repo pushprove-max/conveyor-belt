@@ -14,9 +14,9 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t
 unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILE CONVEYOR_TEST_FILELIST BASH_ENV CONVEYOR_TEST_RERUN
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/lib" "$R/conveyor/tests" "$R/conveyor/unit"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
-cp "$ROOT/conveyor/lib/portable.sh" "$R/conveyor/lib/"
+cp "$ROOT/conveyor/lib/portable.sh" "$ROOT/conveyor/lib/code.awk" "$R/conveyor/lib/"
 cp "$ROOT/conveyor/unit/unit.sh" "$ROOT/conveyor/unit/portable.unit.sh" "$R/conveyor/unit/"
-printf '%s\n' '{"outside": "conveyor/unit/"}' '{"area": "a", "file": "conveyor/lib/portable.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
+printf '%s\n' '{"outside": "conveyor/unit/"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/portable.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - could not make the scratch repository"; exit 1; }
 fails=0

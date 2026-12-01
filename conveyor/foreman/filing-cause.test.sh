@@ -15,15 +15,18 @@ B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
 unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
-# case_ <name>: a project alpha and a host file naming it; every record command is noted in calls.
+# case_ <name>: a project alpha and a host file naming it; every record command is noted in calls. alpha is a copy of
+# the empty checkout made once below (ALPHA, by tpl_init, with no global git config), not a git init of its own.
 case_() {
   T=$B/$1 M=$B/$1/alpha CASE=$1
   export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
   export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && cp -a "$ALPHA" "$M" \
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+. "$SRC/tests/tplgit-helper.sh"
+ALPHA=$B/.alpha; tpl_init "$ALPHA" ||{ echo "FAIL: the checkout alpha was not made" >&2; exit 1; }
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
 hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
 refused() { # <command>: the refusal says what the Cause section holds
@@ -677,18 +680,36 @@ jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecisionReason | conta
 
 # Bug: a card that changed only no_cause did not run this file. The Foreman folder is outside the engine's area map and
 # no test is named after foreman.sh, so only its test links chose this file, one of six, and a card's Test step runs
-# five (CARDLINKED): the cap left it out. The case stages a change to no_cause in a copy of this checkout and asks the
-# engine for the card's list as its Test step does (testsel narrow, then testcap with CARDLINKED; neither runs a
+# five (CARDLINKED): the cap left it out. The case stages a change to no_cause in a copy of the files of this checkout
+# that the list reads (below) and asks the engine for the card's list as its Test step does (testsel narrow, then testcap with CARDLINKED; neither runs a
 # test): the list comes from the links, the name lookup and the cap together, which the link text alone does not show.
 # It then asks the project's selector (.conveyor/test-changed.sh) for its list of the same change.
 t_linked() {
 CASE=linked
-local root W=$B/linked R=$B/linked/r f
+local root W=$B/linked R=$B/linked/r f=conveyor/foreman/filing-cause.sh p t
 root=$(cd "$SRC/../.." && pwd -P)
-f=$(cd "$root" && grep -l '^no_cause()' conveyor/foreman/*.sh)
-[ -n "$f" ] || fail "no file under conveyor/foreman/ defines no_cause()"
-mkdir -p "$R" "$W/home" && git -C "$root" ls-files -z | while IFS= read -r -d '' p; do [ ! -e "$root/$p" ] || printf '%s\0' "$p"; done \
-  | tar -C "$root" --null -T - -cf - | tar -C "$R" -xf - || fail "the checkout was not copied"
+grep -q '^no_cause()' "$root/$f" || fail "$f no longer defines no_cause(): name the file that does here"
+# The copy holds only the files the engine and the project's selector read for this change, not the whole checkout: a
+# test run traces what each test file reads (.conveyor/test-changed.sh inputsof), and a whole copy named every file of
+# the checkout an input, so a change to any file ran this one. A file the engine comes to read is added here; the
+# error the list then gives names it. The test files of the name lookup are only listed, never read: each is an empty
+# file of its name, so the copy reads none of them.
+for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/{control-defaults.json,code.awk} .conveyor/funcs.awk \
+  conveyor/lib/{agy,archive,areas,attempts,benefit,bugproof,card,cardland,cardlanes,cardlist,claim,claudelast,contract}.sh \
+  conveyor/lib/{control,donewhen,dwwhy,failat,fileeach,flaky,followups,fufile,fullcache,fulltest,ghlimit,gitkeep,grow}.sh \
+  conveyor/lib/{heals,healsharmbatch,healslist,healspos,install,issueform,issues,lane,limitcut,lint,loadfactor,machine}.sh \
+  conveyor/lib/{mainred,modelpick,needsask,pack,packread,partwait,paths,pick,portable,prompts,push,pushrun,records}.sh \
+  conveyor/lib/{redfix,relfix,repeats,review,run,serena,session,slices,slots,speedproof,standing,survey,testaction}.sh \
+  conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
+  conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
+  conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
+  conveyor/foreman/filing-{cause,cause-case,cause-rest,donewhen,escape,exceptions}.sh \
+  .conveyor/{engine-areas.json,project.json,test-links.json} \
+  .conveyor/{lint-shell,no-browser-tests,no-records-split,test-changed,test-full,test-lint}.sh; do
+  mkdir -p "$R/${p%/*}" && cp -p "$root/$p" "$R/$p" || fail "$p was not copied from the checkout"
+done
+for t in "$root"/conveyor/foreman/filing-cause*.test.sh; do : > "$R/${t#"$root/"}" || fail "${t#"$root/"} was not made in the copy"; done
+mkdir -p "$W/home"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm base \
   || fail "the copy was not committed"
 sed 's/^no_cause() {/no_cause() { :;/' "$R/$f" > "$W/f.tmp" && mv "$W/f.tmp" "$R/$f" && git -C "$R" add -A || fail "no_cause was not changed"
@@ -735,8 +756,23 @@ for mb in '# Café|7|' $'# Café é\nx|10|\nx'; do
   [ "$(sort -u "$s/locale")" = C ] || fail "uncommented, called in C.UTF-8, ran awk in LC_ALL '$(sort -u "$s/locale" | tr '\n' ' ')', not C only; command: $cmd"
 done
 }
+# Bug caught: the empty checkout this file and foreman-session.test.sh make once (tpl_init), before any case sets its
+# scratch HOME, read the build user's git config: its init.defaultBranch named the branch, its init.templateDir filled
+# .git. Planted as ~/.gitconfig and $XDG_CONFIG_HOME/git/config, and as the GIT_CONFIG_GLOBAL the test step sets.
+t_tplhome() {
+CASE=tplhome; local h=$B/tplhome how
+mkdir -p "$h/xdg/git" "$h/tpl" && : > "$h/tpl/host-marker" && git config -f "$h/.gitconfig" init.defaultBranch host-home \
+  && git config -f "$h/xdg/git/config" init.templateDir "$h/tpl" && git config -f "$h/global.gitconfig" init.defaultBranch host-global \
+  && git config -f "$h/global.gitconfig" init.templateDir "$h/tpl" || fail "the planted git config was not made"
+for how in home global; do
+  if [ "$how" = home ]; then (unset GIT_CONFIG_GLOBAL; HOME=$h XDG_CONFIG_HOME=$h/xdg tpl_init "$h/$how")
+  else GIT_CONFIG_GLOBAL=$h/global.gitconfig tpl_init "$h/$how"; fi || fail "tpl_init failed under the planted $how config"
+  [ ! -e "$h/$how/.git/host-marker" ] && ! grep -q host- "$h/$how/.git/HEAD" \
+    || fail "tpl_init read the planted $how config (init.defaultBranch host-$how, init.templateDir $h/tpl): HEAD $(cat "$h/$how/.git/HEAD"), marker $(ls "$h/$how/.git/host-marker" 2>&1)"
+done
+}
 
-cases=(what heading list quote fence bug new benefit apifield design two closer catbody linked mbcomment)
+cases=(what heading list quote fence bug new benefit apifield design two closer catbody linked mbcomment tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

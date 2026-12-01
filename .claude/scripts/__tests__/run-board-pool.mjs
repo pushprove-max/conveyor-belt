@@ -6,7 +6,7 @@
 // `-- FAIL <file>`, then reads the next path. It ends at the end of its stdin.
 // A file with a line `const <name> = cases(import.meta.url);` of its own, and that names node:test nowhere, has
 // its cases register with cases() (dashboard-view.helpers.mjs): it runs on the pool's worker
-// threads, 12 to 16 by the machine's cores, side by side as cases() runs them in a file's own process. A thread starts
+// threads, as many as poolSize() gives (below), side by side as cases() runs them in a file's own process. A thread starts
 // when a file first has a case for it and is kept for the next files, so jsdom loads once a thread, not once a file.
 // After each file every thread closes each page (a JSDOM) the file made and removes each global the file added, so no
 // file sees the DOM state of another; a global that cannot be removed fails the file. Each case's result is printed
@@ -26,6 +26,18 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+
+// poolSize(cores, mem, given) -- the pool's thread count: the machine's cores, and one thread for each 2 GB of its
+// memory (a thread's heap is capped at 1 GB, and jsdom's pages need about as much again), 2 at least and 16 at most.
+// `given`, the value of CONVEYOR_WORKER_THREADS when it is set, is the count instead: a whole number from 1, or the
+// pool does not start. The pool runs as a program; a test imports this file for this function only.
+export const poolSize = (cores, mem, given) => {
+  if (given !== undefined && given !== '') {
+    if (!/^[1-9]\d{0,3}$/.test(given)) throw new Error(`run-board-pool: CONVEYOR_WORKER_THREADS is "${given}", not a whole number from 1 to 9999`);
+    return Number(given);
+  }
+  return Math.min(16, cores, Math.max(2, Math.floor(mem / (2 * 1024 ** 3))));
+};
 
 // The URL a file's cases are kept under: its import.meta.url, the real path's.
 const urlOf = (file) => pathToFileURL(fs.realpathSync(path.resolve(file))).href;
@@ -73,12 +85,12 @@ if (!isMainThread) {
       sendFailure(parentPort, e, { ms: performance.now() - t0, said: taken() });
     }
   });
-} else {
+} else if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   // The Board's time zone, which the helpers set in process.env.TZ on import: set here, in the process's main thread,
   // before any thread starts. A thread's process.env is its own copy, and TZ set there leaves the zone of the process,
   // and so of its threads, as it was.
   await import('./dashboard-view.helpers.mjs');
-  const SIZE = Math.min(16, Math.max(12, os.availableParallelism()));
+  const SIZE = poolSize(os.availableParallelism(), os.totalmem(), process.env.CONVEYOR_WORKER_THREADS);
   const out = (line) => process.stdout.write(`${line}\n`);
   const show = (said) => { if (said) process.stdout.write(said.endsWith('\n') ? said : `${said}\n`); };
   const threads = [];

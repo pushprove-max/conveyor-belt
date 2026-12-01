@@ -122,8 +122,12 @@ test('every project: the Rules list shows every open issue with its state; block
   assert.deepEqual(rows(w).map((r) => r[0]), [42, 41, 43], 'oldest first');
   const u = new URL(w.location.href).searchParams;
   assert.deepEqual([u.get('repo'), u.get('istate'), u.get('isort')], ['widgetshop', 'blocked', 'age'], 'kept in the address with the project');
+  // Bug: the direction turned the age groups round (Ascending was newest first). The direction is the number order
+  // inside a group, so by age it is oldest first in both directions.
   choose(w, listP(w),'idir', 'asc');
-  assert.deepEqual(rows(w).map((r) => r[0]), [43, 41, 42]);
+  assert.deepEqual(rows(w).map((r) => r[0]), [42, 41, 43], 'oldest first on Ascending');
+  choose(w, listP(w),'idir', 'desc');
+  assert.deepEqual(rows(w).map((r) => r[0]), [42, 41, 43], 'oldest first on Descending too');
   // Filters by priority, area and label, and the search by number or title.
   choose(w, listP(w),'istate', '');
   choose(w, listP(w),'iarea', 'shop:pay');
@@ -137,6 +141,46 @@ test('every project: the Rules list shows every open issue with its state; block
   choose(w, listP(w),'iprio', '');
   const s = act(listP(w), 'iq'); s.value = 'widget'; s.dispatchEvent(new w.Event('input'));
   assert.deepEqual(rows(w).map((r) => r[0]).sort((a, b) => a - b), [44, 46, 49]);
+});
+
+// Bug: Descending listed P3 before P0, and inside a priority the oldest issue stayed first, so the newest issues could
+// not be put at the top. The groups keep P0 to P3; the direction is the issue number order inside each one.
+test('All open issues: Priority keeps P0 to P3 and the direction sets the number order inside each; Number follows the direction', () => {
+  const w = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
+  deliver(w, two());
+  const order = () => rows(w).map((r) => r[0]);
+  assert.deepEqual(order(), [43, 41, 46, 5, 42, 44, 47, 48, 45, 49], 'Priority, Ascending: P0 to P3, the lowest number first in each');
+  choose(w, listP(w), 'idir', 'desc');
+  assert.deepEqual(order(), [43, 46, 41, 48, 47, 44, 42, 5, 49, 45], 'Priority, Descending: P0 to P3, the highest number first in each');
+  choose(w, listP(w), 'isort', 'number');
+  assert.deepEqual(order(), [5, 41, 42, 43, 44, 45, 46, 47, 48, 49], 'Number, Ascending (a new sort starts Ascending): the lowest first');
+  choose(w, listP(w), 'idir', 'desc');
+  assert.deepEqual(order(), [49, 48, 47, 46, 45, 44, 43, 42, 41, 5], 'Number, Descending: the highest first');
+});
+
+// Bugs: Age started Descending (a new sort must start Ascending), and Descending turned the Area, State and Opened by
+// groups round, or left the rows of one group (#44 and #47, the same age) lowest number first.
+test('All open issues: Age starts Ascending, and Descending keeps the Age, Area, State and Opened by groups and reverses the numbers inside each', () => {
+  const w = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
+  const d = two();
+  const by = { 41: 'outside', 42: 'collaborator', 43: 'you', 44: 'outside', 45: 'collaborator' };
+  for (const x of d.panels.rules.data.others.widgetshop.open.issues) {
+    if (x.issue === 44 || x.issue === 47) x.created = day(30);
+    if (by[x.issue]) x.by = { login: `u${x.issue}`, role: by[x.issue], pastContributor: false };
+  }
+  deliver(w, d);
+  const order = () => rows(w).map((r) => r[0]);
+  const both = (sort, asc, desc) => {
+    choose(w, listP(w), 'isort', sort);
+    assert.equal(new URL(w.location.href).searchParams.get('idir'), null, `${sort}: a new sort sets no direction`);
+    assert.deepEqual(order(), asc, `${sort}, the default (Ascending)`);
+    choose(w, listP(w), 'idir', 'desc');
+    assert.deepEqual(order(), desc, `${sort}, Descending`);
+  };
+  both('age', [42, 41, 44, 47, 5, 43, 48, 46, 45, 49], [42, 41, 47, 44, 5, 43, 48, 46, 45, 49]);
+  both('area', [5, 41, 48, 43, 46, 42, 44, 45, 47, 49], [41, 5, 48, 46, 43, 49, 47, 45, 44, 42]);
+  both('state', [46, 49, 44, 45, 47, 5, 41, 42, 43, 48], [49, 46, 44, 45, 47, 5, 43, 42, 41, 48]);
+  both('opened', [41, 44, 42, 45, 43, 5, 46, 47, 48, 49], [44, 41, 45, 42, 43, 49, 48, 47, 46, 5]);
 });
 
 test('every project: three filtered rows held at once, for that project only; select all takes only the rows shown', async () => {

@@ -20,10 +20,10 @@ no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 R=$T/r RAN=$T/ran M=$T/r/.conveyor/coverage.jsonl
 mkdir -p "$R/.conveyor" "$R/conveyor/lib" "$R/conveyor/tests" "$R/.claude/hooks/__tests__/lib"
 cp "$HERE/coverage.sh" "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"
-cp "$ROOT/conveyor/lib/portable.sh" "$ROOT/conveyor/lib/loadfactor.sh" "$R/conveyor/lib/"
+cp "$ROOT/conveyor/lib/portable.sh" "$ROOT/conveyor/lib/loadfactor.sh" "$ROOT/conveyor/lib/code.awk" "$R/conveyor/lib/"
 cp "$ROOT/.claude/hooks/__tests__/lib/case-filter.sh" "$R/.claude/hooks/__tests__/lib/"
 for c in test-lint no-browser-tests no-records-split; do : > "$R/.conveyor/$c.sh"; done
-printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
+printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 'fa() {\n  :\n}\nfb() {\n  :\n}\nfc() {\n  :\n}\n' > "$R/conveyor/lib/f.sh"
 printf '%s\n' 'cd "$(dirname "$0")/.." || exit 1' '. conveyor/lib/f.sh' 'for f in conveyor/tests/*.test.sh; do . "$f"; done' \
   'for c in ${CONVEYOR_SHELL_TEST_CASE//,/ }; do "t_$c" || exit 1; done' > "$R/conveyor/conveyor.test.sh"

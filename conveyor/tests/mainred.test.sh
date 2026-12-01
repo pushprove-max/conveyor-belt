@@ -234,6 +234,22 @@ t_mainredlinks() {
     && [ "$(git -C "$w/fix" diff --cached --name-only)" = .conveyor/test-links.json ] \
     || fail "D1: the fix card's worktree does not stage the link of lib/a.sh to tests/b.test.sh: $(cat "$w/fix/.conveyor/test-links.json" 2>&1)"
 }
+# Issue 2141. Bug it catches: landingof() linked each file a landing changed to the broken test, so a page the test never
+# reads (docs/board.md) ran it on each later edit of the page. The landing changes two pages, two files the test's last
+# pass read or its area maps, and one bystander: only the page and the files that pass read or the map gives are linked
+# (an older pass of the test, and another test's pass, that read docs/board.md do not count); with no pass kept, no page.
+t_mainredlinksbystander() {
+  local r=$T/$CASE/r got f; mkdir -p "$r/docs" "$r/lib" "$r/tests"; git -C "$r" init -q
+  for f in docs/board.md docs/units.md lib/a.sh lib/b.sh lib/d.sh tests/b.test.sh; do echo x > "$r/$f"; done
+  git -C "$r" add -A && git -C "$r" commit -qm l || fail "the fixture could not be made"
+  printf '%s\n' $'h1\tc\ttests/b.test.sh\tdocs/board.md' $'h2\tc\ttests/o.test.sh\tdocs/board.md' $'h3\tc\ttests/b.test.sh\tdocs/units.md\tlib/a.sh' > "$T/$CASE/passes.tsv"
+  got=$( cd "$r" && eval "$(sed -n '/^landingof() {/,/^}/p' "$SRC/lib/mainred.sh")"
+    maplinked() { [ "$*" = "tests/b.test.sh $(git rev-parse HEAD) ." ] && echo lib/b.sh; }
+    TESTCACHE=$T/$CASE/passes.tsv landingof "$(git rev-parse HEAD)" ca 2 tests/b.test.sh | jq -c '.links | keys'
+    maplinked() { :; }; TESTCACHE=$T/$CASE/none.tsv landingof "$(git rev-parse HEAD)" ca 2 tests/b.test.sh | jq -c '.links | keys' )
+  [ "$got" = $'["docs/units.md","lib/a.sh","lib/b.sh"]\n["lib/a.sh","lib/b.sh","lib/d.sh"]' ] \
+    || fail "given a landing of docs/board.md, docs/units.md, lib/a.sh, lib/b.sh and lib/d.sh, with the last pass of tests/b.test.sh reading docs/units.md and lib/a.sh and the map giving lib/b.sh, then no pass kept: landingof() links $got"
+}
 # Issue 1303. Bug it catches: nothing recorded which landing turned main red, so no time lost to a red main could be
 # put on the card that broke it. Landing l1's card ran b.test; landing ca after it did not, and b.test's flaky now fails
 # on main: card c7's failure gets the verdict main, and verdicts() and the test line card() writes from it name ca in

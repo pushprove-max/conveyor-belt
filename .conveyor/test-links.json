@@ -101,9 +101,7 @@
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
-    "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/snapexec.test.sh"
+    "README-pages.test.sh"
   ],
   "docs/configuration.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -113,15 +111,13 @@
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "README-pages.test.sh",
-    "conveyor/tests/landas.test.sh",
-    "conveyor/tests/snapexec.test.sh"
+    "conveyor/tests/landas.test.sh"
   ],
   "docs/setup.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
-    "conveyor/tests/snapexec.test.sh"
+    "README-pages.test.sh"
   ],
   ".claude/dashboard/app.css": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -512,12 +508,6 @@
     ".claude/scripts/__tests__/dashboard.test.sh",
     "README-pages.test.sh",
     "conveyor/tests/landas.test.sh",
-    "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
-    "conveyor/tests/snapexec.test.sh",
     "docs-claims.test.sh"
   ],
   "docs/demo/capture-board.js": [
@@ -629,8 +619,7 @@
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "README-pages.test.sh",
-    "conveyor/foreman/foreman.test.sh",
-    "conveyor/tests/metrics.test.sh"
+    "conveyor/foreman/foreman.test.sh"
   ],
   "conveyor/foreman/waiter.sh": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -929,8 +918,7 @@
     "conveyor/foreman/foreman.test.sh"
   ],
   "docs/releases.md": [
-    "README-pages.test.sh",
-    "conveyor/tests/metrics.test.sh"
+    "README-pages.test.sh"
   ],
   "conveyor/lib/modelpick.sh": [
     "conveyor/tests/batch.test.sh"
@@ -1014,11 +1002,7 @@
   ],
   "docs/units.md": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "README-pages.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "README-pages.test.sh"
   ],
   "hooks/sources.test.tsx": [
     ".claude/scripts/__tests__/dashboard.test.sh",
@@ -1273,6 +1257,6 @@
     "README-pages.test.sh"
   ],
   "conveyor/tests/*.test.sh": [
-    "conveyor/tests/testcountrunner.test.sh"
+    "conveyor/tests/testcountrunner.test.sh#casefnclash"
   ]
 }

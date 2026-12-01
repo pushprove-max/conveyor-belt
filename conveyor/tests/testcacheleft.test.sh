@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the count of the test files a card's list leaves out by the cap, when the changed-tests command names
-# one of them for the change (listcmd(), lib/cardlist.sh; alsoin(), lib/testlist.sh), and the note of a cap whose
+# one of them for the change (listcmd() and alsoin(), lib/cardlist.sh), and the note of a cap whose
 # files the links all brought back (linkskept(), lib/testlist.sh) or that ran past it as their last pass read a
 # changed file (MAPREAD), and the files the command selects when the card's own test file is the only mapped one
 # (listown()). Its own file, with the fixture of

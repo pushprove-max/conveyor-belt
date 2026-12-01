@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -105,30 +106,42 @@ t_benchpromptcheck() {
 # Bugs: the replay builds its prompt by hand, not through the engine version's reviewed(), so two engine versions that
 # would send other prompts compare exact; the retry of a review that ended with no verdict is not counted as a
 # session; the replay's change is not the recorded bytes; it writes outside its out folder, or runs where the
-# recorded cards folder already exists (beside live cards).
+# recorded cards folder already exists (beside live cards); an engine version is $SRC itself or a copy of its state/,
+# so each replay copies the live loop's records (GBs on a build checkout) past the run's temp share.
 t_benchreplay() {
   setup '[]'
-  local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at out
+  local d=$T/$CASE in=$T/$CASE/in at=$T/$CASE/at v1=$T/$CASE/v1 out
+  # The engine the case's versions are made from: $SRC with a state/ as a build checkout has one, so a version made
+  # with its state/ shows on every checkout, not only on one the loop runs in.
+  copy_engine "$d/src" --with-tests && mkdir -p "$d/src/state/kept" && echo big > "$d/src/state/kept/big" || fail "the engine with a state/ could not be made"
+  local SRC=$d/src
+  # The replay copies the whole engine folder it is given: the first engine version is a copy of $SRC without its
+  # state/ (the live loop's records on a build checkout, GBs), not $SRC itself.
+  copy_engine "$v1" --with-tests || fail "the first engine version could not be made"
+  # Each reviewer session adds a line: state when the replay's engine copy, at the recorded engine path, has a state/.
+  printf '[ -e %q ] && echo state >> "$STUB/engstate" || echo none >> "$STUB/engstate"\n' "$at/engine/conveyor/state" > "$STUB/review-cmd"
   # The recorded review: card c7's change (a.txt, a trailing space) and trailers, its brief, at the paths it ran at.
   mkdir -p "$in" && git -C "$R" rev-parse HEAD > "$in/head" && printf '%s\n' "$at/engine/conveyor" > "$in/engine" && printf '%s\n' "$at/cards/c7" > "$in/worktree"
   git -C "$R" worktree add -q --detach "$d/w" && echo 'two ' >> "$d/w/a.txt" && git -C "$d/w" add a.txt && git -C "$d/w" diff --cached --binary --no-renames HEAD > "$in/staged.diff"
   printf '# Issue: body of the issue\n' > "$in/brief"; echo 'Bug-Proof: x' > "$in/trailers"
   # Each replay's reviewer first ends with no verdict, then answers GO: two sessions.
   rp() { rm -f "$STUB/reviews"; echo 'I looked at it.' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"; "$SRC/bench/replay.sh" "$1" "$R" "$in" "$d/$2"; }
-  out=$(rp "$SRC" a) || fail "the replay failed: $out; $(cat "$d/a/reviewed.out" 2>/dev/null)"
+  out=$(rp "$v1" a) || fail "the replay failed: $out; $(cat "$d/a/reviewed.out" 2>/dev/null)"
   [ "$(jq -c '[.sessions, .verdict]' <<<"$out")" = '[2,"GO"]' ] || fail "the replay did not count both sessions or read the GO: $out"
+  [ "$(tr '\n' ' ' < "$STUB/engstate")" = 'none none ' ] || fail "the replay's engine copy at $at/engine/conveyor had a state/ in a reviewer session, or no session checked it (one line a session): $(cat "$STUB/engstate" 2>/dev/null)"
   [ ! -e "$at" ] || fail "the replay left its engine or cards folder: $(ls -R "$at" | head)"
   cmp -s "$in/staged.diff" "$d/a/snap/staged.diff" && cmp -s "$in/trailers" "$d/a/snap/trailers" || fail "the replayed change or trailers are not the recorded bytes"
   [ "$(<"$d/a/snap/worktree")" = "$at/cards/c7" ] && [ "$(tail -n 1 "$d/a/prompt.1")" = '# Issue: body of the issue' ] && cmp -s "$d/a/prompt.1" "$d/a/prompt.2" \
     || fail "the replay's reviewer did not read the brief at the recorded worktree, or its retry read another prompt"
-  out=$(rp "$SRC" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
+  out=$(rp "$v1" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
   # The second engine version: one byte more in the review's instructions.
-  mkdir -p "$d/v2" && cp -a "$SRC/." "$d/v2/" && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
+  copy_engine "$d/v2" --with-tests && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
     && ! cmp -s "$SRC/lib/prompts.sh" "$d/v2/lib/prompts.sh" || fail "the second engine version could not be made"
   rp "$d/v2" c > /dev/null || fail "the replay on the second engine failed: $(cat "$d/c/reviewed.out" 2>/dev/null)"
+  [ "$(grep -c . "$STUB/engstate")" = 6 ] && ! grep -q state "$STUB/engstate" || fail "a replay's engine copy had a state/ in a reviewer session, or a session did not check it: $(cat "$STUB/engstate")"
   out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/c/snap") && fail "two engine versions with other review prompts compared exact"
   [[ $out == "differs: prompt"* && $out != *$'\n'* ]] || fail "the replays of two engine versions differ in more than the prompt: $out"
-  mkdir -p "$at/cards"; out=$(rp "$SRC" e 2>&1) && fail "a replay ran where the cards folder already exists: $out"
+  mkdir -p "$at/cards"; out=$(rp "$v1" e 2>&1) && fail "a replay ran where the cards folder already exists: $out"
   [ -d "$at/cards" ] && [ ! -e "$d/e" ] || fail "a refused replay removed the cards folder it found, or wrote its out folder"
 }
 

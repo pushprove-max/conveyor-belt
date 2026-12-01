@@ -641,7 +641,7 @@ release() { # <version>
       || why+=("the privacy check finds something in the tracked files, or cannot read one: $(head -n 5 <<<"$out" | paste -sd ';' -)")
     if [ -n "$last" ]; then
       while read -r c; do # cut -c2-: the diff's "+" is no part of the line ("+@contextlib" read as an email); grep -a: a binary file's diff holds a NUL, and grep would print "binary file matches" (stderr: the record's reason, relend()), not its lines
-        { relmessage "$c"; git show --format= --no-color --no-ext-diff --text -U0 --diff-merges=first-parent "$c" | grep -a '^+' | grep -avE '^\+\+\+ (b/|/dev/null)' | cut -c2-; } \
+        { relmessage "$c"; git show --format= --no-color --no-ext-diff --text -U0 --diff-merges=first-parent "$c" | grep -a '^+' | grep -avE '^\+\+\+ (b/|/dev/null)' | LC_ALL=C cut -c2-; } \
           | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - > /dev/null; rc=${PIPESTATUS[1]} # the check's own: grep finding no added line is no hit
         if [ "$rc" = 1 ] && [[ " ${allow[*]} " == *" $c "* ]]; then passed+=("$c"); continue; fi
         [ "$rc" = 0 ] || hits+=("${c:0:12}$([ "$rc" = 1 ] || echo ' (the check failed)')")

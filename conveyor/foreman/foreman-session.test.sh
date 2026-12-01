@@ -40,10 +40,9 @@ fixture() { # <case>
 T=$B/$1
 export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/xstate HOME=$T/home
 mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME"
-# Two project checkouts: alpha is the main checkout the Foreman runs in, beta another record of the same host.
-for r in alpha beta; do
-  git init -q "$T/$r" && mkdir -p "$T/$r/.conveyor" && jq -n --arg p "$PIN" '{plugin: {commit: $p}}' > "$T/$r/.conveyor/project.json"
-done
+# Two project checkouts: alpha is the main checkout the Foreman runs in, beta another record of the same host. Each
+# case writes to its own copy of the pair made once below (REPOS), not a git init and a pin of its own.
+cp -a "$REPOS/alpha" "$REPOS/beta" "$T/" || fail "the checkouts alpha and beta were not copied"
 # alpha and beta are linked (one group, foreman.groups), so they share one Foreman, whose folder (FD: its mark, state
 # and wakes) is in alpha's state folder; the case projects (foreman-projects.test.sh) has a Foreman per project.
 M=$T/alpha ST=$T/state FD=$T/state/foreman FH=$XDG_CONFIG_HOME/conveyor/filing/held
@@ -52,6 +51,14 @@ jq -n --arg s "$ST" --arg a "$M" --arg b "$T/beta" '{stateDir: $s, records: [{re
 # The pinned install is this checkout, so the hooks setup writes run through the real shim.
 mkdir -p "$XDG_DATA_HOME/conveyor/versions" && ln -s "$(cd "$SRC/../.." && pwd -P)" "$XDG_DATA_HOME/conveyor/versions/$PIN"
 }
+# REPOS: alpha and beta as each case starts them, an empty git checkout pinned to PIN, copied by fixture. Made by
+# tpl_init, with no global git config, as no case has set its scratch HOME yet.
+REPOS=$B/.repos
+. "$SRC/tests/tplgit-helper.sh"
+for r in alpha beta; do
+  tpl_init "$REPOS/$r" && mkdir -p "$REPOS/$r/.conveyor" && jq -n --arg p "$PIN" '{plugin: {commit: $p}}' > "$REPOS/$r/.conveyor/project.json" \
+    || { echo "FAIL: the checkout $r was not made" >&2; exit 1; }
+done
 # ready: the Foreman set up, and run as its launcher runs it (as the cases setup and launch, in foreman.test.sh, leave it).
 ready() {
   CONVEYOR_MAIN=$M bash "$SRC/foreman.sh" setup > "$T/setup.out" 2>&1 || fail "setup failed: $(cat "$T/setup.out")"
@@ -289,7 +296,8 @@ t_state_stop_over_host() {
     || fail "state.md line [$line], the path gone on the build host too, did not refuse the stop with the line and why: $out"
 }
 # lines <bytes> <prefix>: that many bytes of 50-byte lines (49 characters and a newline), each starting with prefix.
-lines() { local i l; for ((i = 0; i < $1 / 50; i++)); do l="$2 $i"; printf '%s%s\n' "$l" "$(head -c $((49 - ${#l})) /dev/zero | tr '\0' x)"; done; }
+# The padding is cut from one string in the shell, with no process started for each line (a run writes about 1,000).
+lines() { local i l x; printf -v x '%49s' ''; x=${x// /x}; for ((i = 0; i < $1 / 50; i++)); do l="$2 $i"; printf '%s%s\n' "$l" "${x:0:49 - ${#l}}"; done; }
 
 t_reply_stop() {
 CASE=reply-stop

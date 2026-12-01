@@ -72,6 +72,24 @@ t_flakyruntimeout() {
     || fail "the pass lines of x.test stopped by the step's limit (card 7) and of its case one failed before (card 9) do not name x.test with a flaky verdict for case one alone: $r"
 }
 
+# Bug (#2139): a run again that reported a file ok without running it (its own run selected no test: `TESTRUN
+# files=0`; or a kept pass of the test cache: `-- ok <file> (cached)`) counted as a pass on re-run, so the file got a
+# flaky entry. Cards 7 and 8 failed a.test and c.test naming no case and b.test: flaky; their run again printed a.test
+# with no test selected, c.test as cached and b.test run (`TESTRUN files=1`). Card 7's run again passed (flakyrun() with
+# no record), card 8's failed elsewhere (z.test) with a record naming all three passed: each adds b.test: flaky alone.
+t_flakyrunnotest() {
+  setup '[]'
+  local w=$T/$CASE/cards/c20260101T000000-repo-7 v=$T/$CASE/cards/c20260101T000000-repo-8
+  mkdir -p "${w%/*}"
+  jq -cn '{exit: 1, failures: {files: [{file: "a.test", cases: []}, {file: "b.test", cases: [{name: "flaky"}]}, {file: "c.test", cases: []}]}}' | tee "$v.first" > "$w.first"
+  printf '%s\n' '== a.test' 'TESTRUN files=0 of=3' 'no test touches this change' '-- ok a.test' '-- ok c.test (cached)' \
+    '== b.test' 'TESTRUN files=1 of=3' 'ok flaky' '-- ok b.test' | tee "$v.test" > "$w.test"
+  ( STATE=$ST/cards.jsonl; . "$SRC/lib/flaky.sh"; eval "$(sed -n '/^clock() {/p' "$SRC/lib/control.sh"; sed -n "/^NOTPASSED=/,/unique;'\$/p" "$SRC/lib/testrun.sh"; sed -n '/^testlogs() {/,/^}/p' "$SRC/lib/session.sh")"
+    flakyrun "$w" && flakyrun "$v" '{"passed":["a.test","b.test","c.test"],"okcases":[],"passcases":[{"file":"b.test","cases":["flaky"]}],"files":[{"file":"z.test","cases":[]}]}' ) || fail "flakyrun failed"
+  [ "$(fl '[.entries[]? | [.case, .issue] | join(" ")] | join("|")' 2>/dev/null)" = 'b.test: flaky 7|b.test: flaky 8' ] \
+    || fail "run again output $(tr '\n' '|' < "$w.test"): a.test (no test selected) or c.test (cached) got an entry, or b.test: flaky none, from the passing run again (card 7) or the failing one (card 8): $(cat "$ST/flaky.json" 2>&1)"
+}
+
 # Bug (O196): flakyrun() gave jq the run again's testfails() as one argument (--argjson); over 128 KiB (here 900 cases
 # still failing, of 200-byte names) Linux refuses to start jq, and `|| return 0` recorded nothing. b.test's flaky
 # passed in the run again: its entry is recorded; c.test's three did not pass, and has none.

@@ -126,7 +126,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
 # {sha, deps, hits, files: {<file>: {ctl, res, ok}}} (deps: depkey() and the engine's commit, RAN, so a run after the
 # folders change, as when an install repairs them, never reads a result of the run before it: R98; nor does an engine
 # whose testfails() reads a run another way, as issue 1639's no longer names a file's own failure line as its case;
-# res: the file's entry in testfails() of the run that ran it, {file, cases: []} when it failed there naming no case; null when it has none, as the file passed there; ok: the cases of the file it named passed, null for the file itself),
+# res: the file's entry in testfails() of the run that ran it, {file, cases: []} when it failed there naming no case; null when it has none, as the file passed there; ok: the cases of the file it named passed, null for the file itself, none of a file it reported ok without running it: flaky.sh okempty()),
 # and a caller takes the result of each of its files that a run beside every control it would take ran, and runs the
 # rest. A result is kept only from a run whose controls all passed, and not of a file that cachehits() names or that
 # ran out of time, so a verdict of machine is never read from another card's run: the machine may have changed since.
@@ -188,7 +188,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
     # A run that passed failed nothing (testfails() names a command that wrote no log as a file whatever its exit);
     # one that did not run (<worktree>.stop) ran nothing on main, and is not kept.
     if [ -s "$mwt.stop" ]; then mf=null; echo "conveyor: card $1: its failing cases did not run on main: $(head -n 1 "$mwt.stop")" >&2; elif [ $rc = 0 ]; then mf=$(testfails "$mwt.test" 0 | jq -ce 'objects | .files = []') || mf='{"files":[]}'; else mf=$(testfails "$mwt.test" "$rc") || mf=null; fi
-    [ "$mf" = null ] || mp=$(jq -c --argjson p "$mp" '$p + [(.passed // [])[] | {file: ., case: null}] + [((.okcases // []) + (.passcases // []))[] | .file as $f | .cases[]? | {file: $f, case: .}] | unique' <<<"$mf") || mp='[]'
+    [ "$mf" = null ] || mp=$(jq -c --argjson p "$mp" --argjson z "$(okempty "$mwt")" '$p + ([(.passed // [])[] | {file: ., case: null}] + [((.okcases // []) + (.passcases // []))[] | .file as $f | .cases[]? | {file: $f, case: .}] | map(select(.file | IN($z[]) | not))) | unique' <<<"$mf") || mp='[]' # z: a file reported ok, not run (flaky.sh okempty(): #2139)
     # The controls that did not pass: each one the run did not end ok (failed, timed out or not run).
     [ $rc = 0 ] || cf=$(jq -c --slurpfile c <(printf '%s' "$ctl") '$c[0] as $c | [.passed // []] as $p | [$c[] | select(IN($p[0][]) | not)]' <<<"${mf:-null}" 2>/dev/null) || cf=$ctl
     [ "$mf" = null ] || [ "$cf" != '[]' ] || mainkeep "$1" "$ur" || :
@@ -525,7 +525,7 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
 # commit since that changes a file (merges not counted, the commits they bring are; of several, nor one that changes only
 # documents the test does not read: testdocs()), or of several still, the one that changes each file the test reads
 # (testinputs()) that any other changes, and more: order shows no cause (issue 1720). Prints {sha, card, issue, links:
-# {<each file it changed>: [<test file>]}, since: <the commit of the landing that ran <case>, or the whole file when no
+# {<file it changed>: [<test file>]} (landingof()), since: <the commit of the landing that ran <case>, or the whole file when no
 # case is given>} for it, else {since} alone. Fails when no landing ran the file in the last TESTLINK_DEPTH commits (when
 # it last passed is not known) or no landing is after it. Given <after>, a commit of main, it searches every commit after
 # <after> in place of the last TESTLINK_DEPTH (verdicts(): did the case pass on main after an older break's landing,
@@ -571,12 +571,12 @@ mainchanged() { # <test file> <main's commit> <worktree> [<case>]
   mapfile -t fs < <(maplinked "$1" "$2" "$3")
   [ -n "$(git --literal-pathspecs diff --name-only --no-renames "$since" "$2" -- "$1" "${fs[@]}" 2>/dev/null)" ]
 }
-# The landing <sha> of <card> as mainred() keeps it (brokeby(), pushtests() in lib/push.sh): {sha, card, issue,
-# links: {<each file it changed but the test file>: [<test file>]}}.
+# The landing <sha> of <card> as mainred() keeps it (brokeby(), pushtests() in lib/push.sh): {sha, card, issue, links: {<file>: [<test file>]}} of the files it changed
+# but the test file, a page (.md) only if the test's last pass in $TESTCACHE read it (#2141); of them, those that pass read or the test map gives (maplinked()), if any.
 landingof() { # <sha> <card> <issue> <test file>
-  git diff-tree --no-commit-id --name-only --no-renames -r -z --root "$1" 2>/dev/null | tr '\0' '\n' \
-    | jq -cRn --arg s "$1" --arg c "$2" --arg n "$3" --arg f "$4" '{sha: $s, card: $c, issue: ($n | tonumber? // $n),
-      links: ([inputs | select(. != "" and . != $f) | {key: ., value: [$f]}] | from_entries)}'
+  git diff-tree --no-commit-id --name-only --no-renames -r -z --root "$1" 2>/dev/null | tr '\0' '\n' | jq -cRn --arg s "$1" --arg c "$2" --arg n "$3" --arg f "$4" \
+    --rawfile rd <(awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }' "${TESTCACHE:-/dev/null}" 2>/dev/null) --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar]
+    | [inputs | select(. != "" and . != $f and ((test("\\.[Mm][Dd]$") | not) or IN($rd[]; .)))] as $ch | [$ch[] | select(IN($rd[], $ar[]; .))] as $p | {sha: $s, card: $c, issue: ($n | tonumber? // $n), links: (if $p == [] then $ch else $p end | map({key: ., value: [$f]}) | from_entries)}'
 }
 # A main-red fix card (card()) stages the links its entry's cases found (mainred(): links) into
 # .conveyor/test-links.json, {"<changed file>": ["<test file>", ...]}, beside the links already there, so they land

@@ -7,6 +7,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -247,7 +248,7 @@ t_lanetell() {
   local m=$'a finding: the rule\n misses the case' sp rc w c1=1111111111111111111111111111111111111111 c2=2222222222222222222222222222222222222222 \
     v=$T/$CASE/data/conveyor/versions p=$T/$CASE/plugin rw=$T/$CASE/research cmd
   export XDG_DATA_HOME=$T/$CASE/data
-  mkdir -p "$v/$c1" "$p" && cp -a "$SRC" "$v/$c1/conveyor" && cp "$SRC/../shim.sh" "$v/$c1/" && cp "$SRC/../shim.sh" "$p/" \
+  mkdir -p "$v/$c1" "$p" && copy_engine "$v/$c1/conveyor" --with-tests && cp "$SRC/../shim.sh" "$v/$c1/" && cp "$SRC/../shim.sh" "$p/" \
     && git -C "$R" worktree add -q --detach "$rw" && rm -f "$L/.conveyor/project.json" "$rw/.conveyor/project.json" \
     || fail "the install, the plugin copy and the research lane's worktree could not be made"
   tune --arg c "$c1" '.plugin.commit = $c'

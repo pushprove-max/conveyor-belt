@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { poolSize } from './run-board-pool.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HELP = pathToFileURL(path.join(HERE, 'dashboard-view.helpers.mjs')).href;
@@ -47,21 +48,31 @@ test('the pool runs several files in one process, with each file\'s result and t
     // e's case starts a process that uses 0.6 s of CPU. Bug: a pooled file's time had only the pool's own CPU.
     fs.writeFileSync(path.join(dir, 'dashboard-view.e.test.mjs'), [...head, "import { execFileSync } from 'node:child_process';",
       "test('e starts a process', () => { execFileSync(process.execPath, ['-e', 'const t = process.cpuUsage(); while (process.cpuUsage(t).user < 6e5);']); });"].join('\n'));
+    // g runs alone (it names node:test), its cases on the workers of cases(), and each case ends its worker. Bug: when
+    // the last worker exited, the cases still queued were left pending, and node:test ended the file with "Promise
+    // resolution is still pending but the event loop has already resolved"; now each one fails, and names why.
+    fs.writeFileSync(path.join(dir, 'dashboard-view.g.test.mjs'), [...head, '// node:test runs this file alone.',
+      ...[1, 2, 3, 4, 5, 6].map((n) => `test('g ${n} ends its worker', () => { process.exit(0); });`)].join('\n'));
+    // h's 6 cases each print the thread they ran on. Bug: the pool sized its threads with no poolSize() and no
+    // CONVEYOR_WORKER_THREADS (12 at least), so with CONVEYOR_WORKER_THREADS=3 they ran on 6 threads, not 3.
+    fs.writeFileSync(path.join(dir, 'dashboard-view.h.test.mjs'), [...head,
+      ...[1, 2, 3, 4, 5, 6].map((n) => `test('h ${n}', () => { console.log(\`h ran on thread \${threadId}\`); });`)].join('\n'));
     // A path that is no file fails, and the files after it still run; an empty line is no file.
     const files = ['dashboard-view.a.test.mjs', 'dashboard-view.b.test.mjs', 'gone.test.mjs', '', 'dashboard-view.c.test.mjs', 'dashboard-view.d.test.mjs',
-      'dashboard-view.e.test.mjs'];
-    const p = spawn(process.execPath, [path.join(HERE, 'run-board-pool.mjs')], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TZ: 'UTC' } });
+      'dashboard-view.e.test.mjs', 'dashboard-view.g.test.mjs', 'dashboard-view.h.test.mjs'];
+    const p = spawn(process.execPath, [path.join(HERE, 'run-board-pool.mjs')], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, TZ: 'UTC', CONVEYOR_WORKER_THREADS: '3' } });
     let text = '', err = '';
     p.stdout.on('data', (d) => { text += d; });
     p.stderr.on('data', (d) => { err += d; });
     p.stdin.end(`${files.join('\n')}\n`);
     const code = await new Promise((res) => p.on('close', res));
-    const said = `the pool given ${files.join(', ')} with TZ=UTC printed:\n${text}${err}`;
+    const said = `the pool given ${files.join(', ')} with TZ=UTC and CONVEYOR_WORKER_THREADS=3 printed:\n${text}${err}`;
     assert.equal(code, 0, said);
     // Each file: its `==` line, its output, its `TESTRUN sec` line and its result, in the order given.
     const blocks = text.split(/^(?=== )/m).filter((b) => b.startsWith('== '));
     const want = { 'dashboard-view.a.test.mjs': 'ok', 'dashboard-view.b.test.mjs': 'ok', 'gone.test.mjs': 'FAIL', 'dashboard-view.c.test.mjs': 'FAIL', 'dashboard-view.d.test.mjs': 'ok',
-      'dashboard-view.e.test.mjs': 'ok' };
+      'dashboard-view.e.test.mjs': 'ok', 'dashboard-view.g.test.mjs': 'FAIL', 'dashboard-view.h.test.mjs': 'ok' };
     assert.deepEqual(blocks.map((b) => b.split('\n')[0].slice(3)), Object.keys(want), said);
     for (const b of blocks) {
       const f = b.split('\n')[0].slice(3), l = b.trimEnd().split('\n');
@@ -79,7 +90,43 @@ test('the pool runs several files in one process, with each file\'s result and t
     assert.match(of('dashboard-view.b.test.mjs'), /✔ b sees no page or global of a \([\d.]+ms\)\n/, said);
     assert.match(of('dashboard-view.c.test.mjs'), /✔ c passes \([\d.]+ms\)\n✖ c fails \([\d.]+ms\)\n[\s\S]*expected: 2/, said);
     assert.match(of('dashboard-view.d.test.mjs'), /✔ d runs alone/, said);
+    assert.doesNotMatch(of('dashboard-view.g.test.mjs'), /Promise resolution is still pending/, said);
+    assert.match(of('dashboard-view.g.test.mjs'), /no case worker is left to run it: the last one exited \(0\)/, said);
+    assert.match(of('dashboard-view.g.test.mjs'), /ℹ fail 6\n/, said);
+    const ran = [...of('dashboard-view.h.test.mjs').matchAll(/^h ran on thread (\d+)$/gm)].map((m) => m[1]);
+    assert.equal(ran.length, 6, `h's 6 cases each said their thread: ${said}`);
+    assert.equal(new Set(ran).size, 3, `h's 6 cases ran on ${new Set(ran).size} threads, not the 3 CONVEYOR_WORKER_THREADS=3 sets: ${said}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Bug: caseNames() waited only for its worker's list or error, so a file that ended the worker left the promise
+// pending, and node:test ended the whole file with "Promise resolution is still pending".
+test('caseNames() fails when its worker exits with no list', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'board-names-')), tz = process.env.TZ;
+  try {
+    const file = path.join(dir, 'dashboard-view.x.test.mjs');
+    fs.writeFileSync(file, 'process.exit(0);\n');
+    const { caseNames } = await import(HELP);
+    await assert.rejects(caseNames(pathToFileURL(file).href), /exited \(0\) with no list/, `caseNames() of a file that is only ${JSON.stringify('process.exit(0);')}`);
+  } finally {
+    if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Bug: the pool started 12 threads at least, each with a heap of up to 1 GB, so an 8-core, 16 GB machine swapped hard.
+test('the pool sizes its threads by the cores and the memory, 2 to 16, and CONVEYOR_WORKER_THREADS sets the count', () => {
+  const GB = 1024 ** 3;
+  for (const [cores, mem, want, host] of [[8, 16 * GB, 8, '8 cores, 16 GB'], [8, 8 * GB, 4, '8 cores, 8 GB'], [4, 64 * GB, 4, '4 cores, 64 GB'],
+    [12, 3 * GB, 2, '12 cores, 3 GB'], [1, 16 * GB, 1, '1 core'], [64, 256 * GB, 16, '64 cores, 256 GB'], [32, 20 * GB, 10, '32 cores, 20 GB']]) {
+    assert.equal(poolSize(cores, mem, undefined), want, `poolSize(${cores}, ${mem}) on a host of ${host}`);
+  }
+  assert.equal(poolSize(8, 16 * GB, ''), 8, 'an empty CONVEYOR_WORKER_THREADS is not set');
+  assert.equal(poolSize(8, 16 * GB, '3'), 3, 'CONVEYOR_WORKER_THREADS=3');
+  assert.equal(poolSize(2, 2 * GB, '20'), 20, 'CONVEYOR_WORKER_THREADS=20 on 2 cores: the count given is kept');
+  for (const bad of ['0', '-2', '2.5', 'four', ' 3', '3 4', '99999']) {
+    assert.throws(() => poolSize(8, 16 * GB, bad), (e) => e.message.includes(`CONVEYOR_WORKER_THREADS is "${bad}", not a whole number`), `CONVEYOR_WORKER_THREADS="${bad}"`);
   }
 });

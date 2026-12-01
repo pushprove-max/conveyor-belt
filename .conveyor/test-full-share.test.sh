@@ -22,8 +22,12 @@ no() { echo "not ok - $1"; fails=1; }
 #   30 s: only the suite's look at its folder while it runs (share_guard) stops it;
 # - quick writes two files of 600 KB in its TMPDIR and exits 0 at once, often before the first look: the look when it
 #   has ended fails it then;
-# - surge writes 2 MB (two shares) in its TMPDIR in 64 KB parts over about 0.5 s, noting each part before it writes
-#   it, and would then sleep 30 s: a look each 1 s let it write it all before the first look (#1394 R15);
+# - surge writes 2 MB (two shares) in its TMPDIR in 64 KB parts, noting each part before it writes it, and would then
+#   sleep 30 s: 17 parts at once (past its share), a wait of 0.8 s, then the other 15 parts at once. A guard that
+#   looks in that wait stops it at part 18 at most; one that does not lets it write all 32. The wait ends under the
+#   1 s before the first look of the old guard, which let it write it all (#1394 R15), and is eight of the guard's
+#   looks each 0.1 s: parts paced over 0.5 s, on a RAM /tmp that took each part at once and a host that held the
+#   guard back a few hundred ms, ended before its first look;
 # - big writes one file of 3 MB outside its TMPDIR, in the checkout, where no look sees it, and notes its size: the
 #   size limit (ulimit -f) cuts it at the share, which kills only head, so big exits 0 (#1394 R16);
 # - spread writes four files of 1,000 KB in the checkout, each under the size limit (#1394 R18).
@@ -37,7 +41,7 @@ printf '%s\n' 'head -c 102400 /dev/zero > "$TMPDIR/f"; echo "$TMPDIR" > "$(dirna
 printf '%s\n' ': > "$(dirname "$0")/../many.started"' \
   'for i in 1 2 3 4; do head -c 409600 /dev/zero > "$TMPDIR/m$i"; done; sleep 30' > "$R/lib/many.test.sh"
 printf '%s\n' 'for i in 1 2; do head -c 614400 /dev/zero > "$TMPDIR/q$i"; done' > "$R/lib/quick.test.sh"
-printf '%s\n' 'for i in $(seq 32); do echo "$i" > "$(dirname "$0")/../surge.n"; head -c 65536 /dev/zero > "$TMPDIR/s$i"; sleep 0.015; done; sleep 30' \
+printf '%s\n' 'for i in $(seq 32); do [ "$i" != 18 ] || sleep 0.8; echo "$i" > "$(dirname "$0")/../surge.n"; head -c 65536 /dev/zero > "$TMPDIR/s$i"; done; sleep 30' \
   > "$R/lib/surge.test.sh"
 w='d=$(dirname "$0")/..; i=0; while { [ ! -s "$d/fine.tmp" ] || [ -e "$(cat "$d/fine.tmp")" ]; } && [ $i -lt '"$(loadlimit 100)"' ]; do sleep 0.1; i=$((i + 1)); done'
 printf '%s\n' "$w" 'head -c 3145728 /dev/zero > "$d/big.out"' 'wc -c < "$d/big.out" | tr -d " " > "$d/big.size"' > "$R/lib/big.test.sh"
@@ -61,10 +65,10 @@ for f in many quick surge; do
     && grep -qE "^test-full: lib/$f\\.test\\.sh wrote [0-9]+ KB in its temp folder, and its share of the space under $space is 1024 KB \\(the host file's testTmpMB, 1 MB\\): it fails\$" "$T/out" \
     || no "lib/$f.test.sh did not fail with the reason that names its share and the space under $space: $(cat "$T/out")"
 done
-# R15: the folder was stopped at most 640 KB past its 1,024 KB share, what surge writes in about 0.15 s (a look each
-# 0.1 s, and the TERM): surge noted at most 26 of its 32 parts of 64 KB. A look each 1 s let it write all 32.
+# R15: the folder was stopped at most 640 KB past its 1,024 KB share: surge noted at most 26 of its 32 parts of 64 KB.
+# A first look after 1 s let it write all 32.
 n=$(cat "$R/surge.n" 2>/dev/null)
-[ "${n:-99}" -le 26 ] || no "lib/surge.test.sh, writing 2 MB in its temp folder over 0.5 s, was not stopped by 1,664 KB: it began part ${n:-?} of 32 of 64 KB: $(cat "$T/out")"
+[ "${n:-99}" -le 26 ] || no "lib/surge.test.sh, writing 2 MB in its temp folder with a wait of 0.8 s past its share, was not stopped by 1,664 KB: it began part ${n:-?} of 32 of 64 KB: $(cat "$T/out")"
 [ "$(cat "$R/big.size" 2>/dev/null)" = 1048576 ] || no "one file of 3 MB was not cut at the 1 MB share, but is $(cat "$R/big.size" 2>/dev/null) bytes: $(cat "$T/out")"
 # R16: big's last command passed after the size limit killed head; the cut file fails it.
 grep -qxF -- '-- FAIL lib/big.test.sh' "$T/out" \

@@ -149,13 +149,15 @@ readersin() { # <worktree>
 # blank line is in no case and changes none. It fails, and the file runs whole, for a file main does not have (a new
 # test file), a line the change adds or takes out that is not blank and is in no case (a helper or setup outside any
 # case: the file's shared part), a case whose end the scan cannot find, or a change that leaves no case to run (it
-# only takes cases out).
-owncases() { # <worktree> <file>
-  local c
-  git -C "$1" cat-file -e "HEAD:$2" 2>/dev/null || return 1
-  c=$({ git -C "$1" show "HEAD:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/a\t/'
-    git -C "$1" show ":$2" | awk -v q="'" "$CASESCAN" | sed 's/^/b\t/'
-    git -C "$1" diff --cached -U0 --no-renames --no-color --no-ext-diff --no-textconv HEAD -- "$2" | sed 's/^/d\t/'; } 2>/dev/null | awk -F'\t' '
+# only takes cases out). Given <tree a> and <tree b>, the same of the change from <tree a> to <tree b> in place of
+# HEAD and the staged file (rerunsince(): the tree last tested and the tree now).
+owncases() { # <worktree> <file> [<tree a> <tree b>]
+  local c a=${3:-HEAD} b=${4:-} d=(--cached "${3:-HEAD}")
+  [ -z "$b" ] || d=("$a" "$b")
+  git -C "$1" cat-file -e "$a:$2" 2>/dev/null || return 1
+  c=$({ git -C "$1" show "$a:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/a\t/'
+    git -C "$1" show "$b:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/b\t/'
+    git -C "$1" diff -U0 --no-renames --no-color --no-ext-diff --no-textconv "${d[@]}" -- "$2" | sed 's/^/d\t/'; } 2>/dev/null | awk -F'\t' '
     # The line x of side s (a: the file at HEAD, b: the staged one) that the change takes out or adds, l.
     function at(s, x, l,   i, k) {
       if (substr(l, 2) ~ /^[ \t]*$/) return
@@ -456,19 +458,19 @@ testedbefore() { # <worktree>
 # A card's run (tests()): each file of a case the last run's list (<worktree>.rerun) names as failed (a `fail` line with
 # a case), that is still there, that the card's change selects (testsel() narrow) and that is not on the card's list
 # (TEST_FILES), is added to it and to the count of files the run is given (TEST_GIVEN, and <worktree>.testlist's
-# files). A fix that edited only a test file has that file as its list (listcmd(): by own), and without this the case
+# files), and the list's reasons say why: rerun:<case>, the first case of it that failed. A fix that edited only a test file has that file as its list (listcmd(): by own), and without this the case
 # that had failed did not run again. A `fail` line with no case or of a file the card's change does not
 # select (a batch's run, of another card's change) adds nothing.
 failsleft() { # <worktree>
-  local f n=$TEST_GIVEN fs s
-  fs=$(awk -F'\t' '$1 == "fail" && $2 != "" && $3 != "" && !s[$2]++ { print $2 }' "$1.rerun" 2>/dev/null | grep -vxF -f <(printf '%s\n' "$TEST_FILES")) \
-    && s=$(testsel "$1" narrow 2>/dev/null) || return 0
-  while IFS= read -r f; do
+  local f c n=$TEST_GIVEN fs s rs=''
+  fs=$(awk -F'\t' 'FILENAME == ARGV[1] { t[$0] = 1; next } $1 == "fail" && $2 != "" && $3 != "" && !($2 in t) && !s[$2]++ { print $2 "\t" $3 }' \
+    <(printf '%s\n' "$TEST_FILES") "$1.rerun" 2>/dev/null) && [ -n "$fs" ] && s=$(testsel "$1" narrow 2>/dev/null) || return 0
+  while IFS=$'\t' read -r f c; do
     [ -f "$1/$f" ] && grep -qxF -- "$f" <<<"${s#*$'\n'}" || continue
-    TEST_FILES+=$'\n'$f; TEST_GIVEN=$((TEST_GIVEN + 1))
+    TEST_FILES+=$'\n'$f; TEST_GIVEN=$((TEST_GIVEN + 1)); rs+=$f$'\t'rerun:$c$'\n'
   done <<<"$fs"
-  [ "$n" = "$TEST_GIVEN" ] || { jq -c --argjson n "$TEST_GIVEN" '.files = $n' "$1.testlist" > "$1.testlist.new" && mv -f "$1.testlist.new" "$1.testlist"; } \
-    || rm -f "$1.testlist.new"
+  [ "$n" = "$TEST_GIVEN" ] || { jq -c --argjson n "$TEST_GIVEN" --arg r "$rs" '.files = $n | .reasons += ([$r | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: .[1]}] | from_entries)' \
+    "$1.testlist" > "$1.testlist.new" && mv -f "$1.testlist.new" "$1.testlist"; } || rm -f "$1.testlist.new"
 }
 # A card's run (tests()) after a session changed the change or main moved (the list has a `changed` or `main` line): of its
 # files (TEST_FILES), the ones the list keeps something of (a `pass` line, or an `ok` or `off` line: a case that passed in a run
@@ -598,10 +600,10 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 }
 # The list of the card's last run (testlist.sh rerunlist()) for its run now: kept as it is for the same staged change on the same
 # HEAD; for a change made on the same HEAD (a fix session's), with a line `changed\t<file>` for each file whose content
-# differs between the tree last tested and the tree now (the two trees compared, not the two patches), so the command
-# runs their tests beside what had not passed. On another HEAD (the change moved onto a newer main, or a retried card's
-# kept list on a main that moved since: the owner, 2026-11-14), `changed` lines for the files of the card's change, as
-# it was or is now, whose content differs between the two trees, and a line `main\t<file>` for each file main changed
+# differs between the tree last tested and the tree now (the two trees compared, not the two patches; not one whose
+# change is of comments or whitespace alone, codesame()), so the command runs their tests beside what had not passed.
+# On another HEAD (the change moved onto a newer main, or a retried card's kept list on a main that moved since: the
+# owner, 2026-11-14), `changed` lines for the files of the card's change, as it was or is now, whose content differs between the two trees, and a line `main\t<file>` for each file main changed
 # between the HEAD last tested and HEAD now, whose tests the command runs when its selection for the card's change
 # holds them too, and a line `from\t<the HEAD last tested>`, so the command can read what main changed in each (a
 # change of text alone runs only the tests that hold the text: test-changed.sh, issue 512). Fails (1), and the whole selection would run, when there is no list, the change has no id, or the
@@ -611,7 +613,7 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 # a merge in doubt.
 # shellcheck disable=SC2034 # RERUN_WHY is read by tests() in lib/testrun.sh
 rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
-  local ot ob ch m='' c rd
+  local ot ob ch m='' c rd co
   RERUN_WHY='no list of what the last run passed'
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
@@ -630,12 +632,24 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
   # no `pass`, `ok` or `fail` line, so it runs whole though the command selects none of it (runfiles()): bug, a fix
   # that changed a file a passed test read kept that pass, and runfiles() left the test off. A linked test file keeps
   # its pass: the `changed` lines make the command run the links of each changed file (.conveyor/test-changed.sh).
+  # As readersin() reads a change: not for a file most tests read (lessshared()), and a reader of a file the fix edits
+  # only when the fix touches a line its pass ran ($TESTLINES, lineshit()). Bug: a 1-line fix to a Board script dropped
+  # the pass of each page test that imports it, though none of them ran that line. Only a $TESTLINES row of the source
+  # as the tree last tested has it is read: another card's row is of another version of the file.
   RERUN_WHY="the files that differ between the tree last tested ($ot) and the tree now cannot be read"
-  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) && rd=$(cachereaders "$rd") || return 1
+  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) || return 1
+  # A file whose change between the two trees is of comments or whitespace alone (codesame(), lib/testlines.sh) is left
+  # out of both: it drops no pass and is no `changed` line. Bug (#2140): a fix that edited only comments ran again each
+  # test of the files it touched. On a HEAD that moved, the check for a merge in doubt (2, above) still reads each file.
+  co=$(cut -f2 <<<"$rd" | codesame "$1" "$ot" "$4")
+  [ -z "$co" ] || { rd=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$co") <(printf '%s\n' "$rd"))
+    ch=$(grep -vxF -f <(printf '%s\n' "$co") <<<"$ch"); }
+  # rd: the lines kept (rerunkeep(), lib/testlines.sh: a test file edited inside some cases alone keeps its others).
+  rd=$(lessshared "$1" "$rd") && rd=$(rerunkeep "$1" "$rd" "$ot" "$4") || return 1
   RERUN_WHY="the list for this run could not be written"
-  { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "$3" "$4"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
-    grep -E $'^(pass|ok|fail)\t' "$1.rerun" | awk -F'\t' -v R="$rd" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1 }
-      !($2 in d)'; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
+  # tested: the tree last tested, from which .conveyor/test-changed.sh (casesof) picks the cases of a changed case file.
+  { printf 'change\t%s\nbase\t%s\ntree\t%s\ntested\t%s\n' "$2" "$3" "$4" "$ot"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
+    awk length <<<"$rd"; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
     && mv -f "$1.rerun.new" "$1.rerun" || return 1
   # <worktree>.keptat (keptadd()) keeps only the files the list still keeps a `pass` or `ok` line of: bug, a pass the
   # list dropped kept its commit there, so a run that stopped before the file named it "kept from the run at <sha>"
@@ -647,11 +661,11 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
 # The test files a card's run again adds to its list on a main that moved (listcmd(): MAINFROM is the commit its list was
 # tested on): the ones .conveyor/test-links.json gives under "main:<file>" for each <file> main changed since, those
 # still there, each run whole. A file main changed whose tests no change of the card selects (the pack's map, whose own
-# tests run when main changes it) would otherwise never run on a list of one-file runs.
-mainlinks() { # <worktree> <the commit last tested on>
+# tests run when main changes it) would otherwise never run on a list of one-file runs. With key: `<file><TAB>main:<file>` lines.
+mainlinks() { # <worktree> <the commit last tested on> [key]
   git -C "$1" -c core.quotePath=false diff --name-only --no-renames "$2" HEAD -- 2>/dev/null \
-    | jq -Rr --slurpfile m <(cat "$1/.conveyor/test-links.json" 2>/dev/null || echo '{}') '$m[0]["main:" + .] | arrays[] | strings' 2>/dev/null \
-    | sort -u | while IFS= read -r f; do [ ! -f "$1/$f" ] || printf '%s\n' "$f"; done
+    | jq -Rr --arg key "${3:-}" --slurpfile m <(cat "$1/.conveyor/test-links.json" 2>/dev/null || echo '{}') '("main:" + .) as $p | $m[0][$p] | arrays[] | strings | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
+    | sort -u | while IFS=$'\t' read -r f k; do [ ! -f "$1/$f" ] || printf '%s\n' "$f${k:+$'\t'$k}"; done
 }
 # <worktree>'s .conveyor/test-links.json, on one line, less each link the last passes rule out (#1829). A link names a
 # test file for each file of the landing that broke it, whatever the test reads, and a pass in $TESTCACHE names the
@@ -660,30 +674,54 @@ mainlinks() { # <worktree> <the commit last tested on>
 # cannot reach (of the 270 links to a test file with a pass, the last pass of 234 did not read the linked file; card
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
 # link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
-# runs (cachereaders()). Prints nothing when the file cannot be read.
+# runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file to another test file
+# (a path that ends .test.sh, .test.mjs or .test.py), and a link to a test file whose last pass names more inputs than
+# cachewhole() allows. Prints nothing when the file cannot be read.
 linkslive() { # <worktree>
-  jq -c --rawfile t <(cut -f3 "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u) -f "$HERE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
+  jq -c --rawfile t <(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u) \
+    -f "$HERE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
-# there, one a line, A to Z; a link of a file to itself is left out. A key with a * links each file it matches, the *
-# standing for any characters but / (conveyor/tests/*.test.sh: each engine case file brings testcountrunner.test.sh,
-# whose t_casefnclash is the one check of a function name that two case files define; the owner, 2026-11-27), and
-# to a file it links too: bug, a change to only one other case of testcountrunner.test.sh ran that case alone, not
-# t_casefnclash, so a function name the change added that another case file defines was not checked.
-# With all, each link the file holds; else only the links linkslive() keeps.
-linksto() { # <worktree> [all]
-  jq -Rr --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') '. as $k | $m[0] | objects | to_entries[]
+# there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,
+# `<file>#<case>` (the case of letters, digits, _ and -, as the case lines of TEST_CASES name it: changecases()); a
+# link of any other shape after the # is left out, with an error that names it. A key with a * links each file it
+# matches, the * standing for any characters but / (conveyor/tests/*.test.sh: each engine case file brings
+# testcountrunner.test.sh#casefnclash, the one check of a function name that two case files define; the owner,
+# 2026-11-27), and to a file it links too: bug, a change to only one other case of testcountrunner.test.sh ran that
+# case alone, not t_casefnclash, so a function name the change added that another case file defines was not checked.
+# With all, each link the file holds; else only the links linkslive() keeps. With key: `<link><TAB><its key>` lines (cardlist.sh listreasons()).
+linksto() { # <worktree> [all] [key]
+  jq -Rr --arg key "${3:-}" --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') '. as $k | $m[0] | objects | to_entries[]
     | .key as $p | select($p == $k or (($p | contains("*")) and ($k | test("^" + ($p | gsub("(?<c>[.+?^${}()|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*")) + "$"))))
-    | .value | arrays[] | strings | select(. != $k or $p != $k)' 2>/dev/null \
-    | sort -u | while IFS= read -r f; do [ -z "$f" ] || [ ! -f "$1/$f" ] || printf '%s\n' "$f"; done
+    | .value | arrays[] | strings | select(. != $k or $p != $k) | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
+    | sort -u | while IFS=$'\t' read -r f k; do
+        [ -n "$f" ] && [ -f "$1/${f%%#*}" ] || continue
+        [[ $f != *'#'* || ${f#*#} =~ ^[A-Za-z0-9_-]+$ ]] \
+          || { printf '.conveyor/test-links.json: the link %s is no <file>#<case>, the case of letters, digits, _ and -\n' "$f" >&2; continue; }
+        printf '%s\n' "$f${k:+$'\t'$k}"
+      done
 }
 # The test files .conveyor/test-links.json links to each file the staged change in <worktree> touches, a test file or
-# not (linksto()). listcmd() runs each whole and never leaves one out for its cap: a link says a change to that file
-# broke the test before (bug: a card that changed foreman.sh and a test file ran none of foreman.sh's links, and with
-# no test file the cap ran 5 of its 9).
+# not (linksto()), each once, a case link (`<file>#<case>`) as its file. listcmd() runs each whole, but one the links
+# name only by its cases (changecases(), linkcasesin()), and never leaves one out for its cap: a link says a change to
+# that file broke the test before (bug: a card that changed foreman.sh and a test file ran none of foreman.sh's
+# links, and with no test file the cap ran 5 of its 9).
 changelinks() { # <worktree> [all]
-  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | linksto "$1" ${2:+"$2"} \
+  linkedby "$1" ${2:+"$2"} | cut -d'#' -f1 | sort -u \
     | { [ -z "${NOCASEOFF:-}" ] && cat || grep -vxF -- "$NOCASEOFF" || :; } # not a file a run would start with no case (nocaseask())
+}
+# linksto() of each file the staged change in <worktree> touches.
+linkedby() { # <worktree> [all]
+  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | linksto "$1" ${2:+"$2"}
+}
+# The cases the links of the staged change in <worktree> name (linksto(), the links linkslive() keeps), as TEST_CASES
+# lines, `<file><TAB><case>`, A to Z: those of each file that no link of the change names whole, and that NOCASEOFF
+# does not name (changelinks()). Bug it fixes: a link could name only a whole file, so each change to an engine case
+# file ran all of testcountrunner.test.sh for its one case t_casefnclash.
+changecases() { # <worktree>
+  linkedby "$1" | awk -v off="${NOCASEOFF:-}" 'BEGIN { n = split(off, a, "\n"); for (i = 1; i <= n; i++) o[a[i]] = 1 }
+    { i = index($0, "#"); if (!i) { w[$0] = 1; next } f = substr($0, 1, i - 1); if (!(f in o)) c[f] = c[f] f "\t" substr($0, i + 1) "\n" }
+    END { for (f in c) if (!(f in w)) printf "%s", c[f] }' | LC_ALL=C sort -u
 }
 # NOCASEOFF: of the test files a card's list could hold (those testsel() gave, <its output>, those the links give the
 # change, those whose last pass read it, and those the links give what main changed: mainlinks(), MAINFROM), each one the pack's changed-tests command says a run of the change would
@@ -693,7 +731,7 @@ changelinks() { # <worktree> [all]
 # found no case of the file and passed (4 files of card 1829). A file the command leaves off its list is not taken
 # off for that: a command that does not know the variable writes no such file, and each file stays. Never one of the
 # card's own test files (own), which run the cases the card names (TEST_CASES). The same start of the command gives
-# ALSOADD (alsoin(), below).
+# ALSOADD (lib/cardlist.sh alsoin()).
 # nocaseout <array>: takes the files of NOCASEOFF off the array (listcmd()'s fs, or its lk).
 nocaseout() {
   local -n arr=$1
@@ -711,7 +749,7 @@ nocaseask() { # <worktree> <testsel's output>
   rm -f "$1.nocase" "$1.capsel" "$1.also"
   { [[ $2 != *$'\n'* ]] || printf '%s\n' "${2#*$'\n'}"; changelinks "$1"; [ ! -s "$TESTCACHE" ] || [ -z "$c" ] || cachereaders "$c" "$1"
     [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM"; } | grep . | LC_ALL=C sort -u > "$1.capfiles"
-  # With no file the list could hold, the command gets no file list (its own selection), and is still asked for ALSOADD.
+  # shellcheck disable=SC2034 # ALSOADD is read by alsoin() (lib/cardlist.sh). With no file the list could hold, the command gets no file list (its own selection), and is still asked for ALSOADD.
   if (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NOCASE=$1.nocase CONVEYOR_TEST_ALSO=$1.also CONVEYOR_TEST_RERUN='' \
       CONVEYOR_TEST_FILELIST=$([ ! -s "$1.capfiles" ] || echo "$1.capfiles") CONVEYOR_TEST_CASES=${TEST_CASES:-} CONVEYOR_TEST_LOG='' \
       timeout 300 bash -c "$cmd" > /dev/null 2>&1 < /dev/null 8>&-) && [ -f "$1.capsel" ]; then
@@ -719,27 +757,6 @@ nocaseask() { # <worktree> <testsel's output>
     [ ! -s "$1.also" ] || ALSOADD=$(awk -F'\t' '$1 != "" && NF <= 2' "$1.also" | LC_ALL=C sort -u)
   fi
   rm -f "$1.nocase" "$1.capsel" "$1.capfiles" "$1.also"
-}
-# ALSOADD: the test files the changed-tests command names for the change in the file CONVEYOR_TEST_ALSO names, when
-# nocaseask() asks it (#1829): a line `<file>` for a file to run whole, or `<file><TAB><case>` for each case of it to
-# run. They are tests the command knows and the engine cannot (the tests that name a changed page). alsoin <worktree>
-# adds each to the list (fs) that is a test file there, that the list does not hold and that is no file of no case
-# (NOCASEOFF). ALSOFILES: the files it added; ALSOCASES: the lines of each one all of whose lines name a case, which
-# listcmd() adds to TEST_CASES, so the file runs those cases as a card's own changed cases run. One the list holds
-# already stays as it is listed. Bug: the engine took a file the command adds only into a list of more than 5 files
-# that the command narrowed (selfirst()), so a card that changed only a page ran none of the cases that read it.
-alsoin() { # <worktree>
-  local f l
-  ALSOFILES=(); ALSOCASES=''
-  [ -n "${ALSOADD:-}" ] || return 0
-  while IFS= read -r f; do
-    [ -n "$f" ] && [ -f "$1/$f" ] || continue
-    ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || continue
-    [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
-    fs+=("$f"); ALSOFILES+=("$f")
-    l=$(awk -F'\t' -v f="$f" '$1 == f' <<<"$ALSOADD")
-    grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$l" || ALSOCASES+=$l$'\n'
-  done < <(cut -f1 <<<"$ALSOADD" | LC_ALL=C sort -u | testpaths)
 }
 # listcmd()'s capped list fs with each linked file (lk, listcmd()'s) added that the cap left out and that
 # changelinks() gives <worktree>'s change; KEPTLINKS: how many it added (bug: a change to foreman.sh alone ran 5 of
@@ -755,7 +772,7 @@ linkskept() { # <worktree>
   while IFS= read -r f; do
     grep -qxF -- "$f" <<<"$(printf '%s\n' "${lk[@]}")" && ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || continue
     fs+=("$f"); KEPTLINKS=$((KEPTLINKS + 1))
-  done < <(changelinks "$1")
+  done < <(changelinks "$1" | grep -vxF -f <(changecases "$1" | cut -f1)) # one the links name by case: linkcasesin()
 }
 # A run's logs <log>... that name a file the runner did not start for a problem of the host, as no room in the temp
 # space (a line `TESTRUN host<TAB><file><TAB><why>`), whatever else the run failed. Prints the first why; fails when

@@ -44,6 +44,23 @@ t_caseslot() {
   grep -qx 'ok slotnext' "$d/out" || fail "$(cat "$d/out")"
 }
 
+# Issue 2128. Bug it catches: the runner left each passed case's folder ($T/<case>) until the whole run ended, so a
+# --per-file-report run of every case file held thousands of them at once and went past its temp share (testTmpMB).
+# Two cases run as the runner runs them (run_case), each writing in its folder (the passed one, a folder it cannot
+# write too): once reported, the passed one's folder is gone and its output kept; the failed one's folder stays.
+t_casecleaned() {
+  local d=$T/$CASE
+  mkdir -p "$d/in"
+  t_clean_pass() { mkdir -p "$T/$CASE/ro" && : > "$T/$CASE/ro/f" && chmod a-w "$T/$CASE/ro"; } # no runner's case name has a _
+  t_clean_fail() { mkdir -p "$T/$CASE" && : > "$T/$CASE/f"; return 1; }
+  # shellcheck disable=SC2034 # read by run_case
+  ( T=$d/in CONVEYOR_TEST_LOG='' PFR=''; ( CASE=clean_pass; run_case ); ( CASE=clean_fail; run_case ) ) > "$d/out" 2>&1
+  grep -qx 'ok clean_pass' "$d/out" || fail "the case clean_pass did not pass: $(cat "$d/out")"
+  [ ! -e "$d/in/clean_pass" ] || fail "the folder of the passed case clean_pass is left after it was reported: $(ls -R "$d/in/clean_pass")"
+  grep -qx 'ok clean_pass' "$d/in/clean_pass.out" && [ -s "$d/in/clean_pass.sec" ] || fail "the passed case's output or time is gone with its folder"
+  [ -f "$d/in/clean_fail/f" ] || fail "the folder of the failed case clean_fail is gone: $(cat "$d/out")"
+}
+
 # Issue 1310. Bug it catches: the engine's workers wrote no record of their cases, so the loop read each case's result
 # and file from the output, which workers running at once interleave, and could not tell a runner whose filter ran no
 # case from one that writes no records. The lines lib.sh runs as the runner starts, in a loop's test step (a log

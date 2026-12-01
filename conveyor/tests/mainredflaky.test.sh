@@ -68,6 +68,39 @@ t_mainredflakyhost() {
   [ "$(mrflentries)" = '[]' ] || fail "card $c given $MRFL, main's run not starting a.test: an entry was added: $(cat "$ST/flaky.json")"
 }
 
+# Card 7's last run failed a.test naming no case. Main's run of a.test is a runner that prints <its output>, logs
+# <its log> and exits 0, as fileeach() one prints and logs a file it runs alone: verdicts() of card 7.
+mrflrun() { # <its output> <its log>
+  local c; c=$(mrflc 7)
+  mrshared one; mrflcard 7 b.txt
+  printf '%s\n' "printf '%s\n' $(printf %q "$2") >> \"\$CONVEYOR_TEST_LOG/r\"; printf '%s\n' $(printf %q "$1"); exit 0" > "$STUB/mainrun-cmd"
+  mrv "$c" '{"files":[{"file":"a.test","cases":[]}]}'
+  [ "$(jq -c .verdicts "$STUB/v.$c")" = '[{"case":"a.test","verdict":"card"}]' ] || fail "card $c, a.test failing naming no case, main's run printing [$1] and logging [$2]: not the card's: $(cat "$STUB/v.$c" "$STUB/v.$c.err")"
+}
+
+# Bug it catches (#2139): main's run reported a.test ok without running it (its own run selected no test:
+# `TESTRUN files=0` and `no test touches this change`), and flakycard() counted that as a pass on main: an entry, in
+# time a flaky-test issue for a file nothing showed was flaky. It adds no entry.
+t_mainredflakynotest() {
+  mrflrun $'== a.test\nTESTRUN files=0 of=3\nno test touches this change\n-- ok a.test' $'== a.test\n-- ok a.test'
+  [ "$(mrflentries)" = '[]' ] || fail "card $(mrflc 7), main's run of a.test selecting no test (TESTRUN files=0) and logging it ok: an entry was added: $(cat "$ST/flaky.json")"
+}
+
+# Bug it catches (#2139): main's run reported a.test ok from the test cache, not by running it (`-- ok a.test
+# (cached)`, as fullkept() logs a kept pass). It adds no entry.
+t_mainredflakycached() {
+  mrflrun '-- ok a.test (cached)' $'TESTRUN files=1\n-- ok a.test (cached)'
+  [ "$(mrflentries)" = '[]' ] || fail "card $(mrflc 7), main's run logging '-- ok a.test (cached)': an entry was added: $(cat "$ST/flaky.json")"
+}
+
+# The same run that really runs a.test (`TESTRUN files=1`) and passes it still adds card 7's entry for a.test, as it
+# did before #2139: the check above drops only a file that ran nothing.
+t_mainredflakyran() {
+  mrflrun $'== a.test\nTESTRUN files=1 of=3\nok\n-- ok a.test' $'== a.test\n-- ok a.test'
+  [ "$(mrflentries)" = "[[\"a.test\",\"$(mrflc 7)\",\"$(mrflc 7)\",7]]" ] \
+    || fail "card $(mrflc 7), main's run of a.test running one file (TESTRUN files=1) and passing it: not one entry from the card: $(cat "$ST/flaky.json" 2>&1) $(cat "$STUB/v.$(mrflc 7).err")"
+}
+
 # Bug it catches (follow-up of #1927): a file the step's time limit stopped counted as a flaky sighting. Card 7's last
 # run names a.test stopped by the step's limit (stopped and timeout), and main's a.test passes when run alone: its
 # verdict stays card, but a time-limit stop is no failure of the file, so no entry is added.

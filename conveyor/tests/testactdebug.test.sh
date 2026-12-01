@@ -236,12 +236,13 @@ t_tadebugkeep() {
 t_tadebugone() {
   tdsetup; local id f=conveyor/foreman/foreman-claims.test.sh c
   local run=(test-changed.sh funcs.awk test-share.sh lint-shell.sh test-lint.sh no-browser-tests.sh no-records-split.sh)
-  mkdir -p "$R/.conveyor" "$R/conveyor/tests" "$R/${f%/*}" || fail "the runner's folders could not be made"
+  mkdir -p "$R/.conveyor" "$R/conveyor/tests" "$R/conveyor/lib" "$R/${f%/*}" || fail "the runner's folders could not be made"
   for c in "${run[@]}"; do cp "$SRC/../.conveyor/$c" "$R/.conveyor/" || fail "the one-file runner's $c could not be copied"; done
-  printf '%s\n' '{"area": "a", "test": "x.test.sh"}' > "$R/.conveyor/engine-areas.json" && printf 't_x() { :; }\n' > "$R/conveyor/tests/x.test.sh" \
+  cp "$SRC/lib/code.awk" "$R/conveyor/lib/" || fail "the one-file runner's conveyor/lib/code.awk could not be copied"
+  printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "test": "x.test.sh"}' > "$R/.conveyor/engine-areas.json" && printf 't_x() { :; }\n' > "$R/conveyor/tests/x.test.sh" \
     && printf '%s\n' 't_session_claims() { echo session_claims; }' 't_lock_turns() { echo lock_turns; }' 'cases=(session_claims lock_turns)' \
       'SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }' 'for c in $SEL; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done' > "$R/$f" \
-    && git -C "$R" add -f .conveyor/engine-areas.json "${run[@]/#/.conveyor/}" conveyor/tests/x.test.sh "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
+    && git -C "$R" add -f .conveyor/engine-areas.json "${run[@]/#/.conveyor/}" conveyor/tests/x.test.sh conveyor/lib/code.awk "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
   tune --arg c 'bash .conveyor/test-changed.sh --file' '.test.fileCommand = $c'
   : > "$STUB/td-go" || fail "the debugger could not be let end"
   id=$(loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \

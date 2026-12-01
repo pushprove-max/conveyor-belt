@@ -28,7 +28,8 @@ cp -a "$ROOT/hooks" "$ROOT/types" "$ROOT/.claude-plugin" "$R/"
 for f in $(sed -n "s#^import [^']*'\.\./\([^']*\.js\)'.*#\1#p" "$ROOT"/hooks/*.ts "$ROOT"/hooks/*.tsx | LC_ALL=C sort -u); do
   mkdir -p "$R/${f%/*}" && cp "$ROOT/$f" "$R/$f" || { no "could not copy $f, which the mod imports"; exit 1; }
 done
-printf '%s\n' '{"area": "a", "file": "conveyor/lib/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 echo 'x() { :; }' > "$R/conveyor/lib/x.sh"; printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
 HC=$(cd "$T/head" && pwd -P)
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$(dirname "$0")/../runs"' \

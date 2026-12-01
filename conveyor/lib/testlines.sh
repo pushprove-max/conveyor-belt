@@ -36,10 +36,14 @@ lineskeep() { # <passes> <log>...
 # An engine case file (conveyor/tests/<name>.test.sh) that changes, or is added or deleted, brings no reader that is an
 # engine case file: the runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so
 # the trace of each one names every other one, and its folder, as read, and a change to one case file picked every
-# engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). Any other reader is
-# still picked: spdx.test.sh reads the SPDX line of each tracked file in a run of its own. A case file's own read of
+# engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). No test file (a path
+# that ends .test.sh, .test.mjs or .test.py) that changes brings another test file as its reader either: a change to
+# conveyor/e2e.test.sh picked 16 test files whose traces named it, one of them a case file that failed on main. Only
+# the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file. A case file's own read of
 # another (testcountrunner.test.sh's check of function names) cannot be told from the runner's, so it brings no
-# reader either; the full test suite, which does not use the cache, still runs it. The changed case file
+# reader either; the full test suite, which does not use the cache, still runs it. A pass that names more inputs than
+# cachewhole() allows (lib/testcache.sh: most of the repository) is not read: it would pick its test file for every
+# change. The changed case file
 # itself still runs: it is the card's own test (listcmd()). An engine library file (conveyor/lib/<name>.sh) that
 # changes brings no reader that is an engine case file either: every case starts the engine, which sources every
 # library file, so each case file's trace names each of them (a change to bugproof.sh picked budgetkept.test.sh,
@@ -47,9 +51,10 @@ lineskeep() { # <passes> <log>...
 # (listcmd()). A file the change adds or deletes marks its own folder alone as touched (./ for a file at the top),
 # not each folder above it: those folders hold the same names (bug: adding a case file picked each test that
 # listed ./ or conveyor/). Given <worktree>, a test file of which $TESTLINES holds the lines it ran of a file the change
-# edits is a reader of that file only when the change touches one of those lines (lineshit(), below); without it
-# (rerunsince(): a card's own pass is dropped), each reader, as before.
-cachereaders() { # <changes> [<worktree>]
+# edits is a reader of that file only when the change touches one of those lines (lineshit(), below: the change as
+# staged, which is the tree rerunsince() compares with); without it, each reader. Given <tree> too, only a $TESTLINES
+# row of the source as <tree> has it is read (lineshit()).
+cachereaders() { # <changes> [<worktree>] [<tree>]
   [ -s "$TESTCACHE" ] && [ -n "$1" ] || return 0
   local out m lr=''
   [ -z "${2:-}" ] || [ ! -s "$TESTLINES" ] || lr=$TESTLINES
@@ -57,34 +62,87 @@ cachereaders() { # <changes> [<worktree>]
   # engine case file. A file whose only reason is a file the change edits (status M) of which $TESTLINES holds the
   # lines it ran is not printed at once: a line `?\t<file>\t<source>\t<blob>\t<lines>\t<gaps>` for each such source,
   # and lineshit() says whether the change touches one of them.
-  out=$(C=$1 awk -F'\t' -v LR="$lr" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
+  out=$(C=$1 awk -F'\t' -v LR="$lr" -v W="$(cachewhole "${2:-${MAIN:-.}}")" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
     function src(p) { return eng(p) || p ~ /^conveyor\/lib\/[^\/]+\.sh$/ }
-    function mark(p, e) { ch[p] = 1; if (!e) cx[p] = 1 }
+    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.(sh|mjs|py)$/ }
+    function mark(p, e, t) { ch[p] = 1; if (t) return; ct[p] = 1; if (!e) cx[p] = 1 }
+    function hit(p, e, t, f) { return e ? (p in cx) : t ? ((p in ct) || (p == f && (p in ch))) : (p in ch) }
     BEGIN { n = split(ENVIRON["C"], l, "\n")
-      for (i = 1; i <= n; i++) { if (split(l[i], x, "\t") < 2) continue; e = src(x[2]); mark(x[2], e); if (x[1] ~ /^M/) ed[x[2]] = 1; if (x[1] !~ /^[AD]/) continue
-        q = x[2]; if (sub(/[^\/]+$/, "", q) && q == "") q = "./"; mark(q, e) } }
+      for (i = 1; i <= n; i++) { if (split(l[i], x, "\t") < 2) continue; e = src(x[2]); mark(x[2], e, tst(x[2])); if (x[1] ~ /^M/) ed[x[2]] = 1; if (x[1] !~ /^[AD]/) continue
+        q = x[2]; if (sub(/[^\/]+$/, "", q) && q == "") q = "./"; mark(q, e, 0) } }
     LR != "" && FILENAME == LR { rec[$1, $2] = $3 "\t" $4 "\t" $5; next }
     { last[$3] = $0 }
-    END { for (f in last) { k = split(last[f], a, "\t"); e = eng(f); sure = 0; q = ""
+    END { for (f in last) { k = split(last[f], a, "\t"); if (k - 3 > W + 0) continue; e = eng(f); t = tst(f); sure = 0; q = ""
         for (i = 4; i <= k && !sure; i++) {
-          own = e ? (a[i] in cx) : (a[i] in ch)
-          if (!own && !(a[i] !~ /\/$/ && (e ? ((a[i] "/") in cx) : ((a[i] "/") in ch)))) continue
+          own = hit(a[i], e, t, f)
+          if (!own && !(a[i] !~ /\/$/ && hit(a[i] "/", e, t, f))) continue
           if (own && (a[i] in ed) && ((f, a[i]) in rec)) q = q "?\t" f "\t" a[i] "\t" rec[f, a[i]] "\n"; else sure = 1 }
         if (sure) print f; else printf "%s", q } }' ${lr:+"$lr"} "$TESTCACHE")
   m=$(grep $'^?\t' <<<"$out" | cut -f2-)
-  { grep -v $'^?\t' <<<"$out"; [ -z "$m" ] || lineshit "$2" "$m"; } | awk NF | LC_ALL=C sort -u
+  { grep -v $'^?\t' <<<"$out"; [ -z "$m" ] || lineshit "$2" "$m" "${3:-}"; } | awk NF | LC_ALL=C sort -u
 }
 # Of <rows> (`<test file>\t<source>\t<blob>\t<lines>\t<gaps>`, $TESTLINES's), the test files whose lines the staged
 # change in <worktree> touches (jq/ranlines.jq, which a project's own selector of the changed tests can read too):
 # each source is compared, as the change has it, with the blob the test ran. A blob that is gone, or a rule that
-# cannot be read, counts as touched: the file is listed, as with no lines on record.
-lineshit() { # <worktree> <rows>
+# cannot be read, counts as touched: the file is listed, as with no lines on record. Given <tree> (the tree a card's
+# own pass ran on, rerunsince()), a row whose blob is not the source in <tree> counts as touched too: the row is of a
+# run on another tree (another card's, as $TESTLINES keeps one row a test file and source), not of the pass it would
+# keep. Bug: a card's fix that put a file back as another card's passing run had it kept the card's own pass, which
+# ran another version of the file.
+lineshit() { # <worktree> <rows> [<tree>]
   local p b d=''
   while IFS=$'\t' read -r p b; do
     d+="K"$'\t'"$p"$'\t'"$b"$'\n'
-    if git -C "$1" cat-file -e "$b" 2>/dev/null; then
+    if [ -n "${3:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$3:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
+    elif git -C "$1" cat-file -e "$b" 2>/dev/null; then
       d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
     else d+='!'$'\n'; fi
   done < <(cut -f2,3 <<<"$2" | LC_ALL=C sort -u)
   jq -Rrn --rawfile d <(printf '%s' "$d") -f "$HERE/jq/ranlines.jq" <<<"$2" 2>/dev/null || cut -f1 <<<"$2"
+}
+# Of the files named on stdin (one a line) that differ between <tree a> and <tree b> in <worktree>, those whose change
+# is of comments or whitespace alone (#2140), one a line: a .sh, .js, .mjs or .py file on both trees, not the same on
+# both, whose lines that are not comment or blank lines (lib/code.awk, which .conveyor/test-changed.sh commentonly reads
+# too) are the same once each is cut of its indentation and its trailing blanks and the blank ones are left out.
+# rerunsince() keeps the passes of the tests that read such a file and names it in no `changed` line. Not printed: a
+# file of another type, a file new or gone, one whose mode changed (with its comments too or not: bug, a fix that took
+# a hook's execute bit and edited a comment of it kept the passes of its tests), one that is not a plain file (100644
+# or 100755) on both trees, or one whose sides or program cannot be read.
+codesame() { # <worktree> <tree a> <tree b>
+  local f l a b m
+  while IFS= read -r f; do
+    case $f in *.sh) l='sh' ;; *.js|*.mjs) l=js ;; *.py) l=py ;; *) continue ;; esac
+    m=$(git -C "$1" --literal-pathspecs ls-tree "$2" -- "$f" 2>/dev/null | cut -d' ' -f1)
+    case $m in 100644|100755) ;; *) continue ;; esac
+    [ "$(git -C "$1" --literal-pathspecs ls-tree "$3" -- "$f" 2>/dev/null | cut -d' ' -f1)" = "$m" ] || continue
+    a=$(git -C "$1" cat-file blob "$2:$f" 2>/dev/null && echo .) && b=$(git -C "$1" cat-file blob "$3:$f" 2>/dev/null && echo .) \
+      && [ "$a" != "$b" ] && a=$(awk -v lang=$l -f "$HERE/lib/code.awk" <<<"${a%.}") && b=$(awk -v lang=$l -f "$HERE/lib/code.awk" <<<"${b%.}") \
+      && [ "$(awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } length' <<<"$a")" = "$(awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } length' <<<"$b")" ] \
+      && printf '%s\n' "$f"
+  done
+}
+# The `pass`, `ok` and `fail` lines of <worktree>.rerun that the list for a run after a fix keeps (rerunsince()), given
+# <changes> (`<status>\t<file>` a line: the files that differ between <tree a>, the tree last tested, and <tree b>, the
+# tree now): none of a test file whose last pass read one of them (cachereaders()). But a test file the fix edited (M)
+# only inside some of its cases (owncases() of the two trees), that the list keeps `ok` lines of and no `pass` line,
+# and whose pass read no other of the files, keeps its `fail` lines and the `ok` lines of each case the fix left as it
+# was: the run again runs the edited cases and the failed ones alone. Bug (#2140): a fix to 1 failing case of a file of
+# many cases ran each of its passed cases again. A file edited outside its cases (a helper, its setup) keeps no line.
+rerunkeep() { # <worktree> <changes> <tree a> <tree b>
+  local f c kc='' rd rx
+  while IFS= read -r f; do
+    awk -F'\t' -v f="$f" '$2 == f { if ($1 == "ok") o = 1; else if ($1 == "pass") p = 1 } END { exit !(o && !p) }' "$1.rerun" 2>/dev/null \
+      && c=$(owncases "$1" "$f" "$3" "$4") && kc+=$(awk -v f="$f" '{ print f "\t" $0 }' <<<"$c")$'\n'
+  done < <(awk -F'\t' '$1 ~ /^M/ { print $2 }' <<<"$2")
+  rd=$(cachereaders "$2" "$1" "$3") || return 1
+  if [ -n "$kc" ]; then # of those files, the ones whose pass read another file of the changes keep no line
+    rx=$(awk -F'\t' 'NR == FNR { s[$1] = 1; next } !($2 in s)' <(printf '%s' "$kc") <(printf '%s\n' "$2")) \
+      && rx=$(cachereaders "$rx" "$1" "$3") || return 1
+    kc=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($1 in s)' <(printf '%s\n' "$rx") <(printf '%s' "$kc"))
+  fi
+  # awk alone, not grep: a list with no case line (a run that ended before any test file) is no failure under pipefail.
+  awk -F'\t' -v R="$rd" -v K="$kc" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1
+      n = split(K, x, "\n"); for (i = 1; i <= n; i++) { split(x[i], y, "\t"); kf[y[1]] = 1; e[x[i]] = 1 } }
+    $1 != "pass" && $1 != "ok" && $1 != "fail" { next }
+    { if ($2 in kf) { if (!($1 == "ok" && (($2 "\t" $3) in e))) print } else if (!($2 in d)) print }' "$1.rerun"
 }

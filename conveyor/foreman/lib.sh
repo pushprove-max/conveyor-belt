@@ -12,7 +12,7 @@
 # HOSTF: the host file. NAME: the Foreman's name. pending_put / pending_run: the one path of a wake (below).
 FHERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$FHERE/../lib/portable.sh" && require_bash 5.1 && p_tools || exit 1
-. "$FHERE/../lib/standing.sh" || exit 1 # HELDIN, for retryable()
+. "$FHERE/../lib/standing.sh" && . "$FHERE/marks.sh" || exit 1 # HELDIN, for retryable(); MARKS, for claim_
 . "$FHERE/../lib/issueform.sh" || exit 1 # issueform() and ISSUEFORM_WHY, for ask() and the filing hook (filing-cause.sh)
 ENGINE=$FHERE/../conveyor.sh
 HOSTF=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json
@@ -297,9 +297,9 @@ claim_() {
   mine > /dev/null || return 1
   old=$(marked)
   [ -z "$old" ] || [ "$old" = "$1" ] || { forget "$old" && printf '%s\n' "$old" >> "$FD/former"; } || return 1
-  forget "${1:-}" || return 1
+  forget "${1:-}" && { [ -z "$1" ] || markindex "$1"; } || return 1 # markindex, markdrop: marks.sh
   if [ -n "$1" ]; then printf '%s %s\n' "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$MARK.new"; else : > "$MARK.new"; fi
-  mv "$MARK.new" "$MARK" || return 1
+  mv "$MARK.new" "$MARK" && markdrop "$old" "$1" || return 1
   # The Claude process of the session just marked, so a /clear in it keeps the role (foreman.sh cleared_).
   claude_rec || return 1
   # A waiter writes waiter.pid, then checks the mark (waiter.sh): one that wrote it after this read sees the new mark.

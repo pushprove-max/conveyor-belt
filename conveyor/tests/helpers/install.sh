@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers from install.test.sh that other case files use too: each file that uses one sources this file.
 # shellcheck disable=SC2034 # the names set here are read by the case files that source this file
+. "$(dirname "${BASH_SOURCE[0]}")/engine.sh"
 
 # Two commits of Conveyor in a code repo whose origin is a bare repo beside it, as `install` clones from: $A takes a
 # cap of 1 to 8 only, $B is this code. The installs go under $XDG_DATA_HOME, in $V. Made once per run (codemake,
@@ -16,7 +17,7 @@ codemake() { # <folder>: the code repo coderepo copies, in <folder>/code, its or
   local D=$1/code
   mkdir -p "$1" && git init -q --bare -b main "$D.git" && git clone -q "$D.git" "$D" 2>/dev/null || return 1
   # The engine without its tests (half its files): no case runs them, and every case copies, clones and hashes the rest.
-  mkdir -p "$D/conveyor"; ln -s "$SRC/../.claude" "$D/.claude"; cp -r "$SRC"/* "$D/conveyor/"; rm -rf "$D/conveyor/state" "$D/conveyor/tests"
+  ln -s "$SRC/../.claude" "$D/.claude"; copy_engine "$D/conveyor"
   sed -i 's/\. >= 1 and \. <= 100 and \. == floor/. >= 1 and . <= 8 and . == floor/' "$D/conveyor/lib/control.sh"
   grep -q '<= 8 and . == floor' "$D/conveyor/lib/control.sh" || { echo "the old code's cap bound was not set" >&2; return 1; }
   git -C "$D" add -A && git -C "$D" commit -qm A && cp "$SRC/lib/control.sh" "$D/conveyor/lib/" && git -C "$D" commit -qam B \
