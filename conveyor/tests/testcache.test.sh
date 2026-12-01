@@ -43,13 +43,7 @@ EOF
 cachestep() { # <card> <its change, a shell edit staged in its worktree on main>: the card's test step, its own tests()
   local wt=$T/$CASE/cards/$1
   git -C "$R" worktree add -q --detach "$wt" && (cd "$wt" && eval "$2") && git -C "$wt" add -A || return 1
-  cacherun "$1"
-}
-cacherun() { # <card>: the card's test step in its worktree as it is, its own tests(); its output in $T/$CASE/<card>.out
-  local wt=$T/$CASE/cards/$1
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
-    names || exit 1; tests "$wt" || exit; testrec "$wt" 0 0 > "$wt.rec" ) > "$T/$CASE/$1.out" 2>&1
+  cacherun "$1" # helpers/testcache.sh
 }
 
 # D1, D3: card c8 changes c.txt, which a.test.sh does not read, after main moved. a.test.sh passed before with the same

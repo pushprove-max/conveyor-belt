@@ -98,13 +98,16 @@ cachehits() { # <worktree> [at]
 # run, only for a file of its list (TEST_FILES), so its log names no test it never selected as reused. Each other
 # file of the card's list (TEST_FILES, listcmd()) that its list does not keep as passed or keep off whole gets a line
 # that says why no pass of it is used (#1619): its inputs changed since the last pass on record, or it has no pass on
-# record with its inputs (no $TESTCACHE yet, or its runner names none).
+# record with its inputs (no $TESTCACHE yet, or its runner names none). A file of the pack's noCache (tc_nocache()) is
+# never kept off: it runs, its why says so.
 cacheoff() { # <worktree>
-  local f m at add=''
-  at=$(cachehits "$1" at) || return 0; m=$(cut -f1 <<<"$at")
+  local f m at nc add=''
+  at=$(cachehits "$1" at) || return 0; nc=$(tc_nocache)
+  m=$(N=$nc awk -F'\t' 'BEGIN { n = split(ENVIRON["N"], a, "\n"); for (i = 1; i <= n; i++) x[a[i]] = 1 } !($1 in x) { print $1 }' <<<"$at")
   while IFS= read -r f; do
     [ -n "$f" ] && ! grep -qxF -- "$f" <<<"$m" && ! grep -qxF -e "pass"$'\t'"$f" -e "off"$'\t'"$f" "$1.rerun" 2>/dev/null || continue
-    if awk -F'\t' '$1 !~ /^-/ { print $3 }' "$TESTCACHE" 2>/dev/null | grep -qxF -- "$f"; then printf 'TESTRUN why\t%s\tits inputs changed since its last pass, so the test runs again\n' "$f"
+    if grep -qxF -- "$f" <<<"$nc"; then printf 'TESTRUN why\t%s\tits test.files entry sets noCache, so no kept pass of it is used and the test runs\n' "$f"
+    elif awk -F'\t' -v f="$f" '$1 !~ /^-/ && $3 == f { e = 1; exit } END { exit !e }' "$TESTCACHE" 2>/dev/null; then printf 'TESTRUN why\t%s\tits inputs changed since its last pass, so the test runs again\n' "$f"
     else printf 'TESTRUN why\t%s\tno pass of it is on record with the files it reads, so the test runs\n' "$f"; fi
   done <<<"${TEST_FILES:-}"
   [ -n "$m" ] || return 0
@@ -181,6 +184,9 @@ tc_lines() { # <manifest>
   LC_ALL=C sort -u <<<"$l"
 }
 tc_key() { local s; s=$(printf '%s' "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
+# The test files whose entry in the pack's test.files sets noCache true, one a line: no kept pass of one is used
+# (fullcached(), cardstore(), cacheoff(), sharedtests()); nothing for a pack that cannot be read.
+tc_nocache() { jq -r '.test.files // {} | to_entries[] | select(.value.noCache == true) | .key' "${PACK:-/dev/null}" 2>/dev/null; }
 # The SHA-256 of a test's inputs in the worktree, given the read manifest of a run of it: the schema (TC_SCHEMA), the
 # system and bash version, each TC_TOOLS name with the first line its `--version` prints (or as missing from PATH), the
 # command (TC_CMD) and each TC_ENV name with its value (or as unset), the test file's

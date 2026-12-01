@@ -8,7 +8,7 @@
 # traces), lib/loadfactor.sh (the load factor a run's time limits grow by), lib/fileeach.sh (the run of a card's
 # test files side by side) and lib/cardlist.sh (the list of the tests a card's run is given: listcmd()).
 . "${BASH_SOURCE[0]%/*}/testlist.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/testcache.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/testcache.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" || return 1 # cardtrace(), cardstore()
 . "${BASH_SOURCE[0]%/*}/mainred.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/bugproof.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/speedproof.sh" || return 1
@@ -275,7 +275,7 @@ testrec() { # <worktree> <exit> <seconds>
 # (testlist.sh passlist()). A card's run is told to keep the cases the flaky-test record keeps off card runs as passed (flakyoff()),
 # and its run again is told the same. Any run but the full
 # test suite and a run alone is told to keep off the files that passed before with the same inputs (testcache.sh cacheoff()), its
-# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()).
+# log saying so; each run's files that passed whole go to that cache (testcache.sh cachekeep()). With test.cache "manifest", a card's run runs each file under the read-manifest tracer (fullcache.sh cardtrace()), keeps each file it passed whole in the test cache (fullcache.sh cardstore()), and on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()).
 # With alone, the command is told what to run by <worktree>.rerun as the caller wrote it (fulltest()'s run of one
 # failed case alone: every other file listed as passed).
 # A full run (the owner, 2026-11-14; README.md, When a full test run is allowed): a card's run whose list cannot be
@@ -302,7 +302,7 @@ testrec() { # <worktree> <exit> <seconds>
 # ends it, <worktree>.wide) does not run again and fails with <worktree>.stop saying why. card() blocks a card whose
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
-  local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
+  local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
   TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
@@ -353,9 +353,9 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # case or file kept off that its list would otherwise select (a case of the runner that did not finish).
   off=$(grep $'^off\t' "$1.rerun" 2>/dev/null)
   # The files its list keeps whole as passed (`pass` lines): not run. A file it runs only some cases of is run.
-  kp=$(awk -F'\t' '$1 == "pass" {print $2}' "$1.rerun" 2>/dev/null)
-  runfiles "$1"
-  testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"
+  # Then a card's run under the tracer (cardtrace()): the two names, exported to this call alone, reach each file's run (fileeach()), and TEST_DEPS tells cardstore() (lib/fullcache.sh) to keep its passes (not the full suite's: fullcached()).
+  kp=$(awk -F'\t' '$1 == "pass" {print $2}' "$1.rerun" 2>/dev/null); runfiles "$1"; if [ -z "${2:-}" ] && x=$(cardtrace "$1"); then local -x CONVEYOR_DEPS_DIR=$1.deps CONVEYOR_DEPS_LIB=$x; TEST_DEPS=1; fi
+  testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"
   # What a card's run passed, by the run that passed it (testlist.sh keptadd()), before a run again clears its logs.
   [ -z "$p" ] || keptadd "$1" "$rc" "$b"
   testagain "$1"
@@ -415,8 +415,8 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
     # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
-    # test suite, which runs whole.
-    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
+    # test suite, which runs whole. A card's run on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()).
+    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
 testslot() { # <worktree>
@@ -448,7 +448,7 @@ testagain() { # <worktree>
       # So do the lines the changed-tests command logged as it chose the files (runfiles()), as it is not asked again.
       checkskept "$1"; [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; [ -z "$rl" ] || printf '%s\n' "$rl" > "$1.testlog/runfiles"
       # shellcheck disable=SC2034 # TEST_BEFORE is read by watch() in lib/session.sh
-      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; runnernote "$RUNOFF" >> "$1.test"; keptadd "$1" "$rc" "$b"
+      TEST_BEFORE=$((SECONDS - w)); testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"; keptadd "$1" "$rc" "$b"
     else rc=1; fi
     [ $rc = 0 ] || { f=$(testfails "$1.test" "$rc") && f=$(nopass "$1" "$f") && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
   fi

@@ -71,7 +71,8 @@ Some pack settings that this site names:
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the monthly test-speed survey.
   `test.firstSurvey`: the answer to setup's survey question.
 - `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
-  `"manifest"`, the full test suite does not run a test file whose inputs did not change
+  `"manifest"`, the full test suite does not run a test file whose inputs did not change. When `main` moves, a card's
+  test run does not run again a file that it passed if `main` changed no file that the test read
   ([The test cache of the full test suite](#the-test-cache-of-the-full-test-suite)).
 - `test.passEnv`: names of values in this machine's environment that the release suite gets when it runs on a box
   over ssh or a devbox, for example `["PRERENDER_BOOTSTRAP_SECRET"]`. Each value goes on the input of the command
@@ -479,6 +480,7 @@ These test files always run:
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
 - a file that reads or looks for a path outside your checkout, outside `$TMPDIR` and outside the system folders
   (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`). Conveyor cannot see a change there, so it keeps no pass of that file.
+  The run's own log folder does not count: Conveyor empties it for each run.
   A program that you start by its name looks for itself in each `PATH` folder. If a `PATH` folder is in your home
   folder, start the program by its full path;
 - each file of a run of failed cases alone.
@@ -497,6 +499,13 @@ How the files run with the cache:
   that tell `test.full` which files to skip and where each read list goes.
 - `test.fullPerFile: false`, the default: `test.full` does not run. Each file that the cache does not keep runs alone
   through `test.fileCommand`, under the tracer, on the machine's test slots.
+
+With `"manifest"` and `test.fileCommand` set, a card's test run also runs each test file under the tracer. Conveyor
+keeps the pass of each file that the run ran whole. When `main` moves before the card lands, the card's next test run
+does not run a file that it passed if `main` changed no file that the test read, and the card's test line says why.
+A file that read a file that `main` changed runs again. A file with `"noCache": true` runs again when `main` moves:
+no pass of it from the test cache is used in a card's run or in the full test suite. With `test.poolCommand` set, the files run on its workers
+and Conveyor keeps no pass of them.
 
 The host file's `testCacheSpotCheck` is the percentage of the files that the cache keeps that run anyway, chosen at
 random ([Setup](setup.md#setup)). When one of them fails, the output gives a cache-integrity warning with the file.
