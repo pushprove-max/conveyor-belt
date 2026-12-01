@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Metrics: what Conveyor measured, each Conveyor on a tab of its own. Its part: {records: [{repo, today, week, prev,
-// days, slots, rates, projection, toReset}], limitProjection, limitHistory, compare (today, week and prev each the snapshot's totals, of today, the 7 days and the 7 days before those;
+// days, slots, rates, projection, toReset, reviewerRates}], limitProjection, limitHistory, compare (today, week and prev each the snapshot's totals, of today, the 7 days and the 7 days before those;
 // days the 7 days oldest first; slots today's by hour; each null from a host whose snapshot has none), cards:
 // [{repo, card, issue, title, url, state, at, metrics}] | null}. A record with metrics.rates (its rates, projection and
 // toReset, with the part's limitProjection and limitHistory) shows the sections by running hour of the period picked
 // in the head, 24 hours or 7 days (7 days at first; parts/metrics-rates.js). One from an engine with no rates shows
 // headline tiles (each with its 7 days as a sparkline and the change on the 7 days before) and charts drawn as inline
-// SVG. Under either: every figure in a table one click away (All numbers), the side-by-side table, then its recent
+// SVG. Under either: every figure in a table one click away (All numbers), the side-by-side table, the Reviewers
+// table (reviewerRates: what the judge did with each reviewer model's findings in 30 days), then its recent
 // cards five at a time. A card's row opens (click) to its step timeline. A reading that was not taken shows as "—",
 // never as 0 and never as "missing".
 (function () {
@@ -315,6 +316,34 @@
         return det;
       }
 
+      // Reviewers: a row for each reviewer model and effort (the record's reviewerRates, the snapshot's, of the review
+      // lines of 30 days in the live records, so an archived card is left out, most reviews first): its reviews,
+      // findings, what the judge accepted, declined and found outside the change, the declined share and the declined
+      // findings by kind. Keyed by its key (ctx.patch).
+      function reviewers(r) {
+        const t = h('table', 'metrics-table metrics-reviewers'), thead = h('thead'), body = h('tbody'), top = h('tr');
+        const COLS = ['Reviewer', 'Reviews', 'Findings', 'Accepted', 'Declined', 'Outside', 'Declined share', 'Declined by kind'];
+        t.append(h('caption', 'group-title', 'Reviewers, last 30 days, archived cards left out: what the judge did with their findings'));
+        COLS.forEach((x, i) => top.append(h('th', i > 0 && i < 7 ? 'r' : null, x)));
+        thead.append(top);
+        const list = r.reviewerRates.filter((x) => x && typeof x === 'object' && typeof x.key === 'string');
+        if (!list.length) {
+          const tr = h('tr'), td = h('td', 'unknown', 'No review the judge ruled on in the last 30 days, archived cards left out.');
+          td.colSpan = COLS.length; tr.dataset.key = 'none'; tr.append(td); body.append(tr);
+        }
+        list.forEach((x) => {
+          const tr = h('tr'), name = h('th', null, `${ctx.modelName(x.model)}${x.effort ? ` · ${x.effort}` : ''}`);
+          tr.dataset.key = `reviewer:${x.key}`;
+          const kinds = Object.entries(x.byKind && typeof x.byKind === 'object' ? x.byKind : {}).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+          const cell = (v, i, cls) => { const c = h('td', [cls, v === NONE ? 'unknown' : null].filter(Boolean).join(' ') || null, v); c.dataset.label = COLS[i]; return c; };
+          tr.append(name, ...[x.reviews, x.findings, x.accepted, x.declined, x.outside].map((v, i) => cell(num(v) ? String(v) : NONE, i + 1, 'r')),
+            cell(num(x.declinedPct) ? `${x.declinedPct}%` : NONE, 6, 'r'), cell(kinds.length ? kinds.map(([k, n]) => `${k} ${n}`).join(', ') : NONE, 7, 'rr-kinds'));
+          body.append(tr);
+        });
+        t.append(thead, body);
+        return t;
+      }
+
       // Each project and the machine, side by side (compare: {projects, machine}: the 7 days' cards landed, median
       // time from an issue's opening to its landing, and cost, which says how many steps it leaves out for having no
       // price (usdLeftOut); the last row is the machine's over every project).
@@ -394,6 +423,8 @@
         charts.append(perDay(rec), reasons(rec), histogram(mine || []), models(rec), slots(rec));
         out.push(tiles(rec), charts, table(rec));
       }
+      // Reviewers, under the figures: none from a snapshot without reviewerRates.
+      if (rec && (rec.today || rec.week) && Array.isArray(rec.reviewerRates)) out.push(reviewers(rec));
       if (!mine) out.push(h('p', 'warn-note', `${ctx.machine === 'the build machine' ? 'The build machine' : 'Conveyor'} did not give measurements per card.`));
       else if (mine.length) {
         // The list and its Show more box stay in the panel (kept), and each row kept shows its card as drawn now

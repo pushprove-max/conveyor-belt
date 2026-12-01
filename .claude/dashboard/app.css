@@ -190,7 +190,7 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .project-name { font-size: var(--fs-md); color: var(--text); }
 .project-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); }
 .foreman-waiting { margin: var(--sp-1) 0 0 var(--sp-4); list-style: disc; font-size: var(--fs-sm); color: var(--muted); }
-.metrics-compare caption { text-align: left; }
+.metrics-compare caption, .metrics-reviewers caption { text-align: left; }
 .note { padding: 0 var(--sp-5); font-size: var(--fs-sm); color: var(--muted); min-height: 0; }
 .note:empty { display: none; }
 .banner { margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-sm); background: var(--bad-bg); color: var(--bad); font-weight: 600; }
@@ -805,6 +805,17 @@ strong.text-pill { font-weight: 700; }
 .metrics-table td.r, .metrics-table th.r { text-align: right; }
 .metrics-table .swatch { display: inline-block; margin-right: var(--sp-1); }
 .metrics-quality tbody th { width: auto; }
+/* Reviewers (Metrics): a row a reviewer model on a desktop or a tablet, the kinds column wrapping; on a phone each
+   reviewer is a block: its name, its figures three to a line, each under its label, then its kinds. */
+.metrics-reviewers tbody th { width: auto; }
+@media (max-width: 700px) {
+  .metrics-reviewers thead { display: none; }
+  .metrics-reviewers tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-bottom: 1px solid var(--border); }
+  .metrics-reviewers th, .metrics-reviewers td { border: 0; padding: 0; }
+  .metrics-reviewers tbody th, .metrics-reviewers td.rr-kinds, .metrics-reviewers td[colspan] { grid-column: 1 / -1; }
+  .metrics-reviewers td.r { text-align: left; }
+  .metrics-reviewers td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: var(--fs-xs); }
+}
 .hbar { display: grid; grid-template-columns: 9ch minmax(0, 1fr) 14ch; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); padding: 3px 0; }
 .hbar-track { position: relative; height: 12px; border-radius: 4px; background: var(--surface-2); }
 .hbar-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--series-1); }

@@ -218,6 +218,8 @@
 #   the judge numbered them, [{n, finding}]; both null when they are not found in the card's records).
 # declinedRest: every other line of the list, newest first, as its line is, with built (the issue filed for it) or
 #   dismissed ({time, by}) when it has them: the panel's "Show every line" shows them.
+# reviewerRates: what the judge did with the findings of each reviewer model and effort, over the review lines of the
+#   last 30 days (reviewerrates()); null when the records could not be read.
 # selfheals: the self-heals list (SELFHEALS) as the Board's Self-heals tab shows it (healssnap()): entries,
 #   every line no batch card holds yet (each one a batch card would file), newest first, each as its line is with
 #   file, the file its finding names as healsgroups() groups it (fileof(), lib/areas.sh; null for none), line and
@@ -635,11 +637,45 @@ RECCOUNT='FILENAME == ARGV[1] {split($0, f, "\t"); n[f[2]] += f[1]; next}
 # leave it to be made anew, and on a long history the snapshot then runs past a reader's wait (the Foreman's 45 s),
 # which has only a killed run that said nothing. The message names those causes only when a summary was kept and no
 # longer fits: with none kept yet (the first snapshot) it says so instead.
-# What the Declined part reads of each line of the records (linesum(), lib/records.sh): every review line, with the
-# judge's accepted and declined findings only (a card's reviews are counted for its round), and the picked line of a
-# main-red fix card. It read every line of the records whole on each snapshot (#398).
+# What the Declined part and reviewerrates() read of each line of the records (linesum(), lib/records.sh): every
+# review line, with its time, reviewer model and effort and the judge's accepted, declined, outside and self-heals
+# list findings only (a card's reviews are counted for its round), and the picked line of a main-red fix card. It read
+# every line of the records whole on each snapshot (#398).
 JUDGEDLINE='select(. != "") | fromjson | objects | select(.step == "review" or (.step == "picked" and (.mainRed | type) == "string"))
-  | {card, step} + if .step == "picked" then {mainRed} else {judge: (.judge | if type == "object" then {accepted, declined} else . end)} end'
+  | {card, step} + if .step == "picked" then {mainRed} else {time, model, effort, judge: (.judge | if type == "object" then {accepted, declined, outside, selfheals} else . end)} end'
+# reviewerRates of the snapshot: for each reviewer model and effort (key "<model>/<effort>", effort "" when the line
+# names none), over the review lines of the live records of the last 30 days (JUDGEDLINE; a card's lines that went to
+# the archive are not counted) whose judge ruled (its accepted and declined are lists; a judge that failed or did not
+# run ruled nothing): reviews, findings (accepted, declined and outside added up), accepted, declined, outside (a
+# finding the judge sent to the self-heals list or the docs list, judge.selfheals, counts as outside when it is an
+# OUTSIDE one, else as accepted), declinedPct (the declined share of findings as a whole percent, null with no finding)
+# and byKind (the declined findings by kind: the kind of the judge's ruling that the declined list's line for the card
+# and finding held at the review's time, its own or one it keeps in was, so a later ruling of the finding does not
+# change an earlier review's; else the kind on the judge's line; "none" with neither). Most reviews first.
+# Bug it answers: nothing added the judge's rulings up by reviewer, so no one could see which reviewer's findings the
+# judge declined most.
+reviewerrates() { # <declined list> <review lines>...
+  local dl=$1; shift
+  jq -cn --slurpfile dl <(jq -c 'objects' "$dl" 2>/dev/null || :) "$HEALSONE"'(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
+    | def at($c; $f): "\($c)\t\($f | one)";
+    # Each card and finding: the judge rulings of its declined line, oldest first (the rulings it replaced, was, then
+    # its own), each with the time it was made.
+    (reduce ($dl[] | select((.finding | type) == "string")) as $x ({}; .[at($x.card; $x.finding)] +=
+        [(($x.was | arrays) // [] | .[] | objects), ($x | {time: (.ruled // .time), by, kind}) | select(.by == "judge") | {t: ((.time | strings | fromdate?) // null), kind}])) as $kinds
+    | [inputs | objects | select(.step == "review" and ((.model | strings) // "") != "" and ((.time | strings | fromdate?) // 0) >= $now - 30 * 86400
+        and (.judge | type == "object" and (.accepted | type) == "array" and (.declined | type) == "array"))
+      | .card as $c | (.time | fromdate) as $rt | ((.judge.selfheals | arrays) // [] | map(objects)) as $sh
+      | {key: "\(.model)/\((.effort | strings) // "")", model, effort: ((.effort | strings) // null),
+          accepted: ((.judge.accepted | length) + ($sh | map(select(.outside != true)) | length)),
+          outside: (((.judge.outside | arrays) // [] | length) + ($sh | map(select(.outside == true)) | length)),
+          kinds: [.judge.declined[] | .kind as $own
+            | ([$kinds[at($c; (.finding | strings) // "")] // [] | .[] | select(.t != null and .t <= $rt)] | last | .kind) // $own | (strings // "none")]}]
+    | group_by(.key) | map({key: .[0].key, model: .[0].model, effort: .[0].effort, reviews: length, accepted: (map(.accepted) | add),
+        declined: (map(.kinds | length) | add), outside: (map(.outside) | add), byKind: (reduce (.[].kinds[]) as $k ({}; .[$k] += 1))}
+      | .findings = .accepted + .declined + .outside
+      | .declinedPct = (if .findings == 0 then null else .declined * 100 / .findings | round end))
+    | sort_by(-.reviews, .key)' "$@"
+}
 snaprows() { # <records file> <kept> <to> [<lineage> <size>]
   # The key is the same for both files of one snapshot: worked out once, in the snapshot's shell (SNAPROWS_K).
   [ -n "${SNAPROWS_K:-}" ] || SNAPROWS_K=$({ cksum < "$HERE/jq/rows.jq" && printf '%s\n' "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT"; } | cksum) || return 1
@@ -1780,6 +1816,8 @@ snapshot() (
     | sort_by(.time) | reverse
     | def shown: .dismissed == null and .built == null and ((.time | fromdate?) // 0) >= $now - 7 * 86400;
     {shown: map(select(shown)), rest: map(select(shown | not))}' "$d/${DECLINED##*/}" > "$d/declined" 2>/dev/null && [ -s "$d/declined" ] || echo '{"shown":[],"rest":[]}' > "$d/declined"
+  # reviewerRates (reviewerrates()), from the same review lines of the live records and the retried ones.
+  reviewerrates "$d/${DECLINED##*/}" "$d/jrec" "$d/jold" > "$d/rrates" 2>/dev/null && [ -s "$d/rrates" ] || echo null > "$d/rrates"
   # testActions: the Tests seat (the control record's tests, null when none is set), the time limit of an action and
   # the actions' records it lists, running and kept, newest first (testacts(), lib/testaction.sh). tests: the test files'
   # figures, settings and totals (testspart(), lib/testfiles.sh), null when the pack cannot be read. It and testMap are
@@ -1802,8 +1840,8 @@ snapshot() (
     bk=$(. "$HERE/bench/swe.sh" && swe_solokey "$(swe_solomodel)") || bk=''
     jq -c --arg bk "$bk" "$bf"' | if $bk == "" then . else .soloKey = $bk end' "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
-  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --argjson tl "${TESTACTION_TIMEOUT:-null}" --slurpfile tp "$d/tests" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
-    --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]
+  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --argjson tl "${TESTACTION_TIMEOUT:-null}" --slurpfile tp "$d/tests" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
+    --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]
     | .cost.replay = ($rp[0] // null | if . == null then null else del(.calls) end)
     | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null)} | .tests = $tp[0] | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
     if $mv == null then . else (.queue.order, .queue.holding, .queue.waiting) |= (if . == null then null else map(since) end) | .open.held |= map(since) end
