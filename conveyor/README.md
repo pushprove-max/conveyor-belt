@@ -541,8 +541,8 @@ their output and status files, and a test run its scratch folder), and, given wi
 slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, and
 the card's briefs folder (`CONVEYOR_BRIEFS`, where long command output is kept). A command that writes anywhere else
 fails. Codex reads the user's own `~/.codex` config, as a Codex review does (its
-provider and sign-in are there). Codex's web search is turned off (`web_search="disabled"`): it is a tool Codex runs
-on its side, which no hook is given.
+provider and sign-in are there). Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
+judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
 
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
 change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),

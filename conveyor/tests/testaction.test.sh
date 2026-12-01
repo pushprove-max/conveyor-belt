@@ -302,6 +302,8 @@ EOF
   id=$(loop testaction judge tests/x.test.sh 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the judge did not start: $id"
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the session did not end done"
   grep -q -- '-m custom-9 ' "$STUB/ta-args" || fail "the session did not start with the model the CLI does not list: $(cat "$STUB/ta-args")"
+  # Bug (#2161): a Codex test action searched the web; it must start with web search off, as the builder does.
+  grep -qF -- "-c web_search=\"disabled\" " "$STUB/ta-args" || fail "the Codex test action (testaction judge tests/x.test.sh) did not start with -c web_search=\"disabled\": $(cat "$STUB/ta-args")"
   [ "$(tarec "$id" '[.cli, .model, .effort, .verdict] | tojson')" = '["codex","custom-9","medium","no verdict"]' ] || fail "the record of a judge with no verdict line: $(cat "$ST/testactions/$id.json")"
   grep -q 'Its setup is slow' "$ST/testactions/$id.txt" || fail "a Codex session's text is not in the text file: $(cat "$ST/testactions/$id.txt")"
 }
