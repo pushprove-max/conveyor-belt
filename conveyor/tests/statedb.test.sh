@@ -10,6 +10,10 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 statedb() { python3 "$SRC/state.py" "$@"; }
+# The engine's setup for a case of this file, whose stdb() calls run state.py itself (CONVEYOR_STDB_DIRECT=1), never a
+# daemon a run names in CONVEYOR_STDB_SOCK: the cases check the state.db on disk and its fsyncs, which the daemon has
+# not (its databases are in memory). Exported in the case's own subshell, so no other file's case gets it.
+statedb_setup() { export CONVEYOR_STDB_DIRECT=1; setup '[]'; }
 # The rows of a table of the database itself, one line each, in their order: what it holds, not what it answers.
 statedb_rows() { python3 -c 'import sqlite3, sys; [print(r[0]) for r in sqlite3.connect(sys.argv[1]).execute("SELECT line FROM \"%s\" ORDER BY n" % sys.argv[2])]' "$1/state.db" "$2"; }
 # A history: c1 landed and pushed, c2 blocked for the owner's yes with a kept patch, c3 in its review rounds and
@@ -281,7 +285,7 @@ t_statedbfullrefusedrewrite() {
 # Bug caught (review of #1684): record() wrote a line again a second after an append that wrote it and could not sync
 # it (3), so the file held it twice. It is written once, and the card ends (exit 1).
 t_statedbsyncrecord() {
-  setup '[]'; mkdir -p "$ST"
+  statedb_setup; mkdir -p "$ST"
   fx_in 'append() { printf "%s\n" "$1" >> "$ST/cards.jsonl"; return 3; }; record c5 5 start ok'
   [ "$RC" = 1 ] && [ "$(grep -c '"card":"c5"' "$ST/cards.jsonl")" = 1 ] \
     || fail "record c5 5 start ok, with an append that wrote the line and could not sync it (3), did not write it once and fail (exit $RC): $(cat "$ST/cards.jsonl" "$T/$CASE/run.out")"
@@ -290,7 +294,7 @@ t_statedbsyncrecord() {
 # Bug: an engine write that does not go through the helper (here `declined add`, as the card records' and the
 # samples' appends) leaves the database behind its file until a reader brings it up to date.
 t_statedbengine() {
-  setup '[]'
+  statedb_setup
   loop declined add c1-7 7 code 'follow-up of a follow-up' '[P2] a.txt:1 wrong word' || fail "a declined finding was not taken"
   [ "$(statedb_rows "$ST" declined | jq -r .card)" = c1-7 ] || fail "the declined line is not in the database: $(statedb_rows "$ST" declined 2>&1 | head -n 3)"
   [ "$(jq -r .card "$ST/declined.jsonl")" = c1-7 ] || fail "the declined line is not in its file"
@@ -304,7 +308,7 @@ t_statedbengine() {
 # in the card records and not in the retried table. The helper moves them, and rewrites the records in place: the
 # records' lock is held on the file itself, so a replaced file would let two writers in at once.
 t_statedbretry() {
-  setup '[]'
+  statedb_setup
   local ino
   jq -cn 'def l($c; $i; $s; $t): {card: $c, issue: $i, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""};
     l("c7"; 7; "picked"; "2026-03-01T00:00:00Z"), l("c8"; 8; "picked"; "2026-03-01T00:01:00Z"),

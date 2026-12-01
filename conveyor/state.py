@@ -52,12 +52,25 @@ Questions (cards is the card records, retried the lines `retry` took out of them
   samples                   the samples of the last 20160 lines that have a time and a slots count
   limit <account>           the readings of the last 4000 lines with a percent and a time, of that account ("" the
                             default login's)
+
+state.py --daemon <sock>    serves the commands above on the Unix socket <sock>, each call one connection in the
+                            stdb_rpc wire format (tools/sh-accel/conveyor_builtins.c): the state folder, then the
+                            command and its args, then stdin; the answer is the call's stdout, its stderr and its exit
+                            code, as a call of its own gives them. It prints "ready" on stdout once it listens. Its
+                            databases are in memory (CONVEYOR_STDB_MEM=1, which it sets): one for each of the last
+                            MEMMAX state folders it served, made from the files at their first call, as a lost
+                            state.db is. The files stay the truth, written as a call of its own writes them. The calls
+                            of one folder run one at a time; a path it is given (the folder, an -o file, a sync file)
+                            must be absolute, and not under /dev or /proc: it has not the caller's working folder or
+                            files.
 """
 import fcntl
 import hashlib
+import io
 import json
 import os
 import sqlite3
+import struct
 import sys
 from datetime import datetime
 
@@ -65,6 +78,12 @@ TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "decli
           "samples": "samples.jsonl", "limit": "limit.jsonl"}
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "tail": 2, "card": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
              "samples": 0, "limit": 1}
+# The databases in memory (CONVEYOR_STDB_MEM=1): state folder -> [database or None, lock or None, requests using it],
+# the folder used least lately first. In the daemon (serve()) MEMLOCK guards it, NEWLOCK makes each folder's lock, and
+# REQ is each request's own (threading.local): its stdin (data), stdout (out) and stderr (err).
+MEMMAX = 32
+MEMS = {}
+MEMLOCK = NEWLOCK = REQ = None
 
 
 def fail(msg):
@@ -72,8 +91,36 @@ def fail(msg):
     sys.exit(2)
 
 
+def memory(folder, use=0):
+    """folder's entry of MEMS, made if missing and moved last (used most lately), its count of requests changed by use;
+    then the entries used least lately and by no request are dropped while MEMS holds more than MEMMAX."""
+    if MEMLOCK:
+        MEMLOCK.acquire()
+    try:
+        e = MEMS.pop(folder, None) or [None, NEWLOCK() if NEWLOCK else None, 0]
+        MEMS[folder] = e
+        e[2] += use
+        for k in [k for k, v in MEMS.items() if v[2] == 0 and k != folder][:max(0, len(MEMS) - MEMMAX)]:
+            old = MEMS.pop(k)
+            if old[0]:
+                old[0].close()
+        return e
+    finally:
+        if MEMLOCK:
+            MEMLOCK.release()
+
+
 def connect(folder):
-    db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
+    if os.environ.get("CONVEYOR_STDB_MEM") == "1":
+        e = memory(folder)
+        if e[0] is None:
+            e[0] = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        db = e[0]
+        # A request that failed in its transaction left it open: the next one starts from the last commit.
+        if db.in_transaction:
+            db.rollback()
+    else:
+        db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
     # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
     db.execute("PRAGMA synchronous=NORMAL")
     if db.execute("PRAGMA user_version").fetchone()[0] == 0:
@@ -161,6 +208,12 @@ def opened(folder, tables):
             # A lock not given in time (OperationalError) is no broken database.
             if again or isinstance(e, sqlite3.OperationalError):
                 raise
+            if os.environ.get("CONVEYOR_STDB_MEM") == "1":
+                m = memory(folder)
+                if m[0]:
+                    m[0].close()
+                m[0] = None
+                continue
             for x in ("", "-wal", "-shm"):
                 try:
                     os.remove(os.path.join(folder, "state.db" + x))
@@ -214,7 +267,7 @@ def syncfile(path):
 
 
 def append(folder, t, durable=False):
-    data = sys.stdin.buffer.read()
+    data = stdin()
     if not data:
         return 0
     if not data.endswith(b"\n"):
@@ -411,7 +464,7 @@ def ask(folder, argv):
         if cur[:1] == ["-o"]:
             if len(cur) < 2:
                 fail("-o names no file")
-            out, cur = cur[1], cur[2:]
+            out, cur = mine(cur[1]), cur[2:]
         if not cur or cur[0] not in QUESTIONS or len(cur) - 1 != QUESTIONS[cur[0]]:
             fail(f"not a question: {' '.join(cur)}")
         asks.append((out, cur[0], cur[1:]))
@@ -450,11 +503,11 @@ def main(argv):
     if cmd == "append" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
         return append(folder, argv[3], argv[4:] == ["sync"])
     if cmd == "rewrite" and len(argv) in (4, 5) and argv[3] in TABLES and argv[4:] in ([], ["sync"]):
-        return rewrite(folder, argv[3], sys.stdin.buffer.read(), argv[4:] == ["sync"])
+        return rewrite(folder, argv[3], stdin(), argv[4:] == ["sync"])
     if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
         return keep(folder, argv[3], int(argv[4]), int(argv[5]))
     if cmd == "sync" and len(argv) == 4:
-        return syncfile(argv[3])
+        return syncfile(mine(argv[3]))
     if cmd == "vacuum" and len(argv) == 3:
         connect(folder).execute("VACUUM")
         return 0
@@ -463,5 +516,151 @@ def main(argv):
     fail(f"unknown command: {' '.join(argv[2:])}")
 
 
+def stdin():
+    """The call's stdin: the request's in the daemon, else this process's."""
+    return REQ.data if REQ is not None else sys.stdin.buffer.read()
+
+
+def mine(path):
+    """path; in the daemon it must be absolute and not under /dev or /proc, as a relative path or a /dev/fd/<n> names
+    the caller's own working folder or open file, which the daemon has not: another path is refused (fail())."""
+    if REQ is not None and (not os.path.isabs(path) or path.split("/")[1] in ("dev", "proc")):
+        fail(f"the daemon has not the caller's working folder or open files: not an absolute path outside /dev and /proc: {path}")
+    return path
+
+
+class Stream:
+    """sys.stdout or sys.stderr in the daemon: the request's own (REQ.out, REQ.err) in a request's thread, else real."""
+    def __init__(self, name, real):
+        self.name, self.real = name, real
+
+    def __getattr__(self, a):
+        s = getattr(REQ, self.name, None)
+        return getattr(self.real if s is None else s, a)
+
+
+def frame(c):
+    """The next frame of the connection c, as (type, payload); (None, b"") when it ends first."""
+    got = []
+    for n in (5, None):
+        b = bytearray()
+        n = n or struct.unpack(">I", got[0][1:])[0]
+        while len(b) < n:
+            x = c.recv(min(n - len(b), 1 << 20))
+            if not x:
+                return None, b""
+            b += x
+        got.append(bytes(b))
+    return got[0][:1], got[1]
+
+
+def frames(c, more, end, what):
+    """The payloads of the frames of type more that come next on c, up to the frame of type end; another frame (or
+    the end of the connection) is refused (fail()), what naming the part of the call that belongs there."""
+    got = []
+    t, p = frame(c)
+    while t == more:
+        got.append(p)
+        t, p = frame(c)
+    if t != end:
+        fail(f"the daemon got the frame {t!r} where {what} belongs")
+    return got
+
+
+def called(c):
+    """The call read from the connection c (the stdb_rpc wire format), as (folder, args): 'F' <folder>, 'A' <arg> for
+    each arg, 'D'; then, for append and rewrite alone, 'I' <stdin bytes> until 'E' (REQ.data). Other commands read no
+    stdin, and answer without waiting for its end. Any other frame order is refused (fail())."""
+    t, folder = frame(c)
+    if t != b"F":
+        fail(f"the daemon got the frame {t!r} where the state folder belongs")
+    args = [os.fsdecode(p) for p in frames(c, b"A", b"D", "an arg or the end of the args")]
+    folder = mine(os.fsdecode(folder))
+    if args[:1] in (["append"], ["rewrite"]):
+        REQ.data = b"".join(frames(c, b"I", b"E", "stdin or its end"))
+    return folder, args
+
+
+def run(folder, args):
+    """The exit of main() on args, in folder's turn (one call of a folder at a time): its database's transaction is
+    never left open."""
+    e = memory(folder, 1)
+    try:
+        with e[1]:
+            try:
+                return main(["state.py", folder] + args)
+            finally:
+                if e[0] and e[0].in_transaction:
+                    e[0].rollback()
+    finally:
+        memory(folder, -1)
+
+
+def request(c):
+    """One call on the connection c (called()), answered as state.py on its own answers it: 'O' <stdout>, 'R' <stderr>,
+    'X' <exit code>. A database or file error that would end state.py with a traceback ends the call with 1."""
+    REQ.data, REQ.out, REQ.err = None, io.StringIO(), io.StringIO()
+    try:
+        code = run(*called(c))
+    except SystemExit as x:
+        code = x.code if isinstance(x.code, int) else 0 if x.code is None else 1
+    except (sqlite3.Error, OSError, ValueError, LookupError):
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        code = 1
+    try:
+        for t, s in ((b"O", REQ.out), (b"R", REQ.err)):
+            b = s.getvalue().encode("utf-8", "surrogateescape")
+            if b:
+                c.sendall(t + struct.pack(">I", len(b)) + b)
+        c.sendall(b"X" + struct.pack(">I", 4) + struct.pack(">I", code))
+    except OSError:
+        pass  # the caller is gone: no one reads the answer
+    finally:
+        c.close()
+
+
+def serve(path):
+    """The daemon (see the usage), on the Unix socket path, until a SIGTERM or SIGINT; the socket file is removed then."""
+    global MEMLOCK, NEWLOCK, REQ
+    import signal
+    import socket
+    import threading
+    os.environ["CONVEYOR_STDB_MEM"] = "1"
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        s.bind(path)
+    except OSError:
+        # A socket file no daemon listens on (one killed) is taken; one a daemon listens on, or a file of another
+        # kind, is not.
+        import stat
+        if not stat.S_ISSOCK(os.stat(path).st_mode):
+            fail(f"{path} is there and is not a socket")
+        try:
+            socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).connect(path)
+            fail(f"a daemon already listens on {path}")
+        except ConnectionRefusedError:
+            os.remove(path)
+            s.bind(path)
+    s.listen(64)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    MEMLOCK, NEWLOCK, REQ = threading.Lock(), threading.Lock, threading.local()
+    sys.stdout, sys.stderr = Stream("out", sys.stdout), Stream("err", sys.stderr)
+    print("ready", file=sys.__stdout__, flush=True)
+    try:
+        while True:
+            c, _ = s.accept()
+            threading.Thread(target=request, args=(c,), daemon=True).start()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        s.close()
+        os.remove(path)
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--daemon"]:
+        if len(sys.argv) != 3:
+            fail("usage: state.py --daemon <sock>")
+        sys.exit(serve(sys.argv[2]))
     sys.exit(main(sys.argv))
