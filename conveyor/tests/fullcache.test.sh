@@ -49,10 +49,13 @@ fcsetup() { # [file]
 # fcagain [<full-test option>]: Run full test suite and waits for its end. The record of the suite runs ($SUITES) is
 # kept: with test.cache "manifest" or --no-cache the run must not reuse it (suitereuse()), and these cases catch a run
 # that does. Sets got, the files under t/ the runner ran, one a line joined by | (the fixture's own a.test.sh runs too
-# with test.fileCommand, which runs each test file of the commit).
+# with test.fileCommand, which runs each test file of the commit). The run starts with no BASH_ENV: with the pack's
+# test.shellAccel on, this runner's BASH_ENV (tools/sh-accel/load.sh, zygcall.sh) is read by each bash the run starts,
+# under the tracer too, and its read of that file and of the builtins in the home folder is an X line, so no pass would
+# be kept.
 fcagain() {
   rm -f "$STUB/ran"
-  loop full-test "$@" > "$T/$CASE.b" 2>&1 || fail "full-test $* did not start: $(cat "$T/$CASE.b")"
+  (unset BASH_ENV; loop full-test "$@") > "$T/$CASE.b" 2>&1 || fail "full-test $* did not start: $(cat "$T/$CASE.b")"
   ftended $(($(ftlines) + 1)); got=$(grep '^t/' "$STUB/ran" 2>/dev/null | paste -sd'|')
 }
 

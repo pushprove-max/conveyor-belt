@@ -17,10 +17,12 @@ cachelistrun() {
     || fail "the engine's code could not be run: $(cat "$T/$CASE/run.out")"
 }
 # cacherun <card>: the card's test step in its worktree as it is, its own tests(); its output in $T/$CASE/<card>.out,
-# its test line (testrec()) in <worktree>.rec.
+# its test line (testrec()) in <worktree>.rec. The step runs with no BASH_ENV: with the pack's test.shellAccel on, this
+# runner's BASH_ENV (tools/sh-accel/load.sh, zygcall.sh) is read by each bash the step starts, under the tracer too,
+# and its read of that file and of the builtins in the home folder is an X line, so no pass would be kept.
 cacherun() {
   local wt=$T/$CASE/cards/$1
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+  ( unset BASH_ENV; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
     names || exit 1; tests "$wt" || exit; testrec "$wt" 0 0 > "$wt.rec" ) > "$T/$CASE/$1.out" 2>&1
 }
