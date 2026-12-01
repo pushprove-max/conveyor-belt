@@ -374,6 +374,26 @@ t_shacceljqclose() {
     || fail "with the builtin: jq -nc 'first(inputs)' with $d/two.json named twice, then jq -nc '[inputs]' on it: not both results, run in the builtin (log: $(cat "$d/log" 2>&1)), with the file closed after: $out"
 }
 
+# Bug caught (issue 2184): the jq builtin writes its output a line a write, through the shell's line-buffered stdout,
+# where jq writes it once at its end: in `jq -r .body f | grep -qx 'a line'` under pipefail, grep ends at its line and
+# the next line's write fails, so a check fails now and then (heals.test.sh t_healsfollowup did). A debug line, which
+# goes to stderr at once, shows it: it comes before all of jq's output, not after the first line. The shell's own
+# output before and after the call keeps its place.
+t_shacceljqbuffer() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out want
+  mkdir -p "$d" || fail "the fixture could not be made"
+  want=$({ printf p; /usr/bin/jq -rn '"a", ("x" | debug | empty), "b"'; echo e; } 2>&1)
+  out=$(shaccel_env PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache CONVEYOR_SH_ACCEL_JQ_LOG="$d/log" bash -c '. "$1"
+    [ "$(type -t jq)" = builtin ] || exit 9
+    printf p; jq -rn "\"a\", (\"x\" | debug | empty), \"b\""; echo e' _ "$L" 2>&1)
+  [ "$want" = 'p["DEBUG:","x"]
+a
+b
+e' ] && [ "$out" = "$want" ] && [ "$(wc -l < "$d/log")" = 1 ] \
+    || fail "with the builtin, after printf p: jq -rn '\"a\", (\"x\" | debug | empty), \"b\"', then echo e, stdout and stderr in one: not the system jq's order ($want), run in the builtin (log: $(cat "$d/log" 2>&1)): $out"
+}
+
 # Bug caught: on a host where libjq.so.1 does not open, load.sh fails, says so, or leaves out the other builtins,
 # here or in a child bash; or jq stays a builtin that cannot run. An empty libjq.so.1 first on LD_LIBRARY_PATH is
 # one that dlopen cannot open.
