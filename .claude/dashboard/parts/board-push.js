@@ -392,6 +392,6 @@
     ({ STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
       clearFilters, unshaped } = shared);
     window.DASH_APP.pushPair = healthPair;
-    return { pushTest, armRedraw, split, slicesOf, sliceState, parents };
+    return { pushTest, armRedraw, guarded, split, slicesOf, sliceState, parents };
   });
 })();

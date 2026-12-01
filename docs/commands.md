@@ -34,7 +34,8 @@
   sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
   has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
   your yes. It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
-  message says why.
+  message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
+  second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits

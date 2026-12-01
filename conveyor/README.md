@@ -202,7 +202,10 @@ queue reads it as it reads every issue: closed, the parent of GitHub sub-issues,
 ended list, a label or a rule that keeps it out (a `Depends on:` line that is not a list of issues in the form #N
 too), an open issue in its `Depends on:` lines (the message names each one), or a visible change that waits for the
 owner's yes. The message says which. It also refuses a fourth open issue while 3 open issues are in `now`. When it
-adds an issue, it removes the closed issues from `now`.
+adds an issue, it removes the closed issues from `now`. The Board's **Start now**, on a card of Held or Queue, sends
+`control now` for the issue on its second click. It is not on the umbrella of a split, or on an issue that waits on an
+open issue and that `control force` did not send past it. The Board shows a refusal's message, and says when Pause all
+projects, a paused loop or project or the daily dollar limit stops the pick.
 
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files linked to the
 landings since the last push run before a push (`pushCheck` in the record). A record that does not set it, as a new

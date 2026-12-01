@@ -339,6 +339,80 @@ test('the Board: Stop now asks for a second click, and forgets the first after a
   assert.deepEqual(w.posts, [], 'so the next click is a first one again');
 });
 
+// Start now (`control now <issue>`) builds an issue beyond the cap, so it costs a card: one click must send nothing.
+// Bugs it catches: `now` sent on the first click; Start now shown on a split's umbrella or on a card that waits on an
+// open issue (the engine refuses both), or missing on a card control force sent past its wait (the engine takes it) or
+// on a Held card; a refusal that hides the engine's words.
+test('the Board: Start now sends now only on the second click, and is not on an umbrella or a card that waits', async () => {
+  const w = boot({ tab: 'control' }), d = full(), b = d.panels.board.data;
+  b.held[0].umbrella = [90, 91];
+  Object.assign(b.queue[1], { waitsFor: [99], forced: true });
+  b.held.push({ repo: 'sample', card: null, issue: 77, title: 'Waits on one', url: `${P}/77`, reasons: [{ kind: 'you' }, { kind: 'waits', waitsFor: [99] }] },
+    { repo: 'sample', card: null, issue: 78, title: 'Held by you', url: `${P}/78`, reasons: [{ kind: 'you' }] });
+  b.control.held = [76, 77, 78];
+  deliver(w, d);
+  assert.deepEqual([act(bcard(w, 76), 'now'), act(bcard(w, 77), 'now')], [null, null], 'no Start now on umbrella #76 [90, 91] or held #77 waiting on #99');
+  assert.ok(act(bcard(w, 21), 'now'), 'Start now on queued #21, forced past #99');
+  act(bcard(w, 20), 'now').click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'one click on Start now of #20 sends nothing');
+  assert.equal(act(bcard(w, 20), 'now').textContent, 'Click again to start #20 now');
+  w.reply = { ok: false, status: 400, text: () => Promise.resolve('conveyor: #20 already has a card on the belt') };
+  act(bcard(w, 20), 'now').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['20'], repo: 'sample' } }], 'the second click on Start now of #20 sends now');
+  assert.match(note(w), /^Not done: .*#20 already has a card on the belt/, 'a refusal shows the engine\'s words');
+  assert.equal(act(bcard(w, 20), 'now').textContent, 'Start now', 'the button is a first click again');
+  w.reply = record({ held: [76, 77] });
+  act(bcard(w, 78), 'now').click();
+  act(bcard(w, 78), 'now').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['78'], repo: 'sample' } }], 'two clicks on Start now of held #78 send now');
+});
+
+// Bug it catches: Depends on… added an open issue to a ready card, the card said "Now waits on", and Start now stayed
+// on it until the next snapshot, for a start the engine refuses.
+test('the Board: Start now goes from a card once Depends on… adds an issue to it', async () => {
+  const w = boot({ tab: 'control' });
+  deliver(w, full());
+  assert.ok(act(bcard(w, 20), 'now'), 'Start now on ready #20');
+  act(bcard(w, 20), 'depends').click();
+  await settle();
+  const f = act(bcard(w, 20), 'dep-input');
+  f.value = '76'; f.dispatchEvent(new w.Event('input'));
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('conveyor: #20 now waits on #76'), headers: { get: () => null } };
+  act(bcard(w, 20), 'dep-add').click();
+  await settle(); await settle();
+  assert.match(bcard(w, 20).textContent, /Now waits on #76/);
+  assert.equal(act(bcard(w, 20), 'now'), null, 'no Start now on #20 once it waits on #76');
+});
+
+// Bug it catches: a Start now the host took, on a loop that picks nothing, said it starts, so the owner waited for a
+// card that never came. Each case is the state the snapshot shows when Start now on #20 is answered.
+for (const [name, over, said] of [
+  ['running', {}, /^#20 starts at the next pick, beyond the cap when no slot is free\./],
+  ['project paused', { state: 'paused', mode: 'pause' }, /^#20 does not start yet\. Paused by you \(Pause sample\)\. Resume sample to pick again\. Then #20 starts/],
+  ['daily limit', { state: 'paused by daily limit' }, /^#20 does not start yet\. Paused: today's spend .* daily limit\./],
+  ['loop not running', { loop: false }, /^#20 does not start yet\. Conveyor's loop does not run for sample\./],
+  // Pause all projects pauses the machine and leaves the project's own state running.
+  ['every project paused', { machine: 'paused' }, /^#20 does not start yet\. Every project paused by you \(Pause all projects\)\. Resume all projects to pick again\. Then #20 starts/],
+]) {
+  test(`the Board: Start now's line says what stops the pick: ${name}`, async () => {
+    const w = boot({ tab: 'control' }), d = full(), b = d.panels.board.data;
+    if (over.state) b.state = over.state;
+    if (over.machine) d.panels.machine.data.state = over.machine;
+    if (over.loop === false) b.loop = false;
+    b.control.mode = over.mode || 'run';
+    deliver(w, d);
+    w.reply = record({ held: [], mode: over.mode || 'run' });
+    act(bcard(w, 20), 'now').click();
+    act(bcard(w, 20), 'now').click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['now']);
+    assert.match(note(w), said, `state ${JSON.stringify(over)}`);
+  });
+}
+
 // The Control tab repeated the settings the Rules tab has (cards at once, pause at, the build, review and judge
 // models), so the owner had two places for one setting; they are on Rules only. The bar keeps what steers the loop
 // now and what it reads: the loop's state with its two buttons and the weekly limit. Redesign B: today's landed count

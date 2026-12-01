@@ -1048,6 +1048,15 @@ Each card in the Held and Queue columns has **Depends on…**: type or pick open
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
+Each card in the Held and Queue columns also has **Start now**, at every screen width. Use it to build one issue next.
+Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
+issue. Conveyor releases the issue and builds it at the next pick, before the queue order. When all slots are full,
+its card takes a slot beyond **Cards at once**. The umbrella of a split has no **Start now**. An issue that waits on
+an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor
+refuses the issue, the line above the Held and Queue columns shows its message. **Pause all projects**, a paused or
+stopped project, a loop that does not run and the daily dollar limit still stop the pick. In that case the line says
+which one stops it and how to start the picks again.
+
 ## Settings for one card
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of

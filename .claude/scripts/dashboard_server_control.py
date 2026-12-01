@@ -164,7 +164,7 @@ def control_ok(body):
         return issues(1, 1) or (n == 3 and globals()['ISSUE'].fullmatch(v[0]) is not None and v[1] == '--time' and ZONE.fullmatch(v[2]) is not None)
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
-    if a == 'force':  # one waiting issue built before its dependencies land (the host refuses it while the guard is on)
+    if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue
         return issues(1, 1)
     if a == 'retry' and n == 2 and v[1] == '--fresh':  # a blocked card's Fix that drops its kept work, by its issue; a split part's Retry fresh, by its card id
         return any(globals()[k].fullmatch(v[0]) is not None for k in ('ISSUE', 'REDCARD'))  # the base part's, run in this namespace
