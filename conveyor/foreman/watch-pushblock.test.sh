@@ -19,17 +19,17 @@ mkdir -p "$HOME" "$XDG_CONFIG_HOME/conveyor" && jq -n --arg m "$M" '{records: [{
   || { echo "FAIL [watch-pushblock]: the fixture was not made" >&2; exit 1; }
 # A snapshot of the case <case> whose push failed its check <check> on commit <sha> after issue <issue>, the hook's
 # test failing at <where> (the failat line lib/push.sh puts in the reason; with none, the reason has no failat line and
-# the same output each time), its fix card needing the owner or not, the push's time limit <limit> seconds; with no
-# sha, the push works. A card on the belt, so the record is not idle. Each has a health time of its own.
+# the same output each time), its fix card cfix needing the owner or not, in its state <state> (blocked), the push's time limit <limit> seconds,
+# health's loop <loop> (true); with no sha, the push works. A card on the belt, so the record is not idle. Each has a health time of its own.
 SNAPN=0
-snap() { # <case> [<sha> <issue> <check> <where> <needsYou> <limit>]
+snap() { # <case> [<sha> <issue> <check> <where> <needsYou> <limit> <state> <loop>]
   SNAPN=$((SNAPN + 1))
-  jq -cn --argjson n "$SNAPN" --arg s "${2-}" --arg i "${3-0}" --arg c "${4-}" --arg w "${5-}" --arg y "${6-true}" --arg l "${7-900}" '(1762862400 + 60 * $n | todate) as $t
-    | {belt: [{card: "x"}], queue: {next: []}, health: {time: $t, loop: true, gh: true, ghReached: true, state: "running", reason: null,
+  jq -cn --argjson n "$SNAPN" --arg s "${2-}" --arg i "${3-0}" --arg c "${4-}" --arg w "${5-}" --arg y "${6-true}" --arg l "${7-900}" --arg st "${8-blocked}" --argjson lp "${9-true}" '(1762862400 + 60 * $n | todate) as $t
+    | {belt: [{card: "x"}], queue: {next: []}, health: {time: $t, loop: $lp, gh: true, ghReached: true, state: "running", reason: null,
       stuck: [], waiting: [], blocked: [],
       pushError: (if $s == "" then null else {time: $t, sha: $s, kind: "check", check: $c, card: "c\($i)", issue: ($i | tonumber),
         reason: "exit 1 (124 is the \($l)s timeout): \(if $w == "" then "" else "run \($n): " end)\($c) FAILED \($c)\(if $w == "" then "" else "\nconveyor: a test of the hook failed at \($w)" end)",
-        fix: {card: "cfix", issue: 0, state: "blocked", needsYou: ($y == "true")}} end),
+        fix: {card: "cfix", issue: 0, state: $st, needsYou: ($y == "true")}} end),
       pushFailingSince: (if $s == "" then null else "2025-11-11T12:00:00Z" end)}}' > "$T/$1.snap"
 }
 # One poll of the case's Foreman, <n> polls after the first; 0 with a wake put in pending, which wake holds.
@@ -74,6 +74,33 @@ through() {
   snap through; ! poll through 5
 }
 check through 'a woken push block that clears wakes once that the push went through; one never woken wakes nothing' through
+
+# Issue 2061. Bug it catches: a push block whose fix card was in its build step woke the Foreman only when health read
+# the card as gone, so the wake told the owner to act; with the card read in flight, no wake named it at all. The
+# card in flight (needsYou false) is named with its step, asking for nothing, once a card: its next step wakes nothing.
+flight() {
+  snap flight "$S1" 12 typecheck-web apps/web/a.test.ts:4 false 900 build; poll flight 0 \
+    && grep -qF 'push blocked: typecheck-web failed after #12; it will not pass on a retry; its fix card cfix is in flight, in its build step: the push waits until it lands on main, and nothing is asked of you' <<<"$wake" \
+    && ! grep -qE 'is gone|start the loop|resume the loop|Push now' <<<"$wake" || return 1
+  snap flight "$S1" 12 typecheck-web apps/web/a.test.ts:4 false 900 review; ! poll flight 1
+}
+check flight 'a push block whose fix card is in flight (fix state build, needsYou false) names the card and its step and asks for nothing, once' flight
+
+# Issue 2061, review E7. Bug it catches: a kept snapshot read after the loop ended has health.loop false (snapprint())
+# but the needsYou false of its build, and the wake named the card in flight, asking for nothing, though no loop runs.
+stopped() {
+  snap stopped "$S1" 12 typecheck-web apps/web/a.test.ts:4 false 900 build false; poll stopped 0 \
+    && grep -qF 'its fix card cfix is build, and no loop is running to pick it or push main: start the loop' <<<"$wake" && ! grep -qF 'in flight' <<<"$wake"
+}
+check stopped 'a push block whose fix card is in flight (fix state build, needsYou false) with health.loop false asks the owner to start the loop' stopped
+
+# Issue 2061, as before it. A fix card that ended blocked, was closed, or has no line in the records (gone) still makes
+# the wake say so, for the owner. Bug it catches: the in-flight wake taking the place of one of these.
+owner() { # <state>
+  snap "owner-$1" "$S1" 12 typecheck-web apps/web/a.test.ts:4 true 900 "$1"; poll "owner-$1" 0 \
+    && grep -qF "its fix card cfix is $1: the push waits until a fix lands on main" <<<"$wake" && ! grep -qF 'in flight' <<<"$wake"
+}
+for s in blocked closed gone; do check "owner-$s" "a push block whose fix card is $s (fix state $s, needsYou true) says so" owner "$s"; done
 
 [ "$fails" = 0 ] || exit 1
 echo "ok watch-pushblock" # the pass of the case its FAIL lines name, as the main-red proof reads it

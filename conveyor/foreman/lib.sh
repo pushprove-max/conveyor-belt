@@ -527,7 +527,7 @@ rrheld() {
 # machine's load. $FD/conveyor-pushblock-<repo>.json holds the first block since the last push that went through
 # ({check, error, sha, name, since, woken}); a block with another check or error takes its place. woken is set once a
 # push: line of the record has a wake text or is in $SEEN, and it stays set until the push goes through: a poll while
-# the fix card runs (needsYou false) has no push: line, so $SEEN alone forgets the wake. A snapshot with no push failing
+# the fix card is queued or landed (needsYou false) has no push: line, so $SEEN alone forgets the wake. A snapshot with no push failing
 # removes the file, and, when it is woken, adds one problem: the push went through. Called by watch-conveyor.sh
 # record() with its $rec, $repo, $SEEN and $cur, which it changes.
 pushsame() {

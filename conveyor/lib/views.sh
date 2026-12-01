@@ -195,11 +195,13 @@ unknownrecs() {
 
 # A reader that holds no records' lock reads only their whole lines, from a copy (READ, READ_OLD, removed when the
 # script exits) the state database gives in one call: a last line with no newline may still be being written, as
-# check() says. A set-aside record the check accepts now is put back first (putback()), so the copy holds it.
+# check() says. A set-aside record the check accepts now is put back first (putback()), so the copy holds it. The
+# main-red record's push entries are read with it (redheld(): REDPUSH, which health reads).
 # shellcheck disable=SC2064 # d is local: the trap must hold its value now, as it runs after this function returns
 whole() {
-  local d; { [ ! -s "$QUARANTINE" ] || putback; } && d=$(mktemp -d) && trap "rm -rf '$d'" EXIT && stdb ask -o "$d/records" lines cards -- -o "$d/old" lines retried \
-    && READ=$d/records && READ_OLD=$d/old
+  local d; { [ ! -s "$QUARANTINE" ] || putback; } && d=$(mktemp -d) && trap "rm -rf '$d'" EXIT \
+    && redheld "$d/redpush" stdb ask -o "$d/records" lines cards -- -o "$d/old" lines retried \
+    && READ=$d/records && READ_OLD=$d/old && REDPUSH=$d/redpush
 }
 
 # The dashboard's one question, asked over ssh from the machine it runs on (dashboard.sh, conveyor): the cards by
@@ -509,13 +511,31 @@ stopsince() { # <now>
     && if [ -f "$w" ]; then mv -f "$w" "$f"; else : > "$f"; fi
 }
 
+# <command> run under the main-red record's lock, shared, with the record's push entries ({check, card} each, as one
+# JSON array; [] when none can be read) written to <file> first. What must stay true: the push entries health reads
+# and the card records it reads are of one time. redpick() (lib/mainred.sh) names a fix card in the record and appends
+# its picked line under that lock, held alone, so a reader that copies the card records in <command> sees both or
+# neither: read apart, a fix card picked between the two reads was named with no line of it (read as gone while it
+# was in its build step, issue 2061), or had its line with no name (on the belt, while the push block read its card as
+# not picked). A lock not had in LOCKLIMIT seconds (a pick stopped while it held it) reads the record as it is.
+redheld() { # <file> <command> [<arg>...]
+  local lock='' rc f=$1; shift
+  { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock -s -w "$LOCKLIMIT" "$lock" 2>/dev/null
+  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | select(.push != null) | {check: .push.check, card}]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
+  "$@"; rc=$?
+  [ -z "$lock" ] || exec {lock}>&-
+  return "$rc"
+}
+
 # READCHECKED, when set, says READ is a copy that check() has already passed and nothing appends to (the snapshot's):
-# health does not check it again.
+# health does not check it again. REDPUSH, when set, is the file of the main-red record's push entries that
+# redheld() wrote with that copy (whole(), snapcopy()); with none, health reads the record as it is now.
 health() {
-  local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm rm mc tr sp so co hd rc ps carry
+  local wt stopped en e t n loop=true gh=false ghr=null ghwhy='' free a not=() lv c r=null cap bw cyc=null pu=null pl=null pm pn bf=null st why='' said gs gone cm rm mc tr sp so co hd rc ps carry rp
   { [ -n "${READCHECKED:-}" ] || check; } && lv=${LIVEJSON:-$(live)} || return 1
   # The records and the retried lines, as health reads them (HEALTHLINE).
   hd=$(mktemp -d) || return 1
+  rp=${REDPUSH:-$hd/redpush}; [ -n "${REDPUSH:-}" ] || redheld "$rp" :
   linesum "$READ" "$STATE.health" "$hd/rec" "$HEALTHLINE" && linesum "$READ_OLD" "$RETRIED.health" "$hd/old" "$HEALTHLINE" || { rm -rf "$hd"; return 1; }
   # Each open card's process, as its last worktree line names it: "<card> TAB <pid> TAB <started>".
   wt=$(jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
@@ -638,7 +658,7 @@ health() {
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
-    --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd <({ [ -s "$MAINRED" ] && jq -c '[.reds[]? | select(.push != null) | {check: .push.check, card}]' "$MAINRED" 2>/dev/null; } || echo '[]') --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN"'
+    --slurpfile old "$hd/old" --slurpfile mh <([ ! -s "$MACHINEHOLD" ] || jq -c 'objects | {since, card, sha, controls, cases}' "$MACHINEHOLD" 2>/dev/null) --slurpfile rd "$rp" --slurpfile lp <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged == null and .closed == null and (.number | type) == "number") | {number, url, merge, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile lm <([ ! -s "$LANDPR" ] || jq -c 'objects | select(.merged != null and (.number | type) == "number") | {number, merged, carried: (.carried // [] | arrays)}' "$LANDPR" 2>/dev/null) --slurpfile qt <([ ! -s "$QUARANTINE" ] || jq -c 'objects | {line, field, time}' "$QUARANTINE" 2>/dev/null) --argjson unk "$(unknownrecs)" --rawfile ahead <(git rev-list "refs/heads/$BRANCH" --not "${not[@]}" 2>/dev/null) --rawfile carry <(printf '%s\n' "$carry") "$UNTIMED$SPLITM$REVIEWAGAIN"'
     $livef[0] as $live | (($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $now
     | ($ahead | split("\n") | map(select(. != "")) | INDEX(.)) as $ahead
     | ([.[], $old[] | select(.step == "picked") | if (.mainRed | type) == "string" then {key: .card, value: "Main is red (\(.mainRed[0:12]))"}

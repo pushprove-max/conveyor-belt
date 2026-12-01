@@ -139,6 +139,23 @@ NOMARK='(.step | IN("deps", "start", "filed", "pushed", "issue") | not)'
 # test fails on main's code without the fix, wherever main is (bugproof.sh bugproof()). Without it the card is sent back to build
 # and blocked, never reviewed.
 provenbug() { echo 'echo two >> a.txt; echo "[ \$(wc -l < a.txt) -ge $(wc -l < a.txt) ]" > a.test.sh' > "$STUB/build"; echo 'bash a.test.sh' > "$STUB/mainrun-cmd"; }
+# One poll (--once) of the Foreman's Conveyor watcher on the snapshot in <T>/<case>/snap, <n> minutes after the first;
+# wake: the wake it put in pending, or empty. Its own Foreman folder, host file and main checkout, set for the watcher
+# alone: the engine's own commands in the case keep the state folder setup gave them.
+watchpoll() { # <n>
+  local w=$T/$CASE/watch fd=$T/$CASE/watch/foreman
+  if [ ! -d "$w/main" ]; then
+    mkdir -p "$w/home" "$w/config/conveyor" && jq -n --arg m "$w/main" '{records: [{repo: "alpha", main: $m}]}' > "$w/config/conveyor/host.json" \
+      && git init -q "$w/main" && mkdir -p "$w/main/.conveyor" && jq -n '{plugin: {follow: "main"}}' > "$w/main/.conveyor/project.json" \
+      || fail "the watcher's fixture was not made"
+  fi
+  rm -f "$fd"/pending/*.wake
+  env -u CONVEYOR_FOREMAN -u CLAUDE_PROJECT_DIR HOME="$w/home" XDG_CONFIG_HOME="$w/config" CONVEYOR_FOREMAN_DIR="$fd" CONVEYOR_MAIN="$w/main" \
+    CONVEYOR_FOREMAN_NOW=$(($(date +%s) + 60 * $1)) CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in snapshot) cat '$T/$CASE/snap' ;; *) exit 3 ;; esac" \
+    bash "$SRC/foreman/watch-conveyor.sh" --once 2>> "$T/$CASE/watch.err"
+  # shellcheck disable=SC2034 # read by the cases that call it
+  wake=$(cat "$fd"/pending/*.wake 2>/dev/null)
+}
 # engine_once <commands>: <commands> run (eval) with the engine loaded as fx_in loads it (CONVEYOR_MAIN=$R, cards under
 # the case's folder, `names` run), but loaded once per case: an engine load of the libraries is about as slow as a
 # new engine start, so a case that called the engine many times paid for many loads. The first call starts one shell

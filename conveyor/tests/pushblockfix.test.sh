@@ -123,6 +123,82 @@ t_pushblockneeds() {
     || fail "with fix card $c landed, push=off and no loop running, Needs you does not list the push block naming it with Push now: $(jq -c .needsYou.blocked <<<"$s")"
 }
 
+# Issue 2061. What must stay true: the main-red record's push entries and the card records health reads are of one
+# time (redheld(), lib/views.sh). The other writer is the real pick (redpick()), which names the fix card in the record
+# and then appends its picked line, both under the record's lock.
+# Bug it catches: a snapshot read the main-red record and the card records apart, so a fix card picked between the two
+# reads was named by the record with no line in the copy, and health's pushError.fix read it as gone: the Foreman's
+# push-blocked wake told the owner to act on a card between its brief and its build step. The pick is stopped between
+# its two writes, the real snapshot is started, and the pick goes on only once the snapshot is at the record's lock
+# (or has ended). The two stops are stubs of append and flock in their own processes: no other way holds each call at
+# its point in the real pick and the real snapshot. Then the card's lines through its brief and the start of its
+# build, a real snapshot and the real watcher (watchpoll): the wake names the card in its build step, asking nothing.
+t_pushblockinflight() {
+  local l1 c lk pp sp f=$T/$CASE wake=''
+  blockedpush
+  exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" || fail "the loop's run lock could not be taken"
+  mkfifo "$f/go" || fail "the case's fifo was not made"
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  fx_in 'eval "$(declare -f append | sed "1s/^append /realappend /")"
+    append() { case $1 in *"\"step\":\"picked\""*) : > "$T/$CASE/atpick"; read -r < "$T/$CASE/go" ;; esac; realappend "$@"; }
+    locked redpick; echo "exit $?"' & pp=$!
+  wait_until "[ -e '$f/atpick' ] || ! kill -0 $pp 2>/dev/null" || fail "the pick neither reached its picked line nor ended"
+  [ -e "$f/atpick" ] || fail "the pick ended before its picked line: $(cat "$f/run.out")"
+  ( eval "flock() { [ \"\$1 \${2-}\" != '-s -w' ] || : > '$f/atlock'; command flock \"\$@\"; }"; export -f flock
+    loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  wait_until "[ -e '$f/atlock' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached the main-red record's lock nor ended"
+  echo > "$f/go"; wait "$pp"
+  [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
+  wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
+  [ "$(jq -c '.health.pushError.fix | [.card, .state, .needsYou]' "$f/snap")" = "[\"$c\",\"picked\",false]" ] \
+    || fail "a snapshot made while the pick of fix card $c had named it in the main-red record but not yet written its picked line does not read the card in flight: $(jq -c .health.pushError "$f/snap")"
+  # shellcheck disable=SC2016 # expanded in the engine shell (fx_in)
+  fx_in 'for s in split worktree deps brief; do append "$(line '"$c"' 0 "$s" ok)" || exit 1; done && append "$(line '"$c"' 0 start ok "{\"of\":\"build\"}")"'
+  [ "$RC" = 0 ] || fail "the fix card's lines up to the start of its build were not written: $(cat "$f/run.out")"
+  loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" || fail "the snapshot after the brief of $c failed: $(cat "$f/snap.err")"
+  [ "$(jq -c '.health.pushError.fix | [.card, .state, .needsYou]' "$f/snap")" = "[\"$c\",\"build\",false]" ] \
+    || fail "a snapshot of fix card $c past its brief does not read it in its build step: $(jq -c .health.pushError "$f/snap")"
+  watchpoll 0
+  grep -qF "its fix card $c is in flight, in its build step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
+    && ! grep -qE 'is gone|start the loop|resume the loop|Push now' <<<"$wake" \
+    || fail "the watcher's wake on a snapshot of fix card $c past its brief (pushError $(jq -c .health.pushError "$f/snap")) does not name it in its build step asking for nothing: ${wake:-no wake} $(cat "$f/watch.err" 2>/dev/null)"
+  # A card the main-red record names with no line of it in the records is still gone, for the owner.
+  fx_in 'jq -c ".reds |= map(if .push != null then .card = \"c20261130T000001-alpha-0\" else . end)" "$MAINRED" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED"'
+  [ "$RC" = 0 ] || fail "the main-red record could not name a card with no lines: $(cat "$f/run.out")"
+  [ "$(loop health | jq -c '.pushError.fix | [.card, .state, .needsYou]')" = '["c20261130T000001-alpha-0","gone",true]' ] \
+    || fail "a fix card with no line in the records: health does not read it gone: $(loop health | jq -c .pushError)"
+  exec {lk}>&-
+}
+
+# Issue 2061, the other order, of the same fact as t_pushblockinflight. Bug it catches: a fix card picked after the
+# snapshot read the main-red record (no fix card yet) was on the printed belt (in the copy of the card records, or in
+# recordsNow's started) while the push block read its card as not picked, and the watcher sent no wake for it. The
+# real snapshot is stopped after its read of the record, at the copy (a stub of python3, which the state database's
+# copy runs, in its own process: no other way holds the real snapshot there); the real pick is started and the
+# snapshot goes on once the pick has ended or waits on the snapshot's shared lock of the record. The printed snapshot
+# names the card on the belt and as the fix card, in its step, and the real watcher's wake names it.
+t_pushblockpickafter() {
+  local l1 c lk pp sp f=$T/$CASE L wake=''
+  blockedpush; L=$ST/mainred.json.lock
+  exec {lk}>>"$ST/cards.jsonl.run" && flock -n "$lk" || fail "the loop's run lock could not be taken"
+  mkfifo "$f/go" || fail "the case's fifo was not made"
+  ( eval "python3() { case \" \$* \" in *' since cards '*) : > '$f/atcopy'; read -r < '$f/go' ;; esac; command python3 \"\$@\"; }"; export -f python3
+    loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  wait_until "[ -e '$f/atcopy' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached its copy nor ended"
+  [ -e "$f/atcopy" ] || fail "the snapshot ended before its copy: $(cat "$f/snap.err")"
+  fx_in 'locked redpick; echo "exit $?"' & pp=$!
+  # The pick ended (it wrote both), or the record's lock is held shared (the snapshot's: the pick holds it alone).
+  wait_until "! kill -0 $pp 2>/dev/null || { ! flock -n -x '$L' true && flock -n -s '$L' true; }" || fail "the pick neither ended nor waited on the snapshot's lock"
+  echo > "$f/go"; wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
+  wait "$pp"; [ "$(tail -n 1 "$f/run.out")" = 'exit 0' ] && c=$(head -n 1 "$f/run.out") && c=${c%% *} && [ -n "$c" ] || fail "the pick failed: $(cat "$f/run.out")"
+  [ "$(jq -c --arg c "$c" '[.health.pushError.fix | .card, .state, .needsYou], [.belt[]? | select(.card == $c) | .card]' "$f/snap" | tr -d '\n')" = "[\"$c\",\"brief\",false][\"$c\"]" ] \
+    || fail "a snapshot whose read of the main-red record came before the pick of fix card $c does not show the card on the belt and name it the push block's fix card in its step: $(jq -c --arg c "$c" '{fix: .health.pushError.fix, belt: [.belt[]? | select(.card == $c)]}' "$f/snap")"
+  watchpoll 0
+  grep -qF "its fix card $c is in flight, in its brief step: the push waits until it lands on main, and nothing is asked of you" <<<"$wake" \
+    || fail "the watcher's wake on that snapshot (pushError $(jq -c .health.pushError "$f/snap")) does not name fix card $c in its step: ${wake:-no wake} $(cat "$f/watch.err" 2>/dev/null)"
+  exec {lk}>&-
+}
+
 # Second review, E2. Bug it catches: a push block's queued fix card was picked though origin already held the blocked
 # commit (pushed by hand once main was fixed), a card for a block that no longer was. The real push files the block;
 # the commit is pushed to origin past the hook; redpick() picks nothing and drops the entry.
