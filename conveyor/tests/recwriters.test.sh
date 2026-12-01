@@ -299,7 +299,9 @@ t_recenginefields() {
   jq -Rnc --argjson f '["cardKind","cacheFirst","step","before","proofLines"]' \
     '[inputs] | to_entries[] | {line: (.key + 1), field: $f[.key], time: "2026-11-02T00:00:00Z", record: .value}' < "$T/$CASE/lines" > "$ST/quarantined.jsonl"
   out=$(loop cards 2>&1) || fail "cards failed with the set-aside lines of cardKind, cacheFirst, step, before and proofLines: $out"
-  [ "$(jq -r .card "$ST/cards.jsonl" | tr '\n' ' ')" = 'c0-1 c0-2 c0-3 c0-3 c0-4 c0-5 c0-6 ' ] \
-    || fail "the lines set aside for cardKind, cacheFirst, step, before and proofLines are not back at their time place: $(cat "$ST/cards.jsonl")"
+  # Whole records, not card ids: a second copy of c0-3's picked line in place of its start line has the same ids.
+  printf '%s\n' "${l[0]}" "${l[1]}" "$(qrec 3)" "${l[2]}" "${l[3]}" "${l[4]}" "$(qrec 6)" | jq -c . > "$T/$CASE/want"
+  [ "$(jq -c . "$ST/cards.jsonl" 2>&1)" = "$(cat "$T/$CASE/want")" ] \
+    || fail "the lines set aside for cardKind, cacheFirst, step, before and proofLines are not back whole at their time place: $(cat "$ST/cards.jsonl")"
   [ ! -e "$ST/quarantined.jsonl" ] || fail "lines the check takes are still set aside: $(cat "$ST/quarantined.jsonl")"
 }
