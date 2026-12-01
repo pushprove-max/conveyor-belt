@@ -1669,7 +1669,9 @@ printed `ok`); a case that failed again, or did not run, adds none from that run
 (it failed in each run of the card) adds one entry, with the card as its source, when it passed on main (the case
 printed `ok`; for a file with no cases, the file passed) and is in a file the card's change does not add, edit, rename or delete. A file
 that only the Test step's time limit stopped in the card's last run adds no entry: that stop is not a failure. A file
-that its own time limit stopped is a failure, and adds an entry as above. A later fix
+that its own time limit stopped is a failure, and adds an entry as above. A file that a run again or the run on main
+shows as `ok` but did not run passed nothing, so it adds no entry. This is a file with the line `-- ok <file> (cached)`,
+or a file whose own run printed `TESTRUN files=0` (it selected no test). A later fix
 round of the same card adds no second entry.
 
 A case the record names as `<file>: <case>` is kept off card test steps until its flaky issue

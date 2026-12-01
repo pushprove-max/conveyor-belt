@@ -126,7 +126,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
 # {sha, deps, hits, files: {<file>: {ctl, res, ok}}} (deps: depkey() and the engine's commit, RAN, so a run after the
 # folders change, as when an install repairs them, never reads a result of the run before it: R98; nor does an engine
 # whose testfails() reads a run another way, as issue 1639's no longer names a file's own failure line as its case;
-# res: the file's entry in testfails() of the run that ran it, {file, cases: []} when it failed there naming no case; null when it has none, as the file passed there; ok: the cases of the file it named passed, null for the file itself),
+# res: the file's entry in testfails() of the run that ran it, {file, cases: []} when it failed there naming no case; null when it has none, as the file passed there; ok: the cases of the file it named passed, null for the file itself, none of a file it reported ok without running it: flaky.sh okempty()),
 # and a caller takes the result of each of its files that a run beside every control it would take ran, and runs the
 # rest. A result is kept only from a run whose controls all passed, and not of a file that cachehits() names or that
 # ran out of time, so a verdict of machine is never read from another card's run: the machine may have changed since.
@@ -188,7 +188,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
     # A run that passed failed nothing (testfails() names a command that wrote no log as a file whatever its exit);
     # one that did not run (<worktree>.stop) ran nothing on main, and is not kept.
     if [ -s "$mwt.stop" ]; then mf=null; echo "conveyor: card $1: its failing cases did not run on main: $(head -n 1 "$mwt.stop")" >&2; elif [ $rc = 0 ]; then mf=$(testfails "$mwt.test" 0 | jq -ce 'objects | .files = []') || mf='{"files":[]}'; else mf=$(testfails "$mwt.test" "$rc") || mf=null; fi
-    [ "$mf" = null ] || mp=$(jq -c --argjson p "$mp" '$p + [(.passed // [])[] | {file: ., case: null}] + [((.okcases // []) + (.passcases // []))[] | .file as $f | .cases[]? | {file: $f, case: .}] | unique' <<<"$mf") || mp='[]'
+    [ "$mf" = null ] || mp=$(jq -c --argjson p "$mp" --argjson z "$(okempty "$mwt")" '$p + ([(.passed // [])[] | {file: ., case: null}] + [((.okcases // []) + (.passcases // []))[] | .file as $f | .cases[]? | {file: $f, case: .}] | map(select(.file | IN($z[]) | not))) | unique' <<<"$mf") || mp='[]' # z: a file reported ok, not run (flaky.sh okempty(): #2139)
     # The controls that did not pass: each one the run did not end ok (failed, timed out or not run).
     [ $rc = 0 ] || cf=$(jq -c --slurpfile c <(printf '%s' "$ctl") '$c[0] as $c | [.passed // []] as $p | [$c[] | select(IN($p[0][]) | not)]' <<<"${mf:-null}" 2>/dev/null) || cf=$ctl
     [ "$mf" = null ] || [ "$cf" != '[]' ] || mainkeep "$1" "$ur" || :
