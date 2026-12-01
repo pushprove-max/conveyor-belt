@@ -39,11 +39,11 @@ over() {
 t_waits() {
   local r l lines
   fixture waits
-  lines=('- 2026-11-27 10:00 ET: OWED: check the readers of #3 after it lands.'
-    '- 2026-11-27 10:00 ET: OWED: #3 and #4: after both land, check the pages.'
-    '- 2026-11-27 10:00 ET: OWED after each lands (#6, #7): check the archive.'
-    '- 2026-11-27 10:00 ET: OWED after #3, #4 and #6 land: check the board.'
-    '- 2026-11-27 10:00 ET: OWED after it lands: check its readers.')
+  lines=('- 2026-11-27 10:00 ET: OWED: tell the readers of #3 after it lands.'
+    '- 2026-11-27 10:00 ET: OWED: #3 and #4: after both land, fix the pages.'
+    '- 2026-11-27 10:00 ET: OWED after each lands (#6, #7): fix the archive.'
+    '- 2026-11-27 10:00 ET: OWED after #3, #4 and #6 land: fix the board.'
+    '- 2026-11-27 10:00 ET: OWED after it lands: tell its readers.')
   # Before: #3 and #6 are still open, so no wait is over.
   jq -n '{snapshotAt: "2026-11-27T16:00:00Z", open: {issues: [{issue: 3}, {issue: 6}]}, landed: [{issue: 9}]}' > "$FD/conveyor-snapshot-alpha.json"
   r=$(over "${lines[@]}")
@@ -81,7 +81,7 @@ t_origin() {
   git -C "$M" update-ref refs/remotes/origin/main "$a" || fail "the origin ref was not set"
   lines=("- 2026-11-27 10:00 ET: once origin has ${b:0:12} check the release."
     '- 2026-11-27 10:00 ET: OWED: tell the owner once origin has 0123456789ab.'
-    '- 2026-11-27 10:00 ET: OWED: once origin has it, check the release.'
+    '- 2026-11-27 10:00 ET: OWED: once origin has it, tag the release.'
     "- 2026-11-27 10:00 ET: OWED: once origin has \`${b:0:12}\`.")
   # Before: origin's main is at the first commit, so the second is not on origin.
   r=$(over "${lines[@]}")
@@ -105,13 +105,50 @@ t_origin_away() {
   fixture origin_away away
   a=$(git -C "$M" rev-parse HEAD)
   git -C "$M" update-ref refs/remotes/origin/main "$a" || fail "the origin ref was not set"
-  l="- 2026-11-27 10:00 ET: OWED: once origin has ${a:0:12} check the release."
+  l="- 2026-11-27 10:00 ET: OWED: once origin has ${a:0:12} tag the release."
   r=$(over "$l")
   grep -qF "\"${l:0:50}\": ${a:0:12} is on origin" <<<"$r" \
     || fail "state.md line [$l], record main $T/away/alpha, the clone $M with origin/main at ${a:0:12}, did not refuse the stop: $r"
 }
 
-cases=(waits origin origin_away)
+# An owed-check line (OWED and "check", "beside", "compare" or "list differences", owed.sh) is never named when its
+# issue closes, and stays in state.md until the Foreman marks it done ('- DONE' here). Bug (#2042): such a line was named as
+# over once its issue landed, so the check it owed was marked done and archived, never made. A line with OWED and none
+# of those words is still named, so the stop did judge #3. Each term is on a line of its own, so each is shown to
+# count alone; "checklist" holds "check" in a longer word, and names no check (bug: such a line was kept as owed).
+t_owed() {
+  local r l p stop lines plains
+  fixture owed
+  lines=('- 2026-11-27 10:00 ET: OWED after #3 lands: check its readers.'
+    '- 2026-11-27 10:00 ET: OWED: compare the pages of #3 with the old ones after it lands.'
+    '- 2026-11-27 10:00 ET: OWED after #3 lands: put its pages beside the old ones.'
+    '- 2026-11-27 10:00 ET: OWED after #3 lands: list differences in the archive.')
+  plains=('- 2026-11-27 10:00 ET: OWED after #3 lands: tell its readers.'
+    '- 2026-11-27 10:00 ET: OWED after #3 lands: update the checklist.')
+  jq -n '{snapshotAt: "2026-11-27T16:00:00Z", open: {issues: []}, landed: [{issue: 9}]}' > "$FD/conveyor-snapshot-alpha.json"
+  r=$(over "${lines[@]}" "${plains[@]}")
+  for p in "${plains[@]}"; do
+    grep -qF "\"${p:0:50}\": #3 is no longer open" <<<"$r" || fail "state.md line [$p], #3 closed, did not refuse the stop: $r"
+  done
+  for l in "${lines[@]}"; do
+    ! grep -qF "\"${l:0:50}\"" <<<"$r" || fail "state.md owed-check line [$l], #3 closed, was named as over: $r"
+  done
+  stop=$(echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state)
+  [ -z "$stop" ] || fail "the second stop, state.md lines [${lines[*]}], was refused: $stop"
+  for l in "${lines[@]}"; do
+    grep -qxF -- "$l" "$FD/state.md" || fail "state.md owed-check line [$l], #3 closed, was not kept by the stops: $(cat "$FD/state.md")"
+  done
+  # The Foreman marks the first one done itself: the next stop archives it alone.
+  printf '%s\n' "- DONE ${lines[0]#- }" "${lines[@]:1}" > "$FD/state.md"
+  echo '{"stop_hook_active": true}' | bash "$SRC/stop.sh" state >/dev/null
+  ! grep -qF "${lines[0]#- }" "$FD/state.md" || fail "state.md line [- DONE ${lines[0]#- }] was not archived: $(cat "$FD/state.md")"
+  grep -qF "${lines[0]#- }" "$FD"/state-archive-*.md || fail "the archive of state.md does not hold [- DONE ${lines[0]#- }]"
+  for l in "${lines[@]:1}"; do
+    grep -qxF -- "$l" "$FD/state.md" || fail "state.md owed-check line [$l], not marked done, was archived with the done one: $(cat "$FD/state.md")"
+  done
+}
+
+cases=(waits origin origin_away owed)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

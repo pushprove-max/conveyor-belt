@@ -160,13 +160,13 @@ t_state_stop_over() {
   jq -n '{snapshotAt: "2026-11-27T15:00:00Z", open: {issues: [{issue: 6}, {issue: 20}]}}' > "$FD/conveyor-snapshot-beta.json"
   jq -n '{snapshotAt: "2026-11-27T16:00:00Z", open: {issues: [{issue: 8}]}}' > "$FD/conveyor-snapshot-gamma.json"
   gone="- 2026-11-27 10:03 ET: OWED: remove $T/gone." close='- 2026-11-27 10:04 ET: OWED: close #9 once its fix is out.'
-  printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:01 ET: OWED after #8 lands: check the archive.' \
-    '- 2026-11-27 09:59 ET: OWED after #6 lands: check the beta pages.' '- 2026-11-27 10:21 ET: OWED: close #13 once it is fixed.' \
+  printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: tell its readers.' '- 2026-11-27 10:01 ET: OWED after #8 lands: prune the archive.' \
+    '- 2026-11-27 09:59 ET: OWED after #6 lands: fix the beta pages.' '- 2026-11-27 10:21 ET: OWED: close #13 once it is fixed.' \
     '- 2026-11-27 10:11 ET: OWED: close #12 by hand.' \
     "- 2026-11-27 10:02 ET: OWED: remove worktree $T/keep once it lands." "$gone" "$close" '- DONE 2026-11-27 10:05 ET: close #10.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
-  grep -qF '"- 2026-11-27 10:01 ET: OWED after #8 lands: check ": #8 is no longer open' <<<"$r" \
+  grep -qF '"- 2026-11-27 10:01 ET: OWED after #8 lands: prune ": #8 is no longer open' <<<"$r" \
     || fail "state.md line [after #8 lands], #8 open only in gamma's snapshot (not of the group), did not refuse the stop with the line and why: $out"
   grep -qF '"- 2026-11-27 10:11 ET: OWED: close #12 by hand.": #12 is no longer open' <<<"$r" \
     || fail "state.md line [10:11 ET: close #12], before alpha's snapshot of 10:20 ET and under beta's #20, did not refuse the stop: $out"
@@ -185,7 +185,7 @@ t_state_stop_over() {
   # Bug: with a snapshot that names no issue (none open, none landed), the limit was empty, so #13, filed after the
   # snapshot of 10:05 ET and on a line of 10:06 ET, was named "no longer open". #7, on a line of 10:00 ET, is still judged.
   jq -n '{snapshotAt: "2026-11-27T15:05:00Z", open: {issues: []}}' > "$FD/conveyor-snapshot-alpha.json"
-  printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' '- 2026-11-27 10:06 ET: OWED: close #13 once it is fixed.' > "$FD/state.md"
+  printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #7 lands: tell its readers.' '- 2026-11-27 10:06 ET: OWED: close #13 once it is fixed.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   r=$(jq -r 'select(.decision == "block") | .reason' <<<"$out" 2>/dev/null)
   grep -qF '#7 is no longer open' <<<"$r" \
@@ -207,14 +207,15 @@ t_state_stop_over() {
   ! grep -qF '#13 is no longer open' <<<"$r" || fail "state.md line [10:06 ET: close #13], #13 above every issue the snapshot of 10:05 ET names (7, 12, 5), was named: $r"
   # Bug: #12, the highest open issue, was closed by hand; the next snapshot names nothing above 7, so a line written
   # before that snapshot about #12 was let through as if #12 were filed after it. #12 is on an indented continuation,
-  # which has the dated item's time (bug: such a line had no time, so #12 was let through).
+  # which has the dated item's time (bug: such a line had no time, so #12 was let through). The item's first line is an
+  # owed-check line, which is never named itself (owed.sh) but still gives its time to the line under it.
   jq -n '{snapshotAt: "2026-11-27T15:10:00Z", open: {issues: [{issue: 7}]}, landed: [{issue: 5}]}' > "$FD/conveyor-snapshot-alpha.json"
   printf '%s\n' '- 2026-11-27 10:06 ET: OWED: check its readers' '  after #12 lands.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   jq -e '.decision == "block" and (.reason | contains("\"  after #12 lands.\": #12 is no longer open"))' <<<"$out" >/dev/null \
     || fail "state.md item [10:06 ET: ... / (indented) after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop for #12: $out"
   rm "$FD/conveyor-snapshot-alpha.json" "$FD/conveyor-snapshot-beta.json"
-  echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$FD/state.md"
+  echo '- 2026-11-27 10:00 ET: OWED after #7 lands: tell its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "state.md line [after #7 lands] was judged with no snapshot to read: $out"
 }
 # Each project of the group (alpha, beta) has its own snapshot, so each is a limit of its own, with its own time.

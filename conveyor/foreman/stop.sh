@@ -5,7 +5,7 @@
 #   (archive.py; a failure blocks the stop once with its error). While the open lines (all but those items) are over the
 #   cap (CAP in foreman.sh), the stop is blocked once with their size and a request to cut them to TRIM bytes; the
 #   second stop (stop_hook_active) passes, so it never loops. A warning at startup alone was ignored. So are open lines that wait
-#   on something that is over (overlines(): an issue no longer open, a commit origin has, a path to remove that is gone), with each line and why. First, each stop
+#   on something that is over (overlines(): an issue no longer open, a commit origin has, a path to remove that is gone; never an owed-check line, owed.sh), with each line and why. First, each stop
 #   sends the owner's profile items to the build hosts when they changed since last sent (`conveyor.sh auto send`); when
 #   that fails (a host not reached), the stop is blocked once with its error, so the owner is told.
 # reply: the turn's last reply (every text block after its last tool call or user entry, such as a refused stop's
@@ -39,7 +39,7 @@
 # Each refused stop is noted in $FD/refused-stops (lib.sh refused_put), which waiter.sh reads.
 set -uo pipefail
 INPUT=$(cat)
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" || exit 0
 foreman "$(jq -r '.session_id // empty | strings' <<<"$INPUT" 2>/dev/null)" || exit 0
 # block <reason>: refuses the stop, noted by its stop_key (lib.sh), so the waiter relays again a wake it relayed at it.
 block() {
@@ -61,6 +61,7 @@ block() {
 # (ov_onorigin). A path it says to remove ("remove [the] [worktree|clone|folder|file]
 # <path>") that is gone: from this machine, and from the host file's ssh target when it names one (askrun: the build
 # host's folders, /mnt/..., are not on this machine); when that host does not answer in 10 s, no path is judged.
+# An owed-check line (owed.sh owed_is) is never named.
 # Bug (the owner, 2026-11-27): finished items stayed open in state.md until it filled its cap again, as nothing but its
 # size was checked.
 # ov_waits <line>: each wait on issues the line names, a line apiece of its issue numbers: "after|once|when|until #<n>
@@ -148,6 +149,11 @@ overlines() {
           && at=$(TZ=America/New_York p_date "${BASH_REMATCH[1]}" +%s 2>/dev/null) || at=''
         itemat=$at
       fi
+    fi
+    # An owed-check line (owed.sh) is not over when its issue lands: the check is still to do. Its time above still
+    # goes to its indented lines, which are read as any line.
+    ! owed_is "$l" || continue
+    if [ -n "$ids" ]; then
       # A wait is over when it names an issue and each issue it names is closed; each is named once on the line.
       while read -r g; do
         [ -n "$g" ] || continue
@@ -186,10 +192,9 @@ case ${1:-} in
     [ -n "$cap" ] || { echo "stop.sh: no CAP=<bytes> line in foreman.sh" >&2; exit 2; }
     # Over the cap, the open lines are cut well under it, so the next turns have room before it refuses a stop again.
     TRIM=5500
-    # The same split archive.py makes: an item starts at a line beginning '- DONE', or beginning '- ' and ending ' - DONE', and runs over the indented lines after it.
-    ow='/^- DONE/ || /^- .* - DONE[ \t]*$/ { skip = 1; next } /^[ \t]/ { if (!skip) print; next } { skip = 0; print }'
-    open=$(LC_ALL=C awk "$ow" "$FD/state.md" 2>/dev/null)
-    n=$(LC_ALL=C awk "$ow" "$FD/state.md" 2>/dev/null | wc -c | tr -d ' ')
+    # The open lines: the same split archive.py makes (OPENAWK, owed.sh).
+    open=$(LC_ALL=C awk "$OPENAWK" "$FD/state.md" 2>/dev/null)
+    n=$(LC_ALL=C awk "$OPENAWK" "$FD/state.md" 2>/dev/null | wc -c | tr -d ' ')
     msg=$arch
     [ "${n:-0}" -le "$cap" ] || msg="${msg:+$msg. }state.md has $n bytes of open lines, over its $cap-byte cap: cut them to $TRIM bytes: begin the line of a finished item with '- DONE', as '- DONE 2026-11-21 08:20 ET: ...' (they are archived at the next stop) and shorten the rest"
     over=$(overlines <<<"$open")
