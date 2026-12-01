@@ -91,9 +91,27 @@ export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: T
   )
 }
 
-// The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a line each thing, with its
-// buttons; on one line when it fits the width, else each part on a line of its own. The keys of actions.json press the
-// own project's buttons only; another project's and a card's take a click.
+// A row's lines, each a list of the parts after its lead (w: a part's columns; the first `buttons` parts are its
+// buttons, the rest its tail). The buttons go on the lead's line, a space before each, when they all fit there; else
+// the lead stands alone. Each part after them goes on the line before it when it fits, else on a new line after
+// INDENT. Below ONE_A_LINE columns, the lead and each part have a line of their own.
+const INDENT = '  '
+const ONE_A_LINE = 30
+export const rowLines = <T extends { w: number }>(lead: number, items: T[], buttons: number, w: number): T[][] => {
+  let cur: T[] = []
+  const lines = [cur]
+  let used = w >= ONE_A_LINE && items.slice(0, buttons).reduce((x, i) => x + 1 + i.w, lead) <= w ? lead : Infinity
+  for (const i of items) {
+    if (used + 1 + i.w <= w) { cur.push(i); used += 1 + i.w; continue }
+    lines.push(cur = [i])
+    used = w >= ONE_A_LINE ? INDENT.length + i.w : Infinity
+  }
+  return lines
+}
+
+// The Actions tab: CONTROLS, PUSH AND TESTS (the session's own project) and NEEDS YOU, a row each thing: its lead, its
+// buttons, each with its key in dim text, and its tail, laid out by rowLines. The keys of actions.json press the own
+// project's buttons only; another project's and a card's take a click.
 export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; Button: El }, snap: Snap, now: number, w: number, ctx: Ctx) {
   const { Box, Text, Button } = ui
   const got = await defsOf($)
@@ -104,22 +122,30 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
   const rowEl = (section: string) => (r: Row) => {
     const said = p.said[r.addr]
     const line = { addr: r.addr, lead: r.lead, section }
-    const items: { w: number; el: El }[] = [{ w: cols(r.lead), el: <Text key="lead">{r.lead}</Text> }]
+    // The parts after the lead: each button, `[ label ]`, with its key in dim text after it, then the tail.
+    const items: { k: string; w: number; els: El[] }[] = []
     if (!said?.sending) {
       for (const a of r.acts) {
         const def = defs.get(a.id)
         if (!def) continue
         const key = def.key && a.repo === own ? def.key : undefined
         const label = p.armed?.addr === a.addr ? (key ? `Press ${key} again: ${a.again}` : `Click again: ${a.again}`) : a.label
-        items.push({ w: cols(label) + 5, el: <Button key={a.addr} label={label} {...(key ? { hotkey: key } : {})} onPress={() => void press($, ctx, a, line, def).catch(() => undefined)} /> })
+        const b = <Button key={a.addr} label={label} {...(key ? { hotkey: key } : {})} onPress={() => void press($, ctx, a, line, def).catch(() => undefined)} />
+        items.push({ k: a.addr, w: cols(label) + 4 + (key ? 1 + cols(key) : 0), els: key ? [b, <Text key={`gap:${a.addr}`}> </Text>, <Text key={`key:${a.addr}`} dimColor>{key}</Text>] : [b] })
       }
     }
-    if (r.tail) items.push({ w: cols(r.tail) + 1, el: <Text key="tail" dimColor>{r.tail}</Text> })
-    const wide = items.reduce((x, i) => x + i.w, 0) + items.length <= w
+    const buttons = items.length
+    if (r.tail) items.push({ k: 'tail', w: cols(r.tail), els: [<Text key="tail" dimColor>{r.tail}</Text>] })
+    const lines = rowLines(cols(r.lead), items, buttons, w)
     const u = said?.undo
     return (
       <Box key={r.addr} flexDirection="column">
-        <Box flexDirection={wide ? 'row' : 'column'}>{items.map(i => i.el)}</Box>
+        {lines.map((l, n) => (
+          <Box key={`line${n}`} flexDirection="row">
+            {n ? <Text key="indent">{INDENT}</Text> : <Text key="lead">{r.lead}</Text>}
+            {l.flatMap((i, m) => [...(n && !m ? [] : [<Text key={`sp:${i.k}`}> </Text>]), ...i.els])}
+          </Box>
+        ))}
         {said ? (
           <Box flexDirection={u && cols(said.text) + 12 <= w ? 'row' : 'column'}>
             <Text color={said.text.startsWith('Not done') ? C.bad : said.sending ? C.work : C.ok}>{said.text}</Text>

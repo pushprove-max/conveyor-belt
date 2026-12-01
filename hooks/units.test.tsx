@@ -2,6 +2,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 import { register as loadAgain } from './units'
+import { rowLines } from './units-actions'
 import { OLD_MAP_FETCH } from './sources'
 import { TWO_PROJECTS } from './fixtures/units-two-projects'
 // The Board's actions.json and the FIXES of its panels/needs.js, as those files are (units-actions-fixture.test.sh).
@@ -1928,21 +1929,121 @@ test('Pause then u runs pause then resume; the line reads Sending… while it is
   expect(await draw($, 'Pane', PANE)).toContain('Not done: control_cli.py: conveyor/host.json has no record bookstore; nothing changed')
 })
 
-// Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge.
-test('at 30 columns each tab and each button is on a line of its own', async ($, on) => {
+// The pane's lines as the terminal draws them, from the tree it was given: a column Box puts each child on a line of
+// its own, any other Box puts them side by side; a Button is `[ label ]`.
+type Node = string | { type: string; props?: Record<string, unknown>; children?: Node[] }
+const asText = (n: Node): string => typeof n === 'string' ? n
+  : n.type === 'Button' ? `[ ${n.props?.label} ]`
+  : (n.children ?? []).map(asText).join(n.type === 'Box' && n.props?.flexDirection === 'column' ? '\n' : '')
+const paneLines = async ($: any, bodyColumns: number) => {
+  const ui = await mountPane($, { ...PANE, bodyColumns })
+  const lines = asText(await ui.drawn()).split('\n')
+  await ui.unmount()
+  return lines
+}
+// The lines of the Actions tab from its CONTROLS head to the head after `last`.
+const between = (lines: string[], last: string) => lines.slice(lines.indexOf('CONTROLS'), lines.indexOf(last))
+
+// Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
+// together at 29 columns drawn on one line there.
+test('at 30 columns each tab is on a line of its own, and below 30 each button', async ($, on) => {
   await openActions($, on)
-  const narrow = { ...PANE, bodyColumns: 30 }
-  const ui = await mountPane($, narrow)
+  const ui = await mountPane($, { ...PANE, bodyColumns: 30 })
   const rows = (await ui.findAll({ type: 'Box' })) as { props: Record<string, unknown>; children: unknown[] }[]
   const tabs = rows.find(b => JSON.stringify(b.children).includes('tab-actions'))
   expect(tabs?.props.flexDirection).toBe('column')
   await ui.press({ key: 'tab-actions' })
   await ui.unmount()
-  const ui2 = await mountPane($, narrow)
-  const boxes = (await ui2.findAll({ type: 'Box' })) as { props: Record<string, unknown>; children: unknown[] }[]
-  const line = boxes.filter(b => JSON.stringify(b.children).includes('pause:bookstore')).at(-1)
-  expect(line?.props.flexDirection, 'the CONTROLS line of bookstore at 30 columns').toBe('column')
-  await ui2.unmount()
+  const lines = await paneLines($, 29)
+  const at = lines.indexOf('#3850 blocked: review 3 was NO-GO')
+  expect(lines.slice(at, at + 4), 'the NEEDS YOU line of #3850 at 29 columns').toEqual(['#3850 blocked: review 3 was NO-GO', '  [ Retry ]', '  [ Hold ]', '  [ Close ]'])
+})
+
+// Bug it catches: a button that shares the lead's line below 30 columns (`bakery  paused [ Resume ] p`, 28 columns, at
+// 29), a tail that pulls the buttons off the lead's line, and a row with no parts, or a lead or part wider than the pane.
+// rowLines is called directly: the fixtures have no row short enough to fit at 29 columns.
+test('rowLines: below 30 columns no part shares a line; the tail alone wraps; odd rows', () => {
+  const b = (k: string, w: number) => ({ k, w })
+  const ks = (lines: { k: string }[][]) => lines.map(l => l.map(i => i.k))
+  expect(ks(rowLines(14, [b('resume', 12)], 1, 29)), 'lead 14, one 12-column button, at 29 columns').toEqual([[], ['resume']])
+  expect(ks(rowLines(14, [b('resume', 12)], 1, 30)), 'lead 14, one 12-column button, at 30 columns').toEqual([['resume']])
+  expect(ks(rowLines(15, [b('run', 25), b('tail', 16)], 1, 45)), 'lead 15, a 25-column button, a 16-column tail, at 45').toEqual([['run'], ['tail']])
+  expect(ks(rowLines(15, [b('a', 10), b('b', 10)], 2, 30)), 'lead 15, two 10-column buttons, at 30').toEqual([[], ['a', 'b']])
+  expect(ks(rowLines(5, [], 0, 29)), 'no parts, at 29').toEqual([[]])
+  expect(ks(rowLines(5, [], 0, 100)), 'no parts, at 100').toEqual([[]])
+  expect(ks(rowLines(10, [b('tail', 5)], 0, 40)), 'a tail alone after a short lead').toEqual([['tail']])
+  expect(ks(rowLines(50, [b('tail', 5)], 0, 40)), 'a tail after a lead wider than the pane').toEqual([[], ['tail']])
+  expect(ks(rowLines(5, [b('wide', 50), b('c', 3)], 2, 40)), 'a button wider than the pane, then one more').toEqual([[], ['wide'], ['c']])
+})
+
+// Bug it catches: a row drawn with no space between its parts (`running[ Pause after current ][ Stop now ]`), with no
+// key beside a button, or broken into a line a part as soon as it did not fit (issue 2086).
+test('an Actions row is its lead, then each button with its key, spaced; the buttons go together on the next line when they do not fit', async ($, on) => {
+  await openActions($, on)
+  await key($, '2')
+  expect(between(await paneLines($, 100), 'NEEDS YOU'), 'CONTROLS and PUSH AND TESTS at 100 columns').toEqual([
+    'CONTROLS',
+    'bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s',
+    'every project [ Pause all projects ] a',
+    ' ',
+    'PUSH AND TESTS · bookstore',
+    '2 landed, not pushed [ Push landed ] l [ Push now ] n',
+    'full test suite [ Run full test suite ] t passed 2h 0m ago',
+    'pull request #2011 · 2 [ Merge the pull request ] g',
+    ' ',
+  ])
+  expect(between(await paneLines($, 60), 'NEEDS YOU'), 'CONTROLS and PUSH AND TESTS at 60 columns').toEqual([
+    'CONTROLS',
+    'bookstore  running',
+    '  [ Pause after current ] p [ Stop now: requeue 1 ] s',
+    'every project [ Pause all projects ] a',
+    ' ',
+    'PUSH AND TESTS · bookstore',
+    '2 landed, not pushed [ Push landed ] l [ Push now ] n',
+    'full test suite [ Run full test suite ] t passed 2h 0m ago',
+    'pull request #2011 · 2 [ Merge the pull request ] g',
+    ' ',
+  ])
+  // At 45 columns the button and its key fit after the lead, the suite's result does not: only the result moves.
+  const mid = await paneLines($, 45)
+  const full = mid.indexOf('full test suite [ Run full test suite ] t')
+  expect(mid.slice(full, full + 2), 'the full test suite row at 45 columns').toEqual(['full test suite [ Run full test suite ] t', '  passed 2h 0m ago'])
+  const narrow = await paneLines($, 30)
+  expect(between(narrow, 'NEEDS YOU'), 'CONTROLS and PUSH AND TESTS at 30 columns').toEqual([
+    'CONTROLS',
+    'bookstore  running',
+    '  [ Pause after current ] p',
+    '  [ Stop now: requeue 1 ] s',
+    'every project',
+    '  [ Pause all projects ] a',
+    ' ',
+    'PUSH AND TESTS · bookstore',
+    '2 landed, not pushed',
+    '  [ Push landed ] l',
+    '  [ Push now ] n',
+    'full test suite',
+    '  [ Run full test suite ] t',
+    '  passed 2h 0m ago',
+    'pull request #2011 · 2',
+    '  [ Merge the pull request ] g',
+    ' ',
+  ])
+  // At 30 columns, buttons that fit together share their line.
+  const at = narrow.indexOf('#3850 blocked: review 3 was NO-GO')
+  expect(narrow[at + 1], 'the buttons of #3850 at 30 columns').toBe('  [ Retry ] [ Hold ] [ Close ]')
+  // The key is dim text: the mockup's `[ Pause after current ] p`.
+  const ui = await mountPane($)
+  const after: Node[] = []
+  const walk = (n: Node) => {
+    if (typeof n === 'string') return
+    const c = n.children ?? []
+    const b = c.findIndex(x => typeof x !== 'string' && x.type === 'Button' && x.props?.label === 'Pause after current')
+    if (b >= 0) after.push(...c.slice(b + 1, b + 3))
+    c.forEach(walk)
+  }
+  walk(await ui.drawn())
+  await ui.unmount()
+  expect(after.map(n => typeof n === 'string' ? n : [asText(n), n.props?.dimColor]), 'what follows the button Pause after current').toEqual([[' ', undefined], ['p', true]])
 })
 
 // Bug it catches: a key that pressed another project's button, or a CONTROLS line for one project only. bakery, the
@@ -1958,7 +2059,7 @@ test('with two projects, the keys press the own project\'s buttons only; another
   expect(shown.filter(b => b.key !== 'tab-board').map(b => [b.key, b.props.label, b.props.hotkey ?? null]), 'the CONTROLS buttons of bakery (own, paused) and gadgetlab (running)').toEqual([
     ['resume:bakery', 'Resume', 'p'], ['stop:bakery', 'Stop now: requeue 1', 's'],
     ['pause:gadgetlab', 'Pause after current', null], ['stop:gadgetlab', 'Stop now: requeue 1', null], ['full-test', 'Run full test suite', 't']])
-  expect(await drawWide($)).toContain('every projectits state is not read')
+  expect(await drawWide($)).toContain('every project its state is not read')
   const ui = await mountPane($)
   await ui.press({ key: 'pause:gadgetlab' })
   await ui.unmount()

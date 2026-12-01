@@ -359,7 +359,18 @@ The Actions tab has the actions of the Board's Overview, in three parts:
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
   pipeline change has `[ Queue ]` and `[ Close ]`.
 
-When a line does not fit the pane, each part of it goes on a line of its own.
+A line starts with its text, then its buttons. A button of the line with a key has the key after it in dim text, for
+example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space comes between
+the parts:
+
+```
+bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
+```
+
+When the buttons do not fit after the text, they go together on the next line, indented. When they do not all fit
+there, the next buttons go on one more line. Dim text after the buttons, for example the last result of the full
+suite, goes on the next line, indented, when it does not fit; the buttons stay. In a pane under 30 columns wide, each
+button has a line of its own.
 
 Each press sends the same command as the Board's button. The file `.claude/dashboard/actions.json` sets which actions
 take two presses, the Undo of each action and its key:
