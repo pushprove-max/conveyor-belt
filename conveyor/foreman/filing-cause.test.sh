@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 120
+# timeout: 240
 # The Foreman's filing hook (foreman.sh filing, filing-cause.sh no_cause, no_design) refuses a fix issue with no `## Cause` section (#1293)
 # and an issue with a `## What to build` section and no `## Design` section (#1730), and an issue with no `Benefit:` or
 # `Guards:` line (no_benefit).
 # Bug caught: the Foreman filed a fix that named a symptom ("the reader is over its size cap") and never the source of
 # the problem, because nothing in the filing path asked for the cause.
+# The time limit above covers the test step's whole run of this file (#2134): the run under strace and the read of its
+# trace (.conveyor/test-changed.sh inputsof), about a million file calls from the hook's 230 and more runs. On a busy
+# host the traced run took 79 s, and with the read the file passed 120 s after every case printed ok.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d) || exit 1
