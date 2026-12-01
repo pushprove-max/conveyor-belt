@@ -47,7 +47,7 @@ test('Order first of a plain held issue pins it, then releases it, and its Undo 
   for (let i = 0; i < 4; i += 1) await settle();
   assert.deepEqual(bodies(w), [
     { action: 'order', args: ['--was', '["21"]', '30', '21'], repo: 'sample' },
-    { action: 'release', args: ['30'], repo: 'sample' },
+    { action: 'release', args: ['--plain', '30'], repo: 'sample' },
   ], 'Order first of #30 (held by you, plain) over order [21]: the pin, then the release');
   assert.equal(note(w), 'Done. Queue forecast updates in about a minute.', 'Order first of #30: no pinned issue is still held');
   w.reply = record({ held: [30], order: [30, 21] });
@@ -72,7 +72,7 @@ test('Order first keeps a split, an outside and a changed hold, releases only th
   for (let i = 0; i < 4; i += 1) await settle();
   assert.deepEqual(bodies(w), [
     { action: 'order', args: ['--was', '[]', '30', '31', '32', '33', '34'], repo: 'sample' },
-    { action: 'release', args: ['30'], repo: 'sample' },
+    { action: 'release', args: ['--plain', '30'], repo: 'sample' },
   ], 'Order first of #30 (plain), #31 (split), #32 (outside), #33 (changed), #34 (no reason listed), all held by you, over no pins');
   assert.equal(note(w), 'Done. 4 pinned issues are still held: Queue them to build them.', 'the line after Order first of #30-#34');
 });
@@ -115,8 +115,8 @@ test('Order first of 51 plain holds releases them 50 a request, and its Undo hol
   for (let i = 0; i < 5; i += 1) await settle();
   assert.deepEqual(bodies(w), [
     { action: 'order', args: ['--was', '[]'].concat(s), repo: 'sample' },
-    { action: 'release', args: s.slice(0, 50), repo: 'sample' },
-    { action: 'release', args: ['1050'], repo: 'sample' },
+    { action: 'release', args: ['--plain'].concat(s.slice(0, 50)), repo: 'sample' },
+    { action: 'release', args: ['--plain', '1050'], repo: 'sample' },
   ], 'Order first of #1000-#1050 (all plain holds) over no pins: the pin, then two releases');
   w.reply = record({ held: ns, order: ns });
   expand(w, 'rules-issues').querySelector('.board-note [data-act="undo"]').click();
@@ -127,6 +127,65 @@ test('Order first of 51 plain holds releases them 50 a request, and its Undo hol
     { action: 'unpin', args: s.slice(0, 50), repo: 'sample' },
     { action: 'unpin', args: ['1050'], repo: 'sample' },
   ], 'Undo of Order first of #1000-#1050 over no pins: two holds, then two unpins');
+});
+
+// Bug it catches: each release batch after the first used the host's answer to the pin. #1050 was released from the
+// CLI, edited by its collaborator and held again by Conveyor (released.1050.changed) before the second batch, and the
+// Board released it again; its Undo also held an issue Order first did not release.
+test('Order first of 51 plain holds checks each release batch against the host\'s last answer', async () => {
+  const w = boot(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
+  const d = heldSnap(ns, []), r = d.panels.rules.data;
+  r.open.issues = r.open.issues.concat(ns.map(issue));
+  r.open.held = r.open.held.concat(ns.map((n) => Object.assign(issue(n), { url: `${P}/${n}`, reasons: [{ kind: 'you' }] })));
+  deliver(w, d);
+  answers(w, record({ held: ns, order: ns }),
+    record({ held: [1050], order: ns, released: { 1050: { at: '2026-11-30T00:00:00Z', sum: 'a'.repeat(64), changed: 'someone' } } }));
+  orderFirst(w, ns);
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.deepEqual(bodies(w), [
+    { action: 'order', args: ['--was', '[]'].concat(s), repo: 'sample' },
+    { action: 'release', args: ['--plain'].concat(s.slice(0, 50)), repo: 'sample' },
+  ], 'Order first of #1000-#1050 (pin answer: all held; first release answer: #1050 held again after an edit): no second release');
+  assert.equal(note(w), 'Done. 1 pinned issue is still held: Queue it to build it.', 'the line after Order first of #1000-#1050, #1050 held again');
+  w.reply = record({ held: ns, order: ns });
+  expand(w, 'rules-issues').querySelector('.board-note [data-act="undo"]').click();
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.deepEqual(bodies(w), [
+    { action: 'hold', args: s.slice(0, 50), repo: 'sample' },
+    { action: 'unpin', args: s.slice(0, 50), repo: 'sample' },
+    { action: 'unpin', args: ['1050'], repo: 'sample' },
+  ], 'Undo of Order first of #1000-#1050 with #1050 left held: one hold of the 50 released, then two unpins');
+});
+
+// Bug it catches: the second release batch was a plain release. The first batch's answer still held #1050 plainly;
+// then #1050 was released from the CLI, edited by its collaborator and held again by Conveyor before the second batch
+// came, and that release cleared the new hold. The batch now goes as `release --plain`, which the host refuses for a
+// hold set again after an edit (t_holdlogplain, conveyor/tests/holdlog.test.sh); here the host answers that it kept
+// #1050 held, and the Board must neither count #1050 as queued nor hold it again on Undo.
+test('Order first of 51 plain holds sends each release as --plain and believes the host\'s answer that it kept one held', async () => {
+  const w = boot(), ns = Array.from({ length: 51 }, (_, i) => 1000 + i), s = ns.map(String);
+  const d = heldSnap(ns, []), r = d.panels.rules.data;
+  r.open.issues = r.open.issues.concat(ns.map(issue));
+  r.open.held = r.open.held.concat(ns.map((n) => Object.assign(issue(n), { url: `${P}/${n}`, reasons: [{ kind: 'you' }] })));
+  deliver(w, d);
+  answers(w, record({ held: ns, order: ns }), record({ held: [1050], order: ns }),
+    record({ held: [1050], order: ns, released: { 1050: { at: '2026-11-30T00:00:00Z', sum: 'a'.repeat(64), changed: 'someone' } } }));
+  orderFirst(w, ns);
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.deepEqual(bodies(w), [
+    { action: 'order', args: ['--was', '[]'].concat(s), repo: 'sample' },
+    { action: 'release', args: ['--plain'].concat(s.slice(0, 50)), repo: 'sample' },
+    { action: 'release', args: ['--plain', '1050'], repo: 'sample' },
+  ], 'Order first of #1000-#1050 (first release answer: #1050 a plain hold; second: #1050 held again after an edit): two --plain releases');
+  assert.equal(note(w), 'Done. 1 pinned issue is still held: Queue it to build it.', 'the line after Order first of #1000-#1050, #1050 kept held by the host');
+  w.reply = record({ held: ns, order: ns });
+  expand(w, 'rules-issues').querySelector('.board-note [data-act="undo"]').click();
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.deepEqual(bodies(w), [
+    { action: 'hold', args: s.slice(0, 50), repo: 'sample' },
+    { action: 'unpin', args: s.slice(0, 50), repo: 'sample' },
+    { action: 'unpin', args: ['1050'], repo: 'sample' },
+  ], 'Undo of Order first of #1000-#1050 with #1050 kept held by the second release: one hold of the 50 released, then two unpins');
 });
 
 // Bug it catches: a pinned issue that is still held showed nothing on its row or its card, so the owner could not see

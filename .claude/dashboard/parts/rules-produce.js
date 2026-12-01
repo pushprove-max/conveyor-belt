@@ -345,7 +345,7 @@
       // A plain hold (plainHold, read by bulk() only): held by you alone, as Queue would release it. Its you reason is
       // {kind: "you"} and nothing more: one opened by someone outside the project (outside), one held again after an
       // edit (changed), one of another shape and one the snapshot does not list yet stay held after Order first. It is
-      // only the snapshot's word: bulk() releases one only when the host's answer to the pin still holds it plainly.
+      // only the snapshot's word: bulk() releases one only when the host's last answer still holds it plainly.
       const you = list(h0.reasons).find((r) => r && r.kind === 'you');
       return { split, plainHold: mine.has(issue) && !split && !!you && Object.keys(you).every((key) => key === 'kind') };
     };
@@ -415,15 +415,23 @@
     // (dropOnQueue, panels/board.js): the engine skips a held issue, pinned or not. Which ones comes from the host's
     // answer to the pin, not from the snapshot shown: an issue the snapshot shows as a plain hold (plainHold) is
     // released only when that record still holds it and has not held it again after an edit (released.<n>.changed).
-    // Any other hold stays, and its Undo holds again the ones released.
+    // Each later batch is chosen again from the answer to the batch before it. Each batch is `release --plain`: the host
+    // checks the same again under its lock (control(), conveyor/lib/control.sh), so a hold set again after an edit
+    // after that answer stays too. Any other hold stays, and its Undo holds again the ones each saved release released:
+    // those its answer no longer holds (all it sent when the answer has no held list).
     else {
-      steps.push(['order', ['--was', JSON.stringify(was)].concat(to), (res) => {
-        const held = heldIn(res.rec) || [], rel = res.rec && res.rec.released && typeof res.rec.released === 'object' ? res.rec.released : {};
+      let reheld = 0;  // the holds orderUndo has, ahead of its order-back
+      const frees = (rec, left) => {
+        const held = heldIn(rec) || [], rel = rec && rec.released && typeof rec.released === 'object' ? rec.released : {};
         const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
-        const frees = batches('release', xs.filter((x) => x.plainHold && held.includes(String(x.issue)) && !changed(String(x.issue))).map((x) => String(x.issue)));
-        orderUndo.unshift(...frees.map(([, args]) => ['hold', args]));
-        return frees;
-      }]);
+        const now = left.filter((n) => held.includes(n) && !changed(n)), first = now.slice(0, RELEASE_MAX);
+        return first.length ? [['release', ['--plain'].concat(first), (res) => {
+          const still = heldIn(res.rec), freed = still ? first.filter((n) => !still.includes(n)) : first;
+          if (freed.length) { orderUndo.splice(reheld, 0, ['hold', freed]); reheld += 1; }
+          return frees(res.rec, now.slice(RELEASE_MAX));
+        }]] : [];
+      };
+      steps.push(['order', ['--was', JSON.stringify(was)].concat(to), (res) => frees(res.rec, xs.filter((x) => x.plainHold).map((x) => String(x.issue)))]);
     }
     // The line after Order first: how many of its issues the host's last record still holds (none, or no record:
     // the forecast line).
@@ -440,7 +448,7 @@
     let top = 0;
     while (top < to.length && to[top] === was[top]) top += 1;
     const moved = ns.filter((n) => to.indexOf(n) >= top);
-    // orderUndo gets its holds when the host answers the pin, before run() keeps it as the Undo: empty then, no Undo.
+    // orderUndo gets its holds as the host saves each release, before run() keeps it as the Undo: empty then, no Undo.
     if (moved.length) orderUndo.push(['order-back', [JSON.stringify(was), JSON.stringify(moved)]]);
     const back = action === 'hold' || action === 'release' ? steps.map(([a, args]) => [a === 'hold' ? 'release' : 'hold', args])
       : action === 'order' ? orderUndo : null;

@@ -36,6 +36,33 @@ t_holdlogrelease() {
   jq -se 'all(.[]; .at | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))' "$ST/holds-dropped.jsonl" >/dev/null \
     || fail "a dropped hold's line has no time: $(cat "$ST/holds-dropped.jsonl")"
 }
+# Bug caught: the Board's Order first chose each release batch from a record it read before, and its plain `control
+# release` then cleared a hold Conveyor had set again after an edit since (released.<n>.changed, edited() in
+# lib/pick.sh). Here the record holds #5 again after an edit when `release --plain 4 5 6` comes: #4, a plain hold, is
+# released; #5 stays held with its changed kept and no line in the log; #6, not held, changes nothing. With none left
+# to release, the record is printed and left as it is; --plain with no issue, or with a word that is no issue, is refused.
+t_holdlogplain() {
+  local out was cmd args
+  setup "$(jq -cs . <(issue 4 2026-01-01) <(issue 5 2026-01-02) <(issue 6 2026-01-03))"
+  loop control hold 4 5 >/dev/null || fail "control hold 4 5 failed"
+  jq -c --arg s "$(printf 'a%.0s' {1..64})" '.released["5"] = {at: "2026-11-30T00:00:00Z", sum: $s, changed: "someone"}' \
+    "$ST/control.json" > "$T/$CASE/c.json" && mv "$T/$CASE/c.json" "$ST/control.json" || fail "cannot mark #5 held again after an edit"
+  cmd='control release --plain 4 5 6 (#5 held again after an edit, #6 not held)'
+  out=$(loop control release --plain 4 5 6 2>&1) || fail "$cmd failed: $out"
+  jq -e '.held == [5] and (.released["4"] != null) and .released["5"].changed == "someone" and (.released | has("6") | not)' \
+    "$ST/control.json" >/dev/null || fail "$cmd did not release #4 alone and keep the hold of #5: $(jq -c '[.held, .released]' "$ST/control.json")"
+  [ "$(jq -sc 'map({issue, by})' "$ST/holds-dropped.jsonl" 2>&1)" = '[{"issue":4,"by":"owner"}]' ] \
+    || fail "$cmd did not log the drop of #4 alone, by the owner: $(cat "$ST/holds-dropped.jsonl" 2>&1)"
+  was=$(cat "$ST/control.json"); cmd='control release --plain 5 (none left to release)'
+  out=$(loop control release --plain 5 2>&1) || fail "$cmd failed: $out"
+  [ "$(cat "$ST/control.json")" = "$was" ] && jq -se 'last | .held == [5]' <<<"$out" >/dev/null \
+    || fail "$cmd changed the record or did not print it: $out; $(cat "$ST/control.json")"
+  for cmd in '--plain' '--plain x' '4 --plain'; do
+    read -r -a args <<<"$cmd"
+    out=$(loop control release "${args[@]}" 2>&1); [ $? = 2 ] && [ "$(cat "$ST/control.json")" = "$was" ] \
+      || fail "control release $cmd was not refused with the record unchanged: $out"
+  done
+}
 # Bug caught: a writer whose copy of the record is older than the file (read before a `control hold`) drops that hold
 # when it writes, and only a log of what the file held, not of its own copy, names the drop. The hold of #5 came after
 # the copy; ctlput, given that copy with a new cap and no one named, logs #5 by the function that called it.

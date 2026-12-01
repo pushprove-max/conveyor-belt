@@ -754,7 +754,8 @@ pinned or unpinned. A pin that you set in the other panel or in another tab of t
 
 **Order first** also queues each selected issue that only your hold keeps back, as **Queue** does. Conveyor does not
 build a held issue, pinned or not. These holds stay: the hold of a split issue, the hold on an issue that someone
-outside the project opened, and your hold that came back when someone changed the issue after your release. The line
+outside the project opened, and your hold that came back when someone changed the issue after your release. That hold
+stays even when it comes back while **Order first** is still queueing issues. The line
 after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
 the issues that it queued, then puts back the pins. The tag **Pinned, still held** on a row of **All open issues** and
 on a card of **Held and queued issues** shows an issue that has a pin and that you still hold. Conveyor does not build

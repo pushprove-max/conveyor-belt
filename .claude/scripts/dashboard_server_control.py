@@ -92,7 +92,7 @@ def control_ok(body):
             and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args'])):
         return False
     a, v = body['action'], body['args']
-    n = len(v)
+    n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v)  # Order first's release --plain <issue>...: as release
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
     if a in ('pause', 'resume', 'stop'):
         return n == 0
