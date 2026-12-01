@@ -84,9 +84,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    folder), so the order costs no test run. Files that this run did not time, such as new files, start before the timed
    files. Files
    with the same time, or with no time, keep the suite's order. A run that runs only some files again orders them the
-   same way. In serial, the files run in the suite's order.
+   same way. In serial, the files run in the suite's order. In both modes, the Board's test files run first, one after another through one Board pool, before the other
+   files. A run that runs only some files again runs each Board file alone.
 
-   Each test file writes its temp files in a folder of its own. The suite removes the folder when the file ends,
+   Each test file writes its temp files in a folder of its own. The Board's test files use one folder together,
+   and one share of its space (below). The suite removes the folder when the file ends,
    also when the run stops at its time limit. A card's test step runs its test files in the same way. All the files
    share the space of that folder's file system with each other and with Conveyor. In the suite, that is `TMPDIR`,
    else `/tmp`, and `/tmp` when `TMPDIR` is in your home folder. In a card's test step, when `TMPDIR` is not set or
