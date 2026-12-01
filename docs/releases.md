@@ -66,7 +66,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([Where the suite runs](#where-the-suite-runs)).
 
    You choose for each run how the suite runs its test files: `conveyor.sh release-prep <version> --serial` runs them
-   one at a time, and `--parallel` runs several at once on the machine's test slots. With neither, the run uses the
+   one at a time, and `--parallel` runs several at once on the machine's test slots. In both, the engine's case files
+   under `conveyor/tests/` run together as one file, and their cases run at the same time. With neither, the run uses the
    project's rule: `conveyor.sh control suite-mode <serial|parallel>`, or **Release suite mode** on the Board's Rules
    tab. A project that has not set the rule runs serial.
    `conveyor.sh release-run [prep] <version>` takes the same choice at the end, for the `release-prep` it starts.

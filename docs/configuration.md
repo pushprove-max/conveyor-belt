@@ -272,7 +272,10 @@ first file that fails stops every worker. A run of failed files alone, and the c
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
 `.conveyor/test-full.sh` runs one file at a time in a serial run. In a parallel run, the script runs several files at once on the machine's test slots, never more
-files than the pool has slots (`testSlots` in [the host file](#the-host-file)).
+files than the pool has slots (`testSlots` in [the host file](#the-host-file)). In both runs, the engine's case files under
+`conveyor/tests/` run together as one of these files: their cases run at the same time on the test slots. In a serial
+run, each of these files shows its result when its last case ends. In a parallel run, all their results show when
+the last of their cases ends. Their results can show in a different order from the order of the run.
 
 A test file can set its own time limit with a line `# timeout: <seconds>` among the comments at its top. Words after
 the number are a note. Past that limit, Conveyor stops the file and every process that it started, and the output says

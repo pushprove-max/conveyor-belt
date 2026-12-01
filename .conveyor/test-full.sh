@@ -17,13 +17,18 @@
 # Before each file's `-- ok|FAIL` line it prints the file's `TESTRUN sec<TAB><file><TAB><clock s><TAB><CPU s>` (as
 # conveyor/tools/testtime.sh does), which the engine keeps for the Board's Tests page (testlist.sh suiterec()); a file's
 # own `TESTRUN sec` lines, of the files it starts, are left out, so each line is of a file this suite ran.
+# The engine's case files it runs (conveyor/tests/<name>.test.sh, the names the engine's runner takes) run in one
+# process, `conveyor/conveyor.test.sh --per-file-report <file>...` (runpfr, below), at the place of the first of them
+# in its order, not one process a file: their cases run in one pool, and the runner prints each file's `== <file>`, its
+# output, its `TESTRUN sec` line and its `-- ok|FAIL <file>` line as that file's last case ends (in parallel mode,
+# where the run is a worker's, the suite prints them all once the worker ends: reap).
 # A file named a case when a name was added, or written again (a case file runs cases the runner named already).
 # With CONVEYOR_SUITE_FILES, a file of paths one a line (release-prep's run that reuses the passes of an earlier run,
 # conveyor/commands/release-prep.sh), it runs only the test files of its list that git lists: a path in it that is no
 # test file of the checkout is left out, and so is conveyor/conveyor.test.sh. Its case total then counts the engine's
 # cases of the case files it runs.
 # CONVEYOR_SUITE_MODE (release-prep's --serial or --parallel, conveyor/commands/release-prep.sh) is serial, one file
-# at a time, when unset; parallel runs several at once through the machine's test slots (conveyor/lib/slots.sh, the
+# at a time (the engine's case files, one run of the engine's runner, count as one: their cases run at once), when unset; parallel runs several at once through the machine's test slots (conveyor/lib/slots.sh, the
 # library CONVEYOR_TEST_SLOTS names, else the checkout's), below. It is this run's: a test file that runs a suite of
 # its own runs it in its default mode.
 # CONVEYOR_SUITE_AT_ONCE (release-prep's: the control record's suiteAtOnce) is the most files parallel mode runs at
@@ -165,6 +170,53 @@ runone() { # <test file> <n>
   [ ! -d "$LOG" ] || [ "$(marks)" != "$n" ] || [ "$(marks -newer "$stamp")" != 0 ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
   [ "$st" = 0 ]
 }
+# The engine's case files in one run of the engine's runner (above): PFRT, a name no file has, holds their place in
+# the run's files (batch), and PFR is the files, in the run's order. A path under conveyor/tests/ that the runner does
+# not take as a case file runs alone, as before, and its own run refuses it.
+PFRT='conveyor/conveyor.test.sh --per-file-report' PFR=()
+batch() {
+  local t out=()
+  for t in "${files[@]}"; do
+    if [[ $t =~ ^conveyor/tests/[a-z0-9]+\.test\.sh$ ]]; then [ ${#PFR[@]} -gt 0 ] || out+=("$PFRT"); PFR+=("$t"); else out+=("$t"); fi
+  done
+  files=("${out[@]}")
+}
+# The run of PFR, as runone's of one file: one share of the temp space, its output cut at OUTKB, its runner's
+# `TESTRUN cases=|files=` lines and the `TESTRUN sec` and `-- ok|FAIL` lines of no file of PFR left out. A file the
+# runner printed no result line for is printed failed (a run that did not start, was cut or was stopped). A file whose
+# line says ok is failed in the run's log when the runner failed and no file did, as the pool's are (poolrun). With the
+# engine's test log folder, each file is named there by its result when the runner named no case. The run's log lines
+# of the files go to $tmp/<n>.runlog, for its caller to add (serial loop, reap). Exit 1 when a file failed.
+runpfr() { # <n>
+  local stamp=$tmp/$1.stamp res=$tmp/$1.res n st=1 a why ef f r none bad=0 ord=()
+  local -A seen=()
+  n=$(marks); touch "$stamp"; : > "$res"; : > "$tmp/$1.runlog"
+  if why=$(nostart); then
+    echo "test-full: the engine's case files did not start: $why"
+  else
+    ef=2; [ -z "$OUTKB" ] || ef=1
+    share_run "test-full: the engine's case files" "$tmp/$1.tmp" bash conveyor/conveyor.test.sh --per-file-report "${PFR[@]}" < /dev/null 2>&"$ef" \
+      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; awk -v fs=" ${PFR[*]} " -v o="$res" '/^TESTRUN (cases|files)=/ { next }
+          /^TESTRUN sec\t/ { split($0, x, "\t"); if (!index(fs, " " x[2] " ")) next }
+          /^-- (ok|FAIL) / { f = $0; sub(/^-- [^ ]* /, "", f); if (!index(fs, " " f " ")) next; print > o; fflush(o) }
+          { print; fflush() }'; }
+    st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}
+    [ -z "$OUTKB" ] || [ "$a" = 0 ] \
+      || { echo "test-full: the engine's case files printed $OUTKB KB or more, or their output could not be written, and their output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): their output is cut there, and they fail"; st=1; }
+  fi
+  none=; [ ! -d "$LOG" ] || [ "$(marks)" != "$n" ] || [ "$(marks -newer "$stamp")" != 0 ] || none=1
+  # The run's log names the files in the order the runner printed them (testfails() gives a line with no `== ` line of
+  # its own to the file named last before it), then each file it printed no result line for.
+  mapfile -t ord < <(sed 's/^-- [^ ]* //' "$res"; printf '%s\n' "${PFR[@]}")
+  for f in "${ord[@]}"; do
+    [[ -z ${seen[$f]} ]] || continue; seen[$f]=1
+    grep -qxF -e "-- ok $f" -e "-- FAIL $f" "$res" || printf '== %s\n-- FAIL %s\n' "$f" "$f"
+    if grep -qxF -- "-- ok $f" "$res" && { [ "$st" = 0 ] || grep -q '^-- FAIL ' "$res"; }; then r=ok; else r=failed; bad=1; fi
+    if [ $r = ok ]; then printf '== %s\n-- ok %s\n' "$f" "$f"; else printf '== %s\n-- FAIL %s\n' "$f" "$f"; fi >> "$tmp/$1.runlog"
+    [ -z "$none" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${f//\//:}"; }
+  done
+  [ $bad = 0 ]
+}
 # The files of the pool (POOL and PMATCH, above), taken out of the run's list and run through its workers: fileeach()
 # side, its output a file's whole as a file run alone prints it, with the workers' `TESTRUN sec` lines and less their
 # `TESTRUN cases=|files=` lines. The pool's files hold one share of the temp space together, as runone's file does
@@ -202,8 +254,10 @@ poolrun() {
   done
 }
 if [ "$MODE" = serial ]; then
-  poolrun
-  i=0; for t in "${files[@]}"; do i=$((i + 1)); runlog "== $t"; if runone "$t" "$i"; then runlog "-- ok $t"; else rc=1; runlog "-- FAIL $t"; fi; done
+  poolrun; batch
+  i=0; for t in "${files[@]}"; do i=$((i + 1))
+    if [ "$t" = "$PFRT" ]; then runpfr "$i" || rc=1; cat "$tmp/$i.runlog" >> "$RUNLOG"; continue; fi
+    runlog "== $t"; if runone "$t" "$i"; then runlog "-- ok $t"; else rc=1; runlog "-- FAIL $t"; fi; done
   ended
 fi
 # Parallel: at most AT files at once, and never more than the pool has slots. A file that is no engine runner holds a slot while it
@@ -251,13 +305,20 @@ reap() { # one file that ended: its output printed, its result counted
   fi
   t=${files[${job[$p]} - 1]}
   cat "$tmp/${job[$p]}.out"; [ "$st" = 0 ] || rc=1
+  # The engine's case files (runpfr): their lines in the run's log, each failed when the worker ended before it wrote
+  # them (slot_mine, below).
+  if [ "$t" = "$PFRT" ]; then
+    if [ -s "$tmp/${job[$p]}.runlog" ]; then cat "$tmp/${job[$p]}.runlog" >> "$RUNLOG"
+    else for t in "${PFR[@]}"; do printf '== %s\n-- FAIL %s\n' "$t" "$t"; runlog "== $t" "-- FAIL $t"; done; fi
+    rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"; return
+  fi
   # A worker that ended before its file ran (no core to pin it to: slot_mine) printed no result line of it.
   [ "$st" = 0 ] || grep -qxF -e "-- FAIL $t" -e "-- ok $t" "$tmp/${job[$p]}.out" || echo "-- FAIL $t"
   # Its lines in the run's log once it ended, as its output is printed only then.
   if [ "$st" = 0 ]; then runlog "== $t" "-- ok $t"; else runlog "== $t" "-- FAIL $t"; fi
   rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"
 }
-poolrun
+poolrun; batch
 i=0
 for t in "${files[@]}"; do
   # A file waits for one that runs to end while the space cannot hold its share (share_noroom); with none running, it
@@ -265,12 +326,12 @@ for t in "${files[@]}"; do
   # still no room.
   while [ ${#job[@]} -ge "$AT" ] || { [ ${#job[@]} -gt 0 ] && share_noroom "$tmp" ${#job[@]} > /dev/null; }; do reap; done
   i=$((i + 1)); own=''
-  case $t in conveyor/conveyor.test.sh | conveyor/tests/*.test.sh) own=1 ;; *.sh) ! grep -q '^\. .*slot_pool' "$t" || own=1 ;; esac
+  case $t in conveyor/conveyor.test.sh | "$PFRT" | conveyor/tests/*.test.sh) own=1 ;; *.sh) ! grep -q '^\. .*slot_pool' "$t" || own=1 ;; esac
   [ -n "$own" ] || slot_take
   ( [ -n "$own" ] || slot_mine
     all=$LOG; LOG=''
     [ ! -d "$all" ] || { LOG=$tmp/$i.log; mkdir "$LOG" && export CONVEYOR_TEST_LOG=$LOG; } || exit 1
-    runone "$t" "$i"; st=$?
+    if [ "$t" = "$PFRT" ]; then runpfr "$i"; else runone "$t" "$i"; fi; st=$?
     [ -z "$LOG" ] || casecopy "$LOG" "$all" || st=1
     exit $st )> "$tmp/$i.out" 2>&1 < /dev/null &
   job[$!]=$i
