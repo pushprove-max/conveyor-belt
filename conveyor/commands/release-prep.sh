@@ -75,7 +75,8 @@
 # `conveyor.sh release-run [prep] <version> [--parallel | --serial] [--machine local]` (the mode passed to the release-prep it starts, else the control record's suiteMode; --machine local: its suite runs here, whatever suiteMachine says) is the Board's Release (docs/board.md): the owner's yes, given there. It
 # starts release-prep, then, when it passes and prep is not given, release, in the background, and returns (with prep,
 # release-prep alone: the Board's Draft notes and Run suite, which release nothing; `release-run anyway <version> --by
-# <who>`, the Board's Release anyway: release --anyway alone); their output is in
+# <who>`, the Board's Release anyway: release --anyway alone; `release-run skip <version> --by <who>`: relskip(),
+# lib/relskip.sh, the run of that version stopped and release with no suite, here, not in the background); their output is in
 # $CARDS/release/run.log. That release is told the commit the suite passed on: a main that moved since is refused and
 # its record says moved, so it is never tested and released again without the owner's yes. Without prep, when the
 # record is a passed release-prep of that version on main's head, main not moved since, it starts release alone, told
@@ -87,21 +88,15 @@
 # `conveyor.sh release-run atonce` prints relatonce(), which the Foreman's release question names; with --machine
 # local, that of a run on this machine, as `release-run ... --machine local` runs it.
 # Sourced by conveyor.sh.
-. "$HERE/lib/slots.sh" || exit 1
-. "$HERE/lib/prompts.sh" || exit 1
-. "$HERE/lib/control.sh" || exit 1
-. "$HERE/lib/issues.sh" || exit 1
-. "$HERE/lib/pick.sh" || exit 1
-. "$HERE/lib/session.sh" || exit 1
+. "$HERE/lib/slots.sh" && . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" || exit 1
+. "$HERE/lib/issues.sh" && . "$HERE/lib/pick.sh" && . "$HERE/lib/session.sh" || exit 1
 . "$HERE/lib/testrun.sh" || exit 1
 . "$HERE/lib/push.sh" || exit 1
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/relafter.sh" || exit 1
-. "$HERE/lib/run.sh" || exit 1
-. "$HERE/lib/machine.sh" || exit 1
-. "$HERE/lib/install.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" || exit 1
+. "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
 RELNOTES_TIMEOUT=600
@@ -307,7 +302,7 @@ relstart() { # <command name> <version>
     elif .step == "release" and $st == "refused" then {since, sha, mode, atOnce, machine, done, failed, suiteResult, cases, reused, red, alone: (.alone // [])} else empty end' "$RELRUN" 2>/dev/null) || was=null
   # by: what started the run when it was not the owner (CONVEYOR_RELEASE_BY: "fixes landed", relfixes(), lib/fulltest.sh).
   jq -cn --arg s "$1" --arg v "$2" --arg t "$(clock)" --argjson p "${CONVEYOR_RELEASE_PID:-$$}" --slurpfile w <(printf '%s' "$was") --arg by "${CONVEYOR_RELEASE_BY:-}" \
-    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, red: null, anyway: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' > "$RELRUN.new" \
+    '$w[0] as $w | {kind:"release", step: $s, version: $v, since: $t, ended: null, state: "running", sha: null, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, reasons: [], pid: $p, red: null, anyway: null, skipped: null, allowed: null, minver: null, by: (if $by == "" then null else $by end)} + $w' > "$RELRUN.new" \
     && mv -f "$RELRUN.new" "$RELRUN" && RELSTARTED=1
   # Each process the run starts carries its mark (relprocs()). The run's end ends them all: the suite's runner
   # (timeout) is a process group of its own, which a signal to this process never reaches, and each holds the release
@@ -591,9 +586,9 @@ releaseprep() { # <version>
   local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'
   relnotescard "$v" "$d" "$nx" "the notes draft, $from, is $d.$out ${sha:0:12} ($REMOTE/$BRANCH) has no docs/releases/$v.md"
 }
-RELBY='' RELANY='' RELALLOW=() # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them
+RELBY='' RELANY='' RELALLOW=() RELSKIP='' # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them (RELSKIP: release-run skip, relskip(), lib/relskip.sh)
 release() { # <version>
-  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt
+  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt skipat=''
   local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -625,10 +620,10 @@ release() { # <version>
     relrec '.moved = true'
   fi
   last=$(lasttag)
-  if git rev-parse -q --verify "refs/tags/v$v" > /dev/null; then why+=("the tag v$v already exists")
+  if out=$(reltagged "$v"); then why+=("$out")
   elif [ -n "$last" ] && [ "$(printf '%s\n' "${last#v}" "$v" | sort -V | tail -n 1)" != "$v" ]; then why+=("the version $v is not higher than the newest release, $last")
   fi
-  if [ -z "$(git show "$sha:$notes" 2>/dev/null | tr -d '[:space:]')" ]; then why+=("there are no release notes: $notes is missing or empty on ${sha:0:12}")
+  if out=$(relnonotes "$v" "$sha" "${sha:0:12}"); then why+=("$out")
   elif ! out=$(git show "$sha:$notes" | "$HERE/tools/notes-check.sh" - "$notes"); then
     why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
   fi
@@ -670,16 +665,18 @@ release() { # <version>
         + (if .files == [] then "" else "\nFailed files:\n\n" + (.files | map("- \(.)\n") | join("")) end)
         + (if .cases == [] then "" else "\nFailed cases:\n\n" + (.cases | map("- \(.)\n") | join("")) end)' <<<"$red") \
         || why+=("--anyway: the Known test failures section could not be made from release-prep's record")
-      if [ -n "$known" ] && ! { [ -z "$terms" ] && termsnamed; }; then
-        out=$(printf '%s\n' "$known" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) \
-          || why+=("--anyway: the privacy check finds something in --by or the failed files and cases, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
-      fi
     fi
+  fi
+  [ -z "$RELSKIP" ] || { skipat=$(clock) && known=$(printf '\n## Released without the test suite\n\n%s was released without the test suite by %s at %s.\n' "$v" "$RELBY" "$skipat"); } || why+=("release-run skip: the time of the release could not be read")
+  if [ -n "$known" ] && ! { [ -z "$terms" ] && termsnamed; }; then
+    out=$(printf '%s\n' "$known" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) \
+      || why+=("${RELANY:+--anyway}${RELSKIP:+release-run skip}: the privacy check finds something in --by${RELANY:+ or the failed files and cases}, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi
   if [ ${#why[@]} != 0 ]; then printf 'conveyor: release: refused, nothing tagged or released: %s\n' "${why[@]}" >&2; return 1; fi
   [ ${#passed[@]} = 0 ] || echo "conveyor: release: the privacy check passes over its hits in ${passed[*]}, on $REMOTE/$BRANCH, by $RELBY"
-  # The suite last: it takes the longest, and a refusal above needs none of it.
-  if [ -n "$red" ]; then
+  # The suite last: it takes the longest, and a refusal above needs none of it. release-run skip runs none, and posts no status.
+  if [ -n "$RELSKIP" ]; then echo "conveyor: release: $v goes out without the test suite on ${sha:0:12}, by $RELBY"
+  elif [ -n "$red" ]; then
     # No suite runs and no status is posted: conveyor/release-suite stays the failure release-prep posted.
     echo "conveyor: release: $v goes out over the failed suite on ${sha:0:12}, by $RELBY; $(jq -r '"failed files: \(if .files == [] then "none named" else .files | join(", ") end); failed cases: \(if .cases == [] then "none named" else .cases | join(", ") end)"' <<<"$red")"
   else
@@ -718,18 +715,20 @@ release() { # <version>
   git push -q --atomic "$REMOTE" "HEAD:refs/heads/$BRANCH" "refs/tags/v$v" < /dev/null \
     || { relundo; echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; return 1; }
   # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so. Then the pack's release.after runs, once (lib/relafter.sh).
-  [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$([ -z "$red" ] && echo success || echo failure)"
-  # Its GitHub release's body is the notes, then the known failures, in a scratch file outside the cards folder (gh_write
-  # writes that folder's path as <cards>).
-  if [ -n "$red" ]; then
-    relrec --arg by "$RELBY" '.anyway = (.red + {by: $by})'
+  [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$(if [ -n "$RELSKIP" ]; then echo skipped; elif [ -z "$red" ]; then echo success; else echo failure; fi)"
+  # Its GitHub release's body is the notes, then the known failures or the Released without the test suite section
+  # (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
+  [ -z "$red" ] || relrec --arg by "$RELBY" '.anyway = (.red + {by: $by})'
+  # No suite ran: the record drops an earlier suite relstart() kept, which the Foreman would show against this commit.
+  [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .files, .timedout, .counts)'
+  if [ -n "$known" ]; then
     body=$(mktemp) && { cat "$notes" && printf '%s\n' "$known"; } > "$body" \
-      || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a Known test failures section as its body" >&2; return 1; }
+      || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a $(sed -n '2s/^## //p' <<<"$known") section as its body" >&2; return 1; }
   fi
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?
   [ -z "$body" ] || rm -f "$body"
-  [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$red" ] || echo " and a Known test failures section") as its body" >&2; return 1; }
-  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELAFTER:+; $RELAFTER}"
+  [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$known" ] || echo " and a $(sed -n '2s/^## //p' <<<"$known") section") as its body" >&2; return 1; }
+  echo "conveyor: release: v$v is released at ${t:0:12}${red:+, over a failed suite by $RELBY}${RELSKIP:+, without the test suite, by $RELBY}${RELAFTER:+; $RELAFTER}"
 }
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
@@ -779,6 +778,7 @@ if [ "$CMD_ARG" = release ]; then
   relrun release "$ver"
 elif [ "$CMD_ARG" = release-run ]; then
   if [ "$*" = stop ] || { [ $# = 2 ] && [ "$1" = stop ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; }; then releasestop "${2:-}"
+  elif [ $# = 4 ] && [ "$1" = skip ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then RELSKIP=1 RELBY=$4; mkdir -p "$CARDS/release" && relskip "$2"
   elif [ "$*" = atonce ] || [ "$*" = 'atonce --machine local' ]; then
     # With --machine local: the number of a run here, as `release-run ... --machine local` runs it, whatever the rule says.
     if [ $# = 3 ]; then export CONVEYOR_RELEASE_MACHINE=local; else unset CONVEYOR_RELEASE_MACHINE; fi
@@ -790,7 +790,7 @@ elif [ "$CMD_ARG" = release-run ]; then
     if [ $# -ge 2 ] && [ "$1" != anyway ] && [[ ${!#} =~ ^--(parallel|serial)$ ]]; then RELMODE=${BASH_REMATCH[1]}; set -- "${@:1:$#-1}"; fi
     if [ $# = 2 ] && [ "$1" = prep ]; then how=prep; shift
     elif [ $# = 4 ] && [ "$1" = anyway ] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then how=anyway by=$4; set -- "$2"; fi
-    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local]" >&2; exit 2; }
+    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local]" >&2; exit 2; }
     mkdir -p "$CARDS/release" && releasego "$1" $how "$by"
   fi
 else

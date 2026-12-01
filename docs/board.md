@@ -1159,7 +1159,7 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    the panel"), and a card still open delays the suite. When the card is closed before it lands, the step shows it
    failed and names the card: click **Draft notes** again.
 2. **Full suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
-   "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
+   "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
    suite's status could not be posted. **Stop** still shows, and stops
    only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, a bar shows the test files done of all the test files, with the names of the files

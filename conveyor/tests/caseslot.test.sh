@@ -61,3 +61,47 @@ t_caserecords() {
   [ "$got" = '[{"file":"conveyor/tests/x.test.sh"},{"file":"conveyor/tests/x.test.sh","case":"rec_fail","result":"fail","sec":true},{"file":"conveyor/tests/x.test.sh","case":"rec_pass","result":"ok","sec":true}]' ] \
     || fail "the runner of conveyor/tests/x.test.sh, its cases rec_pass and rec_fail run at once, wrote these records: $got ($(cat "$d/out"))"
 }
+
+# Issue 2053. With the subreaper builtin loaded (tools/sh-accel/load.sh) in the runner, which loads it in each case's
+# keeper too: the case <case> run as the runner runs it (run_case), with a time limit (so its keeper has its guard),
+# on a pool of 1. Each of python3, ps and pgrep on PATH is a stand-in that logs its call and runs the real one. Status
+# 3 where the builtin cannot be loaded (not Linux, no gcc to build it): nothing to test there.
+casereap() { # <case>
+  local d=$T/$CASE b rc
+  mkdir -p "$d/bin" "$d/config/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$d/slots\"}" > "$d/config/conveyor/host.json" \
+    || fail "the fixture could not be made"
+  for b in python3 ps pgrep; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\nexec %s "$@"\n' "$b" "$d" "$(type -P "$b")" > "$d/bin/$b" && chmod +x "$d/bin/$b" \
+      || fail "the stand-in for $b could not be made"
+  done
+  export XDG_CONFIG_HOME=$d/config
+  slot_pool && slot_take || fail "the runner's slot could not be taken"
+  # shellcheck disable=SC2034 # XDG_CACHE_HOME is read by load.sh, CASE_LIMITS by run_case
+  ( XDG_CACHE_HOME=$T/shaccel-cache; . "$SRC/tools/sh-accel/load.sh" 2>/dev/null; enable subreaper 2>/dev/null || exit 3
+    CASE_LIMITS[$1]=60; PATH=$d/bin:$PATH; CASE=$1; run_case ) > "$d/out" 2>&1; rc=$?
+  slot_free; return "$rc"
+}
+
+# Bugs it catches: each case started python3 to make its keeper the case's subreaper, and once it ended a `ps` of the
+# machine and pgrep in its keeper (case_end) and in its slot's watcher (slot_watch), though most cases leave nothing.
+# A case that leaves nothing passes, and from its keeper's start to its slot's return no python3, ps or pgrep runs.
+t_casenoneleft() {
+  local d=$T/$CASE
+  t_noneleft() { :; }
+  casereap noneleft; [ $? != 3 ] || return 0
+  grep -qx 'ok noneleft' "$d/out" || fail "the case run with the subreaper builtin loaded did not end and pass: $(cat "$d/out")"
+  wait_until slot_try || fail "the runner's slot did not come back once the case that left nothing had ended"
+  [ ! -s "$d/calls" ] || fail "the case that left nothing, run with the subreaper builtin loaded, started these: $(cat "$d/calls")"
+}
+
+# Bug it catches: with the subreaper builtin loaded, the keeper was no subreaper (no python3 made it one), or took a
+# case that left a process for one that left nothing (case_none), and a process the case left in a session of its own
+# ran on after the case was reported.
+t_casereaped() {
+  local d=$T/$CASE
+  t_reapedleft() { setsid sleep 60 > /dev/null 2>&1 & echo "$!" > "$T/casereaped/left"; } # sleep: the process the case leaves, alive until its keeper ends it
+  casereap reapedleft; [ $? != 3 ] || return 0
+  grep -qx 'ok reapedleft' "$d/out" || fail "the case that left a process did not end and pass: $(cat "$d/out")"
+  [ -s "$d/left" ] || fail "the case left no process: the case shows nothing"
+  ! kill -0 "$(cat "$d/left")" 2>/dev/null || { kill "$(cat "$d/left")"; fail "the process the case left in a session of its own runs on after the case is reported, with the subreaper builtin loaded"; }
+}

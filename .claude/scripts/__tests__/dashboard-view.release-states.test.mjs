@@ -69,6 +69,21 @@ test('after 1.5.1 is released with 1.5.1 still typed, Release is disabled and sa
   assert.deepEqual([rel.disabled, rel.textContent], [true, 'Release 1.5.1: v1.5.1 is already released']);
 });
 
+// Bug it guards: a release made with `release-run skip` (no suite ran, its record's skipped) counted as released, so a
+// pass: step 2 said "Passed" and "Ran the whole suite".
+test('after 1.5.1 is released without the test suite, step 2 says the suite was not run, not Passed', () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([], { tag: 'v1.5.0', next: '1.5.1', written: ['1.5.0', '1.5.1'] }));
+  const field = card(w).querySelector('[data-field="version"]');
+  field.value = '1.5.1'; field.dispatchEvent(new w.Event('input'));
+  next(w, data([{ ...RUN, version: '1.5.1', step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', skipped: { by: 'owner', at: '2026-11-14T08:25:00Z' } }],
+    { tag: 'v1.5.1', next: '1.6.0', notes: false, written: ['1.5.0', '1.5.1'] }));
+  const s2 = stepOf(w, 'full-suite');
+  assert.equal(s2.dataset.state, 'todo', s2.textContent);
+  assert.match(s2.textContent, /Full suite.*Not run on main's head/, 'a release with no suite run shows the suite not run');
+  assert.doesNotMatch(s2.textContent, /Passed|Ran the whole suite/);
+});
+
 // Bug it guards: the mode question said "load on the build machine" even with the rule's devbox chosen.
 test('with the rule on a devbox, the mode lines name the devbox; with This machine chosen, the build machine', () => {
   const w = boot({ open: ['release'] });

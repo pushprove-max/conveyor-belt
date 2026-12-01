@@ -33,7 +33,7 @@
 #     pushed wakes once, naming the commit it landed as, but while another awaited issue of the record is on the belt and not
 #     blocked, its wake is held, and the landings of the batch wake in one (holdlandings(); a restart of the waiter, or
 #     any other wake made from a snapshot, sends them). The Foreman only appends to it: what was dropped is counted in await-done-<repo>.txt
-#     ("<issue> <its lines in await-<repo>.txt then>"), so a line appended later awaits it again; a line "-<issue>" it appends ends the wait for that issue with no wake, until a later line of the issue
+#     ("<issue> <its lines in await-<repo>.txt then>"), so a line appended later awaits it again; a line "-<issue>" it appends ends the wait for that issue with no wake, until a later line of the issue; and each issue an owed-check line of state.md names (owed.sh) landed: "a check is owed for #<n>: <the line>", once a line
 #   a whole-suite run (a release's or the full test's, snapshot suites) that ended: its result, commit, reasons and
 #     failed cases (a full test run whose process is gone, with no result: an error, with that reason)
 #   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
@@ -69,10 +69,9 @@
 # Each poll writes one line to conveyor-polls.log in the Foreman's folder: its start, end, time taken, each record's
 # outcome and read, and whether it woke (the main loop, below).
 # --status prints the records' state for the Foreman to read, and reports nothing as seen (STATUS, below).
-# For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0
-# with a wake put, 1 with nothing new).
+# For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0 with a wake put, 1 with nothing new).
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" || exit 1
 SEEN=$FD/conveyor-reported.txt HELDF=$FD/conveyor-held.txt
 # The poll log, and this poll's outcome a record a line (record(), for the poll log): see the main loop, below.
 PLOG=$FD/conveyor-polls.log POLLF=$FD/conveyor-poll.now PLOG_MAX=1000
@@ -84,7 +83,7 @@ jq -e 'arrays | all(.[]; (.kind | strings) and (.from | arrays))' "$KINDS" >/dev
 RECS=$(mine) || exit 1
 
 # A whole-suite run of the snapshot's suites (a release's or the full test's) on one line: under way, its commit, how
-# long it has run, the cases done of the cases selected (the total when its runner gives it) and failed; ended, its result and commit; either way the failed cases by name.
+# long it has run, the cases done of the cases selected (the total when its runner gives it) and failed; ended, its result ("released without the test suite" for release-run skip's, its record's skipped) and commit; either way the failed cases by name.
 # The names are the cases its runner named as ended (fulltest.sh suiteprog()): an engine case by its own name, never
 # its file, so the line says cases, not files. A case stopped at its file's time limit (suiteprog()'s timedout) is
 # named "<case> (timed out)", not as a plain failure. While its failed cases run again (its rerun, fulljudge()), the line
@@ -95,7 +94,7 @@ SUITE='def took: if . < 3600 then "\(. / 60 | floor)m" else "\(. / 3600 | floor)
     | [.timedout | arrays | .[] | tostring] as $late
     | ([.cases | arrays | .[] | tostring | if IN($late[]) then "\(.) (timed out)" else . end] | if length > 20 then "\(.[:20] | join(", ")) and \(length - 20) more" else join(", ") end) as $f
     | if .ended == null then "\($k) running on \($c) for \((.since | fromdate? | $now - .) // null | if . == null then "?" else took end): \(.done // 0)\(if .of == null then "" else " of \(.of)" end) cases done, \(.failed // 0) failed\(if $f == "" then "" else ": \($f)" end)\((.rerun | objects | select(.round | numbers) | "; failed cases run again: \(.judged // 0) of \(.total // "?") done\(if (.case // "") == "" then "" else ", now \(.case)" end)") // "")"
-      else "\($k) \(.state // "ended") on \($c) at \(.ended)\([.reasons | arrays | .[] | tostring] | if . == [] then "" else ": \(join("; "))" end)\(if $f == "" then "" else "; failed cases: \($f)" end)" end;'
+      else "\($k) \(.state // "ended")\(if .skipped | type == "object" then " without the test suite" else "" end) on \($c) at \(.ended)\([.reasons | arrays | .[] | tostring] | if . == [] then "" else ": \(join("; "))" end)\(if $f == "" then "" else "; failed cases: \($f)" end)" end;'
 # The issues of a snapshot, or of its history ($hist: `conveyor.sh history`, null when not read), whose card pushed:
 # landed and not in health's unpushed, or in pushedCards. The snapshot holds only the newest of both lists (#544:
 # with 110 pushed today an awaited issue among the oldest was in neither, and never woke the Foreman).
@@ -113,7 +112,7 @@ REF='def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(.)") 
 # that ended (snapshot suites) is one item, its line as the status command prints it, the failed cases named.
 # The command that resumes a stopped process health names ({pid, pids}): a SIGCONT to each stopped process of its
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
-PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240];
+PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240];'"$(owed_jq)"'
   def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
   # idle: the idle test (lib/reidle.sh), which reidle() makes again before the wake at the end of the poll.
   idle as $idle
@@ -164,6 +163,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
         | ["landed:\(.[0]):\(.[1])", $kind, "#\(.[0])", "#\(.[0]) landed\(if $sha == "" then "" else " as \($sha[0:12])" end): your step is due"]),
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
         | $ARGS.named.kept // [] | .[] | select(.key | IN($fresh[]) | not) | [.key, $kind, .issues, .text])),
+    owed($pushed), # an owed-check line of state.md whose issue landed (owed.sh), once a line
     ($snap.suites | arrays | .[] | objects | select(.ended != null)
       | ["suite:\(.kind | tostring | gsub("\\s"; "-")):\(.ended)", "suite ended", "", suiteline($now) | gsub("\\s+"; " ")]),
     # The fix cards of a red release run (the release record'"'"'s fixes, each {issue, state}, and restarted, which the
@@ -456,26 +456,26 @@ while IFS=$'\t' read -r r _; do touch "$FD/await-$r.txt" "$FD/await-done-$r.txt"
 record() { # <repo> <main> <now> <await>
   local repo=$1 main=$2 now=$3 await=$4 rec cur first last err held keep
   local down=$FD/conveyor-down-$repo.txt idle=$FD/conveyor-idle-$repo.txt ghreach=$FD/conveyor-ghreach-$repo.txt ghout=$FD/conveyor-ghout-$repo.txt stuckf=$FD/conveyor-stuck-$repo.txt errf=$FD/conveyor-watch-$repo.err
-  local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt
-  # The history is asked for only when an awaited issue is not pushed by the snapshot alone, or is pushed with no
-  # commit in it (below); one that does not read
-  # is left out (null), and the next poll asks again. It goes to jq in a file: a busy day's history is over the
-  # 128 KB a single argument may hold (#544). kept: this record's held landings kept in conveyor-held.txt
-  # (holdlandings()), for PROBLEMS to make again those the read no longer lists; none when the history was asked for
-  # and did not read, as a landing it would list then stays held.
+  local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt owed
+  owed=$(owed_lines "$FD/state.md" "$repo" "$(cut -f1 <<<"$RECS")") # this project's issues of owed-check lines (owed.sh)
+  # The history is asked for only when an awaited issue, or an issue of an owed-check line, is not pushed by the snapshot
+  # alone, or an awaited issue is pushed with no commit in it (below); one that does not read is left out (null), and the
+  # next poll asks again. It goes to jq in a file: a busy day's history is over the 128 KB a single argument may hold
+  # (#544). kept: this record's held landings kept in conveyor-held.txt (holdlandings()), for PROBLEMS to make again those
+  # the read no longer lists; none when the history was asked for and did not read, as a landing it would list then stays held.
   readsnap() { # <ask limit, seconds>: rec, the history file and cur, the problems; nonzero when the record does not read (the ask's exit when it failed)
     local kept='[]'
     rec=$(ASK_LIMIT=$1 ask "$repo" "$main" snapshot 2>"$errf") || return
     ! jq -e objects <<<"$rec" >/dev/null 2>&1 || { keepsnap "$repo" "$rec"; rec=$(recheck "$repo" "$main" "$rec"); }
     # So is it when an awaited issue pushed has no commit in the snapshot's landings (today's only), pushedCards or
     # metrics.cards (their newest only): its wake names the commit the history holds.
-    if jq -e --argjson await "$await" "${PUSHED}"'pushed(null) as $p | [.landed, .pushedCards, .metrics.cards | arrays | .[] | objects | select((.sha | strings | . != "") and (.state | IN(null, "landed"))) | .issue] as $l
-        | any($await[]; .[0] | (IN($p[]) | not) or (IN($l[]) | not))' <<<"$rec" >/dev/null 2>&1; then
+    if jq -e --argjson await "$await" --argjson owed "$owed" "${PUSHED}"'pushed(null) as $p | [.landed, .pushedCards, .metrics.cards | arrays | .[] | objects | select((.sha | strings | . != "") and (.state | IN(null, "landed"))) | .issue] as $l
+        | any($await[]; .[0] | (IN($p[]) | not) or (IN($l[]) | not)) or any($owed[]; .[0] | IN($p[]) | not)' <<<"$rec" >/dev/null 2>&1; then
       ASK_LIMIT=$1 ask "$repo" "$main" history 2>>"$errf" | jq -ce objects > "$histf" 2>>"$errf" || { echo null > "$histf"; kept=''; }
     else echo null > "$histf"; fi
     [ -z "$kept" ] || [ ! -e "$HELDF" ] || kept=$(awk -F'\t' -v r="$repo" 'NR > 1 && $1 == r' "$HELDF" \
       | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[1], issues: .[3], text: .[4]})') || kept='[]'
-    cur=$(jq -r --argjson push "$PUSH_S" --argjson now "$now" --argjson poll "$POLL" --argjson await "$await" --argjson kept "${kept:-[]}" --slurpfile hist "$histf" --slurpfile kinds "$KINDS" "$PROBLEMS" <<<"$rec" 2>>"$errf")
+    cur=$(jq -r --argjson push "$PUSH_S" --argjson now "$now" --argjson poll "$POLL" --argjson await "$await" --argjson kept "${kept:-[]}" --argjson owed "$owed" --slurpfile hist "$histf" --slurpfile kinds "$KINDS" "$PROBLEMS" <<<"$rec" 2>>"$errf")
   }
   # A snapshot that does not read, or not within the first wait (one made anew from the whole card records takes
   # minutes), is no reason to wake late on a card that needs the owner: `conveyor.sh health` holds the blocked, waiting

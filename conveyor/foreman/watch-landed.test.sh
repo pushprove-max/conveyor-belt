@@ -29,10 +29,15 @@ snap() { # <repo> <belt issues> <pushed issues> <blocked issues> [<jq filter>]
     health: {time: "2026-11-17T08:00:00Z", loop: true, gh: true, stuck: [], waiting: [], pushFailingSince: null,
       blocked: [$blocked[] | {card: "c\(.)", issue: ., since: "2026-11-17T07:00:00Z", reason: "the review found a flaw"}]}} | '"${5:-.}" > "$T/$1.json"
 }
-poll() { # <repo>: one poll; 0 with a wake put in pending, which goes to $T/<repo>.wake. While $T/<repo>.nohist is there, the history does not read.
+# poll <repo>: one poll; 0 with a wake put in pending, which goes to $T/<repo>.wake. While $T/<repo>.nohist is there,
+# the history does not read; each record asked reads its own snapshot, $T/<record>.json, and as its history
+# $T/<record>.hist.json when there is one.
+poll() {
   rm -f "$T/$1.fd"/pending/*.wake "$T/$1.wake"; cp "$T/config/conveyor/host-$1.json" "$T/config/conveyor/host.json"
   HOME=$T/home XDG_CONFIG_HOME=$T/config CONVEYOR_MAIN=$T/$1 CONVEYOR_FOREMAN_DIR=$T/$1.fd CONVEYOR_FOREMAN_NOW=1794902400 \
-    CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" != history ] || [ ! -e $T/$1.nohist ] || exit 1; cat $T/$1.json" bash "$SRC/watch-conveyor.sh" --once 2>> "$T/$1.err" && cat "$T/$1.fd"/pending/*.wake > "$T/$1.wake"
+    CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" != history ] || [ ! -e $T/$1.nohist ] || exit 1
+      if [ \"\$CONVEYOR_CMD\" = history ] && [ -e \"$T/\$CONVEYOR_REPO.hist.json\" ]; then cat \"$T/\$CONVEYOR_REPO.hist.json\"; else cat \"$T/\$CONVEYOR_REPO.json\"; fi" \
+    bash "$SRC/watch-conveyor.sh" --once 2>> "$T/$1.err" && cat "$T/$1.fd"/pending/*.wake > "$T/$1.wake"
 }
 has() { grep -qxF -- "$2" "$T/$1.wake"; } # <repo> <whole line>
 
@@ -181,6 +186,54 @@ snap endedone '' '1, 2'
 check 'one wait of two ended, both landed: one wake' poll endedone
 check 'it names the landing still awaited' has endedone 'endedone: #2 landed as 100000000002: your step is due'
 check 'and not the one whose wait was ended' nope grep -qF '#1 landed' "$T/endedone.wake"
+
+# An owed-check line of state.md (owed.sh) whose issue lands wakes the Foreman, as an awaited issue does, with no
+# await line. Bug it catches (#2042): the landing ended such a line with no word, so the check it owed was never made.
+# A '- DONE' item, and a line that is no owed check, wake nothing. "compare" and "beside" are each on a line alone, so
+# each is shown to count by itself.
+fixture owed
+printf '%s\n' '- 2026-11-27 10:00 ET: OWED after #5 lands: check its readers.' '- 2026-11-27 10:01 ET: OWED: compare #5 and #6 with the old pages.' \
+  '- 2026-11-27 10:02 ET: OWED after #6 lands: put its pages beside the old ones.' \
+  '- DONE 2026-11-27 10:02 ET: OWED after #5 lands: check the archive.' '- 2026-11-27 10:03 ET: after #5 lands, tell the owner.' > "$T/owed.fd/state.md"
+snap owed '5, 6'
+check 'owed-check lines, #5 and #6 on the belt: no wake' nope poll owed
+snap owed 6 5
+check 'owed-check lines, #5 landed: one wake' poll owed
+check 'the wake names #5 once for each owed-check line of it, and no other line' test "$(cat "$T/owed.wake")" = "Conveyor: owed: check owed: #5 #5
+owed: a check is owed for #5: - 2026-11-27 10:00 ET: OWED after #5 lands: check its readers.
+owed: a check is owed for #5: - 2026-11-27 10:01 ET: OWED: compare #5 and #6 with the old pages."
+check 'the owed checks of #5 are not named again' nope poll owed
+# Bug it catches: the wake key was the count of the line among the lines of its issue, so a line put above a reported
+# one took its key and gave no wake, and the reported one got a new key and woke again.
+{ echo '- 2026-11-27 10:04 ET: OWED after #5 lands: check its tests.'; cat "$T/owed.fd/state.md"; } > "$T/owed.state" && mv "$T/owed.state" "$T/owed.fd/state.md"
+check 'an owed-check line of #5 added above the reported ones: one wake' poll owed
+check 'it names the new line alone' test "$(cat "$T/owed.wake")" = "Conveyor: owed: check owed: #5
+owed: a check is owed for #5: - 2026-11-27 10:04 ET: OWED after #5 lands: check its tests."
+snap owed '' '5, 6'
+check '#6 landed too: one wake' poll owed
+check 'it names the owed checks of #6 alone' test "$(cat "$T/owed.wake")" = "Conveyor: owed: check owed: #6 #6
+owed: a check is owed for #6: - 2026-11-27 10:01 ET: OWED: compare #5 and #6 with the old pages.
+owed: a check is owed for #6: - 2026-11-27 10:02 ET: OWED after #6 lands: put its pages beside the old ones."
+
+# Bug it catches: the history was read only for an awaited issue, so an owed check whose landing a busy day's snapshot
+# no longer lists (in neither its landings nor its pushed cards) gave no wake. The history lists it.
+fixture owedhist
+echo '- 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.' > "$T/owedhist.fd/state.md"
+snap owedhist
+jq -n '{pushedCards: [{card: "c7", issue: 7, sha: "100000000007abcdef"}]}' > "$T/owedhist.hist.json"
+check 'an owed check whose landing only the history lists: one wake' poll owedhist
+check 'it names the owed check' has owedhist 'owedhist: a check is owed for #7: - 2026-11-27 10:00 ET: OWED after #7 lands: check its readers.'
+
+# Bug it catches: issue numbers are per project, so a line of "ga #5" woke the Foreman when gb's #5 landed.
+fixture ga; fixture gb
+jq -n --arg a "$T/ga" --arg b "$T/gb" '{records: [{repo: "ga", main: $a}, {repo: "gb", main: $b}], foreman: {groups: [["ga", "gb"]]}}' > "$T/config/conveyor/host-ga.json"
+echo '- 2026-11-27 10:00 ET: OWED: check ga #5 after it lands.' > "$T/ga.fd/state.md"
+snap ga 5; snap gb '' 5
+check 'the owed check names ga #5, and gb #5 landed: no wake' nope poll ga
+snap ga '' 5
+check 'ga #5 landed: one wake' poll ga
+check 'it names the owed check for ga alone' test "$(cat "$T/ga.wake")" = "Conveyor: ga: check owed: #5
+ga: a check is owed for #5: - 2026-11-27 10:00 ET: OWED: check ga #5 after it lands."
 
 [ "$fails" = 0 ] || { cat "$T"/*.err >&2; exit 1; }
 echo "ok watch-landed" # the pass of the case its FAIL lines name, as the main-red proof reads it

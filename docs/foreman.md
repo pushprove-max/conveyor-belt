@@ -23,7 +23,7 @@ name when you send your next message. A session that is not the Foreman gets no 
 ends the role but leaves the name.
 
 The Foreman keeps its saved state in `state.md`, in the Foreman's folder (`foreman` in the folder that
-`conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`. Each try to end a turn, and each
+`conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`, or ends with ` - DONE`. Each try to end a turn, and each
 start, moves those items, with their indented lines, to `state-archive-<date>.md` beside `state.md`. If that move
 fails, the first try to end the turn is refused with the error.
 The cap on the saved state counts only its open lines, not the `- DONE` items. The cap is 8,000 bytes. When the open
@@ -40,6 +40,15 @@ on this machine and on the build host. These are the waits that a line can say:
 - `once origin has <sha>`: the commit, when a branch of `origin` in the project's checkout on this machine has it, as
   that checkout last fetched it. With the Foreman on your own machine (below), this is your checkout of the project.
 - `remove <path>` (or `remove the worktree <path>`, `clone`, `folder`, `file`): the path.
+
+A line that names an owed check has the word `OWED`, in capitals, and `check`, `beside`, `compare` or
+`list differences`. Such a line is never refused when its issue closes, as the check is still to do. A try to end a
+turn moves it to the archive only after the Foreman marks it done, with `- DONE` at the start of its line or
+` - DONE` at the end. When an issue that the line names lands, the watcher wakes the Foreman with
+`a check is owed for #<n>: <the line>`. You get this wake one time for each line and issue, and you do not add the
+issue to the awaited issues for it. An issue with a project name before it, as `alpha #7`, or with a repository, as
+`example/alpha#7`, is an issue of that project only. An issue with no project is an issue of each project of the
+group.
 
 A wait on two or more issues is over only when each of them is closed. The request names each line and why. The open issues come from the last
 status that the Foreman kept of each project of its group. While one of these projects has no kept status with a list
@@ -224,6 +233,8 @@ it up:
   from `conveyor.sh health` alone, because the snapshot is slow, does not: the landings stay held for the next one.
   To stop waiting for a card, the Foreman adds the line `-<issue>` to its list of awaited issues. That card then
   gives no wake when it lands, unless the Foreman adds the issue to the list again.
+- An issue that an owed-check line of `state.md` names lands: the wake is `a check is owed for #<n>: <the line>`,
+  one time for each line and issue.
 - A blocked card: the wake names the reason. When the snapshot fails or is slow, as when it is made anew from the
   whole card records, the watcher reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
   then wakes the Foreman from health at that poll, and does not wait for the snapshot. An issue held for your yes on

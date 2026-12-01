@@ -505,7 +505,8 @@ caserec() { # <file> <case> <end> <microseconds>
 # process the case left before the case is reported (case_end): a loop a case started in the background
 # (`conveyor.sh machine`, `serve`, `run`) and did not stop, its exit trap not run, wrote on for hours to a file of the
 # deleted scratch folder, until /tmp was full. On Linux the case's keeper is the child subreaper of all the case
-# starts (prctl, set through python3 and kept by the bash it then becomes), so a process left with
+# starts (prctl: the subreaper builtin where it is loaded, else set through python3 and kept by the bash it then
+# becomes), so a process left with
 # no parent, whatever group or session it made and whatever it took out of its environment, is the keeper's own
 # child; a case whose keeper cannot be made that does not start. Elsewhere (macOS) no process can be made that: the
 # processes left are those under the keeper, those of the case's process group, and those that are in no group of the
@@ -525,10 +526,14 @@ run_case() {
   # In a loop's test step, the case is named as running from here until it ends (conveyor.sh testcases()), so the
   # loop's health names a case that hangs while the others go on; once it ends, as done (below).
   [ ! -d "${CONVEYOR_TEST_LOG:-}" ] || { mark=$CONVEYOR_TEST_LOG/cases/$CASE; mkdir -p "${mark%/*}" && : > "$mark"; }
+  # With the subreaper builtin loaded (tools/sh-accel/load.sh, which its BASH_ENV loads in the keeper's bash too), the
+  # keeper makes itself the subreaper with it (case_keep, CASE_REAP), with no python3 started for each case.
   # python3 starts with SIGPIPE and SIGXFSZ ignored, and what it becomes would start every program of the case so: a
   # `grep | head` whose grep is to end on the closed pipe would write an error and go on. Each is as this worker has
   # it.
-  [ "$(uname -s)" != Linux ] || sub=(python3 -I -c 'import ctypes, os, signal, sys
+  local CASE_REAP=''
+  [ "$(uname -s)" != Linux ] || ! enable subreaper 2>/dev/null || CASE_REAP=1
+  [ "$(uname -s)" != Linux ] || [ -n "$CASE_REAP" ] || sub=(python3 -I -c 'import ctypes, os, signal, sys
 if ctypes.CDLL(None).prctl(36, 1): sys.exit(1)  # PR_SET_CHILD_SUBREAPER
 ign = int(next(l for l in open("/proc/%s/status" % sys.argv[1]) if l.startswith("SigIgn")).split()[1], 16)
 for s in signal.SIGPIPE, signal.SIGXFSZ:
@@ -611,6 +616,9 @@ case_cpu() { # <file>
 # on Linux, so case_end found it, ended it and looked again, some 0.2 s more for every case.
 case_keep() {
   local p='' watch timer='' rc guard='' tick
+  # Made the case's subreaper in this process (run_case, CASE_REAP); a keeper that cannot be one does not start the case.
+  [ -z "${CASE_REAP:-}" ] || { enable subreaper 2>/dev/null && subreaper; } \
+    || { echo "the keeper could not be made the case's subreaper: the subreaper builtin is not loaded in its bash or failed" >&2; exit 1; }
   trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
   # The clock of the watch and the guard below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
   # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
@@ -662,9 +670,26 @@ case_keep() {
       kill -STOP $$; for k in $(case_kids "$g"); do wait_end "$k"; done
       kill -KILL -- "-$p" 2>/dev/null; kill -KILL $$ ) > /dev/null 2>&1 & guard=$!; }
   kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
-  case_end "$p"
+  # Nothing left (case_none): no look for what the case left, and the slot's watcher is told so on its pipe (w,
+  # run_case), so it ends with no look either (slot_watch). A watcher already gone does not end this keeper (PIPE).
+  if case_none; then trap '' PIPE; { echo "$SLOT_NONE_LEFT" >&"$w"; } 2>/dev/null; else case_end "$p"; fi
   [ -z "$guard" ] || { kill -USR1 "$guard" 2>/dev/null; wait "$guard" 2>/dev/null; }
   exit 0
+}
+# True when the case left no process, read in this keeper with no process started: on Linux the keeper is the
+# subreaper of all the case started (run_case), so a process the case left is a child of the keeper or under one,
+# and a keeper whose children (/proc/<pid>/task/<pid>/children) are none but its guard (case_keep) and zombies has
+# nothing left to end. False where that file cannot be read (macOS; a kernel without it): case_end looks.
+case_none() {
+  local k s kids='' fd
+  # Opened first: a file that cannot be opened is no empty list. It ends with no newline, so read returns 1 at its end.
+  { exec {fd}< "/proc/$$/task/$$/children"; } 2>/dev/null || return 1
+  read -r kids <&"$fd" || :; exec {fd}<&-
+  for k in $kids; do
+    [ "$k" != "${guard:-}" ] || continue
+    { read -r s < "/proc/$k/stat"; } 2>/dev/null || continue # gone since the list was read
+    s=${s##*) }; [ "${s%% *}" = Z ] || return 1
+  done
 }
 below() { local k; echo "$1"; for k in $(pgrep -P "$1"); do below "$k"; done; } # <pid>: it and every process under it
 # case_kids <the asking $( )'s own BASHPID>: the keeper's children that still run, but that one and the keeper's guard

@@ -376,6 +376,21 @@ On the Board, the Release panel shows **Release anyway** beside a failed suite o
 shows the failed files and cases. The second click runs `conveyor.sh release-run anyway <version>`, with you, the Board
 user, as `<who>`.
 
+## A release without the test suite
+
+Use this only when the owner says so. Run `conveyor.sh release-run skip <version> --by <who>`, with the name of the
+person who decided. It stops, and changes nothing, when `main` on GitHub has no `docs/releases/<version>.md`, or
+when the tag `v<version>` exists. Then it stops the release run of that version, as `release-run stop <version>`
+does, and runs `release` with no suite. All the other checks of step 5 apply, and so do the release hold and the
+pause. It tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
+also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
+
+It posts no `conveyor/release-suite` status, and the pack's `release.after` command does not run. The GitHub release
+has the notes, then a section "Released without the test suite", which names `<who>` and the time. The privacy check
+reads that section before anything is tagged. The record of the release (`release/run.json` in the cards folder)
+keeps `skipped`, with `<who>` and the time, and `foreman status` shows the release as "released without the test
+suite".
+
 ## Pushed commits the privacy check finds
 
 The privacy check reads the message and the added lines of each commit since the last tag, unless the pack's

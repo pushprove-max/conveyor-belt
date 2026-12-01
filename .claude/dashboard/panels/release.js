@@ -263,7 +263,8 @@
     const mapFailed = mapping && said === 'failed';
     const suite = going && !mapping && !(run.step === 'release-prep' && !(typeof run.sha === 'string' && run.sha)
       && !(run.machine && typeof run.machine === 'object'));
-    const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha
+    // A release made with no suite run (`release-run skip`, its record's skipped) is no pass.
+    const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha && !(cur.skipped && typeof cur.skipped === 'object')
       && (cur.state === 'passed' || cur.state === 'released' || (cur.state === 'refused' && cur.step === 'release' && !cur.failed)));
     const failed = failedOf(cur, green, m.head);
     // The suite's machine failed its start, setup or checkout: no test ran (lib/suitehost.sh).

@@ -1415,6 +1415,7 @@
 {"area": "cmd-release-prep", "file": "conveyor/lib/relcov.sh"}
 {"area": "cmd-release-prep", "file": "conveyor/lib/relsrc.sh"}
 {"area": "cmd-release-prep", "file": "conveyor/lib/relafter.sh"}
+{"area": "cmd-release-prep", "file": "conveyor/lib/relskip.sh"}
 {"area": "cmd-release-prep", "test": "releaseafter.test.sh"}
 {"area": "cmd-release-prep", "test": "relsources.test.sh"}
 {"area": "cmd-release-prep", "test": "releasecov.test.sh"}

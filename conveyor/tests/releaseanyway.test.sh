@@ -4,7 +4,7 @@
 # Engine cases: a release over a red suite, the owner's choice (`conveyor.sh release <version> --anyway --by <who>`,
 # and the Board's Release anyway, `conveyor.sh release-run anyway <version> --by <who>`). Their fixture is anysetup,
 # below (releaseboard.test.sh's runsetup). A red suite without --anyway is refused as before: release.test.sh's
-# t_cutsuite.
+# t_cutsuite. Last, the owner's release with no suite run (`conveyor.sh release-run skip <version> --by <who>`).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -91,4 +91,71 @@ t_relanywaystopped() {
   out=$(loop release 1.1.0 --anyway --by 'the owner' 2>&1) || fail "after release-run stop, release 1.1.0 --anyway over release-prep's failed suite was refused: $out"
   jq -e --arg o "$O" '.state == "released" and .anyway == {sha: $o, files: ["a.test"], cases: ["breaks"], by: "the owner"}' "$RUN" > /dev/null \
     || fail "the release after the stop does not say it went over the failed suite: $(cat "$RUN")"
+}
+# relskipnotes <version>: cutsetup (release.test.sh) with release notes of <version> on main too.
+relskipnotes() {
+  cutsetup true
+  printf '# %s\n\n## Fixes\n\n- A fix\n' "$1" > "$R/docs/releases/$1.md" && git -C "$R" add -A && git -C "$R" commit -qm "docs: the notes of $1" \
+    && git -C "$R" push -q origin main || fail "the fixture could not be made"
+  O=$(git -C "$R" rev-parse HEAD)
+}
+# fakeended: the stand-in run under way (fakerun, releaseparts.test.sh) has ended: gone, or a zombie this shell has not reaped.
+fakeended() { local st; st=$(ps -o stat= -p "$FAKE" 2>/dev/null); [ -z "$st" ] || [[ $st == Z* ]]; }
+# Bugs (issue 2070): `release-run skip <version> --by <who>` leaves the release-prep of that version running, so its
+# suite holds the release lock and the release is refused; or it runs the suite all the same; or the release goes out
+# without saying who released it with no suite: the GitHub release's body and the record name them (the Foreman's
+# status: status-relskip.test.sh).
+t_relskip() {
+  local O RUN out FAKE
+  relskipnotes 9.9.9; fakerun '.version = "9.9.9"'
+  out=$(loop release-run skip 9.9.9 --by owner 2>&1) || { kill "$FAKE" 2>/dev/null; fail "release-run skip 9.9.9 --by owner was refused: $out"; }
+  fakeended && grep -qF 'the release run of 9.9.9 is stopped' <<<"$out" \
+    || { kill "$FAKE" 2>/dev/null; fail "release-run skip 9.9.9 --by owner did not stop the release-prep of 9.9.9 under way: $out"; }
+  [ ! -e "$STUB/full-at" ] && ! grep -q 'statuses' "$STUB/gh-calls" || fail "release-run skip 9.9.9 --by owner ran the suite or posted a status: $(cat "$STUB/gh-calls")"
+  [ -n "$(git -C "$T/$CASE/origin" tag -l v9.9.9)" ] && grep -q '^release create v9.9.9 --verify-tag ' "$STUB/gh-calls" \
+    || fail "release-run skip 9.9.9 --by owner did not tag and release v9.9.9: $out"
+  jq -e --arg o "$O" '.state == "released" and .skipped.by == "owner" and (.skipped.at | fromdate | type == "number") and .sha == $o' "$RUN" > /dev/null \
+    || fail "the record of release-run skip 9.9.9 --by owner does not keep skipped {by, at}: $(cat "$RUN")"
+  [ "$(cat "$STUB/body")" = "$(cat "$R/docs/releases/9.9.9.md")
+
+## Released without the test suite
+
+9.9.9 was released without the test suite by owner at $(jq -r .skipped.at "$RUN")." ] \
+    || fail "the GitHub release's body of release-run skip 9.9.9 --by owner is not the notes with the Released without the test suite section: $(cat "$STUB/body" 2>&1)"
+}
+# Bugs (issue 2070): with no notes of the version on main, or with its tag there, release-run skip stops the run under
+# way before release refuses, or tags all the same.
+t_relskipnonotes() {
+  local O RUN out FAKE v
+  relskipnotes 9.9.8; fakerun '.version = "9.9.9"'
+  for v in 9.9.9 1.0.0; do
+    out=$(loop release-run skip "$v" --by owner 2>&1); [ $? = 1 ] || { kill "$FAKE" 2>/dev/null; fail "release-run skip $v --by owner was not refused: $out"; }
+    if [ "$v" = 9.9.9 ]; then grep -qF 'refused, nothing stopped, tagged or released: there are no release notes: docs/releases/9.9.9.md is missing or empty' <<<"$out"
+    else grep -qF 'refused, nothing stopped, tagged or released: the tag v1.0.0 already exists' <<<"$out"; fi \
+      || { kill "$FAKE" 2>/dev/null; fail "release-run skip $v --by owner does not say why it is refused: $out"; }
+    ! fakeended && jq -e '.state == "running" and .version == "9.9.9"' "$RUN" > /dev/null \
+      || { kill "$FAKE" 2>/dev/null; fail "the refused release-run skip $v --by owner stopped the run under way: $out: $(cat "$RUN")"; }
+  done
+  kill "$FAKE" 2>/dev/null
+  # The checkout's tags too: a v9.9.9 left there makes the next try refused as already tagged.
+  [ "$(git -C "$T/$CASE/origin" tag -l)" = v1.0.0 ] && [ "$(git -C "$R" tag -l)" = v1.0.0 ] && ! grep -q '^release' "$STUB/gh-calls" 2>/dev/null \
+    || fail "a refused release-run skip tagged or released: origin $(git -C "$T/$CASE/origin" tag -l), checkout $(git -C "$R" tag -l), $(cat "$STUB/gh-calls" 2>&1)"
+}
+# Bugs (issue 2070): release-run skip publishes --by in the GitHub release's body with no privacy check before the tag;
+# or, after release-prep failed on an older commit, the record of the skip keeps that suite's failed cases, which the
+# Foreman's status shows against the commit released.
+t_relskipstale() {
+  local O RUN out old hp=/ho"me/someone" # put together here, so this file holds no home path itself
+  relskipnotes 9.9.9; old=$(git -C "$R" rev-parse HEAD~1) RUN=$T/$CASE/cards/release/run.json
+  mkdir -p "${RUN%/*}" && jq -n --arg s "$old" '{kind: "release", step: "release-prep", version: "9.9.9", since: "2026-01-01T00:00:00Z", ended: "2026-01-01T00:10:00Z",
+    state: "failed", suiteResult: "failed", sha: $s, mode: "parallel", done: 2, failed: 1, cases: ["breaks"], files: {failed: ["a.test"]}, reasons: ["the suite failed"]}' > "$RUN" \
+    || fail "the fixture could not be made"
+  out=$(loop release-run skip 9.9.9 --by "$hp" 2>&1); [ $? = 1 ] && grep -qF 'refused, nothing tagged or released: release-run skip: the privacy check finds something in --by' <<<"$out" \
+    && ! grep -qF "$hp" <<<"$out" || fail "release-run skip 9.9.9 with a home path in --by ($hp) was not refused by the privacy check: $out"
+  [ -z "$(git -C "$T/$CASE/origin" tag -l v9.9.9)" ] && [ -z "$(git -C "$R" tag -l v9.9.9)" ] && ! grep -q '^release' "$STUB/gh-calls" 2>/dev/null \
+    || fail "release-run skip 9.9.9 with a home path in --by tagged or released: $out"
+  out=$(loop release-run skip 9.9.9 --by owner 2>&1) || fail "release-run skip 9.9.9 --by owner was refused: $out"
+  jq -e --arg o "$O" '.state == "released" and .sha == $o and .skipped.by == "owner" and .cases == [] and .failed == 0 and .done == 0 and .red == null
+    and .mode == null and .files == null and .suiteResult == null' "$RUN" > /dev/null \
+    || fail "the record of release-run skip 9.9.9 --by owner keeps the failed suite of ${old:0:12} against ${O:0:12}: $(cat "$RUN")"
 }

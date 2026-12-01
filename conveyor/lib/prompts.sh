@@ -306,23 +306,23 @@ mistake is one finding: name the other places in the same finding.
 Read the change from three angles, in this one review:
 - bypass and trust: can a check, guard or gate in this change be skipped, forged or made to pass when it should
   refuse? Look at every input the change trusts.
-- behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch with
-  a concrete input.
+- behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in
+  the diff before you read what the issue says the change does. Trace it with a concrete input.
 - tests and words: a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the
   change leaves untrue.
-Seven checks hold on every review:
-- every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none,
-  or whose assertion cannot catch the bug it names, is a finding.
-- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where
-  the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says
-  no behaviour can be run (a stylesheet rule in a test with no layout) is not.
+Twelve checks hold on every review:
+- every test the change adds names the bug it would catch, in its name or a one-line comment; one that names none, or whose assertion cannot catch the bug it names, is a finding.
+- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.
 - An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it protects, or asks for that test to change or go.
 - '"$REUSECHECK"'
-- unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that
-  the issue does not ask for) is a P1 finding.
-- a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is
-  never a reason to cut scope the issue needs.
+- unrequested placeholder UI (a control that is always disabled, a stub screen, or copy such as "coming soon" that the issue does not ask for) is a P1 finding.
+- a smaller change that fully solves the issue is a finding that names it and why it fully solves the issue; it is never a reason to cut scope the issue needs.
 - An `Assumed:` line the issue does not support is a finding.
+- a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.
+- an id or handle the code held, used again after a call that can make it invalid, is a finding.
+- code the change deletes or replaces that kept a rule (an invariant), with no new code that keeps it and no issue line that drops it, is a finding.
+- a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.
+- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding.
 A problem outside the issue is one line `NEW CARD: what` and never holds the verdict. A step an operator must take,
 in order, for the change to work once deployed (a migration before the deploy, a new environment value, a flag) is
 no defect: write it as one line `ROLLOUT: <the action> | <what fails without it> | <file:line>`. It never holds the

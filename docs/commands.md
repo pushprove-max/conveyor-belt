@@ -443,6 +443,8 @@ GitHub and releases:
   head of `main` and `main` did not move after it, else `release-prep`, then `release` when the suite passes.
   `release-run prep <version>` is its **Draft notes** and **Run suite**: `release-prep` alone, which releases nothing.
   `release-run anyway <version> --by <who>` is its **Release anyway**: `release --anyway` alone.
+  `release-run skip <version> --by <who>` stops the run of that version and runs `release` with no suite
+  ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
   stops the run only when the run is of that version.
   `release-run stop <since>` is the **Stop** of a run that waits for its notes card. It ends only the wait of the run

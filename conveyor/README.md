@@ -2343,15 +2343,30 @@ and confirmed by a second click (`conveyor.sh declined dismiss
 [--by <who>] <id>...`), take lines off the panel: each keeps who dismissed it and when (`dismissed`) and stays in the
 list, so the reviewer is still told not to raise it when its kind allows that (below).
 
-Seven checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`): each test the change adds names the bug it
-would catch; a test that only finds text in a source file, where the behaviour could be run, is a finding (one whose
-one-line comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not); an
-existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it
-protects or asks for that test to change or go; a change that writes its own copy of a helper, parser, formatter,
-style or fact the project already has is a P2 finding that names the existing one by file and line;
-unrequested placeholder UI is a P1 finding; a smaller change that fully solves the issue is a finding; and an
-`Assumed:` line in the builder's reply that the issue does not support is a finding. The review is shown the
-`Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
+Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
+
+- Each test the change adds names the bug it would catch.
+- A test that only finds text in a source file, where the behaviour could be run, is a finding. One whose one-line
+  comment says no behaviour can be run, such as a stylesheet rule in a test with no layout, is not.
+- An existing test that the change deletes, skips or weakens is a finding, unless the issue changes the behaviour it
+  protects or asks for that test to change or go.
+- A change that writes its own copy of a helper, parser, formatter, style or fact the project already has is a P2
+  finding that names the existing one by file and line.
+- Unrequested placeholder UI is a P1 finding.
+- A smaller change that fully solves the issue is a finding.
+- An `Assumed:` line in the builder's reply that the issue does not support is a finding.
+- A change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result
+  is a finding.
+- An id or handle used again after a call that can make it invalid is a finding.
+- Code the change deletes or replaces that kept a rule, with no new code that keeps it and no issue line that drops
+  it, is a finding.
+- A sibling place that does the same job and does not use the new helper or rule the change adds, with no test that
+  shows the gap, is a finding.
+- A test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh
+  schema is a finding.
+
+The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
+is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
 
 Every review of a change, and the review of a fix alone, gets a short writing rule in its prompt: plain English,
 short sentences with one idea in each, active voice, the same word for the same thing, no filler and no hedging. The
