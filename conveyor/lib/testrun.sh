@@ -14,7 +14,7 @@
 . "${BASH_SOURCE[0]%/*}/speedproof.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/donewhen.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/failat.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/loadfactor.sh" && . "${BASH_SOURCE[0]%/*}/testgit.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/loadfactor.sh" && . "${BASH_SOURCE[0]%/*}/testgit.sh" && . "${BASH_SOURCE[0]%/*}/testtmpfs.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/fileeach.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cardlist.sh" || return 1
 # Only the lines the jq of testfails() acts on reach it, so a log of millions of lines of noise (a loop, a stuck retry)
@@ -747,7 +747,7 @@ nopass() { # <worktree> <the run's record>
 # (cpuplan(), lib/testfiles.sh). CONVEYOR_LOAD_FACTOR is the machine's load factor as the run starts (loadfactor()),
 # which the run's limits are scaled by too (testclock()'s and TEST_HARD). CONVEYOR_TEST_FILELIST is the path of <worktree>.testfiles,
 # the files a card's run is given (TEST_FILES), one a line; empty with none. A file, not the list itself: one value of
-# the environment over Linux's 128 KiB limit stops the command from starting. Its GIT_CONFIG_GLOBAL: lib/testgit.sh.
+# the environment over Linux's 128 KiB limit stops the command from starting. Its GIT_CONFIG_GLOBAL: lib/testgit.sh; its TMPDIR: lib/testtmpfs.sh.
 # TEST_HARD, when set, is a limit in seconds (scaled, as above) that timeout itself keeps: the run ends there even while a runner of the
 # command waits for a whole-suite turn, which stops testclock's clock (the check on main, mainred.sh verdicts()).
 # The command gets none of the engine's own settings (TEST_STILL, TEST_GIVEN, TEST_HARD, TEST_PACKONLY, PACK and
@@ -770,7 +770,7 @@ testonce() { # <worktree> <cmd>
   printf '%s\n' "$lim" > "$1.limit" || return 1
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
-  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
+  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
     CONVEYOR_TEST_TIME=$HERE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?

@@ -33,6 +33,21 @@ share_init() {
   return 0
 }
 
+# share_base: the folder the card's test step (.conveyor/test-changed.sh) makes its temp folder in, printed: TMPDIR, else (unset, or under $HOME) the folder
+# the host file's testTmpfs picks (testtmpfs() of the engine's lib/testtmpfs.sh, beside the library
+# CONVEYOR_TEST_SLOTS names, else the checkout's): /dev/shm on Linux when it has room, else /tmp. A run under the
+# engine has its TMPDIR from the same setting already (testonce(), conveyor/lib/testrun.sh). /tmp when that library
+# cannot be read. When testtmpfs refuses the host file's settings, it prints why and fails.
+share_base() {
+  local l=${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}
+  case ${TMPDIR:-}/ in /|"${HOME:-/nonexistent}"/*) ;; *) echo "$TMPDIR"; return 0 ;; esac
+  # shellcheck source=/dev/null
+  . "${l%/*}/testtmpfs.sh" 2>/dev/null || { echo /tmp; return 0; }
+  # shellcheck source=/dev/null
+  . "$l" 2>/dev/null
+  testtmpfs
+}
+
 # share_quota <folder>: the KB left of this user's block quota on the space <folder> is in, printed; fails when the
 # space has no quota for the user (or no hard limit), or it cannot be read (macOS, a kernel before quotactl_fd: Linux
 # 5.14, tmpfs from 6.6).

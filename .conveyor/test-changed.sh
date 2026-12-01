@@ -2286,17 +2286,18 @@ nostart() {
   echo "$1; nothing run"; exit 1
 }
 # No temp file: it stops before the trap, as an empty $o would make "$o".* every hidden file here.
-# Under /tmp when TMPDIR is under $HOME, as the full suite's is (.conveyor/test-full.sh): the folder of an engine case
-# file's cases is then in the file's TMPDIR, and is removed with it though the file's run was killed.
-ob=${TMPDIR:-/tmp}; case $ob/ in "${HOME:-/nonexistent}"/*) ob=/tmp ;; esac
+# In the host file's testTmpfs choice (/dev/shm or /tmp: share_base) when TMPDIR is unset or under $HOME, never under
+# $HOME: the folder of an engine case file's cases is then in the file's TMPDIR, and is removed with it though the
+# file's run was killed.
+# shellcheck source=.conveyor/test-share.sh
+. "${BASH_SOURCE[0]%/*}/test-share.sh" || { echo "test-changed: ${BASH_SOURCE[0]%/*}/test-share.sh could not be read; nothing run"; exit 1; }
+ob=$(share_base) || { echo "test-changed: $ob; nothing run"; exit 1; }
 o=$(mktemp "$ob/tmp.XXXXXXXXXX") && [ -n "$o" ] || nostart "test-changed: no temp file could be made in $ob"
 trap 'chmod -R u+w "$o.tmp" 2>/dev/null; rm -rf "$o" "$o".* "${rlist:-}"' EXIT
 # Each test file runs with a share of the temp space and a TMPDIR of its own in $o.tmp, removed when it ends, and
 # with $o.tmp when this run ends (share_run, .conveyor/test-share.sh, as the full suite runs them): a file that writes
 # past its share fails alone, and one starts only when the space holds its share (#1238).
 mkdir "$o.tmp" || nostart "test-changed: the test files' temp folder $o.tmp could not be made"
-# shellcheck source=.conveyor/test-share.sh
-. "${BASH_SOURCE[0]%/*}/test-share.sh" || { echo "test-changed: ${BASH_SOURCE[0]%/*}/test-share.sh could not be read; nothing run"; exit 1; }
 # A $o.why that could not be made (the same full space) is a host problem too; a share_init that failed, a bad host file.
 { : > "$o.why"; } 2>/dev/null || nostart "test-changed: the test files' temp file $o.why could not be made"
 share_init "$o.tmp" > "$o.why" || {
