@@ -18,18 +18,21 @@ export const abs = (dir, p) => (typeof p === "string" && p !== "" && !isAbsolute
 // A patch that does not read as one, or names no file, is refused: its files could not be screened. So is a line the
 // reader does not know, a change line before its update's first `@@` line (OpenCode 2.x applies one), and a marker
 // with an indent outside an update's hunks (OpenCode 2.x trims it): each is refused by its line number, as its file
-// could go unscreened. In a hunk, a line that starts with a space is context, whatever follows it, and a blank line
-// is a context line of nothing, as OpenCode 2.x reads both.
+// could go unscreened. In a hunk, a line that starts with a space is context, whatever follows it (` *** End Patch`
+// too: it does not close the patch), and a blank line is a context line of nothing, as OpenCode 2.x reads both. The
+// patch closes at the first `*** End Patch` outside a hunk's context; a line after it that is not blank is refused.
 export function patchcalls(text, d) {
   const t = String(text ?? "").trim()
   const h = t.match(/^(?:cat\s+)?<<['"]?(\w+)['"]?\s*\n([\s\S]*?)\n\1\s*$/)
   const lines = (h ? h[2] : t).split("\n")
-  const b = lines.findIndex((l) => l.trim() === "*** Begin Patch"), e = lines.findIndex((l) => l.trim() === "*** End Patch")
-  if (b < 0 || e <= b) throw new Error("conveyor: this apply_patch call has no *** Begin Patch ... *** End Patch around it, so its files cannot be screened: refused")
-  const calls = [], head = /^\*\*\* (Add|Delete|Update) File:(.*)$/
+  const b = lines.findIndex((l) => l.trim() === "*** Begin Patch"), e = lines.length
+  const none = () => { throw new Error("conveyor: this apply_patch call has no *** Begin Patch ... *** End Patch around it, so its files cannot be screened: refused") }
+  if (b < 0) none()
+  const calls = [], head = /^\*\*\* (Add|Delete|Update) File:(.*)$/, end = (i) => lines[i].trim() === "*** End Patch"
   const refuse = (i, why) => { throw new Error(`conveyor: line ${i + 1} of this apply_patch call (${JSON.stringify(lines[i].slice(0, 120))}) ${why}, so its files cannot be screened: refused`) }
   const marked = (i) => { if (/^\s/.test(lines[i]) && /^(?:\*\*\*|@@)/.test(lines[i].trim())) refuse(i, "is an indented patch marker") }
-  for (let i = b + 1; i < e; ) {
+  let i = b + 1
+  for (; i < e && !end(i); ) {
     if (lines[i].trim() === "") { i++; continue }
     marked(i)
     const m = lines[i].match(head), path = m && m[2].trim()
@@ -39,7 +42,7 @@ export function patchcalls(text, d) {
     if (m[1] === "Delete") { calls.push(["Write", { file_path: file, content: "" }]); continue }
     if (m[1] === "Add") {
       const c = []
-      for (; i < e && !lines[i].startsWith("***"); i++) {
+      for (; i < e && !lines[i].startsWith("***") && !end(i); i++) {
         if (lines[i].startsWith("+")) c.push(lines[i].slice(1))
         else if (lines[i] !== "") { marked(i); refuse(i, "is not an added line") }
       }
@@ -64,6 +67,8 @@ export function patchcalls(text, d) {
     close()
     if (to) calls.push(["Write", { file_path: abs(d, to), content: added.join("\n") }])
   }
+  if (i >= e) none()
+  for (let j = i + 1; j < e; j++) if (lines[j].trim() !== "") refuse(j, "comes after *** End Patch")
   if (!calls.length) throw new Error("conveyor: this apply_patch call names no file, so it cannot be screened: refused")
   return calls
 }
