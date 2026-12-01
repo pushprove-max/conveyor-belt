@@ -714,7 +714,9 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   on main counts a card that ran the case so.
 - `refused`: `refused full run: <the reason seen>`, when the step refused to run the whole selection (below, When a
   full test run is allowed).
-- `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`.
+- `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
+  file that failed with no case line has `output`: the last lines that the file printed, up to 1500 characters. Only
+  the first 20 such files of a run can have it, and a file that printed nothing has none.
 - `timed`: each test file the card's change adds or modifies that its own run timed, `{file, sec, cpu}`: its clock
   seconds and its CPU seconds (null when its runner gave none).
 - `times`: the CPU seconds of every test file the card's own run timed, `{"<file>": <CPU seconds>}`: what the test

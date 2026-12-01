@@ -16,6 +16,29 @@ atsource() { # <worktree>
     .files |= map((.cases |= map(if .at then (.at | place) as $p | del(.at) | .line += " (at \($p))" else . end))
       | if .at then .at |= place else . end)' <<<"$in"
 }
+# testfails()'s record, with each failed file that names no case (its cases []) given output: the end of what the file
+# printed. That is the lines of the test output after a `== <file>` of a file of the run (read as testfails() reads
+# one, with its named(): anywhere in a line, since an output that ends with no newline has the runner's next `== `
+# line joined to its last line, whose part before it is the file's), up to the next such `== ` or the runner's end
+# line of the file (`-- ok|FAIL|timeout|notrun <file>`), less the runner's `TESTRUN ` lines: its last 30 lines, each
+# cut at 300 characters, then the last 1500 characters. Only the first 20 such files of the record get it, so that a
+# run of many such files keeps the card's test line small (20 of 1500 characters at most): every snapshot reads the
+# records. A file with no such line, or no line under it, gets none. Else such a failure keeps only its first `FAIL: `
+# line, and the step's tail (the end of the whole output) can hold only the files that ran after it.
+failout() { # <test output file> <testfails() json> <testfails()'s read of the logs: {files}> <the jq def of named()>; prints the json
+  [[ $2 == *'"cases":[]'* ]] || { printf '%s\n' "$2"; return 0; }
+  sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn --slurpfile o <(printf '%s' "$2") --slurpfile log <(printf '%s' "$3") "$4"'
+    $o[0] as $o | $log[0].files as $all | [$o.files[] | select(.cases == [] and .file != "") | .file][:20] as $want
+    | if $want == [] then $o else
+      def add($t): if .cur == null or ($t | startswith("TESTRUN ")) then . else .by[.cur] = ((.by[.cur] // []) + [$t[:300]])[-30:] end;
+      (reduce inputs as $l ({cur: null, by: {}}; ($l | split("== ")) as $p
+        | ([range(1; $p | length) | select(($p[.] | named($all)) != null)] | last) as $i
+        | if $i then ($p[$i] | named($all)) as $f | ($p[:$i] | join("== ")) as $pre
+            | (if $pre == "" then . else add($pre) end) | .cur = (if IN($want[]; $f) then $f else null end)
+          elif .cur != null and ($l | test("^-- (ok|FAIL|timeout|notrun) ")) and (.cur as $c | $l | sub("^-- \\S+ "; "") | named([$c])) != null then .cur = null
+          else add($l) end) | .by) as $by
+      | $o | .files |= map(if .cases == [] and $by[.file] then . + {output: ($by[.file] | join("\n") | .[-1500:])} else . end) end'
+}
 # A frame of a stack trace in a test's output, as a JavaScript engine prints one (node, bun, jest): `at <fn>
 # (<path>:<line>:<column>)` or `at <path>:<line>:<column>`, or the same with no `at` (node's TAP stack), a file://
 # URL as a path; the frame that ends a stack may end with ` {`. p is the absolute path, n the line (testfails(), failat()).

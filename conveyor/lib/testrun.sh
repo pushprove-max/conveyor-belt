@@ -48,7 +48,7 @@
 # `== <file>` counts wherever it is in a line, after the line's own case: a test whose output ends without a newline
 # has the runner's next line joined to its last, and could else hide its case by leaving the later file no line.
 # A case has its first such line, cut to 200 characters at a word, and a TAP case the expected and actual values of
-# its block (partjq(), lib/failat.sh). A failed file with no case has fail, its first `FAIL: ` line, and a file its runner timed
+# its block (partjq(), lib/failat.sh). A failed file with no case has fail, its first `FAIL: ` line, and output, the end of its own lines (failout()), and a file its runner timed
 # has sec, its last `TESTRUN sec` line's clock seconds in the logs. of is the files selected,
 # else those the logs name (null when none). timeout is null unless the run ran out of time (exit 124): then the
 # seconds it had (<worktree>.limit, the limit scaled by the run's load factor: testonce(); else TEST_TIMEOUT; when the file named was stopped by its own limit, that file's, read from the line `conveyor: <file> timed out: it ran past its time limit, <n> s`) and the last file begun and not ended (null when there is none), never one another log ended (it passed), nor one still waiting for its temp space (a `TESTRUN wait<TAB><file>` line and no `TESTRUN start<TAB><file>` line after it: share_run, .conveyor/test-share.sh), as its tests never started. passed is the files the logs say
@@ -71,7 +71,7 @@
 # (wtline()), trimmed and cut to 120 characters. A failed file whose failure names no case (python3 on a unittest
 # file) has at, `<file>:<line>: <text>`, of the first stack after its `== ` line that no case took. So a failure that
 # prints no message of its own (node's assert.ok(false) under TAP: only actual and expected) still shows the assertion.
-testfails() { # <test output file> <exit> [the pack's field of the run's command: test.command]; prints {of, files: [{file, cases: [{name, line, at, expected, actual}], at, fail, sec}], timeout, passed, okcases: [{file, cases}], passcases: [{file, cases}], notRun, host}
+testfails() { # <test output file> <exit> [the pack's field of the run's command: test.command]; prints {of, files: [{file, cases: [{name, line, at, expected, actual}], at, fail, output, sec}], timeout, passed, okcases: [{file, cases}], passcases: [{file, cases}], notRun, host}
   local logs=() log cmd='' named out own wd=${1%.test} wdr=''
   [ -d "$wd" ] && wd=$(cd "$wd" && pwd) && wdr=$(cd "$wd" && pwd -P) || wd=''
   # A file's name may have spaces, at its end too, and words may follow it on a line that is not its beginning in the
@@ -168,7 +168,7 @@ testfails() { # <test output file> <exit> [the pack's field of the run's command
        okcases: [.oks | to_entries[] | .key as $f | select(IN($passed[]; $f) | not)
          | {file: $f, cases: ((.value | unique) - [$fs[] | select(.file == $f) | .cases[].name])} | select(.cases != [])],
        passcases: [.oks | to_entries[] | select(IN($passed[]; .key)) | {file: .key, cases: (.value | unique)}]} + (if $rc == "124" then {stopped: (if $only then [$only] else $open - $shut - $log.waiting | unique end)} + ([($open - $shut)[] | select(IN($log.waiting[]))] | unique | if . == [] then {} else {waiting: .} end) else {} end) + ($log.limit - $log.notrun - $log.host | if . == [] then {} else {ownLimit: .} end) + (if $log.notrun == [] then {} else {notRun: $log.notrun} end) + (if $log.host == [] then {} else {host: $log.host} end)') || return 1
-  [[ $out == *'"at":['* ]] || { printf '%s\n' "$out"; return 0; }
+  out=$(failout "$1" "$out" "$log" "$named" 2>/dev/null || printf '%s\n' "$out"); [[ $out == *'"at":['* ]] || { printf '%s\n' "$out"; return 0; }
   atsource "$wd" <<<"$out"
 }
 # What testfails() reads of the records of the cases ($rec: {file, case, result, sec} lines in results/ of the log

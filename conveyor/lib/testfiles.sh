@@ -99,7 +99,7 @@ OWNERS='$defs[0] as $defs | $refs[0] as $refs | def owners($f; $c): ($defs[$c //
 # card's own change made it fail: the test did its job); null when the line has none for it (a line written before
 # verdicts were kept). cases: the names of its failing cases that count for $f ([] for a file that failed naming no
 # case). caseVerdicts: each of those cases with a verdict, its own ({<case>: <verdict>}): a step whose cases' verdicts differ is a catch of the card for its card cases and a failure to fix for the rest (the Board's caughtOf() and fixable(); R323: one verdict for the step hid the catch).
-# tail: the last 1500 characters of the step's output (the line's tail), null with none. failedrun: a test line as a failed step: a line that failed, with its first run's failures (in rerun, firstrun(), when the run went again) added to its own, so a case that passed on the run again (its verdict flaky) still counts while another file
+# tail: the end of $f's own output when it failed naming no case (its output, testfails()) in the run the tail below is of (the run again's own failures when $f failed again, else the first run's), else the last 1500 characters of the step's output (the line's tail), null with none. failedrun: a test line as a failed step: a line that failed, with its first run's failures (in rerun, firstrun(), when the run went again) added to its own, so a case that passed on the run again (its verdict flaky) still counts while another file
 # failed again, with the first run's output's end as its tail (the files that failed again kept in again, with the
 # line's own tail); a first run's time-out as the file it names and each file its own limit stopped (testfails() timeout and ownLimit) failing naming no case; a line that passed on re-run (card():
 # `test pass` with the first run's failures and output's end in rerun) with those failures and that tail as its own,
@@ -115,7 +115,7 @@ FAILURE='def failedrun: if .result == "fail" then (if (.rerun.failures | type) =
        cases: [.failures.files | arrays | .[] | objects | (.file | strings) as $x | .cases | arrays | .[] | (.name | strings) as $n
          | select(any(owners($x; $n)[]; . == $f)) | $n] | unique,
        caseVerdicts: ([.verdicts | arrays | .[] | objects | (.case | strings) as $c | ($c | index(": ")) as $i | select($i != null) | select(any(owners($c[:$i]; $c[$i + 2:])[]; . == $f)) | {key: $c[$i + 2:], value: (.verdict | strings)}] | from_entries),
-       tail: (if (.again | type) == "array" and (any(.again[]; . == $f) | not) then .rerun.tail else .tail end | (strings | .[-1500:]) // null)};'
+       tail: ((if (.again | type) != "array" then .failures.files elif any(.again[]; . == $f) then ([.rerun.failures.files | arrays | .[]] + [(.rerun.failures.timeout.file? | strings), (.rerun.failures.ownLimit? | arrays | .[] | strings)] | length) as $first | .failures.files | .[:length - $first] else .rerun.failures.files end | [arrays | .[] | objects | select(.file == $f) | .output | strings][0]) // (if (.again | type) == "array" and (any(.again[]; . == $f) | not) then .rerun.tail else .tail end) | (strings | .[-1500:]) // null)};'
 # What a card did to the test files it changed that main already had (#76), written on its landed line as testedits:
 # one entry a file, {file, read, removedAsserts, changedExpected, skipsAdded, timeoutsRaised, casesDeleted}. The one
 # table of patterns, a language a row: the file name endings it reads and the jq regular expressions of an assertion,

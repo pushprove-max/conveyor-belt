@@ -1476,6 +1476,8 @@ as several rows, for example one case as "failed on main too" and another as "ca
 To fix a file that fails often, open its row and click **Fix failures**. The button shows when the file has a flaky or
 main failure. It opens the same issue preview as Optimize, with the title "Fix the failures of the test file
 <file>". The issue lists the failing cases, their kinds and the end of their output (as a quote), and the causes that Judge found.
+When the file failed with no case line, the quote is the end of what that file printed, or the end of the run's
+output when the file printed nothing.
 It asks a card to make the file pass every time and keep what it tests. Its Done-when asks that the failing cases
 pass in 10 runs in a row of the file alone on a test slot, and in a run with the other files of the suite. Before
 the card goes to review, Conveyor runs the file alone 10 times in a row with the change. When one run fails, the card

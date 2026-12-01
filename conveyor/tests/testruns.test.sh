@@ -190,7 +190,7 @@ t_testfails() {
     || fail "a long first line is not cut to 200 characters at a word: $(f 1 '.files[0].cases[0].line')"
   f 1 '{of, files, timeout} | tojson' | grep -q 'ok \|alpha\|left 2 stubs\|second line\|diagnostic\|own' && fail "a passing file, an ok line, a warning, a later FAIL line or a test's own == line is among the failures: $(f 1 'tojson')"
   [ "$(f 2 '[.of, .timeout] | tojson')" = '[4,{"sec":2,"file":"tests/slow.test.sh"}]' ] || fail "a run that timed out does not say so and name the file still running, of the files selected: $(f 2 'tojson')"
-  [ "$(f 2 '.files | tojson')" = '[{"file":"tests/d.test.mjs","cases":[{"name":"rejects invalid input","line":"not ok 1 - rejects invalid input"}]},{"file":"tests/e.test.sh","cases":[]}]' ] \
+  [ "$(f 2 '.files | tojson')" = '[{"file":"tests/d.test.mjs","cases":[{"name":"rejects invalid input","line":"not ok 1 - rejects invalid input"}]},{"file":"tests/e.test.sh","cases":[],"output":"e.test.sh: line 3: syntax error"}]' ] \
     || fail "a file that failed with a TAP line, or with no case line at all, is not listed: $(f 2 '.files | tojson')"
   # Each failed run's line as card()'s test step makes it (failline(): no verdicts of a run on main, no carried part).
   fx_in 'failline "'"$w"'.1" 1 2 "$(<"'"$w"'.1.fails")" "{\"verdicts\":[]}" "{}" > "'"$w"'.1.line" && failline "'"$w"'.2" 124 2 "$(<"'"$w"'.2.fails")" "{\"verdicts\":[]}" "{}" > "'"$w"'.2.line"'
@@ -221,6 +221,64 @@ t_testfails() {
   [ "$(loop snapshot --fresh | jq -c '.needsYou.blocked[0].track.records | map(select(.name == "tests failed") | [.why, (.failures.files | length), .failures.timeout.file, (.output | test("FAIL \\[beta\\]|not ok 1 "))])')" \
     = '[["exit 1",2,null,true],["exit 124: timed out after 2s",2,"tests/slow.test.sh",true]]' ] \
     || fail "the card's steps lack a failed run's failures or output: $(loop snapshot --fresh | jq -c '.needsYou.blocked[0].track.records')"
+}
+# Bug it catches (#2139): a test file that failed with no `FAIL [case]` line kept no output of its own in the card's
+# records. Its failure named the file alone, and the step's tail (the last 60 lines of the whole output) held the files
+# that ran after it, so neither the record nor the Tests page showed why it failed. The card's test step (cardfailed(),
+# with the real testfails(), failline() and record()) records the end of the file's own lines (output) on its failure,
+# and the snapshot's Tests part shows them as that file's failure. Odd data: a file of 41 lines keeps its last 30, a
+# `== ` line that names no file of the run among them; a line over 300 characters is cut there; 10 lines of 200 keep
+# their last 1500 characters; a file whose last line has no newline keeps it, though the runner's next `== ` line is
+# joined to it (testfails() reads that `== ` too); a file that printed nothing, a file with a case line and a file that
+# passed get none; a runner's `== <file> (cases: ...)` line begins its file, and its `TESTRUN ` lines and the line
+# `-- FAIL <file>` that ends it, and what follows, are not the file's; of 25 such files only the first 20 can get
+# output, which keeps the card's line small.
+# Bug it catches: a step that ran again, where x.test.sh failed with no case line first and with a named case again,
+# showed on the Tests page the first run's output of x.test.sh, not the end of the run again (FAILURE's tail).
+t_testfailsnocase() {
+  local w=$T/$CASE/cards/c0-7 got
+  setup "$(jq -cs . <(issue 7 2026-01-01))"; mkdir -p "$w.testlog" "$ST" "$R/tests"
+  # The Tests page has a row of each test file of main.
+  touch "$R/tests/x.test.sh" "$R/tests/z.test.sh" && git -C "$R" add tests && git -C "$R" commit -qm tests || fail "main's test files could not be committed"
+  # ran <file> <ok | FAIL> [<cases>]: one file of the run, its lines on stdin, its output and the runner's log as
+  # .conveyor/test-changed.sh writes them.
+  ran() { { echo "== $1${3:+ (cases: $3)}"; cat; } >> "$w.test"; printf '== %s\n-- %s %s\n' "$1" "$2" "$1" >> "$w.testlog/run.log"; }
+  # x.test.sh's output ends with the runner's lines (.conveyor/test-full.sh prints them), which are not the file's.
+  { seq -f 'x said %g' 1 40; echo '== not a file of the run'; printf 'TESTRUN sec\ttests/x.test.sh\t1\n-- FAIL tests/x.test.sh\nthe runner, past the file\n'; } | ran tests/x.test.sh FAIL 'one two'
+  ran tests/y.test.sh FAIL < /dev/null
+  printf '%0400d\n' 0 | ran tests/w.test.sh FAIL
+  printf 'j said\nj ends with no newline' | ran tests/j.test.sh FAIL
+  for _ in $(seq 10); do printf '%0200d\n' 1; done | ran tests/v.test.sh FAIL
+  echo 'FAIL [zed]: wrong' | ran tests/z.test.sh FAIL
+  seq -f 'p said %g' 1 70 | ran tests/p.test.sh ok
+  # 20 more files that fail with no case line: with x, y, w, j and v, only the first 20 can get output (m1 to m15).
+  for i in $(seq 20); do echo "m$i said" | ran "tests/m$i.test.sh" FAIL; done
+  # The card's test step as it ends in a failure; each step after its line is recorded (the run on main, the route: a
+  # block) is stubbed.
+  landed 7 | jq -c '.step = "picked" | .sha = "" | .title = "title 7" | del(.product)' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  fx_in 'c=c0-7 n=7 wt='"$w"' rc=1 own="" sec=2 br="" issue="" sprompt="" tbefore="" tfix=0 voids=0
+    depsmissing() { :; }; voidrun() { return 1; }; verdicts() { echo "{\"verdicts\":[]}"; }; testroute() { echo block; }
+    testrulespass() { :; }; testattempt() { :; }; keepbody() { :; }; block() { echo "blocked: $4"; }
+    cardfailed'
+  grep -q '^blocked: ' "$T/$CASE/run.out" || fail "the card's failed test step did not end (exit $RC): $(cat "$T/$CASE/run.out")"
+  st 'select(.step == "test")' > "$w.line"
+  # Of each failed file: the characters and lines of its output, and the start of its first and last line.
+  got=$(jq -c '[.failures.files[] | select(.file | test("/m[0-9]") | not) | [.file, (.output // null | if . then [length, (split("\n") | length, (.[0] | .[0:12]), (.[-1] | .[0:12]))] else null end)]]' "$w.line")
+  [ "$got" = '[["tests/x.test.sh",[314,30,"x said 12","== not a fil"]],["tests/y.test.sh",null],["tests/w.test.sh",[300,1,"000000000000","000000000000"]],["tests/j.test.sh",[29,2,"j said","j ends with "]],["tests/v.test.sh",[1500,8,"000000000000","000000000000"]],["tests/z.test.sh",null]]' ] \
+    || fail "the card's recorded failures do not keep the end of each no-case file's own output, cut at 30 lines, 300 and 1500 characters: $got"
+  got=$(jq -c '[.failures.files[] | select(.file | test("/m[0-9]")) | .output] | [length, .[0], .[14], .[15], .[19]]' "$w.line")
+  [ "$got" = '[20,"m1 said","m15 said",null,null]' ] || fail "of the 25 files that failed with no case line, not exactly the first 20 have output: $got"
+  jq -e '.tail | contains("x said 40") | not' "$w.line" > /dev/null || fail "the step's tail holds x.test.sh's output, so this case does not show the bug: $(jq -r .tail "$w.line")"
+  # A later step of another card that ran again: x.test.sh failed with no case line first, and with a named case again.
+  jq -c '.card = "c0-8" | .time = "2099-01-01T00:00:00Z" | .tail = "the run again"
+    | .failures = {of: 1, files: [{file: "tests/x.test.sh", cases: [{name: "one", line: "FAIL [one]: again"}]}], timeout: null}
+    | .rerun = {exit: 1, failures: {of: 1, files: [{file: "tests/x.test.sh", cases: [], output: "the first run of x"}], timeout: null}, tail: "the first run"}' "$w.line" >> "$ST/cards.jsonl"
+  recok "$ST/cards.jsonl" "the failed test lines"
+  loop snapshot --fresh > "$T/$CASE/snap.json" || fail "the snapshot exited non-zero"
+  got=$(jq -c '[.tests.files[]? | select(.file == "tests/x.test.sh" or .file == "tests/z.test.sh") | [.file, [.failures[] | .tail | split("\n") | [.[0], .[-1]]]]]' "$T/$CASE/snap.json")
+  [ "$got" = '[["tests/x.test.sh",[["the run again","the run again"],["x said 12","== not a file of the run"]]],["tests/z.test.sh",[["p said 51","m20 said"]]]]' ] \
+    || fail "the Tests page's failures of x.test.sh do not show its own output, or the run again's tail, or z.test.sh's (a case line) not the step's tail: $got (its tests part: $(jq -c '.tests | tojson | .[0:600]' "$T/$CASE/snap.json"))"
 }
 
 # Bugs: a host's commit-msg hook refuses every card that needs a line only the builder can write, because the card
