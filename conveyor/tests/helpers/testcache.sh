@@ -16,3 +16,11 @@ cachelistrun() {
     names && mkdir -p "${TESTCACHE%/*}" && awk '{ print "h" NR "\tc0\t" $0 }' <<<"$LASTPASS" > "$TESTCACHE" || exit 1; eval "$1" ) > "$T/$CASE/run.out" 2>&1 \
     || fail "the engine's code could not be run: $(cat "$T/$CASE/run.out")"
 }
+# cacherun <card>: the card's test step in its worktree as it is, its own tests(); its output in $T/$CASE/<card>.out,
+# its test line (testrec()) in <worktree>.rec.
+cacherun() {
+  local wt=$T/$CASE/cards/$1
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+    . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
+    names || exit 1; tests "$wt" || exit; testrec "$wt" 0 0 > "$wt.rec" ) > "$T/$CASE/$1.out" 2>&1
+}

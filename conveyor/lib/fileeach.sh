@@ -57,8 +57,14 @@
 # With CONVEYOR_TEST_POOLCMD, the pack's test.poolCommand (side only: filecmd() files), the files run through that
 # command's persistent workers in place of the command each (fe_pool, below), with the same output, log lines, time
 # limits, fast stop and end; a run of a list's `fail` lines (one) runs each file alone with the command it is given.
+# With CONVEYOR_DEPS_DIR (a folder) and CONVEYOR_DEPS_LIB (the read-manifest tracer, lib/testcache.sh cachedeps()) both
+# set (a full suite run with the test cache: fullcached(); a card's run: tests() and cardtrace(), lib/fullcache.sh),
+# each file's command runs with the tracer loaded, its read manifest CONVEYOR_DEPS_DIR/<its path, each / as :>, and
+# the two names unset, so a run of fileeach() that the file starts writes no manifest of its own in place of this
+# one's. The pool's workers (fe_pool) run many files in one process, so no manifest is made there.
 fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]
   local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc=''
+  [ -z "${CONVEYOR_DEPS_DIR:-}" ] || [ -z "${CONVEYOR_DEPS_LIB:-}" ] || fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}"; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc
   local -A job=() wp=() wi=() wt=() wl=() wd=() # wp to wd: fe_pool's workers, still read by fe_halt after it returns
   local -a fs=("${@:6}") ex=() fn=() fsec=()
   echo "TESTRUN files=${#fs[@]}" >> "$l"

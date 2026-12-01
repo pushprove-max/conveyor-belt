@@ -575,7 +575,7 @@ t_controlreleasesplit() {
   before=$(cat "$C")
   for a in '7 c1-7' '8 c1-8' '9 7 c1-7'; do rc=0; err=$(loop control release ${a% *} 2>&1 >/dev/null) || rc=$? # one issue number a word
     n=${a% *}; n=${n##* }
-    [ "$rc" = 2 ] && [ "$err" = "conveyor: #$n is the umbrella of the split of card ${a##* }: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed" ] \
+    [ "$rc" = 2 ] && [ "$err" = "conveyor: #$n is the umbrella of the split of card ${a##* }: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" ] \
       || fail "control release ${a% *}, a split holding #$n, exited $rc: $err"
   done
   [ "$(cat "$C")" = "$before" ] && [ "$(loop control | jq -c .held)" = '[7,8,9]' ] || fail "a refused release of an umbrella changed the control record: $before -> $(cat "$C")"

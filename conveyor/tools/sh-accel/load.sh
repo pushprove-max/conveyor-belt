@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Loads the Bash builtins of conveyor_builtins.c (next to this file: subreaper, stdb_rpc, jq) into the shell that
-# sources this file. jq is loaded only where libjq.so.1 opens (the builtin opens it when it is enabled): with no
-# libjq.so.1 the other two load, jq is left out with no message, and each jq call runs the jq on PATH. With jq loaded,
-# `command -v jq` prints `jq`, not a path: a script that needs the jq file (a wrapper that runs it) uses `type -P jq`.
+# sources this file, and zygote_serve and zygote_call (the slot Zygote of the engine's test run, tests/zygote.sh). jq
+# is loaded only where libjq.so.1 opens (the builtin opens it when it is enabled): with no libjq.so.1 the others load,
+# jq is left out with no message, and each jq call runs the jq on PATH. With jq loaded, `command -v jq` prints `jq`, not a path: a script that needs the jq file (a wrapper that runs it) uses `type -P jq`.
 # CONVEYOR_SH_ACCEL_JQ_LOG, set to a file, logs each filter the jq builtin compiles or drops from its cache.
 # The first load on a host compiles them with gcc, once, to
 # ${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-<arch>-bash<major>.<minor>-<sha>.so (<sha>: the start of the C
@@ -20,7 +20,7 @@ shaccel_load() {
   # A child of a shell that has loaded them: the same file, no compile, no hash; unless the child is another bash (or
   # arch), whose build is another file.
   if [[ ${CONVEYOR_SH_ACCEL_SO:-} == */builtins-$HOSTTYPE-bash${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}-*.so ]] && [ -f "$CONVEYOR_SH_ACCEL_SO" ]; then
-    if enable -f "$CONVEYOR_SH_ACCEL_SO" subreaper stdb_rpc 2> /dev/null; then
+    if enable -f "$CONVEYOR_SH_ACCEL_SO" subreaper stdb_rpc zygote_serve zygote_call 2> /dev/null; then
       enable -f "$CONVEYOR_SH_ACCEL_SO" jq 2> /dev/null || :
       return 0
     fi
@@ -46,7 +46,7 @@ shaccel_load() {
     fi
     exec {lk}>&-
   fi
-  enable -f "$so" subreaper stdb_rpc \
+  enable -f "$so" subreaper stdb_rpc zygote_serve zygote_call \
     || { echo "conveyor: sh-accel: bash could not load $so: the builtins are not loaded" >&2; return 0; }
   enable -f "$so" jq 2> /dev/null || :
   [ -z "${BASH_ENV:-}" ] || [ "$BASH_ENV" = "$self" ] || export CONVEYOR_SH_ACCEL_NEXT=$BASH_ENV

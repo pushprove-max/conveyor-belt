@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# The cases' side of the test slots' Zygotes (tests/zygote.sh), sourced by the shared setup (tests/lib.sh) with T and
+# SRC set: whether the run has them, the start of a slot's (zyg_up, run_case), the calls fx_in and loop send them, and
+# a case's end call and CPU time in its slot's (case_keep, run_case).
+# The shell test accelerator, the setting test.shellAccel of the checkout's pack (docs/configuration.md). On, on Linux,
+# the run loads the builtins (tools/sh-accel/load.sh: into this shell, and through BASH_ENV into each bash it starts),
+# and each slot a case runs on gets a Zygote, which runs fx_in and the Zygote-safe loop commands (ZYG_LOOP). A Zygote of
+# an outer run (a case that runs a runner of its own) is never this run's.
+unset CONVEYOR_ZYGOTE
+ZYG_ON=''
+if [[ ${OSTYPE:-} == linux* ]] && [ -f "$SRC/../.conveyor/project.json" ] \
+  && [ "$(bash "$SRC/lib/pack.sh" get test.shellAccel "$SRC/../.conveyor/project.json")" = true ]; then
+  . "$SRC/tools/sh-accel/load.sh"
+  ! type zygote_serve > /dev/null 2>&1 || { mkdir -p "$T/zyg" && ZYG_ON=1; }
+  # The python3 the slots' state daemons run (zyg_stdb), and the clock ticks a second of /proc's CPU times (zyg_ticks,
+  # run_case).
+  # shellcheck disable=SC2034 # ZYG_HZ is read by run_case (tests/lib.sh)
+  ZYG_PY=$(type -P python3) ZYG_HZ=$(getconf CLK_TCK)
+fi
+# The commands of loop (tests/lib.sh) that run in a fork of the case's slot Zygote where there is one (zyg_ok). Every
+# other command (install, take, setup, doctor, serve and machine among them) runs the real `bash conveyor.sh`.
+# shellcheck disable=SC2034 # read by loop (tests/lib.sh)
+ZYG_LOOP=' run control state-dir snapshot check cards health '
+
+# The Zygote of the slot this worker holds (SLOT_K), where the run has them (ZYG_ON): started by the first case on the
+# slot and kept for the rest of the run, so it is pinned to the slot's core (slot_mine, which ran in this worker) and
+# made the subreaper of what it starts once, not once a case. It gets none of this worker's descriptors (the slot's
+# lock among them, which it would else hold for the whole run) and a process group of its own, in this session: a
+# signal to the runner's group does not end it, and a call's fork can join its caller's group. It ends with the
+# runner. Exports its socket to the case (CONVEYOR_ZYGOTE); one that does not start says why and leaves the slot's
+# cases on the real engine.
+zyg_up() {
+  local s=$T/zyg/$SLOT_K.sock x f rc=''
+  [ -n "$ZYG_ON" ] || return 0
+  if ! { [ -S "$s" ] && read -r x < "$s.pid" && kill -0 "$x"; } 2>/dev/null; then
+    rm -f "$s.ready" && mkfifo "$s.ready" && { exec {f}<> "$s.ready"; } || return 0
+    set -m
+    ( for x in /dev/fd/*; do x=${x##*/}; [ "$x" -le 2 ] 2>/dev/null || eval "exec $x>&-" 2>/dev/null; done
+      echo "$BASHPID" > "$s.pid"
+      exec bash -c '. "$0"' "$SRC/tests/zygote.sh" "$s" "$$" "$s.ready" "$SRC" "$(printf '%4096s' '')" ) < /dev/null >> "$s.log" 2>&1 &
+    set +m; disown "$!"
+    read -r -t 60 -u "$f" rc; exec {f}<&-; rm -f "$s.ready"
+    [ "$rc" = 0 ] || { echo "note: the Zygote of test slot $SLOT_K did not start, so its cases run the real engine: $(tail -n 3 "$s.log")" >&2; return 0; }
+  fi
+  export CONVEYOR_ZYGOTE=$s
+}
+# A call can run in the case's slot Zygote: there is one, this shell has zygote_call, and the case has no host file of
+# its own. A case with one runs the real engine.
+zyg_ok() { [ -n "${CONVEYOR_ZYGOTE:-}" ] && [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json" ] && type zygote_call > /dev/null 2>&1; }
+# The line of a call's file that names the state daemon its engine asks (CONVEYOR_STDB_SOCK, lib/records.sh stdb()):
+# the slot's, where the case's python3 is the run's (ZYG_PY). A case that hooks python3 (a function, or another python3
+# first on its PATH) to see or hold the engine's state.py calls gets none: its engine runs state.py through the hook,
+# as the real engine does.
+zyg_stdb() {
+  if declare -F python3 > /dev/null || [ "$(type -P python3)" != "$ZYG_PY" ]; then echo 'unset CONVEYOR_STDB_SOCK'
+  else printf 'export CONVEYOR_STDB_SOCK=%q\n' "$CONVEYOR_ZYGOTE.stdb"; fi
+}
+# The end call of the case's slot Zygote, by the case's keeper (tests/lib.sh case_keep) once the case has ended or was
+# told to end: what the case left there (a call still running, or what a call left, which the Zygote took in as their
+# subreaper, not the keeper) is ended, as case_end ends the rest, so the next case on the slot finds none.
+zyg_end() { [ -z "${CONVEYOR_ZYGOTE:-}" ] || zygote_call "$CONVEYOR_ZYGOTE" --end 2> /dev/null || :; }
+# The CPU ticks (ZYG_HZ a second) of the case's slot Zygote so far, into ZYG_T, empty with no Zygote or one that cannot
+# be read: its own, those of each call it reaped (the call's fork and all under it, as their subreaper) and its state
+# daemon's. The slot runs one case at a time, so what they grow by while a case runs is that case's (run_case).
+zyg_ticks() {
+  local f p s a
+  ZYG_T=''
+  [ -n "${CONVEYOR_ZYGOTE:-}" ] || return 0
+  ZYG_T=0
+  for f in "$CONVEYOR_ZYGOTE.pid" "$CONVEYOR_ZYGOTE.stdb.pid"; do
+    { read -r p < "$f" && read -r s < "/proc/$p/stat"; } 2> /dev/null || { ZYG_T=''; return 1; }
+    # After the name: the state (field 3) first, so utime, stime, cutime and cstime (fields 14 to 17) are 11 to 14.
+    read -r -a a <<< "${s##*) }"
+    ZYG_T=$((ZYG_T + a[11] + a[12] + a[13] + a[14]))
+  done
+}
+# loop's call (tests/lib.sh) in a fork of the Zygote, as a new bash would run it: the case's exported variables and
+# functions, its folder and umask, BASH_ENV sourced, the case's descriptors and process group, a $$ and command line
+# of its own, and the Zygote's state daemon (zyg_stdb).
+zyg_loop() { # <command> [<argument>...]
+  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr
+  { echo 'unset ZYG_REQ'; echo '{'; declare -px; declare -fx; echo '} 2> /dev/null'
+    printf 'export CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q\n' "$R" "$T/$CASE/cards"; zyg_stdb; umask -p
+    printf 'cd -- %q || exit 1\n[ -z "${BASH_ENV:-}" ] || . "$BASH_ENV"\nBASH_ARGV0=%q\n. %q' "$PWD" "$SRC/conveyor.sh" "$SRC/conveyor.sh"
+    printf ' %q' "$@"; echo; } > "$zq" || fail "the Zygote call's file $zq could not be written"
+  zygote_call "$CONVEYOR_ZYGOTE" "$zq" bash "$SRC/conveyor.sh" "$@"; zr=$?
+  rm -f "$zq"; return "$zr"
+}
+# fx_in's shell (tests/lib.sh fx_load) in a fork of the Zygote, as the subshell it stands in for: a subshell's $$, the
+# case's variables, functions (but the cases'), options, folder, umask, descriptors and process group, and the
+# Zygote's state daemon (zyg_stdb; a case that reads the state.db on disk sets CONVEYOR_STDB_DIRECT=1).
+zyg_fx() { # <commands>
+  local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr zn zl=() zv=() zf=()
+  mapfile -t zl < <(compgen -v)
+  for zn in "${zl[@]}"; do
+    [[ $zn =~ ^(BASH.*|FUNCNAME|GROUPS|E?UID|PPID|SHELLOPTS|LINENO|S?RANDOM|SECONDS|EPOCH.*|HISTCMD|DIRSTACK|PIPESTATUS|SHLVL|_)$ ]] || zv+=("$zn")
+  done
+  mapfile -t zl < <(compgen -A function)
+  for zn in "${zl[@]}"; do [[ $zn =~ ^t_[a-z0-9]+$ ]] || zf+=("$zn"); done
+  { echo 'unset ZYG_REQ'; echo '{'; set +o; shopt -p; declare -p "${zv[@]}"; declare -f "${zf[@]}"; declare -Fx; echo '} 2> /dev/null'
+    zyg_stdb; umask -p
+    printf 'cd -- %q || exit 9\nfx_load %q\n' "$PWD" "$1"; } > "$zq" || fail "the Zygote call's file $zq could not be written"
+  zygote_call -s "$CONVEYOR_ZYGOTE" "$zq"; zr=$?
+  rm -f "$zq"; return "$zr"
+}

@@ -1282,7 +1282,7 @@ snapshot() (
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $built[0] as $built | $q[0] as $q
-    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED$SPLITGROWN"'
+    | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED$SPLITGROWN$PLAINSHUT"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
     def usd: if length == 0 then 0 elif any(.usd == null) then null else map(.usd) | add * 10000 | round / 10000 end;
     # The totals: the dollars of the steps that are priced, and how many are left out for having no price.
@@ -1501,12 +1501,17 @@ snapshot() (
             | select(($i.number | IN($queued[])) | not)
             # The slices of a split made cards with no GitHub issue (splitcards(), lib/slices.sh), each {card: its id,
             # state}: landed (a card of its entry, $tid, landed with its commit on main ($soff: those main does not hold,
-            # offmain()) or ended already done on main, as umbrellas() counts it), shut (the card its entry has now was
-            # shut by hand) or waiting; null for an issue no such split holds. The cards the grown change of a part was
+            # offmain()) or ended already done on main, as umbrellas() counts it), ended (a slice the split line lists
+            # ($lst) whose current card, the card of its entry, ended by a plain `shut <card>`, PLAINSHUT: umbrellas() no
+            # longer waits for it), shut (the card its entry has now was shut otherwise: the umbrella still waits for it)
+            # or waiting. The umbrella waits for each slice not landed nor ended, and the readers (`foreman status`,
+            # the Board) list those: they do not decide it again. null for an issue no such split holds. The cards the grown change of a part was
             # cut into (the cards of its grown line) follow those of the split ($splits, above).
             | ($splits[$i.number | tostring]
-                | if . == null then null else map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
+                | if . == null then null else ([$c[] | select(.issue == $i.number and (.x.split.cards | type) == "array" and .x.split.cards != [])] | last | .x.split.cards) as $lst
+                    | map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
                     | {card: $d, state: (if any($c[]; (.card | IN($e.all[])) and ((.step == "landed" and (.sha | IN($soff[0][]) | not)) or (.step == "closed" and (.reason | IN($shuts[]) | not)))) then "landed"
+                        elif ($d | IN($lst[])) and any($c[]; .card == ($e.card // $d) and plainshut($shuts[0]; $shuts[1])) then "ended"
                         elif any($c[]; .card == ($e.card // $d) and .step == "closed" and (.reason | IN($shuts[]))) then "shut" else "waiting" end)}) end) as $sc
             # Its own hold, once the card of the split closed, is held by the split (split: true): the Board and `foreman status` name it so, never as held by the owner.
             | (if $sc != null and any($why[]; .kind == "card" and .step == "closed") then $why | map(if .kind == "you" then . + {split: true} else . end) else $why end) as $why

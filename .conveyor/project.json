@@ -64,6 +64,7 @@
   },
   "test": {
     "command": "bash .conveyor/test-changed.sh",
+    "shellAccel": true,
     "control": [
       "conveyor/lib/portable.test.sh"
     ],

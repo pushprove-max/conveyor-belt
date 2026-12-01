@@ -75,10 +75,10 @@ grep -qF 'beta is none of' <<<"$out" || fail "the refusal does not name the proj
 # #17 a waiting list, #19 a shut card with no parts (null umbrella: it must still show its card), #20 a parent with
 # parts and no card, held by the owner (its hold is the only reason, so it must still show it); an issue with no reasons
 # shows its number alone.
-# Issue 1674: #23, split into cards with no GitHub issue (sliceCards, with no umbrella of issue numbers), showed as
-# "your hold: control release", though the split held it, not the owner. Its hold is the split's: it names the slice
-# cards not landed yet (the landed one left out) and marks the shut one as shut. #24, each of its slice cards landed
-# and the umbrella not closed yet (umbrellas() closes it at the loop's next turn), said "waits for" and no card.
+# Issue 1674: #23, split into cards with no GitHub issue (sliceCards), showed as "your hold: control release", though the split held it. It names the slice
+# cards the umbrella waits for, a shut one it still waits for marked shut, and leaves out the landed one and the one a plain shut ended (state ended), as
+# umbrellas() no longer waits for it (#2040; bug: "waits for <card> (shut)"). #24, each slice landed and not closed yet (umbrellas() closes it next turn),
+# said "waits for" and no card; #28, one landed and one ended, says so, not "each slice landed".
 # #25 is held by the benefit hold (kind standing, snapshot.sh; the body "No live case known."): it showed as "standing",
 # so the Foreman could not see the "no live benefit" hold its procedures ask the owner about.
 t_statusheld() {
@@ -90,12 +90,13 @@ snap '.open.held = [{issue: 12, reasons: [{kind: "you"}]},
   {issue: 19, reasons: [{kind: "card", step: "closed", card: "c19"}], umbrella: null},
   {issue: 20, reasons: [{kind: "you"}], umbrella: [21, 22]},
   {issue: 23, reasons: [{kind: "you"}, {kind: "card", step: "closed", card: "c23"}], umbrella: [],
-    sliceCards: [{card: "c20261124T230045-alpha-0", state: "landed"}, {card: "c20261124T230046-alpha-0", state: "shut"}, {card: "c20261124T230047-alpha-0", state: "waiting"}]},
+    sliceCards: [{card: "c20261124T230045-alpha-0", state: "landed"}, {card: "c20261124T230046-alpha-0", state: "shut"}, {card: "c20261124T230047-alpha-0", state: "waiting"}, {card: "c20261124T230051-alpha-0", state: "ended"}]},
   {issue: 24, reasons: [{kind: "you", split: true}, {kind: "card", step: "closed", card: "c24"}], umbrella: [], sliceCards: [{card: "c20261124T230048-alpha-0", state: "landed"}]},
+  {issue: 28, reasons: [{kind: "you", split: true}, {kind: "card", step: "closed", card: "c28"}], umbrella: [], sliceCards: [{card: "c20261124T230049-alpha-0", state: "landed"}, {card: "c20261124T230050-alpha-0", state: "ended"}]},
   {issue: 25, reasons: [{kind: "standing", rule: "no live benefit: the issue says no live case is known"}]}, {issue: 26, reasons: [{kind: "you", outside: true, changed: "n9"}]},
   {issue: 5, reasons: [{kind: "rule", rule: "the line \"Depends on: 12\", not a list of issues in the form #N"}]}, {issue: 27, reasons: [{kind: "rule", rule: "no area"}]}]' # #26: held again after n9 changed it (edited(), lib/pick.sh); bug: it said "your hold: control release", with no editor. #5 (#2005): a bad Depends on: line said "change the rule", which no rule fixes; #27 keeps it
 out=$(cd "$M" && bash "$SRC/../conveyor.sh" foreman status 2>&1) || fail "foreman status failed: $out"
-l='held: #12 (your hold: control release) #13 (split: waits for its parts #14 #15) #16 (card blocked: retry) #17 (waits for #14 #15) #18 #19 (card closed) #20 (your hold: control release) #23 (held as the umbrella of a split: waits for c20261124T230046-alpha-0 (shut) c20261124T230047-alpha-0) #24 (held as the umbrella of a split: each slice landed; the loop closes it at its next turn) #25 (rule no live benefit: ask the owner; on yes, add a "Benefit approved:" line to the issue) #26 (changed by @n9 after your yes: read it again, then control release) #5 (rule the line "Depends on: 12", not a list of issues in the form #N: edit the Depends on: line of #5) #27 (rule no area: change the rule)'
+l='held: #12 (your hold: control release) #13 (split: waits for its parts #14 #15) #16 (card blocked: retry) #17 (waits for #14 #15) #18 #19 (card closed) #20 (your hold: control release) #23 (held as the umbrella of a split: waits for c20261124T230046-alpha-0 (shut) c20261124T230047-alpha-0) #24 (held as the umbrella of a split: each slice landed; the loop closes it at its next turn) #28 (held as the umbrella of a split: each slice landed or was shut; the loop closes it at its next turn) #25 (rule no live benefit: ask the owner; on yes, add a "Benefit approved:" line to the issue) #26 (changed by @n9 after your yes: read it again, then control release) #5 (rule the line "Depends on: 12", not a list of issues in the form #N: edit the Depends on: line of #5) #27 (rule no area: change the rule)'
 grep -qxF -- "$l" <<<"$out" || fail "the held line does not give each issue its reason; wanted '$l' in: $out"
 }
 

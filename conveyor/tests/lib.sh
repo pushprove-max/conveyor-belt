@@ -9,7 +9,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The cases' folder: in TMPDIR, but under /tmp when TMPDIR is under $HOME. The cases write their folder into tracked
 # files and run the privacy check on them, which names a home path (checkblock, relreuseset failed so).
 case ${TMPDIR:-/tmp}/ in "$HOME"/*) T=$(mktemp -d /tmp/tmp.XXXXXXXXXX) ;; *) T=$(mktemp -d) ;; esac
-trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT # u+w: the installs are read-only
+# u+w: the installs are read-only. The slots' Zygotes (zyg_up) are told to end first; one the trap misses ends by itself
+# within a second of the runner.
+trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm -rf "$T"' EXIT
 # Git reaches only the scratch folder's repos (lib/gitfence.sh): under the GIT_DIR `git bisect run` exports, the
 # fixture's `git -C "$R" init`, `commit -qm init` and `git init --bare .../origin` (fixture(), below) worked on the
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
@@ -29,6 +31,9 @@ export CONVEYOR_TEST_POOL=$SLOT_N:$SLOT_DIR
 # A run kept to one slot (CONVEYOR_TEST_ONESLOT) keeps this runner's cases on its slot (slot_pool read it): the loops
 # the cases run take slots as any other run does.
 unset CONVEYOR_TEST_ONESLOT
+# The test slots' Zygotes, where the pack's test.shellAccel is on (zygcall.sh): a case's fx_in and Zygote-safe loop
+# commands run in a fork of its slot's.
+. "$SRC/tests/zygcall.sh"
 # The file a case's keeper makes as soon as its case fails (case_keep), in a card's run of files that stops at its
 # first failure (CONVEYOR_TEST_RED, lib/fileeach.sh). The runner's own, not its cases' (case_keep unsets it for the case): a case's own run fails on purpose.
 CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
@@ -212,12 +217,18 @@ engine_once() { # <commands>
 # of the case's main ($R), cards under the case's folder, with <commands> run there (eval); its output in run.out, its
 # exit in $RC, the first line of what the review is shown (<worktree>.unfixed of $FXWT) in $WHY.
 # FXWT is none until a case's fx_wt makes its worktree: set here, as a case file run alone sources no other file's.
+# Where the case's slot has a Zygote (zyg_ok), the shell is a fork of it (zyg_fx); else it is a subshell of the case.
+# Each call loads the engine again, in either one.
 FXWT=$T/none
+fx_load() { # <commands>
+  export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+  . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 9
+  names || exit 9
+  eval "$1"
+}
 fx_in() { # <commands>
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 9
-    names || exit 9
-    eval "$1" ) > "$T/$CASE/run.out" 2>&1; RC=$?
+  if zyg_ok; then zyg_fx "$1" > "$T/$CASE/run.out" 2>&1; RC=$?
+  else ( fx_load "$1" ) > "$T/$CASE/run.out" 2>&1; RC=$?; fi
   [ "$RC" != 9 ] || fail "the engine could not be loaded: $(cat "$T/$CASE/run.out")"
   # shellcheck disable=SC2034 # read by the cases of fixcheck.test.sh and runcheck.test.sh
   WHY=$(head -n 1 "$FXWT.unfixed" 2>/dev/null)
@@ -230,7 +241,12 @@ fx_wt() { # <change> [<file> <content>]...
   FXWT=$T/$CASE/cards/c7
   git -C "$R" worktree add -q --detach "$FXWT" && (cd "$FXWT" && eval "$c") && git -C "$FXWT" add -A || fail "the card's change could not be staged"
 }
-loop() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" "$@"; }
+# The engine, as `bash conveyor.sh <command>`; a Zygote-safe command (ZYG_LOOP) in a fork of the case's slot Zygote
+# where there is one (zyg_ok, zyg_loop).
+loop() {
+  if [[ $ZYG_LOOP == *" ${1:-} "* ]] && zyg_ok; then zyg_loop "$@"; return; fi
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" "$@"
+}
 # The tunables, models and checks are the pack's: a case changes them in main's pack, for the rest of the case
 # (tune), or for one command (tuned).
 tune() { jq "$@" "$R/.conveyor/project.json" > "$STUB/pack.new" && mv "$STUB/pack.new" "$R/.conveyor/project.json"; } # [jq options] <jq filter>
@@ -519,11 +535,12 @@ caserec() { # <file> <case> <end> <microseconds>
 # group to. A process that outlives the case's keeper (the keeper was killed outright) keeps the slot while it is in
 # the keeper's group or carries the case's mark (slot_watch).
 run_case() {
-  local k='' s w mark='' end t0 sub=() CASE_WORKER=$BASHPID CASE_MARK=CONVEYOR_TEST_CASE_ID=$BASHPID.$RANDOM$RANDOM
+  local k='' s w mark='' end t0 z0 sub=() CASE_WORKER=$BASHPID CASE_MARK=CONVEYOR_TEST_CASE_ID=$BASHPID.$RANDOM$RANDOM
   local CASE_LIMIT=${CASE_LIMITS[$CASE]:-} # its file's `# timeout:` line (the runner), for its keeper (case_keep)
   local CASE_OWN=$CASE_LIMIT # that line's seconds; CASE_LIMIT is them times the run's load factor (CASE_LOAD), rounded up
   [ -z "$CASE_LIMIT" ] || [ "$CASE_LOAD" = 1 ] || CASE_LIMIT=$(loadlimit "$CASE_LIMIT")
   slot_mine
+  zyg_up
   exec {w}> >(slot_watch "$CASE_MARK" > /dev/null 2>&1)
   # In a loop's test step, the case is named as running from here until it ends (conveyor.sh testcases()), so the
   # loop's health names a case that hangs while the others go on; once it ends, as done (below).
@@ -549,7 +566,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # keeper read 3.5 MB, some 0.17 s of every case.
   # shellcheck disable=SC2046 # function names are single words
   exec {s}< <(declare -p; declare -f $(compgen -A function | awk -v c="t_$CASE" '$0 == c || $0 !~ /^t_[a-z0-9]+$/'); set +o)
-  t0=${EPOCHREALTIME//[!0-9]/}; times > "$T/$CASE.cpu"
+  t0=${EPOCHREALTIME//[!0-9]/}; times > "$T/$CASE.cpu"; zyg_ticks; z0=$ZYG_T
   # 2>/dev/null: the variables that are the shell's own, and read-only, refuse to be set again.
   set -m; ( set +m; echo "$BASHPID" >&"$w"; exec "${sub[@]}" bash -c '. "/dev/fd/$1" 2>/dev/null; eval "exec $1<&-"; case_keep' "$0" "$s" ) > "$T/$CASE.keeper" 2>&1 < /dev/null & k=$!; set +m
   exec {s}<&-
@@ -557,7 +574,10 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # Its own time in microseconds, its keeper's start to its end, and this worker's children's user and system times
   # (`times`) before and after, its keeper's tree, each process counted as it is waited for, for its
   # file's time and CPU seconds (case_times()). The keeper reaps what the case left on Linux alone, where it is their subreaper.
+  # What its calls in the slot's Zygote took, which the Zygote reaps, not the keeper, is a line `zygote <ms>` after them
+  # (zyg_ticks, before and after).
   echo $(( ${EPOCHREALTIME//[!0-9]/} - t0 )) > "$T/$CASE.sec"; times >> "$T/$CASE.cpu"
+  [ -z "$z0" ] || { zyg_ticks && [ -n "$ZYG_T" ] && echo "zygote $(( (ZYG_T - z0) * 1000 / ZYG_HZ ))" >> "$T/$CASE.cpu"; }
   exec {w}>&-
   # A case that ended is named in cases/ok or cases/failed before its running mark goes (conveyor.sh watch()), so the
   # loop's live record counts the cases done and failed while the run goes on.
@@ -601,19 +621,22 @@ case_times() { # <case file>...
 }
 # A case's CPU milliseconds, into CASE_CPU (no subshell: the runner calls it for every case after its last ends): in
 # <file>, two outputs of `times` (run_case), the second line of each the children's user and system times
-# (`<m>m<s>.<ms>s`, the point the locale's); the second's sum less the first's.
+# (`<m>m<s>.<ms>s`, the point the locale's); the second's sum less the first's. A fifth line, `zygote <ms>`, is what the
+# case's calls in its slot's Zygote took (run_case), added. Any other line makes the file unread (1).
 case_cpu() { # <file>
   local l i=0 w s=0
   [ -r "$1" ] || return 1
   while read -r l; do
-    i=$((i + 1)); [ $i = 2 ] || [ $i = 4 ] || continue
+    i=$((i + 1))
+    if [ $i = 5 ]; then [[ $l =~ ^zygote\ ([0-9]+)$ ]] || return 1; s=$((s + 10#${BASH_REMATCH[1]})); continue; fi
+    [ $i = 2 ] || [ $i = 4 ] || continue
     for w in $l; do
       [[ $w =~ ^([0-9]+)m([0-9]+)[.,]([0-9]{3})s$ ]] || return 1
       w=$(( (10#${BASH_REMATCH[1]} * 60 + 10#${BASH_REMATCH[2]}) * 1000 + 10#${BASH_REMATCH[3]} ))
       if [ $i = 2 ]; then s=$((s - w)); else s=$((s + w)); fi
     done
   done < "$1"
-  [ $i = 4 ] && CASE_CPU=$s
+  { [ $i = 4 ] || [ $i = 5 ]; } && CASE_CPU=$s
 }
 # The keeper of one case (run_case), in a shell of its own. The case is a process group of its own (what it starts in
 # the background stays in it), with the case's mark in its environment. A watcher tells the keeper to end when the
@@ -624,7 +647,9 @@ case_keep() {
   # Made the case's subreaper in this process (run_case, CASE_REAP); a keeper that cannot be one does not start the case.
   [ -z "${CASE_REAP:-}" ] || { enable subreaper 2>/dev/null && subreaper; } \
     || { echo "the keeper could not be made the case's subreaper: the subreaper builtin is not loaded in its bash or failed" >&2; exit 1; }
-  trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
+  # Told to end, it ends what the case left in its slot's Zygote too (zyg_end), once the case's own processes are
+  # gone, so the case starts no call after it.
+  trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
   # The clock of the watch and the guard below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
   # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
   # by `kill $(jobs -p); wait`: one, told TERM so, spun at full CPU with no child, and the keeper's wait for it held a
@@ -675,6 +700,8 @@ case_keep() {
       kill -STOP $$; for k in $(case_kids "$g"); do wait_end "$k"; done
       kill -KILL -- "-$p" 2>/dev/null; kill -KILL $$ ) > /dev/null 2>&1 & guard=$!; }
   kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
+  # What the case left in its slot's Zygote is ended first (zyg_end), as case_end ends the rest.
+  zyg_end
   # Nothing left (case_none): no look for what the case left, and the slot's watcher is told so on its pipe (w,
   # run_case), so it ends with no look either (slot_watch). A watcher already gone does not end this keeper (PIPE).
   if case_none; then trap '' PIPE; { echo "$SLOT_NONE_LEFT" >&"$w"; } 2>/dev/null; else case_end "$p"; fi

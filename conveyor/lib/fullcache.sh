@@ -37,7 +37,7 @@ fullcached() { # <worktree> <commit>
   local TC_CMD
   # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_check() and tc_store()
   TC_CMD=$(if [ "$per" = true ]; then fullcmdkey "$wt" "test.full: $full"; else fullcmdkey "$wt" "test.fileCommand: $fc"; fi)
-  while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(jq -r '.test.files // {} | to_entries[] | select(.value.noCache == true) | .key' "$PACK" 2>/dev/null)
+  while IFS= read -r nc; do [ -z "$nc" ] || off[$nc]=1; done < <(tc_nocache)
   mapfile -t all < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths | grep .)
   for f in "${all[@]}"; do
     if [ -n "${off[$f]:-}" ] || ! tc_check "$wt" "$f" 2>/dev/null; then run+=("$f")
@@ -51,7 +51,7 @@ fullcached() { # <worktree> <commit>
   elif [ ${#run[@]} = 0 ]; then : > "$wt.test"; rc=0
   else
     printf '%s\n' "${run[@]}" > "$wt.run" || return 1
-    scoped FULLCMD "export CONVEYOR_TEST_FILELIST=$(printf %q "$wt.run")"$'\n'"$(filecmd "export LD_PRELOAD=$(printf %q "$so") CONVEYOR_DEPS_ROOT=\"\$PWD\" CONVEYOR_DEPS_OUT=$(printf %q "$wt.deps")/\"\${CONVEYOR_TEST_FILE//\\//:}\"; $fc" files)" \
+    scoped FULLCMD "export CONVEYOR_TEST_FILELIST=$(printf %q "$wt.run") CONVEYOR_DEPS_DIR=$(printf %q "$wt.deps") CONVEYOR_DEPS_LIB=$(printf %q "$so")"$'\n'"$(filecmd "$fc" files)" \
       tests "$wt" test.full; rc=$?
   fi
   fullstore "$wt" "${!off[@]}"
@@ -92,15 +92,46 @@ fullresults() { # <worktree>
 }
 fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <worktree> <file>: 0 when the run passed it
 # Each file the run in <worktree> passed whose manifest is in <worktree>.deps, but those named, kept (tc_store()); a
-# manifest tc_store() refuses keeps nothing, the reason on the run's output.
+# manifest tc_store() refuses keeps nothing, the reason on the run's output. The X lines of the run's own log folder,
+# <worktree>.testlog (CONVEYOR_TEST_LOG, made empty for each run: the runner reads back what it wrote there, such as
+# .conveyor/test-changed.sh's kept selection), and of a path in it, go first: they are not an input of the test. An X
+# line of any other path, one that only starts with that folder's name too, still keeps the pass out.
 fullstore() { # <worktree> [<file never kept>...]
   local f r m; local -A no=()
   for f in "${@:2}"; do no[$f]=1; done
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
     [ "$r" = ok ] && [ -f "$m" ] && [ -z "${no[$f]:-}" ] || continue
-    tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: full-test: the pass of $f is not kept in the test cache"
+    P="X $1.testlog" awk '$0 != ENVIRON["P"] && substr($0, 1, length(ENVIRON["P"]) + 1) != ENVIRON["P"] "/"' "$m" > "$m.own" \
+      && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
+    tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
   done < <(fullresults "$1")
+}
+# A card's run (tests(), lib/testrun.sh) under the read-manifest tracer: with the pack's test.cache "manifest" and
+# test.fileCommand set, and the tracer there (cachedeps()), prints the tracer and makes <worktree>.deps empty: tests()
+# gives both to the run (CONVEYOR_DEPS_LIB, CONVEYOR_DEPS_DIR), and fileeach() runs each file under it, its read
+# manifest there. Fails, printing nothing, otherwise: the run is made as with no cache.
+cardtrace() { # <worktree>
+  local mode fc
+  packget test.cache mode test.fileCommand fc 2>/dev/null && [ "$mode" = manifest ] && [ -n "$fc" ] || return 1
+  rm -rf "$1.deps" && mkdir -p "$1.deps" && cachedeps 2>/dev/null
+}
+# After each run of a card's tests under the tracer (tests(), which gives traced after cardtrace()), each file it
+# passed whole is kept in the test cache (fullstore()), under test.fileCommand's key, as fullcached() keeps a file run
+# alone, so sharedtests() (lib/claim.sh) keeps its pass once main moves. Not kept: a file of the pack's noCache, one the
+# run ran only some cases of (testrec()'s ranCases, but those of its ranWhole: a runner logs each case of a file it
+# runs whole too) and one its list (<worktree>.rerun) keeps, fails or keeps off cases of
+# (`ok`, `fail` and `off` lines). The manifests then go, so a run again keeps none of this run's.
+cardstore() { # <worktree> [traced: anything not empty]
+  local fc TC_CMD no=()
+  [ -n "${2:-}" ] && [ -d "$1.deps" ] || return 0
+  # shellcheck disable=SC2034 # TC_CMD is read by tc_digest() (lib/testcache.sh), through tc_store()
+  if packget test.fileCommand fc 2>/dev/null && [ -n "$fc" ] && TC_CMD=$(fullcmdkey "$1" "test.fileCommand: $fc"); then
+    mapfile -t no < <(tc_nocache; awk -F'\t' '$1 == "ok" || $1 == "fail" || $1 == "off" { print $2 }' "$1.rerun" 2>/dev/null
+      testrec "$1" 0 0 | jq -r '(.ranWhole // [] | arrays) as $w | .ranCases // {} | objects | keys - $w | .[]' 2>/dev/null)
+    fullstore "$1" "${no[@]}" >&2
+  fi
+  rm -rf "$1.deps"; mkdir -p "$1.deps"
 }
 # The files kept off, each `-- ok <file> (cached)`, on the run's output and in its log (a file of <worktree>.testlog,
 # else <worktree>.test), after a `TESTRUN files=<n>` line, so the suite's count (suiteprog()) holds them.

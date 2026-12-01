@@ -8,6 +8,8 @@
 //   jq [<options>] <filter> [<file>...]  runs jq in-process, through the libjq.so.1 that the system jq uses, opened with
 //                                     dlopen (no -dev headers). See "jq" below for what it runs itself and what it
 //                                     gives to the jq on PATH.
+//   zygote_serve, zygote_call          a Zygote (tests/zygote.sh): a shell that forks a copy of itself for each call,
+//                                     the copy run as if the caller had started it. See "zygote" below.
 //
 // The stdb_rpc wire format, both ways: frames of one type byte, a 4-byte big-endian payload length, then the payload.
 //   client to daemon: 'F' <folder>, once, first; 'A' <arg>, once for each arg, in order; 'D' with no payload, once,
@@ -21,6 +23,7 @@
 // No bash headers are needed: the few types a loadable builtin uses are declared here, as bash 4 and 5 define them.
 #define _GNU_SOURCE
 #include <ctype.h>
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -32,10 +35,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
+#include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 typedef struct word_desc { char *word; int flags; } WORD_DESC;
@@ -175,26 +180,27 @@ static int take(struct inframe *f, const unsigned char *p, size_t n) {
   return 0;
 }
 
-static int rpc_connect(const char *path) {
+// A connected socket to <path> (non-blocking with <nonblock>), or -1 after it has said why on stderr after <who>.
+static int rpc_connect(const char *who, const char *path, int nonblock) {
   struct sockaddr_un a;
   memset(&a, 0, sizeof a);
   a.sun_family = AF_UNIX;
   if (strlen(path) >= sizeof a.sun_path) {
-    fprintf(stderr, "stdb_rpc: the socket path is %zu bytes, over the %zu a Unix socket allows: %s\n",
-            strlen(path), sizeof a.sun_path - 1, path);
+    fprintf(stderr, "%s: the socket path is %zu bytes, over the %zu a Unix socket allows: %s\n",
+            who, strlen(path), sizeof a.sun_path - 1, path);
     return -1;
   }
   strcpy(a.sun_path, path);
   int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (s < 0) { fprintf(stderr, "stdb_rpc: socket: %s\n", strerror(errno)); return -1; }
+  if (s < 0) { fprintf(stderr, "%s: socket: %s\n", who, strerror(errno)); return -1; }
   while (connect(s, (struct sockaddr *)&a, sizeof a) != 0) {
     if (errno == EINTR && !interrupted()) continue;
-    fprintf(stderr, "stdb_rpc: could not connect to %s: %s\n", path, strerror(errno));
+    fprintf(stderr, "%s: could not connect to %s: %s\n", who, path, strerror(errno));
     close(s);
     return -1;
   }
-  if (fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK) < 0) {
-    fprintf(stderr, "stdb_rpc: fcntl: %s\n", strerror(errno));
+  if (nonblock && fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK) < 0) {
+    fprintf(stderr, "%s: fcntl: %s\n", who, strerror(errno));
     close(s);
     return -1;
   }
@@ -265,7 +271,7 @@ static int stdb_rpc_builtin(WORD_LIST *list) {
   if (outq_frame(&q, 'D', NULL, 0) < 0) goto nomem;
   // bash's own buffered output goes first, as it would before a child started.
   fflush(stdout); fflush(stderr);
-  int s = rpc_connect(sock);
+  int s = rpc_connect("stdb_rpc", sock, 1);
   if (s >= 0) { rc = rpc_exchange(s, &q); close(s); }
   free(q.buf);
   return rc < 0 ? EX_FAIL : rc;
@@ -834,4 +840,457 @@ static char *const jq_doc[] = {
 
 struct builtin jq_struct = {
   "jq", jq_builtin, BUILTIN_ENABLED, jq_doc, "jq [options] <filter> [file...]", 0
+};
+
+// ---- zygote ----
+//
+// A Zygote (tests/zygote.sh) is a shell that has done once what every call needs (these builtins loaded, its pin, its
+// subreaper mark, its state daemon started) and forks a copy of itself for each call. The copy runs the call as if
+// the caller had started it: with the caller's open descriptors at the same numbers, in the caller's process group,
+// with the signals the caller ignores and blocks, its own $$ and the caller's command line. What it runs is the shell
+// code of a file the caller names; nothing of one call is left in the Zygote for the next one.
+//   zygote_serve <sock> <owner pid> <var> <keep pid> <ready file>
+//       listens on the Unix socket <sock>, then writes "0" and a newline to <ready file>. For each call it forks; in
+//       the fork it returns 0 with the shell variable <var> set to the call's file, and the fork is the call's. In
+//       this shell it returns only once <owner pid> has ended or this shell is told to end (TERM, INT, HUP): it then
+//       ends each process it started or took in as their subreaper, <keep pid> too, removes <sock> and returns 3 (1
+//       after an error). It needs a bash that exports dollar_dollar_pid and bind_variable.
+//       An end call (below) ends each of those processes but <keep pid> and the processes under it: TERM, then KILL
+//       for those still there 3 s later.
+//   zygote_call [-s] <sock> <file> [<word>...]
+//       runs <file> in a fork of the Zygote on <sock> and returns its exit, or 128 + the signal that ended it. The fork
+//       gets each descriptor of this shell that is not close-on-exec, and joins this shell's process group when both
+//       are in one session (else it stays in the Zygote's). Its $$ is its own pid; with -s it is this shell's, as in a
+//       subshell. Its command line is <word>..., or this shell's with none. A TERM, INT, HUP or QUIT that comes while
+//       it waits goes on to the fork, and comes to this shell too once the fork has ended.
+//   zygote_call <sock> --end
+//       the end call; returns once those processes are gone.
+// The wire, on one host: the caller sends a struct zy_hdr, with its descriptors (SCM_RIGHTS), their numbers (nfd
+// int32s), the file's path (paylen bytes) and the command line (titlelen bytes, a NUL after each word). The Zygote
+// answers with a struct zy_ans 'P' (the fork's pid), then a struct zy_ans 'X' (the exit).
+
+extern pid_t dollar_dollar_pid __attribute__((weak));
+extern void *bind_variable(const char *, char *, int) __attribute__((weak));
+
+#define ZY_MAXFD 250
+struct zy_hdr { char kind, sub, pad[2]; int32_t pgid, pid, nfd; uint32_t ign, blk, paylen, titlelen; };
+struct zy_ans { char kind; int32_t v; };
+
+// Reads all of <n> bytes from <fd>. 0, or -1 (an error, or the end of the stream before them).
+static int read_all(int fd, void *b, size_t n) {
+  while (n) {
+    ssize_t r = read(fd, b, n);
+    if (r < 0 && errno == EINTR) continue;
+    if (r <= 0) return -1;
+    b = (char *)b + r; n -= (size_t)r;
+  }
+  return 0;
+}
+
+static volatile sig_atomic_t zy_sig;
+static void zy_catch(int s) { zy_sig = s; }
+
+// Reads the Zygote's next answer into <a>, passing a signal this shell got on to <child> (once each signal).
+static int zy_answer_read(int s, struct zy_ans *a, pid_t child, int *passed) {
+  size_t got = 0;
+  while (got < sizeof *a) {
+    if (zy_sig && child > 0 && *passed != zy_sig) { kill(child, zy_sig); *passed = zy_sig; }
+    ssize_t r = recv(s, (char *)a + got, sizeof *a - got, 0);
+    if (r > 0) { got += (size_t)r; continue; }
+    if (r < 0 && errno == EINTR) continue;
+    return -1;
+  }
+  return 0;
+}
+
+// The words of <list> joined, a NUL after each, or this process's own command line with none. Into *<out>, *<n>.
+static int zy_title_of(WORD_LIST *list, char **out, size_t *n) {
+  size_t len = 0, cap = 4096;
+  char *b = malloc(cap);
+  if (!b) return -1;
+  if (list) {
+    for (; list; list = list->next) {
+      size_t k = strlen(list->word->word) + 1;
+      while (len + k > cap) { char *x = realloc(b, cap *= 2); if (!x) { free(b); return -1; } b = x; }
+      memcpy(b + len, list->word->word, k); len += k;
+    }
+  } else {
+    int fd = open("/proc/self/cmdline", O_RDONLY | O_CLOEXEC);
+    ssize_t r;
+    while (fd >= 0 && (r = read(fd, b + len, cap - len)) > 0)
+      if ((len += (size_t)r) == cap) { char *x = realloc(b, cap *= 2); if (!x) { close(fd); free(b); return -1; } b = x; }
+    if (fd >= 0) close(fd);
+  }
+  *out = b; *n = len;
+  return 0;
+}
+
+static int zygote_call_builtin(WORD_LIST *list) {
+  struct zy_hdr h;
+  memset(&h, 0, sizeof h);
+  if (list && strcmp(list->word->word, "-s") == 0) { h.sub = 1; list = list->next; }
+  if (!list || !list->next || (strcmp(list->next->word->word, "--end") == 0 && (h.sub || list->next->next))) {
+    fprintf(stderr, "zygote_call: usage: zygote_call [-s] <sock> <file> [<word>...] | zygote_call <sock> --end\n");
+    return EX_USAGE;
+  }
+  const char *sock = list->word->word, *file = list->next->word->word;
+  int end = strcmp(file, "--end") == 0, fds[ZY_MAXFD], n = 0;
+  int32_t nums[ZY_MAXFD];
+  char *title = NULL;
+  size_t tlen = 0;
+  h.kind = end ? 'E' : 'C';
+  if (!end) {
+    DIR *d = opendir("/proc/self/fd");
+    if (!d) { fprintf(stderr, "zygote_call: /proc/self/fd: %s\n", strerror(errno)); return EX_FAIL; }
+    struct dirent *e;
+    while ((e = readdir(d))) {
+      char *x;
+      long k = strtol(e->d_name, &x, 10);
+      if (*x || x == e->d_name || k == dirfd(d)) continue;
+      int fl = fcntl((int)k, F_GETFD);
+      if (fl < 0 || (fl & FD_CLOEXEC)) continue;
+      if (n == ZY_MAXFD) {
+        closedir(d);
+        fprintf(stderr, "zygote_call: this shell has over %d open descriptors, more than one call passes on\n", ZY_MAXFD);
+        return EX_FAIL;
+      }
+      fds[n] = (int)k; nums[n++] = (int32_t)k;
+    }
+    closedir(d);
+    sigset_t m;
+    sigprocmask(SIG_BLOCK, NULL, &m);
+    for (int s = 1; s < 32; s++) {
+      struct sigaction o;
+      if (sigaction(s, NULL, &o) == 0 && o.sa_handler == SIG_IGN) h.ign |= 1u << s;
+      if (sigismember(&m, s) == 1) h.blk |= 1u << s;
+    }
+    h.pgid = getpgrp();
+    h.pid = &dollar_dollar_pid ? dollar_dollar_pid : getpid();
+    h.nfd = n;
+    h.paylen = (uint32_t)strlen(file);
+    if (zy_title_of(list->next->next, &title, &tlen) < 0) { fprintf(stderr, "zygote_call: out of memory\n"); return EX_FAIL; }
+    h.titlelen = (uint32_t)tlen;
+  }
+  // bash's own buffered output goes first, as it would before a child started.
+  fflush(stdout); fflush(stderr);
+  int s = rpc_connect("zygote_call", sock, 0);
+  if (s < 0) { free(title); return EX_FAIL; }
+  union { char buf[CMSG_SPACE(sizeof(int) * ZY_MAXFD)]; struct cmsghdr align; } cm;
+  struct iovec io[2] = { { &h, sizeof h }, { nums, sizeof(int32_t) * (size_t)n } };
+  struct msghdr mh;
+  memset(&mh, 0, sizeof mh);
+  mh.msg_iov = io; mh.msg_iovlen = n ? 2 : 1;
+  if (n) {
+    mh.msg_control = cm.buf; mh.msg_controllen = CMSG_SPACE(sizeof(int) * (size_t)n);
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(sizeof(int) * (size_t)n);
+    memcpy(CMSG_DATA(c), fds, sizeof(int) * (size_t)n);
+  }
+  ssize_t w;
+  while ((w = sendmsg(s, &mh, MSG_NOSIGNAL)) < 0 && errno == EINTR) {}
+  int rc = -1, passed = 0;
+  if (w != (ssize_t)(sizeof h + sizeof(int32_t) * (size_t)n)
+      || write_all(s, (const unsigned char *)file, end ? 0 : h.paylen) < 0
+      || write_all(s, (const unsigned char *)title, tlen) < 0) {
+    fprintf(stderr, "zygote_call: could not send the call to %s: %s\n", sock, w < 0 ? strerror(errno) : "a short send");
+    close(s); free(title);
+    return EX_FAIL;
+  }
+  free(title);
+  // The signals that would end this shell are caught while it waits, passed on, and taken again once the fork ends.
+  int sigs[] = { SIGTERM, SIGINT, SIGHUP, SIGQUIT };
+  struct sigaction old[4], catch;
+  memset(&catch, 0, sizeof catch);
+  catch.sa_handler = zy_catch;
+  sigemptyset(&catch.sa_mask);
+  zy_sig = 0;
+  for (int i = 0; i < 4; i++) sigaction(sigs[i], &catch, &old[i]);
+  struct zy_ans a = { 0, 0 };
+  pid_t child = 0;
+  if (!end && zy_answer_read(s, &a, 0, &passed) == 0 && a.kind == 'P') child = a.v;
+  if ((end || child > 0) && zy_answer_read(s, &a, child, &passed) == 0 && a.kind == 'X') rc = a.v & 0xff;
+  for (int i = 0; i < 4; i++) sigaction(sigs[i], &old[i], NULL);
+  close(s);
+  if (rc < 0) fprintf(stderr, "zygote_call: the Zygote on %s ended the call with no exit\n", sock);
+  if (zy_sig) kill(getpid(), zy_sig);
+  return rc < 0 ? EX_FAIL : rc;
+}
+
+static char *const zygote_call_doc[] = {
+  "Run FILE in a fork of the Zygote on the Unix socket SOCK, as if this shell had started it, and return its exit.",
+  (char *)NULL
+};
+
+struct builtin zygote_call_struct = {
+  "zygote_call", zygote_call_builtin, BUILTIN_ENABLED, zygote_call_doc,
+  "zygote_call [-s] <sock> <file> [<word>...] | zygote_call <sock> --end", 0
+};
+
+// The calls running: each fork and the connection its exit goes to.
+static struct { pid_t pid; int fd; } *zy_calls;
+static size_t zy_ncalls, zy_cap;
+
+static void zy_answer(int fd, char kind, int32_t v) {
+  struct zy_ans a;
+  memset(&a, 0, sizeof a);
+  a.kind = kind; a.v = v;
+  send(fd, &a, sizeof a, MSG_NOSIGNAL);
+}
+
+// Reaps each child that has ended; a call's exit goes to its caller.
+static void zy_reap(void) {
+  int st;
+  pid_t p;
+  while ((p = waitpid(-1, &st, WNOHANG)) > 0)
+    for (size_t i = 0; i < zy_ncalls; i++)
+      if (zy_calls[i].pid == p) {
+        zy_answer(zy_calls[i].fd, 'X', WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st));
+        close(zy_calls[i].fd);
+        zy_calls[i] = zy_calls[--zy_ncalls];
+        break;
+      }
+}
+
+// Adds each process under <pid> (its children, theirs...) to *<l>, but <keep> and those under it.
+static void zy_under(pid_t pid, pid_t keep, pid_t **l, size_t *n, size_t *cap) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/%d/task", (int)pid);
+  DIR *d = opendir(path);
+  if (!d) return;
+  struct dirent *e;
+  while ((e = readdir(d))) {
+    if (e->d_name[0] == '.') continue;
+    char cp[320];
+    snprintf(cp, sizeof cp, "/proc/%d/task/%s/children", (int)pid, e->d_name);
+    FILE *f = fopen(cp, "re");
+    long c;
+    while (f && fscanf(f, "%ld", &c) == 1) {
+      if (c == keep) continue;
+      if (*n == *cap) { pid_t *x = realloc(*l, (*cap = *cap ? *cap * 2 : 64) * sizeof **l); if (!x) break; *l = x; }
+      (*l)[(*n)++] = (pid_t)c;
+      zy_under((pid_t)c, keep, l, n, cap);
+    }
+    if (f) fclose(f);
+  }
+  closedir(d);
+}
+
+static long zy_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000L + t.tv_nsec / 1000000; }
+
+// Ends each process under this one but <keep> and those under it: TERM once each, then KILL from 3 s on; it gives
+// up on what is still there at 5 s (a process in uninterruptible sleep).
+static void zy_end(pid_t keep) {
+  long t0 = zy_ms();
+  pid_t *l = NULL, *termed = NULL;
+  size_t nt = 0, ct = 0;
+  for (;;) {
+    zy_reap();
+    size_t n = 0, cap = 0;
+    zy_under(getpid(), keep, &l, &n, &cap);
+    long t = zy_ms() - t0;
+    if (!n || t >= 5000) break;
+    for (size_t i = 0; i < n; i++) {
+      size_t j = 0;
+      while (j < nt && termed[j] != l[i]) j++;
+      if (t >= 3000) kill(l[i], SIGKILL);
+      else if (j == nt) {
+        kill(l[i], SIGTERM);
+        if (nt == ct) { pid_t *x = realloc(termed, (ct = ct ? ct * 2 : 64) * sizeof *termed); if (!x) continue; termed = x; }
+        termed[nt++] = l[i];
+      }
+    }
+    free(l); l = NULL;
+    poll(NULL, 0, 50);
+  }
+  free(l); free(termed);
+}
+
+// Takes a call off the connection <c>: its header, descriptors and numbers, file and command line. 0, or -1.
+static int zy_take(int c, struct zy_hdr *h, int *fds, int32_t *nums, int *nf, char **pay, char **title) {
+  union { char buf[CMSG_SPACE(sizeof(int) * ZY_MAXFD)]; struct cmsghdr align; } cm;
+  struct iovec io = { h, sizeof *h };
+  struct msghdr mh;
+  memset(&mh, 0, sizeof mh);
+  mh.msg_iov = &io; mh.msg_iovlen = 1; mh.msg_control = cm.buf; mh.msg_controllen = sizeof cm.buf;
+  ssize_t r;
+  while ((r = recvmsg(c, &mh, MSG_CMSG_CLOEXEC)) < 0 && errno == EINTR) {}
+  *nf = 0;
+  for (struct cmsghdr *x = CMSG_FIRSTHDR(&mh); x; x = CMSG_NXTHDR(&mh, x))
+    if (x->cmsg_level == SOL_SOCKET && x->cmsg_type == SCM_RIGHTS) {
+      int k = (int)((x->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+      if (*nf + k > ZY_MAXFD) k = ZY_MAXFD - *nf;
+      memcpy(fds + *nf, CMSG_DATA(x), sizeof(int) * (size_t)k);
+      *nf += k;
+    }
+  if (r <= 0 || (r < (ssize_t)sizeof *h && read_all(c, (char *)h + r, sizeof *h - (size_t)r) < 0)) return -1;
+  if ((h->kind != 'C' && h->kind != 'E') || (mh.msg_flags & MSG_CTRUNC) || h->nfd != *nf || h->paylen > 4096
+      || h->titlelen > (1u << 20) || read_all(c, nums, sizeof(int32_t) * (size_t)*nf) < 0) return -1;
+  for (int i = 0; i < *nf; i++) if (nums[i] < 0) return -1;
+  *pay = calloc(1, h->paylen + 1); *title = calloc(1, h->titlelen + 1);
+  if (!*pay || !*title || read_all(c, *pay, h->paylen) < 0 || read_all(c, *title, h->titlelen) < 0) return -1;
+  return 0;
+}
+
+// Shows <t> (<n> bytes, a NUL after each word) as this process's command line, cut to the room its own had: the
+// arg_start and arg_end fields of /proc/self/stat.
+static void zy_title(const char *t, size_t n) {
+  char b[4096];
+  int fd = open("/proc/self/stat", O_RDONLY | O_CLOEXEC);
+  ssize_t r = fd < 0 ? -1 : read(fd, b, sizeof b - 1);
+  if (fd >= 0) close(fd);
+  if (r <= 0) return;
+  b[r] = 0;
+  char *p = strrchr(b, ')');
+  unsigned long as = 0, ae = 0;
+  // After the name: field 3 (the state) on; arg_start and arg_end are fields 48 and 49.
+  for (int f = 3; p && f <= 49; f++) {
+    p = strchr(p + 1, ' ');
+    if (p && f == 48) as = strtoul(p + 1, NULL, 10);
+    if (p && f == 49) ae = strtoul(p + 1, NULL, 10);
+  }
+  if (!as || ae <= as || !n) return;
+  size_t room = ae - as, k = n < room ? n : room - 1;
+  memcpy((char *)as, t, k);
+  memset((char *)as + k, 0, room - k);
+}
+
+// The fork's start as the call's: the caller's descriptors at their numbers and no other, its process group, its
+// ignored and blocked signals, its $$ (with -s) and its command line.
+static void zy_child(const struct zy_hdr *h, int *fds, const int32_t *nums, int n, const char *title) {
+  int base = 3;
+  for (int i = 0; i < n; i++) { if (nums[i] >= base) base = nums[i] + 1; if (fds[i] >= base) base = fds[i] + 1; }
+  for (int i = 0; i < n; i++) { int t = fcntl(fds[i], F_DUPFD_CLOEXEC, base); close(fds[i]); fds[i] = t; }
+  for (int i = 0; i < n; i++) if (fds[i] >= 0) dup2(fds[i], nums[i]);
+  for (int i = 0; i < n; i++) if (fds[i] >= 0) close(fds[i]);
+  DIR *d = opendir("/proc/self/fd");
+  struct dirent *e;
+  while (d && (e = readdir(d))) {
+    char *x;
+    long k = strtol(e->d_name, &x, 10);
+    int mine = *x || x == e->d_name || k == dirfd(d);
+    for (int i = 0; i < n && !mine; i++) mine = nums[i] == k;
+    if (!mine) close((int)k);
+  }
+  if (d) closedir(d);
+  setpgid(0, h->pgid);
+  sigset_t m;
+  sigemptyset(&m);
+  for (int s = 1; s < 32; s++) {
+    if (s == SIGKILL || s == SIGSTOP) continue;
+    struct sigaction o;
+    if (h->ign & (1u << s)) signal(s, SIG_IGN);
+    else if (sigaction(s, NULL, &o) == 0 && o.sa_handler == SIG_IGN) signal(s, SIG_DFL);
+    if (h->blk & (1u << s)) sigaddset(&m, s);
+  }
+  sigprocmask(SIG_SETMASK, &m, NULL);
+  dollar_dollar_pid = h->sub ? h->pid : getpid();
+  zy_title(title, h->titlelen);
+}
+
+static int zygote_serve_builtin(WORD_LIST *list) {
+  const char *a[5];
+  int k = 0;
+  for (; list && k < 5; list = list->next) a[k++] = list->word->word;
+  if (k != 5 || list) {
+    fprintf(stderr, "zygote_serve: usage: zygote_serve <sock> <owner pid> <var> <keep pid> <ready file>\n");
+    return EX_USAGE;
+  }
+  if (!&dollar_dollar_pid || !bind_variable) {
+    fprintf(stderr, "zygote_serve: this bash does not export dollar_dollar_pid and bind_variable, which a fork needs\n");
+    return EX_FAIL;
+  }
+  pid_t owner = (pid_t)atol(a[1]), keep = (pid_t)atol(a[3]);
+  struct sockaddr_un sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sun_family = AF_UNIX;
+  if (strlen(a[0]) >= sizeof sa.sun_path) { fprintf(stderr, "zygote_serve: the socket path is too long: %s\n", a[0]); return EX_FAIL; }
+  strcpy(sa.sun_path, a[0]);
+  unlink(a[0]);
+  int ls = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (ls < 0 || bind(ls, (struct sockaddr *)&sa, sizeof sa) != 0 || listen(ls, 64) != 0) {
+    fprintf(stderr, "zygote_serve: could not listen on %s: %s\n", a[0], strerror(errno));
+    if (ls >= 0) close(ls);
+    return EX_FAIL;
+  }
+  sigset_t want, was;
+  sigemptyset(&want);
+  sigaddset(&want, SIGCHLD); sigaddset(&want, SIGTERM); sigaddset(&want, SIGINT); sigaddset(&want, SIGHUP);
+  sigprocmask(SIG_BLOCK, &want, &was);
+  int sfd = signalfd(-1, &want, SFD_CLOEXEC | SFD_NONBLOCK), rf = open(a[4], O_WRONLY | O_CLOEXEC);
+  if (sfd < 0 || rf < 0 || write(rf, "0\n", 2) != 2) {
+    fprintf(stderr, "zygote_serve: could not start: %s\n", strerror(errno));
+    if (rf >= 0) close(rf);
+    if (sfd >= 0) close(sfd);
+    close(ls); unlink(a[0]); sigprocmask(SIG_SETMASK, &was, NULL);
+    return EX_FAIL;
+  }
+  close(rf);
+  int rc = 3;
+  for (;;) {
+    struct pollfd p[2] = { { ls, POLLIN, 0 }, { sfd, POLLIN, 0 } };
+    int r = poll(p, 2, 1000);
+    if (owner > 0 && kill(owner, 0) < 0 && errno == ESRCH) break;
+    if (r < 0 && errno != EINTR) { fprintf(stderr, "zygote_serve: poll: %s\n", strerror(errno)); rc = EX_FAIL; break; }
+    if (r <= 0) continue;
+    if (p[1].revents & POLLIN) {
+      struct signalfd_siginfo si;
+      int stop = 0;
+      while (read(sfd, &si, sizeof si) == (ssize_t)sizeof si) stop |= si.ssi_signo != SIGCHLD;
+      zy_reap();
+      if (stop) break;
+    }
+    if (!(p[0].revents & POLLIN)) continue;
+    int c = accept4(ls, NULL, NULL, SOCK_CLOEXEC);
+    if (c < 0) continue;
+    struct timeval tv = { 5, 0 };
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    struct zy_hdr h;
+    int fds[ZY_MAXFD], nf = 0;
+    int32_t nums[ZY_MAXFD];
+    char *pay = NULL, *title = NULL;
+    if (zy_take(c, &h, fds, nums, &nf, &pay, &title) < 0) {
+      fprintf(stderr, "zygote_serve: a call that does not hold to the wire format was dropped\n");
+      for (int i = 0; i < nf; i++) close(fds[i]);
+      free(pay); free(title); close(c);
+      continue;
+    }
+    if (h.kind == 'E') { zy_end(keep); zy_answer(c, 'X', 0); close(c); free(pay); free(title); continue; }
+    if (zy_ncalls == zy_cap) {
+      void *x = realloc(zy_calls, (zy_cap = zy_cap ? zy_cap * 2 : 16) * sizeof *zy_calls);
+      if (!x) { fprintf(stderr, "zygote_serve: out of memory\n"); rc = EX_FAIL; break; }
+      zy_calls = x;
+    }
+    fflush(stdout); fflush(stderr);
+    pid_t pid = fork();
+    if (pid == 0) {
+      close(ls); close(sfd); close(c);
+      for (size_t i = 0; i < zy_ncalls; i++) close(zy_calls[i].fd);
+      zy_ncalls = 0;
+      zy_child(&h, fds, nums, nf, title);
+      bind_variable(a[2], pay, 0);
+      free(pay); free(title);
+      return EX_OK;
+    }
+    for (int i = 0; i < nf; i++) close(fds[i]);
+    free(pay); free(title);
+    if (pid < 0) { fprintf(stderr, "zygote_serve: fork: %s\n", strerror(errno)); close(c); continue; }
+    zy_answer(c, 'P', pid);
+    zy_calls[zy_ncalls].pid = pid; zy_calls[zy_ncalls++].fd = c;
+  }
+  zy_end(0);
+  for (size_t i = 0; i < zy_ncalls; i++) close(zy_calls[i].fd);
+  zy_ncalls = 0;
+  close(ls); close(sfd); unlink(a[0]);
+  sigprocmask(SIG_SETMASK, &was, NULL);
+  return rc;
+}
+
+static char *const zygote_serve_doc[] = {
+  "Serve zygote_call on the Unix socket SOCK: fork for each call; in the fork, return 0 with VAR set to its file.",
+  (char *)NULL
+};
+
+struct builtin zygote_serve_struct = {
+  "zygote_serve", zygote_serve_builtin, BUILTIN_ENABLED, zygote_serve_doc,
+  "zygote_serve <sock> <owner pid> <var> <keep pid> <ready file>", 0
 };

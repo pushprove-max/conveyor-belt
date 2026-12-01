@@ -14,13 +14,15 @@
   const changedBy = (r) => (r && typeof r.changed === 'string' && r.changed ? r.changed : null);
   const changedText = (login) => `Changed by @${login} after your yes: read it again to build it`;
   // The hold a split puts on its umbrella when its slices are cards with no GitHub issue (sliceCards): the split's, not
-  // the owner's, so it names the slice cards not landed yet, a shut one as shut. null for any other issue.
+  // the owner's, so it names the slice cards it still waits for (each not landed nor ended in the snapshot), a shut one as
+  // shut; a landed one and one ended by a plain shut are not waited for (umbrellas()). null for any other issue.
   function splitHold(x) {
     const s = issues(x && x.sliceCards).filter((c) => c && typeof c.card === 'string');
     if (!s.length) return null;
-    const w = s.filter((c) => c.state !== 'landed').map((c) => (c.state === 'shut' ? `${c.card} (shut)` : c.card));
-    // Each slice landed: the loop closes it at its next turn (umbrellas()).
-    return `Held as the umbrella of a split: ${w.length ? `waits for ${w.join(', ')}` : 'each slice landed; the loop closes it at its next turn'}`;
+    const w = s.filter((c) => c.state !== 'landed' && c.state !== 'ended').map((c) => (c.state === 'shut' ? `${c.card} (shut)` : c.card));
+    // Each slice landed or was ended by a plain shut: the loop closes it at its next turn (umbrellas()).
+    const done = `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}; the loop closes it at its next turn`;
+    return `Held as the umbrella of a split: ${w.length ? `waits for ${w.join(', ')}` : done}`;
   }
   function chipsOf(x) {
     // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule

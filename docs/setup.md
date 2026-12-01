@@ -58,8 +58,23 @@ Conveyor runs on macOS and Linux.
 
 Add the plugin in Claude Code with `/plugin marketplace add pushprove-max/conveyor-belt`, then
 `/plugin install conveyor-belt@conveyor-belt`. This installs the newest release, not what is on `main`. To get a new
-release, run `/plugin marketplace update conveyor-belt`, or turn on auto-update for this marketplace in `/plugin`
-(Marketplaces).
+release at once, run `/plugin marketplace update conveyor-belt`.
+
+Setup turns on auto-update for the `conveyor-belt` marketplace, so Claude Code gets each new release. It writes
+`extraKnownMarketplaces.conveyor-belt.autoUpdate: true` in `~/.claude/settings.json` (or `settings.json` in
+`$CLAUDE_CONFIG_DIR`), with the marketplace's `source`. When that file is a link, setup writes the file that the link
+points to. Setup writes the key only when it is not there, and it does not change a value that you set. Each time
+Conveyor installs a new version on this machine, it does the same. Setup shows one of these lines:
+
+- `Auto-update for the conveyor-belt marketplace: on (written to <file>)`
+- `Auto-update for the conveyor-belt marketplace: already set by you`
+- `Auto-update for the conveyor-belt marketplace: not written: no marketplace named conveyor-belt`. You added the
+  marketplace with a different name, or from a local folder. To get a new release, run
+  `/plugin marketplace update <name>`.
+
+The `/plugin` toggle cannot turn this setting off. To turn auto-update off, change
+`extraKnownMarketplaces.conveyor-belt.autoUpdate` to `false` in your settings file. If you remove the key, the next
+setup or new version writes it again. `conveyor.sh doctor` shows whether auto-update is on, and the file it read.
 
 The plugin does nothing in a project until `/conveyor-belt:setup` runs there. A project with no
 `.conveyor/project.json` keeps its Bash, Edit, Write and AskUserQuestion calls as they were. In a project whose
@@ -128,7 +143,8 @@ your Claude Code settings file, `~/.claude/settings.json` (or `settings.json` in
   400 characters or fewer, so each request is smaller.
 
 Setup adds a setting only when your file does not have it, and it does not change a value that you set. Before it
-changes the file, it copies the file to `settings.json.conveyor-<UTC time>.bak`. When the file is not valid JSON,
+changes the file, it copies the file to `settings.json.conveyor-<UTC time>.bak`. If a copy with that name is there,
+setup keeps it and uses `settings.json.conveyor-<UTC time>.<n>.bak`. When the file is not valid JSON,
 setup does not change it and shows `Claude settings not changed: <path> is not valid JSON`. When
 `~/.serena/serena_config.yml` (or `serena_config.yml` in `$SERENA_HOME`) has the line `web_dashboard: true`, setup
 changes that line to `web_dashboard: false`. Before it does, it copies the file to
