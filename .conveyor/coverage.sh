@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # The coverage map (issue 527): for each function of the shell files below, the test cases that ran it, so that
-# .conveyor/test-changed.sh runs those cases on a change to the function (covof), and the tests of its callers too when
-# the function changed since it was traced and its callers can be read (callersof). Run from the checkout's root,
+# .conveyor/test-changed.sh runs those cases on a change to the function (covof), also when the function changed since
+# it was traced. Run from the checkout's root,
 # `bash .conveyor/coverage.sh`: by hand, or by each release after its whole suite passed, which commits the map (the
 # pack's coverageMap; conveyor/lib/relcov.sh); never on a card's test step: it runs every case once, traced (with
 # --since, below, only those a change can affect), and writes .conveyor/coverage.jsonl whole, to commit.
