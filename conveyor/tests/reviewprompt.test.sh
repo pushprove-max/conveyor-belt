@@ -299,6 +299,8 @@ t_prooflines() {
   jpasses 1
   [ "$(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)" = '{"match":1,"differs":1,"none":1}' ] \
     || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | head -n 1)"
+  # Bug (#2039): the review line's proofLines is checked by the record check as cardfix() writes it.
+  recok "$ST/cards.jsonl" "cardreview() and cardfix() with proofLines"
 }
 
 # Bug (E1 and E2 of #1952): the review brief asked the reviewer to check the builder's `Assumed:` lines, but reviewseen()
