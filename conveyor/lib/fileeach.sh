@@ -54,6 +54,10 @@
 # starts, and each other file still running is ended then, not once the failed file has ended. The file that made it
 # is not ended: it ends on its own, and its exit and output say what failed. A run so stopped fails, though that file
 # then passes, as files were not run.
+# Each file's command is given CONVEYOR_TEST_STOP, a path of its own: the run makes that file before it ends the file
+# at its first failure or at the run's end (not at the file's own time limit), so a runner of cases does not name a
+# case so stopped as timed out (case_stopped, conveyor/tests/casemarks.sh), and removes it once the file has ended. One
+# that an earlier process of the same id left is removed before the file starts.
 # With CONVEYOR_TEST_POOLCMD, the pack's test.poolCommand (side only: filecmd() files), the files run through that
 # command's persistent workers in place of the command each (fe_pool, below), with the same output, log lines, time
 # limits, fast stop and end; a run of a list's `fail` lines (one) runs each file alone with the command it is given.
@@ -140,11 +144,11 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     fe_reap
     [ -z "$ff" ] || { [ -z "$sl" ] || slot_free; break; }
     fe_begin "$i" "$f"
-    # The file's own process: its trap ends the file's group when the run is ended, before the file's run has begun too.
+    # The file's own process: its trap makes its stop mark (st), then ends the file's group when the run is ended, before the file's run has begun too.
     # shellcheck disable=SC2030,SC2031 # p is the subshell's own
-    ( p=''; trap '[ -z "$p" ] || { kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; }; exit 143' TERM
-      [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
-      CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 "$s" bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
+    ( p='' st=${TMPDIR:-/tmp}/conveyor-stop.$BASHPID; trap '[ -z "$p" ] || { : > "$st"; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -f "$st"; }; exit 143' TERM
+      [ ! -e "$st" ] || rm -f "$st"; [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
+      CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 "$s" bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
       wait "$p"; x=$?
       if pgrep -g "$p" > /dev/null 2>&1; then
         ( for ((d = 3; d < 256; d++)); do [ "$d" = "${SLOT_FD:-}" ] || [ "$d" = "${SLOT_CAPFD:-}" ] || eval "exec $d>&-"; done

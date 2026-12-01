@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/gitfence.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fileeach.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -29,6 +30,69 @@ t_testcountrunner() {
 # The probes the case above runs: they pass in any other run.
 t_testcountok() { :; }
 t_testcountbad() { [ -z "${CONVEYOR_TESTCOUNT_PROBE:-}" ] || fail "made to fail, for testcountrunner"; }
+
+# Bug it catches (#2176): a test file stopped at its `# timeout:` line (fileeach.sh ends the file's whole group) left
+# its running cases' marks in <worktree>.testlog/cases/, so testcases() read them as cases still running and the
+# loop's health named the card stuck on them long after. A card's run (siderun) of slow.test.sh, whose runner runs the
+# fixture case fxsleep, which sleeps past the file's limit: the run times out, fxsleep is named in cases/timedout and
+# cases/failed, its mark is gone, and testcases() on the worktree prints []. The fixture engine's runner is run whole
+# under the real run of files: only that run shows what a file's timeout leaves of its cases' marks.
+t_testcounttimeout() {
+  local d=$T/$CASE w=$T/$CASE/wt n=t_ rc got
+  sidewt 1
+  fxengine "$d" "${n}fxsleep() { sleep 60; }" # sleep: the case runs past its file's time limit
+  printf '%s\n' "# timeout: $(loadlimit 5)" "CONVEYOR_SHELL_TEST_CASE=fxsleep exec bash '$d/src/conveyor.test.sh'" > "$w/slow.test.sh"
+  SIDELIMIT=60 siderun slow.test.sh > "$d/out" 2>&1; rc=$?
+  [ "$rc" = 124 ] || fail "siderun slow.test.sh, its case fxsleep past the file's limit, did not time out (exit $rc): $(cat "$d/out" "$w.test")"
+  [ "$(cd "$w.testlog/cases" && find . -type f | sort | tr '\n' ' ')" = './failed/fxsleep ./timedout/fxsleep ' ] \
+    || fail "siderun slow.test.sh, stopped at its limit, did not leave fxsleep named timed out and failed alone, with no running mark: $(cd "$w.testlog/cases" && find . | sort | tr '\n' ' ') $(cat "$w.test")"
+  got=$(tc_running "$w")
+  [ "$got" = '[]' ] || fail "testcases $w, after siderun slow.test.sh was stopped at its limit, printed $got, not []"
+}
+# What the loop reads as the cases still running in worktree <w>'s test run (session.sh testcases()).
+tc_running() { ( . "$SRC/lib/portable.sh"; eval "$(sed -n '/^testcases() {/,/^}/p' "$SRC/lib/session.sh")"; testcases "$1" ); }
+
+# Bug it catches (#2176, review): a case ended by another file's first failure (fileeach.sh fe_halt) was named timed
+# out and failed when its running mark went, so the loop's count had one failure more than the run. slow.test.sh's
+# fxsleep runs on until bad.test.sh fails once fxsleep has begun, and the fast run stops slow.test.sh: fxsleep is named
+# neither, its mark is gone, and testcases() prints []. The stop comes once slow.test.sh's limit second has begun but
+# before its timeout (#2176, review): the case still is named neither. The fixture engine's runner is run whole under the real run of
+# files: only that run sends the stop a first failure sends to the other file's cases.
+t_testcounthalt() {
+  local d=$T/$CASE w=$T/$CASE/wt n=t_ rc got
+  sidewt 2
+  fxengine "$d" "${n}fxsleep() { : > '$d/begun'; sleep 60; }" # sleep: the case runs on until the stop ends it
+  echo "{\"testSlots\": 2, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the pool of two"
+  # Its limit's second (CONVEYOR_TEST_END) already begun, with its timeout (60 s) still to come: the stop comes in
+  # that gap, as a first failure can at the end of a file's limit.
+  printf '%s\n' '# timeout: 60' "CONVEYOR_TEST_END=\$EPOCHSECONDS CONVEYOR_SHELL_TEST_CASE=fxsleep exec bash '$d/src/conveyor.test.sh'" > "$w/slow.test.sh"
+  echo "i=0; while [ ! -e '$d/begun' ] && [ \$i -lt $(loadlimit 400) ]; do i=\$((i + 1)); sleep 0.05; done; echo 'FAIL [bad]: made to fail'; exit 1" > "$w/bad.test.sh" # sleep: bad.test.sh fails once fxsleep has begun
+  SIDEFAST=1 SIDELIMIT=60 siderun slow.test.sh bad.test.sh > "$d/out" 2>&1; rc=$?
+  [ "$rc" != 0 ] && [ "$(jq -c '.notRun' "$T/$CASE/fails")" = '["slow.test.sh"]' ] \
+    || fail "siderun slow.test.sh bad.test.sh, bad.test.sh failed, did not stop slow.test.sh as not run (exit $rc): $(cat "$T/$CASE/fails" "$d/out" "$w.test")"
+  [ -z "$(cd "$w.testlog/cases" && find . -type f)" ] \
+    || fail "siderun slow.test.sh bad.test.sh, slow.test.sh stopped by bad.test.sh's failure, left fxsleep named or running: $(cd "$w.testlog/cases" && find . | sort | tr '\n' ' ') $(cat "$w.test")"
+  got=$(tc_running "$w")
+  [ "$got" = '[]' ] || fail "testcases $w, after siderun slow.test.sh bad.test.sh stopped slow.test.sh, printed $got, not []"
+}
+
+# Bug it catches (#2176, review): a case whose status was written (case_keep) but whose cleanup still ran when its file's
+# limit stopped the file kept its running mark. fxleft passes 1 s before its file's limit (CONVEYOR_TEST_END) and
+# leaves a process that ignores TERM, so its cleanup takes 3 s and the limit falls in it: fxleft is named passed, by
+# the status it wrote, its mark is gone, and testcases() prints []. The fixture engine's runner is run whole under the
+# real run of files: only that run stops a file at its limit.
+t_testcountcleanup() {
+  local d=$T/$CASE w=$T/$CASE/wt n=t_ rc got
+  sidewt 1
+  fxengine "$d" "${n}fxleft() { sleep \$((CONVEYOR_TEST_END - EPOCHSECONDS - 1)); ( trap '' TERM; exec sleep 30 ) & }" # sleep: to 1 s before the file's limit, then a leftover that ignores TERM, so the case's cleanup takes 3 s
+  printf '%s\n' "# timeout: $(loadlimit 4)" "CONVEYOR_SHELL_TEST_CASE=fxleft exec bash '$d/src/conveyor.test.sh'" > "$w/left.test.sh"
+  SIDELIMIT=60 siderun left.test.sh > "$d/out" 2>&1; rc=$?
+  [ "$rc" = 124 ] || fail "siderun left.test.sh, its limit in fxleft's cleanup, did not time out (exit $rc): $(cat "$d/out" "$w.test")"
+  [ "$(cd "$w.testlog/cases" && find . -type f | sort | tr '\n' ' ')" = './ok/fxleft ' ] \
+    || fail "siderun left.test.sh, stopped at its limit in fxleft's cleanup, did not leave fxleft named passed alone, with no running mark: $(cd "$w.testlog/cases" && find . | sort | tr '\n' ' ') $(cat "$w.test")"
+  got=$(tc_running "$w")
+  [ "$got" = '[]' ] || fail "testcases $w, after siderun left.test.sh was stopped in fxleft's cleanup, printed $got, not []"
+}
 
 # A case that runs a case of its own (run_case, as t_machineleft does, its inner case made to fail) is one case of a
 # loop's test run: the inner one was named in the run's records too, one more done and failed than were selected. A
