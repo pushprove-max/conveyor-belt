@@ -121,6 +121,7 @@ trailerview() { # <worktree>
 # said: the reply's D<n> line, null with none}, each cut to 500 characters)}.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
+. "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
 DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
     | [range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | (if $atend then last else first end) as $i
     | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
@@ -289,16 +290,17 @@ replyout() { # <worktree>
 # {items, met, failed} (and notes, the files named that are not there, when there is one), and detail (DONEWHEN's),
 # nothing when it is skipped
 # (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
-# in <worktree>.donewhen for the review, with a note for each met item that cites no test file (below).
+# in <worktree>.donewhen for the review, with a note for each met item that cites no test file (below). On a failure its
+# last line on stderr is `<step>: exit <code>`, after what that step printed, which dwwhy() (lib/dwwhy.sh) reads.
 donewhen() { # <worktree> <issue json>
   local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' tp untested='[]'
   local -A tt=() rn=()
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && ! git -C "$1" diff --cached --quiet 2>/dev/null || return 0
-  m=$(addedmarks "$1") || return 1
+  m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.
   k=$(jq -c --rawfile r <(jq -Rrjn '[inputs | fromjson? // empty | objects | if .type == "result" then .result elif .event == "result" then .result.response? else empty end | strings] | last // ""' "$1.out" 2>/dev/null) \
-    --argjson m "$m" --arg wt "$1" "$DONEWHEN" <<<"$2") || return 1
+    --argjson m "$m" --arg wt "$1" "$DONEWHEN" <<<"$2") || { echo "the Done-when jq: exit $?" >&2; return 1; }
   [ -n "$k" ] || return 0
   while IFS=$'\t' read -r n p; do
     [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; } || miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
@@ -311,18 +313,18 @@ donewhen() { # <worktree> <issue json>
   # of the card's base too (a test file it deletes), never a runner of the pack's test commands (TESTRUNNERS, names() in
   # lib/prompts.sh: the engine's conveyor/conveyor.test.sh), which runs the test files and is code. A cited path is
   # read without a leading ./; a bare name is the file of that name in any folder.
-  names > /dev/null 2>&1 || return 1
+  names > /dev/null || { echo "names: exit $?" >&2; return 1; }
   while IFS= read -r p; do [ -z "$p" ] || rn[$p]=1; done <<<"${TESTRUNNERS:-}"
-  mapfile -d '' -t tl < <(testtracked -z "$1"); wait $! || return 1
-  mapfile -d '' -t hl < <(testtracked -z "$1" HEAD); wait $! || return 1
+  mapfile -d '' -t tl < <(testtracked -z "$1"); wait $! || { echo "testtracked (index): exit $?" >&2; return 1; }
+  mapfile -d '' -t hl < <(testtracked -z "$1" HEAD); wait $! || { echo "testtracked (HEAD): exit $?" >&2; return 1; }
   for p in "${tl[@]}"; do [ -n "${rn[$p]:-}" ] || { tt[$p]=1; tc+=("$p"); }; done
   for p in "${hl[@]}"; do [ -n "${rn[$p]:-}" ] || tt[$p]=1; done
-  mapfile -d '' -t cf < <(git -C "$1" diff --cached --name-only --no-renames -z); wait $! || return 1
+  mapfile -d '' -t cf < <(git -C "$1" diff --cached --name-only --no-renames -z); wait $! || { echo "the staged file list: exit $?" >&2; return 1; }
   for p in "${cf[@]}"; do [[ -n ${tt[$p]:-} || $p == docs/* || $p == *.md ]] || { code=1; break; }; done
   if [ -n "$code" ]; then
-    tp=$(printf '%s\n' "${tc[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))') || return 1
+    tp=$(printf '%s\n' "${tc[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))') || { echo "the untested-items jq: exit $?" >&2; return 1; }
     untested=$(jq -c --argjson t "$tp" '[.met[] as $n | select(any(.paths[]; .n == $n and ((.p | sub("^(\\./)+"; "")) as $p | any($t[]; . == $p or (($p | contains("/") | not) and endswith("/" + $p))))) | not)
-      | "D\($n) cites no test file."]' <<<"$k") || return 1
+      | "D\($n) cites no test file."]' <<<"$k") || { echo "the untested-items jq: exit $?" >&2; return 1; }
   fi
   { jq -r '.lines[]' <<<"$k"; jq -r '.[] | "Note: " + .' <<<"$miss"; jq -r '.[] | "Note: " + .' <<<"$untested"; } > "$1.donewhen"
   jq -c --argjson x "$miss" '{items, met: (.met | length), failed} + (if $x == [] then {} else {notes: $x} end) + {detail}' <<<"$k"
@@ -490,8 +492,8 @@ docschecked() { # <card> <issue> <worktree> <the sessions' prompt>
   ownerwait "$1" "$2" "$3" fix
 }
 dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>: the Done-when part of checked()
-  local k t f r
-  k=$(donewhen "$3" "$4") || { block "$1" "$2" "$3" "the engine could not run the Done-when check"; return 1; }
+  local k t f r e
+  e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" "$6" ok "$(dwfields "$1" "$3" "$6" "$k" 'if $k == null then . else . + {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end' <<<"$7")"
   # A session that changed nothing and waits for the owner goes to the owner (ownerwait()).
   ownerwait "$1" "$2" "$3" "$6" || return 1
@@ -502,7 +504,7 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
   r=$(lastreply "$3.out" whole)
   began "$1" "$2" fix
   t=$(session "$3" "$5"$'\n\n'"$DWFIX"$'\n'"$(jq -r '.failed[] | "- " + .' <<<"$k")"$'\n\n## The reply the check read (an earlier session; you do not hold it)\n'"${r:0:4000}" fix) || { block "$1" "$2" "$3" "fix: $t"; return 1; }
-  k=$(donewhen "$3" "$4") || { block "$1" "$2" "$3" "the engine could not run the Done-when check"; return 1; }
+  e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
     --arg r "the Done-when check failed: $f" <<<"$t")"
   ownerwait "$1" "$2" "$3" fix || return 1

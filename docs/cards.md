@@ -335,6 +335,10 @@ adds a number, as `<card>.review-2.events`. When Conveyor could not keep the fil
 writable. Other review reasons can name a kept events file in the same way, for example a review that **Stop** stopped
 before its cost could be read: look for it in the same folder.
 
+When the engine cannot run the Done-when check, the reason names the step that failed and its exit code, then the end
+of what that step printed, for example `the engine could not run the Done-when check: names: exit 4: <its output>`.
+All of that output is in the same kept folder, as `<card>.dwerr`.
+
 When the cause is the sign-in (it expired, it is missing or it was refused), the reason says so and what to run, for
 example `build: Claude Code's own sign-in expired`, then `run claude /login (or set up the proxy route), then conveyor.sh
 control resume`. A session through a proxy or the API names that route and its base URL instead, for example
