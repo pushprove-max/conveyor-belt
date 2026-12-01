@@ -598,10 +598,10 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 }
 # The list of the card's last run (testlist.sh rerunlist()) for its run now: kept as it is for the same staged change on the same
 # HEAD; for a change made on the same HEAD (a fix session's), with a line `changed\t<file>` for each file whose content
-# differs between the tree last tested and the tree now (the two trees compared, not the two patches), so the command
-# runs their tests beside what had not passed. On another HEAD (the change moved onto a newer main, or a retried card's
-# kept list on a main that moved since: the owner, 2026-11-14), `changed` lines for the files of the card's change, as
-# it was or is now, whose content differs between the two trees, and a line `main\t<file>` for each file main changed
+# differs between the tree last tested and the tree now (the two trees compared, not the two patches; not one whose
+# change is of comments or whitespace alone, codesame()), so the command runs their tests beside what had not passed.
+# On another HEAD (the change moved onto a newer main, or a retried card's kept list on a main that moved since: the
+# owner, 2026-11-14), `changed` lines for the files of the card's change, as it was or is now, whose content differs between the two trees, and a line `main\t<file>` for each file main changed
 # between the HEAD last tested and HEAD now, whose tests the command runs when its selection for the card's change
 # holds them too, and a line `from\t<the HEAD last tested>`, so the command can read what main changed in each (a
 # change of text alone runs only the tests that hold the text: test-changed.sh, issue 512). Fails (1), and the whole selection would run, when there is no list, the change has no id, or the
@@ -611,7 +611,7 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
 # a merge in doubt.
 # shellcheck disable=SC2034 # RERUN_WHY is read by tests() in lib/testrun.sh
 rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
-  local ot ob ch m='' c rd
+  local ot ob ch m='' c rd co
   RERUN_WHY='no list of what the last run passed'
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
@@ -635,8 +635,14 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
   # the pass of each page test that imports it, though none of them ran that line. Only a $TESTLINES row of the source
   # as the tree last tested has it is read: another card's row is of another version of the file.
   RERUN_WHY="the files that differ between the tree last tested ($ot) and the tree now cannot be read"
-  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) && rd=$(lessshared "$1" "$rd") \
-    && rd=$(cachereaders "$rd" "$1" "$ot") || return 1
+  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) || return 1
+  # A file whose change between the two trees is of comments or whitespace alone (codesame(), lib/testlines.sh) is left
+  # out of both: it drops no pass and is no `changed` line. Bug (#2140): a fix that edited only comments ran again each
+  # test of the files it touched. On a HEAD that moved, the check for a merge in doubt (2, above) still reads each file.
+  co=$(cut -f2 <<<"$rd" | codesame "$1" "$ot" "$4")
+  [ -z "$co" ] || { rd=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$co") <(printf '%s\n' "$rd"))
+    ch=$(grep -vxF -f <(printf '%s\n' "$co") <<<"$ch"); }
+  rd=$(lessshared "$1" "$rd") && rd=$(cachereaders "$rd" "$1" "$ot") || return 1
   RERUN_WHY="the list for this run could not be written"
   { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "$3" "$4"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
     grep -E $'^(pass|ok|fail)\t' "$1.rerun" | awk -F'\t' -v R="$rd" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1 }

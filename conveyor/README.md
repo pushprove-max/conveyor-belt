@@ -769,7 +769,9 @@ card's staged change as it was is followed by a run of only the cases that had n
 A fix session (or any session) that changes the change is followed by a run of the cases that had not passed in the
 last run (failed, killed or timed out) and the tests the command selects for the files the session changed: the files
 whose content differs between the staged change last tested and the staged change now (the two trees are compared,
-not the two patches, so a whitespace edit counts). Every other case that passed in the last run is not run again and
+not the two patches). A change to only comments, blank lines, trailing spaces or indentation in a `.sh`, `.js`,
+`.mjs` or `.py` file does not count: the passes of the tests that read that file stay, and those tests do not run
+again. In any other file type, any edit counts. Every other case that passed in the last run is not run again and
 counts as passed. Each run has the same time limit.
 
 A run after the card's change moved onto a newer main (merged there, or rebuilt there by a session, or a retried

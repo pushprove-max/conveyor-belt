@@ -278,3 +278,36 @@ t_rerunkeptlinesother() {
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
     || fail "after a fix that put s.js back as HEAD has it, with \$TESTLINES's row of v.test.sh for HEAD's s.js and not the tree last tested (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Card c7's last run passed one test file for each file below, whose last pass read that file. A fix then changes only
+# comments or whitespace in s.sh (a comment line, a code line indented again, trailing blanks, a blank line), j.js (a
+# `//` line and a `/* */` line), m.mjs (indentation), p.py (a `#` line, trailing blanks) and the test file q.test.sh (its
+# comment). It also changes the code of c.sh, adds a `#` line to n.txt (no type lib/code.awk reads), changes only the
+# mode of e.sh, takes the execute bit of h.sh and edits its comment, and deletes g.sh. The list for the run again
+# (rerunsince()) keeps the passes of v, w, k, x and q.test.sh, and names none of their files in a `changed` line, so the
+# command runs none of those tests again. It drops the passes of y, z, f, b and u.test.sh and names c.sh, e.sh, g.sh,
+# h.sh and n.txt. Bugs it catches (#2140): each file that a comment-only fix touched dropped the passes of the tests that
+# read it, and those tests ran again; and a mode change with a comment edit (h.sh) kept the passes of b.test.sh, though
+# a hook run as a command fails once its execute bit is gone.
+t_rerunkeptcomment() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 t
+  for t in v w k x y z f b u; do echo "$t" > "$R/$t.test.sh"; done; printf '%s\n' '# q' 'echo q' > "$R/q.test.sh"
+  printf '%s\n' 'f() {' '  echo s' '}' > "$R/s.sh"; printf '%s\n' 'const a = 1;' 'export { a };' > "$R/j.js"
+  printf '%s\n' 'export function m() {' '  return 1;' '}' > "$R/m.mjs"; printf '%s\n' 'def p():' '    return 1' > "$R/p.py"
+  for t in c e g n; do echo "echo $t" > "$R/$t.sh"; done; mv "$R/n.sh" "$R/n.txt"
+  printf '%s\n' '# h' 'echo h' > "$R/h.sh"; chmod +x "$R/h.sh"
+  cachelistsetup {v,w,k,x,q,y,z,f,b,u}.test.sh s.sh j.js m.mjs p.py c.sh e.sh g.sh h.sh n.txt
+  t1=$(git -C "$w" write-tree) && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" \
+    && printf 'pass\t%s\n' {v,w,k,x,q,y,z,f,b,u}.test.sh >> "$w.rerun" \
+    && printf '%s\n' '# s' 'f() {' '' '      echo s  ' '}' > "$w/s.sh" && printf '%s\n' '// j' 'const a = 1;' '/* a */' 'export { a };' > "$w/j.js" \
+    && printf '%s\n' 'export function m() {' '    return 1;' '}' > "$w/m.mjs" && printf '%s\n' '# p' 'def p():  ' '    return 1' > "$w/p.py" \
+    && printf '%s\n' '# q, again' 'echo q' > "$w/q.test.sh" && echo 'echo C' > "$w/c.sh" && echo '# n' >> "$w/n.txt" \
+    && chmod +x "$w/e.sh" && printf '%s\n' '# h, again' 'echo h' > "$w/h.sh" && chmod -x "$w/h.sh" \
+    && rm "$w/g.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.sh\nw.test.sh\tj.js\nk.test.sh\tm.mjs\nx.test.sh\tp.py\nq.test.sh\tq.test.sh\ny.test.sh\tc.sh\nz.test.sh\tn.txt\nf.test.sh\te.sh\nb.test.sh\th.sh\nu.test.sh\tg.sh' \
+    cachelistrun 'rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun" | cut -f2 | paste -sd ' ' -)" = "v.test.sh w.test.sh k.test.sh x.test.sh q.test.sh" ] \
+    && [ "$(grep $'^changed\t' "$w.rerun" | cut -f2 | paste -sd ' ' -)" = "c.sh e.sh g.sh h.sh n.txt" ] \
+    || fail "after a fix that changed only comments or whitespace in s.sh, j.js, m.mjs, p.py and q.test.sh, and the code of c.sh, a # line of n.txt, the mode of e.sh, the mode and a comment of h.sh and deleted g.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v, w, k, x and q.test.sh alone, or did not name c.sh, e.sh, g.sh, h.sh and n.txt alone as changed (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+}

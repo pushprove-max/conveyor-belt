@@ -16,6 +16,9 @@ M=$T/m; mkdir -p "$M/.conveyor" "$M/conveyor/tests"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/engine-areas.json" "$M/.conveyor/"; : > "$M/.conveyor/test-lint.sh"; : > "$M/.conveyor/no-browser-tests.sh"; : > "$M/.conveyor/no-records-split.sh"
 jq -r '.areas[].files[] | split("/")[:-1] | join("/")' "$HMAP" | sort -u | (cd "$M" && xargs mkdir -p)
 jq -r '.areas[].files[]' "$HMAP" | while read -r f; do echo one > "$M/$f"; done
+# The real conveyor/lib/code.awk, which test-changed.sh reads as its program of the code lines: with the stub above,
+# each change of a shell file would read as a change of its comments alone.
+cp "$ROOT/conveyor/lib/code.awk" "$M/conveyor/lib/"
 for c in "$ROOT"/conveyor/tests/*.test.sh; do s=${c##*/}; s=${s%.test.sh}; printf 't_%s() {\n  :\n}\n' "$s" > "$M/conveyor/tests/$s.test.sh"; done
 echo 'echo "${CONVEYOR_SHELL_TEST_CASE:-ALL}" >> "${0%/*}/../ran"' > "$M/conveyor/conveyor.test.sh"
 cp "$R/.conveyor/project.json" "$M/.conveyor/"

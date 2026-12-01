@@ -100,3 +100,24 @@ lineshit() { # <worktree> <rows> [<tree>]
   done < <(cut -f2,3 <<<"$2" | LC_ALL=C sort -u)
   jq -Rrn --rawfile d <(printf '%s' "$d") -f "$HERE/jq/ranlines.jq" <<<"$2" 2>/dev/null || cut -f1 <<<"$2"
 }
+# Of the files named on stdin (one a line) that differ between <tree a> and <tree b> in <worktree>, those whose change
+# is of comments or whitespace alone (#2140), one a line: a .sh, .js, .mjs or .py file on both trees, not the same on
+# both, whose lines that are not comment or blank lines (lib/code.awk, which .conveyor/test-changed.sh commentonly reads
+# too) are the same once each is cut of its indentation and its trailing blanks and the blank ones are left out.
+# rerunsince() keeps the passes of the tests that read such a file and names it in no `changed` line. Not printed: a
+# file of another type, a file new or gone, one whose mode changed (with its comments too or not: bug, a fix that took
+# a hook's execute bit and edited a comment of it kept the passes of its tests), one that is not a plain file (100644
+# or 100755) on both trees, or one whose sides or program cannot be read.
+codesame() { # <worktree> <tree a> <tree b>
+  local f l a b m
+  while IFS= read -r f; do
+    case $f in *.sh) l='sh' ;; *.js|*.mjs) l=js ;; *.py) l=py ;; *) continue ;; esac
+    m=$(git -C "$1" --literal-pathspecs ls-tree "$2" -- "$f" 2>/dev/null | cut -d' ' -f1)
+    case $m in 100644|100755) ;; *) continue ;; esac
+    [ "$(git -C "$1" --literal-pathspecs ls-tree "$3" -- "$f" 2>/dev/null | cut -d' ' -f1)" = "$m" ] || continue
+    a=$(git -C "$1" cat-file blob "$2:$f" 2>/dev/null && echo .) && b=$(git -C "$1" cat-file blob "$3:$f" 2>/dev/null && echo .) \
+      && [ "$a" != "$b" ] && a=$(awk -v lang=$l -f "$HERE/lib/code.awk" <<<"${a%.}") && b=$(awk -v lang=$l -f "$HERE/lib/code.awk" <<<"${b%.}") \
+      && [ "$(awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } length' <<<"$a")" = "$(awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } length' <<<"$b")" ] \
+      && printf '%s\n' "$f"
+  done
+}

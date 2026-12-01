@@ -245,7 +245,8 @@ bash "$HERE/test-lint.sh" "$T/none.test.sh" > "$T/out" 2>&1 && no "a file that i
 # step's log), whatever changed. Its one-file mode in a test step lints once a tree: test-changed-one.test.sh checks it.
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
-printf '%s\n' '{"area": "core", "file": "conveyor/core.sh"}' '{"area": "core", "tests": "all"}' '{"area": "a", "file": "conveyor/x.sh"}' \
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "core", "file": "conveyor/core.sh"}' '{"area": "core", "tests": "all"}' '{"area": "a", "file": "conveyor/x.sh"}' \
   '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 echo one > "$R/conveyor/core.sh"; echo one > "$R/conveyor/x.sh"; printf 't_one() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; echo 'exit 0' > "$R/conveyor/conveyor.test.sh"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm init

@@ -32,7 +32,8 @@ R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests" "$R/conveyor/lib" "$R/$D" "$
 node -e 'require("node:module").createRequire(process.argv[1]).resolve("jsdom")' "$HERE/../$D/dashboard-view.helpers.mjs" 2> /dev/null \
   || { echo "not ok - this checkout has no jsdom for the Board's case pool (dashboard-view.helpers.mjs): run npm ci"; exit 1; }
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
-printf '%s\n' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; echo 'echo one' > "$R/conveyor/x.sh"
 echo '{}' > "$R/.conveyor/project.json"
 # Each later case below waits $L s before it leaves its mark: the stop ends that wait, so only a file the stop missed

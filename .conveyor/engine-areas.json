@@ -537,6 +537,7 @@
 {"area": "testrun", "file": "conveyor/lib/testlist.sh"}
 {"area": "testrun", "file": "conveyor/lib/testcache.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlines.sh"}
+{"area": "testrun", "file": "conveyor/lib/code.awk"}
 {"area": "testrun", "file": "conveyor/jq/linkslive.jq"}
 {"area": "depstrace", "test": "testcachedeps.test.sh"}
 {"area": "depstrace", "file": "conveyor/tools/libconveyor_deps.c"}

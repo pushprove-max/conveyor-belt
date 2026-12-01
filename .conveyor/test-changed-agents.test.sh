@@ -19,7 +19,8 @@ unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILE CONVEYOR_TES
 R=$T/r; mkdir -p "$R/.conveyor"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-links.json" "$R/.conveyor/"
 : > "$R/.conveyor/test-lint.sh"; : > "$R/.conveyor/no-browser-tests.sh"; : > "$R/.conveyor/no-records-split.sh"
-echo '{"outside": "conveyor/foreman/"}' > "$R/.conveyor/engine-areas.json"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/foreman/"}' '{"outside": "conveyor/lib/code.awk"}' > "$R/.conveyor/engine-areas.json"
 echo c > "$R/CLAUDE.md"; echo r > "$R/README.md"; ln -s CLAUDE.md "$R/AGENTS.md"
 echo ':' > "$R/CLAUDE.test.sh"; echo ':' > "$R/README.test.sh"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - the scratch repo could not be made"; exit 1; }

@@ -21,8 +21,10 @@ R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
 # The test lint and the browser check, which every run starts, are empty here: no part checks them, and each run of
 # the real ones is time paid ~100 times a file run (test-lint.test.sh checks that a run runs the lint).
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"; : > "$R/.conveyor/test-lint.sh"; : > "$R/.conveyor/no-browser-tests.sh"; : > "$R/.conveyor/no-records-split.sh"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
 cat > "$R/.conveyor/engine-areas.json" <<'EOF'
 {"outside": "conveyor/README.md"}
+{"outside": "conveyor/lib/code.awk"}
 {"area": "core", "file": "conveyor/core.sh"}
 {"area": "core", "tests": "all"}
 {"area": "a", "file": "conveyor/x.sh"}

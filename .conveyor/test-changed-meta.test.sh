@@ -18,7 +18,8 @@ no() { echo "not ok - $1"; }
 # lib/meta.test.sh (so a run selects it alone) in its own copy, with its own pack.
 R=$T/r; mkdir -p "$R/.conveyor" "$R/lib"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
-echo '{"outside": "conveyor/README.md"}' > "$R/.conveyor/engine-areas.json"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/README.md"}' '{"outside": "conveyor/lib/code.awk"}' > "$R/.conveyor/engine-areas.json"
 echo 'echo inner >> "$(dirname "$0")/../ran"' > "$R/lib/inner.test.sh"
 echo 'echo "meta:${CONVEYOR_META_STUB:-whole}" >> "$(dirname "$0")/../ran"; [ -n "${CONVEYOR_META_STUB:-}" ] || bash "$(dirname "$0")/inner.test.sh"' > "$R/lib/meta.test.sh"
 printf 'ran\nlog/\n' > "$R/.gitignore"
@@ -104,7 +105,7 @@ p_root() {
 # case file) and two areas' case files, after a change to <file>; prints what ran.
 erun() {
   mkdir -p "$R/conveyor/tests"
-  printf '%s\n' '{"outside": "conveyor/README.md"}' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' \
+  printf '%s\n' '{"outside": "conveyor/README.md"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/x.sh"}' '{"area": "a", "test": "a.test.sh"}' \
     '{"area": "b", "file": "conveyor/y.sh"}' '{"area": "b", "test": "b.test.sh"}' > "$R/.conveyor/engine-areas.json"
   printf 't_aone() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"; printf 't_bone() {\n  :\n}\n' > "$R/conveyor/tests/b.test.sh"
   # As the runner does, it then unsets the selection and starts each case's keeper as itself (lib.sh run_case).

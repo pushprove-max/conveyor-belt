@@ -32,6 +32,7 @@ while IFS= read -r f; do
   case $f in conveyor/tests/*.test.sh) n0=${f##*/}; printf 't_%s() {\n  :\n}\n' "${n0%.test.sh}" > "$R/$f" ;; *) : > "$R/$f" ;; esac
 done < "$T/stubs"
 echo one > "$R/conveyor/jq/check.jq"; echo one > "$R/conveyor/jq/upnext.jq"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init || { echo "not ok - the scratch repo could not be made"; exit 1; }
 areas=$(cd "$R" && bash .conveyor/test-changed.sh --map) || { echo "not ok - the area map could not be read"; exit 1; }
 

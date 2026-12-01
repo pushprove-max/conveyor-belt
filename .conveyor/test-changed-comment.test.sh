@@ -18,7 +18,8 @@ no() { echo "not ok - $1"; }
 # its name to ran.
 R=$T/r; mkdir -p "$R/.conveyor" "$R/tool"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/test-lint.sh" "$HERE/no-browser-tests.sh" "$HERE/no-records-split.sh" "$R/.conveyor/"
-echo '{"outside": "conveyor/README.md"}' > "$R/.conveyor/engine-areas.json"
+mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/lib/"
+printf '%s\n' '{"outside": "conveyor/README.md"}' '{"outside": "conveyor/lib/code.awk"}' > "$R/.conveyor/engine-areas.json"
 printf '#!/usr/bin/env bash\necho s\n' > "$R/tool/s.sh"
 printf 'export const a = 1;\nexport const t = `\n// data\n`;\n' > "$R/tool/a.js"
 echo '{"a": 1}' > "$R/tool/c.json"
