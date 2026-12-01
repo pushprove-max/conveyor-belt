@@ -61,6 +61,17 @@ t_fidreworded() {
   [ "$(fid_eng 'numbered "$W"' | jq -r .id)" = E1 ] || fail "the reworded finding did not keep its id"
 }
 
+# Bug (#2082): two LIMIT CONFLICT findings that quote the same listed line had the same key (its first six words), so a
+# new conflict after the first one's fix took its id, and the loop stopped on a "repeat" in place of a fix round. The
+# same conflict raised again still keeps its id.
+t_fidlimitconflict() {
+  local l='LIMIT CONFLICT: - Two changes that each pass alone can fail together on main.'
+  fid_round "[P1] $l | empty queue -> wrong count" 'echo more >> a.txt' "[P1] $l | two cards -> missing card"$'\n'"[P1] $l | empty queue -> wrong count"
+  local ids; ids=$(fid_eng 'numbered "$W"' | jq -r '[.id, .seen, (.line | split(" | ")[-1])] | join("|")')
+  [ "$ids" = $'E2|false|two cards -> missing card\nE1|true|empty queue -> wrong count' ] \
+    || fail "a new LIMIT CONFLICT on the same listed line did not get its own id, or the same one again lost its id: $ids"
+}
+
 # Bug: a fix that replaced the finding's line left its key on that line, so a later finding there, about other code,
 # was joined to it silently.
 t_fidreplaced() {

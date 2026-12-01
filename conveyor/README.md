@@ -2396,8 +2396,11 @@ Every review of a change is told what not to raise, under "Do not raise these" a
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
 the last 20 declined findings the owner has not asked to be built, each as its reason and the finding. Only a line
 whose `kind` is `claim wrong`, `cannot happen` or `fixed` is on this list. A line of another kind, or with no kind, is
-not, and a finding raised again from it is judged again. A project with
-neither is told nothing. The check of an ALREADY-DONE claim is not a review of a change and is not told.
+not, and a finding raised again from it is judged again. When the change gives a concrete wrong output that a line
+of this list would hide, the reviewer still reports it, as a finding of its level written
+`[P0|P1|P2|P3] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>`. The judge rules on that line as on any
+finding: accepted, it is a finding of the card's change; declined, it goes to the declined list with the kind
+`claim wrong`. A project with neither is told nothing. The check of an ALREADY-DONE claim is not a review of a change and is not told.
 
 ## The snapshot
 

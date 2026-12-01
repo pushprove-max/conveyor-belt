@@ -380,3 +380,30 @@ t_judgelinenone() {
     || fail "a review with no clear verdict (result none) and a judge did not leave a judge line before its review line and its block: $(st '[.step, .result] | tojson' | tr '\n' ' ')"
   recok "$ST/cards.jsonl" "cardreview()"
 }
+
+# Bug (#2082): the reviewer was told that a problem named in the do-not-raise list (the README's accepted limits, the
+# declined findings) is never written, with no exception, so a concrete wrong output such a line hides could not be
+# reported (the list of declines said so a second time); and a `LIMIT CONFLICT:` finding the reviewer writes must reach the judge as a finding, its decline kept with
+# the kind `claim wrong` (so the next review is told the conflict was ruled), its acceptance a finding of the change.
+t_limitconflict() {
+  local a='[P1] LIMIT CONFLICT: - Two changes that each pass alone can fail together on main. | a.txt:2 on its own -> the card lands a wrong word' \
+    d='[P2] LIMIT CONFLICT: - Two changes that each pass alone can fail together on main. | two cards -> a.txt:1 lost'
+  judging "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '# Sample' '' '## Accepted limits' '' '- Two changes that each pass alone can fail together on main.' > "$R/README.md"
+  # An earlier decline on another issue, so the prompt's list of declines is shown too: its order must allow a conflict.
+  mkdir -p "$ST"
+  jq -cn '{id: "d1", time: "2026-03-04T00:00:00Z", card: "c1-9", issue: 9, finding: "[P2] b.txt:1 a nit", by: "judge", why: "claim wrong: guarded", kind: "claim wrong", repo: "sample"}' > "$ST/declined.jsonl"
+  printf '%s\n' "$a" "$d" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
+  printf '%s\n' 'F1 ACCEPT: the change gives that wrong output. Cost to every card: none' 'F2 DECLINE: the listed limit covers it' > "$STUB/judge.1"
+  judgeone 7 -
+  grep -qxF 'A problem named here is still reported when this change gives a concrete wrong output because of it, as a finding of its level written `[P0|P1|P2|P3] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>`.' "$STUB/asked" \
+    || fail "the review prompt (donotraise()) does not let the reviewer report a concrete wrong output a listed line hides: $(grep -n -A3 'Do not raise' "$STUB/asked")"
+  ! grep -q 'Raise no finding one of these reasons declines:' "$STUB/asked" && grep -qF 'other than a `LIMIT CONFLICT:` finding:' "$STUB/asked" \
+    || fail "the review prompt's list of declines still forbids every finding a decline covers, a LIMIT CONFLICT one too: $(grep -n 'declined' "$STUB/asked")"
+  grep -qF "] $a" "$STUB/judge-asked" && grep -qF "] $d" "$STUB/judge-asked" \
+    || fail "the review's LIMIT CONFLICT lines did not reach the judge as findings ($a; $d): $(grep -n '^F[0-9]' "$STUB/judge-asked")"
+  [ "$(jf 7 .verdict)" = NO-GO ] && [ "$(jf 7 '.judge.accepted[0].finding')" = "$a" ] \
+    || fail "an accepted LIMIT CONFLICT line ($a) is not a finding of the card's change: $(jf 7 '[.verdict, .judge] | tojson')"
+  [ "$(jq -c 'select(.issue == 7) | [.finding, .kind]' "$ST/declined.jsonl")" = "$(jq -cn --arg d "$d" '[$d, "claim wrong"]')" ] \
+    || fail "a declined LIMIT CONFLICT line ($d) is not on the declined list once, with the kind claim wrong: $(cat "$ST/declined.jsonl" 2>&1)"
+}

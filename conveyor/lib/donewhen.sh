@@ -529,9 +529,11 @@ counts() { # <review file>
 # leaving out its level mark, an id mark ([E3]), that file:line and any proof after `Proof:`. named is the id its
 # id mark names, else null. The id mark is read only in the marks the line starts with (its level mark, any kind mark
 # and then its id, as REREVIEW asks): an [E1] later in its text or proof is a quote, not its id, so a new finding that
-# quotes [E1] is no repeat of E1.
+# quotes [E1] is no repeat of E1. A `LIMIT CONFLICT:` finding (donotraise()) is read from after its last ` | ` before
+# any proof: the listed line it quotes is the same in each conflict with it, so two conflicts differ by input and output.
 findings() { # <review file>: one JSON line per finding, {line, level, at, named, words, key}
   grep -Ev "$NOTFINDING" "$1" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | jq -cR '. as $f
+    | sub("^(?<m>(\\[[^\\]]*\\][[:space:]]*)*)LIMIT CONFLICT:(?:(?!Proof:).)* \\| ";"\(.m)")
     | ([scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "") as $w
     | (gsub("\\[P[0-3]\\]|\\[E[0-9]+\\]"; "") | if $w == "" then . else index($w) as $i | .[:$i] + .[$i + ($w | length):] end
          | split("Proof:")[0] | ascii_downcase | [scan("[a-z0-9]+")] | .[:6] | join(" ")) as $k

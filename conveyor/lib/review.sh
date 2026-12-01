@@ -335,8 +335,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # outside (real, but not caused by the card's change), with a one-line reason, and declines a finding at any level (P0 to P3) only when its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed on main ("rare case" is
 # no reason, except at a level the control record's judgeRare names: judgeprompt(); a P3 is not declined for being minor). A declined finding becomes a line `DECLINED:
 # <finding> (judge: <reason>)` of the review, which is no finding (NOTFINDING): it causes no fix round and no
-# follow-up, and a review left with no finding is a GO; it goes to the declined list
-# (declined(), by: "judge", why: the reason, kind: the kind the reason starts with, JUDGE, when it starts with one). An outside finding becomes a line `OUTSIDE: <finding> (judge: <reason>)`
+# follow-up, and a review left with no finding is a GO; it goes to the declined list (declined(), by: "judge", why: the reason, kind: the kind the reason starts with, JUDGE, when it starts with one;
+# `claim wrong` for a `LIMIT CONFLICT:` line, a wrong output a do-not-raise line would hide: donotraise()). An outside finding becomes a line `OUTSIDE: <finding> (judge: <reason>)`
 # of the review, no finding either (no fix round for this card), and a JSON line {finding, reason} of
 # <worktree>.outside, kept over the card's rounds (a later round's ruling of a finding replaces it, and one that is no
 # longer outside, or goes to the self-heals list, leaves it): when the card lands, followups() files each as a follow-up of the
@@ -728,7 +728,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
               + (if $d.d == "ACCEPT" or $own then {accept: true, reason: ($er // $rc.r), cost: $rc.c} + (if $own then {own: true} else {} end)
                  elif $x.kind != null then {accept: true, reason: "always accepted: a \($x.kind) finding (the judge \(if $d.d == "OUTSIDE" then "found it outside the change" else "declined it" end): \($rc.r))", cost: $rc.c}
                  elif $d.d == "OUTSIDE" then {accept: false, outside: true, reason: ($er // $d.r)}
-                 else {accept: false, outside: false, reason: $d.r} + (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end)
+                 else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end) end)
               + (if $e == null then {} else {effect: $e} end)
               + (if $e != null and $e != "harm" and $x.kind == null and ($d.d == "OUTSIDE" or $fu != "") then {heals: true} else {} end) end
           else null end)
