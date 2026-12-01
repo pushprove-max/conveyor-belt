@@ -300,7 +300,7 @@ while :; do
   if [ "$MODE" = --held ]; then
     left=$look
   elif [ "$left" -le 0 ]; then
-    echo "Renew: $((renew / 3600)) hours with nothing to report; no action needed. Reply: Idle" | pending_put
+    echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures and follow its Findings that repeat; else no action needed. Reply: Idle" | pending_put
     deliver; why="$why (the renew)"; stop_all; handoff; exit 2
   fi
   sleep "$(( left < look ? left : look ))" 7>&- & sp=$!

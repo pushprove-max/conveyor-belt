@@ -10,15 +10,16 @@
 
 PITMAP='{"paths": {"lib/": "area:engine", "docs/": "area:docs", "tests/": "area:tests"}, "other": "area:plugin"}'
 # pitrecs <spec json> [<retried spec json>]: the case's main, its pack with PITMAP, and the card records of review lines
-# built from <spec>, a list of [<card>, <hours ago>, <finding>, <effect or null>, <cost or null>, <declined: true>]:
-# each a review line whose judge accepted (or declined) that one finding; the retried records' (a card `retry` gave
-# back) from <retried spec>, the same way.
+# built from <spec>, a list of [<card>, <hours ago>, <finding>, <effect or null>, <cost or null>, <declined: true>,
+# <the line's answers, as answers() in lib/donewhen.sh writes them>]: each a review line whose judge accepted (or
+# declined) that one finding; the retried records' (a card `retry` gave back) from <retried spec>, the same way.
 pitrecs() {
   local s f=cards
   setup '[]'; tune --argjson m "$PITMAP" '.labels.areaPaths = $m'
   for s in "$1" "${2:-[]}"; do
     jq -cn --argjson s "$s" '$s[] | {card: .[0], issue: 1, step: "review", time: (now - .[1] * 3600 | todate), result: "ok",
-      judge: ({n: 1, finding: .[2], reason: "real", cost: .[4], effect: .[3]} as $f | if .[5] then {accepted: [], declined: [$f]} else {accepted: [$f]} end)}' \
+      judge: ({n: 1, finding: .[2], reason: "real", cost: .[4], effect: .[3]} as $f | if .[5] then {accepted: [], declined: [$f]} else {accepted: [$f]} end)}
+      + (if .[6] then {answers: .[6]} else {} end)' \
       > "$ST/$f.jsonl" || fail "the $f records could not be written"
     f=retried
   done
@@ -83,9 +84,13 @@ t_pitfallscmd() {
   pitrecs '[["c1", 3, "[P2] lib/a.sh:1 a lost card", "harm", "c"], ["c2", 2, "[P2] lib/b.sh:1 a lost card", "harm", "c"],
     ["c3", 1, "[P2] lib/c.sh:1 a lost card", "harm", "c"]]'
   echo '- Name the other writer of each lock.' > "$STUB/claude-answer"
+  # Bug: the records were read through the state database, which that read brings up to date: the command that
+  # writes no file wrote state.db.
+  rm -f "$ST"/state.db*
   out=$(loop pitfalls 2> "$T/$CASE/err"); rc=$?
   [ "$rc" = 0 ] && [ ! -s "$T/$CASE/err" ] && [ "$(tail -n 1 <<<"$out")" = "  proposed rule: - Name the other writer of each lock." ] \
     || fail "conveyor.sh pitfalls over 3 harm findings on 3 cards (exit $rc) printed: $out; stderr: $(cat "$T/$CASE/err")"
+  [ -z "$(find "$ST" -name 'state.db*')" ] || fail "conveyor.sh pitfalls wrote $(find "$ST" -name 'state.db*' | paste -sd' ' -)"
 }
 
 # Bugs: records under the thresholds (3 findings from 2 cards, 2 findings from 2 cards, 3 cards of which one is older
@@ -102,6 +107,75 @@ t_pitfallsnone() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "No class of accepted finding repeats: none has 3 findings from 3 cards in the last 30 days." ] \
     || fail "pitfalls over records under the thresholds (exit $RC) printed: $(cat "$T/$CASE/run.out")"
   [ ! -e "$T/$CASE/calls" ] || fail "pitfalls asked the judge with no group to write a rule for"
+}
+
+# Bugs: the report groups by the pack's labels.areaPaths alone, so findings in two engine areas that main's
+# .conveyor/engine-areas.json tells apart (lib/r.sh in records, lib/v.sh in review, both under the pack's lib/) make
+# one group of 5 from 5 cards; a line of that map that is not one of its shapes, or puts a file in a second area, is
+# passed over and not refused with its number.
+t_pitfallsengine() {
+  local good b
+  pitrecs '[["c1", 3, "[P2] lib/r.sh:1 a lost line", "harm", "c"], ["c2", 3, "[P2] lib/r.sh:2 a lost line", "harm", "c"],
+    ["c3", 3, "[P2] lib/v.sh:1 a lost card", "harm", "c"], ["c4", 2, "[P2] lib/v.sh:2 a lost card", "harm", "c"],
+    ["c5", 1, "[P2] lib/v.sh:3 a lost card", "harm", "c"]]'
+  good='{"outside": "lib/README.md"}
+{"area": "records", "file": "lib/r.sh"}
+{"area": "records", "test": "r.test.sh"}
+
+{"area": "review", "file": "lib/v.sh"}
+{"area": "review", "why": "the judge"}
+{"area": "base", "tests": "all"}'
+  printf '%s\n' "$good" > "$R/.conveyor/engine-areas.json"
+  fx_in ". \"\$SRC/lib/pitfalls.sh\"; $PITASK; pitfalls"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "review, harm: 3 findings from 3 cards
+  c5: [P2] lib/v.sh:3 a lost card
+  c4: [P2] lib/v.sh:2 a lost card
+  c3: [P2] lib/v.sh:1 a lost card
+  proposed rule: - rule from 3 examples" ] || fail "pitfalls over the engine area map {$good} (exit $RC) printed: $(cat "$T/$CASE/run.out")"
+  for b in '{"area": "records", "files": "lib/r.sh"}' '{"area": "x", "file": "lib/r.sh"}' '{"area": 1, "file": "lib/z.sh"}' 'not json'; do
+    printf '%s\n%s\n' "$good" "$b" > "$R/.conveyor/engine-areas.json"
+    fx_in ". \"\$SRC/lib/pitfalls.sh\"; pitfallgroups"
+    [ "$RC" != 0 ] && grep -qF "engine-areas.json line 8 " "$T/$CASE/run.out" \
+      || fail "pitfallgroups over a map whose line 8 is \"$b\" (exit $RC) did not refuse that line: $(cat "$T/$CASE/run.out")"
+  done
+}
+
+# Bugs: a finding a later review names by its id mark ([E1]) is dropped when its card's first review line in the
+# window is another one, though the line it was first recorded with (the review line's answers) is older than the
+# window (c1); such a finding counts twice when its first line is in the window too (c2); the judge's line that names
+# the project is printed as a rule; the name check passes a URL, an e-mail address, an @login, a login of the pack's
+# owners or a commit author's name, or refuses a line that names none (main's commits are by "t" too).
+t_pitfallsidmark() {
+  local chk
+  pitrecs '[["c1", 800, "[P2] lib/a.sh:1 the lock is read twice", "harm", "c"], ["c1", 6, "[P3] docs/a.md:1 stale text", "docs drift", "c"],
+    ["c1", 5, "[P2] [E1] lib/a.sh:3 the lock is still read twice", "harm", "c", false,
+      [{"id": "E1", "answer": "x", "first": {"round": 1, "at": "lib/a.sh:1", "line": "[P2] lib/a.sh:1 the lock is read twice"}}]],
+    ["c2", 7, "[P2] lib/b.sh:1 a retry drops the card", "harm", "c"],
+    ["c2", 4, "[P2] [E2] lib/b.sh:1 a retry still drops the card", "harm", "c", false,
+      [{"id": "E2", "answer": "x", "first": {"round": 1, "at": "lib/b.sh:1", "line": "[P2]  lib/b.sh:1 a retry drops the card "}}]],
+    ["c3", 3, "[P2] lib/c.sh:1 a stuck card", "harm", "c"]]'
+  tune '.owners = ["octo-dev"]'
+  GIT_AUTHOR_NAME='Ann Example' git -C "$R" commit --allow-empty -qm 'an author of two words' || fail "main's commit"
+  chk=$(cat <<'EOF'
+for l in '- Read https://example.com/guide first.' '- Mail dev@example.com first.' '- Ask @someone first.' \
+  '- Ask Octo-Dev first.' '- Ask ann example first.' "- Keep each test's name, and name the other writer of each lock."; do
+  printf '[%s]\n' "$(pitfallnamed "$l")"
+done
+EOF
+)
+  fx_in ". \"\$SRC/lib/pitfalls.sh\"; askmodel() { printf -- '- Keep each lock of ${R##*/} named.\n' > \"\$1/answer\"; }; pitfalls; echo \"exit \$?\"; $chk"
+  [ "$(cat "$T/$CASE/run.out")" = "area:engine, harm: 3 findings from 3 cards
+  c3: [P2] lib/c.sh:1 a stuck card
+  c1: [P2] [E1] lib/a.sh:3 the lock is still read twice
+  c2: [P2] lib/b.sh:1 a retry drops the card
+  no proposed rule: the judge's line names ${R##*/}: - Keep each lock of ${R##*/} named.
+exit 1
+[https://example.com/guide]
+[dev@example.com]
+[@someone]
+[octo-dev]
+[Ann Example]
+[]" ] || fail "pitfalls over [E1] and [E2] findings with their answers, then pitfallnamed over 6 lines, printed: $(cat "$T/$CASE/run.out")"
 }
 
 # Bugs: nothing runs the report weekly, puts its lines to the owner or files the card on a yes; the procedure's dated

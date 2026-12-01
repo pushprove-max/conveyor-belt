@@ -53,6 +53,8 @@ echo '{}' | CONVEYOR_FOREMAN_LOOK=3 CONVEYOR_FOREMAN_RENEW=6 bash "$V/$A/conveyo
 wait "$wp"; rc=$?; wp=''
 took=$(( (${EPOCHREALTIME/[.,]/} - t0) / 100000 ))
 read -r _ c _ < "$FD/waiter.pid"
-[ "$rc" = 2 ] && grep -q '^Renew: ' "$T/err" && [ "$c" = "$B" ] && [ "$took" -lt "$(loadlimit 75 90)" ] \
+# Bug: the weekly `conveyor.sh pitfalls` run (procedures, Findings that repeat) had no wake to start it in an idle
+# week, so its report and picker were missed: the renew, the one wake an idle Foreman gets, sends it there.
+[ "$rc" = 2 ] && grep -q '^Renew: .*When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures and follow its Findings that repeat;' "$T/err" && [ "$c" = "$B" ] && [ "$took" -lt "$(loadlimit 75 90)" ] \
   || fail "the moved waiter did not keep its renew time: exit $rc in $took tenths of a second from $c (limit: 7.5 s times the load factor $CASE_LOAD, under the 9 s of a renew begun at the move): $(cat "$T/err")"
 echo "ok moved"
