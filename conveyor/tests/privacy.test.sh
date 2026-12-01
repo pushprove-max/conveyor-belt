@@ -307,6 +307,17 @@ t_privnested() {
   out=$("$c" "$f"); [ "$out" = "$(for l in 4 5 6 7 8 9 10; do echo "$f:$l: home path"; done)" ] || fail "hits: $out"
 }
 
+# Bug: a home path followed by a NUL on its line (a binary file in a release's commits) put the NUL in the path's match,
+# and the dev-home filter's grep, with no -a, printed "binary file matches" on stderr in place of the match: the hit was
+# missed, and the release put grep's line in its record's reasons and the Foreman's wake. The hit is found, beside the
+# exempt dev home followed by a NUL (line 2), and the check prints nothing on stderr.
+t_privnulhome() {
+  local c=$SRC/privacy/check.sh f=$T/$CASE/f.bin out H=/home; mkdir -p "$T/$CASE"
+  printf 'x\n%s\0y\n%s\0z\n' "$H/dev" "$H/alice" > "$f"
+  out=$("$c" "$f" 2> "$f.err"); [ $? = 1 ] && [ "$out" = "$f:3: home path" ] && [ ! -s "$f.err" ] \
+    || fail "check of a file with a home path followed by a NUL: hits: $out, stderr: $(cat "$f.err")"
+}
+
 # Bug (#1502): with privacy.mode public and a terms file the host file names but cannot be read, cardsubject() (the body
 # of a card with no GitHub issue, in its commit message) ran the check with no terms and returned the body with a
 # private term in it. It now fails and prints nothing. (t_privterms holds the same for privmask().)

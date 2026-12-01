@@ -83,7 +83,7 @@ one() { # <file> <name shown>
       # another user's home in one PATH value).
       LC_ALL=C sed -E ':a
 s#([A-Za-z0-9_.~$})*-])/(Users|home)/#\1/\2_/#g
-ta' "$1" | grep -anoE -- "$rx" | grep -vE '^[0-9]+:/(Users|home)/dev\.*([^A-Za-z0-9._-].*)?$' | cut -d: -f1
+ta' "$1" | grep -anoE -- "$rx" | grep -avE '^[0-9]+:/(Users|home)/dev\.*([^A-Za-z0-9._-].*)?$' | cut -d: -f1
     else
       grep -anE -- "$rx" "$1" | cut -d: -f1
     fi | sort -nu | while read -r l; do echo "$2:$l: $name"; done
