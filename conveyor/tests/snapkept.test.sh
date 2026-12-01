@@ -75,16 +75,21 @@ t_snapkeptread() {
 # once), and the kept snapshot then shows the new card. Bug: each of their writers asked GitHub for that one build
 # before either took the lock: the issue list is asked once between them too (the gh stub counts the asks).
 t_snapkeptonce() {
-  local log=$T/$CASE/builds
-  snapkept_setup; snapkept_quiet 1; snapkept_new; snapkept_pipe writers
-  # The stub GitHub holds the first ask until both readers ended, so the two readers' writers overlap; a later ask is
-  # counted and goes on.
+  local log=$T/$CASE/builds w
+  snapkept_setup; snapkept_quiet 1; snapkept_new; snapkept_pipe wa; snapkept_pipe wb
+  # The stub GitHub holds the first ask until the other reader's writer ended, so the two writers overlap; a later ask
+  # is counted and goes on.
   snapkept_py "echo build >> '$log'"; echo "echo ask >> '$T/$CASE/asks'; $(snapkept_hold ask)" > "$STUB/list-cmd"
-  PATH=$T/$CASE/bin:$PATH loop snapshot > "$T/$CASE/a" 7> "$T/$CASE/writers.pipe" & PATH=$T/$CASE/bin:$PATH loop snapshot > "$T/$CASE/b" 7> "$T/$CASE/writers.pipe"; wait
+  PATH=$T/$CASE/bin:$PATH loop snapshot > "$T/$CASE/a" 7> "$T/$CASE/wa.pipe" & PATH=$T/$CASE/bin:$PATH loop snapshot > "$T/$CASE/b" 7> "$T/$CASE/wb.pipe"; wait
   jq -e .belt "$T/$CASE/a" > /dev/null && jq -e .belt "$T/$CASE/b" > /dev/null || fail "a reader printed no snapshot"
   ev_wait ask_held || fail "no writer of the two readers asked GitHub for the issues"
+  # Bug: the held ask was let go at once, and a second writer that ran only after the first one built found the
+  # snapshot current and asked nothing: one ask passed with writers that each ask. The held writer cannot end, so the
+  # first of the two to end is the other one: it found the ask under way, or asked too and built, while this was held.
+  { cat <&"${SNAPKEPT_END[wa]}" & cat <&"${SNAPKEPT_END[wb]}" & wait -n; ev_signal one_ended; } > /dev/null & w=$!
+  ev_wait one_ended || { kill "$w"; fail "neither reader's writer ended while the first ask was held"; }
   # A second writer, had it built, has built or noted its build once every writer ended.
-  ev_signal ask_go; snapkept_built writers
+  ev_signal ask_go; snapkept_ended wa; snapkept_built wb; wait "$w"
   [ "$(wc -l < "$log")" = 1 ] || fail "two readers at once ran $(wc -l < "$log") builds, not one"
   [ "$(wc -l < "$T/$CASE/asks")" = 1 ] || fail "two readers at once asked GitHub for the issues $(wc -l < "$T/$CASE/asks") times, not once"
 }
