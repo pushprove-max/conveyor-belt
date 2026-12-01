@@ -319,13 +319,13 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file its own report (reportask() files).
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
   REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; fi
-  if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
-    MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
+  if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
+    OWNONLY=$([ "${3:-}" != pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
     # No test file linked to the change: nothing runs, and its output says so.
     [ -z "$LISTNONE" ] || { printf 'conveyor: %s\n' "$NONELINKED" > "$1.test"; runnernote "$RUNOFF" >> "$1.test"; TEST_WAIT=0; TEST_RUN=0; return 0; }
-    # The file of a case that failed in the last run runs again, though the card's list holds it no more (testlist.sh failsleft()).
-    failsleft "$1"
+    # The file of a case that failed in the last run runs again, though the card's list holds it no more (testlist.sh failsleft()): at the Test step, not before the review (own files alone, #2169).
+    [ "${3:-}" = pretest ] || failsleft "$1"
   fi
   if [ -z "${2:-}" ]; then
     p=$(git -C "$1" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)
@@ -387,7 +387,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   if [ $rc = 0 ] && [ -n "$p" ]; then
     passlist "$1" || rm -f "$1.passed"
     { f=$(testfails "$1.test" 0) && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
-  elif [ $rc = 0 ]; then rm -f "$1.rerun"; fi
+  elif [ $rc = 0 ]; then rm -f "$1.rerun"; fi; [ "${3:-}" != pretest ] || partkept "$1" # its files run in part: their cases, not the whole file (cardlist.sh)
   [ -n "$SLOT_HOME" ] || slot_free
   slot_unask
   # A pass on re-run goes to the flaky-test record now, before a later run (a batch's) clears <worktree>.first; so do

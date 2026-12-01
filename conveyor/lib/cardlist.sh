@@ -30,11 +30,12 @@ listcmd() { # <worktree> [report args]
   # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too when the command narrows the list (it leaves out a linked file or says so: SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
   # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()). The run before the push runs the files the map
   # links to every landing (pushtests(), lib/pushrun.sh).
-  mapfile -t fs < <(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \
-    | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))')
-  CAPLEFT=0; CAPNOTE=''
-  if [ ${#fs[@]} != 0 ]; then by='{"by":"own","age":null}'; listown "$1" || return 1
-  else
+  # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
+  # none it runs nothing: the map's files, the links, the readers, main's links and the command's files are the Test step's.
+  mapfile -t fs < <(owntests "$1")
+  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'
+  if [ ${#fs[@]} != 0 ]; then listown "$1" || return 1
+  elif [ -z "${OWNONLY:-}" ]; then
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
@@ -52,7 +53,7 @@ listcmd() { # <worktree> [report args]
       [ "$READLINKS" = 0 ] || CAPNOTE+=${READLINKED//'<k>'/$READLINKS}; }
   fi
   # Not one a run would start with no case (NOCASEOFF, testlist.sh nocaseask()).
-  [ -z "${MAINFROM:-}" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
+  [ -z "${MAINFROM:-}" ] || [ -n "${OWNONLY:-}" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
     [ -z "$NOCASEOFF" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
     grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || fs+=("$f")
   done < <(mainlinks "$1" "$MAINFROM")
@@ -126,6 +127,8 @@ listown() { # <worktree>
     # bugproof.sh). The links' files are not among them: each runs below, with no cap. MAPOWN, MAPLEFT and MAPREAD in the
     # note say how many ran, how many the cap left out and how many ran past it (listcmd(), after alsoin()).
     own=("${fs[@]}")
+    # Before the first review (OWNONLY) the list is these files alone, with their changed cases (#2169).
+    [ -z "${OWNONLY:-}" ] || { oc=$TEST_CASES; ownnote; return 0; }
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     # NOCASEOFF: the files a run would start with no case (testlist.sh nocaseask(), #1829), none of which is listed.
@@ -173,11 +176,30 @@ listown() { # <worktree>
       runnersout; nf=$(cut -f1 <<<"$oc" | grep . | sort -u | grep -c .) || :
       nw=$((${#fs[@]} - $(cut -f1 <<<"$TEST_CASES" | grep . | sort -u | grep -c .) - mran))
     fi
-    if [ $nf != 0 ]; then
-      c=$(grep -c . <<<"$oc"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
-      CAPNOTE=${CAPNOTE/'<m>'/$nf}; CAPNOTE=${CAPNOTE/'<s>'/$([ $nf = 1 ] || echo s)}
-      [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
-    fi
+    ownnote
+}
+# The test files the card's staged change adds or changes (listcmd()'s own files), one a line: the pack's test patterns
+# (testpaths()), no shared helper. cardland.sh pretest() asks it too: a change with none runs no test before its review.
+owntests() { # <worktree>
+  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \
+    | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))'
+}
+# listown()'s note of the card's own changed cases (OWNCASES, OWNWHOLE), from its counts nf and nw and its cases oc.
+ownnote() {
+    [ $nf != 0 ] || return 0
+    c=$(grep -c . <<<"$oc"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
+    CAPNOTE=${CAPNOTE/'<m>'/$nf}; CAPNOTE=${CAPNOTE/'<s>'/$([ $nf = 1 ] || echo s)}
+    [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
+}
+# The run before the first review (tests() pretest) ran each own file it has cases of (TEST_CASES) in part: its pass is
+# of those cases, kept as `ok<TAB><file><TAB><case>` lines in place of the `pass` line testlist.sh rerunlist() wrote of
+# the whole file. The Test step's list can give that file more cases (a link's case, or a link that runs it whole:
+# listown()); its runner leaves out only the cases that passed (#2169). Bug: a whole-file pass kept those from running.
+partkept() { # <worktree>
+  [ -s "$1.rerun" ] && [ -n "${TEST_CASES:-}" ] || return 0
+  awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if ($1 != "" && $2 != "") c[$1] = c[$1] "\n" $2; next }
+    $1 == "pass" && ($2 in c) { n = split(substr(c[$2], 2), cs, "\n"); for (i = 1; i <= n; i++) if (!s["ok" OFS $2 OFS cs[i]]++) print "ok", $2, cs[i]; next }
+    !s[$0]++' <(printf '%s\n' "$TEST_CASES") "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun" || rm -f "$1.rerun.new"
 }
 # linkcasesin <worktree>: each case testlist.sh changecases() gives runs. Its file, when the list (fs, listcmd()'s)
 # does not hold it, is added with only those cases (TEST_CASES); when the list holds it with only some cases named (the
