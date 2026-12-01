@@ -159,6 +159,53 @@ class FetchPath(unittest.TestCase):
         self.assertEqual(got, server.HERE.parents[1] / 'hooks' / 'units-fetch.sh', 'fetch_path with plugin.commit "../.."')
 
 
+def fu(card, **over):
+    return {'card': card, 'title': card, 'cardKind': 'followup', 'priority': 'P2', 'held': False, 'waitsFor': [], 'rule': None, **over}
+
+
+# The snapshot of /units' follow-ups case (hooks/units-followups.test.tsx): 2 follow-ups on the belt (c9-l landed, c4-5
+# is none), c9-y pinned first, c9-z held, c9-a again (counted on the belt once), c9-r and c9-e that a rule skips (an
+# empty rule object is a rule, as in JavaScript), c9-w that waits on #20, c9-h held and skipped, c9-t of another kind,
+# and #20 a queued follow-up issue beside a plain one: follow-ups 6 (2 on the belt · 2 queued · 1 held).
+FU = {
+    'needsYou': {'waiting': [], 'blocked': []}, 'landed': [], 'cost': {'today': 84.1}, 'control': {'order': ['c9-y']},
+    'belt': [{'card': 'c9-a', 'issue': 0, 'followup': True, 'landed': False}, {'card': 'c9-l', 'issue': 0, 'followup': True, 'landed': True},
+             {'card': 'c4-5', 'issue': 5, 'followup': False}, {'card': 'c9-41', 'issue': 41, 'followup': True}],
+    'queue': {'next': [{'issue': 20, 'followup': True}, {'issue': 51, 'followup': False}],
+              'cards': [fu('c9-x'), fu('c9-z', held=True), fu('c9-y'), fu('c9-a'), fu('c9-r', rule='follow-ups'), fu('c9-e', rule={}),
+                        fu('c9-w', waitsFor=[20]), fu('c9-h', held=True, rule='follow-ups'), fu('c9-t', cardKind='test')]},
+}
+NONE = {'needsYou': {'waiting': [], 'blocked': []}, 'landed': [], 'cost': {}, 'belt': [], 'queue': {}}
+LIMIT = 'weekly limit 62% · resets 1d 4h'
+
+
+class FollowupsHead(unittest.TestCase):
+    """The head's follow-ups figures, as /units gives them (sources.ts followParts and headerModel)."""
+
+    def test_counts_each_follow_up_once_as_units_does(self):
+        # Bug it catches: the port counts a landed, rule-skipped, waiting or other-kind card, counts a card on the belt
+        # and in the queue twice, or reads an empty rule object as no rule, so its figures differ from /units'.
+        self.assertEqual(server.followups_of(FU), (2, 2, 1, 1), f'followups_of on {FU!r}')
+
+    def test_two_records_add_up_and_none_gives_no_line(self):
+        # Bug it catches: a second record's follow-ups are dropped, or a board with none (no cards, no control record)
+        # still shows a follow-ups line or fails to read.
+        self.assertEqual(server.follow_parts([('a', FU), ('b', FU)]), ['follow-ups 12 (4 on the belt', '4 queued', '2 held)'], 'two records of FU')
+        self.assertEqual(server.follow_parts([('a', NONE)]), [], f'follow_parts on {NONE!r}')
+        self.assertEqual(server.follow_parts([]), [], 'follow_parts with no record')
+
+    def test_figures_go_beside_the_counts_or_on_a_line_of_their_own(self):
+        # Bug it catches: the figures are dropped, or cut the weekly limit where they do not fit beside the counts.
+        wide = server.head_lines('buildbox', [('a', FU)], False, LIMIT, 120)[-1]
+        self.assertTrue(wide.startswith(LIMIT) and wide.endswith('4 on belt · 2 queued · follow-ups 6 (2 on the belt · 2 queued · 1 held)'),
+                        f'head_lines of FU at 120: {wide!r}')
+        narrow = server.head_lines('buildbox', [('a', FU)], False, LIMIT, 56)[-2:]
+        self.assertEqual([narrow[0].split()[:4], narrow[1]], [['weekly', 'limit', '62%', '·'], 'follow-ups 6 (2 on the belt · 2 queued · 1 held)'],
+                         f'head_lines of FU at 56: {narrow!r}')
+        self.assertEqual(server.wrap_parts(['follow-ups 6 (2 on the belt', '2 queued', '1 held)'], 30),
+                         ['follow-ups 6 (2 on the belt', '  2 queued · 1 held)'], 'wrap_parts at 30')
+
+
 class NoAnswer(unittest.TestCase):
     def test_a_fetch_that_did_not_run_gives_the_reason_and_no_record(self):
         # Bug it catches: a failed fetch reads as an empty board, so the view would drop its last good data for it.
