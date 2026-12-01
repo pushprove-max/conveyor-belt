@@ -458,19 +458,19 @@ testedbefore() { # <worktree>
 # A card's run (tests()): each file of a case the last run's list (<worktree>.rerun) names as failed (a `fail` line with
 # a case), that is still there, that the card's change selects (testsel() narrow) and that is not on the card's list
 # (TEST_FILES), is added to it and to the count of files the run is given (TEST_GIVEN, and <worktree>.testlist's
-# files). A fix that edited only a test file has that file as its list (listcmd(): by own), and without this the case
+# files), and the list's reasons say why: rerun:<case>, the first case of it that failed. A fix that edited only a test file has that file as its list (listcmd(): by own), and without this the case
 # that had failed did not run again. A `fail` line with no case or of a file the card's change does not
 # select (a batch's run, of another card's change) adds nothing.
 failsleft() { # <worktree>
-  local f n=$TEST_GIVEN fs s
-  fs=$(awk -F'\t' '$1 == "fail" && $2 != "" && $3 != "" && !s[$2]++ { print $2 }' "$1.rerun" 2>/dev/null | grep -vxF -f <(printf '%s\n' "$TEST_FILES")) \
-    && s=$(testsel "$1" narrow 2>/dev/null) || return 0
-  while IFS= read -r f; do
+  local f c n=$TEST_GIVEN fs s rs=''
+  fs=$(awk -F'\t' 'FILENAME == ARGV[1] { t[$0] = 1; next } $1 == "fail" && $2 != "" && $3 != "" && !($2 in t) && !s[$2]++ { print $2 "\t" $3 }' \
+    <(printf '%s\n' "$TEST_FILES") "$1.rerun" 2>/dev/null) && [ -n "$fs" ] && s=$(testsel "$1" narrow 2>/dev/null) || return 0
+  while IFS=$'\t' read -r f c; do
     [ -f "$1/$f" ] && grep -qxF -- "$f" <<<"${s#*$'\n'}" || continue
-    TEST_FILES+=$'\n'$f; TEST_GIVEN=$((TEST_GIVEN + 1))
+    TEST_FILES+=$'\n'$f; TEST_GIVEN=$((TEST_GIVEN + 1)); rs+=$f$'\t'rerun:$c$'\n'
   done <<<"$fs"
-  [ "$n" = "$TEST_GIVEN" ] || { jq -c --argjson n "$TEST_GIVEN" '.files = $n' "$1.testlist" > "$1.testlist.new" && mv -f "$1.testlist.new" "$1.testlist"; } \
-    || rm -f "$1.testlist.new"
+  [ "$n" = "$TEST_GIVEN" ] || { jq -c --argjson n "$TEST_GIVEN" --arg r "$rs" '.files = $n | .reasons += ([$r | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: .[1]}] | from_entries)' \
+    "$1.testlist" > "$1.testlist.new" && mv -f "$1.testlist.new" "$1.testlist"; } || rm -f "$1.testlist.new"
 }
 # A card's run (tests()) after a session changed the change or main moved (the list has a `changed` or `main` line): of its
 # files (TEST_FILES), the ones the list keeps something of (a `pass` line, or an `ok` or `off` line: a case that passed in a run
@@ -661,11 +661,11 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
 # The test files a card's run again adds to its list on a main that moved (listcmd(): MAINFROM is the commit its list was
 # tested on): the ones .conveyor/test-links.json gives under "main:<file>" for each <file> main changed since, those
 # still there, each run whole. A file main changed whose tests no change of the card selects (the pack's map, whose own
-# tests run when main changes it) would otherwise never run on a list of one-file runs.
-mainlinks() { # <worktree> <the commit last tested on>
+# tests run when main changes it) would otherwise never run on a list of one-file runs. With key: `<file><TAB>main:<file>` lines.
+mainlinks() { # <worktree> <the commit last tested on> [key]
   git -C "$1" -c core.quotePath=false diff --name-only --no-renames "$2" HEAD -- 2>/dev/null \
-    | jq -Rr --slurpfile m <(cat "$1/.conveyor/test-links.json" 2>/dev/null || echo '{}') '$m[0]["main:" + .] | arrays[] | strings' 2>/dev/null \
-    | sort -u | while IFS= read -r f; do [ ! -f "$1/$f" ] || printf '%s\n' "$f"; done
+    | jq -Rr --arg key "${3:-}" --slurpfile m <(cat "$1/.conveyor/test-links.json" 2>/dev/null || echo '{}') '("main:" + .) as $p | $m[0][$p] | arrays[] | strings | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
+    | sort -u | while IFS=$'\t' read -r f k; do [ ! -f "$1/$f" ] || printf '%s\n' "$f${k:+$'\t'$k}"; done
 }
 # <worktree>'s .conveyor/test-links.json, on one line, less each link the last passes rule out (#1829). A link names a
 # test file for each file of the landing that broke it, whatever the test reads, and a pass in $TESTCACHE names the
@@ -689,16 +689,16 @@ linkslive() { # <worktree>
 # testcountrunner.test.sh#casefnclash, the one check of a function name that two case files define; the owner,
 # 2026-11-27), and to a file it links too: bug, a change to only one other case of testcountrunner.test.sh ran that
 # case alone, not t_casefnclash, so a function name the change added that another case file defines was not checked.
-# With all, each link the file holds; else only the links linkslive() keeps.
-linksto() { # <worktree> [all]
-  jq -Rr --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') '. as $k | $m[0] | objects | to_entries[]
+# With all, each link the file holds; else only the links linkslive() keeps. With key: `<link><TAB><its key>` lines (cardlist.sh listreasons()).
+linksto() { # <worktree> [all] [key]
+  jq -Rr --arg key "${3:-}" --slurpfile m <(if [ "${2:-}" = all ]; then cat "$1/.conveyor/test-links.json"; else linkslive "$1" | grep .; fi 2>/dev/null || echo '{}') '. as $k | $m[0] | objects | to_entries[]
     | .key as $p | select($p == $k or (($p | contains("*")) and ($k | test("^" + ($p | gsub("(?<c>[.+?^${}()|\\[\\]\\\\])"; "\\\(.c)") | gsub("\\*"; "[^/]*")) + "$"))))
-    | .value | arrays[] | strings | select(. != $k or $p != $k)' 2>/dev/null \
-    | sort -u | while IFS= read -r f; do
+    | .value | arrays[] | strings | select(. != $k or $p != $k) | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
+    | sort -u | while IFS=$'\t' read -r f k; do
         [ -n "$f" ] && [ -f "$1/${f%%#*}" ] || continue
         [[ $f != *'#'* || ${f#*#} =~ ^[A-Za-z0-9_-]+$ ]] \
           || { printf '.conveyor/test-links.json: the link %s is no <file>#<case>, the case of letters, digits, _ and -\n' "$f" >&2; continue; }
-        printf '%s\n' "$f"
+        printf '%s\n' "$f${k:+$'\t'$k}"
       done
 }
 # The test files .conveyor/test-links.json links to each file the staged change in <worktree> touches, a test file or

@@ -1054,7 +1054,13 @@ Then the files that failed most recently run. A change with no linked test file 
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
 line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map" or "name", "age": <commits>}` (`age`, the
-commits the made test map is behind, only with one). The Board shows it with the test step (`changed: 7 files (map)
+commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
+reason it is on the list. The reason is `own` (a test file of the change), `link:<key>` (the key in
+`.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
+`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<src>`
+(the test map gives it to `<src>`; with no map entry, `<src>` is the first changed file that is not a test file) or
+`rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
+given. The Board shows it with the test step (`changed: 7 files (map)
 · map 12 commits old`, `changed: 7 files (by name)`); `/units` shows `changed: 7 files`. Before each push, the loop
 runs the test files the test map and the links give each landing since the last push, each alone, once a commit,
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,

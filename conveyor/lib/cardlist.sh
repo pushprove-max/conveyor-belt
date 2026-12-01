@@ -11,14 +11,14 @@
 # file the changed-tests command says a run would start with no case, which is not listed: testlist.sh nocaseask(), #1829;
 # sharedRead, [<file>], names each file of the change that most tests read, for which no test file was listed by its last pass: readersin()). <worktree>.testlist says which: {mode:
 # "changed", files: <count>, by: "own", "map" or "name", age: the commits the made test map is behind (only with
-# one)}. A list of none runs nothing (LISTNONE set; the list, {mode: "changed", files: 0, by, why}, says so). With no
+# one), reasons: why each file is on it (listreasons())}. A list of none runs nothing (LISTNONE set; the list, {mode: "changed", files: 0, by, why}, says so). With no
 # test.fileCommand set, Conveyor's own runner runs each file (testlist.sh ownrunner()); when it has none for one of them, nothing
 # runs, <worktree>.stop says why (NORUNNER) and it fails. TEST_GIVEN is how many files it got (watch() stops a run that
 # reports more: tests()). <report args> (reportask() files) go after the command, before each file's path. TEST_FAST is
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED='' capd=0
+  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED='' capd=0
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -93,7 +93,9 @@ listcmd() { # <worktree> [report args]
   # command brought each file back (CAPLEFT 0): bug, a change to foreman.sh alone ran its 9 linked files with no note.
   # A test runner the change touches (TESTRUNNERS) is on no list: notTests says why.
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
-  jq -cn --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end
+  # Why each file is on the list (listreasons(): reasons); failsleft() (lib/testlist.sh) adds rerun:<case>.
+  rs={}; [ ${#fs[@]} = 0 ] || rs=$(listreasons "$1") || return 1
+  jq -cn --argjson rs "$rs" --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end + if $n == 0 then {} else {reasons: $rs} end
     + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} elif $cd > 0 then {why: $c} else {} end
     + ([$cs | split("\n")[] | select(. != "") | split("\t") | {file: .[0], case: .[1]}] | if . == [] then {} else {cases: ., why: $c} end)
     + ([$rn | split("\n")[] | select(. != "") | {file: ., why: $rf}] | if . == [] then {} else {notTests: .} end)
@@ -210,4 +212,44 @@ alsoin() { # <worktree>
     l=$(awk -F'\t' -v f="$f" '$1 == f' <<<"$ALSOADD")
     grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$l" || ALSOCASES+=$l$'\n'
   done < <(cut -f1 <<<"$ALSOADD" | LC_ALL=C sort -u | testpaths)
+}
+# listreasons <worktree>: why each file of the list (fs, listcmd()'s) is on it, the list's reasons, {<file>: <reason>},
+# the first of these that holds: own, a test file of the change's own (own); link:<key>, the key of
+# .conveyor/test-links.json that links it, or one of its cases, to a file the change touches (linksto()), or main:<file>
+# to a file main changed (mainlinks(), MAINFROM); reader:<src>, its last pass read <src>, a file the change touches
+# (READADD, readersin()): the first file of the change that selects it as readersin() does (cachereaders()); also, the changed-tests
+# command named it (ALSOFILES, alsoin()); else cov:<src>, the selection of the change (testsel(), selfirst()) gave it:
+# the first changed file the test map gives it to, else the first changed file that is no test file. Bug it fixes: the
+# list gave only a count of files, so a list that ran more than it should could not be read for why.
+listreasons() { # <worktree>
+  local ch c l r rr='' n=0
+  local -A rw=()
+  ch=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null) || return 1
+  # reader:<src>: the first line of the change, as readersin() reads it (lessshared()), whose readers (cachereaders())
+  # hold the file. Bug: the first input of the file's last pass that the change touched was named, a file most tests
+  # read (sharedRead) too, which readersin() rules out: a change to tests/lib.sh and e.txt gave reader:tests/lib.sh.
+  if [ ${#READADD[@]} != 0 ]; then
+    c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) || return 1
+    c=$(lessshared "$1" "$c")
+    while IFS= read -r l && [ "$n" -lt ${#READADD[@]} ]; do
+      [ -n "$l" ] || continue
+      while IFS= read -r r; do
+        [ -n "$r" ] && [ -z "${rw[$r]:-}" ] || continue
+        rw[$r]=1; rr+=$r$'\t'${l#*$'\t'}$'\n'; n=$((n + 1))
+      done < <(cachereaders "$l" "$1" | grep -xF -f <(printf '%s\n' "${READADD[@]}"))
+    done <<<"$c"
+  fi
+  # Each input from a file: the map, or a list of many files, is past the length of one argument. A map that cannot be read is none ($tm[0] null).
+  jq -cn --slurpfile tm <(mapread "$1" 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile fs <(printf '%s\n' "${fs[@]}") --rawfile own <(printf '%s\n' "${own[@]}") \
+    --rawfile ch <(printf '%s\n' "$ch") --rawfile ct <(testpaths <<<"$ch") --rawfile rd <(printf '%s\n' "${READADD[@]}") --rawfile al <(printf '%s\n' "${ALSOFILES[@]}") \
+    --rawfile lk <(linksto "$1" '' key <<<"$ch"; [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM" key) \
+    --rawfile tc <(printf '%s' "$rr") \
+    'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
+    | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al
+    | (reduce ($lk | ls[] | split("\t")) as $l ({}; .[$l[0] | split("#")[0]] //= "link:" + $l[1])) as $lk
+    | (reduce ($tc | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $tc
+    | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $lk[$f] then $lk[$f]
+        elif $rd[$f] then "reader:" + ($tc[$f] // $ch[0])
+        elif $al[$f] then "also"
+        else "cov:" + ([$ch[] | select(($tm.sources[.] // []) | index([$f]))] + [$ch[] | select($ct[.] | not)] + $ch)[0] end)}] | from_entries'
 }

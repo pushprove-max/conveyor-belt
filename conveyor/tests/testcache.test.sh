@@ -242,9 +242,9 @@ t_testcachealso() {
   cachelistsetup l1.test.sh l2.test.sh d.md sel.sh
   tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh"'
   echo two >> "$w/d.md" && git -C "$w" add -A || fail "the card's change could not be staged"
-  LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"; printf "%s" "$TEST_CASES" > "$T/$CASE/cs"; jq -c "[.files, .cases, .why]" "$wt.testlist" > "$T/$CASE/rec"'
+  LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"; printf "%s" "$TEST_CASES" > "$T/$CASE/cs"; jq -c "[.files, .cases, .why, .reasons]" "$wt.testlist" > "$T/$CASE/rec"'
   [ "$(tr ' ' '\n' < "$T/$CASE/got" | sort | paste -sd ' ' -)" = "l1.test.sh l2.test.sh" ] && [ "$(cat "$T/$CASE/cs")" = $'l1.test.sh\tca' ] \
-    && [ "$(cat "$T/$CASE/rec")" = '[2,[{"file":"l1.test.sh","case":"ca"}],"the card ran 2 test files that the test command names for the change"]' ] \
+    && [ "$(cat "$T/$CASE/rec")" = '[2,[{"file":"l1.test.sh","case":"ca"}],"the card ran 2 test files that the test command names for the change",{"l1.test.sh":"also","l2.test.sh":"also"}]' ] \
     || fail "the list of a change to d.md is not the two files the command names, l1.test.sh with its case ca: $(cat "$T/$CASE/got" "$T/$CASE/cs" "$T/$CASE/rec" "$T/$CASE/run.out" 2>&1)"
   linkset '{"d.md": ["l1.test.sh"]}'; cp "$R/.conveyor/test-links.json" "$w/.conveyor/test-links.json"
   git -C "$w" reset -q && git -C "$w" add -f .conveyor/test-links.json && git -C "$w" commit -qm links && git -C "$w" add -A || fail "the card's links could not be set"
@@ -267,9 +267,10 @@ t_testcachemainnocase() {
   at=$(git -C "$R" rev-parse HEAD); echo two >> "$R/m.txt"; cachelistsetup m.txt
   tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh"'
   echo two >> "$w/d.md" && git -C "$w" add -A || fail "the card's change could not be staged"
-  LASTPASS=$'z.test.sh\tz.txt' cachelistrun "MAINFROM=$at"' listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"'
+  LASTPASS=$'z.test.sh\tz.txt' cachelistrun "MAINFROM=$at"' listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"; jq -c .reasons "$wt.testlist" > "$T/$CASE/rs"'
   [ "$(tr ' ' '\n' < "$T/$CASE/got" | sort | paste -sd ' ' -)" = "l1.test.sh m.test.sh" ] \
-    || fail "after main changed m.txt, the list is not l1.test.sh and m.test.sh: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+    && [ "$(cat "$T/$CASE/rs")" = '{"l1.test.sh":"link:d.md","m.test.sh":"link:main:m.txt"}' ] \
+    || fail "after main changed m.txt, the list is not l1.test.sh and m.test.sh, with the keys d.md and main:m.txt as their reasons: $(cat "$T/$CASE/got" "$T/$CASE/rs" "$T/$CASE/run.out" 2>&1)"
   touch "$T/$CASE/cards/nocase-on"
   LASTPASS=$'z.test.sh\tz.txt' cachelistrun "MAINFROM=$at"' listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got2"; jq -c .noCase "$wt.testlist" > "$T/$CASE/nc"'
   [ "$(cat "$T/$CASE/got2")" = l1.test.sh ] && [ "$(cat "$T/$CASE/nc")" = '["m.test.sh"]' ] \
@@ -288,9 +289,11 @@ t_testcacheshared() {
     '{"area": "a", "test": "a.test.sh"}' > "$R/areas.json"
   cachelistsetup a.test.sh b.test.sh c.test.sh tests/lib.sh a.txt e.txt areas.json; tune '.test.map = "areas.json"'
   echo two >> "$w/tests/lib.sh" && echo two >> "$w/e.txt" && git -C "$w" add -A || fail "the card's change could not be staged"
-  LASTPASS=$lp cachelistrun 'listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"; jq -c "[.files, .sharedRead, .why]" "$wt.testlist" > "$T/$CASE/rec"'
+  LASTPASS=$lp cachelistrun 'listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"; jq -c "[.files, .sharedRead, .why, .reasons]" "$wt.testlist" > "$T/$CASE/rec"'
+  # The reason names e.txt, the file that selected c.test.sh: bug, it named tests/lib.sh, the first input of its pass,
+  # which most tests read and so selects nothing (listreasons()).
   [ "$(cat "$T/$CASE/got")" = c.test.sh ] \
-    && [ "$(cat "$T/$CASE/rec")" = '[1,["tests/lib.sh"],"The change touches tests/lib.sh, which most tests read: no test file ran only because its last pass read such a file, and the whole-suite run of the release covers that change."]' ] \
+    && [ "$(cat "$T/$CASE/rec")" = '[1,["tests/lib.sh"],"The change touches tests/lib.sh, which most tests read: no test file ran only because its last pass read such a file, and the whole-suite run of the release covers that change.",{"c.test.sh":"reader:e.txt"}]' ] \
     || fail "a change to tests/lib.sh and e.txt did not list c.test.sh alone, with tests/lib.sh named as left to the release: $(cat "$T/$CASE/got" "$T/$CASE/rec" "$T/$CASE/run.out" 2>&1)"
   git -C "$w" reset -q && git -C "$w" checkout -q e.txt && git -C "$w" add -A || fail "the card's change could not be made tests/lib.sh alone"
   LASTPASS=$lp cachelistrun 'listcmd "$wt" && echo "[$TEST_FILES]" > "$T/$CASE/got2"; jq -c "[.files, .sharedRead]" "$wt.testlist" > "$T/$CASE/rec2"'
@@ -370,9 +373,12 @@ t_testcachecap() {
   setup '[]'
   local i ls=()
   for i in 0 1 2 3 4 5 6 7 8 9; do echo x > "$R/l$i.test.sh"; ls+=("l$i.test.sh"); done; echo d > "$R/doc.md"; cachelistsetup "${ls[@]}" doc.md
-  echo two >> "$T/$CASE/cards/c7/doc.md" && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
-  LASTPASS=$'l7.test.sh\tdoc.md' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" '"${ls[*]}"'; }
+  echo two >> "$T/$CASE/cards/c7/doc.md" && echo two >> "$T/$CASE/cards/c7/a.txt" && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
+  LASTPASS=$'l7.test.sh\tdoc.md' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" '"${ls[*]}"'; }; mapread() { echo "{\"sources\": {\"doc.md\": [\"l1.test.sh\"]}}"; }
     listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"'
+  # The reasons (listreasons()): the source the map gives a file to, else the first changed file (a.txt); the file the last pass read, not the first changed one.
+  jq -e '.reasons | .["l1.test.sh"] == "cov:doc.md" and .["l0.test.sh"] == "cov:a.txt" and .["l7.test.sh"] == "reader:doc.md" and length == 6' "$T/$CASE/cards/c7.testlist" > /dev/null \
+    || fail "the reasons of the change to a.txt and doc.md (the map gives doc.md l1.test.sh; l7.test.sh read doc.md) are wrong: $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
   [ "$(cat "$T/$CASE/got" 2>&1)" = "l0.test.sh l1.test.sh l2.test.sh l3.test.sh l4.test.sh l7.test.sh" ] \
     || fail "the list of a change to doc.md is not the five linked files and l7.test.sh, which read doc.md: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   jq -e '.left == 4 and (.why | endswith(" It also ran 1 more of the linked files, because their last pass read a file that the change touches."))' \
@@ -469,7 +475,10 @@ t_testcacheownmap() {
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$T/$CASE/cards/c7/o.test.sh" && echo two >> "$T/$CASE/cards/c7/src.txt" \
     && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
   LASTPASS=$'m6.test.sh\tsrc.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh '"${ms[*]}"'; }
-    listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got"'
+    listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got" && printf "fail\tm5.test.sh\tfive\n" > "$wt.rerun" && failsleft "$wt"'
+  # The list's reasons (listreasons(), failsleft()): bug, the list gave only a count, so why a file ran could not be read.
+  jq -e '.files == 8 and .reasons == ({"o.test.sh": "own", "m6.test.sh": "reader:src.txt", "m5.test.sh": "rerun:five"} + ([range(5) | {key: "m\(.).test.sh", value: "cov:src.txt"}] | from_entries))' \
+    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say why each file ran (own, cov, reader and, for the failed case five of m5.test.sh, rerun): $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
   [ "$(cat "$T/$CASE/got" 2>&1)" = $'o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh m6.test.sh|o.test.sh\tone' ] \
     || fail "the list of a change to o.test.sh's t_one and src.txt (m6.test.sh's last pass read src.txt) is not t_one, five of the seven files the map gives src.txt and m6.test.sh (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first), and 1 more of them past the cap of 5, because its last pass read a file that the change touches"' \
@@ -494,9 +503,15 @@ t_testcachelinkglob() {
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$w/t/a.test.sh" && git -C "$w" add -A || fail "the card's change could not be staged"
   LASTPASS='' cachelistrun 'listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got" \
     && echo t/sub/b.test.sh | linksto "$wt" > "$T/$CASE/sub" && echo conveyor/tests/zz.test.sh | linksto "$SRC/.." > "$T/$CASE/own" \
-    && echo conveyor/tests/testcountrunner.test.sh | linksto "$SRC/.." > "$T/$CASE/self"'
+    && echo conveyor/tests/testcountrunner.test.sh | linksto "$SRC/.." > "$T/$CASE/self" && jq -c .reasons "$wt.testlist" > "$T/$CASE/rs" \
+    && echo "{\"t/*.test.sh\": [\"t/x.test.sh#two\"]}" > "$wt/.conveyor/test-links.json" && listcmd "$wt" && jq -c "[.reasons, .cases]" "$wt.testlist" > "$T/$CASE/rs2"
+    git -C "$wt" checkout -q -- .conveyor/test-links.json'
   [ "$(cat "$T/$CASE/got" 2>&1)" = $'t/a.test.sh t/x.test.sh|t/a.test.sh\tone' ] \
     || fail "a change to t_one of t/a.test.sh did not run t_one and t/x.test.sh, which t/*.test.sh links, whole (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+  # The list's reasons name the links' key, for a whole file and for a case (listreasons()).
+  [ "$(cat "$T/$CASE/rs" 2>&1)" = '{"t/a.test.sh":"own","t/x.test.sh":"link:t/*.test.sh"}' ] \
+    && [ "$(cat "$T/$CASE/rs2" 2>&1)" = '[{"t/a.test.sh":"own","t/x.test.sh":"link:t/*.test.sh"},[{"file":"t/a.test.sh","case":"one"},{"file":"t/x.test.sh","case":"two"}]]' ] \
+    || fail "the list does not say t/x.test.sh ran for the key t/*.test.sh, linked whole and then by its case two: $(cat "$T/$CASE/rs" "$T/$CASE/rs2" "$T/$CASE/run.out" 2>&1)"
   [ ! -s "$T/$CASE/sub" ] || fail "t/sub/b.test.sh, in a folder below t/, matched t/*.test.sh: $(cat "$T/$CASE/sub")"
   [ "$(cat "$T/$CASE/own" 2>&1)" = conveyor/tests/testcountrunner.test.sh#casefnclash ] \
     || fail "this repository's links do not bring only the case casefnclash of testcountrunner.test.sh for a change to a case file: '$(cat "$T/$CASE/own" 2>&1)'"
