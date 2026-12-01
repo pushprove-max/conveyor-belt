@@ -97,8 +97,8 @@ the note under **Pause all projects** say what the button does, at each width.
   of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
-  The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the Actions tab of the
-  `/units` pane in Claude Code ([The Actions tab](units.md#the-actions-tab)).
+  The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
+  `/units` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.

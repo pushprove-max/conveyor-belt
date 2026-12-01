@@ -2,7 +2,7 @@
 
 The plugin's `hooks/units.tsx` (registered by `hooks/index.tsx`, the hooks module `hooks/hooks.json` names under `modules`) shows Conveyor's board in
 two places: `/units` and a side pane (`Conveyor`). With the pane on, a toast also shows when a card newly needs you or
-lands. The pane sends the actions you press on its Actions tab, and writes no file. It comes with the plugin: there
+lands. The pane sends the actions you press on its actions tab, and writes no file. It comes with the plugin: there
 is nothing else to install.
 
 It registers nothing outside a checkout with Conveyor's project settings (`.conveyor/project.json` in the main
@@ -259,11 +259,11 @@ A word wider than the pane breaks between whole characters.
   lines: `ON BELT` and `READY` on the first, `WAITING` and `NEEDS YOU` on the second. `NEEDS YOU` is not cut off.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
-- **The tabs**, under the count band: `Board` and `Actions`. The pane opens on Board in each session. Click a tab, or
-  press `1` (Board) or `2` (Actions) while the pane has the focus. Each tab has its key after it in dim text. When
-  cards need you, the Actions tab shows how many: `Actions · 1 needs you`, `Actions · 2 need you`. When the two tabs
-  do not fit on one line, each goes on a line of its own. Board shows the parts below. Actions shows the
-  [Actions tab](#the-actions-tab).
+- **The tabs**, under the count band: `Board` and the actions tab. The pane opens on Board in each session. Click a tab, or
+  press `1` (Board) or `2` (the actions tab) while the pane has the focus. Each tab has its key after it in dim text. When
+  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When the two tabs
+  do not fit on one line, each goes on a line of its own. Board shows the parts below. The actions tab shows the
+  parts in [The actions tab](#the-actions-tab).
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
@@ -341,14 +341,12 @@ A section with nothing to show has one dim line: `nothing on the belt`, `nothing
 The pane and `/units` write times of day in the form that the Board's **Time** setting gives, or the `time` setting
 ([Settings](#settings)).
 
-### The Actions tab
+### The actions tab
 
-The Actions tab has the actions of the Board's Overview, in three parts. A blank line comes before the title of each
+The actions tab has the actions of the Board's Overview, in three parts. A blank line comes before the title of each
 part:
 
 ```
-[ Board ] 1  Actions · 2 need you  2
-
 CONTROLS
 bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
 every project [ Pause all projects ] a
@@ -419,7 +417,7 @@ take two presses, the Undo of each action and its key:
   the build machine. When the action takes the card off the list (Hold, Queue or Close), its line stays with its
   answer and its `[ Undo ]`.
 
-The keys work only on the Actions tab, while the pane has the focus, and only for the session's own project: `p`
+The keys work only on the actions tab, while the pane has the focus, and only for the session's own project: `p`
 Pause or Resume, `s` Stop now, `a` Pause all projects, `l` Push landed, `n` Push now, `t` Run full test suite, `g`
 Merge and `u` Undo. Another project's buttons and the buttons of a card take a click. When
 `.claude/dashboard/actions.json` cannot be read, the tab shows a line that names the line of the file that is wrong,

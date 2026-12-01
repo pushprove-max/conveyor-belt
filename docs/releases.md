@@ -407,7 +407,7 @@ the last release run, or, when there is none, on the version in the box. It does
 has its tag. It is off while its request is sent, and while the release step of that version runs. The first click reads
 "Release <version> without tests: click again". A second click within 5 seconds runs `conveyor.sh release-run skip
 <version>`, with you, the Board user, as `<who>`, so the release body names you in its section "Released without the
-test suite". The head of the panel then says "released without the test suite". The `/units` pane's Actions tab
+test suite". The head of the panel then says "released without the test suite". The `/units` pane's actions tab
 offers the same button, with the same two presses, for the version of the last release run, when the Board's
 button for that version is on.
 
