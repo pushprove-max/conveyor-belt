@@ -143,6 +143,26 @@ t_turnnudged() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && [ "$(wc -l < "$T/$CASE/picks")" = 2 ] \
     || fail "a turn woken in the second of its issue read, before it, and again as it read the records after its second pick did not start #2 and #3 and stop: started $(started), $(wc -l < "$T/$CASE/picks" 2>&1) picks; $(cat "$T/$CASE/run.out")"
 }
+# Bug (issue 2095 review): run()'s URG trap must count each wake (nudged), as turnpicks() compares the count with the
+# one at the turn's issue read (ISSUESWOKE). A trap that set nudged=1 ended a fill at the first wake alone: a turn that
+# began after a wake, with no turnwait() to clear it, read ISSUESWOKE=1, and its own wake left nudged at 1. Each turn
+# here gets a real URG, sent to the loop's own shell after its first pick: turn 1 starts #2 and stops, turn 2 (at once,
+# with no wait) starts #3 and stops; #4 and #5 do not start. run() is called whole, with the turn's other steps as
+# stubs: only the real run() sets the trap, and only its next turn shows the count the wake left.
+t_turnwoke() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
+  # The stubs' counter is named apart from run()'s own locals, which would hide it.
+  fx_in 'cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; echo pick >> "$T/$CASE/picks"; realturnpick; r=$?; [ "$(tail -n 2 "$T/$CASE/picks" | tr "\n" " ")" != "turn pick " ] || kill -URG "$BASHPID"; return $r; }
+    twturns=0; turnopen() { twturns=$((twturns + 1)); echo turn >> "$T/$CASE/picks"; [ "$twturns" -le 2 ] || exit 0
+      stdbkeeps; ctl=$(ctl); cap=$(jq .cap <<<"$ctl"); pct="" now=running why="" nopack="" nocli="" mhold="" guard=""; }
+    turncount() { building=$(($(cat "$T/$CASE/started" 2>/dev/null | wc -l) + 1)); inuse=$building RUNNING=$building running=$building; }
+    turnwait() { echo "a turn waited"; }; turnended() { :; }; turnside() { :; }; archiverun() { :; }; runends() { return 1; }; sayself() { :; }; speedretry() { :; }
+    POLL=0 IDLE=0 run "" serve'
+  [ "$(started)" = "2 3 " ] && [ "$(tr '\n' ' ' < "$T/$CASE/picks" 2>&1)" = "turn pick turn pick turn " ] && ! grep -qx 'a turn waited' "$T/$CASE/run.out" \
+    || fail "two turns, each sent a real URG after its first pick, did not each start one card (#2, then #3) and go on to the next turn at once: started $(started); turns and picks: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+}
 # Bug (issue 1874): run() sent a stale result of a later pick (turnpicks() status 2) down the path of a turn that
 # picked nothing, so the loop waited (turnwait(), POLL or IDLE seconds) before the turn that restarts it. It starts
 # the next turn at once. The turn's other steps are stubs: only run()'s choice after turnpicks() is under test, and
