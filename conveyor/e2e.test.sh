@@ -132,11 +132,24 @@ BREAKS=(
   retry 'if git -C "$wt" apply --index "$fromk/$from.patch" 2>/dev/null; then' 'if false; then'
   gate 'git push ${nv:+"$nv"} "$REMOTE" "$sha:refs/heads/$to"' 'git push --no-verify ${nv:+"$nv"} "$REMOTE" "$sha:refs/heads/$to"'
 )
+# A break's engine copy holds only the engine's files that git keeps or would keep (tracked, or new and not ignored),
+# those still on disk: never the ignored conveyor/state/ of the checkout it runs in, which holds the loop's own records
+# and kept work (GBs on a host that runs the loop) and took the copies past the file's temp share.
+mapfile -d '' -t all < <(git -C "$SRC" ls-files -z -co --exclude-standard .)
+files=() main=''
+for f in "${all[@]}"; do
+  [ -e "$SRC/$f" ] || [ -L "$SRC/$f" ] || continue
+  files+=("$f"); [ "$f" != conveyor.sh ] || main=1
+done
+[ -n "$main" ] && [ -f "$SRC/conveyor.sh" ] \
+  || { echo "FAIL: git lists no conveyor.sh in the engine at $SRC, so no break can be planted in a copy of it"; exit 1; }
 ( scenario "$T/engine" "$SRC" ) > "$T/engine.out" 2>&1 &
 for ((i = 0; i < ${#BREAKS[@]}; i += 3)); do
   s=${BREAKS[i]} from=${BREAKS[i + 1]} to=${BREAKS[i + 2]}
   # Planted in the engine file that holds the text: conveyor.sh or one of its parts in lib/.
-  mkdir -p "$T/$s" && cp -R "$SRC" "$T/$s/engine" && f=$(grep -lF -- "$from" "$T/$s/engine/conveyor.sh" "$T/$s/engine"/lib/*.sh | head -n 1)
+  mkdir -p "$T/$s/engine" && tar -C "$SRC" -cf - "${files[@]}" | tar -xf - -C "$T/$s/engine" \
+    || { echo "the break for $s is not planted: the engine at $SRC could not be copied" > "$T/$s.out"; continue; }
+  mapfile -t hits < <(grep -lF -- "$from" "$T/$s/engine/conveyor.sh" "$T/$s/engine"/lib/*.sh); f=${hits[0]:-}
   # A break whose text the engine no longer holds plants nothing: say so, rather than pass on an engine left whole.
   [ -n "$f" ] || { echo "the break for $s is not planted: the engine no longer holds: $from" > "$T/$s.out"; continue; }
   c=$(<"$f"); printf '%s\n' "${c/"$from"/"$to"}" > "$f"
