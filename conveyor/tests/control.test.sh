@@ -46,12 +46,6 @@ t_control() {
   echo '{"cap":3,"model":null,"reviewer":{"model":"x2"}}' > "$C"
   [ "$(loop health | jq -c '[.models, .efforts, .builderCap]')" = '[{"claude":"m","codex":"x2"},{"claude":"medium","codex":"medium"},3]' ] || fail "a record with no seat or effort does not have the seed's: $(loop health)"
   rm "$C"
-  # A seat is a CLI and a model: a model alone, a CLI that is none of the three, a model a CLI would read as an option,
-  # or an effort its CLI does not take is refused.
-  for bad in 'cap 101' 'cap 0' 'cap 08' 'guard 101' 'hold' 'hold x' 'unpin' 'unpin x' 'rules P4=off' 'rules P1=maybe' 'rules push=maybe' 'rules visible=maybe' 'rules lint=maybe' 'rules wholeSuite=on' 'rules split=maybe' 'rules visible=shadow' 'rules pushbatchwhen=0' 'rules pushbatchwhen=101' 'rules pushbatchwhen=24:00' 'rules pushbatchwhen=2:30' 'rules pushbatchtests=whole' 'rules cardusd=-1' 'rules cardusd=0' 'rules cardusd=1.5' 'rules cardusd=' 'rules issueusd=100001' 'pause now' 'frob' 'model claude m bogus' 'model m' 'model nosuch m' 'reviewer m' 'model claude --help' 'reviewer codex x max' 'model default high'; do
-    # shellcheck disable=SC2086
-    out=$(ctl $bad); [ $? = 2 ] && [ ! -e "$C" ] || fail "control $bad was not refused with nothing changed: $out"
-  done
   # Bugs (issue 1894): a word other than on or off set the rule Docs sweeps, or the refusal did not name it; a record
   # written before the rule existed read as on, so the loop filed docs sweep cards nobody turned on.
   out=$(ctl rules docsweeps=maybe); [ $? = 2 ] && [ ! -e "$C" ] && grep -qF '|flakyheld|docsweeps|' <<<"$out" \
@@ -62,34 +56,37 @@ t_control() {
   # Bug: a word other than on or off set the rule Harm batches, or the refusal did not name it.
   out=$(ctl rules harmbatch=maybe); [ $? = 2 ] && [ ! -e "$C" ] && grep -qF '|docsweeps|harmbatch|' <<<"$out" \
     || fail "control rules harmbatch=maybe was not refused with the usage line naming harmbatch: $out"
-  # A default clears the setting, so the seed is in force again.
-  [ "$(ctl cap 9 | jq .cap)" = 9 ] && [ "$(ctl cap off | jq .cap)" = null ] && [ "$(ctl model claude m2 high | jq -c .model)" = '{"cli":"claude","model":"m2","effort":"high"}' ] \
-    && [ "$(ctl model default | jq -c .model)" = null ] && [ "$(ctl reviewer codex x2 low | jq -c .reviewer)" = '{"cli":"codex","model":"x2","effort":"low"}' ] \
-    && [ "$(ctl reviewer default | jq -c .reviewer)" = null ] || fail "a default does not clear the setting: $(cat "$C")"
-  [ "$(ctl cap 9 | jq .cap)" = 9 ] && [ "$(ctl cap 100 | jq .cap)" = 100 ] && [ "$(ctl | jq .cap)" = 100 ] \
-    && [ "$(ctl cap 1 | jq .cap)" = 1 ] && [ "$(ctl guard 50 | jq .guard)" = 50 ] && [ "$(ctl hold 8 6 | jq -c .held)" = '[6,8]' ] && [ "$(ctl release 6 | jq -c .held)" = '[8]' ] \
-    && [ "$(ctl order 9 5 9 | jq -c .order)" = '[9,5]' ] && [ "$(ctl order 9 5 8 | jq -c .order)" = '[9,5,8]' ] && [ "$(ctl unpin 5 6 | jq -c .order)" = '[9,8]' ] \
-    && [ "$(ctl order 9 5 | jq -c .order)" = '[9,5]' ] &&[ "$(ctl rules P1=off area:billing=off followups=off | jq -c .rules)" = '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"serena":[],"never":["area:billing"]}' ] \
-    && [ "$(ctl rules area:billing=on followups=on | jq -c '[.rules.never, .rules.followups]')" = '[[],true]' ] \
-    && [ "$(ctl rules pushbatchwhen=02:30 pushbatchtests=all | jq -c '[.rules.pushbatchwhen, .rules.pushbatchtests]')" = '["02:30","all"]' ] \
-    && [ "$(ctl rules pushbatchwhen=5 | jq -c .rules.pushbatchwhen)" = 5 ] \
-    && [ "$(ctl rules cardusd=5 issueusd=off | jq -c '[.rules.cardusd, .rules.issueusd]')" = '[5,0]' ] && [ "$(ctl rules cardusd=100000 issueusd=1 | jq -c '[.rules.cardusd, .rules.issueusd]')" = '[100000,1]' ] \
-    && [ "$(ctl rules push=on | jq -c '[.rules.push, .rules.never]')" = '[true,[]]' ] && [ "$(ctl | jq .rules.push)" = true ] && [ "$(ctl rules push=off | jq .rules.push)" = false ] \
-    && [ "$(ctl rules foremanissues=off followupissues=off releaseissues=off splitissues=off | jq -c '[.rules.foremanissues, .rules.followupissues, .rules.releaseissues, .rules.splitissues, .rules.never]')" = '[false,false,false,false,[]]' ] \
-    && [ "$(ctl rules foremanissues=on splitissues=on | jq -c '[.rules.foremanissues, .rules.followupissues, .rules.releaseissues, .rules.splitissues]')" = '[true,false,false,true]' ] \
-    && [ "$(ctl flakyheld on | jq -c '[.rules.flakyheld, .rules.never]')" = '[true,[]]' ] && [ "$(ctl flakyheld off | jq .rules.flakyheld)" = false ] \
-    && [ "$(ctl rules flakyheld=on | jq .rules.flakyheld)" = true ] && [ "$(ctl rules flakyheld=off | jq .rules.flakyheld)" = false ] \
-    && [ "$(ctl rules docsweeps=on | jq -c '[.rules.docsweeps, .rules.never]')" = '[true,[]]' ] && [ "$(ctl rules docsweeps=off | jq .rules.docsweeps)" = false ] \
-    && [ "$(ctl rules harmbatch=on | jq -c '[.rules.harmbatch, .rules.never]')" = '[true,[]]' ] && [ "$(ctl rules harmbatch=off | jq .rules.harmbatch)" = false ] \
-    && [ "$(ctl rules lint=off | jq -c '[.rules.lint, .rules.never]')" = '[false,[]]' ] && [ "$(ctl rules lint=on | jq .rules.lint)" = true ] \
-    && [ "$(ctl rules visible=off | jq -c '[.rules.visible, .rules.never]')" = '[false,[]]' ] && [ "$(ctl | jq .rules.visible)" = false ] && [ "$(ctl rules visible=on | jq .rules.visible)" = true ] \
-    && [ "$(ctl rules split=on | jq -c '[.rules.split, .rules.never]')" = '["on",[]]' ] && [ "$(ctl | jq -r .rules.split)" = on ] && [ "$(ctl rules split=off | jq -r .rules.split)" = off ] && [ "$(ctl rules split=shadow | jq -r .rules.split)" = shadow ] \
-    && [ "$(ctl model claude m2 high | jq -c .model)" = '{"cli":"claude","model":"m2","effort":"high"}' ] && [ "$(ctl reviewer codex x2 low | jq -c .reviewer)" = '{"cli":"codex","model":"x2","effort":"low"}' ] \
-    && [ "$(ctl reviewer codex x2 medium | jq -c .reviewer)" = '{"cli":"codex","model":"x2","effort":"medium"}' ] && [ "$(ctl model claude m | jq -c .model)" = '{"cli":"claude","model":"m","effort":null}' ] \
-    && [ "$(ctl model claude m2 | jq -c .model)" = '{"cli":"claude","model":"m2","effort":null}' ] && [ "$(ctl model claude m2 high | jq -c .model)" = '{"cli":"claude","model":"m2","effort":"high"}' ] \
-    && [ "$(ctl pause | jq -r .mode)" = pause ] && [ "$(ctl stop | jq -r .mode)" = stop ] && [ "$(ctl resume | jq -r .mode)" = run ] \
-    && [ "$(ctl guard off | jq .guard)" = null ] && [ "$(ctl cap 5 | jq .cap)" = 5 ] \
-    || fail "an action did not change the record as asked: $(cat "$C")"
+  # The refusals and the valid actions one after another: each a direct call of control() (lib/control.sh) under the
+  # lock, as `loop control` makes it, all in one engine shell (fx_in), as a CLI start for each costs more than the check.
+  # A seat is a CLI and a model: a model alone, a CLI that is none of the three, a model a CLI would read as an option,
+  # or an effort its CLI does not take is refused.
+  local bad=('cap 101' 'cap 0' 'cap 08' 'guard 101' 'hold' 'hold x' 'unpin' 'unpin x' 'rules P4=off' 'rules P1=maybe' 'rules push=maybe' 'rules visible=maybe' 'rules lint=maybe' 'rules wholeSuite=on' 'rules split=maybe' 'rules visible=shadow' 'rules pushbatchwhen=0' 'rules pushbatchwhen=101' 'rules pushbatchwhen=24:00' 'rules pushbatchwhen=2:30' 'rules pushbatchtests=whole' 'rules cardusd=-1' 'rules cardusd=0' 'rules cardusd=1.5' 'rules cardusd=' 'rules issueusd=100001' 'pause now' 'frob' 'model claude m bogus' 'model m' 'model nosuch m' 'reviewer m' 'model claude --help' 'reviewer codex x max' 'model default high')
+  # Each action ('' reads the record), a jq filter of the record it prints and what that must be, in order: a clear (a
+  # default clears the setting, so the seed is in force again), then the changes, each on the record the one before left.
+  local clear=('cap 9' .cap 9 'cap off' .cap null 'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' 'model default' .model null 'reviewer codex x2 low' .reviewer '{"cli":"codex","model":"x2","effort":"low"}' 'reviewer default' .reviewer null)
+  local mut=('cap 9' .cap 9 'cap 100' .cap 100 '' .cap 100 'cap 1' .cap 1 'guard 50' .guard 50 'hold 8 6' .held '[6,8]' 'release 6' .held '[8]' 'order 9 5 9' .order '[9,5]' 'order 9 5 8' .order '[9,5,8]' 'unpin 5 6' .order '[9,8]' 'order 9 5' .order '[9,5]'
+    'rules P1=off area:billing=off followups=off' .rules '{"P0":true,"P1":false,"P2":true,"P3":true,"followups":false,"push":false,"visible":false,"split":"on","pick":"off","lint":true,"testissues":true,"foremanissues":true,"followupissues":true,"releaseissues":true,"splitissues":true,"healsdays":30,"followupdepth":3,"cardusd":10,"issueusd":25,"dayusd":0,"failfast":true,"teststeponly":false,"testskip":false,"teststep":"on","pushbatch":false,"pushbatchwhen":2,"pushbatchtests":"linked","flakyheld":false,"docsweeps":false,"harmbatch":false,"serena":[],"never":["area:billing"]}'
+    'rules area:billing=on followups=on' '[.rules.never, .rules.followups]' '[[],true]' 'rules pushbatchwhen=02:30 pushbatchtests=all' '[.rules.pushbatchwhen, .rules.pushbatchtests]' '["02:30","all"]' 'rules pushbatchwhen=5' .rules.pushbatchwhen 5
+    'rules cardusd=5 issueusd=off' '[.rules.cardusd, .rules.issueusd]' '[5,0]' 'rules cardusd=100000 issueusd=1' '[.rules.cardusd, .rules.issueusd]' '[100000,1]' 'rules push=on' '[.rules.push, .rules.never]' '[true,[]]' '' .rules.push true 'rules push=off' .rules.push false
+    'rules foremanissues=off followupissues=off releaseissues=off splitissues=off' '[.rules.foremanissues, .rules.followupissues, .rules.releaseissues, .rules.splitissues, .rules.never]' '[false,false,false,false,[]]' 'rules foremanissues=on splitissues=on' '[.rules.foremanissues, .rules.followupissues, .rules.releaseissues, .rules.splitissues]' '[true,false,false,true]'
+    'flakyheld on' '[.rules.flakyheld, .rules.never]' '[true,[]]' 'flakyheld off' .rules.flakyheld false 'rules flakyheld=on' .rules.flakyheld true 'rules flakyheld=off' .rules.flakyheld false
+    'rules docsweeps=on' '[.rules.docsweeps, .rules.never]' '[true,[]]' 'rules docsweeps=off' .rules.docsweeps false 'rules harmbatch=on' '[.rules.harmbatch, .rules.never]' '[true,[]]' 'rules harmbatch=off' .rules.harmbatch false 'rules lint=off' '[.rules.lint, .rules.never]' '[false,[]]' 'rules lint=on' .rules.lint true
+    'rules visible=off' '[.rules.visible, .rules.never]' '[false,[]]' '' .rules.visible false 'rules visible=on' .rules.visible true 'rules split=on' '[.rules.split, .rules.never]' '["on",[]]' '' .rules.split '"on"' 'rules split=off' .rules.split '"off"' 'rules split=shadow' .rules.split '"shadow"'
+    'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' 'reviewer codex x2 low' .reviewer '{"cli":"codex","model":"x2","effort":"low"}' 'reviewer codex x2 medium' .reviewer '{"cli":"codex","model":"x2","effort":"medium"}' 'model claude m' .model '{"cli":"claude","model":"m","effort":null}'
+    'model claude m2' .model '{"cli":"claude","model":"m2","effort":null}' 'model claude m2 high' .model '{"cli":"claude","model":"m2","effort":"high"}' pause .mode '"pause"' stop .mode '"stop"' resume .mode '"run"')
+  declare -p bad clear mut > "$T/$CASE/actions.sh"
+  # Each line it prints names the action that did not do as asked; its last line, the count of actions run, says the batch ran whole.
+  fx_in '. "$T/$CASE/actions.sh" || exit 9; n=0
+    for a in "${bad[@]}"; do out=$(locked control $a 2>&1); rc=$?; n=$((n + 1))
+      [ "$rc" = 2 ] && [ ! -e "$CONTROL" ] || echo "bad: control $a, exit $rc, record $(cat "$CONTROL" 2>&1): $out"; done
+    for g in clear mut; do declare -n l=$g; set -- "${l[@]}"; unset -n l
+      while [ $# -ge 3 ]; do got=$(locked control $1 | jq -c "$2"); n=$((n + 1)); [ "$got" = "$3" ] || echo "$g: control $1 | jq $2: $got, not $3"; shift 3; done; done
+    echo "ran $n"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "ran $(( ${#bad[@]} + (${#clear[@]} + ${#mut[@]}) / 3 ))" ] || fail "the batch of control actions did not run whole (exit $RC): $(cat "$T/$CASE/run.out")"
+  for g in 'bad:an action was not refused with nothing changed' 'clear:a default does not clear the setting' 'mut:an action did not change the record as asked'; do
+    ! grep -q "^${g%%:*}:" "$T/$CASE/run.out" || fail "${g#*:}: $(grep "^${g%%:*}:" "$T/$CASE/run.out")"; done
+  # The CLI: an action with its arguments, its exit and the record it prints, as the Board and the Foreman call it.
+  [ "$(ctl guard off | jq .guard)" = null ] && [ "$(ctl cap 5 | jq .cap)" = 5 ] || fail "an action did not change the record as asked: $(cat "$C")"
   h=$(loop health)
   [ "$(jq -c '[.models, .efforts, .builderCap]' <<<"$h")" = '[{"claude":"m2","codex":"x2"},{"claude":"high","codex":"medium"},5]' ] || fail "health does not name the models in force: $h"
   # Each value in force and its home (plan section 6).
@@ -289,7 +286,7 @@ t_heldclose() {
 # the new key when it writes the record, so the newer engine loses its setting.
 t_controlnewkey() {
   local CTL0 r; CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
   r=$(jq -c '.later = {cli: "codex"} | .rules.later = "on"' <<<"$CTL0")
   [ "$(ctlcheck <<<"$r" | jq -c '[.later, .rules.later]')" = '[{"cli":"codex"},"on"]' ] \
     || fail "a whole record with keys this copy does not know was refused, or the keys were not passed through"
@@ -312,7 +309,7 @@ t_controlkept() {
   # shellcheck disable=SC2034 # CTL_K and HERE are read by ctlread, run by the eval
   local CTL0 CTL_K=() CTL_V CONTROL=$T/$CASE/control.json HERE=$SRC
   CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlread() {/,/^}/p; /^ctlcheck() {/,/^}/p; /^notwhole() {/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlread() {/,/^}/p; /^ctlcheck() {/,/^}/p; /^notwhole() {/p' "$SRC/lib/control.sh")"
   mkdir -p "$T/$CASE" && echo '{"cap":2,"judgeOn":false}' > "$CONTROL"
   ctlread || fail "a record that sets cap and judgeOn alone did not read"
   [ "$(jq -c '[.cap, .judgeOn, .guard, .model, .reviewer, .judge, .rules.visible, .rules.push, .rules.split, .depGuard, .start]' <<<"$CTL_V")" \
@@ -383,7 +380,7 @@ t_controlonboarded() {
 # runs on every slot of the machine; a value that is no whole number from 1 reads, and the suite is given it.
 t_controlatonce() {
   local CTL0 v; CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
   [ "$(ctlcheck <<<'{}' | jq .suiteAtOnce)" = 2 ] || fail "a record with no suiteAtOnce does not read 2: $(ctlcheck <<<'{}' | jq .suiteAtOnce)"
   [ "$(ctlcheck <<<'{"suiteAtOnce":4}' | jq .suiteAtOnce)" = 4 ] || fail "the record {\"suiteAtOnce\":4} did not keep its 4"
   for v in 0 -1 1.5 '"2"' null; do
@@ -397,7 +394,7 @@ t_controlatonce() {
 # refuses another of them, or a limit it refuses changes a record that exists.
 t_controlusd() {
   local CTL0 v k before; CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
   [ "$(ctlcheck <<<'{}' | jq -c '[.rules.cardusd, .rules.issueusd]')" = '[10,25]' ] || fail "a record with no dollar limits does not read 10 and 25: $(ctlcheck <<<'{}' | jq -c .rules)"
   [ "$(ctlcheck <<<'{"rules":{"cardusd":0,"issueusd":100000}}' | jq -c '[.rules.cardusd, .rules.issueusd]')" = '[0,100000]' ] || fail "a record with the limits 0 and 100000 did not keep them"
   for k in cardusd issueusd; do
@@ -434,7 +431,7 @@ t_controlatoncerule() {
 # no suiteMode reads anything but serial, so other projects' releases change; a stored word that is no mode is read.
 t_controlsuitemode() {
   local v out CTL0; CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
   [ "$(ctlcheck <<<'{}' | jq -r .suiteMode)" = serial ] || fail "a record with no suiteMode does not read serial: $(ctlcheck <<<'{}' | jq -c .suiteMode)"
   for v in '"mixed"' null 1 '"Parallel"'; do
     ! ctlcheck <<<"{\"suiteMode\":$v}" >/dev/null || fail "the record {\"suiteMode\":$v} was read, though $v is no mode"
@@ -455,7 +452,7 @@ t_controlsuitemode() {
 # here) or a folder the box cannot place; a refusal changed the record.
 t_controlsuitemachine() {
   local CTL0 a out; CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
   [ "$(ctlcheck <<<'{}' | jq -c .suiteMachine)" = '{"kind":"local"}' ] || fail "a record with no suiteMachine does not read this machine: $(ctlcheck <<<'{}' | jq -c .suiteMachine)"
   for a in '{"kind":"ssh","target":"-oProxyCommand=x","dir":"~"}' '{"kind":"ssh","target":"h","dir":"rel"}' '{"kind":"ssh","target":"h"}' '{"kind":"box"}' '{"kind":"local","target":"h"}'; do
     ! ctlcheck <<<"{\"suiteMachine\":$a}" >/dev/null || fail "the record {\"suiteMachine\":$a} was read"
