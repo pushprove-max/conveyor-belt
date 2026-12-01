@@ -774,7 +774,7 @@ testonce() { # <worktree> <cmd>
     CONVEYOR_TEST_TIME=$HERE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?
-  kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait"
+  kill $clock 2>/dev/null; wait $clock 2>/dev/null; rm -f "$1.turnwait" "$1.gitconfig" # the run's git config (testgit()), with its run ended, whatever its exit
   reported "$1" "$t0"
   # timeout made the command a process group of its own ($pid): a process left of it that closed the slot's
   # descriptor still keeps the slot (slot_left).

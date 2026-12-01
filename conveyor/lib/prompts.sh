@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 . "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
-. "$HERE/lib/areas.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea())
+. "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview())
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
 # lib/paths.sh; not OWNERS, the test files' jq in lib/testfiles.sh), and what is
 # made of them, of the product paths, of the test files' globs (tests.patterns) and of review.proof: PRODUCT, TESTRX,
-# TESTGLOBS, YES, LINTYES, REVIEW and REVIEWOFF. Read at the start of every
+# TESTGLOBS, YES, LINTYES, REVIEW and REVIEWOFF; and review.trustPaths as it is (TRUSTPATHS, lib/trust.sh). Read at the start of every
 # command that uses them and again at every turn of the loop, so a pack a card changed counts from the next turn; a
 # pack that fails the check fails that command, or holds that turn's push and pick.
 # BUILT is built and merged, open until the owner deploys it: such an issue looks like work not started, so it
@@ -31,7 +31,7 @@ names() {
   [ "$pj" = "$NAMED_PJ" ] || NAMED=''
   [ -z "$NAMED" ] || return 0
   packget remote REMOTE defaultBranch BRANCH owner.name OWNER owners PACKOWNERS labels.built BUILT labels.followup FOLLOWUP labels.type TYPE \
-      labels.areaPrefix AREA labels.priorities PRIOS labels.nonProductAreas NONPRODUCT labels.areaPaths AREAPATHS productPaths p review.proof r tests.patterns t \
+      labels.areaPrefix AREA labels.priorities PRIOS labels.nonProductAreas NONPRODUCT labels.areaPaths AREAPATHS productPaths p review.proof r review.trustPaths TRUSTPATHS tests.patterns t \
     && mapfile -d '' -t x < <(jq -nj --argjson t "$t" "$GLOBRX"'input as $p | input as $pk | $p
       | (map(rx) | "^(" + join("|") + ")"), join(", "), ($t | globsrx), ($t | join(", ")), ($pk.tests.patterns | if type == "array" then "1" else "" end)
       | . + "\u0000"' <<<"$p"$'\n'"$PACK_T") \

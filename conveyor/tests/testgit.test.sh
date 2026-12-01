@@ -31,8 +31,11 @@ gitrun() { # <fsync>
 # Bug it catches: a test run used the user's own git config, so each commit a test made flushed to disk (and a test
 # that made many repositories waited on it and on automatic gc), and a user who signs commits had each test commit
 # ask for a key. The run gets its own config, which still keeps the user's email.
+# Bug it catches too: the run's config, <worktree>.gitconfig, outlived the run, so each card that ran tests left it in
+# the cards folder.
 t_testgitoff() {
   gitrun ''
+  [ ! -e "$T/$CASE/wt.gitconfig" ] || fail "testonce $T/$CASE/wt left its test git config $T/$CASE/wt.gitconfig after the run ended"
   [ "$(cat "$T/$CASE/wt.git")" = "none
 0
 false

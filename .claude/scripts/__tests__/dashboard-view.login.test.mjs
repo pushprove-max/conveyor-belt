@@ -11,7 +11,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 // ---- the login page (login.html, login.js) ----
 // Every field labelled; the password, then, when the server asks for it (202), the code step on the same page; a
 // refusal is the server's words in the alert line, focus on the field. The page's title, stylesheet and icon, and no
-// host project's name, are checked on the served page (dashboard-server.test.sh, login_page_uses_the_boards_style).
+// host project's name, are checked on the served page (dashboard-handlers.test.py, login_page_uses_the_boards_style).
 test('the login page: Board style, labelled fields, the code step on the same page, a refusal in the alert line', async () => {
   const dom = new JSDOM(read('login.html'), { url: 'https://dash.test/login', runScripts: 'outside-only' });
   const w = dom.window, d = w.document, byId = (id) => d.getElementById(id);

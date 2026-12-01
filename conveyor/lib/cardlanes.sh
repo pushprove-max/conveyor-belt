@@ -123,6 +123,15 @@ lanefirst() { # [<count>]
   read -r p && p=" $(jq -r '.take | join(" ")' <<<"$p") " || return 1
   while [ "$c" -gt 0 ] && read -r n k; do [[ $p != *" $k "* ]] || { echo "$n"; c=$((c - 1)); }; done
 }
+# The issues the same-file check judges with the lanes narrow (overlap(), lib/pick.sh): lanefirst() <count> of
+# lanequeue()'s lines, from the live queue (upnext()) as the pick reads it, read once: lanequeue() gets that list
+# (UPKEPT, UPKEY). Nothing when no issue is queued, and then the cards with no GitHub issue (testpick()) are not read.
+# shellcheck disable=SC2034 # UPKEY is upnext()'s (lib/pick.sh)
+laneovl() { # <control record> <held> <open issues json> <retried or ""> <count>
+  local UPKEPT UPKEY
+  UPKEPT=$(upnext "$3" "$4") && jq -e 'length > 0' <<<"$UPKEPT" > /dev/null || return 0
+  upkey UPKEY "$3" "$4"; lanequeue "$1" "$2" "$3" "$4" | lanefirst "$5"
+}
 # The main-red fix cards the pick would start ahead of the queue (redpick(), lib/mainred.sh), for the Board's view of
 # the lanes (the snapshot's queue.red): each entry of the main-red record with a case or a push block whose card is not
 # picked yet, or was given back (no line of it in the card records or the ended list), as {title, sha: main's commit}, oldest first. []

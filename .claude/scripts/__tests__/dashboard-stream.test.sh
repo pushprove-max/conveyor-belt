@@ -5,11 +5,17 @@
 # kept in stream.json and published into data.js at once. The page is what the owner reads instead of asking, so: what the
 # host streams is on the page in seconds; a stream that drops is opened again and starts from a whole snapshot; a
 # stream that goes quiet is not taken for a live one; and while the host cannot be reached the page keeps the last
-# board and says it is stale, with when the host was last heard from.
+# board and says it is stale, with when the host was last heard from. And the page server's own feed of data.js to the
+# page (GET /events), over a real TLS socket: behind the login, a snapshot then each changed panel, the whole again on a
+# reconnect, and its end when the device is revoked.
 set -euo pipefail
 # This file's own stat -c is a GNU call: on macOS it runs Homebrew's, as Conveyor's does (portable.sh).
 . "$(dirname "$0")/../../../conveyor/lib/portable.sh"; p_tools
 . "$(dirname "$0")/../../../conveyor/tests/wait.sh"
+# shellcheck source=.conveyor/tests/loadlimit-helper.sh
+. "$(dirname "$0")/../../../.conveyor/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
+# The page server runs on the Board's own virtualenv (conveyor.sh setup fills it), found before a part's HOME is its own.
+BPY=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
 
 SOURCE=$(git rev-parse --show-toplevel)
 FEED=$SOURCE/.claude/scripts/dashboard_stream.py
@@ -21,8 +27,8 @@ fail() { echo "FAIL: $*" >&2; [ -z "${T:-}" ] || [ ! -s "$T/feed.err" ] || sed '
 
 # The feeds below run side by side, each in a part of its own (( fresh <part>; ... ) &): one whose stream drops and
 # fails, one whose host goes quiet and comes back, one whose host file changes, one sent ten changes in a second and
-# one with no change for 30 s (on a fake clock). The file takes the slowest one's
-# time, not their sum.
+# one with no change for 30 s (on a fake clock), and the page server's feed to the page (events). The file takes the
+# slowest one's time, not their sum.
 # fresh <part> -- the part's own folder ($T), host file, ssh stub and kept parts; its feed ($PID) ends when it does, and
 # the stand-in streams it holds open run under a name of its own ($HELD).
 fresh() {
@@ -318,6 +324,76 @@ PY
 pass=$((pass + 2))
 echo "$pass" > "$T/pass"
 ) & started quiet
+
+# GET /events, the page server's live feed of data.js, run for real over TLS: the socket and the stream's life (open,
+# changes as they come, reconnect, the end of a revoked device's feed) cannot be shown through the handler in process.
+# What the route takes and refuses is dashboard-handlers.test.py's.
+( fresh events
+SRV=$SOURCE/.claude/scripts/dashboard_server.py A=$T/auth PW='correct horse battery'
+"$BPY" -c 'import pyotp, segno, cryptography' || fail "events: the Board's virtualenv $BPY lacks its packages: run conveyor.sh setup"
+PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+U=https://127.0.0.1:$PORT CERT=$A/dashboard-tls/cert.pem JAR=$A/jar
+mkdir -p "$A" "$T/config"
+# Every request comes from this machine, which "No login on this device" lets in when it is on: it is off here, so the
+# feed holds the login as every other device meets it.
+export CONVEYOR_DASHBOARD_AUTH=$A/dashboard-auth.json
+echo '{"noLoginHere": false}' > "$CONVEYOR_DASHBOARD_AUTH"
+# The part's own HOME and host file: the owner's real one would name the live host.
+cli() { HOME="$T/home" XDG_CONFIG_HOME="$T/config" "$BPY" "$SRV" "$@"; }
+serve() {
+  HOME="$T/home" XDG_CONFIG_HOME="$T/config" PATH="$BIN:$PATH" CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$T/ws" CONVEYOR_SCRATCH="$T/scratch" \
+    "$BPY" "$SRV" "$PORT" "$OUT" 2>>"$T/server.err" & PID=$!
+  wait_until 'command curl -s --cacert "$CERT" -o /dev/null "$U/login" || ! kill -0 "$PID" 2>/dev/null' || :
+}
+stop() { kill "$PID" 2>/dev/null || :; wait "$PID" 2>/dev/null || :; }
+# login <jar> <label> -- prints the status of max's login on a trusted device.
+login() {
+  command curl -s --cacert "$CERT" -c "$1" -o "$T/login.out" -w '%{http_code}' -X POST -H "Origin: $U" -H 'Content-Type: application/json' \
+    --data-binary "{\"user\":\"max\",\"password\":\"$PW\",\"trust\":true,\"label\":\"$2\"}" "$U/login"
+}
+# dash <updatedAt> <cards> -- a new data.js in the served folder, written whole.
+dash() { printf 'window.DASH = {"updatedAt":"%s","panels":{"belt":{"error":null,"data":{"cards":%s}},"health":{"error":null,"data":{"n":1}}}};\n' "$1" "$2" > "$OUT/.d" && mv "$OUT/.d" "$OUT/data.js"; }
+cli make-cert >/dev/null && printf '%s\n%s\n' "$PW" "$PW" | cli add-user max >/dev/null || fail "events: could not make the certificate and add max"
+dash 2026-11-10T12:00:00Z '[]'
+# The feed's keep-alive is a day away here, so a change that reaches the page was sent as it came, at whatever pace
+# the machine runs.
+CONVEYOR_DASHBOARD_PING=86400 serve
+[ "$(login "$JAR" main-test)" = 200 ] || fail "events: max could not log in: $(cat "$T/login.out") $(cat "$T/server.err")"
+# Without a login the feed is refused, with no part of data.js.
+got=$(command curl -s --cacert "$CERT" -o "$T/ev.out" -w '%{http_code}' --max-time "$(loadlimit 5)" "$U/events" || :)
+[ "$got" = 401 ] && ! grep -q DASH "$T/ev.out" && ! grep -q 'event:' "$T/ev.out" || fail "events_refused_without_login: answered $got '$(head -c 200 "$T/ev.out")'"
+# With one it opens with the whole of data.js and then sends, as data.js changes, the one panel that changed.
+command curl -sN --cacert "$CERT" -b "$JAR" "$U/events" > "$T/ev1" 2>/dev/null & EV=$!
+wait_until 'grep -q "^event: snapshot" "$T/ev1" || ! kill -0 "$EV" 2>/dev/null' || :
+[[ $(grep -A1 '^event: snapshot' "$T/ev1") == *'"updatedAt":"2026-11-10T12:00:00Z"'* ]] || fail "events_open_with_a_snapshot: $(head -c 400 "$T/ev1")"
+dash 2026-11-10T12:00:05Z '[{"card":"c1"}]'
+wait_until 'grep -q "^event: panel" "$T/ev1" || ! kill -0 "$EV" 2>/dev/null' || :
+grep -q '^event: panel' "$T/ev1" || fail "events_send_a_change_as_it_comes: $(cat "$T/ev1")"
+[ "$(grep -A1 '^event: panel' "$T/ev1" | sed -n 's/^data: //p' | jq -sc 'map([.id, .part.data.cards[0].card, .updatedAt])')" = '[["belt","c1","2026-11-10T12:00:05Z"]]' ] \
+  || fail "events_send_only_the_panel_that_changed: $(cat "$T/ev1")"
+kill "$EV" 2>/dev/null || :; wait "$EV" 2>/dev/null || :
+# A page that connects again gets the whole again.
+command curl -sN --cacert "$CERT" -b "$JAR" --max-time "$(loadlimit 2)" "$U/events" > "$T/ev2" 2>/dev/null || :
+[[ $(grep -A1 '^event: snapshot' "$T/ev2") == *'"cards":[{"card":"c1"}]'* ]] || fail "events_reconnect_gets_the_whole_snapshot: $(head -c 400 "$T/ev2")"
+command curl -s --cacert "$CERT" -b "$JAR" -D "$T/evh" -o /dev/null --max-time "$(loadlimit 2)" "$U/events" || :
+grep -qi '^content-type: text/event-stream' "$T/evh" || fail "events_are_server_sent_events: $(cat "$T/evh")"
+pass=$((pass + 6))
+# A revoke also ends a live feed that never goes quiet: data.js changing faster than PING (1 s here) does not
+# keep the revoked page following.
+stop; CONVEYOR_DASHBOARD_PING=1 serve
+[ "$(login "$A/j5" phone-5)" = 200 ] || fail "revoked_device_ends_a_busy_feed: could not log in: $(cat "$T/login.out")"
+command curl -sN --cacert "$CERT" -b "$A/j5" "$U/events" > "$T/ev5" 2>/dev/null & EV=$!
+wait_until 'grep -q "^event: snapshot" "$T/ev5" || ! kill -0 "$EV" 2>/dev/null' || :
+( i=0; while [ -d "$T" ]; do i=$((i + 1)); dash "2026-11-10T13:00:$(printf %02d $((i % 60)))Z" "[{\"card\":\"c$i\"}]"; sleep 0.25; done ) & BUSY=$! # sleep: the pace of the changes that keep the feed busy
+# The feed is busy once a change has reached the page: then the revoke.
+wait_until 'grep -q "^event: panel" "$T/ev5" || ! kill -0 "$EV" 2>/dev/null' || :
+cli revoke "$(cli devices | awk -F'\t' '$2 == "phone-5" {print $1}')" >/dev/null || fail "revoked_device_ends_a_busy_feed: revoke failed"
+# The changes go on for as long as the feed does: it ends only if the revoke ends it, however long that takes here.
+wait_until '! kill -0 "$EV" 2>/dev/null' || { kill "$EV" "$BUSY" 2>/dev/null; fail "revoked_device_ends_a_busy_feed: the feed went on after the revoke"; }
+kill "$BUSY" 2>/dev/null || :; wait "$BUSY" "$EV" 2>/dev/null || :
+pass=$((pass + 1))
+echo "$pass" > "$T/pass"
+) & started events
 
 # Both parts ran to their end (each wrote its pass count last); the file's checks are theirs added up.
 pass=0 bad=()

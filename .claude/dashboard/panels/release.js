@@ -263,8 +263,10 @@
     const mapFailed = mapping && said === 'failed';
     const suite = going && !mapping && !(run.step === 'release-prep' && !(typeof run.sha === 'string' && run.sha)
       && !(run.machine && typeof run.machine === 'object'));
-    // A release made with no suite run (`release-run skip`, its record's skipped) is no pass.
-    const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha && !(cur.skipped && typeof cur.skipped === 'object')
+    // A release made with no suite run (`release-run skip`, its record's skipped) is no pass, and a full test run that
+    // passes later (green) is not its suite: step 2 says Not run.
+    const skipped = !!(cur && cur.ended !== null && cur.skipped && typeof cur.skipped === 'object');
+    const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha && !skipped
       && (cur.state === 'passed' || cur.state === 'released' || (cur.state === 'refused' && cur.step === 'release' && !cur.failed)));
     const failed = failedOf(cur, green, m.head);
     // The suite's machine failed its start, setup or checkout: no test ran (lib/suitehost.sh).
@@ -291,7 +293,7 @@
     // Release reuses a passed release-prep of v on main's head, main not moved since (release-run); else it runs the
     // suite first.
     const reuse = passed && !moved && cur.step === 'release-prep' && cur.state === 'passed';
-    return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, waiting, stoppable, stopOf, notesClosed, chip };
+    return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
   }
 
   // One numbered step: its mark (done, failed, in progress or to do), its name and its one line, then what else.
@@ -567,7 +569,7 @@
       scope.dataset.figure = 'suite-scope';
       s2 = step(h, 'Full suite', s.failed ? 'failed' : s.moved ? 'todo' : 'done', line, scope, modeLine(h, c, false), ...counts(h, c, false), flakyList(h, c),
         s.failed ? fixesList(h, ctx, c, typeof rec.url === 'string' ? rec.url : '') : null, reasonsList(h, why[1]));
-    } else if (green) {
+    } else if (green && !s.skipped) {
       s2 = greenStep(h, ctx, green, s.cur, why[1]);
     } else {
       s2 = step(h, 'Full suite', why[1].length ? 'failed' : 'todo', `Not run on main's head (${short(m.head)})`, reasonsList(h, why[1]));
@@ -591,7 +593,7 @@
       const p = h('p', 'row-meta', suiteSaid);
       p.dataset.figure = 'suite-use';
       s2.append(p);
-    } else if (notes && green && !s.failed) {
+    } else if (notes && green && !s.failed && !s.skipped) {
       suiteSaid = `Uses the full test suite that passed on ${short(green.sha)}`;
       const p = h('p', 'row-meta', suiteSaid);
       p.dataset.figure = 'suite-use';

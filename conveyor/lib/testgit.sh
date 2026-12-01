@@ -5,7 +5,7 @@
 # user's name and email) and then sets core.fsync=none, gc.auto=0, commit.gpgsign=false and
 # advice.detachedHead=false over it, and exports it as GIT_CONFIG_GLOBAL: a test that makes many repositories and
 # commits waits on no disk flush and no automatic gc, and needs no signing key. testonce() (lib/testrun.sh) calls it in
-# the run's subshell, so only the test command gets it, unless CONVEYOR_TEST_GIT_FSYNC=1 is set: then the run keeps the
+# the run's subshell, with <worktree>.gitconfig as <file>, which it removes once the run ends, so only the test command gets it, unless CONVEYOR_TEST_GIT_FSYNC=1 is set: then the run keeps the
 # user's own git config. A file git cannot include is left out: git reads a missing one as empty, and <file> itself
 # would include itself until git stops on its include depth.
 testgit() { # <file>

@@ -88,7 +88,7 @@ t_beforehold() {
 # #7 stays held for the yes before its build, so the held line names it; #9, held only by the owner, goes to the queue,
 # which the held line leaves out (bug: its release showed nowhere), so its own line names it. #11 was held by a label
 # only, never in the record's held: the Board's "Remove the label and queue it" takes the label off, then runs the
-# release with CONVEYOR_UNLABELED (dashboard-server.test.sh checks the Board sends it); bug: that release dated only
+# release with CONVEYOR_UNLABELED (dashboard-handlers-control.test.py checks the Board sends it); bug: that release dated only
 # issues the record held, so #11's showed nowhere.
 t_beforereleased() {
   beforestart

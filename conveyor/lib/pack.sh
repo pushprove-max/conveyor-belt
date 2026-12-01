@@ -17,7 +17,7 @@ SCHEMA=$(cd "$PACKLIB/../schema" && pwd -P)/pack.schema.json; unset PACKLIB
 
 CHECK='
 def KNOWN: ["$schema", "$id", "$comment", "title", "description", "default", "type", "required", "properties",
-  "additionalProperties", "items", "enum", "minimum", "minLength", "minItems", "pattern"];
+  "additionalProperties", "items", "enum", "minimum", "minLength", "minItems", "maxItems", "pattern"];
 # A field the pack held once, and where its setting lives now.
 def MOVED: {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"};
 def is($t): $t == type or ($t == "integer" and type == "number" and . == floor);
@@ -38,6 +38,7 @@ def errs($s; $p):
       # pattern: a regular expression of jq'"'"'s test(), whose $ also matches before a last newline: a schema anchors with \A and \z.
       (if $s.pattern != null and type == "string" and (test($s.pattern) | not) then "\($p): \(tojson) does not match \($s.pattern)" else empty end),
       (if $s.minItems != null and type == "array" and length < $s.minItems then "\($p): fewer than \($s.minItems) items" else empty end),
+      (if $s.maxItems != null and type == "array" and length > $s.maxItems then "\($p): more than \($s.maxItems) items" else empty end),
       (if type == "array" and $s.items != null then to_entries[] | .key as $i | .value | errs($s.items; "\($p)[\($i)]") else empty end),
       (if type == "object" then
          ($s.required // [] | .[] | select(. as $k | $v | has($k) | not) | "\($p).\(.): missing (required)"),

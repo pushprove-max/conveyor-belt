@@ -331,3 +331,112 @@ t_reviewassumed() {
   want+=$(for i in 3 4 5 6 7 8 9 10; do printf '\nAssumed: r%s: why %s' $i $i; done)
   out=$(seen) && [ "$out" = "$want" ] || fail "a fix reply that repeated r1 and added r3 to r11 did not leave the first 10 unique Assumed: lines: $out"
 }
+
+# Bug (#2093): the review of a change that adds a shell call (subprocess) got no security checklist, so an injection,
+# a missing permission check or a check that fails open could land on main unseen; and its review line did not say
+# that the checklist ran (trust), so no count could see how often it runs.
+t_trustprompt() {
+  local a want got t p
+  setup "[$(issue 7 2026-01-01)]"
+  a=$STUB/asked
+  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
+  echo "printf '%s\n' 'import subprocess' 'subprocess.run([\"ls\"])' > run.py" > "$STUB/build"
+  # loop: review() adds the checklist to the instructions the reviewer is handed inside the run, and cardreview() writes the record line; only a real run shows both.
+  echo "$GO" > "$STUB/review.1"; loop run >/dev/null || fail "run exited non-zero"
+  [ -s "$a" ] || fail "the reviewer was asked nothing"
+  want=$(eval "$(sed -n "/^SECURITYCHECK='/,/'\$/p" "$SRC/lib/trust.sh")"; printf '%s' "$SECURITYCHECK")
+  # The checklist sits whole between the last of the twelve checks and the NEW CARD line.
+  t=$(grep -n '^- a test whose assertion passes on the fallback value' "$a" | cut -d: -f1)
+  p=$(grep -n '^A problem outside the issue is one line `NEW CARD: what`' "$a" | cut -d: -f1)
+  [ -n "$t" ] && [ -n "$p" ] && got=$(sed -n "$((t + 1)),$((p - 1))p" "$a") && [ "$got" = "$want" ] \
+    || fail "the review prompt of a change adding subprocess.run to run.py does not hold the security checklist between the checks and the NEW CARD line: $(sed -n "${t:-1},${p:-1}p" "$a")"
+  recok "$ST/cards.jsonl" "the review with the security checklist"
+  [ "$(st 'select(.step == "review") | .trust')" = true ] || fail "the review line of a change adding subprocess.run to run.py lacks trust: true: $(st 'select(.step == "review")')"
+}
+
+# Bugs (#2093): a change to a file the pack names as a trust boundary (review.trustPaths) got no checklist when its
+# lines hold none of the fixed strings; a change to a docs page alone got the checklist all the same; a pack with
+# more than 50 globs passed the check.
+t_trustpaths() {
+  local w out
+  setup '[]'
+  w=$T/$CASE/wt
+  git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w/docs" && echo 'A page of the docs.' > "$w/docs/page.md" \
+    && git -C "$w" add docs/page.md || fail "the worktree could not be made"
+  # The review instructions as the engine builds them from main's pack (names()), through trustreview(): exit 0 when it
+  # added the checklist, 1 when the prompt is REVIEW as it was, 9 when the engine could not be loaded.
+  trustask() {
+    ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+      . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/slots.sh" && . "$SRC/lib/prompts.sh" && names || exit 9
+      ins=$REVIEW; trustreview ins "$w"; [ "$ins" != "$REVIEW" ] || exit 1
+      [ "$ins" = "${REVIEW/"$TRUSTAT"/$'\n'"$SECURITYCHECK$TRUSTAT"}" ] || exit 8 ) > "$T/$CASE/out" 2>&1
+  }
+  trustask; out=$?
+  [ "$out" = 1 ] || fail "the review prompt of a change to docs/page.md alone (review.trustPaths unset) is not REVIEW as it was: exit $out: $(cat "$T/$CASE/out")"
+  tune '.review.trustPaths = ["src/", "docs/*.md"]'
+  trustask; out=$?
+  [ "$out" = 0 ] || fail "the review prompt of a change to docs/page.md, with review.trustPaths [\"src/\", \"docs/*.md\"], lacks the checklist in its place: exit $out: $(cat "$T/$CASE/out")"
+  out=$(tuned '.review.trustPaths = [range(51) | "g\(.)/"]' loop check 2>&1) && fail "check passed a pack whose review.trustPaths holds 51 globs"
+  grep -qF '.review.trustPaths: more than 50 items' <<<"$out" || fail "check did not say why it refused 51 review.trustPaths globs: $out"
+  tuned '.review.trustPaths = [range(50) | "g\(.)/"]' loop check >/dev/null 2>&1 || fail "check refused a pack whose review.trustPaths holds 50 globs"
+}
+
+# Bugs (#2093): what trusted() reads of a staged change. A file whose name holds a pattern (token.txt), or removed lines
+# that hold one, read as a trust boundary; a pattern in another case did not; a glob of review.trustPaths matched a
+# file outside it; a change git could not read was taken as safe; instructions with no checks list got the checklist.
+# E2: a path git quotes (a tab in its name) missed a glob tied to the root. E3: a file moved with no edit read all its
+# old lines as added ones. E1: a file .gitattributes marks -diff showed git's binary note, not the lines it adds.
+t_trusted() {
+  local w=$T/$CASE/w rc ins TRUSTPATHS
+  mkdir -p "$w/docs" && git -C "$w" init -q && printf '%s\n' 'import subprocess' 'subprocess.run(x)' > "$w/old.py" \
+    && echo 'Thanks for the secret recipe.' > "$w/docs/credits.md" && git -C "$w" add -A \
+    && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base || fail "the worktree could not be made"
+  # shellcheck disable=SC2034 # RX and GLOBRX (lib/prompts.sh's) are read by the sourced lib/trust.sh
+  eval "$(sed -n '/^RX=/p; /^GLOBRX=/,/def globsrx/p' "$SRC/lib/prompts.sh")"; . "$SRC/lib/trust.sh"
+  trustis() { # <the exit trusted() must give> <what the staged change is>
+    trusted "$w"; rc=$?
+    [ "$rc" = "$1" ] || fail "trusted() gave $rc, not $1, on a staged change that $2 (TRUSTPATHS ${TRUSTPATHS:-unset}): $(git -C "$w" diff --cached | head -c 600)"
+  }
+  trustis 1 'is empty'
+  echo plain > "$w/token.txt"; echo 'import os' > "$w/old.py"; git -C "$w" add -A
+  trustis 1 'adds token.txt with the line plain and takes the subprocess lines out of old.py'
+  mkdir -p "$w/c" "$w/b" && echo plain > "$w/c/x.txt" && git -C "$w" add c/x.txt || fail "c/x.txt could not be staged"
+  TRUSTPATHS='["a/", "b/*.txt"]'; trustis 1 'changes c/x.txt, outside the globs a/ and b/*.txt'
+  mkdir -p "$w/hooks" && echo plain > "$w/hooks/a"$'\t'"b.txt" && git -C "$w" add hooks || fail "hooks/a(tab)b.txt could not be staged"
+  TRUSTPATHS='["/hooks/"]'; trustis 0 'adds hooks/a(tab)b.txt, a path git quotes, under the root-tied glob /hooks/'
+  git -C "$w" rm -rq --cached hooks || fail "hooks/a(tab)b.txt could not be unstaged"
+  TRUSTPATHS='["a/", "b/*.txt"]'
+  echo plain > "$w/b/x.txt" && git -C "$w" add b/x.txt || fail "b/x.txt could not be staged"
+  trustis 0 'changes b/x.txt, which the glob b/*.txt matches'
+  TRUSTPATHS='[]'; trustis 1 'changes b/x.txt with review.trustPaths empty'
+  git -C "$w" mv docs/credits.md docs/thanks.md || fail "docs/credits.md could not be moved"
+  trustis 1 'moves docs/credits.md, which holds the word secret, to docs/thanks.md with no edit'
+  echo 'run.py -diff' > "$w/.gitattributes" && echo 'import subprocess' > "$w/run.py" && git -C "$w" add .gitattributes run.py \
+    || fail ".gitattributes and run.py could not be staged"
+  trustis 0 'adds import subprocess to run.py, which .gitattributes marks -diff'
+  git -C "$w" rm -q --cached .gitattributes run.py && rm -f "$w/.gitattributes" "$w/run.py" || fail ".gitattributes and run.py could not be unstaged"
+  echo 'r = SubProcess.Run(cmd)' >> "$w/c/x.txt" && git -C "$w" add c/x.txt || fail "c/x.txt could not be staged"
+  trustis 0 'adds the line r = SubProcess.Run(cmd)'
+  ins="- the last check.${TRUSTAT} and never holds the verdict."; trustreview ins "$w"
+  [ "$ins" = "- the last check."$'\n'"$SECURITYCHECK$TRUSTAT and never holds the verdict." ] || fail "trustreview() did not put the checklist after the checks list: $ins"
+  ins='List what the issue still lacks.'; trustreview ins "$w"
+  [ "$ins" = 'List what the issue still lacks.' ] || fail "trustreview() changed instructions with no checks list: $ins"
+  trusted "$T/$CASE/none"; rc=$?; [ "$rc" = 2 ] || fail "trusted() gave $rc, not 2, on a folder that is no git worktree"
+  ins="- the last check.${TRUSTAT}"; trustreview ins "$T/$CASE/none"
+  [[ $ins == *"$SECURITYCHECK"* ]] || fail "trustreview() left the checklist out when git could not read the staged change: $ins"
+  [ -e "$T/$CASE/none.trust" ] || fail "trustreview() added the checklist but left no none.trust for the review's line to read"
+}
+
+# Bug (E4 of #2093): a review that got the security checklist and was ended by `control stop` wrote its review line
+# through stopped(), which never put "trust": true on it, so a count of how often the checklist runs missed it.
+# stopped() is called as the loop calls it (run.sh) on a card whose last line starts its review.
+t_truststop() {
+  setup '[]'
+  for l in '{"step":"worktree","result":"ok"}' '{"step":"start","result":"","of":"review"}'; do
+    jq -c '{card: "c7-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: ""} + .' <<<"$l" >> "$ST/cards.jsonl"
+  done
+  fx_in 'w=$CARDS/c7-7 && mkdir -p "$CARDS" && echo "{\"model\":\"claude-m\"}" > "$w.live" && : > "$w.trust" \
+    && echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s\"}" > "$w.events" && stopped c7-7 7'
+  [ "$(st 'select(.step == "review") | .trust')" = true ] \
+    || fail "stopped c7-7 7 on a review whose c7-7.trust says it got the checklist: its line lacks trust: true: $(st 'select(.step == "review")') $(cat "$T/$CASE/run.out")"
+}

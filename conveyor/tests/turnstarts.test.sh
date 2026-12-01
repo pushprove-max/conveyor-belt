@@ -24,11 +24,12 @@ turnissues() {
 # One turn's picks (turnpicks), after the records are kept as turnopen() keeps them (stdbkeeps: a later pick reads
 # them only when the turn keeps them again), with run()'s variables of a turn that asks with room below the cap (the
 # control record's, turnsetup) and #1's card in flight (building, inuse, RUNNING: 1; mine: the shell's own live process standing for it). cardrun, the card's start, only notes the
-# issue. <commands> run first (a case's stubs). Prints "status <n>".
+# issue. The issues are read as turnask() reads them (their time in ISSUESAT, the wakes before it in ISSUESWOKE).
+# <commands> run first (a case's stubs). Prints "status <n>".
 turnrun() { # [<commands>]
   fx_in 'cardrun() { echo "$2" >> "$T/$CASE/started"; }
     '"${1:-}"'
-    stdbkeeps; asking=1 urgent="" red="" redtc="" building=1 inuse=1 RUNNING=1 cap=$(ctl | jq .cap) lim="" left=-1 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    stdbkeeps; asking=1 urgent="" red="" redtc="" building=1 inuse=1 RUNNING=1 cap=$(ctl | jq .cap) lim="" left=-1 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) ISSUESAT=$SECONDS ISSUESWOKE=${nudged:-} issues=$(cat "$STUB/issues.json")
     declare -A mine=() ranon=(); mine[$BASHPID]="c1-1 1"
     turnpicks; echo "status $?"; wait'
 }
@@ -100,6 +101,47 @@ t_turnstale() {
     turnpick() { local r; echo pick >> "$T/$CASE/picks"; realturnpick; r=$?; : > "$T/$CASE/stale"; return $r; }'
   grep -qx 'status 2' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] && [ "$(wc -l < "$T/$CASE/picks")" = 2 ] \
     || fail "a turn that found the code stale after its first start did not stop there with status 2: started $(started), $(wc -l < "$T/$CASE/picks" 2>&1) picks; $(cat "$T/$CASE/run.out")"
+}
+# Bug (issue 2095): a turn filled every free slot from the issues it read once at its start, so an issue filed and
+# released while its picks ran (about a minute each) waited for the whole fill. #1 is in flight, #2 queued; after the
+# first pick starts #2, as the turn reads the card records again (stdbkeeps), #4 is filed and released and the clock
+# reaches the limit (TURNFRESH, on the shell's clock). The turn picks no more, and run() starts the next turn at once
+# (no turnwait()), whose real turnask() reads the issues again: it starts #4. run() is called whole, with the turn's
+# other steps as stubs: a call of turnpicks() alone cannot show that the next turn reads the issues with no wait.
+t_turnfresh() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')"
+  loop control hold 4 > /dev/null || fail "control hold 4 was refused"
+  issue 4 2026-01-04 | jq -c '.body = "Change d() in d.sh"' > "$STUB/issue4.json"
+  # The stubs' counters are named apart from run()'s own locals, which would hide them.
+  fx_in 'cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"; eval "$(declare -f stdbkeeps | sed "1s/^stdbkeeps /realstdbkeeps /")"
+    turnpick() { echo pick >> "$T/$CASE/picks"; realturnpick; }
+    stdbkeeps() { realstdbkeeps; grep -qx pick "$T/$CASE/picks" 2>/dev/null && [ ! -e "$T/$CASE/filed" ] || return 0; : > "$T/$CASE/filed"
+      jq -c --slurpfile n "$STUB/issue4.json" ". + \$n" "$STUB/issues.json" > "$STUB/issues.new" && mv "$STUB/issues.new" "$STUB/issues.json"
+      bash "$SRC/conveyor.sh" control release 4 > /dev/null || echo "release 4 was refused"; SECONDS=$((SECONDS + TURNFRESH)); }
+    tfturns=0; turnopen() { tfturns=$((tfturns + 1)); echo turn >> "$T/$CASE/picks"; [ "$tfturns" != 2 ] || echo "turn 2 began; waited: ${tfwaited:-no}"
+      [ "$tfturns" -le 2 ] || exit 0; stdbkeeps; ctl=$(ctl); cap=$(jq .cap <<<"$ctl"); pct="" now=running why="" nopack="" nocli="" mhold="" guard=""; }
+    turncount() { building=$(($(cat "$T/$CASE/started" 2>/dev/null | wc -l) + 1)); inuse=$building RUNNING=$building running=$building; }
+    turnwait() { tfwaited=yes; }; turnended() { :; }; turnside() { :; }; archiverun() { :; }; runends() { return 1; }; sayself() { :; }; speedretry() { :; }
+    POLL=0 IDLE=0 run "" serve'
+  [ "$(sed -n '2,/^turn$/p' "$T/$CASE/picks" 2>/dev/null | tr '\n' ' ')" = "pick turn " ] \
+    || fail "the turn whose issues reached TURNFRESH while #4 was filed and released picked again from its old issues; turns and picks: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+  grep -qx 'turn 2 began; waited: no' "$T/$CASE/run.out" && [ "$(started)" = "2 4 " ] \
+    || fail "run() did not start the next turn at once, or that turn did not read the issues again and start #4: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug (issue 2095): a wake (wakeloop(): a release, a hold, an order) during a turn's slot fill was read only by the wait
+# after it. A wake after the turn began its issue read ends the fill; one from before (nudged, run()'s URG trap, counts
+# the wakes) does not, as the issues the turn read already show it, even in the same second. Here a wake comes in the
+# second of the read, before it, and another as the turn reads the records (stdbkeeps) after its second pick, the last
+# step before a pick: #2 and #3 start, #4 and #5 do not.
+t_turnnudged() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
+  turnrun 'SECONDS=100 nudged=100 tnkeeps=0
+    eval "$(declare -f stdbkeeps | sed "1s/^stdbkeeps /realstdbkeeps /")"
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"; turnpick() { echo pick >> "$T/$CASE/picks"; realturnpick; }
+    stdbkeeps() { realstdbkeeps; tnkeeps=$((tnkeeps + 1)); [ "$tnkeeps" != 3 ] || nudged=$((nudged + 1)); }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && [ "$(wc -l < "$T/$CASE/picks")" = 2 ] \
+    || fail "a turn woken in the second of its issue read, before it, and again as it read the records after its second pick did not start #2 and #3 and stop: started $(started), $(wc -l < "$T/$CASE/picks" 2>&1) picks; $(cat "$T/$CASE/run.out")"
 }
 # Bug (issue 1874): run() sent a stale result of a later pick (turnpicks() status 2) down the path of a turn that
 # picked nothing, so the loop waited (turnwait(), POLL or IDLE seconds) before the turn that restarts it. It starts

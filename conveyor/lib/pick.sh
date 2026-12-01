@@ -138,6 +138,7 @@ upnext() { # <open issues json> [retried] [all] [the control record, when the ca
 upkey() { # <variable> <upnext()'s arguments>
   printf -v "$1" '%s\n' "${ONLY:-}" "${RELONLY:-}" "${READ:-}" "${UPREC:-}" "${UPOLD:-}" "${3:-}" "${4:-}" "${5:-}" "$2"
 }
+tckept() { [ -n "$1" ] && [ "${TCKEPT%%$'\n'*}" = "$1" ] && printf '%s\n' "${TCKEPT#*$'\n'}"; } # <key>: the reading of the cards with no GitHub issue pick() keeps (TCKEPT, testpick()) less its key line, when its key is <key>; else false
 # upnext()'s reading of the queue, every time it is called.
 upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
   local c=${4:-} sh cards old gd n tsv e
@@ -487,11 +488,10 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
 # relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
-# below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its
-# picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
+# below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
-  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY=''
+  local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT=''
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
@@ -513,8 +513,8 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     if [ "$k" = true ]; then
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
-      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick.
-      UPKEPT=$(upnext "$issues" "${1:-}") || return 1; upkey UPKEY "$issues" "${1:-}"
+      # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it.
+      UPKEPT=$(upnext "$issues" "${1:-}") || return 1; upkey UPKEY "$issues" "${1:-}"; [ -n "${1:-}" ] || [ ! -s "${TACARDS:-}" ] || TCKEPT=$(TCKEEP=1 testpick "$issues") || TCKEPT=''
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
@@ -608,13 +608,13 @@ drypick() { # <open issues file> <state folder>
 # The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the
 # belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
-# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), then runs every check
+# fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), stops when the turn's issues are stale or a wake came since their read (TURNFRESH), then runs every check
 # the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it.
-# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no
-# more picks this turn; the next one restarts).
+# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no more picks this turn; the next one restarts).
+TURNFRESH=60 # seconds: no pick after the first is made once the issues the turn read (ISSUESAT, turnask()) are this old, or a wake came after that read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began); checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads them again
 turnpicks() {
   # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh
   local r k OVLTURN=open OVLN=''
@@ -624,7 +624,7 @@ turnpicks() {
     k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] && ! apifresh || break
-    stdbkeeps
+    stdbkeeps; [ "$((SECONDS - ${ISSUESAT:-$SECONDS}))" -lt "$TURNFRESH" ] && [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || break
     turnpick; r=$?
     [ "$r" != 2 ] || return 2
     [ "$r" = 0 ] || break
@@ -679,9 +679,9 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   belt=$(jq -cs '[group_by(.card)[] | select(.[0].issue != 0 and any(.step == "picked") and all(.step | IN("landed", "closed", "blocked") | not)) | .[0].issue] | unique' <<<"$all" 2>/dev/null) || return 0
   # With the lanes (LANESHELD, given by turnpick() as to the pick, lib/cardlanes.sh) and a free lane that has kinds, the
   # issues the picks take are the first ones a free lane starts (lanefirst()), so those are judged: under the lanes of
-  # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()).
+  # <the control record>, which each pick after this check compares with its own (LANESEEN, lanekey()). With no issue queued, nothing is judged, and the lanes' queue (lanequeue(): the cards with no GitHub issue, testpick()) is not read.
   ln=''; [ -z "${LANESHELD:-}" ] || ln=$(lanejq "$3" "$LANESHELD" null 2>/dev/null | jq -r .narrow) || return 0
-  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL lanequeue "$3" "$LANESHELD" "$OVL" "$2" 2>/dev/null | lanefirst "$k"); else
+  if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null); else
     q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number'); fi || return 0
   q=$(jq -Rcn '[inputs | select(test("^[0-9]+$")) | tonumber]' <<<"$q") && [ "$q" != '[]' ] || return 0
   OVLN=$(jq length <<<"$q")

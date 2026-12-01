@@ -236,16 +236,23 @@ goes turn after turn. Each turn calls these functions in this order:
   so.
 - `turnask` gets what the pick reads: the open issues, the urgent and main-red cards, and the blocked cards whose
   issue is closed.
-- `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn fills
-  every free slot. Each further pick reads the cap again from the control record, stops while a session's API-side
+- `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
+  the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
-  the next turn starts. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
+  the next turn starts. The turn also ends before a further pick when its list of issues is 60 seconds old, or when a
+  `control hold`, `release` or `order` woke the loop after the turn read that list. The next turn then starts at once
+  and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
 A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
 `conveyor: the snapshot's adopt ran out of time`.
+
+A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
+their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
+for the cards that the `Depends on:` lines name all at once, and only for cards that it can start: a held card and a
+card on the belt are not read. When no issue is queued, the same-file check does not read the card queue.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the
@@ -2364,6 +2371,18 @@ Twelve checks hold on every review of a change (`REVIEWT`, `lib/prompts.sh`):
   shows the gap, is a finding.
 - A test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh
   schema is a finding.
+
+When the staged change touches a trust boundary, the review also gets a security checklist (`SECURITYCHECK`,
+`lib/trust.sh`) after these checks. The change touches a trust boundary when a changed file matches a glob of the
+pack's `review.trustPaths`, or when an added line holds one of the fixed strings of `TRUSTRE`, in any case: a shell
+call (`eval `, `exec(`, `child_process`, `subprocess`, `os.system`, `shell=True`, `Popen(`, `sh -c`, `bash -c`), a
+fetch (`curl `, `fetch(`), a file read or write (`open(`, `readFile`, `writeFile`), a secret or a right (`password`,
+`secret`, `token`, `auth`, `permission`), a query (`SELECT `, `INSERT `, `UPDATE `, `DELETE FROM`) or page markup
+(`innerHTML`, `dangerouslySetInnerHTML`). The checklist asks the reviewer to trace untrusted input to where it is
+used, to check who may act, to find a check that fails open and to find a secret in code, a log or a fixture. Each
+such finding names a concrete attack path. A problem with no attack path is an `UNPROVEN:` line. Other reviews do
+not change, and no extra review session runs. The review's line in the card's record has `"trust": true` when its
+review got the checklist.
 
 The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
 is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.

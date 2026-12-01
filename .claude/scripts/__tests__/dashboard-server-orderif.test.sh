@@ -3,7 +3,7 @@
 # The Board's Undo of a change to the pins sends a whole order through POST /control action order, after
 # --was <the pins it was worked out from, a JSON list>: the host refuses it when the pins changed since
 # (t_cardorderif, conveyor/tests/cardorder.test.sh), so it drops no pin another tab set. The other shapes of --was are
-# in dashboard-server.test.sh (control_actions and the refused bodies).
+# in dashboard-handlers-control.test.py (ACTIONS and BAD, the refused bodies).
 # Bug each case catches: the server let through a shape the host does not take, so the Board's Undo ran as other words
 # or failed on the host: the old --if form (alone, or after --was, as the Board sent it), --was twice, --was on unpin.
 set -uo pipefail

@@ -69,9 +69,14 @@
 # where it went cannot be read: its name starts two functions there) the unit is in each line row of it, as one whose
 # lines are not known. A map at <commit> that cannot be read (none there, a line that is not one of the rows above, or
 # a sha this checkout does not hold), or one traced before a change to this file or funcs.awk (which make its rows and
-# sums), is named, and every unit is traced; so is each unit when the record cannot be read or has a line of another shape.
+# sums) unless SAMEFORM names this file as it was then, is named, and every unit is traced; so is each unit when the
+# record cannot be read or has a line of another shape.
 set -u
 COV=.conveyor/coverage.jsonl
+# SAMEFORM: the git blob ids of earlier texts of this file whose maps have the rows and sums this one makes, so --since
+# reads a map traced with one of them. Add the blob a change replaces only when the change keeps the rows and sums.
+# Issue 2072: the text the v1.16.0 map was traced with, which differs only in its line-0 rows, which oldmap() drops.
+SAMEFORM="b962aa3c9337431ce58ccfa236709c026fd15234"
 # COVERAGE_LINEUNITS and COVERAGE_MAX_BYTES set them for the tests.
 LINEUNITS=${COVERAGE_LINEUNITS:-50} COVMAX=${COVERAGE_MAX_BYTES:-20971520}
 # covwrite <traced> <sums> <runs> [<lines> <sha> <numbers>]: the map, from the traced files' functions
@@ -104,14 +109,15 @@ covwrite() (
         END { for (i = 1; i <= n; i++) { split(fns[i], a, FS); x = a[1] FS a[2]; print "F\t" fns[i] "\t" ((x in u) ? u[x] : "") } }' "$2" - \
     > "$w/facts" || exit 1
   # The L lines: each line of a function of more than LINEUNITS units, with the units (by test file and case) that ran
-  # it. A unit whose line is `*` (its lines are of another text) is in each L line of the function.
+  # it. A unit whose line is `*` (its lines are of another text) is in each L line of the function; so is one whose line
+  # is 0 (issue 2072: bash's line in a one-line function, `git() { ...; }`), which is no line of the file.
   : > "$w/lines"
   [ -z "${4:-}" ] || awk -F'\t' -v max="$LINEUNITS" '
       FILENAME == ARGV[1] { if ($1 == "T") tp[$2] = $3; else if ($1 == "U") un[tp[$3] FS $4] = $2
         else if ($1 == "F" && split($5, x, ",") > max) big[$2 FS $3] = 1; next }
-      NF == 5 && ($1 FS $2) in big && $3 == "*" && (($4 FS $5) in un) { k = $1 FS $2; v = un[$4 FS $5]
+      NF == 5 && ($1 FS $2) in big && ($3 == "*" || $3 ~ /^0+$/) && (($4 FS $5) in un) { k = $1 FS $2; v = un[$4 FS $5]
         if (!((k FS v) in sw)) { sw[k FS v] = 1; if (k in st) st[k] = st[k] "," v; else st[k] = v } }
-      NF == 5 && ($1 FS $2) in big && $3 ~ /^[0-9]+$/ && (($4 FS $5) in un) { k = $1 FS $2 FS $3; v = un[$4 FS $5]
+      NF == 5 && ($1 FS $2) in big && $3 ~ /^0*[1-9][0-9]*$/ && (($4 FS $5) in un) { k = $1 FS $2 FS $3; v = un[$4 FS $5]
         if (!((k FS v) in seen)) { seen[k FS v] = 1; if (k in l) l[k] = l[k] "," v; else l[k] = v } }
       END { for (k in l) { split(k, p, FS); f = p[1] FS p[2]; o = l[k]
           if (f in st) { m = split(st[f], s, ","); for (i = 1; i <= m; i++) if (!((k FS s[i]) in seen)) o = o "," s[i] }
@@ -236,7 +242,8 @@ while IFS=: read -r f l; do l=${l#t_}; CASEF[${l%%()*}]=$f; done < <(grep -H '^t
 # with those keys alone and values of those types (a number a whole one from 1, a string not empty and with no tab or
 # line break, a sum of digits, a sha of 40 or 64 hex digits), one head row, each number and each test file, unit and
 # function once, and a test file or unit the map gives for each number a row names. It fails on any other line,
-# printing its line.
+# printing its line. A line row of line 0 (issue 2072: covwrite made them before; no line of the file) is dropped, its
+# units still in the function's F row.
 oldmap() {
   local e
   git show "$1:$COV" > "$TR/old.jsonl" 2>/dev/null && [ -s "$TR/old.jsonl" ] || { echo "$1 holds no $COV"; return 1; }
@@ -252,6 +259,7 @@ oldmap() {
         then "F\t\($o.file)\t\($o.fn)\t\($o.sum)\t\($o.units | map(tostring) | join(","))"
       elif $k == ["file", "fn", "line", "units"] and ($o.file | s) and ($o.fn | s) and ($o.line | i) and ($o.units | us)
         then "L\t\($o.file)\t\($o.fn)\t\($o.line)\t\($o.units | map(tostring) | join(","))"
+      elif $k == ["file", "fn", "line", "units"] and ($o.file | s) and ($o.fn | s) and $o.line == 0 and ($o.units | us) then empty
       else error("line \($n) of the map is not one of its rows: \(. | .[0:200])") end' "$TR/old.jsonl" 2>&1 > "$TR/old") && [ -z "$e" ] \
     || { e=${e%%$'\n'*}; echo "the map at $1: ${e#*): }"; return 1; }
   # Its numbers: the head and the test files first, then the units, then the rows that name them.
@@ -273,7 +281,7 @@ toplevel() { awk -f .conveyor/funcs.awk | awk '{ if ($0 == "U") u = 1; else if (
 # printing why, when that map cannot be read. It leaves SINCESHA (the map's sha), $TR/changed (`<git status
 # letter><TAB><path>` of each file changed since, untracked ones as added) and $TR/old for keepfacts().
 since() {
-  local f a b e
+  local f a b e same
   local -A tr=() of=()
   oldmap "$SINCE" || return 1
   SINCESHA=$(awk -F'\t' '$1 == "H" { print $2 }' "$TR/old")
@@ -282,7 +290,10 @@ since() {
   { git -c core.quotePath=false diff --name-status --no-renames "$SINCESHA" -- \
       && git -c core.quotePath=false ls-files -o --exclude-standard | awk '{ print "A\t" $0 }'; } > "$TR/changed" \
     || { echo "the files changed since ${SINCESHA:0:12} cannot be listed"; return 1; }
-  ! awk -F'\t' '$2 == ".conveyor/coverage.sh" || $2 == ".conveyor/funcs.awk" { f = 1 } END { exit !f }' "$TR/changed" \
+  same=$(git rev-parse -q --verify "$SINCESHA:.conveyor/coverage.sh" 2>/dev/null) && [[ " $SAMEFORM " == *" $same "* ]] \
+    || same=
+  ! awk -F'\t' -v same="$same" '($2 == ".conveyor/coverage.sh" && same == "") || $2 == ".conveyor/funcs.awk" { f = 1 }
+      END { exit !f }' "$TR/changed" \
     || { echo "coverage.sh or funcs.awk changed since ${SINCESHA:0:12}, so the map's rows may be of another form"; return 1; }
   # The changed files the map does not trace ($TR/untr): each but a traced file with the same lines outside its
   # functions, and each file traced now that the map did not trace.

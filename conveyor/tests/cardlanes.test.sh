@@ -513,3 +513,62 @@ t_lanefirstcount() {
   got=$(printf '%s\n' '{"take": ["issue", "test"]}' '5 release' '6 issue' '7 test' '8 issue' | lanefn lanefirst 2 | tr '\n' ' ')
   [ "$got" = '6 7 ' ] || fail "lanefirst 2 on #5 (release), #6 (issue), #7 (test), #8 (issue) with issue and test lanes free gave '$got', not #6 and #7; $(cat "$T/$CASE/err")"
 }
+
+# <command> [<arg>...] with each reading of the queue of cards with no GitHub issue (testpick() reads it with one
+# tcparents() call) written to $T/$CASE/reads, and each `card` ask of the state store, with its arguments, to $T/$CASE/asks.
+tcount() {
+  eval "tcparents0() $(declare -f tcparents | tail -n +2)"; eval "stdb0() $(declare -f stdb | tail -n +2)"
+  tcparents() { echo read >> "$T/$CASE/reads"; tcparents0 "$@"; }
+  stdb() { [ "${1:-} ${2:-}" != 'ask card' ] || echo "$*" >> "$T/$CASE/asks"; stdb0 "$@"; }
+  "$@"
+}
+# Bugs it catches (#2096): with the lanes narrow, a pick read the queue of cards with no GitHub issue twice (in
+# lanequeue() and again for its own pick), and asked the state store once for each card a `Depends on:` line names, a
+# held card's too: each pick took over a minute. Three ready-looking cards whose `Depends on:` lines name cards of
+# GitHub issues (#12's blocked, #11's and #13's landed), a held card that names #14's and a picked one that names
+# #15's: the pick reads the queue once, asks for #11's, #12's and #13's cards in one ask and never for #14's or
+# #15's, and takes a.test.sh, as it did before.
+t_lanesdepsonce() {
+  setup "$(issue 5 2026-01-01 | jq -cs .)"; : > "$ST/cards.jsonl"
+  local d=c20261101T000000-p n asks
+  ctlset '.cap = 2 | .lanes = [[], ["test"]]'; heldline cA 9 1
+  for n in 11 13; do landed "$n" | jq -c --arg c "$d-$n" '.card = $c'; done >> "$ST/cards.jsonl"
+  jq -cn --arg c "$d-12" '{card: $c, issue: 12, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "tests: failed"}' >> "$ST/cards.jsonl"
+  # e.test.sh is picked already: its card c20261101T000300-p-0 has its lines (picked, then landed), so its `Depends on:` line is not read.
+  jq -cn '{card: "c20261101T000300-p-0", issue: 0, step: "picked", time: "2026-11-01T00:03:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "Split e.test.sh", testFile: "e.test.sh"},
+    {card: "c20261101T000300-p-0", issue: 0, step: "landed", time: "2026-11-01T00:04:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "abc", reason: "", product: false}' >> "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg d "$d" '{cards: ([["b", 12], ["a", 11], ["c", 13]] | map({file: "\(.[0]).test.sh", title: "Split \(.[0]).test.sh", body: "Split it.\n\nDepends on: \($d)-\(.[1])", time: "2026-11-01T00:00:00Z"}))
+    + [{file: "d.test.sh", title: "Split d.test.sh", body: "Split it.\n\nDepends on: \($d)-14", time: "2026-11-01T00:00:00Z", held: true},
+       {file: "e.test.sh", title: "Split e.test.sh", body: "Split it.\n\nDepends on: \($d)-15", time: "2026-11-01T00:00:00Z", card: "c20261101T000300-p-0"}]}' > "$ST/testactions/cards.json"
+  LANESHELD='[1]' lanefn lockedfor pick tcount pick '' '' "$(cat "$STUB/issues.json")" > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'lane, testFile')" = '{"lane":2,"testFile":"a.test.sh"}' ] \
+    || fail "b.test.sh waits on $d-12 (not landed), a.test.sh on $d-11 (landed): the pick took $(pickline 'lane, testFile'), not a.test.sh on Card 2; $(cat "$T/$CASE/err")"
+  [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "one pick with the lanes narrow read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times, not once"
+  asks=$(grep -e "$d-1[1-5]" "$T/$CASE/asks")
+  [ "$asks" = "ask card $d-11 -- card $d-12 -- card $d-13" ] || fail "the pick asked for the cards the \`Depends on:\` lines name in these asks, not in one ask without the held card's $d-14 and the picked card's $d-15: $asks"
+}
+# Bug it catches (#2096): with the lanes narrow and no GitHub issue queued, the same-file check read the queue of cards
+# with no GitHub issue (lanequeue(), testpick()) before it knew that it had no issue to judge. It now returns at once,
+# and the pick still takes the ready card with no GitHub issue.
+t_lanesnoissue() {
+  setup '[]'; : > "$ST/cards.jsonl"
+  ctlset '.cap = 2 | .lanes = [[], ["test"]]'; heldline cA 9 1
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "a.test.sh", title: "Split a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z"}]}' > "$ST/testactions/cards.json"
+  LANESHELD='[1]' lanefn tcount overlap '[]' '' "$(cat "$ST/control.json")" || fail "the same-file check with no issue queued failed: $(cat "$T/$CASE/err")"
+  [ ! -s "$T/$CASE/reads" ] || fail "the same-file check with no issue queued read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times"
+  LANESHELD='[1]' lanefn lockedfor pick pick '' '' '[]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'lane, testFile')" = '{"lane":2,"testFile":"a.test.sh"}' ] || fail "the pick with no issue queued took $(pickline 'lane, testFile'), not a.test.sh on Card 2; $(cat "$T/$CASE/err")"
+}
+# Bug it catches (#2096 review): with the lanes narrow, the same-file check judged from the card records the loop kept
+# for its turn (turncards(): ASKED_K, ASKED_V) whether an issue was queued. #9 landed after they were kept: they still
+# showed it on the belt and #5 waiting on it, so the check returned and the pick then started #5, unjudged beside #8.
+# The check reads the live records, as the pick does, and judges #5 against #8.
+t_lanesovllive() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #9"') <(issue 9 2026-01-01))"; : > "$ST/cards.jsonl"
+  ctlset '.cap = 2 | .lanes = [[], ["issue"]]'; heldline cA 8 1; heldline cB 9 1
+  # The turn keeps its records (stdbkeeps, as run() does), then #9's card lands; its issue is still open.
+  kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"; "$@"; }
+  CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn kept overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
+  grep -q '^#5 ' "$T/$CASE/asked" \
+    || fail "#9 landed after the turn kept its records: the same-file check did not judge #5 beside #8: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
+}
