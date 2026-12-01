@@ -72,6 +72,18 @@ t_fidlimitconflict() {
     || fail "a new LIMIT CONFLICT on the same listed line did not get its own id, or the same one again lost its id: $ids"
 }
 
+# Bug: a listed decline quotes its finding, `Proof:` and a file:line with it, and the key reader stopped at that
+# `Proof:`, short of the ` | ` that ends the listed line: two conflicts that quote one decline shared the quote's
+# file:line and words as their key, so after a fix that left that line alone the new one took the old id (a repeat).
+t_fidlimitquoted() {
+  local l='LIMIT CONFLICT: - rare case (the finding: [P2] a.txt:3 slow path | twice. Proof: At a.txt:3: `line 3`)'
+  fid_round "[P1] $l | empty queue -> wrong count. Proof: At a.txt:5: \`line 5\`" 'echo more >> a.txt' \
+    "[P1] $l | two cards -> missing card. Proof: At a.txt:9: \`line 9 | x\`"$'\n'"[P1] $l | empty queue -> wrong count. Proof: At a.txt:5: \`line 5\`"
+  local ids; ids=$(fid_eng 'numbered "$W"' | jq -r '[.id, .seen, .at] | join("|")')
+  [ "$ids" = $'E2|false|a.txt:9\nE1|true|a.txt:5' ] \
+    || fail "a new LIMIT CONFLICT quoting a decline with a proof took the old id, or its key came from the quote: $ids"
+}
+
 # Bug: a fix that replaced the finding's line left its key on that line, so a later finding there, about other code,
 # was joined to it silently.
 t_fidreplaced() {

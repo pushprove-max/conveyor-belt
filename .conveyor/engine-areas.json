@@ -534,6 +534,7 @@
 {"area": "testrun", "test": "testcards.test.sh"}
 {"area": "testrun", "file": "conveyor/lib/speedproof.sh"}
 {"area": "testrun", "file": "conveyor/lib/donewhen.sh"}
+{"area": "testrun", "file": "conveyor/lib/limitcut.sh"}
 {"area": "testrun", "file": "conveyor/lib/failat.sh"}
 {"area": "testrun", "file": "conveyor/lib/loadfactor.sh"}
 {"area": "testrun", "file": "conveyor/lib/testgit.sh"}

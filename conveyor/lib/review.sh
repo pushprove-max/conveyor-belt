@@ -12,6 +12,7 @@
 # (watch()) fails with 2 whatever it wrote: it did not end by itself, so what it wrote is not taken for its answer.
 # Bug: a Codex review the model API refused (429 at every try) was run again once only, as one without a verdict is,
 # and marked no API error, so the queue went on into the outage. It runs under apitries() as a Claude review does.
+. "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which excerpts() reads a LIMIT CONFLICT finding through
 # A review that ends with no verdict (a non-zero exit, a timeout included, or an answer without one clear verdict) is
 # most often a passing fault of the reviewer's network: the same review runs once more, after REVIEW_PAUSE, before the
 # card blocks. The failed attempt is no review line of its own (the Board counts review lines as review rounds): it is
@@ -480,8 +481,7 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
 # The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
 # review read after the card's worktree is gone (history excerpts); a finding the judge declined (a DECLINED: line),
 # found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first file:line or file:a-b,
-# read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only,
-# never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
+# a `LIMIT CONFLICT:` one its first after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
 # of the worktree's HEAD (side "old"); and, for a review that follows a fix round, the tree before that fix (side
 # "fix", the second argument). An older tree's lines are kept when no tree before it kept the cited first line, or
 # when the cited lines, read as that tree's, take in lines the staged tree no longer has (git diff -U0 of that tree and
@@ -523,7 +523,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
         || { [ "$(jq length <<<"$got")" -le $((a - ra)) ] || kept=1; out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); }
     done
   done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
-    'split($wt) | join("") | split($real) | join("") | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
+    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
       | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")] | @tsv' | awk '!seen[$0]++')
   printf '%s\n' "$out"
 }
