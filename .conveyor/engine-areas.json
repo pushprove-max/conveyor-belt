@@ -2004,7 +2004,6 @@
 {"area": "helper-shaccel", "test": "shaccel.test.sh"}
 {"area": "helper-shaccel", "test": "stdbdaemon.test.sh"}
 {"area": "helper-shaccel", "test": "zygote.test.sh"}
-{"area": "helper-shaccel", "test": "guardrun.test.sh"}
 {"area": "helper-accounts", "file": "conveyor/tests/helpers/accounts.sh"}
 {"area": "helper-accounts", "test": "accounts.test.sh"}
 {"area": "helper-accounts", "test": "accountsflight.test.sh"}
