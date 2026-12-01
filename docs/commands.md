@@ -106,14 +106,15 @@
   `amend` line on the card that split the issue keeps the old items and the time in the card records. The next card
   of the part builds against the new items: give it back with `conveyor.sh retry <card id> --fresh`, or with
   `retry <card id>` to keep its work. If you change a part twice, the second change replaces the first one.
-- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card that has no GitHub
-  issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
+- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card or a split part card
+  that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
-  of the scope came from the finding and which came from the owner. The next card of the follow-up is built and
+  of the scope came from the finding (for a split part, from the part's text) and which came from the owner. The next card of the follow-up or part is built and
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
-  that is not a review follow-up (a split part is not one), and says which of these it is. When it refuses, it changes nothing and exits 2.
+  that is not a review follow-up or a split part, and says which of these it is. It refuses a card with a GitHub issue
+  too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
