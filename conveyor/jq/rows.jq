@@ -59,7 +59,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              doneWhen: $s.dw,
              # How many times a build, fix, rebase or review of the card made no progress and was ended (watch()).
              stalls: $s.st,
-             # Why its picked line took a slot beyond the project's cap (pick(): "main is red"), else null.
+             # Why its picked line took a slot beyond the project's cap (pick(): "main is red" or "control now"), else null.
              beyond: ($f.beyond // null),
              # The lane its picked line names (Card 1 is 1) and its kind (pick(): lib/cardlanes.sh), else null.
              lane: ($f.lane // null), cardKind: ($f.cardKind // null),

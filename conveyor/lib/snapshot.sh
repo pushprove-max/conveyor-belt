@@ -69,7 +69,8 @@
 #   yet", never $0; atEnd is true when, in that time, the running Claude session's answers all report usage 0 (a route
 #   that streams none): "cost shown when the step ends". live is {turns, lastOutputAt, action, at} of the running step (at: when its live record began; for a
 #   card waiting for main to change, mainred.sh mainwait(), when that wait began), or null. beyond: why it took a slot beyond the
-#   project's cap ("main is red": a main-red fix, redfix() or pick.sh redtests()), null once it has landed or when it took none. lane: the
+#   project's cap ("main is red": a main-red fix, redfix() or pick.sh redtests(); "control now": an issue of the
+#   control record's now list, run.sh turnpick()), null once it has landed or when it took none. lane: the
 #   lane (card at once) its picked line names, 1 for Card 1 (lib/cardlanes.sh), null once it has landed or when it took none;
 #   cardKind: its kind as that line names it (cardkind()), else null. followup: true for a review follow-up, a card
 #   of kind followup or one whose open GitHub issue has the follow-up label (as the queue's followup), else false (and
