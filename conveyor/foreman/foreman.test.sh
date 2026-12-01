@@ -63,7 +63,11 @@ echo "cwd=$PWD foreman=${CONVEYOR_FOREMAN:-} ttl=${CLAUDE_CODE_PROMPT_CACHE_TTL:
 echo "args=$*"
 echo "launch=${CONVEYOR_FOREMAN_LAUNCH:-}"
 src=startup; case " $* " in *' --resume '* | *' --continue '*) src=resume ;; esac
-jq -cn --arg s "${STANDIN_SID:-}" --arg src "$src" 'if $s == "" then {} else {session_id: $s, source: $src} end' | CLAUDE_PROJECT_DIR=$PWD bash -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$PLUGIN/hooks/hooks.json")" | jq -r '.hookSpecificOutput.additionalContext // empty'
+in=$(jq -cn --arg s "${STANDIN_SID:-}" --arg src "$src" 'if $s == "" then {} else {session_id: $s, source: $src} end')
+CLAUDE_PROJECT_DIR=$PWD bash -c "$(jq -r '.hooks.SessionStart[0].hooks[0].command' "$PLUGIN/hooks/hooks.json")" <<<"$in" | jq -r '.hookSpecificOutput.additionalContext // empty'
+# Then the state hook, after the start as Claude Code runs them, its output after a line of its own.
+echo "=== state hook"
+CLAUDE_PROJECT_DIR=$PWD bash -c "$(jq -r '.hooks.SessionStart[].hooks[].command | select(contains("foreman.sh state"))' "$PLUGIN/hooks/hooks.json")" <<<"$in"
 EOF
 chmod +x "$T/bin/claude"
 }
@@ -96,7 +100,7 @@ local P=$SRC/../../hooks/hooks.json h s
 jq '.hooks.SessionStart[0].matcher = "startup"' "$P" > "$T/startup.json" && ! runs "$T/startup.json" SessionStart 'shim.sh conveyor/foreman/foreman.sh rules || true' \
   || fail "the check passes a rules hook that runs only at startup: $(jq -c '.hooks.SessionStart' "$T/startup.json")"
 # filing and filed go through filing-hook.sh, which runs the shim only for a command that files an issue (issue 610).
-for h in 'SessionStart foreman.sh start --rules-apart' 'SessionStart foreman.sh rules || true' 'Stop stop.sh state' 'Stop stop.sh reply' 'Stop waiter.sh' 'PreToolUse filing-hook.sh filing' 'PostToolUse filing-hook.sh filed' 'PostToolUseFailure filing-hook.sh filed' \
+for h in 'SessionStart foreman.sh start --rules-apart --state-apart' 'SessionStart foreman.sh rules || true' 'SessionStart foreman.sh state || true' 'Stop stop.sh state' 'Stop stop.sh reply' 'Stop waiter.sh' 'PreToolUse filing-hook.sh filing' 'PostToolUse filing-hook.sh filed' 'PostToolUseFailure filing-hook.sh filed' \
   'UserPromptSubmit waiter.sh --check' 'PostToolUse waiter.sh --check'; do # issue 215: a dead waiter is started again by the session's next prompt or tool call
   s="shim.sh conveyor/foreman/${h#* }"; [[ ${h#* } != filing-hook.sh* ]] || s="}\"/conveyor/foreman/${h#* }"
   runs "$P" "${h%% *}" "$s" || fail "no plugin hook runs $h on every source or Bash call"
@@ -132,6 +136,28 @@ grep -qF 'on a wake that a push is blocked or went through (a push wake)' <<<"$o
   && grep -qF 'on a push wake the one push line the procedures give; when none of these is owed, reply Idle.' <<<"$out" \
   || fail "the Foreman's start tells it to reply Idle to the wake that a push went through: $out"
 }
+# ago <days>: the date (ET, as the state items' times are) that many days before now.
+ago() { TZ=America/New_York p_date "@$(($(date +%s) - $1 * 86400))" +%F; }
+# old_items: open items older than 7 days by the date at the start of their line, which the state hook names in one note
+# line, each date once (two items of 10 days, one of 20); and lines it never counts: a 3-day-old item, a line with a date
+# not at its start, an indented line, and a dated item marked done (archived first). Bug it catches: old items that sat
+# in the state for weeks with nothing to say so, or a note that counts lines with no date at their start.
+old_items() {
+  printf -- '- %s 09:00 ET: waits on #12\n- %s 10:00 ET: waits on #13\n- %s 11:00 ET: a newer one\n- %s: a fresh one\n- no date at its start %s\n  %s an indented line\n- %s 08:00 ET: done - DONE\n' \
+    "$(ago 10)" "$(ago 20)" "$(ago 10)" "$(ago 3)" "$(ago 30)" "$(ago 30)" "$(ago 40)" >> "$FD/state.md"
+}
+# state_cut: a state of 12,000 bytes (over its cap) comes from the state hook in at most its 9,000-byte room, with the
+# over-cap warning first and, cut at a whole line, a last line to Read the rest. The hook is called directly: only its
+# output is under test. Bug it catches: a state hook output over 10,000 characters, which Claude Code keeps out of the session.
+state_cut() {
+  local o
+  for _ in $(seq 120); do printf -- '- STATEBODY %087d\n' 0; done > "$FD/state.md"
+  o=$(CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$FD CONVEYOR_MAIN=$M bash "$SRC/foreman.sh" state <<<'{}')
+  [ "$(printf '%s\n' "$o" | wc -c)" -le 9000 ] && grep -qF "# WARNING: $FD/state.md is 12000 bytes, over its 8000-byte cap" <<<"$o" \
+    && [ "$(tail -n1 <<<"$o")" = "[cut to fit 9000 bytes, 12000 in the file; Read the rest from $FD/state.md]" ] \
+    && [ "$(grep -c STATEBODY <<<"$o")" -gt 70 ] || fail "the state hook did not give a 12000-byte state cut to its 9000-byte room: $(printf '%s\n' "$o" | wc -c) bytes, $(grep -v STATEBODY <<<"$o")"
+}
+
 t_setup() {
 CASE=setup
 CONVEYOR_MAIN=$M bash "$SRC/foreman.sh" setup > "$T/setup.out" 2>&1 || fail "setup failed: $(cat "$T/setup.out")"
@@ -206,7 +232,10 @@ grep -qF "alpha waiting on the owner's yes: #12" <<<"$out" && grep -qF "beta wai
   || fail "the live summary does not cover both records: $out"
 grep -qF "alpha waiting on the owner's yes before its build: #21" <<<"$out" || fail "the live summary leaves out an issue waiting for its yes before its build: $out"
 grep -qF 'alpha in flight: #3 build' <<<"$out" || fail "the live summary does not name the card in flight: $out"
-grep -qF -- '- my note' <<<"$out" || fail "the session did not get its saved state: $out"
+# Bug it catches: the saved state in the start's output (where it shared the start's limit), or no state hook.
+grep -qF -- '- my note' <<<"${out#*=== state hook}" || fail "the state hook did not give the session its saved state: $out"
+grep -qF -- '- my note' <<<"${out%%=== state hook*}" && fail "the start's own output still holds the saved state: $out"
+grep -qF '# Note:' <<<"$out" && fail "an old-item note with no dated item in the state: $out"
 grep -qF "you are Foreman" <<<"$out" || fail "the Foreman's default name is not Foreman: $out"
 jq '.foreman.name = "Ada"' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json"
 out=$(cd "$M" && PATH=$T/bin:$PATH bash "$SRC/../conveyor.sh" foreman 2>&1)
@@ -217,13 +246,17 @@ grep -qF 'Conveyor alpha: unavailable' <<<"$out" || fail "a record that does not
 CASE=archive
 # Bug (issue 1218): a session read the start text as "end the line with - DONE", and items so marked were never archived.
 printf '# state\n- DONE shipped the thing\n  with its detail\n- shipped the other thing - DONE\n  with its own detail\n- open item\n' > "$FD/state.md"
+old_items
 out=$(cd "$M" && PATH=$T/bin:$PATH bash "$SRC/../conveyor.sh" foreman 2>&1)
+grep -qxF "# Note: 3 open item(s) are older than 7 days: $(ago 10), $(ago 20)" <<<"${out#*=== state hook}" \
+  || fail "the state hook does not name the 3 open items older than 7 days by their dates, once each: $(grep -F '# Note' <<<"$out")$(cat "$FD/state.md")"
 grep -q 'DONE' "$FD/state.md" && fail "a DONE item stayed in the state: $(cat "$FD/state.md")"
 grep -qx -- '- open item' "$FD/state.md" || fail "an open item left the state"
 cat "$FD"/state-archive-*.md 2>/dev/null | grep -qx '  with its detail' || fail "the DONE item and its detail were not archived"
 cat "$FD"/state-archive-*.md 2>/dev/null | grep -qx '  with its own detail' || fail "an item ending ' - DONE' and its detail were not archived: $(cat "$FD/state.md")"
 grep -qF 'with its own detail' "$FD/state.md" && fail "the detail of an item ending ' - DONE' stayed in the state: $(cat "$FD/state.md")"
 grep -qF 'begin the line of a finished item with "- DONE"' <<<"$out" || fail "the start text does not say the line must begin with - DONE: $out"
+state_cut
 }
 
 t_wake() {

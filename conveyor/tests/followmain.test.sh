@@ -156,7 +156,7 @@ t_followshim() {
   [ "$(hook)" = 'two input' ] || fail "the shim did not run the hook from the new engine: $(cat "$STUB/shim.err")"
 }
 
-# Bug (R125): the Foreman's two SessionStart hooks (hooks/hooks.json: `start --rules-apart` and `rules`) each read the
+# Bug (R125): the Foreman's SessionStart hooks (hooks/hooks.json: `start --rules-apart --state-apart`, `rules` and `state`) each read the
 # engine record, so a take that published between the two reads ran `rules` on the old engine and `start` on the new
 # one: the Foreman started with no rules, or with them twice. The hooks are run here as hooks.json gives them, so a
 # hook that loses its pin fails this. The second hook of a session reads the commit the first one read, whatever the
@@ -179,11 +179,14 @@ t_followhookpair() {
     echo "{\"session_id\": \"$2\"}" | TMPDIR=${3:-$T/$CASE/tmp} CLAUDE_PLUGIN_ROOT=$D CLAUDE_PROJECT_DIR=$R bash -c "$c" 2>"$STUB/shim.err"
   }
   record "$X1"; out=$(hook 0 s1)
-  [ "$out" = 'one start --rules-apart' ] || fail "the first Foreman hook did not run on the engine the record names: $out $(cat "$STUB/shim.err")"
+  [ "$out" = 'one start --rules-apart --state-apart' ] || fail "the first Foreman hook did not run on the engine the record names: $out $(cat "$STUB/shim.err")"
   record "$X2"; out=$(hook 1 s1)
   [ "$out" = 'one rules' ] || fail "the second Foreman hook of the session ran on the engine the record now names, not the first one's: $out $(cat "$STUB/shim.err")"
+  # The state hook too: on another engine than the start's, the state would come twice (an old start keeps it) or not at all.
+  out=$(hook 2 s1)
+  [ "$out" = 'one state' ] || fail "the state hook of the session ran on the engine the record now names, not the first one's: $out $(cat "$STUB/shim.err")"
   out=$(hook 0 s2)
-  [ "$out" = 'two start --rules-apart' ] || fail "another session did not read the record: $out $(cat "$STUB/shim.err")"
+  [ "$out" = 'two start --rules-apart --state-apart' ] || fail "another session did not read the record: $out $(cat "$STUB/shim.err")"
   # A pin over a minute old is not kept: the session's own, and the other sessions' (a folder of pins that only grows).
   find "$pins" -type f \( -name s1 -o -name s2 \) -exec touch -t 200001010000 {} +
   out=$(hook 1 s1)
@@ -197,7 +200,7 @@ t_followhookpair() {
   # there would name it): its pin of s4 names X1, and the engine is X2. Both hooks must still pin on the record.
   mkdir -p "$open/conveyor-engine-pins.$(id -u)" && chmod 755 "$open/conveyor-engine-pins.$(id -u)" && printf '%s' "$X1" > "$open/conveyor-engine-pins.$(id -u)/s4"
   record "$X2"; out=$(hook 0 s4 "$open")
-  [ "$out" = 'two start --rules-apart' ] || fail "a folder in TMPDIR made by another user set the engine of the first hook: $out $(cat "$STUB/shim.err")"
+  [ "$out" = 'two start --rules-apart --state-apart' ] || fail "a folder in TMPDIR made by another user set the engine of the first hook: $out $(cat "$STUB/shim.err")"
   record "$X1"; out=$(hook 1 s4 "$open")
   [ "$out" = 'two rules' ] || fail "a folder in TMPDIR made by another user turned the pin off for the second hook: $out $(cat "$STUB/shim.err")"
 }

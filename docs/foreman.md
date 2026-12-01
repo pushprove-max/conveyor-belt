@@ -51,8 +51,8 @@ it and has that item's time: a line that you add later to an item dated before t
 is checked once each project of the group has a kept status made after the minute of the item ended.
 
 Claude Code keeps the output of a hook over 10,000 characters out of the session. So the Foreman's start sends its text
-in two outputs, each kept short. The first holds the fixed text, the rules of auto mode, the standing kinds of routine,
-the live summary and the saved state. The live summary gets only the room that the text before it leaves, and is cut
+in three outputs, each kept short. The first holds the fixed text, the rules of auto mode, the standing kinds of routine
+and the live summary. The live summary gets only the room that the text before it leaves, and is cut
 at a whole line. Run `conveyor.sh foreman status` for the full status of the cards. The Board's Needs you panel shows
 all open decisions. The start does not hold the Foreman's steps for a release's suite, a pack that is not committed
 and a card that waits for main. It names a command that prints them, and the Foreman runs it when one of them comes
@@ -61,7 +61,7 @@ puts them in `start-rest.md` in the Foreman's folder. A start or claim that also
 the move lets a larger set of the saved state and the rules fit. The sets, largest first: the saved state, the owner
 rules and `rules.md`; the saved state and the owner rules; the owner rules only. When the move gives more room but the
 same set, the text stays where it is. One line in their place tells the Foreman to read that file now.
-When the saved state does not fit with the rest, the start leaves it out and
+When the first output holds the saved state (see the third output below) and the state does not fit with the rest, the start leaves it out and
 has one line in its place that tells the Foreman to read that file now, with its path. The second, a SessionStart
 hook of its own, holds the project's `rules.md` from the Foreman's folder, and only in the Foreman's session: any other
 session gets no rules. A `rules.md` that is too long for its output is cut at a whole line, and the last line names
@@ -71,6 +71,19 @@ Conveyor commit are of different versions still gets its rules: when the plugin 
 output holds `rules.md` after the rest, cut the same way. When the Conveyor commit is older than the second hook, its
 start holds `rules.md` before the rest when the whole fits, and otherwise has one line in its place that tells the
 Foreman to read that file now.
+
+The third output, also a SessionStart hook of its own (`foreman.sh state`), holds `state.md`, and only in the
+Foreman's session: any other session gets no saved state. It comes after the start has moved the `- DONE` items out,
+and has a room of 9,000 bytes. When `state.md` is too long for it, the output is cut at a whole line, and the last line
+names the file and tells the Foreman to read the rest. When the open lines are over the cap, a warning line comes
+before the file. When open items are older than 7 days, a note line comes before the file too:
+
+`# Note: <k> open item(s) are older than 7 days: <their dates>`
+
+The note gives each date one time. An item gets its date from the start of its line (`- 2026-11-21 08:20 ET: ...`).
+A line with no date at its start is never counted. The note does not stop the Foreman: check each old item, and mark
+it `- DONE` or write in it what it still waits on. When the plugin lacks the third hook, or the Conveyor commit is
+older than it, the first output holds the saved state after the rest, as a claim in a running session does.
 
 The same second output starts with the rules on working with the owner. Every project's Foreman gets them, with no
 `rules.md` needed; the plugin ships them, and `rules.md` follows them:
