@@ -9,7 +9,7 @@
 # - the comment of a function that a case calls but whose comment no case reads (rules-rows.js, control.sh): a
 #   comment that still told the old rule beside a changed behaviour is the bug, so each comment is read for the new words.
 # - the /units guide's short IDs: hooks/sources.test.tsx ('a card with no issue has a short ID in every table' draws `red <commit>`
-#   and `card <N>`, the one for a card id ending in -0 draws `card`, and the Issue 1582 case draws `fu #N`, `split #N`, `red <commit>`
+#   and `card <N>`, the one for a card id ending in -0 draws `card`, and the Issue 1582 case draws `fu #N`, `sp #N (n/of)`, `sp #N`, `red <commit>`
 #   and `test <file>`), but a test of the mod has no file access
 #   in its types, so it cannot read the guide, and the guide's text is read here.
 # - a page or release note line that states a condition of behaviour that other cases run (issue 1447): a release note
@@ -36,10 +36,11 @@ line() {
 # O347: the tab row scrolls sideways with no bar, so on a narrow screen the tabs past the edge are reached by a swipe.
 has .claude/dashboard/app.css '.tabs-list { overflow-x: auto; scrollbar-width: none; }' 'the tab row no longer scrolls sideways, or shows a bar'
 has docs/board.md 'swipe it sideways to reach the other tabs' 'the guide left out the sideways swipe'
-# O369, #1582: a card with no issue has `fu #N`, `split #N`, `red <commit>`, `test <file>`, `card <N>` or `card` for its ID, and its work in Title.
+# O369, #1582, #2109: a card with no issue has `fu #N`, `sp #N (n/of)` (or `sp #N` with no place), `red <commit>`, `test <file>`, `card <N>` or `card` for its ID, and its work in Title.
 has docs/units.md 'A card with no issue shows its kind and its parent' 'the guide names only the issue as the matrix ID'
 has docs/units.md '`fu #1571` for a review follow-up' 'the guide leaves out the review follow-up ID'
-has docs/units.md '`split #1453` for a split part' 'the guide leaves out the split part ID'
+has docs/units.md '`sp #1453 (2/3)` for part 2 of the 3 parts of a split' 'the guide leaves out the split part ID and its (n/of)'
+has docs/units.md '(`sp #1453` when the snapshot does not give the part'"'"'s place' 'the guide leaves out the split part ID with no place'
 has docs/units.md '`red <commit>` (the' 'the guide leaves out the main-red fix card ID'
 has docs/units.md '`test <file>` for a card of the Tests page' 'the guide leaves out the Tests page card ID'
 has docs/units.md '`card <N>`, with the number its card id ends in, or `card` when it ends in no number or in `-0`' 'the guide leaves out the plain ID, or the card id that ends in -0'

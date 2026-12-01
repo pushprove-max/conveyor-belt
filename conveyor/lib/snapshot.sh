@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # The snapshot (the strip-down to Conveyor): one JSON object holding everything the Conveyor
 # views show, so the dashboard and /units read one record and cannot disagree. Every object in it that names a
-# main-red fix card (card), which has no issue (issue 0), also has name: "Main is red (<commit>)" (rows.jq). It holds:
+# main-red fix card (card), which has no issue (issue 0), also has name: "Main is red (<commit>)" (rows.jq). Each row
+# of belt, queue.cards, landed and needsYou.blocked labelled "Split part of #<n>" (name, or kind on a queued card) whose
+# card the split of #<n> names (the umbrella's sliceCards list) also has part: {n: its 1-based place in that list, of:
+# the list's length}; a part given back by `retry` keeps its place. It holds:
 # needsYou: waiting (the cards blocked for the owner's yes to a visible change or a lint policy change: card, issue, title, sentence: the
 #   reviewer's, with the lint policy files it changes, or the policy files alone for a lint policy stop, since, files: {count, paths: the first 200 its blocked line names, or null}, shots: the project's own
 #   screenshots it kept, {patch: the hash of the patch they were kept for, shots: [{file, caption}]}, and patch: the
@@ -1392,6 +1395,21 @@ snapshot() (
     # or all of them when the issues were not listed, has no umbrella field.
       ([$iss[0] // [] | .[] | select(.umbrella != null) | {key: (.number | tostring), value: .umbrella}] | from_entries) as $ums
     | def umbrella: $ums[.issue | tostring] | if . == null then {} else {umbrella: .} end;
+    # The slice cards of each split issue, by its number: the entry ids of its last split line (.x.split.cards) with the
+    # cards the grown changes of its parts were cut into (SPLITGROWN, lib/grow.sh). The grown lines are read from every
+    # card, the retried ones too ($all): `retry` moves the grown line of a part to them. The hold of the umbrella
+    # (sliceCards) reads it.
+      ([$all[0][] | .card as $k | .x.log[]? | select(.grown.cards | type == "array") | {card: $k, cards: .grown.cards}]) as $grown
+    | ([$c[] | select((.x.split.cards | type) == "array" and .x.split.cards != [])] | group_by(.issue)
+        | map({key: (.[0].issue | tostring), value: (last | .x.split.cards | splitgrown(.; $grown; . as $d | ., ($tid[0][$d].all // [])[]))})
+        | from_entries) as $splits
+    # part: the place of a row labelled "Split part of #<n>" (name, rows.jq; kind on a queued card) in the list of #<n>,
+    # {n, of}: n is the 1-based place of the entry whose cards ($tid: the card it has now and those `retry` gave back)
+    # hold the card of the row. A row of another label, or a card no split line of #<n> names, has no part field.
+    | ([$splits | to_entries[] | .key as $p | .value as $l | $l | to_entries[] | .key as $i | .value as $d
+        | ($tid[0][$d].all // [$d])[] | {key: "\($p) \(.)", value: {n: ($i + 1), of: ($l | length)}}] | from_entries) as $places
+    | def partof($label): ((($label | strings | capture("^Split part of #(?<p>[1-9][0-9]*)$")).p) // null) as $p
+        | (if $p == null or (.card | type) != "string" then null else $places["\($p) \(.card)"] end) | if . == null then {} else {part: .} end;
     # Who opened the issue (by: openedby, OPENEDBY in lib/paths.sh, with the owners list of the pack), and from: the
     # login of the author of the parent on a follow-up or split part of an issue not of the owner (fromline); an issue
     # not open, or all of them when the issues were not listed, has neither field.
@@ -1416,7 +1434,7 @@ snapshot() (
     # The entry of a landed card in landed (below), and in pushedCards for a card of the open landing pull request.
     | def landedrow: {card, issue, title, step, time: .x.endAt, usd} + gap + {reviews: .runReviews, followups: .x.followups,
          parent: parent, rounds: reviews, fixes: .runFixes, track: track($max; $perr), sha, pushed: (if .step == "closed" or .sha == "" then null else (.sha | IN($un[]) | not) end), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, batch: .x.batch, rollout: .x.rollout} + times
-         + (if .issue == 0 then $tac[0][.card] // {} else {} end);
+         + (if .issue == 0 then $tac[0][.card] // {} else {} end) + partof(.name);
       def median: sort | if length == 0 then null else (.[(length - 1) / 2 | floor] + .[length / 2 | floor]) / 2 end;
       def forecast: ($q.order // null) as $o
         | [$all[0][] | select(.step == "landed" and .usd != null) | .usd] as $usd
@@ -1485,11 +1503,9 @@ snapshot() (
             # state}: landed (a card of its entry, $tid, landed with its commit on main ($soff: those main does not hold,
             # offmain()) or ended already done on main, as umbrellas() counts it), shut (the card its entry has now was
             # shut by hand) or waiting; null for an issue no such split holds. The cards the grown change of a part was
-            # cut into (the cards of its grown line, SPLITGROWN, lib/grow.sh) follow those of the split. The grown lines
-            # are read from every card, the retried ones too ($all): `retry` moves the grown line of a part to them.
-            | ([$c[] | select(.issue == $i.number and (.x.split.cards | type) == "array" and .x.split.cards != [])] | last | .x.split.cards
-                | if . == null then null else splitgrown(.; [$all[0][] | .card as $k | .x.log[]? | select(.grown.cards | type == "array") | {card: $k, cards: .grown.cards}];
-                    . as $d | ., ($tid[0][$d].all // [])[]) | map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
+            # cut into (the cards of its grown line) follow those of the split ($splits, above).
+            | ($splits[$i.number | tostring]
+                | if . == null then null else map(. as $d | ($tid[0][$d] // {card: $d, all: [$d]}) as $e
                     | {card: $d, state: (if any($c[]; (.card | IN($e.all[])) and ((.step == "landed" and (.sha | IN($soff[0][]) | not)) or (.step == "closed" and (.reason | IN($shuts[]) | not)))) then "landed"
                         elif any($c[]; .card == ($e.card // $d) and .step == "closed" and (.reason | IN($shuts[]))) then "shut" else "waiting" end)}) end) as $sc
             # Its own hold, once the card of the split closed, is held by the split (split: true): the Board and `foreman status` name it so, never as held by the owner.
@@ -1595,7 +1611,7 @@ snapshot() (
              | {card, issue, title, reason, tail, since: .x.endAt, parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: .x.stalls, waitsOn: .x.waitsOn}
              # A land-branch card with the change of its branch already on main ($onm) says so apart from its reason,
              # which the Board reads by its form (the finding of a review, the failing tests): shut is all it needs.
-             + (if .card | IN($onm[0][]) then {onMain: true} else {} end) + umbrella + byof + times]
+             + (if .card | IN($onm[0][]) then {onMain: true} else {} end) + umbrella + byof + times + partof(.name)]
            # A push that failed again on its next try needs the owner, until a push works: one item, under the card
            # of the last landing not pushed, naming every card not pushed; its tail is what git and the hook said.
            # One that failed its check needs the owner at once: it is not tried again until main moves (checkheld()).
@@ -1679,12 +1695,13 @@ snapshot() (
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
          beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind,
          followup: (.x.cardKind == "followup" or (.issue as $n | ($n | type) == "number" and $n > 0 and any(($open // [])[]; .number == $n and ((.labels // []) | map(.name) | index($fu) != null)))),
-         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped")} + umbrella + byof + times],
+         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped")} + umbrella + byof + times + partof(.name)],
        queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),
          cards: (tcqueue($tt[0].queued; $c; $iss[0]; $cf[0]; $cp[0]; $shuts; $fu; $control.rules // {}; $prio)
-           | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end),
+           | if $rw == null or . == null then . else map(if any(.pins[]? | strings; IN($rw.cards[])) then . else .release = $rw.version end) end
+           | if . == null then . else map(. + partof(.kind)) end),
          red: $rq}
          | .unserved = unserved($control; $cap0; $lmax; [(.order // [])[] | {id: .issue, kind: .cardKind}]
            + [(.cards // [])[] | select((.held | not) and .rule == null) | {id: .card, kind: .cardKind}]

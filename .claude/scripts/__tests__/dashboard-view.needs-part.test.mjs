@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Needs you's Retry fresh and Change Done-when on a blocked split part (panels/needs.js, parts/needs-amend.js): the
 // part is named and sent by its card id, as POST /control retry <card id> --fresh and part <card id> amend <items>.
+// A split part's name on the belt, in Needs you and in Landed, with its place (<n>/<of>) (parts/app-text.js issueLink()).
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, panel, deliver, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const CARD = 'c20261130T010000-sample-0';
@@ -95,4 +96,41 @@ test('Needs you: a blocked main-red fix card has no Retry fresh and no Change Do
   assert.ok(row.querySelector('button[data-act="retry"]'), 'it still has Retry');
   assert.equal(row.querySelector('button[data-act="fresh"]'), null);
   assert.equal(row.querySelector('.part-amend'), null);
+});
+
+// Bug: the belt, Needs you and Landed named every split part of #1453 "Split part of #1453", so the owner could not
+// tell its parts apart (which one is blocked, which is building). A row with part: {n, of} shows its place; a row with
+// no part key, or with a part the Board cannot read, shows the name as it was.
+test('the belt, Needs you and Landed show a split part as Split part of #<n> (<n>/<of>) when its row has part', () => {
+  const w = boot({ list: ['belt', 'needs', 'landed'], open: ['landed'] }); // Landed starts collapsed, and is drawn only when open
+  const data = blocked('Split part of #1453', { part: { n: 2, of: 3 } });
+  // Needs you shows 5 blocked rows at first (its rows step): the list is this part and its 4 copies only. A copy
+  // with part undefined has no part key at all (JSON drops it), as a row from an engine that sends no part.
+  const odd = [[undefined, 'c9-1'], [null, 'c9-2'], [{ n: 4, of: 3 }, 'c9-3'], [{ n: '2', of: 3 }, 'c9-4']];
+  const cards = data.panels.needs.data.cards, part = cards.blocked.at(-1);
+  cards.blocked = clone([part, ...odd.map(([p, card]) => ({ ...part, card, part: p }))]);
+  assert.ok(!('part' in cards.blocked[1]), 'the first copy has no part key');
+  const belt = data.panels.belt.data.cards, first = belt[0];
+  belt.push({ ...first, card: 'c9-10', issue: 0, name: 'Split part of #1453', part: { n: 2, of: 3 }, url: null },
+    { ...first, card: 'c9-11', issue: 0, name: 'Split part of #1453', url: null },
+    { ...first, card: 'c9-12', issue: 0, name: 'Main is red (abc)', part: { n: 1, of: 2 }, url: null },
+    { ...first, card: 'c9-13', issue: 0, name: 'Split part of #1453', part: { n: 0, of: 3 }, url: null });
+  const landed = data.panels.landed.data.cards, done = landed[0];
+  landed.unshift({ ...done, card: 'c9-20', issue: 0, name: 'Split part of #1453', part: { n: 3, of: 3 }, url: null },
+    { ...done, card: 'c9-21', issue: 0, name: 'Split part of #1453', url: null });
+  deliver(w, data);
+  const link = (id, key) => panel(w, id).querySelector(`li[data-key="${key}"] .issue`).textContent;
+  assert.equal(link('belt', 'sample:c9-10'), 'Split part of #1453 (2/3)');
+  assert.equal(link('belt', 'sample:c9-11'), 'Split part of #1453', 'a belt row with no part');
+  assert.equal(link('belt', 'sample:c9-12'), 'Main is red (abc)', 'part is read only on a split part');
+  assert.equal(link('belt', 'sample:c9-13'), 'Split part of #1453', 'a belt row with part {n: 0, of: 3}');
+  assert.equal(link('needs', `blocked:${CARD}`), 'Split part of #1453 (2/3)');
+  for (const [p, card] of odd) assert.equal(link('needs', `blocked:${card}`), 'Split part of #1453', `a Needs you row with part ${JSON.stringify(p)}`);
+  assert.equal(link('landed', 'sample/c9-20'), 'Split part of #1453 (3/3)');
+  assert.equal(link('landed', 'sample/c9-21'), 'Split part of #1453', 'a Landed row with no part');
+  // The belt draws its link again when only the part changed (its key holds part).
+  const later = clone(data);
+  later.panels.belt.data.cards.find((c) => c.card === 'c9-11').part = { n: 3, of: 3 };
+  next(w, later);
+  assert.equal(link('belt', 'sample:c9-11'), 'Split part of #1453 (3/3)');
 });

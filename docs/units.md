@@ -275,7 +275,9 @@ A word wider than the pane breaks between whole characters.
   no work (for another card, for main to change, for the machine's hold or for their CLI to come back), the number of these cards comes after the slots: `bookstore · 4/4
   slots · 2 waiting`. With no waiting card, the header has no waiting count. In a narrow pane where the count does not
   fit, the header, the dim line of each other project and the legend show no waiting count and no `‖ waiting`. One row for each card on the belt: the issue (`#486`; a part of a parent issue `#636 of #647`). A card with no issue shows its kind and its parent:
-  `fu #1571` for a review follow-up of #1571, `split #1453` for a split part of #1453, `red <commit>` (the
+  `fu #1571` for a review follow-up of #1571, `sp #1453 (2/3)` for part 2 of the 3 parts of a split of #1453
+  (`sp #1453` when the snapshot does not give the part's place in the split, or when the ID with its `(n/of)` is wider
+  than 16 columns), `red <commit>` (the
   first 7 characters of the commit) for a fix of a red main, and `test <file>` for a card of the Tests page (the
   test file's name, without its folder and extension, cut to fit the column). Any other card with no issue shows `card <N>`, with the number its
   card id ends in, or `card` when it ends in no number or in `-0`. The same ID shows in WORKER ACTIVITY (a narrow wait row there can leave out

@@ -19,7 +19,8 @@ export const seatFromGit = (stdout: string): { seat: 'main' | 'worker'; main: st
 // A card or an issue of one record. `repo` is '' for the record whose main is this checkout (the session's own
 // project), else the record's name, so another project's #12 is never read as this one's.
 // name: what a main-red fix card (issue 0) is shown as, "Main is red (<commit>)", as the snapshot gives it; else ''.
-type Ref = { repo: string; issue: number; title: string; name?: string }
+// part: a split part's place in its split, as the snapshot gives it (`part: {n, of}`); null when it gives none.
+type Ref = { repo: string; issue: number; title: string; name?: string; part?: { n: number; of: number } | null }
 type Card = Ref & { card: string }
 // One finished review: counts is null for a review recorded before findings were counted (never zeros). judge is what
 // the review's judge made of it: how many findings it accepted and declined, and go when the review's GO came
@@ -286,6 +287,11 @@ const timesOf = (x: any): Times => ({ start: time(x.start) ?? time(x.pickedAt), 
 const parentOf = (x: any) => { const n = num(x.parent); return n !== null && n > 0 ? n : null }
 // The parent issue of a part (the snapshot's umbrella: the issue it is a GitHub sub-issue of); null for one that is no part.
 const umbrellaOf = (x: any) => { const n = num(x.umbrella); return n !== null && n > 0 ? n : null }
+// A split part's place in its split (the snapshot's part: {n, of}, 1 <= n <= of, whole numbers); null for any other shape.
+const partOf = (x: any) => {
+  const n = num(x.part?.n), of = num(x.part?.of)
+  return n !== null && of !== null && Number.isInteger(n) && Number.isInteger(of) && n >= 1 && n <= of ? { n, of } : null
+}
 
 const pricedOf = (x: any): Priced => ({ usd: num(x.usd), usdKnown: num(x.usdKnown), notPriced: num(x.notPriced) ?? 0, estimate: x.estimate === true })
 const liveOf = (v: any): Live | null => (v && typeof v === 'object' ? { action: one(v.action), turns: num(v.turns), lastOutputAt: time(v.lastOutputAt) } : null)
@@ -410,7 +416,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   if (typeof json === 'string') try { j = JSON.parse(json) } catch { return null }
   const lists = [j?.needsYou?.waiting, j?.needsYou?.blocked, j?.belt, j?.landed]
   if (!lists.every(l => Array.isArray(l) && l.every((x: unknown) => x && typeof x === 'object')) || typeof j.queue !== 'object' || !j.queue || typeof j.cost !== 'object' || !j.cost) return null
-  const card = (x: any): Card => ({ repo, card: one(x.card), issue: num(x.issue) ?? 0, title: one(x.title), name: one(x.name) })
+  const card = (x: any): Card => ({ repo, card: one(x.card), issue: num(x.issue) ?? 0, title: one(x.title), name: one(x.name), part: partOf(x) })
   const next = Array.isArray(j.queue.next) ? j.queue.next.filter((x: unknown) => x && typeof x === 'object') : null
   // A blocked card with the Foreman's note: one it works on is the Foreman's (foremanHas), its note in place of the
   // block reason; one that waits for the owner's answer stays in needs with its note.
@@ -658,13 +664,20 @@ export const parseLimit = (text: string): Limit | null => {
 // ---- what the views say ----
 
 // A card with no issue that follows from another work, named by its kind and parent, as its name says (conveyor's
-// tcadd() labels): `fu #N` for a review follow-up, `split #N` for a split part, `test <file>` for a Tests page card
+// tcadd() labels): `fu #N` for a review follow-up, `sp #N (n/of)` for a split part (`sp #N` when its row has no
+// part, or the whole would pass SPLIT_ID_MAX), `test <file>` for a Tests page card
 // (the test file's name without its folder and extension, cut to fit the matrix's ID column), `red <commit's first 7>`
 // for a main-red fix card; its title is the work itself. null for any other card.
+// Every ID fits ID_MAX columns but a split part's, which the owner let take up to SPLIT_ID_MAX for its (n/of).
 const ID_MAX = 12
-const KINDS: [RegExp, (m: RegExpExecArray) => string][] = [
+const SPLIT_ID_MAX = 16
+const splitId = (n: string | undefined, c: Ref) => {
+  const long = c.part ? `sp #${n} (${c.part.n}/${c.part.of})` : ''
+  return long && long.length <= SPLIT_ID_MAX ? long : `sp #${n}`
+}
+const KINDS: [RegExp, (m: RegExpExecArray, c: Ref) => string][] = [
   [/^Review follow-up of #(\d+)$/, m => `fu #${m[1]}`],
-  [/^Split part of #(\d+)$/, m => `split #${m[1]}`],
+  [/^Split part of #(\d+)$/, (m, c) => splitId(m[1], c)],
   [/^Tests page: (.+)$/, m => `test ${(m[1]?.split('/').pop() ?? '').replace(/\.test\.[^.]+$|\.[^.]+$/, '').slice(0, ID_MAX - 5)}`],
 ]
 // A finding's title without its tags ([P1], [E2], [cleanup]), the place cut to the file's base name and the line:
@@ -680,7 +693,7 @@ const findingTitle = (title: string): string => {
   return f.place ? `${f.place} ${f.words}` : f.words
 }
 const kindOf = (c: Ref): { id: string; title: string } | null => {
-  for (const [re, id] of KINDS) { const m = re.exec(c.name ?? ''); if (m) return { id: id(m), title: findingTitle(c.title) } }
+  for (const [re, id] of KINDS) { const m = re.exec(c.name ?? ''); if (m) return { id: id(m, c), title: findingTitle(c.title) } }
   // A main-red fix card: its Title is its name, "Main is red (<commit>)"; the snapshot's title, which lists the failing cases, is not shown.
   const red = /^Main is red \(([0-9a-f]+)\)/.exec(c.name ?? '')
   return red?.[1] ? { id: `red ${red[1].slice(0, 7)}`, title: c.name ?? '' } : null

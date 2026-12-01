@@ -1517,36 +1517,68 @@ test('a card with no issue whose card id ends in -0 has the ID `card`, not `card
 // -0, so no number), and its Title began with "Review follow-up of #N", so the finding was cut off: no row said which
 // card it was. Each table and the toasts name it by its kind and parent, and its Title is the work itself (a finding on
 // a file with no extension is cut to its base name too).
+// Issue 2109 (slice 2). Bug it catches: a split part read `split #1453` with no place in its split, so the owner could
+// not tell how many parts were left: a row with part {n, of} reads `sp #1453 (2/3)`, one with no part `sp #1453`.
 test('a review follow-up, a split part, a main-red fix card and a Tests page card are named by kind and parent in every table, the Title is the work, an issue card is unchanged', () => {
   const fu = { issue: 0, name: 'Review follow-up of #1571', title: '[P2] [E1] conveyor/lib/auto.sh:239 The build host can stop the run', card: 'c20261123T100000-bookstore-0' }
-  const split = { issue: 0, name: 'Split part of #1453', title: '[P3][cleanup] conveyor/lanes/research-bash:526 One repeated line is not caught', card: 'c20261123T100100-bookstore-0' }
+  const split = { issue: 0, name: 'Split part of #1453', part: { n: 2, of: 3 }, title: '[P3][cleanup] conveyor/lanes/research-bash:526 One repeated line is not caught', card: 'c20261123T100100-bookstore-0' }
+  // A split part the snapshot gives no place for (no split line names it, or an older engine wrote the snapshot).
+  const bare = { issue: 0, name: 'Split part of #1453', title: 'Third part', card: 'c20261123T100500-bookstore-0' }
   // The title is the one the snapshot gives (conveyor/tests/mainred.test.sh: name and title of a fix card): it lists the failing cases.
   const red = { issue: 0, name: 'Main is red (19e3b6e4f5a6)', title: 'Main is red: a.test: one, c.test, b.test: flaky', card: 'c20261123T100200-bookstore-0' }
   const tp = { issue: 0, name: 'Tests page: conveyor/tests/snapexec.test.sh', title: 'snapexec: one snapshot starts a run', card: 'c20261123T100300-bookstore-0' }
   const issue = { ...BELT[1], issue: 1524, card: 'c20261123T100400-bookstore-1524', title: 'Health lists a working build' }
-  const belt = [...[fu, split, red, tp].map(x => ({ ...BELT[0], ...x })), issue]
-  const s = board({ belt, landed: [{ ...LANDED[0], ...fu, card: 'c20261123T090000-bookstore-0', time: ago(5) }],
-    needsYou: { waiting: [], blocked: [{ ...BLOCKED, ...split, reason: 'review 3 was NO-GO' }] } })
-  const rows = section(paneModel(s, 100, 0).map(plain).join('\n'), 'BUILD MATRIX').split('\n')
+  const belt = [...[fu, split, red, tp, bare].map(x => ({ ...BELT[0], ...x })), issue]
+  const s = board({ belt, landed: [{ ...LANDED[0], ...fu, card: 'c20261123T090000-bookstore-0', time: ago(5) },
+    { ...LANDED[0], ...split, card: 'c20261123T090100-bookstore-0', time: ago(6) }, { ...LANDED[0], ...bare, card: 'c20261123T090200-bookstore-0', time: ago(7) }],
+  needsYou: { waiting: [], blocked: [{ ...BLOCKED, ...split, reason: 'review 3 was NO-GO' }, { ...BLOCKED, ...bare, card: 'c20261123T090300-bookstore-0', reason: 'review 3 was NO-GO' }] } })
+  const pane = paneModel(s, 100, 0).map(plain).join('\n')
+  const rows = section(pane, 'BUILD MATRIX').split('\n')
   const head = rows[1] ?? ''
   const idW = head.indexOf('B') - 2
-  // No ID passes the ID column's width (#1414), and each row carries its kind and parent.
-  expect(idW, `ID column width in "${head}"`).toBeLessThanOrEqual(12)
-  const ids = rows.slice(2, 7).map(r => r.slice(0, idW).trim())
-  expect(ids).toEqual(['fu #1571', 'split #1453', 'red 19e3b6e', 'test snapexe', '#1524'])
+  // The column is as wide as its widest ID: the split part's (2/3) is let past #1414's 12 columns, up to 16.
+  expect(idW, `ID column width in "${head}"`).toBeLessThanOrEqual(16)
+  const ids = rows.slice(2, 8).map(r => r.slice(0, idW).trim())
+  expect(ids).toEqual(['fu #1571', 'sp #1453 (2/3)', 'red 19e3b6e', 'test snapexe', 'sp #1453', '#1524'])
+  // No other ID passes the 12 columns of #1414.
+  for (const id of ids.filter(x => !x.startsWith('sp #'))) expect(id.length, `ID "${id}"`).toBeLessThanOrEqual(12)
   expect(rows[2]).toMatch(/ {2}auto\.sh:239 The build host can stop the run$/)
   expect(rows[3]).toMatch(/ {2}research-bash:526 One repeated line is not caught$/)
   expect(rows[4], 'main-red Title is its name, not the failing cases').toMatch(/ {2}Main is red \(19e3b6e4f5a6\)$/)
   expect(rows[5]).toMatch(/ {2}snapexec: one snapshot starts a run$/)
-  expect(rows[6]).toMatch(/ {2}Health lists a working build$/)
+  expect(rows[6]).toMatch(/ {2}Third part$/)
+  expect(rows[7]).toMatch(/ {2}Health lists a working build$/)
   expect(rows[2], 'no tag, prefix or folder in the Title').not.toMatch(/\[P2\]|\[E1\]|\[cleanup\]|Review follow-up|conveyor\/l/)
   const activity = activityModel(s, s.snap!, 62, 0).map(plain)
-  expect(activity.slice(1, 6).map(l => l.slice(2).split('  ')[0])).toEqual(['fu #1571', 'split #1453', 'red 19e3b6e', 'test snapexe', '#1524'])
-  expect(section(paneModel(s, 100, 0).map(plain).join('\n'), 'LANDED TODAY'), 'LANDED TODAY').toMatch(/\n\S+ [AP]M +fu #1571 +/)
+  expect(activity.slice(1, 7).map(l => l.slice(2).split('  ')[0])).toEqual(['fu #1571', 'sp #1453 (2/3)', 'red 19e3b6e', 'test snapexe', 'sp #1453', '#1524'])
+  const landed = section(pane, 'LANDED TODAY')
+  expect(landed, 'LANDED TODAY').toMatch(/\n\S+ [AP]M +fu #1571 +/)
+  expect(landed, 'LANDED TODAY of a part with its place').toMatch(/\n\S+ [AP]M +sp #1453 \(2\/3\) +/)
+  expect(landed, 'LANDED TODAY of a part with no place').toMatch(/\n\S+ [AP]M +sp #1453 +[^( ]/)
   const needs = tableText(s, 100)
-  expect(needs, 'NEEDS YOU').toMatch(/split #1453 research-bash:526 One repeated line is not caught/)
+  // Read from the NEEDS YOU section alone: the same rows on ON THE BELT must not pass these for it.
+  const needsYou = section(needs, 'NEEDS YOU')
+  expect(needsYou, 'NEEDS YOU of a part with its place').toMatch(/sp #1453 \(2\/3\) research-bash:526 One repeated line is not caught/)
+  expect(needsYou, 'NEEDS YOU of a part with no place').toMatch(/sp #1453 Third part/)
   expect(needs, 'no table says "Split part of" or "Review follow-up of"').not.toMatch(/Split part of|Review follow-up of/)
-  expect(toasts(seenOf(board().snap!), seenOf(s.snap!))).toEqual(['split #1453 is blocked', 'fu #1571 landed'])
+  const shown = toasts(seenOf(board().snap!), seenOf(s.snap!))
+  expect(shown).toEqual(['sp #1453 (2/3) is blocked', 'sp #1453 is blocked', 'fu #1571 landed', 'sp #1453 (2/3) landed', 'sp #1453 landed'])
+  expect(`${pane}\n${needs}\n${activity.join('\n')}\n${shown.join('\n')}`, 'no table or toast says "split #"').not.toMatch(/split #/)
+})
+
+// Issue 2109 (slice 2). Bugs it catches: a part the snapshot gives in a shape it cannot mean (n past of, n of 0, not a
+// whole number, a string) shows a place that is not true, and a two-digit place of a five-digit issue pushes the ID
+// column past the 16 columns the owner let split parts take. Each such row reads `sp #<n>`, as with no part.
+test('a split part with an odd part reads sp #<n> alone, and a split-part ID never passes 16 columns', () => {
+  const parts: [number, unknown, string][] = [
+    [2056, { n: 10, of: 12 }, 'sp #2056 (10/12)'], [12345, { n: 12, of: 15 }, 'sp #12345'], [1453, { n: 3, of: 2 }, 'sp #1453'],
+    [1453, { n: 0, of: 3 }, 'sp #1453'], [1453, { n: 1.5, of: 3 }, 'sp #1453'], [1453, { n: '2', of: 3 }, 'sp #1453'], [1453, null, 'sp #1453'],
+  ]
+  const belt = parts.map(([p, part], i) => ({ ...BELT[0], issue: 0, name: `Split part of #${p}`, part, title: `Part ${i}`, card: `c20261123T1${i}0000-bookstore-0` }))
+  const s = board({ belt, landed: [] })
+  const ids = activityModel(s, s.snap!, 62, 0).map(plain).slice(1, 1 + parts.length).map(l => l.slice(2).split('  ')[0])
+  expect(ids).toEqual(parts.map(p => p[2]))
+  for (const id of ids) expect((id ?? '').length, `ID "${id}"`).toBeLessThanOrEqual(16)
 })
 
 // Issue 497. Bugs it catches: the pane said "0 queued" and "the queue is empty" while issues waited on other cards,

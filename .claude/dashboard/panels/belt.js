@@ -192,7 +192,7 @@
         // never the issue link that may hold the focus. The title is the same node from one refresh to the next, its
         // text set in place only when the title changed (title.said), as a finding's title is drawn as its parts after
         // (textParts), so its text is not the title's.
-        const said = c.title || 'untitled', heads = [['link', [c.issue, c.name, c.url], () => ctx.issueLink(c)], ['title', null, () => h('span', 'title')]];
+        const said = c.title || 'untitled', heads = [['link', [c.issue, c.name, c.part, c.url], () => ctx.issueLink(c)], ['title', null, () => h('span', 'title')]];
         if (typeof c.parent === 'number' && c.parent > 0) heads.push(['parent', c.parent, () => h('span', 'parent', `↳ #${c.parent}`)]);
         // The lane it started on ("Card 3", its picked line's), in its kind's colour (app.css .lk-*), the kind named
         // on hover and to a screen reader: never the colour alone.
