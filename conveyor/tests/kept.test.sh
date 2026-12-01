@@ -141,6 +141,30 @@ t_kepttidy() {
   [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] \
     || fail "block c7 (exit $RC) left .trust or .carried beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
+# The same bug in block()'s stay branch: the staged change could not be kept (the kept folder's place is taken), so
+# the worktree stays and block() removes the side files itself, not through tidy().
+t_kepttidystay() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"
+  mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
+  fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
+  st 'select(.step == "blocked") | .reason' | grep -qF "its worktree is left at $FXWT]" \
+    || fail "block c7 with the kept folder's place taken did not take the stay branch: $(st 'select(.step == "blocked") | .reason')"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] \
+    || fail "block c7 (exit $RC, change not kept) left .trust or .carried beside its worktree: $(ls "$(dirname "$FXWT")")"
+}
+# The same bug in block()'s hold branch: the rebuild left no change, and the reviewed patch from before it could not
+# be kept (the kept folder's place is taken), so block() removes the worktree and the side files itself.
+t_kepttidyhold() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt ':' k.txt kept
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; echo 'a patch' > "$FXWT.patch"; echo 'a base' > "$FXWT.base"
+  mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
+  fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
+  st 'select(.step == "blocked") | .reason' | grep -qF "it is left at $FXWT.patch]" \
+    || fail "block c7 with no change, a .patch and the kept folder's place taken did not take the hold branch: $(st 'select(.step == "blocked") | .reason')"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] \
+    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust or .carried beside its worktree: $(ls "$(dirname "$FXWT")")"
+}
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.
 t_keptfirstsleft() {
