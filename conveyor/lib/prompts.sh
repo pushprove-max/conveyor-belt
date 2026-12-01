@@ -251,21 +251,21 @@ cardrules() { # <issue json>
 # file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from their pinned path, the
 # engine's own checkout: a generic command starting "$CLAUDE_PROJECT_DIR" starts with that checkout instead, so a
 # project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
-# Then each PreToolUse and Stop command hook marked `onFailure: block`, the generic ones and the pack's, runs behind the guard
-# runner, the engine's guardrun.sh: `bash <runner> <its timeout> <its command, quoted>`, so a hook that fails to run
-# refuses the call naming itself and why, and a second failure blocks the card. The runner keeps the hook's timeout (Claude Code's 60 s
-# when it sets none); the hook's own timeout is 10 s longer, so the runner, not Claude Code, ends a hook that hangs.
+# Then the command hooks marked `onFailure: block`, the generic ones and the pack's, run so that a hook that fails to run refuses the
+# call naming itself and why, and a second failure blocks the card: each Stop one behind guardrun.sh, `bash <runner> <its timeout> <its
+# command, quoted>`, and those of each PreToolUse matcher group as one hook, at the first one's place, behind guard-dispatch.sh, `bash <dispatcher>
+# <timeout> <command>...` in their order. Each keeps its timeout (Claude Code's 60 s when it sets none), and Claude Code's is 10 s longer a hook.
 cardsettings() { # <file>
   local h=$MAIN/.conveyor/hooks.json p='{"hooks":{}}'
   [ ! -e "$h" ] || p=$(cat "$h") || return 1
-  jq -e --argjson p "$p" --arg root "${HERE%/*}" --arg run "$HERE/guardrun.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
+  jq -e --argjson p "$p" --arg root "${HERE%/*}" --arg run "$HERE/guardrun.sh" --arg disp "$HERE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
     then .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
           then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
           else . end))))
       | .hooks = reduce ($p.hooks | to_entries[]) as $e (.hooks; .[$e.key] = (.[$e.key] // []) + $e.value)
-      | reduce ("PreToolUse", "Stop") as $e (.; if .hooks[$e] == null then . else .hooks[$e] |= map(.hooks |= map(
-          if .type == "command" and .onFailure == "block" and (.command | type) == "string"
-          then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end)
+      | def blk: .type == "command" and .onFailure == "block" and (.command | type) == "string"; if .hooks.Stop == null then . else .hooks.Stop |= map(.hooks |= map(
+          if blk then (.timeout // 60) as $t | .command = "bash \($run | @sh) \($t) \(.command | @sh)" | .timeout = $t + 10 else . end)) end
+      | if .hooks.PreToolUse == null then . else .hooks.PreToolUse |= map([.hooks[] | select(blk)] as $b | if $b == [] then . else ([.hooks[] | blk] | index(true)) as $i | .hooks = .hooks[:$i] + [{type: "command", onFailure: "block", command: "bash \($disp | @sh) \([$b[] | "\(.timeout // 60) \(.command | @sh)"] | join(" "))", timeout: ([$b[] | (.timeout // 60) + 10] | add)}] + [.hooks[$i:][] | select(blk | not)] end) end
     else error("\($h) is not {\"hooks\": {<event>: [...]}}") end' --arg h "$h" "$CARD_SETTINGS" > "$1"
 }
 # STE is the reviewer's writing rule (REVIEWT, and so FIXREVIEW's review too), so the findings and the issue bodies

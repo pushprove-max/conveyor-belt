@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the guard runner (guardrun.sh), which every blocking guard hook of a card session runs behind.
+# Engine cases: the guard runner (guardrun.sh), which each blocking Stop hook of a card session runs behind, and the
+# guard dispatcher (guard-dispatch.sh), which each blocking PreToolUse matcher group runs behind.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -9,16 +10,21 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# grcall <worktree> <timeout> <command>: one call through the guard runner, as Claude Code runs the hook; prints its
+# grcall <worktree> <timeout> <command>...: one call through the guard runner ($GR: guardrun.sh, or guard-dispatch.sh,
+# which takes the same arguments for one hook and more pairs for more), as Claude Code runs the hook; prints its
 # stdout, its stderr, then rc=<exit>.
 grcall() {
-  echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | CLAUDE_PROJECT_DIR=$1 bash "$SRC/guardrun.sh" "$2" "$3" 2>&1; echo "rc=$?"
+  local w=$1; shift
+  echo '{"tool_name":"Bash","tool_input":{"command":"ls"}}' | CLAUDE_PROJECT_DIR=$w bash "$SRC/${GR:-guardrun.sh}" "$@" 2>&1; echo "rc=$?"
 }
 
 # Bugs: a guard that crashes or is missing refuses the call with no word of which guard failed or why, so the session
 # cannot say what is wrong; a second failure of the same guard lets the session go on; a guard that answers (allows,
-# rewrites, refuses) has its answer changed or counted as a failure.
-t_guardrun() {
+# rewrites, refuses) has its answer changed or counted as a failure. The same contract for the guard runner
+# (t_guardrun, Stop hooks) and the dispatcher (t_dispatchrun, every card's PreToolUse guards).
+t_guardrun() { local GR=guardrun.sh; guardfails; }
+t_dispatchrun() { local GR=guard-dispatch.sh; guardfails; }
+guardfails() {
   local d=$T/$CASE w out
   w=$d/wt; mkdir -p "$w"
   printf '%s\n' 'echo "first line" >&2; echo "crash.sh: cannot read its rules file" >&2; exit 1' > "$d/crash.sh"; chmod +x "$d/crash.sh"
@@ -42,6 +48,51 @@ t_guardrun() {
     && [ "$(wc -l < "$w.guardfail")" = 3 ] || fail "a guard's answer was changed or counted as a failure: $(grcall "$w" 30 "'$d'/no.sh") $(cat "$w.guardfail")"
 }
 
+# Bugs the dispatcher (guard-dispatch.sh, one process for a matcher group's guards) can have: a guard runs out of
+# order, or gets another call than the one given; a passing call makes temporary files (its cost on every call); a
+# guard after one that refused still runs, or the refusal carries an allowing guard's stderr; the JSON answers of two
+# guards are printed one after the other, which Claude Code cannot read as one answer; two rewrites of one call let one
+# win in silence. The mktemp stand-in on PATH records each call, then makes the file: guardrun.sh's calls show it works.
+t_dispatchgroup() {
+  local d=$T/$CASE in='{"tool_name":"Bash","tool_input":{"command":"ls"}}' out k
+  mkdir -p "$d/wt" "$d/bin"
+  printf '%s\n' "echo \"\$*\" >> '$d/mktemp.log'; exec $(command -v mktemp) \"\$@\"" > "$d/bin/mktemp"; chmod +x "$d/bin/mktemp"
+  for k in 1 2 3; do printf '%s\n' "cat > '$d/got.$k'; echo $k >> '$d/order'; echo warn$k >&2" \
+    "echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"additionalContext\":\"note $k\"}}'" > "$d/a$k.sh"; done
+  printf '%s\n' "cat > '$d/got.rw'; echo 'rw: new command' >&2; echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":{\"command\":\"ls -a\"}}}'" > "$d/rw.sh"
+  printf '%s\n' 'echo "no: not this one" >&2; exit 2' > "$d/no.sh"
+  printf '%s\n' 'echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"denied\"}}"' > "$d/deny.sh"
+  gd() { printf '%s\n' "$in" | PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$d/wt bash "$SRC/guard-dispatch.sh" "$@" 2> "$d/err"; echo "rc=$?"; }
+  out=$(gd 5 "bash '$d/a1.sh'" 5 "bash '$d/a2.sh'" 5 "bash '$d/rw.sh'" 5 "bash '$d/a3.sh'")
+  [ "$(paste -sd' ' "$d/order")" = '1 2 3' ] && cmp -s "$d/got.1" <(printf '%s\n' "$in") && cmp -s "$d/got.1" "$d/got.2" \
+    && cmp -s "$d/got.1" "$d/got.rw" && cmp -s "$d/got.1" "$d/got.3" \
+    || fail "the guards a1 a2 rw a3 did not each get the call $in, in order: $(cat "$d/order") $(cat "$d"/got.*)"
+  [ ! -e "$d/mktemp.log" ] || fail "a passing call ($in, through a1 a2 rw a3) made temporary files: $(cat "$d/mktemp.log")"
+  [ "${out##*$'\n'}" = rc=0 ] && jq -e '.hookSpecificOutput == {hookEventName: "PreToolUse", additionalContext: "note 1\nnote 2\nnote 3",
+      updatedInput: {command: "ls -a"}}' <<<"${out%$'\n'*}" >/dev/null && [ "$(paste -sd' ' "$d/err")" = 'warn1 warn2 rw: new command warn3' ] \
+    || fail "the answers of a1 a2 rw a3 to $in were not joined into one, with each guard's stderr: $out $(cat "$d/err")"
+  printf '%s\n' "$in" | PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$d/wt bash "$SRC/guardrun.sh" 5 "bash '$d/a1.sh'" > /dev/null 2>&1
+  [ -s "$d/mktemp.log" ] || fail "the mktemp stand-in did not see guardrun.sh's temporary files, so it cannot show the dispatcher makes none"
+  : > "$d/order"; out=$(gd 5 "bash '$d/a1.sh'" 5 "bash '$d/no.sh'" 5 "bash '$d/a2.sh'")
+  [ "$out" = rc=2 ] && [ "$(cat "$d/err")" = 'no: not this one' ] && [ "$(cat "$d/order")" = 1 ] \
+    || fail "the guard no.sh's refusal of $in was not passed alone, or a2 ran after it: $out $(cat "$d/err") order: $(cat "$d/order")"
+  : > "$d/order"; out=$(gd 5 "bash '$d/deny.sh'" 5 "bash '$d/a1.sh'")
+  [ "$out" = $'{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"denied"}}\nrc=0' ] && [ ! -s "$d/order" ] \
+    || fail "the guard deny.sh's JSON deny of $in was not passed as it is, or a1 ran after it: $out order: $(cat "$d/order")"
+  out=$(gd 5 "bash '$d/rw.sh'" 5 "bash '$d/a1.sh'" 5 "bash '$d/rw.sh'")
+  [ "$out" = rc=2 ] && [ "$(cat "$d/err")" = 'conveyor: the guards rw.sh rw.sh each rewrote the call, and only one rewrite can run: the call is refused' ] \
+    || fail "two rewrites of $in (rw.sh twice) were not refused with the refusal alone: $out $(cat "$d/err")"
+  [ ! -e "$d/wt.guardfail" ] || fail "a guard's answer to $in was counted as a failure: $(cat "$d/wt.guardfail")"
+  # Arguments it cannot read as <timeout> <command> pairs (none, a pair cut short, a timeout that is no number, a pair
+  # with no command) refuse the call, never run fewer guards.
+  : > "$d/order"
+  for k in '' "5 \"bash '$d/a1.sh'\" 5" "x \"bash '$d/a1.sh'\"" "5 \"bash '$d/a1.sh'\" 5 ''"; do
+    eval "set -- $k"; out=$(gd "$@")
+    [ "$out" = rc=2 ] && grep -qx 'conveyor: the guard dispatcher was given no time-out or no hook command, so no guard ran: the call is refused' "$d/err" \
+      && [ ! -s "$d/order" ] || fail "the dispatcher given the arguments [$k] for $in did not refuse the call before any guard ran: $out $(cat "$d/err") $(cat "$d/order")"
+  done
+}
+
 # Bug: a Stop hook's second failure (lintstop.sh, run behind the runner) answers with a PreToolUse deny, an answer of
 # another event, so Claude Code may not take its "continue": false and the session goes on. It stops the session with
 # no deny; the guard gets the Stop input as it came.
@@ -55,8 +106,10 @@ t_guardstop() {
 }
 
 # Bug: a guard that hangs is ended by Claude Code with no word of which guard it was; the runner ends it at its own
-# time-out and says so.
-t_guardtimeout() {
+# time-out and says so. The runner (t_guardtimeout) and the dispatcher (t_dispatchtimeout) alike.
+t_guardtimeout() { local GR=guardrun.sh; guardhang; }
+t_dispatchtimeout() { local GR=guard-dispatch.sh; guardhang; }
+guardhang() {
   local d=$T/$CASE out start=$SECONDS
   mkdir -p "$d/wt"; echo 'exec sleep 30' > "$d/hang.sh"; chmod +x "$d/hang.sh" # sleep: a guard that hangs, ended by its 1 s time-out
   out=$(grcall "$d/wt" 1 "'$d'/hang.sh")
@@ -65,7 +118,7 @@ t_guardtimeout() {
 }
 
 # Bug: a card session whose guard keeps crashing goes on with every call refused, and its card is not blocked, or is
-# blocked with no word of the guard. The pack's crashing guard, marked blocking, runs behind the runner in the card's
+# blocked with no word of the guard. The pack's crashing guard, marked blocking, runs behind the dispatcher in the card's
 # settings (cardsettings()); the build stub runs it on two Bash calls as Claude Code runs a PreToolUse hook, then goes
 # on as an OpenCode or Codex session does (they do not obey "continue": false); the session is ended at once, the card
 # blocks naming the guard, and the snapshot's Needs you shows it.

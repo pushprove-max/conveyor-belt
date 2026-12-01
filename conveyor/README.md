@@ -1619,8 +1619,19 @@ that names the commands and the engine's own `conveyor.sh lint`. With that secti
 exact lint command line to `<worktree>.briefs/lint.cmd`; the file is removed when the brief has no `# Lint` section,
 and goes with the card's briefs folder.
 
-`card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh` as
-the blocking PreToolUse hooks are. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
+The card's settings file runs each hook marked `onFailure: block` so that a hook that fails to run refuses the call
+and names itself. The blocking `PreToolUse` hooks of one matcher group run as one hook, `guard-dispatch.sh`: it reads
+the call once and runs each hook of the group in the group's order, in one process, and a call that passes makes no
+temporary file. The first hook that refuses the call (exit 2, or a JSON answer that blocks, denies or stops) ends the
+run, and its answer goes to the session as it is. When all the hooks allow the call, their JSON answers become one
+answer. When two hooks each rewrite the call, the call is refused. A hook that crashes, runs past its `timeout` or is
+missing refuses the call as `guardrun.sh` does: the same message, the same `<hook>\t<why>` line in
+`<worktree>.guardfail`, and on the second failure of that hook the session stops (`"continue": false` and the deny)
+and the card blocks. Each `Stop` hook runs behind `guardrun.sh`, one hook at a time. The `timeout` that Claude Code gets
+for the dispatcher is the sum of its hooks' timeouts, plus 10 seconds for each hook, so the dispatcher ends a hook
+that hangs before Claude Code does.
+
+`card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
 names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's
 output, and the session goes on to fix the findings. The hook exits 0, and the session ends, when its input has

@@ -80,16 +80,21 @@ t_packrules() {
     || fail "#7 names web/src/a.tsx, the root file package.json and the top-level directory tools/: its rules are not the core rules, the pack's, then web.md, npm.md and tools.md"
   [ "$(cat "$T/$CASE/rules.8")" = "$(printf '%s\n\n%s' "$(cat "$SRC/rules/card-core.md")" "$(cat "$SRC/lib/test-card-rules.md")")" ] || fail "#8 names no area path and was given an area rule"
   # Bug: a blocking hook that fails to run refuses with no word of which hook or why (guardrun.t_guardrun). Each hook
-  # marked blocking (the generic eight) runs behind this checkout's guard runner at its own timeout, which Claude Code
-  # is given 10 s more of; the pack's, not marked blocking, run as written. $u: the settings with those unwrapped,
-  # a hook not wrapped so left out of them.
+  # marked blocking (the generic eight) runs at its own timeout, Claude Code's 10 s longer, behind this checkout's guard
+  # dispatcher (guardrun.t_dispatchrun), one dispatcher a PreToolUse matcher group, in the group's order; the pack's,
+  # not marked blocking, run as written. $u: the settings with those unwrapped, a hook not wrapped so left out of them.
   u=$T/$CASE/unwrapped
-  # The Stop hook (lintstop.sh) too: a Stop hook that fails to run names itself, as a PreToolUse guard does.
-  jq --arg run "$SRC/guardrun.sh" --arg q "'" '(.hooks.PreToolUse, .hooks.Stop) |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
-      | select(.command | startswith($p)) | .command |= (ltrimstr($p) | .[1:-1] | gsub($q + "\\\\" + $q + $q; $q)) | .timeout -= 10 else . end))' "$s" > "$u" \
+  # The Stop hook (lintstop.sh) behind the guard runner: a Stop hook that fails to run names itself, as a guard does.
+  jq --arg run "$SRC/guardrun.sh" --arg disp "$SRC/guard-dispatch.sh" --arg q "'" 'def unq: .[1:-1] | gsub($q + "\\\\" + $q + $q; $q);
+    .hooks.Stop |= map(.hooks |= map(if .onFailure == "block" then ("bash \($run | @sh) \(.timeout - 10) ") as $p
+      | select(.command | startswith($p)) | .command |= (ltrimstr($p) | unq) | .timeout -= 10 else . end))
+    | .hooks.PreToolUse |= map(.hooks |= [.[] | if .onFailure == "block" then "bash \($disp | @sh) " as $p | select(.command | startswith($p)) | .timeout as $all
+      | [.command | ltrimstr($p) | scan("([0-9]+) (" + $q + "(?:[^" + $q + "]|" + $q + "\\\\" + $q + $q + ")*" + $q + ")(?: |$)")
+        | {type: "command", command: (.[1] | unq), timeout: (.[0] | tonumber), onFailure: "block"}] | select(map(.timeout + 10) | add == $all) | .[] else . end])' "$s" > "$u" \
+    && [ "$(jq -c '[.hooks.PreToolUse[] | [.hooks[] | select(.onFailure == "block")] | length]' "$s")" = '[1,1,1,0,0]' ] \
     && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,30,60,30,30,null,null,null]' ] \
     && [ "$(jq -c '[.hooks.Stop[].hooks[].timeout]' "$u")" = '[180]' ] \
-    || fail "a blocking hook of the card's settings does not run behind the guard runner at its own timeout: $(jq -c '[.hooks.PreToolUse, .hooks.Stop]' "$s")"
+    || fail "a blocking hook of the card's settings does not run behind the guard dispatcher (PreToolUse, one a matcher group, in order) or the guard runner (Stop) at its own timeout:$(jq -c '[.hooks.PreToolUse, .hooks.Stop]' "$s")"
   s=$u
   [ "$(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | "\($m) \(.command | split("/")[-1])"]' "$s")" \
     = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Bash machine-service-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \

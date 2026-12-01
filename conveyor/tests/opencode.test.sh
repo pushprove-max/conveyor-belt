@@ -146,11 +146,18 @@ t_opencodeguardrules() {
   jq -n --arg d "$d" --arg q "'" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [
       {matcher: "Bash", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh", onFailure: "block"}]},
       {matcher: "Edit|Write", hooks: [{type: "command", command: "\($q)\($d)\($q)/deny.sh"}, {type: "command", command: "\($q)\($d)\($q)/crash.sh"}]},
-      {matcher: "Read", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh"}]}]}}' > "$d/s.json"
+      {matcher: "Read", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh"}]},
+      {matcher: "Grep", hooks: [{type: "command", onFailure: "block", command: "bash \($disp | @sh) 30 \("\($q)\($d)\($q)/crash.sh" | @sh)"}]}]}}' \
+    --arg disp "$SRC/guard-dispatch.sh" > "$d/s.json"
   g() { jq -cn --arg t "$1" --argjson i "$2" '{tool_name: $t, tool_input: $i}' | CLAUDE_PROJECT_DIR=$d/wt bash "$SRC/opencode/guard.sh" "${3:-$d/s.json}" 2>&1; echo "rc=$?"; }
   [ "$(g Edit '{"file_path":"x"}')" = $'no edits to x\nrc=2' ] || fail "a JSON deny was not a refusal with its reason: $(g Edit '{"file_path":"x"}')"
   g Bash '{"command":"ls"}' | grep -qz "the guard crash.sh exited 1 and the card's settings mark its failure as blocking: the call is refused.*rc=2" \
     || fail "a blocking hook that crashed let the call through: $(g Bash '{"command":"ls"}')"
+  # The Grep group runs behind the guard dispatcher, as cardsettings() writes a blocking group: its crashing guard
+  # refuses the call naming itself, and its second failure stops the session, whose deny guard.sh reads as a refusal.
+  [ "$(g Grep '{"pattern":"x"}')" = $'conveyor: the guard crash.sh failed to run: it crashed with exit 1: no error output. The call is refused.\nrc=2' ] \
+    && grep -qx 'conveyor: the guard crash.sh failed to run: .* the session stops and the card blocks[.] rc=2' <<<"$(g Grep '{"pattern":"x"}' | paste -sd' ')" \
+    || fail "the dispatcher's crashing guard on Grep {pattern: x} was not refused, then the session stopped: $(cat "$d/wt.guardfail" 2>&1)"
   [ "$(g Read '{"file_path":"a.txt"}')" = rc=0 ] || fail "a hook not marked blocking that crashed refused the call: $(g Read '{"file_path":"a.txt"}')"
   [ "$(g Read "{\"file_path\":\"$d/wt/sub/secret.txt\"}")" = "conveyor: the card's settings deny Read(**/secret.txt): $d/wt/sub/secret.txt is not to be read or written in a card session"$'\nrc=2' ] \
     || fail "a read the settings deny was not refused: $(g Read "{\"file_path\":\"$d/wt/sub/secret.txt\"}")"
