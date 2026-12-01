@@ -224,6 +224,9 @@ the session sees names the guard and the cause:
 - it ran past its time-out (the hook's `timeout` setting);
 - its file is missing.
 
+Some guards of Conveyor do not start on a call that they cannot refuse, for example `git-safety.sh` on a command with
+no `git`. Each guard of `.conveyor/hooks.json` always runs.
+
 When the same guard fails a second time in one session, the session stops at once and the card blocks. The reason
 names the guard and the cause, for example `build: guard git-safety.sh is failing: it crashed with exit 1: <error>`. The card
 shows on the Board's Needs you with that reason, so you see `guard <name> is failing`. Repair the guard, then retry the

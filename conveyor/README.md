@@ -1637,6 +1637,16 @@ and the card blocks. Each `Stop` hook runs behind `guardrun.sh`, one hook at a t
 for the dispatcher is the sum of its hooks' timeouts, plus 10 seconds for each hook, so the dispatcher ends a hook
 that hangs before Claude Code does.
 
+The dispatcher does not start five of the generic hooks on a call that the hook's own first check lets pass:
+`git-safety.sh` when the command has no `git`, `machine-service-guard.sh` when it has no `systemctl`,
+`adversarial-review-gate.sh` when it has no `deploy.sh`, `dependency-addition-guard.sh` when a Bash command names no
+`npm`, `yarn`, `pip` or `uv` or an edit's path names no `package.json`, `requirements` or `pyproject`, and
+`ruling-cite-gate.sh` when an edit's absolute path has no `.claude`, no `..` and no symlink on the way. Quotes and
+backslashes in the command do not hide a word. A hook is skipped only when its command is the one the card's settings
+write for that generic hook. Each hook of `.conveyor/hooks.json` always runs. A call that is not one JSON object with a
+string `tool_name`, an object `tool_input`, a string `command` and `file_path` (when it has them), and no per-edit
+`file_path`, runs every hook. A skipped hook writes no row to the hook fire log.
+
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
 names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's

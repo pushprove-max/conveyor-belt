@@ -12,6 +12,10 @@
 # as it is; the JSON answers of more than one hook are joined into one (their additionalContext and systemMessage texts
 # one after the other), with the plain text of any other on stderr. Two hooks that both rewrite the call
 # (updatedInput) refuse it: only one rewrite can run. The stderr of an allowing hook is passed through on an allow only.
+# Fast-paths (fast()): five stock hooks are not started on a call that their own first check lets pass. A hook is stock
+# only when its command is exactly the one cardsettings() writes for it, '<engine checkout>'/.claude/hooks/<name>.sh,
+# and that file is there; a pack's own hook (.conveyor/hooks.json) is always run. The call is parsed once, at the first
+# stock hook; a call that is not one JSON object of the shape fast() reads runs every hook.
 # Usage: guard-dispatch.sh <timeout in seconds> <hook command> [<timeout in seconds> <hook command>]... < <the call>
 set -uo pipefail
 no() { printf '%s\n' "$1" >&2; exit 2; }
@@ -25,11 +29,53 @@ for ((i = 1; i < $#; i += 2)); do
 done
 in=$(cat && printf x) || no "conveyor: the guard dispatcher cannot read the call: the call is refused"
 in=${in%x}
+# fast <hook command>: the hook is a stock one and this call is on its fast-path, so it need not run. Each test is the
+# hook's own first one or a wider one (a hook that would refuse the call is always run): the text with the quotes,
+# backslashes and line ends a shell would drop taken off, which only adds matches, then no word the hook looks for.
+# git-safety.sh: no git (.git included). machine-service-guard.sh: no systemctl, and not both a $ and a \ (a $'...'
+# escape). adversarial-review-gate.sh: no deploy.sh, its one trigger. dependency-addition-guard.sh: a Bash call with
+# no npm, yarn, pip or uv (pnpm and pip3 included), or another call whose path names no package.json, requirements or
+# pyproject. ruling-cite-gate.sh: no path, or an absolute one with no .claude and no .. in it, where no folder or file
+# on the way is a symlink (it could land in .claude/rules), and its lib/edit-payload.sh there (missing, it refuses).
+# A per-edit file_path (MultiEdit) is a shape fast() does not read: every hook runs.
+root=${here%/*} stock='' call=()
+[[ $here != /* ]] || printf -v stock "'%s'/.claude/hooks/" "${root//\'/\'\\\'\'}"
+fast() {
+  local n=${1#"$stock"} t c f p
+  [ -n "$stock" ] && [ "$1" = "$stock$n" ] && [ -f "$root/.claude/hooks/$n" ] && [ -x "$root/.claude/hooks/$n" ] || return 1
+  case $n in git-safety.sh | machine-service-guard.sh | adversarial-review-gate.sh | dependency-addition-guard.sh | ruling-cite-gate.sh) ;;
+    *) return 1 ;; esac
+  [ ${#call[@]} -gt 0 ] || mapfile -d '' -t call < <(printf '%s' "$in" | jq -sj 'def str($k): (.tool_input | has($k) | not)
+      or (.tool_input[$k] | type) == "string";
+    if length == 1 and (.[0] | type == "object" and (.tool_name | type) == "string" and (.tool_input | type) == "object") then .[0]
+      else error("shape") end
+    | if str("command") and str("file_path") and ((.tool_input.edits // []) | type == "array" and all(.[]; type == "object"
+        and (has("file_path") | not))) then "\(.tool_name)\u0000\(.tool_input.command // "")\u0000\(.tool_input.file_path // "")\u0000ok\u0000"
+      else error("shape") end' 2>/dev/null)
+  # A value holding a NUL reads as more fields: not the shape either.
+  [ ${#call[@]} = 4 ] && [ "${call[3]}" = ok ] || { call=(bad); return 1; }
+  t=${call[0]} c=${call[1]} f=${call[2]}
+  case $n in
+    git-safety.sh) p=${c//[\'\"\\]/}; [[ $p != *git* ]] ;;
+    machine-service-guard.sh) p=${c//[\'\"\$\\$'\n']/}; [[ ($c != *'$'* || $c != *'\'*) && $p != *systemctl* ]] ;;
+    adversarial-review-gate.sh) p=${c//[\'\"\\$'\n']/}; [[ $p != *deploy.sh* ]] ;;
+    dependency-addition-guard.sh)
+      if [ "$t" = Bash ]; then p=${c//[\'\"\\\$\`$'\n']/}; [[ $p != *npm* && $p != *yarn* && $p != *pip* && $p != *uv* ]]
+      else [[ $f != *package.json* && $f != *requirements* && $f != *pyproject* ]]; fi ;;
+    ruling-cite-gate.sh)
+      [ -f "$root/.claude/hooks/lib/edit-payload.sh" ] || return 1
+      [ -n "$f" ] || return 0
+      [[ $f == /* && $f != *.claude* && /$f/ != */../* ]] || return 1
+      p=$f
+      while [ -n "$p" ]; do [ ! -L "$p" ] || return 1; p=${p%/*}; done ;;
+  esac
+}
 # The mark between a hook's stderr, its exit and its stdout in one capture: a hook cannot know it, so cannot print it.
 mk=$'\x1e'"conveyor-guard-$SRANDOM$SRANDOM"$'\x1e'
 outs=() names=() errs=''
 while [ $# -gt 0 ]; do
   t=$1 cmd=$2; shift 2
+  ! fast "$cmd" || continue
   # The hook's stderr goes to fd 3, captured before the mark; its stdout, kept whole by the x, after its exit.
   r=$({ o=$(printf '%s' "$in" 2>/dev/null | timeout --kill-after=5 "$t" bash -c "$cmd" 2>&3; e=${PIPESTATUS[1]}; printf x; exit "$e")
     e=$?; printf '%s%s%s%sx' "$mk" "$e" "$mk" "${o%x}"; } 3>&1)

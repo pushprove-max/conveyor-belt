@@ -194,3 +194,97 @@ EOF
   [ "$(tail -n 1 "$d/run.out")" = "step: 0" ] && ! grep -q 'is failing' "$d/run.out" \
     || fail "the try after a stall, with one guard crash of its own on the Bash command 'ls', did not succeed: $(cat "$d/run.out")"
 }
+
+# Bugs the dispatcher's fast-paths can have: a stock hook is still started on a call its own first check lets pass
+# (the cost the fast-paths take off every call); a word or path its hook looks for is missed, so the hook is skipped;
+# a pack's own hook is skipped; a call of a shape the dispatcher does not read (not JSON, two calls, a field of another
+# type, a MultiEdit path per edit) skips a hook. The dispatcher runs from a copy of the engine whose stock hooks are
+# stand-ins that log their names, so the log shows which hooks ran, in their order.
+t_dispatchfast() {
+  local d e h q got args=() base='bash-guardrails git-safety'
+  local all="git-safety machine-service-guard adversarial-review-gate dependency-addition-guard ruling-cite-gate $base"
+  # The folder as it lands (macOS's /var and /tmp are symlinks, and a path through one always runs the ruling gate).
+  d=$(mkdir -p "$T/$CASE" && cd -P "$T/$CASE" && pwd) || fail "no case folder"
+  e=$d/eng; mkdir -p "$e/conveyor/lib" "$e/.claude/hooks/lib" "$d/w/.claude/rules"
+  cp "$SRC/guard-dispatch.sh" "$e/conveyor/" && cp "$SRC/lib/guardfail.sh" "$e/conveyor/lib/" || fail "the dispatcher could not be copied"
+  : > "$e/.claude/hooks/lib/edit-payload.sh"; ln -s "$d/w/.claude/rules" "$d/w/link"
+  q="'${e//\'/\'\\\'\'}'"
+  for h in git-safety machine-service-guard adversarial-review-gate dependency-addition-guard ruling-cite-gate bash-guardrails; do
+    printf '%s\n' "cat > /dev/null; printf '%s ' $h >> '$d/ran'" > "$e/.claude/hooks/$h.sh"; chmod +x "$e/.claude/hooks/$h.sh"
+    args+=(5 "$q/.claude/hooks/$h.sh")
+  done
+  # The pack's own hook as a pack writes it: the stock file, but not the stock command, so it always runs.
+  args+=(5 '"$CLAUDE_PROJECT_DIR"/.claude/hooks/git-safety.sh')
+  dfast() { # <call> <the hooks that must run, in order> [<dispatcher path, from $e>]
+    rm -f "$d/ran"; printf '%s' "$1" | (cd "$e" && CLAUDE_PROJECT_DIR=$e bash "${3:-$e/conveyor/guard-dispatch.sh}" "${args[@]}" > /dev/null 2>&1)
+    got=$(cat "$d/ran" 2>/dev/null); [ "$got" = "$2 " ] || fail "the dispatcher given the call $1 ran the hooks [$got], not [$2]"
+  }
+  dbash() { jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}'; }
+  dedit() { jq -cn --arg f "$1" '{tool_name: "Edit", tool_input: {file_path: $f, old_string: "a", new_string: "b"}}'; }
+  dfast "$(dbash 'ls -la')" "$base"
+  dfast "$(dbash 'echo hi && cat README.md | head -n 3')" "$base"
+  dfast "$(dbash 'git status')" "git-safety $base"
+  dfast "$(dbash "cat .g'i't/HEAD")" "git-safety $base"
+  dfast "$(dbash "sys'temctl' --user status x")" "machine-service-guard $base"
+  dfast "$(dbash 'echo $HOME \n')" "machine-service-guard $base"
+  dfast "$(dbash 'bash ./dep"loy".sh')" "adversarial-review-gate $base"
+  dfast "$(dbash 'pnpm add x')" "dependency-addition-guard $base"
+  dfast "$(dbash 'python3 -m pip list')" "dependency-addition-guard $base"
+  dfast "$(dbash 'uvx ruff')" "dependency-addition-guard $base"
+  dfast "$(dbash 'y\arn')" "dependency-addition-guard $base"
+  dfast "$(dedit "$d/w/src/a.js")" "$base"
+  dfast "$(jq -cn --arg f "$d/w/a.js" '{tool_name: "MultiEdit", tool_input: {file_path: $f, edits: [{old_string: "a", new_string: "b"}]}}')" "$base"
+  dfast "$(dedit "$d/w/package.json")" "dependency-addition-guard $base"
+  dfast "$(dedit "$d/w/requirements-dev.txt")" "dependency-addition-guard $base"
+  dfast "$(dedit "$d/w/pyproject.toml")" "dependency-addition-guard $base"
+  dfast "$(dedit a.md)" "ruling-cite-gate $base"
+  dfast "$(dedit "$d/w/.claude/rules/a.md")" "ruling-cite-gate $base"
+  dfast "$(dedit "$d/w/link/a.md")" "ruling-cite-gate $base"
+  dfast "$(dedit "$d/w/src/../a.md")" "ruling-cite-gate $base"
+  # Shapes it does not read run every hook: none, not JSON, two calls (a hook reads both), not an object, no tool_input,
+  # no tool_name, a command that is no string or holds a NUL, an edit that names its own path.
+  for h in '' 'not json' '{"tool_name":"Bash","tool_input":{"command":"ls"}} {"tool_name":"Bash","tool_input":{"command":"git push -f"}}' \
+    '[]' '{"tool_name":"Bash"}' '{"tool_input":{"command":"ls"}}' '{"tool_name":"Bash","tool_input":{"command":7}}' \
+    '{"tool_name":"Bash","tool_input":{"command":"ls\u0000git push -f"}}' \
+    '{"tool_name":"MultiEdit","tool_input":{"file_path":"/x/a.js","edits":[{"file_path":"/x/package.json","old_string":"a","new_string":"b"}]}}'; do
+    dfast "$h" "$all"
+  done
+  # A dispatcher not run by its absolute path cannot tell its checkout's hooks, and a ruling gate with no
+  # lib/edit-payload.sh refuses every edit: each hook runs.
+  dfast "$(dbash 'ls')" "$all" conveyor/guard-dispatch.sh
+  rm "$e/.claude/hooks/lib/edit-payload.sh"
+  dfast "$(dedit "$d/w/src/a.js")" "ruling-cite-gate $base"
+}
+
+# Bug: a fast-path skips a stock hook on a call that hook refuses. Each call below is one its real hook refuses, in
+# shapes that slip past a plain word match (quotes, a $'...' escape, a symlink or .. into .claude/rules); behind the
+# dispatcher, as cardsettings() writes the stock command, the call must still be refused.
+t_dispatchnoskip() {
+  local d=$T/$CASE root=${SRC%/*} q h k a j out
+  mkdir -p "$d/.claude/rules" "$d/m"; ln -s "$d/.claude/rules" "$d/link"; echo '{"dependencies":{}}' > "$d/m/package.json"
+  q="'${root//\'/\'\\\'\'}'"
+  while IFS='|' read -r h k a; do
+    if [ "$k" = bash ]; then j=$(jq -cn --arg c "$a" --arg d "$d" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}')
+    else j=$(jq -cn --arg f "$d/$k" --arg n "$a" --arg d "$d" '{tool_name: "Edit", tool_input: {file_path: $f, old_string: "", new_string: $n}, cwd: $d}'); fi
+    out=$(cd "$d" && printf '%s' "$j" | CONVEYOR_HOOK_FIRE_LOG=$d/fire.jsonl CLAUDE_PROJECT_DIR=$d bash "$SRC/guard-dispatch.sh" 30 "$q/.claude/hooks/$h.sh" 2>&1; echo "rc=$?")
+    [ "${out##*$'\n'}" = rc=2 ] || fail "the stock hook $h.sh behind the dispatcher did not refuse the call $j, which it refuses: $out"
+  done <<'EOF'
+git-safety|bash|git reset --hard
+git-safety|bash|g'i't reset --hard HEAD~1
+git-safety|bash|cd x && "git" clean -fdx
+machine-service-guard|bash|systemctl --user restart conveyor-machine.service
+machine-service-guard|bash|system'ctl' --user stop conveyor"-"machine
+machine-service-guard|bash|ssh h $'systemct\x6c --user restart conveyor-machine'
+adversarial-review-gate|bash|bash deploy.sh
+adversarial-review-gate|bash|./de"ploy".sh
+dependency-addition-guard|bash|npm install lodash
+dependency-addition-guard|bash|cd web && npm i left-pad
+dependency-addition-guard|bash|pip install requests
+dependency-addition-guard|bash|uv add httpx
+dependency-addition-guard|bash|yarn add react
+dependency-addition-guard|m/package.json|"lodash": "1",
+ruling-cite-gate|.claude/rules/a.md|as ruled ruling:20260101T000000-made-up
+ruling-cite-gate|link/a.md|as ruled ruling:20260101T000000-made-up
+ruling-cite-gate|m/../.claude/rules/b.md|as ruled ruling:20260101T000000-made-up
+EOF
+}
