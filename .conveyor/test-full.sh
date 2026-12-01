@@ -21,7 +21,8 @@
 # process, `conveyor/conveyor.test.sh --per-file-report <file>...` (runpfr, below), at the place of the first of them
 # in its order, not one process a file: their cases run in one pool, and the runner prints each file's `== <file>`, its
 # output, its `TESTRUN sec` line and its `-- ok|FAIL <file>` line as that file's last case ends (in parallel mode,
-# where the run is a worker's, the suite prints them all once the worker ends: reap).
+# where the run is a worker's, the suite prints them all once the worker ends: reap). Under the test cache's per-file
+# contract (CONVEYOR_DEPS_DIR, below) each runs in a process of its own, as any other file does.
 # A file named a case when a name was added, or written again (a case file runs cases the runner named already).
 # With CONVEYOR_SUITE_FILES, a file of paths one a line (release-prep's run that reuses the passes of an earlier run,
 # conveyor/commands/release-prep.sh), it runs only the test files of its list that git lists: a path in it that is no
@@ -56,6 +57,19 @@ if [ -n "${CONVEYOR_SUITE_POOL+set}" ]; then POOL=$CONVEYOR_SUITE_POOL PMATCH=${
 else POOL='node .claude/scripts/__tests__/run-board-pool.mjs' PMATCH='.claude/scripts/__tests__/*.test.mjs' BOARD=1; fi
 unset CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES
 [ -z "$POOL" ] || [ -n "$PMATCH" ] || { echo "test-full: CONVEYOR_SUITE_POOL is set and CONVEYOR_SUITE_POOLFILES is not, so no file is named for the pool; nothing run" >&2; exit 2; }
+# The per-file contract of the full suite's test cache (the pack's test.fullPerFile; conveyor/lib/fullcache.sh
+# fullcached()): CONVEYOR_SUITE_CACHED, a file of paths one a line, names the files the cache keeps as passed, which
+# do not run. With CONVEYOR_DEPS_DIR (a folder) and CONVEYOR_DEPS_LIB (the read-manifest tracer), each file runs in a
+# process of its own under the tracer (runone), its read manifest CONVEYOR_DEPS_DIR/<its path, each / as :>: the
+# engine's case files are not run together by one runner (batch), and the pool's files each run alone (no POOL), as
+# one process that ran two files would mix their reads. A list that is not a file, or the two not set together, runs
+# nothing (exit 2).
+CACHED=${CONVEYOR_SUITE_CACHED:-} DEPSDIR=${CONVEYOR_DEPS_DIR:-} DEPSLIB=${CONVEYOR_DEPS_LIB:-}
+unset CONVEYOR_SUITE_CACHED CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+[ -z "$CACHED" ] || [ -f "$CACHED" ] || { echo "test-full: CONVEYOR_SUITE_CACHED is '$CACHED', not a file; nothing run" >&2; exit 2; }
+[ -z "$DEPSDIR$DEPSLIB" ] || { [ -d "$DEPSDIR" ] && [ -f "$DEPSLIB" ]; } \
+  || { echo "test-full: CONVEYOR_DEPS_DIR ('$DEPSDIR') must be a folder and CONVEYOR_DEPS_LIB ('$DEPSLIB') a file, set together; nothing run" >&2; exit 2; }
+[ -z "$DEPSDIR" ] || POOL=''
 # The host file's testTmpMB (docs/setup.md) is each test file's share, in MB, of the space its temp files go in (the
 # file system of TMPDIR, else /tmp), 2048 when unset: a file that writes past it fails alone, and the others and the
 # belt keep their space (runone; .conveyor/test-share.sh, which the card's test step uses too).
@@ -93,6 +107,7 @@ if [ -n "${CONVEYOR_SUITE_FILES:-}" ]; then
   mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -xFf <(grep . "$CONVEYOR_SUITE_FILES" 2>/dev/null || echo /))
 fi
 unset CONVEYOR_SUITE_FILES # the list is this run's: a test file that runs a suite of its own runs it whole
+[ -z "$CACHED" ] || mapfile -t files < <(printf '%s\n' "${files[@]}" | grep -vxFf "$CACHED")
 # The engine's run of one failed case alone (conveyor/lib/fulltest.sh fullalone()) names it in the CONVEYOR_TEST_RERUN
 # list as `fail<TAB><file>[<TAB><case>]`: it runs only the files of its `fail` lines, so a run alone is not the whole
 # suite again. Of the engine's runner (a case of it or of an engine case file, which the runner runs) only those cases,
@@ -149,6 +164,9 @@ runone() { # <test file> <n>
     conveyor/conveyor.test.sh) c=(bash "$t"); [ ${#again[@]} = 0 ] || c=(env "CONVEYOR_SHELL_TEST_CASE=$(IFS=,; echo "${again[*]}")" bash "$t") ;;
     *) c=(bash "$t") ;;
   esac
+  # Under the tracer the program is named by its full path: bash, node or python3 started by name looks for itself in
+  # each PATH folder, and a folder outside the repository (one under the home folder) made each manifest impure.
+  [ -z "$DEPSDIR" ] || c=(env LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "$(type -P "${c[0]}" || echo "${c[0]}")" "${c[@]:1}")
   n=$(marks); touch "$stamp"; echo "== $t"
   if why=$(nostart); then
     echo "test-full: $t did not start: $why"; st=1
@@ -254,7 +272,7 @@ poolrun() {
   done
 }
 if [ "$MODE" = serial ]; then
-  poolrun; batch
+  poolrun; [ -n "$DEPSDIR" ] || batch
   i=0; for t in "${files[@]}"; do i=$((i + 1))
     if [ "$t" = "$PFRT" ]; then runpfr "$i" || rc=1; cat "$tmp/$i.runlog" >> "$RUNLOG"; continue; fi
     runlog "== $t"; if runone "$t" "$i"; then runlog "-- ok $t"; else rc=1; runlog "-- FAIL $t"; fi; done
@@ -318,7 +336,7 @@ reap() { # one file that ended: its output printed, its result counted
   if [ "$st" = 0 ]; then runlog "== $t" "-- ok $t"; else runlog "== $t" "-- FAIL $t"; fi
   rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"
 }
-poolrun; batch
+poolrun; [ -n "$DEPSDIR" ] || batch
 i=0
 for t in "${files[@]}"; do
   # A file waits for one that runs to end while the space cannot hold its share (share_noroom); with none running, it

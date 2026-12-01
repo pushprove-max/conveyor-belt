@@ -238,8 +238,11 @@ Cards:
 
 Tests:
 
-- `full-test` runs the pack's `test.full` on main. `full-test push` runs it and pushes what landed when it is green.
-  `full-test anyway <run id> [--by <who>]` pushes over a red run.
+- `full-test` runs the full test suite on main: the pack's `test.full`, or each test file through `test.fileCommand`
+  when the test cache is on and `test.fullPerFile` is not `true`. `full-test push` runs it and pushes what landed when
+  it is green. `full-test anyway <run id> [--by <who>]` pushes over a red run. `full-test --no-cache` and
+  `full-test --no-cache push` run each test file, also the files that the test cache or an earlier green run keeps
+  ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of

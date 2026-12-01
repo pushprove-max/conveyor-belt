@@ -70,6 +70,9 @@ Some pack settings that this site names:
   ([Foreman](foreman.md#standing-yes)).
 - `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the monthly test-speed survey.
   `test.firstSurvey`: the answer to setup's survey question.
+- `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
+  `"manifest"`, the full test suite does not run a test file whose inputs did not change
+  ([The test cache of the full test suite](#the-test-cache-of-the-full-test-suite)).
 - `test.passEnv`: names of values in this machine's environment that the release suite gets when it runs on a box
   over ssh or a devbox, for example `["PRERENDER_BOOTSTRAP_SECRET"]`. Each value goes on the input of the command
   that starts the suite: in an ssh session on a box over ssh, and in a `devbox ssh` session on a devbox. Conveyor writes
@@ -244,10 +247,13 @@ Run full test suite in Push and tests on the Overview tab, and in a release. The
 on the same commit, no test runs. After a suite run on an earlier commit, the files that failed there run again, and
 so do the files that the commits since then add or change, and the files that `test.command` picks for those changes.
 A change to the `test` settings of the pack, or to a file that its suite commands name (`test.full` and
-`test.wholeCommands`, not `test.command` or `test.changed`), runs the whole suite
+`test.wholeCommands`, not `test.command` or `test.changed`), runs the whole suite. With `test.cache` set to
+`"manifest"`, or with `full-test --no-cache`, Run full test suite and Push landed do not use an earlier suite run
 ([releases.md](releases.md)). In this repository the suite is `.conveyor/test-full.sh`. It runs each area file under
 `conveyor/tests/`. It does not run the whole engine test, even when `test.command` picks
-it, so each engine case runs once. The whole test on main runs `test.main`.
+it, so each engine case runs once. With `test.cache` set to `"manifest"`, the suite also does not run a file whose
+inputs did not change ([The test cache of the full test suite](#the-test-cache-of-the-full-test-suite)). The whole
+test on main runs `test.main`.
 
 To save the start time of your test runtime on each file, set `test.poolCommand` in the pack. It is a command that
 starts one test worker, which runs many test files one after another. A card's test step then starts one worker on
@@ -458,6 +464,44 @@ factor.
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
 test run keeps the factor of that run.
+
+## The test cache of the full test suite
+
+Set `test.cache` to `"manifest"` in `.conveyor/project.json` to keep the full test suite from running test files
+whose inputs did not change. The default is `"off"`: each file runs. With `"manifest"`, Run full test suite and Push
+landed run each test file under a read tracer one time. The tracer records each file in your checkout that the test
+reads, each path that it looks for and does not find, and each folder that it lists. When the test passes, Conveyor
+keeps that list. In a later run, a test file whose listed paths are all the same is not run again. Its line in the
+output is `-- ok <file> (cached)`, and it counts as passed. An edit to a file that no test reads makes no test run.
+
+These test files always run:
+
+- a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
+- a file that reads or looks for a path outside your checkout, outside `$TMPDIR` and outside the system folders
+  (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`). Conveyor cannot see a change there, so it keeps no pass of that file.
+  A program that you start by its name looks for itself in each `PATH` folder. If a `PATH` folder is in your home
+  folder, start the program by its full path;
+- each file of a run of failed cases alone.
+
+With `"manifest"`, a suite run does not use the passes of an earlier suite run. Thus a file that always runs is not
+skipped. `conveyor.sh full-test --no-cache` runs each file, whatever `test.cache` is, and it does not use an earlier
+suite run either. The cache is off, and the output gives
+the reason, when the tracer is not available (macOS, or no `gcc`). It is also off when the host file's
+`testCacheSpotCheck` is not correct, or when the pack sets neither `test.fullPerFile` nor `test.fileCommand`.
+
+How the files run with the cache:
+
+- `test.fullPerFile: true`: `test.full` runs and keeps the per-file contract. It does not run the files that the
+  cache keeps, and it runs each other test file in a process of its own, under the tracer, with a read list of its
+  own. The description of `test.fullPerFile` in `conveyor/schema/pack.schema.json` gives the environment variables
+  that tell `test.full` which files to skip and where each read list goes.
+- `test.fullPerFile: false`, the default: `test.full` does not run. Each file that the cache does not keep runs alone
+  through `test.fileCommand`, under the tracer, on the machine's test slots.
+
+The host file's `testCacheSpotCheck` is the percentage of the files that the cache keeps that run anyway, chosen at
+random ([Setup](setup.md#setup)). When one of them fails, the output gives a cache-integrity warning with the file.
+Conveyor removes the kept passes of that file and runs each file again with no cache. The result of that run is the
+result of the suite.
 
 ## Git settings of a test run
 

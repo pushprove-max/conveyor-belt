@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh full-test [push | anyway <run id> [--by <who>]]`: the full test suite on main, from the Board: run
+# `conveyor.sh full-test [--no-cache] [push] | anyway <run id> [--by <who>]`: the full test suite on main, from the Board: run
 # alone, or behind a push of what landed, or a push over a red one (fulltest(), lib/fulltest.sh). Also `conveyor.sh
 # push-now`: what landed, pushed as the loop pushes it, with no full test run (pushnow()). Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1

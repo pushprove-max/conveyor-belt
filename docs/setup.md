@@ -536,6 +536,10 @@ The host file holds the machine's settings. Each is unset by default:
 - `testSlots`: the size of the machine's pool of test slots, one core each (`conveyor/README.md`, Test slots).
 - `testTmpMB`: 2048 when unset. The share of the temp space, in MB, that each test file of this repository's full
   suite and of a card's test step can write ([Releases](releases.md)).
+- `testCacheSpotCheck`: 5 when unset. A whole number from 0 to 100: the percentage of the test files that the test
+  cache keeps as passed that the full test suite runs anyway, chosen at random. When one of them fails, the run gives
+  a cache-integrity warning and runs each file again with no cache. Any other value turns the cache off, and the
+  run gives the value ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 - `testTmpWaitSec`: 300 when unset. When the temp space has no room for a share and no other test file holds one, a
   card's test step waits this many seconds for room. For a test file that has its own time limit, each wait for room,
   also a wait for the shares of other test files, uses half of the time that is left at most. If there is still no

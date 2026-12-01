@@ -68,6 +68,8 @@
       "conveyor/lib/portable.test.sh"
     ],
     "full": "bash .conveyor/test-full.sh",
+    "cache": "manifest",
+    "fullPerFile": true,
     "wholeCommands": [
       "conveyor/conveyor.test.sh"
     ],
