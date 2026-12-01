@@ -79,18 +79,23 @@ def masked: if strict then scan else decoded | searches end;
 # `<&3`) and the `|` of `>|x` are part of the redirection, not an end. A backslash and newline are removed before it,
 # as bash joins the two lines into one command.
 def cmds: [splits(";|\\n|(?<![<>])&(?!>)|(?<!>)\\|")];
+# qcmds: cmds, with no cut inside a quote or after a backslash, where bash ends no command: a `gh api` edit whose quoted
+# body has a newline or a `;` stays one command, so unfiled can read it whole. A quote with no end is one character.
+# Only unfiled reads it, which drops a command only when the whole of it is read (call).
+def qcmds: [match("(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)|[^;\\n&|'\"\\\\]|(?<=[<>])&|&(?=>)|(?<=>)\\||['\"\\\\])+"; "g").string];
 # call($prog; $flag; $end): a whole command that is $prog with only the flags $flag reads and one endpoint $end (after a
 # `do`, `then`, `(`, `{`, `!` or `x=$(`); a word neither reads leaves it a filing. It reads the command with its quotes,
 # as only they show that an expansion stays one word. api: call for `gh api`. anyflag: each flag of gh api with its
-# value; getflag: those of a GET (no field, no --input, a method only GET), with no expansion in a value; curlget and
-# wgetget: the flags of a curl or wget that sends no body and sets no method, with a value in quotes or with no expansion
+# value, which may hold single-quoted text and double-quoted text with no expansion, spaces and newlines in them too
+# (a comment edit's `-f body='...'` with a code span or a `$` in it); getflag: those of a GET (no field, no --input, a
+# method only GET), with no expansion in a value; curlget and wgetget: the flags of a curl or wget that sends no body and sets no method, with a value in quotes or with no expansion
 # (val). No value ends in a backslash, which joins the next line to the command.
 def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag))*\\s+\($end)(?>\($flag))*[\\s)]*$";
 def api($flag; $end): call("gh\\s+api"; $flag; $end);
 def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
 def curlget: "\\s+(-[sSLfiIknv]+|--(silent|show-error|location|fail|include|head|insecure|netrc|compressed|verbose)|(-[Hou]|--(header|output|user))(=|\\s+)?\(val))(?=\\s|$)";
 def wgetget: "\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|header))(=|\\s+)?\(val))(?=\\s|$)";
-def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?[^\\s\\\\]+)(?=\\s|$)";
+def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"]|'[^']*'|\"[^\"$`\\\\]*\"|['\"])+))(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
 # An endpoint word: wch is a character of it that expands nothing and opens no quote, sch one of a host, owner or repo
 # name (a letter, digit, `_`, `.` or `-`: no `?` or `#` ends the path there), and dvar a $name or ${name}, which inside
@@ -108,7 +113,7 @@ def ipath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|\(sch)+)/(\\{repo\
 # unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
 # or `.../issues/comments`, any method, the path written out), a `gh api` GET of any path (in double quotes, variables
 # in it), and a curl or wget GET of one URL (in double quotes, variables in it).
-def unfiled: cmds | map(select(test(api(anyflag; endword(ipath; ipath)))
+def unfiled: qcmds | map(select(test(api(anyflag; endword(ipath; ipath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
     or test(call("curl"; curlget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+")))
     or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not)) | join(";");
