@@ -110,7 +110,19 @@ t_lintsize() {
   done
 }
 
-ALL="required mismatch get keyword pattern effort lintsize"
+# Bugs: the opt-in test.shellAccel is refused as not a field of the schema, a value that is not a boolean (the string
+# "true", 1, null) passes so the engine reads it as on, or a pack that leaves it out reads anything but false (off).
+t_shellaccel() {
+  for v in true false; do pk check "$(edited ".test.shellAccel = $v")" >/dev/null || fail "a pack with test.shellAccel = $v was refused"; done
+  for v in '"true"' 1 null '[]'; do
+    out=$(pk check "$(edited ".test.shellAccel = $v")" 2>&1) && fail "a pack with test.shellAccel = $v passed"
+    grep -qF '.test.shellAccel' <<<"$out" || fail "the failure for test.shellAccel = $v does not name the field: $out"
+  done
+  [ "$(pk get test.shellAccel "$(edited 'del(.test.shellAccel)')")" = false ] || fail "the default of test.shellAccel: $(pk get test.shellAccel "$T/pack.json")"
+  [ "$(pk get test.shellAccel "$(edited '.test.shellAccel = true')")" = true ] || fail "a set true of test.shellAccel: $(pk get test.shellAccel "$T/pack.json")"
+}
+
+ALL="required mismatch get keyword pattern effort lintsize shellaccel"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done
