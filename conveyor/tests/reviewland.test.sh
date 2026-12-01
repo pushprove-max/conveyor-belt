@@ -358,12 +358,15 @@ t_reviewlandrestart() {
 if [[ " $* " == *' append retried '* ]]; then
   p=$PPID ps=()
   while [ -n "$p" ] && [ "$p" != "$stop" ] && [ "$p" -gt 1 ]; do ps+=("$p"); p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+  # Kill only when the walk reached this case's shell: a walk that ended at pid 1 would kill the user's session.
+  [ "$p" = "$stop" ] || { echo "stub: $stop is not above this process; nothing killed" >&2; exit 1; }
   kill -KILL "${ps[@]}"; exit 1
 fi
 exec "$real" "$@"
 EOF
   chmod +x "$STUB/python3" || fail "the python3 stub"
-  fx_in needsjob
+  # Not in a Zygote fork: a fork's parent is the Zygote, so the stub's walk would not pass this case's shell.
+  CONVEYOR_ZYGOTE='' fx_in needsjob
   [ "$RC" = 137 ] && jq -se 'map(select(.id == "blocked-c1-7")) | last | .answer | startswith("Closed: review-land")' "$CONVEYOR_LEDGER" >/dev/null \
     || fail "the stopped needsjob (exit $RC) did not stop inside the retry by review-land of #7, after decision blocked-c1-7 was closed: $(cat "$T/$CASE/run.out"; jq -sc 'map(select(.id == "blocked-c1-7")) | last' "$CONVEYOR_LEDGER")"
   rm -f "$STUB/python3"
