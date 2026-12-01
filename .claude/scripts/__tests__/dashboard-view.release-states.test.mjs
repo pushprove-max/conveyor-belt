@@ -84,6 +84,23 @@ test('after 1.5.1 is released without the test suite, step 2 says the suite was 
   assert.doesNotMatch(s2.textContent, /Passed|Ran the whole suite/);
 });
 
+// Bug it guards: after `release-run skip 9.9.9`, a full test run that passed on main's head drew step 2 from that run:
+// done, "The full test suite passed" and "Uses the full test suite that passed on", for a release that ran no suite.
+test('9.9.9 released without the test suite, then a full test run passes on main: step 2 still says Not run', () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([], { tag: 'v1.5.0', next: '1.6.0', written: ['1.5.0', '9.9.9'] }));
+  const field = card(w).querySelector('[data-field="version"]');
+  field.value = '9.9.9'; field.dispatchEvent(new w.Event('input'));
+  next(w, data([{ ...RUN, version: '9.9.9', step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', skipped: { by: 'owner', at: '2026-11-14T08:25:00Z' } },
+    { kind: 'full test', version: null, step: 'run', sha: HEAD, since: null, ended: '2026-11-14T09:40:00Z', state: 'passed', failed: 0, cases: [], moved: false, reasons: [] }],
+  { tag: 'v9.9.9', next: '9.9.10', notes: false, written: ['1.5.0', '9.9.9'] }));
+  const s2 = stepOf(w, 'full-suite');
+  assert.equal(s2.dataset.state, 'todo', s2.textContent);
+  assert.match(s2.textContent, /Full suite.*Not run on main's head/, 'a release with no suite run shows the suite not run');
+  assert.equal(s2.querySelector('[data-figure="suite-use"]'), null, s2.textContent);
+  assert.doesNotMatch(s2.textContent, /passed|Passed/);
+});
+
 // Bug it guards: the mode question said "load on the build machine" even with the rule's devbox chosen.
 test('with the rule on a devbox, the mode lines name the devbox; with This machine chosen, the build machine', () => {
   const w = boot({ open: ['release'] });
