@@ -38,10 +38,22 @@ t_reviewprompt() {
     'Do not write that tests or builds were not run.' \
     "The card rules, under \`# Rules\` below when a card has them, are the builder's standard: hold the change to them. Their lines about how to write a reply are for the builder only." \
     'Each proof ends with `At <file:line>: ` and the text of that line in backticks: the one line of the worktree that makes the proof true.' \
-    'Seven checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
+    'Twelve checks hold on every review:' '- An `Assumed:` line the issue does not support is a finding.'; do
     grep -qF -- "$l" "$a.flat" || fail "the review prompt lacks: $l"
   done
-  # The check's bullet wraps onto indented lines: read it with runs of spaces made one.
+  # Bug (#2092): the review read the issue's claims before the diff and had no check for five silent defects: an
+  # unchanged value of a fixed set that now gets a wrong result, a handle used after a call that can make it invalid,
+  # a rule that deleted code kept and nothing keeps now, a sibling place that does not use the new helper, and a test
+  # that passes on the fallback value, a mock or a fresh schema only.
+  for l in '- behaviour: wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in the diff before you read what the issue says the change does.' \
+    '- a change to some values of a fixed set (a status, an enum, a flag) where an unchanged value now gets a wrong result is a finding.' \
+    '- an id or handle the code held, used again after a call that can make it invalid, is a finding.' \
+    '- code the change deletes or replaces that kept a rule (an invariant), with no new code that keeps it and no issue line that drops it, is a finding.' \
+    '- a sibling place that does the same job and does not use the new helper or rule the change adds, with no test that shows the gap, is a finding.' \
+    '- a test whose assertion passes on the fallback value, checks only a mock, or tests a migration only on a fresh schema, is a finding.'; do
+    tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
+  done
+  # A bullet can wrap onto indented lines: read it with runs of spaces made one.
   l='- a test that only finds text in a source file (a regex match on a file it reads, a `grep -q` on a script), where the behaviour could be run, is a finding: it passes when nothing uses that text. One whose one-line comment says no behaviour can be run (a stylesheet rule in a test with no layout) is not.'
   tr -s ' ' < "$a.flat" | grep -qF -- "$l" || fail "the review prompt lacks: $l"
   # Bug (#1953): the review was not told to look for an existing test a card deleted, skipped or weakened to pass.
