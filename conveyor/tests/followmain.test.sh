@@ -510,7 +510,7 @@ t_followpruneunit() {
     > "$XDG_CONFIG_HOME/systemd/user/conveyor-proj-1.service" || fail "the unit was not written"
   pushed 'echo 1 > n.txt'; C1=$NEW; takeby "$A" >/dev/null || fail "$C1 was not taken"
   pushed 'echo 2 > n.txt'; C2=$NEW; takeby "$C1" >/dev/null || fail "$C2 was not taken"
-  [ -f "$V/$A/conveyor/conveyor.sh" ] && engine '.taken[]' | grep -qxF "$A" || fail "the install a service unit starts was removed: $(ls "$V")"
+  [ -f "$V/$A/conveyor/conveyor.sh" ] && istaken "$A" || fail "the install a service unit starts was removed: $(ls "$V")"
 }
 t_followpruneother() {
   prunesetup
@@ -544,7 +544,7 @@ t_followprunewaiter() {
   echo "$w1 $A s1" > "$ST/foreman/waiter.pid"
   pushed 'echo 1 > n.txt'; C1=$NEW; takeby "$A" >/dev/null || fail "$C1 was not taken"
   pushed 'echo 2 > n.txt'; C2=$NEW; takeby "$C1" >/dev/null || fail "$C2 was not taken"
-  [ -d "$V/$A" ] && engine '.taken[]' | grep -qxF "$A" || fail "the install this project's live Foreman waiter runs from was removed: $(ls "$V")"
+  [ -d "$V/$A" ] && istaken "$A" || fail "the install this project's live Foreman waiter runs from was removed: $(ls "$V")"
   kill $w1; wait $w1 2>/dev/null
   echo "$w2 $C1 s2" > "$O/conveyor/state/foreman/waiter.pid"
   pushed 'echo 3 > n.txt'; C3=$NEW; takeby "$C2" >/dev/null || fail "$C3 was not taken"
@@ -591,8 +591,8 @@ t_followprunelist() {
     && jq -n --arg c "$C6" '{commit: $c, taken: [$c]}' > "$O/.git/conveyor-engine.json" \
     && jq -n --arg r "$R" --arg o "$O" '{records: [{repo: "proj", main: $r}, {repo: "other", main: $o}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the other project was not written"
-  engine '.taken[]' | grep -qxF "$C6" || fail "this project's taken list does not name $C6 before the take: $(engine .taken)"
+  istaken "$C6" || fail "this project's taken list does not name $C6 before the take: $(engine .taken)"
   pushed 'echo 8 > n.txt'; takeby "$C7" >/dev/null || fail "$NEW was not taken"
-  [ -d "$V/$C6" ] && ! engine '.taken[]' | grep -qxF "$C6" \
+  [ -d "$V/$C6" ] && ! istaken "$C6" \
     || fail "an old commit another project's taken list names stayed in this project's list, or its install was removed: $(engine .taken) $(ls "$V")"
 }
