@@ -413,6 +413,55 @@ for (const [name, over, said] of [
   });
 }
 
+// Bug it catches: after Pause all projects in the machine head, before a snapshot shows it, Start now said the issue
+// starts at the next pick (machineState read the snapshot alone) while the picker refused every card. An Undo the host
+// took (Resume all projects) puts the line back to the start.
+test('the Board: Start now\'s line after Pause all projects that no snapshot shows yet, and after its Undo', async () => {
+  const w = boot({ tab: 'control' }), d = full();
+  d.panels.board.data.control.mode = 'run';
+  deliver(w, d);
+  const head = w.document.getElementById('machine-head');
+  act(head, 'machine-pause').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['pause'], 'Pause all projects sends pause');
+  const start = async (n) => {
+    w.reply = record({ held: [], mode: 'run' });
+    act(bcard(w, n), 'now').click(); act(bcard(w, n), 'now').click();
+    await settle();
+    assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['now'], `Start now on #${n} sends now`);
+    w.reply = null;
+    return note(w);
+  };
+  assert.match(await start(20), /^#20 does not start yet\. Every project paused by you \(Pause all projects\)\. Resume all projects to pick again\. Then #20 starts/,
+    'machine read running, Pause all projects taken, no snapshot since');
+  act(head, 'undo').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['resume'], 'Undo sends resume');
+  assert.match(await start(21), /^#21 starts at the next pick, beyond the cap when no slot is free\./, 'machine read running, Resume all projects taken');
+});
+
+// Bug it catches: an Undo of Pause all projects that the host refused (the machine stays paused) made Start now say
+// the issue starts at the next pick, as if the resume had gone through.
+test('the Board: Start now\'s line after Pause all projects and an Undo the host refused', async () => {
+  const w = boot({ tab: 'control' }), d = full();
+  d.panels.board.data.control.mode = 'run';
+  deliver(w, d);
+  const head = w.document.getElementById('machine-head');
+  act(head, 'machine-pause').click();
+  await settle(); await settle();
+  w.replies = { machine: { ok: false, status: 500, text: () => Promise.resolve('conveyor: the machine state could not be written') } };
+  act(head, 'undo').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['pause', 'resume'], 'Pause all projects, then its Undo');
+  assert.match(head.querySelector('.machine-note').textContent, /^Not changed: conveyor: the machine state could not be written/, 'the head shows the refusal');
+  w.reply = record({ held: [], mode: 'run' });
+  act(bcard(w, 20), 'now').click(); act(bcard(w, 20), 'now').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.action), ['now'], 'Start now on #20 sends now');
+  assert.match(note(w), /^#20 does not start yet\. Every project paused by you \(Pause all projects\)\./,
+    'machine read running, Pause all projects taken, its Undo refused (500), no snapshot since');
+});
+
 // The Control tab repeated the settings the Rules tab has (cards at once, pause at, the build, review and judge
 // models), so the owner had two places for one setting; they are on Rules only. The bar keeps what steers the loop
 // now and what it reads: the loop's state with its two buttons and the weekly limit. Redesign B: today's landed count
