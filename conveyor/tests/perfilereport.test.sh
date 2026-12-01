@@ -24,9 +24,10 @@ t_perfilereport() {
   s=$d/src; mkdir -p "$s/tests" "$d/log" || fail "the fixture could not be made"
   export XDG_CONFIG_HOME=$d/config PFRT_DIR=$d
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 3, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
-  # The engine as it is, with only the four fixture case files in its tests/ (and the stub CLIs lib.sh's setup copies).
+  # The engine as it is, with only the four fixture case files in its tests/ (and the files lib.sh sources from tests/
+  # and the stub CLIs its setup copies).
   for f in "$SRC"/*; do [ "${f##*/}" = tests ] || ln -s "$f" "$s/"; done
-  ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/stubs" "$s/tests/"
+  ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/zygcall.sh" "$SRC/tests/zygote.sh" "$SRC/tests/ckpt.sh" "$SRC/tests/stubs" "$s/tests/"
   printf '%s\n' '# timeout: 60' 'echo x >> "$PFRT_DIR/a.sourced"' 't_fxa1() { echo "a1 says"; }' 't_fxa2() { echo "a2 says"; }' > "$s/tests/a.test.sh"
   printf '%s\n' '# timeout: 60' 't_fxb1() { echo "b1 says"; }' > "$s/tests/b.test.sh"
   printf '%s\n' '# timeout: 60' 't_fxc1() { fail "c1 broke"; }' > "$s/tests/c.test.sh"
@@ -69,11 +70,11 @@ pfs_fixture() {
   export XDG_CONFIG_HOME=$d/config PFRT_DIR=$d
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": $2, \"testSlotsDir\": \"$d/slots\", \"testTmpMB\": 256}" > "$XDG_CONFIG_HOME/conveyor/host.json"
   cp "$SRC/../.conveyor/test-full.sh" "$SRC/../.conveyor/test-share.sh" "$r/.conveyor/" || fail "the suite could not be copied"
-  # The engine as it is, with only the fixture case files in its tests/ (and the stub CLIs lib.sh's setup copies), and
-  # no test file of its own but the runner, which the suite would run.
+  # The engine as it is, with only the fixture case files in its tests/ (and the files lib.sh sources from tests/ and
+  # the stub CLIs its setup copies), and no test file of its own but the runner, which the suite would run.
   for f in "$SRC"/*; do case ${f##*/} in conveyor.test.sh) ln -s "$f" "$r/conveyor/" ;; tests | *.test.sh | conveyor.slowest) ;; *) ln -s "$f" "$r/conveyor/" ;; esac; done
   printf '%s\n' 'fxc1 9' 'fxc2 8' > "$r/conveyor/conveyor.slowest"
-  ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/stubs" "$r/conveyor/tests/"
+  ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/zygcall.sh" "$SRC/tests/zygote.sh" "$SRC/tests/ckpt.sh" "$SRC/tests/stubs" "$r/conveyor/tests/"
   for f in a b c; do
     printf '%s\n' '# timeout: 60' "echo \"$f \$\$\" >> \"\$PFRT_DIR/sourced\"" "t_fx${f}1() { echo \"$f says\"; }" > "$r/conveyor/tests/$f.test.sh"
   done
