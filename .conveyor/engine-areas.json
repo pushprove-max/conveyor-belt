@@ -1956,6 +1956,7 @@
 {"area": "testaction", "test": "cachettl.test.sh"}
 {"area": "session", "test": "cachettl.test.sh"}
 {"area": "session", "test": "testskip.test.sh"}
+{"area": "session", "test": "pushrule.test.sh"}
 {"area": "heals", "file": "conveyor/lib/heals.sh"}
 {"area": "heals", "file": "conveyor/lib/healsharmbatch.sh"}
 {"area": "heals", "file": "conveyor/commands/heals.sh"}

@@ -280,7 +280,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
   local id p t u
   if jq -e '(.usage | type) != "object"' <<<"$1" >/dev/null 2>&1 \
     && id=$(jq -rRn "$SESSID" "$2" 2>/dev/null) && [ -n "$id" ] \
-    && p=$(cd "$3" 2>/dev/null && pwd -P) && t=${4:-$HOME/.claude}/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$p")/$id.jsonl && [ -s "$t" ] \
+    && p=$(claudeprojdir "$3" "$4") && t=$p/$id.jsonl && [ -s "$t" ] \
     && u=$(jq -cRn --arg m "$(jq -r '.model // ""' <<<"$1")" --arg e "" --argjson s 0 "$SESSIONREAD" "$t" 2>/dev/null | tail -n 1 \
       | jq -ce 'select((.usage | type) == "object" and .unread == null) | {tokens, usage, cacheFirst, stats: (.stats // {} | {models, byModel, cacheHit})}' 2>/dev/null); then
     jq -c --argjson u "$u" 'del(.unread) + {tokens: $u.tokens, usage: $u.usage} + (if $u.cacheFirst == null then {} else {cacheFirst: $u.cacheFirst} end) | .stats = ((.stats // {}) + $u.stats)' <<<"$1"
@@ -352,7 +352,7 @@ stopped() { # <card> <issue>
       f=$(jq -cRn --arg m "$m" --argjson s "${s:-0}" "$OPENCODEREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) ;;
     # A Claude review is read as a session is, from its events.
     build:* | fix:* | rebase:* | review:claude-*) o=$wt.out; [ "$of" != review ] || o=$wt.events; [ -s "$o" ] || return 0
-      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); [ "$of" = review ] || { x=$(stdb ask card "$1" 2>/dev/null | jq -rs 'map(select(.step == "worktree")) | last | .account // ""' 2>/dev/null) && x=$(acctenv "$x" 2>/dev/null) || x=''; f=$(transcribed "$f" "$o" "$wt" "$x"); } ;;
+      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); [ "$of" = review ] || { x=$(cardacctdir "$1") || x=''; f=$(transcribed "$f" "$o" "$wt" "$x"); } ;;
     review:opencode:*) [ -s "$wt.events" ] || return 0
       f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$OCREVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
     review:*) [ -s "$wt.events" ] || return 0

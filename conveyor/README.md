@@ -469,7 +469,9 @@ every account it can read, on its own machine and on the host, each with its own
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model, the last session ended 280 seconds ago or less, and its context was under 120,000
 tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
-([Review and the judge](../docs/cards.md#review-and-the-judge)).
+([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
+worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
+account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay.
 
 ## OpenCode builder
 
