@@ -50,7 +50,7 @@ for a in "\$@"; do
 done
 if [ -p /dev/stdin ] || [ -f /dev/stdin ]; then s=\$(mktemp '$T/$CASE/tmp/s.XXXXXX'); cat > "\$s"; n=\$((n + \$(grep -c snapkept_old "\$s"))); exec < "\$s"; fi
 [ "\$n" = 0 ] || echo "\$n \${args[*]:0:3}" | cut -c1-200 >> '$1'
-exec $(command -v jq) "\${args[@]}"
+exec $(type -P jq) "\${args[@]}"
 EOF
   chmod +x "$T/$CASE/bin/jq"
 }

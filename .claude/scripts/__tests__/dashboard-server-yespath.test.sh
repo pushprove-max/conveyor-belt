@@ -26,7 +26,7 @@ printf 'p_path() { PATH=%s:$PATH; export PATH; }\n' "$T/brew" > "$T/main/conveyo
 # stub: the issue's body that approve reads with gh; only on the PATH p_path gives.
 printf '%s\n' '#!/bin/sh' 'echo "the body"' > "$T/brew/gh"
 chmod +x "$T/brew/gh"
-ln -s "$(command -v jq)" "$T/brew/jq"
+ln -s "$(type -P jq)" "$T/brew/jq"
 ln -s "$(command -v bash)" "$T/sys/bash"
 # script <action> <args...>: the script control_script builds for the host main, one argument a line in.
 script() {

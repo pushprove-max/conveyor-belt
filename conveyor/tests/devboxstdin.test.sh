@@ -26,7 +26,7 @@ t_devboxnostdin() {
     || fail "check --no-create of a named box did not report 3 CPUs and 2 test slots: $out"
   mkdir -p "$STUB/box/nomkdir" || fail "the fixture could not be made"
   for t in bash git jq grep sed cat tr sort tail head wc dirname uname flock getconf readlink env; do
-    ln -sf "$(command -v "$t")" "$STUB/box/nomkdir/$t" || fail "the fixture could not be made: $t"
+    ln -sf "$(type -P "$t")" "$STUB/box/nomkdir/$t" || fail "the fixture could not be made: $t"
   done
   printf %s "$STUB/box/nomkdir" > "$STUB/box/path"
   out=$(loop suite-machine check --json 2>&1); [ $? = 1 ] && jq -e '.ok == false and .cpus == 3 and .slots == null and (.needs | map(select(.need == "test slots" and (.ok | not))) | length == 1)' <<<"$out" > /dev/null \

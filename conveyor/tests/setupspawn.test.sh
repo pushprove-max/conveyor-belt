@@ -17,7 +17,7 @@ t_setupspawn() {
   local bin=$T/$CASE/bin log=$T/$CASE/spawn.log ref=$T/$CASE/ref p0=$PATH f h w want
   mkdir -p "$bin"; : > "$log"
   for c in git jq; do
-    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %q "$*" >> %q\nexec %q "$@"\n' "$c" "$log" "$(command -v "$c")" > "$bin/$c" && chmod +x "$bin/$c" \
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %q "$*" >> %q\nexec %q "$@"\n' "$c" "$log" "$(type -P "$c")" > "$bin/$c" && chmod +x "$bin/$c" \
       || fail "the $c shim"
   done
   PATH=$bin:$PATH; setup '[{"number":1}]'

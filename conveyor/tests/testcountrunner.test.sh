@@ -58,7 +58,7 @@ t_testcountinner() {
 # run; a printf with the strings not escaped wrote a line the loop's reader (testrun.sh testfails()) drops.
 t_caserecnojq() {
   local d=$T/$CASE name=$'rec"q\\b\tt' real
-  real=$(command -v jq)
+  real=$(type -P jq)
   mkdir -p "$d/log" "$d/bin" "$d/t"
   # stub: a jq that counts its calls, then runs the real one, so a call of it is seen and still does its work
   printf '#!/usr/bin/env bash\necho x >> "%s"\nexec "%s" "$@"\n' "$d/jqcalls" "$real" > "$d/bin/jq" && chmod +x "$d/bin/jq"
