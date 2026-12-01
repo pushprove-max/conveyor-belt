@@ -6,7 +6,8 @@
 # grew the standing text ran none of them, landed, and main went red on foreman-size.test.sh later. This checkout's
 # .conveyor/test-links.json links each of the three files to those tests; a test-changed.sh listing
 # (CONVEYOR_TEST_LIST, which runs no test) of a change to each one must name them. It links foreman/lib.sh to
-# conveyor/tests/askfiling.test.sh too (the filing ask's cases, below).
+# conveyor/tests/askfiling.test.sh too (the filing ask's cases, below), and watch-conveyor.sh to the watcher's
+# missing-price test, which the card's own selector, testsel(), must then select (below).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -27,7 +28,8 @@ mkdir -p "$R/conveyor/lib" && cp "$HERE/../conveyor/lib/code.awk" "$R/conveyor/l
 printf '%s\n' '{"outside": "conveyor/foreman/"}' '{"outside": "conveyor/commands/foreman.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "cmd-auto", "file": "conveyor/lib/standing.sh"}' \
   '{"area": "cmd-auto", "test": "standing.test.sh"}' > "$R/.conveyor/engine-areas.json"
 cp "$ROOT/conveyor/lib/standing.sh" "$R/conveyor/lib/"
-cp "$ROOT/conveyor/foreman/foreman.sh" "$ROOT/conveyor/foreman/procedures.md" "$ROOT/conveyor/foreman/lib.sh" "$R/conveyor/foreman/"
+cp "$ROOT/conveyor/foreman/foreman.sh" "$ROOT/conveyor/foreman/procedures.md" "$ROOT/conveyor/foreman/lib.sh" \
+  "$ROOT/conveyor/foreman/watch-conveyor.sh" "$ROOT/conveyor/foreman/watch-conveyor-prices.test.sh" "$R/conveyor/foreman/"
 mkdir -p "$R/conveyor/commands" && cp "$ROOT/conveyor/commands/foreman.sh" "$R/conveyor/commands/"
 printf 't_one() {\n  :\n}\n' > "$R/conveyor/tests/standing.test.sh"
 printf 't_cardaskslow() {\n  :\n}\n' > "$R/conveyor/tests/askfiling.test.sh"
@@ -39,6 +41,9 @@ FOREMAN=(conveyor/foreman/foreman-launcher.test.sh conveyor/foreman/foreman-size
 # The Foreman session cases, split in two files (foreman-session and foreman-claims): a change that runs one runs both.
 SESSION=(conveyor/foreman/foreman-session.test.sh conveyor/foreman/foreman-claims.test.sh)
 for t in "${FOREMAN[@]}" "${SESSION[@]}" conveyor/foreman/waiter.test.sh; do echo ':' > "$R/$t"; done
+# The prices test's old name, as a stub that no link names, and this checkout's pack, whose test settings the card's
+# testsel() reads (the check below).
+echo ':' > "$R/conveyor/foreman/watch-prices.test.sh"; cp "$HERE/project.json" "$R/.conveyor/"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" commit -qm init
 
 # listed <file> <sed script>: the listing of the change the sed script makes to <file>; the change is undone after.
@@ -71,6 +76,24 @@ listed conveyor/commands/foreman.sh '$a\
 : two'; sessions conveyor/commands/foreman.sh
 listed conveyor/foreman/procedures.md '$a\
 One more line.'; names conveyor/foreman/procedures.md
+# Bug: the watcher's missing-price test (watch-conveyor-prices.test.sh, the real file, copied above) ran for no change
+# to watch-conveyor.sh's code alone: conveyor/foreman/ is outside the area map, and the links named it for no file. The
+# card's Test step (lib/testrun.sh testsel(), which listcmd() calls) gives a file that has links its links alone, and
+# never asks the name rule. The links must name it: both this script's listing and testsel() then select it. The stub
+# of its old name, which no link names, shows that the link selects it.
+listed conveyor/foreman/watch-conveyor.sh '$a\
+: two'
+grep -qxF conveyor/foreman/watch-conveyor-prices.test.sh "$T/list" 2>/dev/null \
+  || no "a change to conveyor/foreman/watch-conveyor.sh: the listing does not select watch-conveyor-prices.test.sh: list '$(tr '\n' ' ' < "$T/list" 2>&1)'"
+sed '$a\
+: two' "$R/conveyor/foreman/watch-conveyor.sh" > "$T/e" && cat "$T/e" > "$R/conveyor/foreman/watch-conveyor.sh" && git -C "$R" add -A
+sel=$( (export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards; cd "$R" && . "$ROOT/conveyor/conveyor.sh" state-dir > /dev/null \
+  && eval "$(grep '^\. "\$HERE/lib/' "$ROOT/conveyor/commands/run.sh" | sed "s#\$HERE#$ROOT/conveyor#")" && names && testsel "$R" narrow) 2>&1)
+grep -qxF conveyor/foreman/watch-conveyor-prices.test.sh <<<"$sel" \
+  || no "a change to conveyor/foreman/watch-conveyor.sh: the card's testsel() does not select watch-conveyor-prices.test.sh: $(tr '\n' ' ' <<<"$sel")"
+! grep -qxF conveyor/foreman/watch-prices.test.sh <<<"$sel" \
+  || no "a change to conveyor/foreman/watch-conveyor.sh: testsel() selects watch-prices.test.sh, which no link names: the check above proves nothing"
+git -C "$R" reset -q && git -C "$R" checkout -q -- .
 # Bug: askfiling() (foreman/lib.sh, outside the map) is tested only by conveyor/tests/askfiling.test.sh, whose area,
 # testaction, holds none of the Foreman's files: a change to the filing ask alone ran none of its cases. It was linked
 # then, but sorted last of the files linked to lib.sh, and the card's cap of them kept the first by name. The engine's
@@ -98,5 +121,5 @@ else
 fi
 git -C "$R" checkout -q -- .
 
-[ "$fails" = 0 ] && echo "ok - a change to each Foreman start-text file selects the Foreman size and text tests, and one to foreman/lib.sh the filing ask's cases"
+[ "$fails" = 0 ] && echo "ok - a change to each Foreman start-text file selects the Foreman size and text tests, one to foreman/lib.sh the filing ask's cases, and one to watch-conveyor.sh the missing-price test"
 exit "$fails"

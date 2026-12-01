@@ -1043,6 +1043,7 @@
   ],
   "conveyor/foreman/watch-conveyor.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh",
+    "conveyor/foreman/watch-conveyor-prices.test.sh",
     "conveyor/tests/port.test.sh",
     "conveyor/tests/portagain.test.sh",
     "conveyor/tests/portauto.test.sh",
