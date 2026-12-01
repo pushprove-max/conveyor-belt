@@ -69,8 +69,8 @@ test('after 1.5.1 is released with 1.5.1 still typed, Release is disabled and sa
   assert.deepEqual([rel.disabled, rel.textContent], [true, 'Release 1.5.1: v1.5.1 is already released']);
 });
 
-// Bug it guards: a release made with `release-run skip` (no suite ran, its record's skipped) counted as released, so a
-// pass: step 2 said "Passed" and "Ran the whole suite".
+// Bug it guards: a release made with `release-run skip` (no suite ran, its record's skipped) counted as a green suite
+// run: step 2 said "Passed" and "Ran the whole suite".
 test('after 1.5.1 is released without the test suite, step 2 says the suite was not run, not Passed', () => {
   const w = boot({ open: ['release'] });
   deliver(w, data([], { tag: 'v1.5.0', next: '1.5.1', written: ['1.5.0', '1.5.1'] }));
@@ -86,7 +86,7 @@ test('after 1.5.1 is released without the test suite, step 2 says the suite was 
 
 // Bug it guards: after `release-run skip 9.9.9`, a full test run that passed on main's head drew step 2 from that run:
 // done, "The full test suite passed" and "Uses the full test suite that passed on", for a release that ran no suite.
-test('9.9.9 released without the test suite, then a full test run passes on main: step 2 still says Not run', () => {
+test('9.9.9 released without the test suite, then a full test run is green on main: step 2 still says Not run', () => {
   const w = boot({ open: ['release'] });
   deliver(w, data([], { tag: 'v1.5.0', next: '1.6.0', written: ['1.5.0', '9.9.9'] }));
   const field = card(w).querySelector('[data-field="version"]');
