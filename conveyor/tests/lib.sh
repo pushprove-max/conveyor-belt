@@ -671,7 +671,7 @@ case_keep() {
   # Told to end, it ends what the case left in its slot's Zygote too (zyg_end), once the case's own processes are
   # gone, so the case starts no call after it.
   trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
-  # The clock of the watch and the guard below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
+  # The watch's, timer's and guard's clock below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
   # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
   # by `kill $(jobs -p); wait`: one, told TERM so, spun at full CPU with no child, and the keeper's wait for it held a
   # case that passed past its file's time limit, until the guard's. Now the watch ends on TERM at once, and leaves
@@ -693,10 +693,10 @@ case_keep() {
     "t_$CASE" ) > "$T/$CASE.out" 2>&1 & p=$!; set +m
   # Its limit (CASE_LIMIT: its file's `# timeout:` line, run_case): past it, the case's group is told to end and
   # killed 3 s later, and the case fails as timed out ($T/$CASE.late), its exit 124. The others go on.
-  [ -z "${CASE_LIMIT:-}" ] || { ( z=''; trap '[ -z "$z" ] || kill "$z" 2>/dev/null; exit 0' TERM
-      command sleep "$CASE_LIMIT" & z=$!; wait "$z" # sleep: the case's time limit
+  [ -z "${CASE_LIMIT:-}" ] || { ( trap 'exit 0' TERM
+      read -rt "$CASE_LIMIT" -u "$tick" # the case's time limit
       : > "$T/$CASE.late"; kill -TERM -- "-$p" 2>/dev/null
-      command sleep 3 & z=$!; wait "$z"; kill -KILL -- "-$p" 2>/dev/null ) > /dev/null 2>&1 & timer=$!; } # sleep: the grace after TERM
+      read -rt 3 -u "$tick"; kill -KILL -- "-$p" 2>/dev/null ) > /dev/null 2>&1 & timer=$!; } # the grace after TERM
   wait "$p"; rc=$?
   [ -z "$timer" ] || { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; }
   local own="its file's # timeout: line"; [ "$CASE_LIMIT" = "$CASE_OWN" ] || own+=", $CASE_OWN s, times the load factor $CASE_LOAD"
