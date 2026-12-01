@@ -51,9 +51,10 @@ lineskeep() { # <passes> <log>...
 # (listcmd()). A file the change adds or deletes marks its own folder alone as touched (./ for a file at the top),
 # not each folder above it: those folders hold the same names (bug: adding a case file picked each test that
 # listed ./ or conveyor/). Given <worktree>, a test file of which $TESTLINES holds the lines it ran of a file the change
-# edits is a reader of that file only when the change touches one of those lines (lineshit(), below); without it
-# (rerunsince(): a card's own pass is dropped), each reader, as before.
-cachereaders() { # <changes> [<worktree>]
+# edits is a reader of that file only when the change touches one of those lines (lineshit(), below: the change as
+# staged, which is the tree rerunsince() compares with); without it, each reader. Given <tree> too, only a $TESTLINES
+# row of the source as <tree> has it is read (lineshit()).
+cachereaders() { # <changes> [<worktree>] [<tree>]
   [ -s "$TESTCACHE" ] && [ -n "$1" ] || return 0
   local out m lr=''
   [ -z "${2:-}" ] || [ ! -s "$TESTLINES" ] || lr=$TESTLINES
@@ -78,17 +79,22 @@ cachereaders() { # <changes> [<worktree>]
           if (own && (a[i] in ed) && ((f, a[i]) in rec)) q = q "?\t" f "\t" a[i] "\t" rec[f, a[i]] "\n"; else sure = 1 }
         if (sure) print f; else printf "%s", q } }' ${lr:+"$lr"} "$TESTCACHE")
   m=$(grep $'^?\t' <<<"$out" | cut -f2-)
-  { grep -v $'^?\t' <<<"$out"; [ -z "$m" ] || lineshit "$2" "$m"; } | awk NF | LC_ALL=C sort -u
+  { grep -v $'^?\t' <<<"$out"; [ -z "$m" ] || lineshit "$2" "$m" "${3:-}"; } | awk NF | LC_ALL=C sort -u
 }
 # Of <rows> (`<test file>\t<source>\t<blob>\t<lines>\t<gaps>`, $TESTLINES's), the test files whose lines the staged
 # change in <worktree> touches (jq/ranlines.jq, which a project's own selector of the changed tests can read too):
 # each source is compared, as the change has it, with the blob the test ran. A blob that is gone, or a rule that
-# cannot be read, counts as touched: the file is listed, as with no lines on record.
-lineshit() { # <worktree> <rows>
+# cannot be read, counts as touched: the file is listed, as with no lines on record. Given <tree> (the tree a card's
+# own pass ran on, rerunsince()), a row whose blob is not the source in <tree> counts as touched too: the row is of a
+# run on another tree (another card's, as $TESTLINES keeps one row a test file and source), not of the pass it would
+# keep. Bug: a card's fix that put a file back as another card's passing run had it kept the card's own pass, which
+# ran another version of the file.
+lineshit() { # <worktree> <rows> [<tree>]
   local p b d=''
   while IFS=$'\t' read -r p b; do
     d+="K"$'\t'"$p"$'\t'"$b"$'\n'
-    if git -C "$1" cat-file -e "$b" 2>/dev/null; then
+    if [ -n "${3:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$3:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
+    elif git -C "$1" cat-file -e "$b" 2>/dev/null; then
       d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
     else d+='!'$'\n'; fi
   done < <(cut -f2,3 <<<"$2" | LC_ALL=C sort -u)

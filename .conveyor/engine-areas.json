@@ -2480,6 +2480,7 @@
 {"area": "helper-testcache", "test": "testcacheleft.test.sh"}
 {"area": "helper-testcache", "test": "testcachewhole.test.sh"}
 {"area": "helper-testcache", "test": "sharedtests.test.sh"}
+{"area": "helper-testcache", "test": "rerunkept.test.sh"}
 {"area": "helper-testcards", "file": "conveyor/tests/helpers/testcards.sh"}
 {"area": "helper-testcards", "test": "nigrown.test.sh"}
 {"area": "helper-testcards", "test": "slicecap.test.sh"}

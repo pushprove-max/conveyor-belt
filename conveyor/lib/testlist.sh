@@ -630,8 +630,13 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
   # no `pass`, `ok` or `fail` line, so it runs whole though the command selects none of it (runfiles()): bug, a fix
   # that changed a file a passed test read kept that pass, and runfiles() left the test off. A linked test file keeps
   # its pass: the `changed` lines make the command run the links of each changed file (.conveyor/test-changed.sh).
+  # As readersin() reads a change: not for a file most tests read (lessshared()), and a reader of a file the fix edits
+  # only when the fix touches a line its pass ran ($TESTLINES, lineshit()). Bug: a 1-line fix to a Board script dropped
+  # the pass of each page test that imports it, though none of them ran that line. Only a $TESTLINES row of the source
+  # as the tree last tested has it is read: another card's row is of another version of the file.
   RERUN_WHY="the files that differ between the tree last tested ($ot) and the tree now cannot be read"
-  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) && rd=$(cachereaders "$rd") || return 1
+  rd=$(git -C "$1" -c core.quotePath=false diff --name-status --no-renames "$ot" "$4" -- 2>/dev/null) && rd=$(lessshared "$1" "$rd") \
+    && rd=$(cachereaders "$rd" "$1" "$ot") || return 1
   RERUN_WHY="the list for this run could not be written"
   { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "$3" "$4"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
     grep -E $'^(pass|ok|fail)\t' "$1.rerun" | awk -F'\t' -v R="$rd" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1 }

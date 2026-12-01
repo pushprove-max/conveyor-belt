@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
 # rerunsetup, rerunfiles, ran, rerunedit, rerunstep and rerunwt are rerun.test.sh's, in helpers/rerun.sh, which this
 # file sources. A change to rerun.test.sh's helpers or setup runs this file too, through its link in .conveyor/test-links.json.
@@ -233,4 +234,47 @@ t_rerunkeptselect() {
     || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run again's test line did not count them as kept: $(jq -c .selected "$w.testrec")"
   [ "$(jq -c .cases "$w.passed")" = 4 ] \
     || fail "with test.command logging 'TESTRUN kept=2' for b.test and c.test, the run's passes do not count the card's four cases: $(cat "$w.passed" 2>&1)"
+}
+
+# Card c7's last run passed v, w, x, u and q.test.sh. The last passes of v, w and x.test.sh read s.js; $TESTLINES says
+# v.test.sh ran lines 1 to 3 of it and w.test.sh ran line 5, and holds no lines for x.test.sh. The last pass of
+# u.test.sh read tests/lib.sh, which the test map marks as shared. A fix changes line 5 of s.js and tests/lib.sh. The
+# list for the run again (rerunsince()) drops the passes of w.test.sh (it ran line 5) and x.test.sh (no lines on
+# record), and keeps those of v.test.sh, u.test.sh and q.test.sh. Bug it catches: rerunsince() gave cachereaders() no
+# worktree, so it did not read $TESTLINES, and a 1-line fix to a Board script dropped the pass of each test that
+# imports it (v.test.sh here); and it did not leave out the shared file, so a fix to it dropped every pass (u.test.sh).
+t_rerunkeptlines() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 b t
+  mkdir -p "$R/tests"; for t in v w x u q; do echo "$t" > "$R/$t.test.sh"; done; printf '%s\n' one two three four five six > "$R/s.js"
+  echo l > "$R/tests/lib.sh"; printf '%s\n' '{"area": "core", "tests": "all"}' '{"area": "core", "file": "tests/lib.sh"}' > "$R/areas.json"
+  cachelistsetup v.test.sh w.test.sh x.test.sh u.test.sh q.test.sh s.js tests/lib.sh areas.json; tune '.test.map = "areas.json"'
+  b=$(git -C "$R" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,w,x,u,q}.test.sh >> "$w.rerun" \
+    && printf '%s\n' one two three four FIVE six > "$w/s.js" && echo two >> "$w/tests/lib.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nw.test.sh\ts.js\nx.test.sh\ts.js\nu.test.sh\ttests/lib.sh\nq.test.sh\tq.test.sh' \
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\nw.test.sh\ts.js\t%s\t5\t5\n" '"$b $b"' > "$TESTLINES" || exit 1
+      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tu.test.sh\npass\tq.test.sh' ] \
+    || fail "after a fix to line 5 of s.js and to the shared tests/lib.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v.test.sh (ran lines 1-3 alone), u.test.sh (read the shared file) and q.test.sh alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Card c7's last run passed v.test.sh and q.test.sh on a tree whose s.js changed line 2. $TESTLINES holds v.test.sh's
+# lines 1 to 3 of s.js as HEAD has it: the row of another card's run, as $TESTLINES keeps one row a test file and
+# source. A fix puts s.js back as HEAD has it. The list for the run again (rerunsince()) drops the pass of v.test.sh:
+# its pass ran line 2 as the card had it, and the row is of another version. Bug it catches (lineshit()): the row's
+# blob was compared with the fix alone, found the same, and the card's pass was kept, so a test the fix breaks did not run.
+t_rerunkeptlinesother() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 b
+  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' one two three > "$R/s.js"
+  cachelistsetup v.test.sh q.test.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
+    && printf '%s\n' one two three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\n" '"$b"' > "$TESTLINES" || exit 1
+      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
+    || fail "after a fix that put s.js back as HEAD has it, with \$TESTLINES's row of v.test.sh for HEAD's s.js and not the tree last tested (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
