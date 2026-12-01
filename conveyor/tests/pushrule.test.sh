@@ -83,13 +83,15 @@ t_pushruleturn() {
 # A card that ends takes its Claude transcripts with it: with none, each card's left gigabytes of them on the host.
 # Only its own folder goes: another card's (c8, still running), another project's, and the folder of a worktree outside
 # the cards folder stay; c8's folder, a link to a folder outside projects, is not followed, and c8's tidy() still ends.
+# Bug it catches: a link in the cards folder (c9, to $linked) is not followed to the folder of the worktree it names.
 t_purgetidy() {
-  local c7 c8 out=$T/$CASE/outside other=$T/$CASE/other/c7
-  pt_setup; mkdir -p "$other" "$out" || fail "the folders"
+  local c7 c8 out=$T/$CASE/outside other=$T/$CASE/other/c7 linked=$T/$CASE/other/c9
+  pt_setup; mkdir -p "$other" "$out" "$linked" && ln -s "$linked" "$T/$CASE/cards/c9" || fail "the folders"
   c7=$PT/$(pt_enc "$FXWT") c8=$PT/$(pt_enc "$T/$CASE/cards/c8")
-  mkdir -p "$c7/sub" "$c8" "$PT/-elsewhere-project" "$PT/$(pt_enc "$other")" && echo t > "$c7/s.jsonl" && echo t > "$c7/sub/m.jsonl" \
-    && for d in "$c8" "$PT/-elsewhere-project" "$PT/$(pt_enc "$other")" "$out"; do echo keep > "$d/s.jsonl"; done || fail "the transcripts"
-  pt_tidy "claudepurge \"$other\"; tidy \"\$CARDS/c7\""
+  mkdir -p "$c7/sub" "$c8" "$PT/-elsewhere-project" "$PT/$(pt_enc "$other")" "$PT/$(pt_enc "$linked")" && echo t > "$c7/s.jsonl" && echo t > "$c7/sub/m.jsonl" \
+    && for d in "$c8" "$PT/-elsewhere-project" "$PT/$(pt_enc "$other")" "$PT/$(pt_enc "$linked")" "$out"; do echo keep > "$d/s.jsonl"; done || fail "the transcripts"
+  pt_tidy "claudepurge \"$other\"; claudepurge \"\$CARDS/c9\"; tidy \"\$CARDS/c7\""
+  [ -s "$PT/$(pt_enc "$linked")/s.jsonl" ] || fail "claudepurge \$CARDS/c9, a link to $linked, removed the transcripts of $linked: $(cat "$T/$CASE/run.out")"
   [ ! -e "$c7" ] || fail "tidy left card c7's transcripts in $c7: $(cat "$T/$CASE/run.out")"
   [ -s "$c8/s.jsonl" ] || fail "tidy of card c7 removed card c8's transcripts"
   [ -s "$PT/-elsewhere-project/s.jsonl" ] || fail "tidy of card c7 removed another project's transcripts"
