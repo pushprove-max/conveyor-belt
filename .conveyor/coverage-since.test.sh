@@ -125,6 +125,22 @@ ran=$(cov --since "$C2" --inputs "$T/rec")
   || no "traced '$ran', not every unit: $(cat "$T/out")"
 C3=$(commit map3)
 
+# Issue 2072: maps committed before the fix hold `"line":0` rows (one-line functions). Bug it catches: the reader
+# refused the whole map for them, so each release traced every unit. It drops those rows and keeps the rest. Such a
+# map was traced with the earlier coverage.sh text SAMEFORM names; bug it catches too: this fix's own change to
+# coverage.sh made --since refuse that map as one of another form.
+old=$(sed -n 's/^SAMEFORM="\([0-9a-f]*\).*/\1/p' "$HERE/coverage.sh")
+git -C "$ROOT" cat-file blob "$old" > "$R/.conveyor/coverage.sh" && Cold=$(commit oldform) || no "no blob $old of coverage.sh"
+cp "$HERE/coverage.sh" "$R/.conveyor/"
+fa0=$(jq -c 'select(.fn == "fa" and has("sum")) | .units' "$M")
+{ jq -c --arg s "$Cold" 'if has("sha") then .sha = $s else . end' "$M"; jq -c 'select(.fn == "fa" and has("sum")) | {file, fn, line: 0, units}' "$M"; } \
+  | LC_ALL=C sort > "$M.t" && mv "$M.t" "$M" && C3z=$(commit map3z)
+ran=$(cov --since "$C3z" --inputs "$T/rec")
+[ "$ran" = "new new2 norec" ] && ! grep -qF 'cannot be read' "$T/out" && [ -z "$(jq -c 'select(.line == 0)' "$M")" ] \
+  && [ "$(jq -c 'select(.fn == "fa" and has("sum")) | .units' "$M")" = "$fa0" ] \
+  && ok "a map with line-0 rows is read: those rows go, and the other units are kept" \
+  || no "traced '$ran', not 'new new2 norec'; fa: $(jq -c 'select(.fn == "fa" and has("sum")) | .units' "$M"), was $fa0: $(cat "$T/out")"
+
 # The map or record of a shape the reader does not know, or none: each is named, and every unit is traced.
 # Bug it catches: a map of another format read as this one keeps rows that mean something else.
 every="dat idle k new new2 norec one two"

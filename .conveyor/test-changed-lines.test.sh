@@ -314,6 +314,16 @@ bash "$HERE/coverage.sh" --write 2026-11-27T00:00:00Z "$F/sums" "$F/runs" "$F/sl
 got=$(jq -c 'select(has("line")) | [.fn, .line, (.units | length), (.units | unique | length)]' "$F/star" | paste -sd ' ' -)
 [ "$got" = '["big",2,60,60]' ] && ok "a unit of unknown lines is in each line row of its function once, and alone makes no row" \
   || no "lines '$(tr '\n' ' ' < "$F/slines" | cut -c1-200)...': rows '$got', want big's line 2 with its 60 units"
+# Issue 2072: the trace gives line 0 for a one-line function (`git() { command git "$@" 8>&-; }`). Bug it catches: the
+# map held `"line":0` rows, which the map's reader (--since, oldmap) refuses, so each release traced every unit. Line 0
+# is no line of the file: a unit of it is one of unknown lines, as `*`.
+{ printf 'conveyor/lib/f.sh\tbig\t%s\tconveyor/conveyor.test.sh\tc%s\n' 2 02 0 01
+  for i in $(seq -w 1 60); do printf 'conveyor/lib/f.sh\tsmall\t0\tconveyor/conveyor.test.sh\tc%s\n' "$i"; done; } > "$F/zlines"
+bash "$HERE/coverage.sh" --write 2026-11-27T00:00:00Z "$F/sums" "$F/runs" "$F/zlines" "$SHA" > "$F/zero"
+got=$(jq -c 'select(has("line")) | [.fn, .line, (.units | length)]' "$F/zero" | paste -sd ' ' -)
+[ "$got" = '["big",2,2]' ] && [ "$(jq -c 'select(.fn == "small" and has("sum")) | .units | length' "$F/zero")" = 60 ] \
+  && ok "a trace line of 0 makes no line row; its unit is in each line row of the function, and in its function row" \
+  || no "lines '$(tr '\n' ' ' < "$F/zlines" | cut -c1-200)...': rows '$got', want big's line 2 with c01 and c02 alone, small with 60 units"
 
 # The trace itself (coverage.sh run on the scratch checkout): bash's line of each command goes into the line rows.
 # The trace runs the real tracer because only its per-unit read of bash's trace lines shows which text a line is of.
