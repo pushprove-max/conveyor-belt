@@ -185,11 +185,20 @@ t_repeatnochange() {
   # Card 7: a no-change block with no reply; cards 8 and 9: main-red fix cards whose cases still fail and whose session
   # left no reply, as nochange() blocks them. The last block is a main-red one, so repeatfile() must pass it and
   # repeatcount() must count cards 8 and 9. Bug it catches: either filter left out every main-red block, with a reply
-  # or not, and the case still passed, as cards 7 to 9 all took the issue path.
+  # or not, and the case still passed, as cards 7 to 9 all took the issue path. Cards 8 and 9 go through nochange()
+  # itself, so their reason holds the no-reply text it writes now, not a copy that stays when that text changes; only
+  # redproof() (the run of their cases on main, which bugproof.test.sh and mainredproof.test.sh test) is stubbed, in
+  # a subshell so the case's engine shell keeps the real one.
+  for i in 8 9; do git -C "$R" worktree add -q --detach "$T/$CASE/cards/c20261101T000000-x-$i" HEAD || fail "the worktree of card $i could not be made"; done
   engine_once 'nochange c20261101T000000-x-7 7 "$CARDS/c20261101T000000-x-7" brief || exit 1; wait
-    for i in 8 9; do c=c20261101T000000-x-$i
-      block "$c" 0 "$CARDS/$c" "$NOCHANGE$NCRED\`tests/case$i.test.sh\` still fails on main.$(nckept "$c") The session ended well (exit 0) but left no reply." || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
-    || fail "nochange() on card 7 and main-red blocks on cards 8 and 9, all with no reply: $(cat "$T/$CASE/block.out")"
+    jq -n "{reds: [range(8; 10) | {card: \"c20261101T000000-x-\\(.)\", sha: \"red\\(.)\", cases: [{case: \"tests/case\\(.).test.sh\", file: \"tests/case\\(.).test.sh\"}]}]}" > "$MAINRED" || exit 1
+    ( redproof() { echo "\`tests/case${1##*-}.test.sh\` still fails on main." > "$2.unfixed"; return 1; }
+      for i in 8 9; do nochange "c20261101T000000-x-$i" 0 "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done ) || exit 1' > "$T/$CASE/block.out" 2>&1 \
+    || fail "nochange() on card 7 and on main-red fix cards 8 and 9, all with no reply: $(cat "$T/$CASE/block.out")"
+  for c in 8 9; do
+    jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | head -n 1 | grep -qF "\`tests/case$c.test.sh\` still fails on main." \
+      || fail "nochange() did not block main-red fix card $c for its cases on main: $(jq -c 'select(.step == "blocked")' "$ST/cards.jsonl") $(cat "$T/$CASE/block.out")"
+  done
   for c in 1 3; do
     jq -r --arg c "c20261101T000000-x-$c" 'select(.card == $c and .step == "blocked") | .reason' "$ST/cards.jsonl" | grep -qF "Its last reply: I changed nothing. Cause $c:" \
       || fail "card $c was not blocked with its reply: $(jq -c 'select(.step == "blocked")' "$ST/cards.jsonl")"
