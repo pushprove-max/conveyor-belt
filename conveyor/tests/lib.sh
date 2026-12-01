@@ -577,7 +577,10 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # --kill-after still ends a print that never gets the lock.
   local stop=
   trap 'stop=1' TERM INT HUP
-  ( trap '' TERM INT HUP; exec flock "$T/print.lock" cat "$T/$CASE.out" )
+  # In a --per-file-report run (PFR, the runner) the case's file prints its cases' output once its last case ends
+  # (pfr_done()), so a file's output is never split by another file's.
+  if [ -n "${PFR:-}" ]; then ( trap '' TERM INT HUP; pfr_done )
+  else ( trap '' TERM INT HUP; exec flock "$T/print.lock" cat "$T/$CASE.out" ); fi
   [ -z "$stop" ] || exit 143
 }
 # The time of each case file <file>... whose every case the run selected (SEL) and timed (run_case: $T/<case>.sec and
@@ -639,7 +642,7 @@ case_keep() {
   # a pool of one slot, testSlotsDir its own) gave every case's loop after it that pool, which held no slot of theirs,
   # and each card's test step waited for that one slot, "1 of 1 in use", for ever (the owner, 2026-11-14).
   # It starts in its own folder, never the runner's, which may be a checkout (gitfence, above), without the keeper's clock.
-  set -m; ( set +m; exec {tick}<&-; export "${CASE_MARK?}" XDG_CONFIG_HOME=$T/$CASE/config; unset CONVEYOR_TEST_LOG CASE_RED
+  set -m; ( set +m; exec {tick}<&-; export "${CASE_MARK?}" XDG_CONFIG_HOME=$T/$CASE/config; unset CONVEYOR_TEST_LOG CASE_RED PFR
     { mkdir -p "$T/$CASE" && cd "$T/$CASE"; } || { echo "FAIL [$CASE]: the case's folder $T/$CASE could not be made" >&2; exit 1; }
     "t_$CASE" ) > "$T/$CASE.out" 2>&1 & p=$!; set +m
   # Its limit (CASE_LIMIT: its file's `# timeout:` line, run_case): past it, the case's group is told to end and

@@ -784,6 +784,7 @@
 {"area": "push", "test": "repeats.test.sh"}
 {"area": "fulltest", "test": "fulltest.test.sh"}
 {"area": "fulltest", "test": "casetimeout.test.sh"}
+{"area": "fulltest", "test": "perfilereport.test.sh"}
 {"area": "fulltest", "test": "flakybatch.test.sh"}
 {"area": "fulltest", "test": "releasealone.test.sh"}
 {"area": "fulltest", "test": "releaserun.test.sh"}
