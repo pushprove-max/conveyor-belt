@@ -57,6 +57,7 @@
 # waiter again through the shim, which installs the project's commit again.
 # For tests: CONVEYOR_FOREMAN_WATCHERS (the watchers, one command line each, in place of the four),
 # CONVEYOR_FOREMAN_RENEW (seconds, 82800), CONVEYOR_FOREMAN_LOOK (seconds between two reads of the commit, 60),
+# CONVEYOR_FOREMAN_PAUSE (seconds before a watcher that exited is started again, 5),
 # CONVEYOR_FOREMAN_SESSION_PID (the session's process).
 set -u
 MODE=${1:-}
@@ -297,7 +298,7 @@ start() { # <name>: in its own process group, so stopping it stops its sleep too
   for w in "${!PID[@]}"; do printf '%s %s\n' "${PID[$w]}" "$(started "${PID[$w]}")"; done > "$FD/watchers.pid"
 }
 for w in "${!CMD[@]}"; do start "$w"; done
-renew=${CONVEYOR_FOREMAN_RENEW:-82800} look=${CONVEYOR_FOREMAN_LOOK:-60}
+renew=${CONVEYOR_FOREMAN_RENEW:-82800} look=${CONVEYOR_FOREMAN_LOOK:-60} pause=${CONVEYOR_FOREMAN_PAUSE:-5}
 # The renew time, an epoch: a waiter that took a moved one's place (below) keeps that one's, as the hook it runs in
 # is the same, ended at the same timeout. A held waiter runs in no hook, so it has none.
 end=${CONVEYOR_FOREMAN_END:-$(( $(date +%s) + renew ))}
@@ -329,7 +330,7 @@ while :; do
   fi
   for w in "${!PID[@]}"; do
     # The watcher `wait -n` named, and each other one whose process is gone: one that exited while this loop did not
-    # wait (in the 5 s before a restart, below) a bash before 5.3 takes off its job table as the next job starts, so
+    # wait (in the pause before a restart, 5 s, below) a bash before 5.3 takes off its job table as the next job starts, so
     # `wait -n` never names it; `wait` on its pid gives its kept status (lib/session.sh run()).
     if [ "${PID[$w]}" = "${ended:-}" ]; then ws=$st
     elif ! kill -0 "${PID[$w]}" 2>/dev/null; then wait "${PID[$w]}" 2>/dev/null; ws=$?
@@ -340,9 +341,9 @@ while :; do
     # while a wake the freshness check took out is not yet set against an exit (PENDING_DROPPED): it put a wake, and did
     # not die. Its wake is in pending once its exit is read, but the poll above may have listed pending before the put:
     # a second delivery here relays it, or its freshness check takes it out and counts it.
-    if [ "$ws" = 0 ] && [ "$MODE" = --held ]; then sleep 5 7>&-; start "$w"; continue; fi
+    if [ "$ws" = 0 ] && [ "$MODE" = --held ]; then sleep "$pause" 7>&-; start "$w"; continue; fi
     if [ "$ws" = 0 ]; then ! deliver || { stop_all; handoff; exit 2; }; fi
-    if [ "$ws" = 0 ] && [ "$PENDING_DROPPED" -gt 0 ]; then PENDING_DROPPED=$((PENDING_DROPPED - 1)); sleep 5 7>&-; start "$w"; continue; fi
+    if [ "$ws" = 0 ] && [ "$PENDING_DROPPED" -gt 0 ]; then PENDING_DROPPED=$((PENDING_DROPPED - 1)); sleep "$pause" 7>&-; start "$w"; continue; fi
     now=$(date +%s); kept=()
     for t in ${TRIES[$w]:-}; do [ $((now - t)) -ge 3600 ] || kept+=("$t"); done
     if [ ${#kept[@]} -ge 3 ]; then
@@ -351,7 +352,7 @@ while :; do
       deliver; why="$why (WATCHER DOWN: $w)"; stop_all; handoff "$w"; exit 2
     fi
     TRIES[$w]="${kept[*]} $now"
-    sleep 5 7>&-
+    sleep "$pause" 7>&-
     start "$w"
   done
 done

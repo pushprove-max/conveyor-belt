@@ -21,10 +21,11 @@ fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 # A Foreman of its own in $B/<case> (T): its folder FD, no session marked (CONVEYOR_FOREMAN=1, as the launcher's), and
 # a stand-in for the session's process (SP, CONVEYOR_FOREMAN_SESSION_PID), ended with the case so its waiters end.
 # The stand-in watcher (W) notes its start in starts; when a file go appears it puts the text in it as one wake and
-# exits, as a real watcher does.
+# exits, as a real watcher does. The waiter's pause before it starts a watcher again (CONVEYOR_FOREMAN_PAUSE) is short,
+# so a case that restarts watchers does not wait out the 5 s a real one has.
 fixture() { # <case>
   CASE=$1 T=$B/$1
-  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1
+  export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=0.2
   FD=$CONVEYOR_FOREMAN_DIR
   mkdir -p "$XDG_CONFIG_HOME" "$HOME" "$FD" || exit 1
   sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
@@ -312,15 +313,16 @@ after false s2; rc=$?
 
 # R59. Bug: deliver keeps the wake as sent, then the stop stops its watchers and hands off before its exit 2; a session
 # whose process ended in that gap never read the wake, and resumed with the same session id (a new process) its next
-# stop deleted it as received. A watcher that ignores TERM holds the gap open for stop_all's 5 s.
+# stop deleted it as received. A watcher that ignores TERM holds the gap open (stop_all waits 5 s for it) until the
+# case has ended the session's process; it then exits, so the case does not wait out stop_all's 5 s.
 t_resumed() {
 fixture resumed
 put 'Alert: blocked #9'
 jq -cn '{stop_hook_active: false, session_id: "s1"}' \
-  | CONVEYOR_FOREMAN_WATCHERS="$W"$'\n'"trap '' TERM; while :; do sleep 1; done" timeout "$(loadlimit 30)" bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null & s=$! # sleep: the stubborn watcher's idle loop
+  | CONVEYOR_FOREMAN_WATCHERS="$W"$'\n'"trap '' TERM; $(hold "[ ! -e $T/ended ]")" timeout "$(loadlimit 30)" bash "$SRC/waiter.sh" 2> "$T/wake" > /dev/null & s=$! # the stubborn watcher's wait for the case
 wait_until 'compgen -G "$FD/pending/*.sent-*" > /dev/null' || fail "the stop delivered no wake"
 kill -0 "$s" 2>/dev/null || fail "the stop exited before the session's process was ended, so the case proves nothing"
-kill "$SP"; wait "$s"; rc=$?
+kill "$SP"; wait "$SP" 2>/dev/null; : > "$T/ended"; wait "$s"; rc=$?
 [ "$rc" = 2 ] && [ "$(cat "$T/wake")" = 'Alert: blocked #9' ] || fail "the first stop did not relay the wake (exit $rc): $(cat "$T/wake")"
 sleep 600 & SP=$! # sleep: the resumed session's process, ended with the case
 export CONVEYOR_FOREMAN_SESSION_PID=$SP
@@ -335,7 +337,9 @@ t_slowsid() {
 fixture slowsid
 local n=setsid real; [ "$(uname)" != Darwin ] || n=perl
 real=$(command -v "$n") && mkdir -p "$T/bin" || fail "no $n to wrap"
-printf '#!/bin/sh\ncase " $* " in *" bash -c "*) : > "%s"; sleep 3 ;; esac\nexec "%s" "$@"\n' "$T/forked" "$real" > "$T/bin/$n" && chmod +x "$T/bin/$n" || fail "the slow $n was not made" # sleep: the slow setsid's gap, which the TERM falls in
+# The slow setsid holds its gap (no setsid run yet) until the waiter's stop ends it: the TERM falls in it with no set
+# time. A waiter that does not end it waits on it to the hold's ceiling, and fails the exit check below.
+printf '#!/bin/sh\ncase " $* " in *" bash -c "*) : > "%s"; %s ;; esac\nexec "%s" "$@"\n' "$T/forked" "$(hold "[ ! -e $T/setsid.go ]")" "$real" > "$T/bin/$n" && chmod +x "$T/bin/$n" || fail "the slow $n was not made"
 echo '{}' | PATH=$T/bin:$PATH CONVEYOR_FOREMAN_WATCHERS=$W bash "$SRC/waiter.sh" > /dev/null 2>&1 & s=$!
 wait_until '[ -e "$T/forked" ]' || fail "the waiter started no watcher"
 kill -TERM "$s"
@@ -583,22 +587,29 @@ stop "$(stale 1)"; rc=$?
 
 # Bug caught (issue 1659, a review of it): a watcher that put its wake after the stop's poll listed pending, and
 # exited before the waiter read its exit, was counted as dead: its stale wake was taken out only at the next poll.
-# The race is forced at its weak point: watcher D dies once, and while the waiter sleeps the 5 s before it starts D
-# again (after its poll and before it reads R's exit), R puts its stale wake and exits 0; then R dies 3 times, and its
-# fifth start runs on. Not counted, the race leaves R 3 deaths, one short of WATCHER DOWN; counted, the third death
+# The race is forced at its weak point: watcher D dies once, and while the waiter pauses before it starts D again
+# (after its poll and before it reads R's exit), R puts its stale wake and exits 0; then R dies 3 times, and its fifth
+# start runs on. The pause is long (CONVEYOR_FOREMAN_PAUSE) and the case ends it once R is gone, so R's exit lands in
+# it by an event, not by a set time. Not counted, the race leaves R 3 deaths, one short of WATCHER DOWN; counted, the third death
 # raises it. D must come
 # first in the waiter's walk of its watchers (a hash order): a comment is added to its line until it does. The case
 # polls the real waiter's starts, as the count is kept only in its memory.
 t_stalerace() {
-fixture stalerace; staleask
-local r d n=0 first
-r="echo \$\$ >> $T/starts; n=\$(wc -l < $T/starts); [ \$n -lt 5 ] || exec sleep 600; [ \$n = 1 ] || exit 1; $(hold "! pgrep -P \$PPID -xf 'sleep 5' > /dev/null"); . $SRC/lib.sh && printf '%s\n' 'Conveyor: alpha: blocked: #7' 'alpha: #7 is blocked since 2026-11-19T09:58:00Z: tests failed' | pending_put" # sleep: a wait for the waiter's 5 s pause before it starts D again
+fixture stalerace; staleask; export CONVEYOR_FOREMAN_PAUSE=300
+local r d n=0 first r1 w
+r="echo \$\$ >> $T/starts; n=\$(wc -l < $T/starts); [ \$n -lt 5 ] || exec sleep 600; [ \$n = 1 ] || exit 1; $(hold "! pgrep -P \$PPID -xf 'sleep 300' > /dev/null"); . $SRC/lib.sh && printf '%s\n' 'Conveyor: alpha: blocked: #7' 'alpha: #7 is blocked since 2026-11-19T09:58:00Z: tests failed' | pending_put" # sleep: a wait for the waiter's pause before it starts D again
 while :; do
   d="[ -e $T/died ] || { touch $T/died; exit 1; }; sleep 600 # $n" # sleep: a watcher that finds nothing once it died
   first=$(bash -c 'declare -A C=() P=(); C[$1]=1; C[$2]=1; for k in "${!C[@]}"; do P[$k]=1; done; for k in "${!P[@]}"; do printf "%s" "$k"; break; done' _ "$r" "$d")
   [ "$first" = "$d" ] && break; n=$((n + 1))
 done
 stop "$r"$'\n'"$d" & s=$!
+wait_until '[ -s "$T/starts" ] && [ -s "$FD/watchers.pid" ] && [ -n "$(wpid)" ]' || fail "the stop's waiter started no watcher R"
+r1=$(head -n 1 "$T/starts"); w=$(wpid)
+# R's first run put its stale wake in the waiter's pause and was taken (gone, not only exited) before the pause ends.
+wait_until "compgen -G '$FD/pending/*-$r1-*.wake' > /dev/null && ! kill -0 $r1 2>/dev/null" || fail "watcher R ($r1) did not put its stale wake and exit while the waiter $w paused before it starts D again: $(cat "$FD/waiter.log")"
+# Then each pause of the waiter is ended, until R's fifth start or the waiter's end.
+WAIT_CEILING=$(loadlimit 60) wait_until "pkill -P $w -xf 'sleep 300'; [ \"\$(wc -l < $T/starts)\" -ge 5 ] || ! kill -0 $s" # sleep: no sleep here, the pattern names the waiter's pause
 WAIT_CEILING=$(loadlimit 60) wait_until '[ "$(wc -l < "$T/starts" 2>/dev/null)" -ge 5 ] || ! kill -0 '"$s" || fail "the waiter of watchers R and D ended or did not start R a fifth time ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
 kill -0 "$s" 2>/dev/null && ! grep -q 'WATCHER DOWN' "$T/wake" || fail "a watcher R that put a stale wake after the poll and exited 0, then died 3 times, raised WATCHER DOWN ($(wc -l < "$T/starts") starts): $(cat "$T/wake")"
 kill "$SP"; wait "$s"

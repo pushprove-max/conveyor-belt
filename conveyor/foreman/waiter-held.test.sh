@@ -3,8 +3,8 @@
 # timeout: 120
 # The Foreman's waiter that listens during a turn (waiter.sh --held) on watchers that each put a wake.
 # Bug caught (R210): the held waiter told a watcher that put a wake from one that died by the count of pending wakes.
-# Two watchers that each put a wake, then exit one after the other (b a second after a, while the waiter pauses
-# before it starts a again): a's exit took both wakes, so b's saw no new one and was counted as a death. Four such
+# Two watchers that each put a wake, then exit one after the other (b after a, while the waiter pauses before it
+# starts a again): a's exit took both wakes, so b's saw no new one and was counted as a death. Four such
 # rounds in an hour set b down with a WATCHER DOWN wake, though it never died. Each exit is now told by the watcher's
 # own exit status (0 once it put a wake).
 # Bug caught on a bash before 5.3: b, gone in that pause, left the job table as the waiter started a's sleep or a, so
@@ -18,7 +18,9 @@ SRC=$(cd "$(dirname "$0")" && pwd -P)
 T=$(mktemp -d); trap 'kill "$SP" 2>/dev/null; rm -rf "$T"' EXIT
 unset CONVEYOR_FOREMAN_ASK CONVEYOR_FOREMAN_LAUNCH CONVEYOR_MAIN CLAUDE_PROJECT_DIR CONVEYOR_FOREMAN_DOWN CONVEYOR_FOREMAN_END CONVEYOR_FOREMAN_STOP
 fail() { echo "FAIL [waiter-held]: $*" >&2; exit 1; }
-export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1
+# The waiter's pause before it starts a watcher again (CONVEYOR_FOREMAN_PAUSE) is long, and the test ends it once b
+# has exited in it: b's exit lands in the pause each round by an event, not by a set time.
+export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data HOME=$T/home CONVEYOR_FOREMAN=1 CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_FOREMAN_LOOK=1 CONVEYOR_FOREMAN_PAUSE=300
 FD=$CONVEYOR_FOREMAN_DIR
 mkdir -p "$XDG_CONFIG_HOME" "$HOME" "$FD" || fail "the fixture was not made"
 sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the test
@@ -34,10 +36,18 @@ n() { cat "$T/$1" 2>/dev/null | wc -l | tr -d ' '; } # <file>: its lines
 echo '{}' | CONVEYOR_FOREMAN_WATCHERS="$(w a)"$'\n'"$(w b)" bash "$SRC/waiter.sh" --check > /dev/null 2>&1
 for r in 1 2 3 4; do
   wait_until "[ \"\$(n starts)\" = $((2 * r)) ]" || fail "round $r: the two watchers were not both started again ($(n starts) starts): $(cat "$FD/waiter.log")"
+  [ "$r" != 1 ] || read -r h _ < "$FD/waiter.pid" || fail "waiter.pid names no waiter"
   : > "$T/go"; wait_until "[ \"\$(n put)\" = $((2 * r)) ]" || fail "round $r: the two watchers did not both put their wake"
   rm -f "$T/go"; : > "$T/out.a"; wait_until "[ \"\$(n exited)\" = $((2 * r - 1)) ]" || fail "round $r: watcher a did not exit"
-  sleep 1; : > "$T/out.b"; wait_until "[ \"\$(n exited)\" = $((2 * r)) ]" || fail "round $r: watcher b did not exit" # sleep: b exits while the waiter pauses after a's exit
+  wait_until "pgrep -P $h -xf 'sleep 300' > /dev/null" || fail "round $r: the waiter $h did not pause after a's exit: $(cat "$FD/waiter.log")" # sleep: no sleep here, the pattern names the waiter's pause
+  : > "$T/out.b"; wait_until "[ \"\$(n exited)\" = $((2 * r)) ]" || fail "round $r: watcher b did not exit"
+  # b notes its exit just before it ends: the pause is ended only once b's process is gone (taken by the waiter in
+  # its pause), so b's exit falls in the pause, the gap the job-table bug needs.
+  b=$(tail -n 1 "$T/exited")
+  wait_until "! kill -0 $b 2>/dev/null" || fail "round $r: watcher b ($b) was not gone in the waiter's pause: $(cat "$FD/waiter.log")"
   rm -f "$T/out.a" "$T/out.b"
+  # Each pause is ended once b has exited: the one before a's start, then the one before b's.
+  wait_until "pkill -P $h -xf 'sleep 300'; [ \"\$(n starts)\" = $((2 * r + 2)) ]" || fail "round $r: the two watchers were not both started again once the waiter's pauses ended ($(n starts) starts): $(cat "$FD/waiter.log")" # sleep: no sleep here, the pattern names the waiter's pause
 done
 # Both are started again after the fourth round: neither was counted as dead, so none is down.
 WAIT_CEILING=30 wait_until "[ \"\$(n starts)\" = 10 ]" || fail "after four rounds of two watchers that each put a wake and exited one after the other, one was not started again ($(n starts) starts): $(cat "$FD/waiter.log")"

@@ -15,15 +15,17 @@ B=$(mktemp -d) || exit 1
 trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
 unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
-# case_ <name>: a project alpha and a host file naming it; every record command is noted in calls.
+# case_ <name>: a project alpha and a host file naming it; every record command is noted in calls. alpha is a copy of
+# the empty checkout made once below (ALPHA), not a git init of its own.
 case_() {
   T=$B/$1 M=$B/$1/alpha CASE=$1
   export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
   export CONVEYOR_FOREMAN_ASK="echo \"\$CONVEYOR_REPO \$CONVEYOR_CMD\" >> $T/calls; case \$CONVEYOR_CMD in control) echo '{\"start\":\"queue\"}' ;; esac"
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && git init -q "$M" \
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$HOME" "$T/fd" && cp -a "$ALPHA" "$M" \
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
+ALPHA=$B/.alpha; git init -q "$ALPHA" || { echo "FAIL: the checkout alpha was not made" >&2; exit 1; }
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
 hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
 refused() { # <command>: the refusal says what the Cause section holds

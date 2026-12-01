@@ -15,8 +15,8 @@ ok() { echo "ok - $1"; }
 no() { echo "not ok - $1"; }
 
 # A scratch repo: the real script, a map of two areas and a core, case files a and b, and a runner stub that
-# records which cases it was asked for (ALL when none was named). Each part starts from its own copy of it, as
-# committed ($T/r, its map also in $T/map, read as one object: test-changed.sh --map).
+# records which cases it was asked for (ALL when none was named). Each part but a map part (part, below) starts from
+# its own copy of it, as committed ($T/r, its map also in $T/map, read as one object: test-changed.sh --map).
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/tests"
 # The test lint and the browser check, which every run starts, are empty here: no part checks them, and each run of
 # the real ones is time paid ~100 times a file run (test-lint.test.sh checks that a run runs the lint).
@@ -58,14 +58,16 @@ ranlines() { LC_ALL=C sort "$1" 2>/dev/null | awk '{ gsub(/ +/, " "); sub(/ $/, 
 ran() { rm -f "$R/ran"; (cd "$R" && bash .conveyor/test-changed.sh "$@") > "$T/out" 2>&1; echo $? > "$T/rc"; ranlines "$R/ran"; }
 mran2() { ran "$@" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//'; }
 sorted() { tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
-# part <name> [m]: p_<name> in the background, in $T/<name> with its own copy of the scratch repo (R), and with m of
-# this checkout's map copy below (M); its output in $T/<name>.res, and $T/<name>.end once it ran to its end.
+# part <name> [m]: p_<name> in the background, in $T/<name> with its own copy of the scratch repo (R, and its map in
+# $T/map), or with m its own copy of this checkout's map copy (M) in place of it: each part copies only the repo it
+# writes to. Its output in $T/<name>.res, and $T/<name>.end once it ran to its end.
 PARTS=()
 part() {
   PARTS+=("$1")
-  (B=$T; T=$T/$1; mkdir "$T" && cp -a "$B/r" "$T/r" && cp "$B/scratch.json" "$T/map" || exit 1; R=$T/r
+  # R is the part's own path even when it copies none, so a map part that runs against R fails, not the shared repo.
+  (B=$T; T=$T/$1; R=$T/r; mkdir "$T" || exit 1
     # shellcheck disable=SC2034 # M is read by the parts of test-changed-map.test.sh
-    [ -z "${2:-}" ] || { cp -a "$B/m" "$T/m" && M=$T/m; } || exit 1
+    if [ -z "${2:-}" ]; then cp -a "$B/r" "$R" && cp "$B/scratch.json" "$T/map"; else cp -a "$B/m" "$T/m" && M=$T/m; fi || exit 1
     # A name with no p_ function (a typo in the list) fails, rather than skipping its cases with no result.
     declare -F "p_$1" > /dev/null || { echo "not ok - no part p_$1"; exit 1; }
     "p_$1"; : > "$B/$1.end") > "$T/$1.res" 2>&1 &

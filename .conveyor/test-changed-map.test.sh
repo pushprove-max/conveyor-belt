@@ -14,6 +14,10 @@ HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
 # where both are cheap whole runs), and the parts that start from the same commit build it with one <name>fix function.
 M=$T/m; mkdir -p "$M/.conveyor" "$M/conveyor/tests"
 cp "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$HERE/engine-areas.json" "$M/.conveyor/"; : > "$M/.conveyor/test-lint.sh"; : > "$M/.conveyor/no-browser-tests.sh"; : > "$M/.conveyor/no-records-split.sh"
+# The scratch copy reads no user quota, as on macOS (share_quota fails, so the free blocks stand): its python3 start
+# for each case file a run starts was most of each part's time, and no part here checks the share
+# (test-share.test.sh checks share_quota).
+echo 'share_quota() { return 1; }' >> "$M/.conveyor/test-share.sh"
 jq -r '.areas[].files[] | split("/")[:-1] | join("/")' "$HMAP" | sort -u | (cd "$M" && xargs mkdir -p)
 jq -r '.areas[].files[]' "$HMAP" | while read -r f; do echo one > "$M/$f"; done
 # The real conveyor/lib/code.awk, which test-changed.sh reads as its program of the code lines: with the stub above,
