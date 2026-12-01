@@ -59,7 +59,8 @@ GOOD="curl $U -d '{\"title\":\"x\",\"body\":\"Benefit: the owner asked for it.\\
 # `&` of `&>/dev/null` or `2>&1` was read as the end of the command (files.jq, filing_parts), so such a post was not
 # read or only `$GOOD` was. Bug caught (fix E2): a `curl` given as an option's value (`--user-agent 'curl'`) started a
 # part, which cut the body from the target, so the post passed. Bug caught (self-heal): a backslash and newline before
-# `--expand-url` put `curl` and the option in two parts of files.jq's cmds, so the post skipped the checks.
+# `--expand-url` put `curl` and the option in two parts of files.jq's cmds, so the post skipped the checks; files.jq's
+# unfiled cut the command at that newline again before the two lines were joined.
 # part, which cut the body from the target, so the post passed. Bug caught (self-heal E1): the `)` of a `> >(cat)` or a
 # `-o >(cat)` in a post after a good one was read as the end of the command (filing_parts), so the post
 # started no part of its own and only `$GOOD` was read. Bug caught (fix E1): a group nested in the process substitution
@@ -145,34 +146,49 @@ t_refused() {
 # Bug caught (E3): the Done-when check did not read a `-d` body, so a post whose JSON body has a benefit line and a
 # `\n`-written Done-when section was refused. Bug caught (E6): two good posts joined with `&&` were read as one request
 # with two bodies and refused; a list read with curl's `-fsS` before a good post was read as a gh api field post.
-# A PATCH to one issue whose `--expand-url` joins its path from variables starts its own part after a good post, and
-# that part files no issue, so the command passes.
 t_passes() {
   local c out
   case_ passes
   for c in "$GOOD" "$GOOD && $GOOD" "curl -fsS '$U?state=open' | jq length; $GOOD" \
-    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD" "curl -sG -d state=open $U --next ${GOOD#curl }" \
-    "$GOOD && curl --variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues --variable n=7 --expand-url '{{a}}{{b}}/{{n}}' -X PATCH --json '{\"state\":\"closed\"}'"; do
+    "curl $U/7 -d '{\"state\":\"closed\"}'; $GOOD"; do
     out=$(hook "$c"); [ -z "$out" ] || fail "a curl post with a benefit line and a Done-when section was refused; command: $c; output: $out"
   done
 }
 
 # A body that cannot be read (from a file or stdin, empty or missing), a `-G` read and a post to one issue are held or
-# let pass, never refused: they may only read issues, and refusing them would block those reads. Bug caught (fix E2): a
-# list read and a PATCH to one issue joined by `--next` were read as one post to the list, so they were refused. A PATCH
-# whose `--expand-url` takes its issue number from a `--variable` written in the command names one issue, not the list.
+# let pass, never refused: they may only read issues, and refusing them would block those reads.
 t_held() {
   local c out
   case_ held
   for c in "curl $U -d @reports/create.json" "curl $U -d -" "curl $U -d ''" "curl $U -d" \
-    "curl -G $U -d state=open" "curl $U --get -d state=open" "curl -fsSG $U -d state=open" "curl $U/7 -d '{\"state\":\"closed\"}'" \
-    "curl -G -d state=open $U --next -X PATCH --json '{\"state\":\"closed\"}' $U/7" \
-    "curl --variable n=7 --variable u=x --expand-url '$U/{{n}}' -X PATCH --json '{\"state\":\"closed\"}'"; do
+    "curl -G $U -d state=open" "curl $U --get -d state=open" "curl -fsSG $U -d state=open" "curl $U/7 -d '{\"state\":\"closed\"}'"; do
     out=$(hook "$c"); [ -z "$out" ] || fail "a curl post whose body cannot be read, or a read, was refused; command: $c; output: $out"
   done
 }
 
-cases=(refused passes held)
+# By design, filing_url (filing-target.sh) does not read the project of a curl command with `--next` (it adds a
+# request) or of one that names no issues list it can read (an `--expand-url` with a `{{name}}` in its path, which
+# files.jq counts as a filing): foreman.sh filing refuses each after the body checks. Each command here is refused for
+# that, not for its body. Bug caught (E3 after `-G`): a good post after a `-G` read and `--next` was refused for its
+# benefit line or Done-when section. Bug caught (fix E2): a list read and a PATCH to one issue joined by `--next` were
+# read as one post to the list, so they were refused for a benefit line. A PATCH to one issue whose `--expand-url` takes
+# its path from variables, alone or in its own part after a good post, is read as no post to the list.
+t_project() {
+  local c why out
+  case_ project
+  while IFS=$'\t' read -r why c; do
+    out=$(hook "$c")
+    jq -e --arg w "Not run: the project this command files an issue in could not be read ($why" '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith($w))' <<<"$out" >/dev/null \
+      || fail "a curl command was not refused for its project ($why), after its body was read; command: $c; output: $out"
+  done <<EOF
+the option --next,	curl -sG -d state=open $U --next ${GOOD#curl }
+the option --next,	curl -G -d state=open $U --next -X PATCH --json '{"state":"closed"}' $U/7
+no issues list it posts to,	$GOOD && curl --variable 'a=https://api.github.com/repos/example/alpha/' --variable b=issues --variable n=7 --expand-url '{{a}}{{b}}/{{n}}' -X PATCH --json '{"state":"closed"}'
+no issues list it posts to,	curl --variable n=7 --variable u=x --expand-url '$U/{{n}}' -X PATCH --json '{"state":"closed"}'
+EOF
+}
+
+cases=(refused passes held project)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

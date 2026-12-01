@@ -116,6 +116,9 @@ def unfiled: cmds | map(select(test(api(anyflag; endword(ipath; ipath)))
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
 .tool_input.command // "" | masked
+# A backslash and newline are joined before unfiled cuts the command (cmds), as bash joins the two lines; an escaped
+# backslash (`\\`) before a newline is kept, so that newline still ends the command.
+| gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
 | unfiled
 | gsub("\\$?[\"\u0027]|\\\\(\\n|\\\\)?"; "")
 | unedits

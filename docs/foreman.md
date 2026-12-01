@@ -365,7 +365,10 @@ section with no bullet does not count. A body with two Done-when headings is ref
 fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
 a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
 `--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
-curl part after `--next` that goes to one issue, not to the list, files no issue. The value of a curl option is only a
+curl part after `--next` that goes to one issue, not to the list, files no issue. After these checks, a curl command
+with `--next` or `-:` does not run, because the hook cannot read which project it files in. A curl post whose
+`--expand-url` puts a `{{name}}` in the path to one issue does not run for the same reason. Send each request as its
+own curl command, with the issue URL written out. The value of a curl option is only a
 value: in `--user-agent '--next'`, the `--next` does not start a new part. A redirection such as `>/dev/null` is not
 the value of the option before it. The hook also finds the issues list in the value of `--request-target`, and in an
 `--expand-url` or `--expand-request-target` that curl fills from `--variable` values, also when the path is split over
