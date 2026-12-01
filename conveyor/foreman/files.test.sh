@@ -114,7 +114,33 @@ filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\$(gh issue create
 filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"it's\"; gh issue create -t y --body-file b.md; x=\"it's\""
 }
 
-cases=(edit api search comment)
+# #2177: a curl that sends a body to a host that is not GitHub's, with a header value read from a file through a
+# variable, files no issue. Bug caught: any curl with a body and an expansion was read as a possible filing, and the
+# hook refused a test request to a local model proxy because it could read no project from it. The same post to
+# GitHub's issues list, or a second URL, an unquoted variable or a command substitution beside it, still files.
+t_curl() {
+case_ curl
+local q="'"
+allowed "K=\$(cat ~/.config/proxy/master.key); curl -s -X POST -H \"x-goog-api-key: \$K\" -H ${q}Content-Type: application/json${q} -d ${q}{\"contents\":[]}${q} http://127.0.0.1:4000/v1beta/models/m:generateContent"
+filing "K=\$(cat ~/.config/proxy/master.key); curl -s -X POST -H \"Authorization: token \$K\" -d ${q}{\"title\":\"x\"}${q} https://api.github.com/repos/o/n/issues"
+filing "curl -s -H \"a: \$K\" -d @b.json https://ghe.example.com/api/v3/repos/o/n/issues"
+filing "curl -s -H \"a: \$K\" -d x http://127.0.0.1:4000/x https://api.github.com/repos/o/n/issues"
+filing "curl -s -H \$K -d x http://127.0.0.1:4000/x"
+filing "curl -s -H \"\$(gh issue create -t y --body-file b.md)\" -d x http://127.0.0.1:4000/x"
+# Bug caught (review E1): a bare value with a brace list or a glob was read as one word, but bash makes a second URL
+# of it, so the body went to the issues list unheld.
+filing "curl -s -H \"a: \$K\" -H x{,https://api.github.com/repos/o/n/issues} -d ${q}{}${q} http://127.0.0.1:4000/x"
+filing "curl -s -H \"a: \$K\" -d x -o x* http://127.0.0.1:4000/x"
+# Bug caught (review E4): a redirection was read as the -o value, but bash removes it, so curl took the next -H as the
+# output file and the GitHub URL after it as a second URL.
+filing "curl -s -H \"a: \$K\" -d ${q}{}${q} -o >out -H https://api.github.com/repos/o/n/issues http://127.0.0.1:4000/x"
+# Bug caught (review E2): --data-ascii, a body flag curl reads as -d, was not read, so the same request was refused.
+allowed "curl -s -H \"x-goog-api-key: \$K\" --data-ascii ${q}{\"contents\":[]}${q} http://127.0.0.1:4000/v1/x"
+# Bug caught (review E5): a body flag last in a group of short flags (-fsSd) was not read, so the request was refused.
+allowed "curl -fsSd ${q}{\"contents\":[]}${q} -H \"x-goog-api-key: \$K\" http://127.0.0.1:4000/v1/x"
+}
+
+cases=(edit api search comment curl)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

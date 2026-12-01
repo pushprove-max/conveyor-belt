@@ -98,7 +98,10 @@ def qcmds: [match("(?:'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)|[^;\\n&|'
 def call($prog; $flag; $end): "^[\\s({!]*((do|then|else|elif|if|while|until|time)\\s+|\\w+=\\$\\(\\s*)*\($prog)(?>\($flag))*\\s+\($end)(?>\($flag))*[\\s)]*$";
 def api($flag; $end): call("gh\\s+api"; $flag; $end);
 def val: "([^\\s$`'\"\\\\]+|'[^']*'|\"[^\"$`\\\\]*\")";
-def curlget: "\\s+(-[sSLfiIknv]+|--(silent|show-error|location|fail|include|head|insecure|netrc|compressed|verbose)|(-[Hou]|--(header|output|user))(=|\\s+)?\(val))(?=\\s|$)";
+# curlopt($f; $v): curlget's flags with no value, and the flags $f with a value of the form $v (curlsend reads more
+# flags, with a stricter value).
+def curlopt($f; $v): "\\s+(-[sSLfiIknv]+|--(silent|show-error|location|fail|include|head|insecure|netrc|compressed|verbose)|(\($f))(=|\\s+)?\($v))(?=\\s|$)";
+def curlget: curlopt("-[Hou]|--(header|output|user)"; val);
 def wgetget: "\\s+(-[qS]+|--(quiet|server-response)|(-[qS]*O|--(output-document|header))(=|\\s+)?\(val))(?=\\s|$)";
 def anyflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-[XHfFqtp]|--(method|header|raw-field|field|input|jq|template|hostname|cache|preview))(=|\\s+)?(?>(?:[^\\s\\\\'\"]|'[^']*'|\"(?:[^\"$`\\\\]|\\\\(?s:.))*\"|['\"])+))(?=\\s|$)";
 def getflag: "\\s+(--(paginate|slurp|include|silent|verbose)|-i|(-X|--method)(=|\\s+)?GET|(-[qtHp]|--(jq|template|header|hostname|cache|preview))(=|\\s+)?[^\\s$`\\\\]+)(?=\\s|$)";
@@ -115,12 +118,26 @@ def endword($p; $d): "(\($p)|'\($p)'|\"\($d)\")";
 # digit or `_`, so no `..` takes it back to the list. gh's `{owner}` and `{repo}` are whole names too: gh fills them
 # with the current repository's.
 def ipath: "(https?://\(sch)+)?(/api/v3)?/?repos/(\\{owner\\}|\(sch)+)/(\\{repo\\}|\(sch)+)/issues/(comments|[0-9]+)(/\\w[\\w-]*)*(\\?\(wch)*)?";
+# What must stay true for a curl post this lets through: each word reaches curl as written, as one word, so no word
+# can add a URL, a flag or a redirection. lch: the only characters a bare word may hold, those bash passes as text
+# anywhere in a word (no expansion, brace list, glob, tilde, quote, redirection, history or comment character); sval:
+# a value of lch, in single quotes, or in double quotes with only a dvar in it. curlsend: curlget's flags with no value,
+# and a header, output, user, method or body flag (also last in a group of short flags, `-fsSd`), each with an sval;
+# otherhost: a URL of lch to a host whose name holds no `github` (a local proxy), with no `/repos/`, `/graphql`,
+# `/api/v3` or `..` in it, so it names no issues list. A curl of curlsend flags to one otherhost files no issue,
+# whatever it sends.
+def lch: "[\\w@%+=:,./-]";
+def sval: "(\(lch)+|'[^']*'|\"([^\"$`\\\\]|\(dvar))*\")";
+def curlsend: curlopt("-[sSLfiIknv]*[HoudX]|--(header|output|user|request|data|data-raw|data-binary|data-ascii|json)(?![\\w-])"; sval);
+def otherhost: "https?://(?!\(sch)*(?i:github))\(sch)+(:[0-9]+)?(?!\(lch)*(?i:/repos/|/graphql|/api/v3|\\.\\.))(/\(lch)*)?";
 # unfiled: the commands that file no issue dropped: a `gh api` on one issue or the comments (`repos/<owner>/<repo>/issues/<n>`
 # or `.../issues/comments`, any method, the path written out), a `gh api` GET of any path (in double quotes, variables
-# in it), and a curl or wget GET of one URL (in double quotes, variables in it).
+# in it), a curl or wget GET of one URL (in double quotes, variables in it), and a curl of one URL on a host that is
+# not GitHub's (curlsend, otherhost).
 def unfiled: qcmds | map(select(test(api(anyflag; endword(ipath; ipath)))
     or test(api(getflag; endword("(?!-)\(wch)+"; "(?!-)(\(wch)|\(dvar))+")))
     or test(call("curl"; curlget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+")))
+    or test(call("curl"; curlsend; endword(otherhost; otherhost)))
     or test(call("wget"; wgetget; endword("https?://\(wch)+"; "https?://(\(wch)|\(dvar))+"))) | not)) | join(";");
 # unedits: with strict, the commands that are a `gh api` PATCH dropped.
 def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+api(\\s+\\S+)*?\\s+(-X\\s*|--method[=\\s]\\s*)(?i:PATCH)\\b") | not)) | join(";") else . end;

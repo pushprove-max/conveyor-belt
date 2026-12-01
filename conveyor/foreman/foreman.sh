@@ -599,7 +599,9 @@ context_mid() {
 # cannot be read, so it counts as filing. Any other HTTP client (curl, wget, a script) files one on the same endpoints,
 # and whether it writes cannot be read (a script POSTs whenever it sends a body), so a command that names a
 # repository's issues list or the GraphQL endpoint (`curl https://api.github.com/repos/example/alpha/issues`,
-# `.../graphql`) counts as filing; one issue (`.../issues/7`) does not, nor does a curl or wget of one URL with no body, no method and no option files.jq does not list (`curl --netrc <url>`). \uXXXX, \xXX and %XX escapes are decoded first,
+# `.../graphql`) counts as filing; one issue (`.../issues/7`) does not, nor does a curl or wget of one URL with no body, no method and no option files.jq does not list (`curl --netrc <url>`), nor a curl of one URL written out to a host
+# that is not GitHub's, with a body, a method or a header whose double-quoted value holds only $name expansions and
+# whose bare words hold only characters bash passes as text, so no word adds a URL, a flag or a redirection (`curl -H "key: $K" -d '{}' http://127.0.0.1:4000/v1/x`). \uXXXX, \xXX and %XX escapes are decoded first,
 # so `\u0069ssues` is seen too; one of a backslash, a quote, a $ or a
 # backtick stays as written, as bash reads it. A curl or wget whose request is read from a file (`curl --config file`, `wget -i file`)
 # or that writes with an expansion in it cannot be read, so it counts as filing, as does a curl that writes to an `--expand-url` or
