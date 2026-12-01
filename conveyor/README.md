@@ -870,8 +870,9 @@ failure gets a verdict:
   `.txt`, `.rst`). It does not ignore a document that the case's test file names, or that the test map or
   `.conveyor/test-links.json` links to that file. If two or more commits stay, Conveyor cannot tell which one broke the
   case, and names none. For a named landing, the case's entry keeps a link from each file that landing changed to the
-  case's test file, and the fix card stages those links in `.conveyor/test-links.json`
-  (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix.
+  case's test file. If the test file's last pass read some of those files, or the test map links some of them to it,
+  only those get a link. A document (`.md`) gets a link only if that last pass read it. The fix card stages those links
+  in `.conveyor/test-links.json` (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix.
   From then on, a card that changes a linked file runs its linked test files too (a whole-only file in its card
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its

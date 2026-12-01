@@ -210,9 +210,10 @@ t_brokebyonlychange() {
     || fail "brokeby a.test $s a.test one, after l4 ran a.test, other changed lib/y.sh and rows added lib/v.rows.js (a.test names lib/v.*.js): did not name rows with since $l4: $got"
   mrland l5 13 '{"a.test": 1}' && l5=$(git -C "$R" rev-parse HEAD) && echo wide > "$R/docs/t.md" && git -C "$R" add docs/t.md \
     && land wide 14 lib/x.sh && land narrow 15 docs/t.md || fail "landings l5, wide and narrow could not be made"
+  # Its links hold no docs/t.md: no pass of a.test in the test results cache read it (landingof(), issue 2141).
   got=$(eng "brokeby a.test $s a.test one | jq -c '[.card, .links, .since]'" 2>&1)
-  [ "$got" = "[\"wide\",{\"docs/t.md\":[\"a.test\"],\"lib/x.sh\":[\"a.test\"]},\"$l5\"]" ] \
-    || fail "brokeby a.test $s a.test one, after l5 ran a.test, wide changed lib/x.sh and docs/t.md and then narrow docs/t.md (both read by a.test): did not name wide with its links and since $l5: $got"
+  [ "$got" = "[\"wide\",{\"lib/x.sh\":[\"a.test\"]},\"$l5\"]" ] \
+    || fail "brokeby a.test $s a.test one, after l5 ran a.test, wide changed lib/x.sh and docs/t.md and then narrow docs/t.md (both read by a.test): did not name wide with its link of lib/x.sh alone and since $l5: $got"
   mrland l6 16 '{"a.test": 1}' && l6=$(git -C "$R" rev-parse HEAD) && land tie1 17 lib/x.sh && land tie2 18 lib/x.sh \
     || fail "landings l6, tie1 and tie2 could not be made"
   got=$(eng "brokeby a.test $s a.test one" 2>&1)

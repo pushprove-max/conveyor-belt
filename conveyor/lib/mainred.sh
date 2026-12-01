@@ -525,7 +525,7 @@ mainred() { # <card> <case> <its file> <main's commit> [<the landing that broke 
 # commit since that changes a file (merges not counted, the commits they bring are; of several, nor one that changes only
 # documents the test does not read: testdocs()), or of several still, the one that changes each file the test reads
 # (testinputs()) that any other changes, and more: order shows no cause (issue 1720). Prints {sha, card, issue, links:
-# {<each file it changed>: [<test file>]}, since: <the commit of the landing that ran <case>, or the whole file when no
+# {<file it changed>: [<test file>]} (landingof()), since: <the commit of the landing that ran <case>, or the whole file when no
 # case is given>} for it, else {since} alone. Fails when no landing ran the file in the last TESTLINK_DEPTH commits (when
 # it last passed is not known) or no landing is after it. Given <after>, a commit of main, it searches every commit after
 # <after> in place of the last TESTLINK_DEPTH (verdicts(): did the case pass on main after an older break's landing,
@@ -571,12 +571,12 @@ mainchanged() { # <test file> <main's commit> <worktree> [<case>]
   mapfile -t fs < <(maplinked "$1" "$2" "$3")
   [ -n "$(git --literal-pathspecs diff --name-only --no-renames "$since" "$2" -- "$1" "${fs[@]}" 2>/dev/null)" ]
 }
-# The landing <sha> of <card> as mainred() keeps it (brokeby(), pushtests() in lib/push.sh): {sha, card, issue,
-# links: {<each file it changed but the test file>: [<test file>]}}.
+# The landing <sha> of <card> as mainred() keeps it (brokeby(), pushtests() in lib/push.sh): {sha, card, issue, links: {<file>: [<test file>]}} of the files it changed
+# but the test file, a page (.md) only if the test's last pass in $TESTCACHE read it (#2141); of them, those that pass read or the test map gives (maplinked()), if any.
 landingof() { # <sha> <card> <issue> <test file>
-  git diff-tree --no-commit-id --name-only --no-renames -r -z --root "$1" 2>/dev/null | tr '\0' '\n' \
-    | jq -cRn --arg s "$1" --arg c "$2" --arg n "$3" --arg f "$4" '{sha: $s, card: $c, issue: ($n | tonumber? // $n),
-      links: ([inputs | select(. != "" and . != $f) | {key: ., value: [$f]}] | from_entries)}'
+  git diff-tree --no-commit-id --name-only --no-renames -r -z --root "$1" 2>/dev/null | tr '\0' '\n' | jq -cRn --arg s "$1" --arg c "$2" --arg n "$3" --arg f "$4" \
+    --rawfile rd <(awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }' "${TESTCACHE:-/dev/null}" 2>/dev/null) --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar]
+    | [inputs | select(. != "" and . != $f and ((test("\\.[Mm][Dd]$") | not) or IN($rd[]; .)))] as $ch | [$ch[] | select(IN($rd[], $ar[]; .))] as $p | {sha: $s, card: $c, issue: ($n | tonumber? // $n), links: (if $p == [] then $ch else $p end | map({key: ., value: [$f]}) | from_entries)}'
 }
 # A main-red fix card (card()) stages the links its entry's cases found (mainred(): links) into
 # .conveyor/test-links.json, {"<changed file>": ["<test file>", ...]}, beside the links already there, so they land
