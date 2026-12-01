@@ -577,12 +577,15 @@ t_dwnotest() {
   [ "$out" = $'{"items":3,"met":3,"failed":[]}\nNote: D1 cites no test file.' ] \
     || fail "on a change of the runner run.test.sh, D1 citing only the runner got no note, or D2 citing ./t/x.test.sh got one: $out"
   # A test helper (t/lib.sh, no *.test.* file: no test run starts it) is code, and citing it, or a test path that is
-  # not there (t/gone.test.sh), is no test: each item gets the note.
+  # not there (t/gone.test.sh), is no test: each item gets the note. The runner goes back to its base text first, and
+  # the helper goes before the x.sh step, so each step has one code file: a detector that counts only the runner, or
+  # only the helper, as code gives no note there and fails.
+  echo '. t/*.test.sh' > "$w/run.test.sh"
   echo 'h() { :; }' > "$w/t/lib.sh"
   out=$(said $'D1 met: t/lib.sh:1\nD2 met: t/gone.test.sh\nD3 met: t/x.test.sh')
   [ "$out" = $'{"items":3,"met":3,"failed":[]}\nNote: D2: names t/gone.test.sh, which is not in this worktree\nNote: D1 cites no test file.\nNote: D2 cites no test file.' ] \
     || fail "on a change of the helper t/lib.sh, D1 citing t/lib.sh or D2 citing the missing t/gone.test.sh got no note, or D3 citing t/x.test.sh got one: $out"
-  echo 'x() { :; }' > "$w/x.sh"
+  rm "$w/t/lib.sh"; echo 'x() { :; }' > "$w/x.sh"
   out=$(said $'D1 met: x.sh:1\nD2 met: t/x.test.sh:1 and x.sh\nD3 not met: later')
   [ "$out" = $'{"items":3,"met":2,"failed":[]}\nNote: D1 cites no test file.' ] \
     || fail "a code change whose D1 cites only x.sh and whose D2 cites t/x.test.sh did not note D1 alone, or not as met: $out"
