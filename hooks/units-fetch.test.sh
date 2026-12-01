@@ -430,7 +430,7 @@ same "stamp: the host main $M/hm made, its stateDir bakery's folder, which the e
 # project with the rule Skip the Test step on. Bug (#1774): the cut dropped metrics, so /units read from the host drew no
 # METRICS lines; of it the cut keeps rates.h24, rates.d7 and projection, and drops each window's costly, stepSec and
 # totals.perLanded (its prev's too) and the rates' heat, which the lines do not draw. Bug: the cut dropped pushedCards,
-# so /units drew no row for a card of the open landing pull request its header counted (t_prrowscut, in the engine).
+# so /units did not find the cards of the open landing pull request that its header counts (t_prrowscut, in the engine).
 # Bug (#2004, review): the cut dropped control, so /units put a pinned follow-up card to build next after the others;
 # of control the cut keeps order. Bug (#2011, review): the cut dropped control's mode and fullTest, so the pane's
 # Actions tab offered no Pause, Resume, Stop now, Push landed or Run full test suite on a live snapshot; of fullTest

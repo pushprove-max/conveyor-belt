@@ -125,8 +125,8 @@ ps_pushes() { # <first> <last> <pr> <time>
   done
   locked append "${l%$'\n'}"
 }
-# Bug it catches: /units drew no row for a card of the open landing pull request whose push was over 7 days old, or
-# not among the newest PUSHKEEP pushes, while its header counted it: the snapshot's pushedCards (prRowsOf() reads it)
+# Bug it catches: /units did not find a card of the open landing pull request whose push was over 7 days old, or
+# not among the newest PUSHKEEP pushes: the snapshot's pushedCards (prCardsOf() reads it)
 # kept only the pushes of the 7 days and then cut them to the newest PUSHKEEP. Cards 1 and 2, pushed first, wait in
 # #8 behind 100 later pushes into it; then the snapshot is made 8 days after the pushes.
 t_prrowsold() {
@@ -136,14 +136,14 @@ t_prrowsold() {
   q='[.health.landingPr.number, .health.landingPr.cards, ([.pushedCards[] | select(.landed != null)] | length),
     ([.pushedCards[] | select(.landed != null and (.card | IN("c1", "c2"))) | .card] | sort)]'
   out=$(loop snapshot --fresh | jq -c "$q")
-  [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "with 102 cards in #8, the snapshot gives no row to cards 1 and 2, pushed before the newest 100: $out"
+  [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "with 102 cards in #8, the snapshot drops cards 1 and 2, pushed before the newest 100: $out"
   out=$(CONVEYOR_NOW=$(($(date +%s) + 8 * 86400)) loop snapshot --fresh | jq -c "$q")
-  [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "8 days after the pushes into the open #8, the snapshot gives its cards no row: $out"
+  [ "$out" = '[8,102,102,["c1","c2"]]' ] || fail "8 days after the pushes into the open #8, the snapshot drops its cards: $out"
 }
-# Bug it catches: /units drew no row for the cards of the open landing pull request while its header counted them:
+# Bug it catches: /units did not find the cards of the open landing pull request that its header counts:
 # the snapshot it reads is cut first, by the host fetch (hooks/units-fetch.sh) or by the Board's feed
 # (.claude/scripts/dashboard_stream.py units_snap), and both cuts kept health.landingPr but dropped pushedCards, the
-# list prRowsOf() (hooks/sources.ts) reads. The input is t_prclosed's: #8 closed unmerged, #7 reopened and card 3
+# list prCardsOf() (hooks/sources.ts) reads. The input is t_prclosed's: #8 closed unmerged, #7 reopened and card 3
 # pushed into it, so #7 carries card 2; then both cuts read the snapshot made 8 days later.
 t_prrowscut() {
   local snap out q want
