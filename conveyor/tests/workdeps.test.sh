@@ -86,13 +86,14 @@ t_workdepdoctor() {
 # test failures, when nothing in its change is wrong.
 t_workdepmissing() {
   # The test pack links node_modules: here the pack links nothing, as one setup wrote before it filled linkFromMain.
-  # The card changes a.txt, linked to the stub test file (the per-file fixture), so its tests run.
+  # The card changes a.txt, linked to the stub test file (the per-file fixture), so its tests run. a.txt is no test
+  # file of its own (owntests()), so no pretest runs before the review: the landing Test step finds the folders missing.
   local c out; branchsetup; wd_folders "$R"; tune '.linkFromMain = []'
   echo '[ -d node_modules ] || { echo "Cannot find module left-pad"; exit 1; }' > "$STUB/test-cmd"
   lane deps a.txt bee; echo "$GO" > "$STUB/review.1"
   out=$(loop land-branch deps 2>&1) && fail "a card whose worktree lacks node_modules landed: $out"
   c=$(newest)
   [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .reason")" = "tests: node_modules, packages/a/node_modules are missing in the card's worktree; add them to linkFromMain or set worktree.setup" ] \
-    && [ "$(steps "$c")" = "picked worktree deps brief start test start review start blocked " ] && [ ! -s "$STUB/sessions" ] \
+    && [ "$(steps "$c")" = "picked worktree deps brief start review start blocked " ] && [ ! -s "$STUB/sessions" ] \
     || fail "the card was not blocked for the missing folders alone: $(st "select(.card == \"$c\")") $(cat "$STUB/sessions" 2>/dev/null)"
 }
