@@ -5,12 +5,15 @@
 # lib/slices.sh). What must stay true: an issue that someone other than the owner opened with a slice's note neither
 # blocks the card nor is closed as a slice; a slice the owner edited in both its note and its file heading is still
 # found by the card its first line names. The helpers (grownagain, big, GROWN) are slices.test.sh's; openonly and
-# editfiled are slicesgrownedit.test.sh's, killatfile is splitresume.test.sh's: the runner sources every case file
-# into one shell.
+# editfiled are slicesgrownedit.test.sh's, killatfile is splitresume.test.sh's, each in its helpers/ file, which
+# this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slicesgrownedit.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
 # As in t_slicesgrownstopforged: the owner held #100101 (src/s1.sh and src/s2.sh, filed by c6); c7 records it on its
 # start line and is killed before it closes it; an outside author opens #100150 with the note and file list of

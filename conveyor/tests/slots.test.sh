@@ -6,16 +6,14 @@
 # file runs its own cases through the runner. wholerun is slotwhole.test.sh's. A change to either file's helpers or
 # setup runs the other and the files that call their helpers, through their links in .conveyor/test-links.json.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/machineend.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slots.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slotwhole.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 cardchange() { git -C "$R" worktree add -q --detach "$1" && echo x >> "$1/a.txt" && git -C "$1" add a.txt; } # <worktree>: made, a.txt changed and staged, so its run starts a.test.sh alone (t_slots, t_slotclock, t_slotwholeclock, t_slotleft, t_slotcaseloop: they test the test command itself)
-
-# A pool of the case's own, of <n> slots: the host file's testSlots, in a folder no other case shares (testSlotsDir).
-slotpool() { # <n>
-  export XDG_CONFIG_HOME=$T/$CASE/config
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": $1, \"testSlotsDir\": \"$T/$CASE/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
-}
 
 # A card's test step in its worktree <w>, run by the engine's own tests() (lib/testrun.sh) with the engine's libraries
 # sourced as conveyor.sh and its run command (commands/run.sh) source them, the loop's settings those of the case's main: what `loop run` runs at a card's

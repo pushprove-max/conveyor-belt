@@ -7,7 +7,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/batch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/budget.sh"
 
 # The times from tests a card runs while it waits to land (claim.sh settle()). Bug caught (#459): such a card was
 # sent back to its review, holding its files, for a file slowed only by the machine's load. #8 adds a 9 CPU s s.test

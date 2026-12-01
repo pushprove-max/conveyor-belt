@@ -7,7 +7,8 @@
 # there), and t_reviewacctcard names its own; all from what reviewacctsetup (reviewacct.test.sh) makes, in a file of
 # their own so no file is over the CPU budget.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 
 t_reviewacctown() {
   reviewacctsetup "[$(issue 5 2026-01-01)]"; ctl review-account second >/dev/null

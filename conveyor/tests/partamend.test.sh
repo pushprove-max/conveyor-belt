@@ -6,11 +6,13 @@
 # amend line of the card records, and the part's next card is built against the new items; a part in flight or landed
 # is refused, naming its state, and nothing changes. A part whose entry is lost is put back with the newest amend's
 # items (partrestore()). The helpers slices, big, SPLIT2 (slices.test.sh) and pwpick (partwait.test.sh) are shared:
-# the runner sources every case file into one shell.
+# helpers/slices.sh and helpers/partwait.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/partwait.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
 # The helpers are named pam*: every case file is sourced into one shell.
 # Issue #7 (three Done-when items) split by the real split check (splitcheck(), rule On, rules.splitissues false) into

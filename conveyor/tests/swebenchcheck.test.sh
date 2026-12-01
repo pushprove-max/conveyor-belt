@@ -6,7 +6,8 @@
 # with why), one check shared by the requests made while it runs, and the one readiness decision that keeps an arm
 # from reading ready on a pass the run would not take. The fixture is swebench.test.sh's swe().
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
 
 # Bugs: a check wrote its state only at its end, so while it ran the arm read "not checked" and nothing said the check
 # was going or where it was; a second request of the same arm while one ran started a second check in the same

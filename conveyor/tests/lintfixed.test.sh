@@ -4,11 +4,12 @@
 # Engine cases: card()'s lintfixed (lib/card.sh), set by a lint fix at the review or landing gate, which takes the
 # last review's P1 fix round away (afterreview()), and cleared by a review fix or a test fix, which give it back.
 # The cases of the landing gate's lint fix with a P1 after it are in lintgate.test.sh (lintp1), whose helpers
-# (gatesetup, gatesessions, landgate) these use: the runner sources every case file into one shell.
+# (gatesetup, gatesessions, landgate) these use, from helpers/lintgate.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
 
 # Bug: a review fix after the review gate's lint fix left lintfixed set, so the P1 of the last review (review 3,
 # MAX_REVIEWS) was filed with no fix round, as after a lint-only fix. It gets its round and a review, a GO.

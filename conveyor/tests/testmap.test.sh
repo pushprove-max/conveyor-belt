@@ -6,35 +6,13 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testmap.sh"
 
-# Runs <command> (engine functions, eval'd) as the loop's commands do, in main's checkout, its output in $T/$CASE/eng.out.
-mapeng() { # <command>
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
-    cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
-    names || exit 1; eval "$1" ) > "$T/$CASE/eng.out" 2>&1
-}
 # For a mapeng command: the map's progress tick (mapcollect()'s and maptick()'s 2 s sleep between its counts) waits
 # 0.1 s, so a case that waits for the count to move waits for the tick's next count, not its seconds.
 quicktick() {
   sleep() { case ${FUNCNAME[1]:-} in mapcollect|maptick) [ "$1" != 2 ] || set -- 0.1 ;; esac; command sleep "$@"; } # sleep: the tick's own, shortened
-}
-# Main as a Node project: src/a.js and src/b.js, each read by its own test (test/a.test.js, test/b.test.js), and
-# src/util.js, a helper every test reads, test/c.test.js too. A file runs alone with node --test (test.fileCommand),
-# as the map's run takes it; the pack's test command is $STUB/list-cmd (test.list args).
-nodemain() {
-  local t
-  setup '[]'; git -C "$R" rm -q a.test.sh || fail "the fixture's a.test.sh"
-  mkdir -p "$R/src" "$R/test" && echo '{"name": "fixture"}' > "$R/package.json" || fail "the fixture"
-  for t in a b; do echo "module.exports = () => '$t';" > "$R/src/$t.js"; done
-  echo 'module.exports = (x) => x;' > "$R/src/util.js"
-  for t in a b; do printf "const t = require('node:test'); const f = require('../src/%s.js'); const u = require('../src/util.js');\nt('%s', () => u(f()));\n" "$t" "$t" > "$R/test/$t.test.js"; done
-  printf "const t = require('node:test'); const u = require('../src/util.js');\nt('c', () => u(1));\n" > "$R/test/c.test.js"
-  git -C "$R" add -A && git -C "$R" commit -qm node || fail "main's files could not be committed"
-  echo 'printf "%s\n" "$*" > "$STUB/got"' > "$STUB/list-cmd"
-  tune '.test.list = "args" | .test.command = "bash \"$STUB/list-cmd\"" | .test.fileCommand = "node --test"'
 }
 # The card's test.fileCommand: $STUB/one, which adds the file it was given to $STUB/got, a line a run, and runs it
 # with node --test, as the map's own runs do.
@@ -56,17 +34,6 @@ mapsel() { # <change>
   local wt=$T/$CASE/cards/c7
   git -C "$R" worktree add -q --detach "$wt" && (cd "$wt" && eval "$1") && git -C "$wt" add -A || fail "the card's change could not be staged"
   mapeng 'testsel "'"$wt"'" narrow' || fail "the card's tests could not be chosen: $(cat "$T/$CASE/eng.out")"
-}
-# The map mapbuild makes of nodemain's files (t_testmapnode proves it), written as it is, on main's commit: the other
-# cases start from it and pay for no run of the suite.
-nodemap() {
-  jq -n --arg c "$(git -C "$R" rev-parse HEAD)" --arg cmd "$(jq -r .test.command "$R/.conveyor/project.json")" '{commit: $c, command: $cmd,
-    language: "node", made: "2026-11-16T00:00:00Z", seconds: 1, tests: ["test/a.test.js", "test/b.test.js", "test/c.test.js"],
-    sources: {"src/a.js": ["test/a.test.js"], "src/b.js": ["test/b.test.js"], "src/util.js": ["test/a.test.js", "test/b.test.js", "test/c.test.js"]}}' \
-    > "$R/.conveyor/test-map.json" || fail "the map could not be written"
-}
-mapis() { # <jq filter that must hold of the made map> <what>
-  jq -e "$1" "$R/.conveyor/test-map.json" >/dev/null 2>&1 || fail "$2: $(cat "$R/.conveyor/test-map.json" 2>&1)"
 }
 
 # Bug it catches: with no map, a change to src/a.js could only be matched to tests by name, and a change to a file no

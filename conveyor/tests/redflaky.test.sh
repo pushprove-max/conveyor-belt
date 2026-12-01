@@ -5,12 +5,14 @@
 # to the flaky-test record (lib/flaky.sh) for each case that passed in each run alone (REDPASS), the card its source.
 # A case that fails on main only beside other files closes its card as already done each time; three such closes in
 # FLAKY_DAYS days file its flaky issue, and card test steps keep it off (flakyoff()).
-# The fixtures are mainredproof.test.sh's (redsetup) and mainred.test.sh's (eng): the runner sources every
-# case file before it runs a case.
+# The fixtures are mainredproof.test.sh's (redsetup) and mainred.test.sh's (eng), in helpers/mainredproof.sh and
+# helpers/mainred.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
 
 # The main-red record with one entry for each <card>, each holding the case `a.test: one` (file a.test).
 redflakyrec() { # <card>...

@@ -5,9 +5,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/requires.sh"
 
 # A machine of stubs, $R, on no PATH of this host's: <os> (Darwin or Linux) is what uname says. $R/os is the system's
 # folder, first on PATH, with every requirement at its minimum (each stub prints its version line, takes python3's
@@ -54,9 +53,6 @@ EOF
   fi
   PATH0=$R/os:$R/bin
 }
-stub() { printf '#!/bin/sh\ncase "$1" in --version|version) echo "%s" ;; req) echo " -addext val" ;; esac\nexit 0\n' "$2" > "$1" && chmod +x "$1"; } # <file> <version line>
-# requires.sh <args> on the stub machine; its output in OUT, its exit in RC.
-req() { OUT=$(PATH=$PATH0 "$BASH" "$SRC/lib/requires.sh" "$@" 2>&1); RC=$?; }
 
 # Bug caught (#110): a Mac had Apple's jq 1.7.1 (/usr/bin/jq), which rejects the engine's code, and setup neither
 # installed jq 1.8 nor said it was missing, so the Board was left with no data. Here Apple's jq is first on PATH and a
@@ -64,6 +60,7 @@ req() { OUT=$(PATH=$PATH0 "$BASH" "$SRC/lib/requires.sh" "$@" 2>&1); RC=$?; }
 # PATH then puts first, and only it.
 t_requiresold() {
   reqhost Darwin; stub "$R/os/jq" jq-1.7.1-apple; mkdir -p "$R/later" && stub "$R/later/jq" jq-1.8.1
+  # shellcheck disable=SC2034 # PATH0 is read by req() (helpers/requires.sh)
   PATH0=$R/os:$R/later:$R/bin; echo jq-1.8.1 > "$R/brew-jq"
   req install; [ $RC = 0 ] || fail "setup's install failed: $OUT"
   grep -qxF "conveyor: missing: jq 1.8 or newer (found 1.7.1 at $R/os/jq)" <<<"$OUT" || fail "jq 1.7.1 first on PATH was not found too old: $OUT"

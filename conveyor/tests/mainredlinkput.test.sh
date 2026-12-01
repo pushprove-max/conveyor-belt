@@ -6,7 +6,8 @@
 # mainred.test.sh's linkfix() and linkfns(). The runner, ../conveyor.test.sh, sources this file after the shared setup
 # (lib.sh) and runs its cases; run alone, this file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
 
 # Issue 1488. Bug it catches: linkput() checked .conveyor, then renamed its new file into place through the path
 # "<worktree>/.conveyor/test-links.json", so a session process that swapped .conveyor for a symlink between the check

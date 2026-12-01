@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers from setup.test.sh that other case files use too: each file that uses one sources this file.
+. "$(dirname "${BASH_SOURCE[0]}")/install.sh"
+
+# A sample project with no Conveyor in it, $S, with a CLAUDE.md and an AGENTS.md, on a feature branch, whose origin's default branch is trunk (with no
+# refs/remotes/origin/HEAD to say so), beside the code repo ($D, the plugin copy at commit $B), and a gh,
+# claude, codex and opencode stubbed in $G: gh's labels are $G/labels, those it created $G/created; it is signed out while
+# $G/out is there. Like GitHub, it lists every label (no first page only) and refuses to create one the repo has
+# under any case. The case's own host file names a readable terms file. All but the host file is made once per run
+# (samplemake, lib.sh template) and copied.
+sample() {
+  coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  # CLAUDE_CONFIG_DIR: Claude Code's folder, the case's own, whose record of installed plugins has Matt Pocock's skills,
+  # so setup does not ask --matt-skills (a case of that question, setupskills.test.sh, takes the record out).
+  export S=$T/$CASE/sample G=$T/$CASE/gh XDG_CONFIG_HOME=$T/$CASE/config CLAUDE_CONFIG_DIR=$T/$CASE/claude
+  # The Board's login store, the case's own: its certificate is beside it (boardup), never in ~/.claude/rulings.
+  export CONVEYOR_DASHBOARD_AUTH=$T/$CASE/rulings/dashboard-auth.json
+  template sample samplemake && mkdir -p "$XDG_CONFIG_HOME/conveyor" "$XDG_DATA_HOME/conveyor" && cp -a "$FIXTURE.sample/sample" "$S" \
+    && cp -a "$FIXTURE.sample/origin.git" "$T/$CASE/origin.git" && git -C "$S" remote set-url origin "$T/$CASE/origin.git" \
+    && cp -a "$FIXTURE.sample/gh" "$G" && cp -a "$FIXTURE.sample/board-venv" "$XDG_DATA_HOME/conveyor/board-venv" \
+    || fail "the sample repo was not made"
+  # The plugin's one release, v1.0.0, is the plugin copy's commit $B (gh lists $G/releases).
+  git -C "$D" tag v1.0.0 "$B" && git -C "$D" push -q origin v1.0.0 && echo '[{"tagName":"v1.0.0","isDraft":false,"isPrerelease":false}]' > "$G/releases" \
+    || fail "the plugin's release was not made"
+  PATH=$G:$PATH
+  # The machine's host file, with each CLI's route already set to its own login, as an earlier setup writes it: a case
+  # of the route questions (t_setupproxy, t_apisetup) takes them out.
+  echo 'case:Zed' > "$T/$CASE/terms"
+  jq -n --arg t "$T/$CASE/terms" '{terms: $t, claudeProxy: {kind: "subscription"}, codexProxy: {kind: "subscription"}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  mkdir -p "$CLAUDE_CONFIG_DIR/plugins" && echo '{"version": 2, "plugins": {"mattpocock-skills@claude-plugins-official": [{"scope": "user"}]}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+}
+samplemake() { # <folder>: what sample copies, in <folder>: sample, origin.git, gh (G) and board-venv
+  local S=$1/sample G=$1/gh
+  mkdir -p "$S" "$G" "$1/board-venv/bin" && git -C "$S" init -q -b feature \
+    && git init -q --bare -b trunk "$1/origin.git" && git -C "$S" remote add origin "$1/origin.git" \
+    && echo '# Sample' > "$S/CLAUDE.md" && echo 'Read CLAUDE.md.' > "$S/AGENTS.md" && echo true > "$S/a.test.sh" && git -C "$S" add CLAUDE.md AGENTS.md a.test.sh \
+    && git -C "$S" -c user.name=t -c user.email=t${AT}example.com commit -q -m one && git -C "$S" push -q origin feature:trunk \
+    || return 1
+  printf '%s\n' Bug Feature > "$G/labels"
+  # stub: setup's host gh, in $G and not $STUB, with the labels, releases and issues setup reads and writes
+  cat > "$G/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$1 $2" in
+  "label list") [ "$*" = "label list --limit 10000 --json name --jq .[].name" ] && cat "$G/labels" ;;
+  "label create") # like gh, a name before -- that starts with - is a flag: --help prints help, exits 0, creates nothing
+    if [ "$3" = -- ]; then n=$4; elif [[ $3 == -* ]]; then exit 0; else n=$3; fi
+    ! grep -qixF -- "$n" "$G/labels" && echo "$n" >> "$G/labels" && echo "$n" >> "$G/created" ;;
+  "auth status") [ ! -e "$G/out" ] ;;
+  "release list") cat "$G/releases" ;;
+  "issue list") # $G/issues: the repo's issues, a JSON list of {number, state} (none: no issues); --state all: the newest
+    i=$(cat "$G/issues" 2>/dev/null || echo '[]')
+    if [[ " $* " == *" --state all --limit 1 "* ]]; then jq -c 'sort_by(-.number) | .[:1] | map({number})' <<<"$i"
+    elif [[ " $* " == *" --state open "* ]]; then jq -c 'map(select(.state == "open") | {number})' <<<"$i"; else exit 1; fi ;;
+  "api graphql") # who opened each open issue of $G/issues (openissues() asks it after the list, as `control release` reads
+    # them: t_setupheldkept): OWNER unless the issue names its authorAssociation; any other question fails, as before
+    [[ $* == *'authorAssociation author { login }'* ]] || exit 1
+    jq -c '{data: {repository: {nameWithOwner: "example/sample", issues: {pageInfo: {hasNextPage: false, endCursor: null},
+      nodes: map(select(.state == "open") | {number, authorAssociation: (.authorAssociation // "OWNER"), author: {login: "o"}, editor: null, parent: null, subIssues: {nodes: []}})}}}}' \
+      <<<"$(cat "$G/issues" 2>/dev/null || echo '[]')" ;;
+  "issue create") # each issue filed, its arguments as a JSON list a line in $G/filed, numbered from 101
+    printf '%s\0' "${@:3}" | jq -cRs 'split("\u0000")[:-1]' >> "$G/filed" && echo "https://github.com/example/sample/issues/$((100 + $(wc -l < "$G/filed")))" ;;
+  *) exit 1 ;;
+esac
+EOF
+  # claude: `plugin install <plugin>` records it in $G/claude-installs and, as Claude Code does, in its record of
+  # installed plugins in CLAUDE_CONFIG_DIR; --version is a version doctor takes (2.1.322 or newer); a call with no
+  # tools (doctor's askcheck()) answers $G/ask, else OK, in Claude's JSON (with no --output-format json, as Claude
+  # Code does, only its result); anything else does nothing.
+  # stub: setup's host claude, in $G and not $STUB, with plugin install and --version as doctor reads them
+  cat > "$G/claude" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" != --version ] || { echo '2.1.400 (Claude Code)'; exit 0; }
+case " $* " in *" --tools  "*) cat > /dev/null; j=$(cat "$G/ask" 2>/dev/null || echo '{"type":"result","is_error":false,"subtype":"success","result":"OK","num_turns":1}')
+  [[ " $* " == *" --output-format json "* ]] && echo "$j" || jq -r .result <<<"$j"; exit 0 ;; esac
+[ "$1 $2" = "plugin install" ] || exit 0
+mkdir -p "$CLAUDE_CONFIG_DIR/plugins" && echo "$3" >> "$G/claude-installs" \
+  && jq -n --arg p "$3" '{version: 2, plugins: {($p): [{scope: "user"}]}}' > "$CLAUDE_CONFIG_DIR/plugins/installed_plugins.json"
+EOF
+  printf '#!/bin/sh\n' > "$G/codex" # stub: setup's host codex, in $G and not $STUB: one that is there and does nothing
+  # An OpenCode that lists no models: the host's own, found otherwise, is asked `opencode models` by doctor and the
+  # Board's check (hostclis), and can take its whole 20 s timeout to answer.
+  # stub: setup's host opencode, in $G and not $STUB, that lists no models
+  printf '#!/bin/sh\nexit 1\n' > "$G/opencode"; chmod +x "$G/gh" "$G/claude" "$G/codex" "$G/opencode" || return 1
+  # The Board's virtualenv, already made: its python3 records each pip call in $G/pip and, as pip with
+  # --require-hashes does, fails unless the file it is given pins each package the Board imports, with a hash; it
+  # fails to import the package $G/nopkg names. Bug: the file did not pin ast-grep-cli, so setup installed no ast-grep
+  # binary for the plugin's bin/ast-grep to run, while the docs and doctor send the user to setup for it. An install
+  # that passes puts the ast-grep binary beside python3, as pip does with ast-grep-cli.
+  cat > "$1/board-venv/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2" != "-m pip" ] || { echo "$*" >> "$G/pip"; r=${*: -1}
+  for p in pyotp segno cryptography ast-grep-cli; do grep -A1 "^$p==" "$r" | grep -q -- '--hash=sha256:' || exit 1; done
+  printf '#!/bin/sh\n' > "${0%/*}/ast-grep" && chmod +x "${0%/*}/ast-grep"; exit; }
+[ ! -s "$G/nopkg" ] || [ "$*" != "-c import $(cat "$G/nopkg")" ]
+EOF
+  chmod +x "$1/board-venv/bin/python3"
+}
+
+# The cases below go on from a project setup made (setupdone): one after another, they and the case above made one case of 5 s.
+setupdone() { sample; X=$D/conveyor/conveyor.sh; (cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no >/dev/null) || fail "setup from nothing exited non-zero"; }
+
+lanestubs() {
+  printf '#!/usr/bin/env bash\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' > "$G/bwrap"
+  printf '#!/usr/bin/env bash\nwhile [ "$1" != -p ]; do shift; done; shift 2; exec "$@"\n' > "$G/sandbox-exec"
+  chmod +x "$G/bwrap" "$G/sandbox-exec" && git -C "$S" branch trunk feature || fail "the stubs or the default branch"
+}

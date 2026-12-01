@@ -6,9 +6,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/flaky.sh"
 
-fl() { jq -r "$1" "$ST/flaky.json"; } # <jq filter> over the flaky-test record
 flakyfiled() { [ -s "$STUB/filed" ] && jq -c "select(.labels | map(.name) | index(\"flaky-test\"))" "$STUB/filed" | wc -l || echo 0; }
 # An entry of the record added at <seconds ago> by `flaky add`.
 flakyat() { CONVEYOR_NOW=$(($(date +%s) - $1)) loop flaky add "${@:2}"; } # <seconds ago> <case> <source> <note>

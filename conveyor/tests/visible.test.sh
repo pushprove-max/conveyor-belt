@@ -5,11 +5,13 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/visible.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-# resumed is resume.test.sh's: the runner loads every case file into one shell. A change to resume.test.sh runs this file
-# too, through its link in .conveyor/test-links.json.
+# resumed is from helpers/resume.sh. A change to resume.test.sh runs this file too, through its link in
+# .conveyor/test-links.json.
 
 # Bugs: a change customers or staff would see lands without the owner's yes: on a GO, or on the last review's NO-GO
 # (and then with follow-ups filed); the reviewer's sentence is not posted on the issue; the card stays blocked once
@@ -56,24 +58,7 @@ blocked() {
   PATH=$STUB:$PATH; YES='USER-VISIBLE: yes: guests see a new Pay button'
   steps() { st "select(.issue == $1) | \"\(.step) \(.result) \(.reason)\"" | tr '\n' ,; }
 }
-# The visible-change gate of card() on fixture state, with no card run (visiblebefore.test.sh calls it too): visplan
-# on <issue> under the control record's rule (yesrule()), the review's USER-VISIBLE answer read as card() reads it,
-# then visgate on card c7's staged change in $FXWT (fx_wt), as card() calls them. GATE is the outcome: what visplan
-# set, the answer (vis), and rc: visgate's exit, or "unclear" for no clear answer, on which card() blocks before the
-# gate. What the gate said is in run.out; its .approvals and .body are beside $FXWT.
-visrun() { # <issue json> <review line>...
-  printf '%s\n' "${@:2}" > "$FXWT.review"
-  ISSUE=$1 fx_in 'c=c7 n=$(jq .number <<<"$ISSUE") wt=$FXWT issue=$ISSUE vrule=on seen=none sect="" nyes=0 heldto="" vmode="" yfile="" ybase="" inh="" ph="" pf="" yesfrom="" err=""
-    yesrule || vrule=off
-    visplan; vis=$(visible "$wt.review" "$vmode")
-    if [ -n "$vis" ]; then visgate; rc=$?; else rc=unclear; fi
-    jq -cn --arg seen "$seen" --arg nyes "$nyes" --arg ybase "$ybase" --arg heldto "$heldto" --arg vmode "$vmode" --arg yfile "$yfile" --arg vis "$vis" --arg rc "$rc" --arg err "$err" --arg yesfrom "$yesfrom" \
-      "{\$seen, \$nyes, \$ybase, \$heldto, \$vmode, \$yfile, \$vis, \$rc, \$err, \$yesfrom}" > "$T/$CASE/gate.json"'
-  [ "$RC" = 0 ] || fail "visplan and visgate could not be run: $(cat "$T/$CASE/run.out")"
-  GATE=$(cat "$T/$CASE/gate.json")
-}
-# The staged change of each gate case but t_visibletooling, after setup: a.txt and the product file web/pay.ts.
-paychange() { fx_wt 'echo two >> a.txt; mkdir -p web; echo pay >> web/pay.ts' b.txt base; }
+# visrun and paychange, the gate's own runs, are in helpers/visible.sh, as visiblebefore.test.sh calls them too.
 # Bug: a change nobody would see (USER-VISIBLE: no) is held for the owner's yes.
 t_visible() {
   setup '[]'; paychange; visrun "$(issue 7 2026-01-01)" 'USER-VISIBLE: no' 'VERDICT: GO'

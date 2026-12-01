@@ -7,7 +7,8 @@
 # lib/partwait.sh), and a retry of the sibling gives the part back to wait on it again (partback(), lib/issues.sh retry()).
 # The runner, ../conveyor.test.sh, sources this file after lib.sh and runs its cases; run alone, it runs them through it.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/partwait.sh"
 
 # The helpers are named pw*: every case file is sourced into one shell.
 PWA=c20261101T000000-main-0 PWB=c20261101T000001-main-0
@@ -22,8 +23,6 @@ pwsetup() { # <A's last line>
   pwpick; [ "$(cat "$T/$CASE/run.out")" = "pick: $PWA 0 false" ] || fail "part A was not picked first, as its id: $(cat "$T/$CASE/run.out")"
   printf '%s\n' "$1" >> "$ST/cards.jsonl"
 }
-# One turn's pick; run.out holds what it picked, and nothing when the pick failed (a failed pick is no wait).
-pwpick() { fx_in 'p=$(locked pick "" "" "[]" 2>/dev/null) && echo "pick: $p"'; }
 pwshut() { pwsetup "$(jq -cn --arg a "$PWA" '{card: $a, issue: 0, step: "closed", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "shut by the owner", repo: "main"}')"; }
 
 # D1. Bug it catches: B waited on A, shut, with no end and no sign. At the next turn B is blocked with the reason that
@@ -121,10 +120,6 @@ t_pwunread() {
 # JSON value), its split holds those labels, as splitcards() prints them ({<id>: labels}).
 pwsplit() { # <the slices, a jq expression> <file>
   jq -cn --arg a "$PWA" --arg b "$PWB" --argjson s "$(jq -cn "$1")" --arg l "${PWLABELS:-}" '{card: "c20261031T000000-main-7", issue: 7, step: "split", time: "2026-10-31T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", repo: "main", split: ({mode: "on", hash: "h", size: {doneWhen: 2, files: 4, areas: 1, chars: 900}, verdict: "split", why: "over the thresholds", slices: $s, filed: [], cards: [$a, $b]} + if $l == "" then {} else {labels: ($l | fromjson)} end)}' >> "$2"
-}
-# A <step> line of card <card>, with the fields <more json> too, appended to the card records.
-pwline() { # <card> <step> <more json>
-  jq -cn --arg c "$1" --arg s "$2" --argjson m "$3" '{card: $c, issue: 0, step: $s, time: "2026-11-02T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"} + $m' >> "$ST/cards.jsonl"
 }
 # #1914: A blocked once, given back (`retry A`), then shut, which takes a given-back part's entry off the record (the
 # gh stub says #7 is closed); the split line of #7 names A and B, its slices <slices json>, in the card records (or in

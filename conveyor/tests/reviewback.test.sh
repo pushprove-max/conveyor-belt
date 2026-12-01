@@ -5,7 +5,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewback.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -180,15 +183,6 @@ retried() { # <issue> <review file> [<after>] [<before>]
   rm -f "$T/$CASE/after.json"
   resumed "$1" "${4:-:}; $FIRSTPASS; cp \"$2\" \"\$wt.review\"; $AFTERREVIEW; ${3:-}"
   AFTER=$(cat "$T/$CASE/after.json" 2>/dev/null)
-}
-# Card c7 of <issue> ($FXWT, fx_wt) blocked as card() blocks it, with no card run: <reviews> review lines of it, then
-# <before> (its fix rounds: told, review.test.sh) and block() on its worktree with <reason>; then given back as `retry`
-# gives it back (retry()), unless <retry> is "no". Its kept folder is $K.
-keptblock() { # <issue> <reviews> <reason> [<before>] [<retry>]
-  local i; K=$ST/kept/c7
-  for ((i = 1; i <= $2; i++)); do kline c7 "$1" review NO-GO; done >> "$ST/cards.jsonl"
-  REASON=$3 fx_in 'wt=$FXWT; '"${4:-:}"' && block c7 '"$1"' "$wt" "$REASON" && { [ "'"${5:-}"'" = no ] || locked retry '"$1"'; }'
-  [ "$RC" = 0 ] || fail "card c7 of #$1 could not be blocked or retried: $(cat "$T/$CASE/run.out")"
 }
 
 # A card retried from a kept patch carries its earlier review rounds. Bug: a retry began the round count again, so

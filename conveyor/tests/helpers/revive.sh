@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers from revive.test.sh that other case files use too: each file that uses one sources this file.
+
+# gonecard <card> <issue> <pid> <started> [<step>]: the lines of a card that the machine stopped mid-build (or mid-step).
+gonecard() {
+  jq -cn --arg c "$1" --argjson n "$2" --argjson p "$3" --arg s "$4" --arg o "${5:-build}" '{card:$c,issue:$n,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
+    | (. + {step:"picked"}), (. + {step:"worktree",pid:$p,started:$s}), (. + {step:"start",of:$o})' >> "$ST/cards.jsonl"
+}

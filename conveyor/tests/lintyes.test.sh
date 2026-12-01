@@ -7,7 +7,11 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lintyes.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/views.sh"
 
 # The lint field of the lintpolicy() cases: .lintrc and the exempt file .size-exempt (the file the ratchet: false
 # command names) are policy.
@@ -176,23 +180,6 @@ t_lintyeslegacy() {
   grep -qx 'other: 1' "$T/$CASE/run.out" \
     || fail "an approval kept as '0000000000000000000000000000000000000000 1' covered the diff '$h': $(cat "$T/$CASE/run.out")"
 }
-
-# Card #7 on a main whose pack makes .lintrc lint policy, with a lint command that passes: its build runs <build>
-# and notes `build` in $STUB/did; review 1 is <review> (a GO by default).
-yessetup() { # <build> [<review>]
-  setup "[$(issue 7 2026-01-01)]"
-  tune '.lint = {commands: [{files: ["*.txt"], run: "true"}], policy: [".lintrc"]}'
-  printf '%s\n' "${2:-$GO}" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
-  printf '%s\n' 'echo build >> "$STUB/did"' "$1" > "$STUB/build"
-}
-yesdid() { paste -sd' ' "$STUB/did" 2>/dev/null; }
-yessteps() { st 'select(.issue == 7) | "\(.step) \(.result) \(.reason // "" | .[0:200])"' | paste -sd, -; }
-# The reasons of #7's blocked lines, those `retry` moved out of the card records first.
-blocks() { allblocks 'and .issue == 7'; }
-allblocks() { cat "$ST/retried.jsonl" "$ST/cards.jsonl" 2>/dev/null | jq -r "select(.step == \"blocked\" ${1:-}) | .reason"; } # [<more of the select>]: of every card
-approve() { issue 7 2026-01-01 | jq -c --arg a "${1:-}" '[.body += "\n\(if $a == "" then "" else $a + "\n" end)\nVisible change approved: Dana 2026-01-02 (yes)\n"]' > "$STUB/issues.json"; } # [another line of the ask]
-# Named apart from lib.sh's landed(), which the runner's other case files call after sourcing this one.
-yeslanded() { [ "$(st 'select(.issue == 7 and .step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ]; }
 
 # Bugs: a change of a lint.policy file lands on its review's GO with no yes; a retry with no approval line lands it,
 # or builds it again; the approval line does not land the kept patch, with no build and no review, when the rule

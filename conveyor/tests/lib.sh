@@ -211,6 +211,8 @@ engine_once() { # <commands>
 # The checks of the Board's fix cards (fixcheck.test.sh, runcheck.test.sh): the engine as the loop loads it, in a shell
 # of the case's main ($R), cards under the case's folder, with <commands> run there (eval); its output in run.out, its
 # exit in $RC, the first line of what the review is shown (<worktree>.unfixed of $FXWT) in $WHY.
+# FXWT is none until a case's fx_wt makes its worktree: set here, as a case file run alone sources no other file's.
+FXWT=$T/none
 fx_in() { # <commands>
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 9

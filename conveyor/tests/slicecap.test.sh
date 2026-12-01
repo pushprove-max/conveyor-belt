@@ -6,12 +6,14 @@
 # lib/grow.sh), each with the stub judge. What must stay true: a split part (issue 0, "Split part of #<n>", the
 # follow-up label) whose change holds more than split.partFiles files (*.md left out) goes to the judge before its
 # review, and On is cut into cards made as a split's parts are; a main-red fix card, and a card of a GitHub issue under
-# split.growFiles, are not asked. The helpers (slices, big, judged) are slices.test.sh's: the runner sources every case
-# file into one shell. Each case calls the engine function as card() calls it; no card runs.
+# split.growFiles, are not asked. The helpers (slices, big, judged) are slices.test.sh's, in helpers/slices.sh, which
+# this file sources. Each case calls the engine function as card() calls it; no card runs.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
 # Issue 8, of six Done-when items (D1 to D6), and a judge answer of <n> slices that covers D1 to D6 (slice 6 takes D6
 # and each later one too).

@@ -8,18 +8,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseanyway.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
-# anysetup: runsetup with a suite that fails one file (a.test) and one case of it (breaks), as the engine's runner
-# names them, and a gh that keeps each conveyor/release-suite status it is sent and the GitHub release's body
-# ($STUB/body).
-anysetup() {
-  runsetup 'mkdir -p "$CONVEYOR_TEST_LOG/cases/failed" && printf "%s\n" "TESTRUN files=2" "-- ok b.test" "-- FAIL a.test" > "$CONVEYOR_TEST_LOG/run.log" && : > "$CONVEYOR_TEST_LOG/cases/failed/breaks"; exit 1'
-  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = release ] || [[ " $* " == *" -X POST "* ]]; then printf "%s\n" "$*" >> "$STUB/gh-calls"' \
-    '[[ " $* " =~ \ state=([a-z]+)\  ]] && printf "[{\"context\":\"conveyor/release-suite\",\"state\":\"%s\"}]\n" "${BASH_REMATCH[1]}" > "$STUB/statuses" || :' \
-    'while [ $# -gt 0 ]; do [ "$1" != --notes-file ] || cp "$2" "$STUB/body"; shift; done' \
-    'else cat "$STUB/statuses" 2>/dev/null || echo "[]"; fi' > "$STUB/gh"
-}
 # Bugs: --anyway releases a head no release-prep suite ran on, so a commit no one tested goes out; or, over the red run
 # of the head, it is still refused (no honest way to release), runs the suite again, or posts a success status the
 # suite did not earn; or the release does not say who released it over which failures: the output before it goes, the

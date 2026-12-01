@@ -8,33 +8,13 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
 # The helpers are named ta*: every case file is sourced into one shell, so a name another file uses would replace its.
 # The Done-when section every issue filed needs (issueform(), lib/issueform.sh): a body these cases give ends with it.
 TADW=$'\n\n## Done when\n- x'
-# The setup of a test-action case: main holds the test file tests/x.test.sh, and claude is a Tests session that keeps
-# its arguments ($STUB/ta-args) and prompt ($STUB/ta-prompt.<pid>), writes its first words, tries to file an issue
-# and to write a file of the repo it runs in (each try's exit status in $STUB/ta-tries), waits for $STUB/ta-go, then
-# writes $STUB/ta-last (when there is one) and ends.
-tasetup() {
-  setup "[$(issue 7 2026-01-01)]"
-  mkdir -p "$R/tests" && echo 'echo ok' > "$R/tests/x.test.sh" && git -C "$R" add tests && git -C "$R" commit -qm 'a test file' || fail "the test file could not be committed"
-  wait_fn > "$STUB/wait-poll" # wait_poll, which the stand-in session reads
-  cat > "$STUB/claude" <<'EOF'
-#!/usr/bin/env bash
-. "$STUB/wait-poll"
-printf '%s\n' "$*" >> "$STUB/ta-args"; cat > "$STUB/ta-prompt.$$"
-echo '{"type":"assistant","message":{"content":[{"type":"text","text":"first words"}]}}'
-gh issue create --title t --body b > /dev/null 2>&1; echo "gh $?" >> "$STUB/ta-tries"
-{ echo changed >> a.txt; } 2>/dev/null; echo "write $?" >> "$STUB/ta-tries"
-wait_poll [ -e "$STUB/ta-go" ]
-[ ! -f "$STUB/ta-last" ] || jq -cn --rawfile t "$STUB/ta-last" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
-echo '{"type":"result","is_error":false,"result":"end"}'
-EOF
-  chmod +x "$STUB/claude"
-}
-tarec() { jq -r "$2" "$ST/testactions/$1.json" 2>/dev/null; } # <id> <jq filter>: of the action's record
 tacommit() { GIT_AUTHOR_DATE=$1 GIT_COMMITTER_DATE=$1 git -C "$R" commit -qam "$2"; } # <time> <subject>: main's changes, made at <time>
 
 # Bugs this guards: a judge started with no Tests seat (on a seat the owner never chose); a session given no times of

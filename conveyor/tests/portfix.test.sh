@@ -7,12 +7,13 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/portagain.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-# AGAIN, the build stub's line that moves main again during the port, is portagain.test.sh's: the runner loads every
-# case file into one shell.
+# AGAIN, the build stub's line that moves main again during the port, is portagain.test.sh's, in
+# helpers/portagain.sh, which this file sources.
 
 # Bug: after a GO on the review of a port whose earlier loop ended on a NO-GO, a test fix and the
 # GO after it landed the card with nothing filed: the earlier loop's findings were lost.

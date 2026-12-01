@@ -6,18 +6,12 @@
 # file runs its own cases through the runner. slotpool is slots.test.sh's. A change to either file's helpers or setup runs the other
 # and the files that call their helpers, through their links in .conveyor/test-links.json.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slots.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slotwhole.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# A stand-in for a whole-suite runner, <name>: it asks for its turn (slot_whole), says it has it (<name>.on), and keeps
-# it until told to end (<name>.go). Once it has its turn, a run inside it asks too and must not wait (<name>.inner):
-# it would wait behind its own run. What slot_whole says goes to <name>.err.
-wholerun() { # <name>
-  ( slot_pool && slot_whole 2> "$d/$1.err" || exit 1; : > "$d/$1.on"
-    ( slot_pool && slot_whole 2>> "$d/$1.err" ) && : > "$d/$1.inner"
-    wait_until "[ -e '$d/$1.go' ]" ) &
-}
 
 # The owner (2026-11-13): a whole-suite run took half the pool, and with three other cards testing beside it a run
 # took three times as long. Two whole-suite runs hold their turns of a pool of 3; a third (the engine's own runner, run
@@ -158,5 +152,11 @@ t_slotwholechosen() {
     || fail "a run of a chosen case did not pass while two whole-suite runs held their turns: $(cat "$d/run.out")"
   grep -qx 'ok slothome' "$d/run.out" || fail "the chosen case did not run: $(cat "$d/run.out")"
   ! grep -q 'whole-suite' "$d/run.out" || fail "a run of a chosen case took a whole-suite turn: $(cat "$d/run.out")"
+  # Bug it catches (#2054): a case file run alone (bash tests/testcases.test.sh) runs every case the runner reads
+  # (CONVEYOR_SHELL_TEST_FILE keeps it to that file), and the runner took that for a whole-suite run and waited for a turn.
+  timeout "$(loadlimit 120)" bash "$SRC/tests/testcases.test.sh" > "$d/file.out" 2>&1 \
+    || fail "bash tests/testcases.test.sh did not pass while two whole-suite runs held their turns: $(cat "$d/file.out")"
+  grep -qx 'ok tfcasenames' "$d/file.out" && ! grep -q 'whole-suite' "$d/file.out" \
+    || fail "bash tests/testcases.test.sh took a whole-suite turn or did not run its case: $(cat "$d/file.out")"
   : > "$d/A.go"; : > "$d/B.go"; wait
 }

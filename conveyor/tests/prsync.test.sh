@@ -4,12 +4,13 @@
 # Engine cases: the landing pull request's state brought to GitHub's (lib/push.sh prsync), as health reads it, when the
 # one $LANDPR names was closed and another from LANDING merged on GitHub before Conveyor saw it open; and the snapshot's
 # pushedCards (lib/snapshot.sh) for the cards of the open one, as /units draws them. Its cases call
-# la_prstub(), la_land(), la_eng() and la_prset(), defined in landas.test.sh: the runner sources every area file.
+# la_prstub(), la_land(), la_eng() and la_prset(), from helpers/landas.sh, which this file sources.
 # .conveyor/test-links.json links landas.test.sh to this file, so a change to those helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
 # Cards 1 and 2 pushed with Land as pr: card 1 into #7, closed unmerged, then card 2 into #8, which carries card 1.
 # Issue 3 is for t_prmergedreopen's third push.

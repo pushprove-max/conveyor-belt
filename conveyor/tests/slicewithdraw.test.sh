@@ -3,14 +3,13 @@
 # timeout: 120
 # Engine cases: the withdrawal of the slices of a split that could not be filed whole (splitfile(), splitwithdraw(),
 # lib/slices.sh), when the close of some fails. Each case calls the engine function with gh_write replaced; no card runs.
-# grownagain, big and GROWN are slices.test.sh's: the runner sources every case file into one shell.
+# grownagain, big and GROWN are slices.test.sh's, in helpers/slices.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-# fx_in reads its worktree's .unfixed (FXWT): these cases have no worktree.
-# shellcheck disable=SC2034 # read by fx_in (lib.sh)
-FXWT=$T/none
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slicewithdraw.sh"
 # gh_write as GitHub unreachable for each close: the close is logged in $STUB/tried, and fails.
 NOCLOSE='gh_write() { [ "$1 $2" != "issue close" ] || { echo "$3" >> "$STUB/tried"; return 1; }; '
 
@@ -27,10 +26,6 @@ t_slicewithdrawfile() {
     && [ "$(cat "$T/$CASE/run.out")" = 'slice 2 was not filed: HTTP 502; Conveyor could not confirm that GitHub closed the slices filed before it (#100101): they may still be open' ] \
     || fail "splitfile c1-7 #7 '$sl', slice 2's create and every close failed: the reason does not say #100101 may still be open (exit $RC, closes tried $(cat "$STUB/tried" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
-# gh_write as GitHub saving the create numbered $LOSTAT (the stub files it) while gh times out and gives no URL; it
-# runs splitfile()'s GHGATE first, as gh_write() does just before gh.
-LOST='gh_write() { if [ "$1 $2" = "issue create" ]; then echo x >> "$STUB/creates"
-    [ "$(wc -l < "$STUB/creates")" -lt "$LOSTAT" ] || { "$GHGATE"; gh "$@" >/dev/null; echo "conveyor: gh timed out" >&2; return 124; }; fi; gh "$@"; }; '
 # Slice 2's create times out after GitHub saved it as #100102; #500, slice 2 of another card's split of #7, is open.
 # Bug caught: only #100101, whose number came back, was withdrawn, and #100102 stayed open as a slice of a split that
 # never was while the caller built #7 whole; or a slice of another card was closed in its place.

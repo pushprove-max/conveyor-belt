@@ -5,7 +5,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -16,19 +18,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # One case for each part (t_branch, t_branchfix, t_branchtests, t_branchvisible, t_branchrefused, t_branchnolink), so
 # they run side by side, each on a main of its own (branchsetup). count is of the part's own sessions, reviews and
 # test runs. t_branchfix and t_branchrefused are in branchfix.test.sh, t_branchtests in branchtests.test.sh and
-# t_branchvisible in branchvisible.test.sh, using this file's branchsetup (the runner sources every case file): the
+# t_branchvisible in branchvisible.test.sh, using this file's branchsetup (helpers/branch.sh, which each sources): the
 # six cost about 17 CPU s together, over a file's CPU budget (test.fileBudget).
-branchsetup() {
-  setup "[$(issue 7 2026-01-01 area:billing)]"
-  lane() { # <branch> <file> <text> [commit message] [start point]: a branch with one commit, made in a worktree of its own
-    git -C "$R" worktree add -q -b "$1" "$T/$CASE/lane-$1" "${5:-main}" && mkdir -p "$(dirname "$T/$CASE/lane-$1/$2")" && echo "$3" > "$T/$CASE/lane-$1/$2" && git -C "$T/$CASE/lane-$1" add "$2" \
-      && git -C "$T/$CASE/lane-$1" commit -qm "${4:-fix(tooling): $1 change}"
-  }
-  steps() { st "select(.card == \"$1\") | .step" | tr '\n' ' '; }
-  newest() { st 'select(.step == "picked") | .card' | tail -n 1; }
-  count() { [ "$(cat "$STUB/sessions" 2>/dev/null | wc -l) $(cat "$STUB/reviews" 2>/dev/null | wc -l) $(cat "$STUB/tests" 2>/dev/null | wc -l)" = "$1" ] || fail "sessions, reviews and test runs so far are $(cat "$STUB/sessions" 2>/dev/null | wc -l) $(cat "$STUB/reviews" 2>/dev/null | wc -l) $(cat "$STUB/tests" 2>/dev/null | wc -l), not $1"; }
-  init=$(git -C "$R" rev-parse HEAD)
-}
 t_branch() {
   branchsetup; linkset '{"a.txt": ["a.test.sh"], "b.txt": ["a.test.sh"]}'; init=$(git -C "$R" rev-parse HEAD) # b.txt's change runs the stub test file
   # A good change on a branch that names no issue: one review, the changed tests, landed. No build session.

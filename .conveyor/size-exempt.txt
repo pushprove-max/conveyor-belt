@@ -31,8 +31,8 @@ conveyor/lib/snapshot.sh
 conveyor/lib/snapshot.sh	snapshot
 conveyor/lib/testfiles.sh	testspart
 conveyor/lib/views.sh	health
+conveyor/tests/helpers/swebench.sh	swemake
 conveyor/tests/kept.test.sh	t_keptgate
-conveyor/tests/swebench.test.sh	swemake
 conveyor/tests/viewstrack.test.sh	t_track
 hooks/sources.test.tsx
 hooks/sources.ts

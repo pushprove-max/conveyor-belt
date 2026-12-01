@@ -5,7 +5,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
 # A page of the repository says <text> (lines joined, spaces folded). A case that has just run the behaviour a page describes
 # calls this with what the run showed, so the page and the run cannot disagree. Each case file that calls it defines its own,
 # named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing,
@@ -13,39 +15,6 @@
 pagesays_review() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# What card() does after a review (afterreview(), lib/card.sh) on fixture state, with no card run: card c7's staged
-# change in $FXWT (fx_wt), its review in $FXWT.review, <issue json> as card() holds it, and the state card() holds
-# after its first review (pass 1: no carried rounds, rebase, test fix, lint fix, mode or privacy fix round) unless
-# <before> changes it (pass=3, a fix round: told). <after> runs once it has decided, in the same shell. The outcome
-# card() acts on is $AFTER: {res, after, last, stop, hard, last0, isfu, priv, why}; last is the one card() reads to
-# land a last review with its follow-ups filed or declined. AFTERREVIEW, the call, also runs on the
-# card that takes up kept work, after resumeplan (resumed, resume.test.sh). Used by the cases of reviewback, fail and
-# judge too (the runner loads every case file into one shell; .conveyor/test-links.json runs them when this file
-# changes).
-AFTERREVIEW='res=$(verdict "$wt.review"); afterreview
-  jq -cn --arg res "$res" --arg after "$after" --arg last "$last" --arg stop "$stop" --arg hard "$hard" --arg last0 "$last0" --arg isfu "$isfu" --arg priv "$priv" --arg why "$why" \
-    "{\$res, \$after, \$last, \$stop, \$hard, \$last0, \$isfu, \$priv, \$why}" > "$T/$CASE/after.json" || exit 3'
-# The state card() holds at its first review that AFTERREVIEW reads, apart from what resumeplan sets (mode, rounds,
-# fin, finend).
-FIRSTPASS='pass=1 finrev="" earlier="" rebased="" tfix="" lfix="" privfix="" p1fix="" isfu="" why=""'
-afterrun() { # <issue json> [<before>] [<after>]
-  rm -f "$T/$CASE/after.json"
-  ISSUE=$1 fx_in 'wt=$FXWT issue=$ISSUE mode="" rounds=0 fin="" finend="{}"; '"$FIRSTPASS"'
-    '"${2:-}"'
-    '"$AFTERREVIEW"'
-    '"${3:-}"
-  AFTER=$(cat "$T/$CASE/after.json" 2>/dev/null)
-  [ "$RC" = 0 ] && [ -n "$AFTER" ] || fail "afterreview could not be called, or the commands around it failed: $(cat "$T/$CASE/run.out")"
-}
-# Fix round <round> of card c7 ($FXWT) as card() records it, in afterrun's <before>: the findings of its review with
-# their ids (donewhen.sh numbered()), its fix <change> made and staged, and the round's findings and diff kept (donewhen.sh rounded()), which
-# the review after it reads (donewhen.sh repeats()).
-told() { # <round> <change>
-  local ids old w=$FXWT
-  ids=$(numbered "$w") && old=$(git -C "$w" write-tree) && (cd "$w" && eval "$2") && git -C "$w" add -A && mkdir -p "$w.rounds" \
-    && git -C "$w" diff "$old" "$(git -C "$w" write-tree)" > "$w.rounds/$1.diff" && rounded "$w" "$1" "$ids"
-}
 
 # Bugs: a GO card that never reaches main or lands with no record line; cached tokens counted as fresh; a huge issue
 # body cut from the brief; the brief carrying another area's rulings or none.
@@ -280,8 +249,6 @@ t_filefail() {
     || fail "the withdrawn follow-up was not closed as not planned naming #7, or its finding was not kept: $(cat "$STUB/close-comments" "$k"/*.withdrawn 2>&1)"
 }
 
-# A home path, put together here so this file holds none itself (the privacy check runs over it).
-HX=/hom"e"/x
 # A private key header, put together the same way: a hit of several words, which no one word of it makes.
 KX="-----BEGIN PRIVATE"" KEY-----"
 # Bug: with the pack's privacy.mode public, a last finding that quotes a home path (here also as an escaped string)

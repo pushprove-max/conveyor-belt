@@ -6,11 +6,15 @@
 # the issue is never built whole beside an open slice of the plan, a kept one at a later place too; and each slice is
 # held before it closes, so a pick from an open list asked before the close (turnask() and turnpick(), lib/run.sh)
 # takes none. The fixtures (slices, big, SPLIT2, nicards, stopfiling, stopline, LOST) are those of slices.test.sh,
-# testcards.test.sh, splitresume.test.sh and slicewithdraw.test.sh: the runner sources every case file into one shell.
+# testcards.test.sh, splitresume.test.sh and slicewithdraw.test.sh, each in its helpers/ file, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slicewithdraw.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
 # Card c6 is killed after its first slice #100101; a loop turn asks for the open issues (#100101 among them); c7-7 files
 # slice 2, which GitHub saves as #100102 while its create times out, so c7-7 withdraws both and records the split as not

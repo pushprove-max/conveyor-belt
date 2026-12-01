@@ -5,10 +5,23 @@
 # The runner only: the shared setup is tests/lib.sh and each case is in the area file it belongs to, tests/*.test.sh.
 # A new case goes in its area's file, or a new one, never here. CONVEYOR_SHELL_TEST_CASE=<case>[,<case>] runs only
 # those cases, as do case names given as arguments when it is not set; an unknown name exits 2.
+# CONVEYOR_SHELL_TEST_FILE=<case file> (an area file's self-exec line, when the file is run alone) keeps the run to
+# that file: its cases are the run's, and it is the one case file sourced; a path that is not a case file of tests/
+# exits 2. Else the run sources only the case files that define the cases it runs, or all of them for a whole run.
+# A case file sources the helpers it shares with other case files itself (tests/helpers/*.sh), so it needs no other.
 set -uo pipefail
 . "$(dirname "$0")/tests/lib.sh"
-for f in "$SRC"/tests/*.test.sh; do . "$f"; done
-ALL=$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$SRC"/tests/*.test.sh | tr '\n' ' ')
+CASEFILES=("$SRC"/tests/*.test.sh)
+# ONE: the run is kept to one file, so it is never a whole-suite run (slot_whole, below), though it runs all ALL names.
+ONE=
+if [ -n "${CONVEYOR_SHELL_TEST_FILE:-}" ]; then
+  ONE=1
+  f=$CONVEYOR_SHELL_TEST_FILE
+  [[ ${f##*/} =~ ^[a-z0-9]+\.test\.sh$ ]] && [ -f "$f" ] && [ "$(cd "$(dirname "$f")" && pwd -P)" = "$SRC/tests" ] \
+    || { echo "CONVEYOR_SHELL_TEST_FILE=$f: not a case file of $SRC/tests" >&2; exit 2; }
+  CASEFILES=("$SRC/tests/${f##*/}")
+fi
+ALL=$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "${CASEFILES[@]}" | tr '\n' ' ')
 # Each case's limit in seconds, its file's `# timeout:` line, the same in a card's run of that file and in a
 # whole-suite run (run_case, case_keep): a case past it is stopped and fails as timed out, and the run goes on (but with FAST, below). In one
 # process for all cases, no file's limit applied: one hung case stood a release still for 43 minutes with no error.
@@ -16,9 +29,14 @@ declare -A CASE_LIMITS=()
 # shellcheck disable=SC2034 # CASE_LIMITS is read by run_case (tests/lib.sh)
 while read -r LIMIT_CASE LIMIT_SEC; do CASE_LIMITS[$LIMIT_CASE]=$LIMIT_SEC; done < <(awk 'FNR == 1 { n = "" }
   n == "" && /^# timeout: [0-9]+$/ { n = $3 }
-  n != "" && /^t_[a-z0-9]+\(\) \{/ { c = $0; sub(/^t_/, "", c); sub(/\(.*/, "", c); print c, n }' "$SRC"/tests/*.test.sh)
+  n != "" && /^t_[a-z0-9]+\(\) \{/ { c = $0; sub(/^t_/, "", c); sub(/\(.*/, "", c); print c, n }' "${CASEFILES[@]}")
 unset LIMIT_CASE LIMIT_SEC
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${*:-$ALL}}; SEL=${SEL//,/ }
+# The files that define the cases named, each once (one awk for all of them: a program a case cost a whole run time).
+[ "$SEL" = "$ALL" ] || mapfile -t CASEFILES < <(awk -v sel=" $SEL " '/^t_[a-z0-9]+\(\) \{/ { c = $0; sub(/^t_/, "", c)
+  sub(/\(.*/, "", c); if (index(sel, " " c " ") && !(FILENAME in got)) { got[FILENAME] = 1; print FILENAME } }' "${CASEFILES[@]}")
+# shellcheck disable=SC1090 # the case files are chosen at run time (CASEFILES); each is linted on its own
+for f in "${CASEFILES[@]}"; do . "$f"; done
 # The selection is this run's, not its cases': a case that starts a runner of its own (t_slotwhole) names its cases, or
 # runs them all. The Test step's run again of the failed cases names them here (.conveyor/test-changed.sh).
 # CONVEYOR_TEST_TIMES names a file it writes, once its cases end, the time of each case file whose every case it ran
@@ -28,7 +46,7 @@ TIMES=${CONVEYOR_TEST_TIMES:-}
 # stops the run at its first failed case: no case starts after it, each case still running is ended (case_halt()),
 # and the output names the cases not run. The run's own, not its cases': a loop a case runs reads its own rule.
 FAST=${CONVEYOR_TEST_FAILFAST:-}
-unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_TIMES CONVEYOR_TEST_FAILFAST
+unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_SHELL_TEST_FILE CONVEYOR_TEST_TIMES CONVEYOR_TEST_FAILFAST
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 # As many cases at once as it gets of the machine's test slots (lib/slots.sh), never a number of its own: a case
 # starts once the runner holds a slot for it (the run's home slot, or one of the pool), and the slot is the case's from
@@ -43,10 +61,10 @@ REST=$(for CASE in $SEL; do case $'\n'$FIRST$'\n' in *$'\n'$CASE$'\n'*) ;; *) ec
 # workers and no word (KILL to its group), it tells no one: each case's keeper sees its worker gone and ends the case.
 trap 'trap "" TERM INT HUP; kill -TERM $(jobs -p) 2>/dev/null; wait; exit 143' TERM INT HUP
 # A run of every case is a whole-suite run: it waits for its turn (lib/slots.sh slot_whole), at most two at once, before
-# its first case starts. A run of chosen cases takes no turn.
+# its first case starts. A run of chosen cases, or of one file's cases (ONE), takes no turn.
 # How many cases it selected, for a loop's live record of the run (conveyor.sh watch()): a case named twice runs once.
 N=$(tr ' ' '\n' <<<"$SEL" | grep . | sort -u | wc -l); echo "TESTRUN cases=$((N))"
-[ "$N" -ne "$(wc -w <<<"$ALL")" ] || slot_whole || exit 1
+[ -n "$ONE" ] || [ "$N" -ne "$(wc -w <<<"$ALL")" ] || slot_whole || exit 1
 # With FAST: RUN is each case started whose end has not been read (its worker), RED the first that failed.
 declare -A RUN=(); RED=
 # A case that ended failed (its exit in $T/<case>.rc not 0, or its worker gone with none): RED names it. Read with the

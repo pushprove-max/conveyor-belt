@@ -9,31 +9,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# An issue of three Done-when items that names src/app.sh, with the labels given; the pack's split thresholds ask the
-# judge from three Done-when items (split.doneWhen 3), so this issue goes to the judge and a two-item one does not.
-# Its items follow a "Done when:" line, which the split check reads and a card's own Done-when check (a heading) does
-# not: the stub build ends with no D<n> lines. The owner opened it, so the queue does not hold it (OPENEDBY).
-big() { # <number> [<label>...]
-  local n=$1; shift
-  jq -cn --argjson n "$n" '{number: $n, title: "big \($n)", body: "Change src/app.sh.\n\nDone when:\n- first\n- second\n- third",
-    milestone: null, createdAt: "2026-11-01", labels: ($ARGS.positional | map({name: .})), authorAssociation: "OWNER"}' --args "$@"
-}
-# A valid split: slice 1 covers D1 and D2, slice 2 covers D3 and depends on slice 1.
-SPLIT2='{"verdict":"split","why":"two parts","slices":[{"title":"part one","doneWhen":["one done"],"covers":[1,2]},{"title":"part two","doneWhen":["two done"],"covers":[3],"dependsOn":[1]}]}'
-# The case's main with src/app.sh, the rule set to <rule>, the stub judge answering <answer>.
-slices() { # <rule> <answer> <issues json>
-  setup "$3"; tune '.split.doneWhen = 3'
-  mkdir -p "$R/src" && echo 'hello split' > "$R/src/app.sh" && git -C "$R" add src && git -C "$R" commit -qm app || fail "main's src/app.sh"
-  jq -c --arg r "$1" '.rules.split = $r' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
-  printf '%s\n' "$2" > "$STUB/answer"
-  export CONVEYOR_SPLIT_CMD='cat > "$STUB/prompt"; echo x >> "$STUB/judged"; cat "$STUB/answer"'
-}
-# fx_in reads its worktree's .unfixed (FXWT): these cases have no worktree.
-# shellcheck disable=SC2034 # read by fx_in (lib.sh)
-FXWT=$T/none
-judged() { [ -f "$STUB/judged" ] && wc -l < "$STUB/judged" | tr -d ' ' || echo 0; }
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
 # Bug caught: a small issue cost a judge call. An issue under every threshold (two Done-when items, split.doneWhen 3)
 # is kept with no model call, and its split line says it was under them; the card goes on (0).
@@ -360,15 +337,6 @@ t_slicesonce() {
   [ "$(judged)" = 2 ] || fail "an edited issue was not checked again: $(judged) calls"
 }
 
-# A change that grew while it was built (#448, growcheck()): issue 7 (two Done-when items, so under the split check,
-# and the owner's visible-change approval GYES), the pack's split.growFiles 3, the rule <rule>, the stub judge
-# answering GROWN. The five-file change FIVE edits src/s1.sh and adds src/c1.sh to c3.sh and src/s2.sh.
-GROWN='{"verdict":"split","why":"the tests apart","core":["src/c1.sh","src/c2.sh","src/c3.sh"],"slices":[{"title":"the rest","doneWhen":["rest done"],"files":["src/s1.sh","src/s2.sh"]}]}'
-FIVE='for f in c1 c2 c3; do echo "$f" > "src/$f.sh"; done; echo more >> src/s1.sh; echo new > src/s2.sh'
-GYES='Visible change approved: yes, 2026-11-02'
-grown() { # <rule>
-  slices "$1" "$GROWN" "[$(big 7 | jq -c --arg l "$GYES" '.body = "Change src/app.sh.\n\nDone when:\n- first\n- second\n\n" + $l')]"; tune '.split.growFiles = 3'
-}
 # The whole card of issue 7, as only a card proves that card() asks before its review: main has src/s1.sh, the build
 # makes FIVE (once: the fix session after a split builds nothing again), and the review is a GO.
 grownrun() { # <rule>
@@ -536,17 +504,6 @@ t_slicesdepends() {
     || fail "a grown change's slice does not have one Depends on: line for its parent and each slice it depends on (exit $RC): $(jq -sr '.[6].body' "$STUB/filed")"
 }
 
-# A later card (c7) of issue 7 whose change grows past split.growFiles again (FIVE: 5 files over 3), the judge splitting
-# it (GROWN, its slice src/s1.sh and src/s2.sh, or <answer>). An earlier card (c6) filed an open slice for each <files>
-# (splitfile(), so each has the body GitHub shows; no record names them, as after a restart between the filing and its
-# grown line). growcheck() runs as card() calls it, after <shell>, its fix session and that session's checks left out.
-grownagain() { # <answer or ''> <shell or ''> <files json>...
-  local a=${1:-$GROWN} p=$2 s='' f; shift 2
-  grown on; printf '%s\n' "$a" > "$STUB/answer"; fx_wt "$FIVE" src/s1.sh 'main s1'; : > "$STUB/list-filed"
-  for f; do s+="splitfile c6 \"\$(big 7)\" '[{\"title\":\"old\",\"doneWhen\":[\"x\"],\"files\":$f,\"dependsOn\":[]}]' 0 >/dev/null; "; done
-  fx_in "$s$p"'session() { echo "{}"; }; checked() { :; }; growcheck c7 7 "$FXWT" "$(big 7)" brief'
-}
-grownwhy() { st 'select(.step == "grown") | [.result, .grown.filed, .grown.withdrawn, .grown.why] | @json'; }
 # #100101 takes src/x.sh (a part this change does not take, or a slice the owner edited to take it), #100102 src/s1.sh
 # and src/s2.sh. #100102 is closed (#100101 stays open), then the new slice #100103 is filed, the files leave the
 # change, and the grown line names both. Bugs caught: (#1684) each card of an issue whose change grew again filed the

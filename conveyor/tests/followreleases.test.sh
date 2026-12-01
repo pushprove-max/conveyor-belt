@@ -7,7 +7,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/followmain.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
 # A project following releases, beside the plugin's code repo (coderepo, tests/install.test.sh), with $A installed and
 # taken by nothing yet. gh lists the releases in $STUB/releases (`gh release list`), each "<tag> <draft>" a line;
 # every other gh call goes to the shared stub. Tag v1.0.1 (annotated: its commit is on the peeled line) is $A and

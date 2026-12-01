@@ -5,12 +5,14 @@
 # (withdrawn) is never picked from an issue list read before its close, and a kept slice waits on a slice filed in its
 # dependency's place only while the issue read is older than the split line: a later edit of the slice (the owner's
 # `control depends <slice> remove`) is the slice's own. The fixtures (slices, big, SPLIT2) are slices.test.sh's and
-# the stops (killatfile, stopline, restart, splitline) splitresume.test.sh's: the runner sources every case file into
-# one shell.
+# the stops (killatfile, stopline, restart, splitline) splitresume.test.sh's, each in its helpers/ file,
+# which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
 # Three slices: slice 2 depends on slice 1, slice 3 on none.
 SPLIT3='{"verdict":"split","why":"three parts","slices":[{"title":"part one","doneWhen":["one done"],"covers":[1]},{"title":"part two","doneWhen":["two done"],"covers":[2],"dependsOn":[1]},{"title":"part three","doneWhen":["three done"],"covers":[3]}]}'

@@ -7,55 +7,11 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The setup of a judge case: main holds b.txt beside a.txt (a card's build changes a.txt alone, so b.txt is outside
-# its diff), and the stubs keep what they were asked. The stub reviewer is Codex's (x), so the judge is Claude's: a
-# Claude call with the review's read-only tools is the judge, its prompt kept in $STUB/judge-asked, its answer
-# $STUB/judge.<its number>; any other Claude call is a session, as in lib.sh.
-judging() { # <issues json> [on | off: the control record's judge, on when not given] [a kind it always accepts]...
-  setup "$1"; cksum < "$R/.conveyor/project.json" > "$STUB/pack.sum"
-  loop control judge "${2:-on}" >/dev/null && loop control judge always "${@:3}" >/dev/null || fail "control judge did not take the judge's settings"
-  echo b > "$R/b.txt"; git -C "$R" add b.txt; git -C "$R" commit -qm b; git -C "$R" push -q origin main
-  sed -i 's|^cat > /dev/null; echo x|cat > "$STUB/asked"; echo x|' "$STUB/codex"
-  cat > "$STUB/claude" <<'EOF'
-#!/usr/bin/env bash
-case "$*" in *"--tools Read,Grep,Glob"*)
-  cat > "$STUB/judge-asked"; echo "$*" >> "$STUB/judges"; [ ! -f "$STUB/judge-cmd" ] || . "$STUB/judge-cmd"
-  [ ! -f "$STUB/judge-pre" ] || cat "$STUB/judge-pre"
-  jq -cn --rawfile r "$STUB/judge.$(wc -l < "$STUB/judges")" --argjson x "$(cat "$STUB/judge-extra" 2>/dev/null || echo '{}')" '{type: "result", is_error: false, result: $r, usage: {input_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 2}} + $x'
-  exit ;;
-esac
-cat > "$STUB/brief"; echo "$*" >> "$STUB/sessions"; . "$STUB/build"
-echo '{"type":"result","is_error":false,"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":999,"output_tokens":5}}'
-EOF
-}
-rev() { st "select(.issue == $1 and .step == \"review\") | $2"; } # <issue> <jq filter>: of each of its review lines
-# One review judged as a card's is (judged()), with no card run, for a case that proves what the judge does with a
-# review: a card run pays for the loop, its sessions and waits around the one function.
-# The card c<issue>'s worktree holds main with the stub build's change staged (a.txt gains a line 2), the review
-# beside it is <review file> (with -, the stub reviewer's next review.<n>, written by review() as a card's review is,
-# its prompt in $STUB/asked), and the engine shell is made as `conveyor.sh run` makes one. What judged() prints is in
-# <worktree>.fields, with the verdict and counts the card's review line takes from the review after minor(), as
-# card() does; the review it leaves is <worktree>.review, and with fix, for a NO-GO, what its fix round is told, as
-# card() gives it (donewhen.sh numbered(), fixlines()), is <worktree>.fix. JUDGEISSUE, when set, is the issue's JSON
-# that card() gives the judge (whether the card is a review follow-up, and its area). JUDGEWRAP, when set, is run in the
-# engine shell before the review (a case's change to an engine function there). Called again on the same issue, it keeps the worktree
-# and judges the next review there, as card() judges a card's next review. No case here runs a whole card; the
-# snapshot of judged reviews over a fix round is judgesnap.test.sh's.
-judgeone() { # <issue> <review file | -> [fix]
-  local wt=$T/$CASE/cards/c$1
-  mkdir -p "$T/$CASE/cards" && { [ -d "$wt" ] || { git -C "$R" worktree add -q --detach "$wt" && (cd "$wt" && . "$STUB/build") && git -C "$wt" add -A; }; } \
-    && { [ "$2" = - ] || cp "$2" "$wt.review"; } || fail "the worktree of c$1 could not be made"
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
-    && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && eval "${JUDGEWRAP:-}" && { [ "$2" != - ] || review "$wt" "body of $1" > /dev/null; } \
-    && f=$(judged "c$1" "$1" "$wt" "body of $1" '{}' "${JUDGEISSUE:-}") && minor "$wt" \
-    && jq -c --arg v "$(verdict "$wt.review")" --argjson k "$(counts "$wt.review")" '. + {verdict: $v, counts: $k}' <<<"$f" > "$wt.fields" \
-    && { [ "${3:-}" != fix ] || [ "$(verdict "$wt.review")" != NO-GO ] || { ids=$(numbered "$wt") && fixlines "$wt" "$ids" > "$wt.fix"; }; } ) \
-    || fail "review() or judged() on c$1 failed"
-}
 # What card() adds to the reviewer's instructions for the always-accepted kinds: card()'s own two lines that add them
 # (lib/card.sh), run in the engine shell judgeone() makes, with no card run; with no kind to tag, nothing.
 kindsbrief() {
@@ -64,8 +20,6 @@ kindsbrief() {
   mkdir -p "$T/$CASE/cards" && ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && rv='' && eval "$code" && printf '%s' "$rv" )
 }
-jf() { jq -r "$2" "$T/$CASE/cards/c$1.fields"; } # <issue> <jq filter>: of what judged() printed for c<issue> (judgeone)
-jr() { cat "$T/$CASE/cards/c$1.review"; }        # <issue>: the review judged() left for c<issue> (judgeone)
 
 # Bugs: a finding about a file the card did not change is dropped before the judge sees it, or reaches the judge not
 # marked as outside the card's diff; declined, it still leaves the review a NO-GO (a fix session); accepted (the

@@ -5,12 +5,14 @@
 # adds a file of an open slice that a stopped grown filing left (growbeside(), lib/grow.sh). What must stay true: the
 # change that the review gate's lint fix left is checked against those slices before the review reads it (card.sh
 # cardreview(), the growbeside() after the second lintgate()), so it never lands beside them. The helpers (grownagain,
-# GROWN, big, judged) are slices.test.sh's and openonly is slicesgrownedit.test.sh's: the runner sources every case
-# file into one shell.
+# GROWN, big, judged) are slices.test.sh's and openonly is slicesgrownedit.test.sh's, each in its helpers/ file,
+# which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slicesgrownedit.sh"
 
 # c7 is killed after it filed #100102 (src/s1.sh, src/s2.sh) and before growafter(), as in slicesgrownedit.test.sh. The
 # rule stays On, with a lint command (a stub finding each line with BAD in src/*.sh). The retried card resumes from c7's

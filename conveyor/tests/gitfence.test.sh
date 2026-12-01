@@ -5,9 +5,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/gitfence.sh"
 
 # Bug (#255): engine cases run in a linked worktree of the engine's checkout left `core.bare=true` in its shared
 # config and an `init` commit on its HEAD: under the GIT_DIR that `git bisect run` exports, the runner's fixture
@@ -15,19 +14,6 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # linked worktree of a scratch repo, with that GIT_DIR, its scratch folder inside the worktree (TMPDIR), and one case
 # that commits with an empty -C path: the case fails, naming no repository, and the scratch repo's config and refs
 # (its own and the worktree's HEAD) are as they were.
-# fxengine <dir> <case line>: the engine as it is in <dir>/src, with only one fixture case file in its tests/, holding
-# # timeout: 30 and <case line> (and the stub CLIs lib.sh's setup copies), and a host file of the case's own
-# (XDG_CONFIG_HOME): its runner takes no slot of the machine's.
-fxengine() {
-  local f s=$1/src
-  mkdir -p "$s/tests" || fail "the fixture could not be made"
-  export XDG_CONFIG_HOME=$1/config
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$1/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json"
-  for f in "$SRC"/*; do [ "${f##*/}" = tests ] || ln -s "$f" "$s/"; done
-  ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/stubs" "$s/tests/"
-  printf '%s\n' '# timeout: 30' "$2" > "$s/tests/fx.test.sh"
-}
-
 t_gitfence() {
   local d=$T/$CASE s w g rc was got
   s=$d/src w=$d/wt

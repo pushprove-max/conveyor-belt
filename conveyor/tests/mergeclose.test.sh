@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the issue close after the merge of the landing pull request (lib/push.sh prmerge, mergeone), when
-# GitHub refuses the engine's close, a merge asked when none is open, and a merge of a pull request by its number. Its cases call la_prstub(), la_land() and la_eng(), defined in landas.test.sh: the
-# runner sources every area file. .conveyor/test-links.json links landas.test.sh to this file, so a change to those
+# GitHub refuses the engine's close, a merge asked when none is open, and a merge of a pull request by its number. Its cases call la_prstub(), la_land() and la_eng(), from helpers/landas.sh, which this
+# file sources. .conveyor/test-links.json links landas.test.sh to this file, so a change to those
 # helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
 # Card 1 pushed into pull request 7, its issue read OPEN before the close, and GitHub's refusal of the engine's close;
 # with <closed>, GitHub's own close of the issue lands just before that refusal, as it does a few seconds after a merge.

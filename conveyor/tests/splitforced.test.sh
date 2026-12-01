@@ -6,11 +6,13 @@
 # issue, and not when its last kept patch waits only for the owner's yes or was given back by review-land. What must
 # stay true: the judge is asked at most once for a text (a card after the forced one asks none), and a card that takes
 # up a kept patch that only waits for the owner's yes is not stopped by a split.
-# The fixtures (slices, big, SPLIT2, judged) are those of slices.test.sh: the runner sources every case file into one shell.
+# The fixtures (slices, big, SPLIT2, judged) are those of slices.test.sh, in helpers/slices.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lintyes.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
 # Issue #7 (three Done-when items, under split.doneWhen 9), the rule On, the judge answering <answer>; card c1-7 has
 # checked it (its split line holds the issue's text, verdict under), and the judge has not been asked.

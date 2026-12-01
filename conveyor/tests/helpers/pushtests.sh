@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers from pushtests.test.sh that other case files use too: each file that uses one sources this file.
+# shellcheck disable=SC2034 # the names set here are read by the case files that source this file
+
+# The fixture of every case: origin holds main as setup made it. Two landings since: c1 adds lib/cart.js, its test
+# lib/cart.test.js and lib/cart-all.test.js, the pack's runner of the whole suite (test.wholeCommands), which the names
+# link to cart.js too; c2 breaks lib/cart.js, so lib/cart.test.js fails on main. Sets base, l1 and l2; the pack's
+# push.check is <check>. pushnow then pushes c2 as the loop does, its output in push.out.
+pushfix() { # <push.check>
+  setup '[]'
+  base=$(git -C "$R" rev-parse HEAD)
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1"' > "$STUB/one"
+  tune --argjson c "$1" '.push.check = $c | .test.fileCommand = "bash \"$STUB/one\"" | .test.wholeCommands = ["lib/cart-all.test.js"] | .test.full = "touch \"$STUB/whole\""'
+  mkdir -p "$R/lib" && echo good > "$R/lib/cart.js" && echo 'grep -qx good lib/cart.js' > "$R/lib/cart.test.js" \
+    && echo 'touch "$STUB/whole"' > "$R/lib/cart-all.test.js" && git -C "$R" add -A && git -C "$R" commit -qm c1 \
+    && l1=$(git -C "$R" rev-parse HEAD) && echo bad > "$R/lib/cart.js" && git -C "$R" commit -qam c2 && l2=$(git -C "$R" rev-parse HEAD) \
+    || fail "the two landings could not be made"
+  # Whole records (jq/check.jq): a `run` sets a partial line aside before it reads the landings.
+  printf '%s\n' "{\"card\":\"c1\",\"issue\":1,\"step\":\"landed\",\"time\":\"2026-11-18T10:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"$l1\",\"reason\":\"\",\"product\":false}" \
+    "{\"card\":\"c2\",\"issue\":2,\"step\":\"landed\",\"time\":\"2026-11-18T11:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"$l2\",\"reason\":\"\",\"product\":false}" >> "$ST/cards.jsonl"
+}
+pushnow() { # [<what the loop's shell runs>]
+  # The loop's shell, as `conveyor.sh run` starts it.
+  # shellcheck disable=SC2034 # HERE is read by the lines of conveyor.sh and commands/run.sh run by the eval
+  ( HERE=$SRC; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+    eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh")"
+    eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")"
+    names || exit 1; eval "${1:-push c2 2; checkheld && echo held > \"\$T/\$CASE/held\"}" ) > "$T/$CASE/push.out" 2>&1
+}
+
+# One turn of the loop's push (pushturn(), lib/push.sh), as a new loop makes it, run by pushnow: a push it starts has
+# ended before the turn's word on the push ($PUSHWAIT's held) is printed. STUBPUSH: push() a stub that writes its card
+# and issue to $STUB/pushcalls in place of a push.
+PUSHTURN='nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600; pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"'
+STUBPUSH='push() { echo "$1 $2" >> "$STUB/pushcalls"; }; '

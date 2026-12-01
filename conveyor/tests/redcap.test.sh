@@ -5,7 +5,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 
 # Issue 612. Bug it catches: a main-red fix card was picked only below the cap, so with every slot held by cards that
 # wait for main to go green it never started, and nothing moved. Cap 1, #1 on the belt (its build holds until let go),
@@ -193,7 +194,7 @@ t_seatissuesbig() {
 # so pick saw no reading of it. #10's reviewer is Claude on the second account (95 %), the project's is Codex: only the
 # seat lookup reads that account, so a reading of it in the limit record shows turnask() asked for #10's seat. The
 # turn is called whole (turnask() through guardread), not seatissues() alone, which t_seatissuesbig covers. The setup
-# is reviewacctsetup's (reviewacct.test.sh): the runner sources every case file before it runs a case.
+# is reviewacctsetup's (reviewacct.test.sh's, in helpers/reviewacct.sh, which this file sources).
 t_turnaskbig() {
   reviewacctsetup "[$(issue 10 2026-01-04), $(issue 13 2026-01-05)]"
   ctl reviewer default >/dev/null; ctl review-account second >/dev/null; ctl card 10 reviewer claude-sonnet-5-5 >/dev/null

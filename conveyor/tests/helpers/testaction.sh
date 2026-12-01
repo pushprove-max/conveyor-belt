@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers from testaction.test.sh that other case files use too: each file that uses one sources this file.
+. "$(dirname "${BASH_SOURCE[0]}")/wait.sh"
+
+# The setup of a test-action case: main holds the test file tests/x.test.sh, and claude is a Tests session that keeps
+# its arguments ($STUB/ta-args) and prompt ($STUB/ta-prompt.<pid>), writes its first words, tries to file an issue
+# and to write a file of the repo it runs in (each try's exit status in $STUB/ta-tries), waits for $STUB/ta-go, then
+# writes $STUB/ta-last (when there is one) and ends.
+tasetup() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$R/tests" && echo 'echo ok' > "$R/tests/x.test.sh" && git -C "$R" add tests && git -C "$R" commit -qm 'a test file' || fail "the test file could not be committed"
+  wait_fn > "$STUB/wait-poll" # wait_poll, which the stand-in session reads
+  # stub: the stand-in session waits on the case's hold (wait_poll) and keeps each ask, which the shared claude cannot
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+. "$STUB/wait-poll"
+printf '%s\n' "$*" >> "$STUB/ta-args"; cat > "$STUB/ta-prompt.$$"
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"first words"}]}}'
+gh issue create --title t --body b > /dev/null 2>&1; echo "gh $?" >> "$STUB/ta-tries"
+{ echo changed >> a.txt; } 2>/dev/null; echo "write $?" >> "$STUB/ta-tries"
+wait_poll [ -e "$STUB/ta-go" ]
+[ ! -f "$STUB/ta-last" ] || jq -cn --rawfile t "$STUB/ta-last" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+echo '{"type":"result","is_error":false,"result":"end"}'
+EOF
+  chmod +x "$STUB/claude"
+}
+tarec() { jq -r "$2" "$ST/testactions/$1.json" 2>/dev/null; } # <id> <jq filter>: of the action's record

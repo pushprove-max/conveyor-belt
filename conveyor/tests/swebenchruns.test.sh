@@ -4,7 +4,8 @@
 # Engine cases: a SWE-bench run archived, restored or deleted (`conveyor.sh bench swe runs archive | restore | delete
 # <run>...`, bench/swe.sh's swe_runs), which the Board's Benchmarks pages send. The fixture is swebench.test.sh's swe().
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
 
 R1=r20261117T090000-1 R2=r20261118T090000-2 R3=r20261119T090000-3
 # Three ended runs: R1 made stub-a's results of both tasks (and one task not run); R2, later, reused R1's result of

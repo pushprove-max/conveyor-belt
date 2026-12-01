@@ -6,7 +6,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/servicerenew.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
 
 # Bugs: setup moved the project to a new release and wrote a pack field the machine's loop, on the old commit, did not
 # know, so it refused the project every 10 s; setup left that loop running. The loop is restarted on the new commit

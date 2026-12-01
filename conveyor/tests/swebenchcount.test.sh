@@ -5,7 +5,9 @@
 # its card's lines (swe_cardsum), the prices a trial's cost takes (swe_cost) and the share of the week left after a
 # trial (swe_weeks). The fixture is swebench.test.sh's swe(); swefn is swebenchshow.test.sh's.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebenchshow.sh"
 
 # Bugs (#1454 R147, R148): a trial's sessions counted a judge that never started (judgecall() refused its seat, or the
 # findings could not be read: its judge holds failed and no sec) and a reused review (reusable(): no session ran), and

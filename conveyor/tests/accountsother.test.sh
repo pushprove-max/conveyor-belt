@@ -6,7 +6,8 @@
 # file runs its own cases through the runner. Its case is one of accounts.test.sh's four (the bugs are named there),
 # from the two projects acctsetup (accounts.test.sh) makes, in a file of its own so no file is over the CPU budget.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/accounts.sh"
 
 # Both projects guard at 90: A's account is at 95, so A picks nothing, read first; B's default login is at 10, so B's
 # card starts.

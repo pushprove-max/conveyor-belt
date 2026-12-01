@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: the rule Push when a card lands (rules.push) as the loop's push reads it (lib/push.sh pushturn, owed,
-# pushone). Its cases call la_prstub(), la_land() and la_eng(), defined in landas.test.sh: the runner sources every
-# area file. .conveyor/test-links.json links landas.test.sh to this file, so a change to those helpers runs these cases too.
+# pushone). Its cases call la_prstub(), la_land() and la_eng(), from helpers/landas.sh, which this file
+# sources. .conveyor/test-links.json links landas.test.sh to this file, so a change to those helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
 # One loop turn, pushturn(), in the loop's shell, that the Board's saves span: its pushbatch() read waits until push
 # off, Land as main and Push after a combined test run off are saved, in that order, as the Board's setup saves them.

@@ -3,37 +3,14 @@
 # timeout: 120
 # Engine cases: the picks of one turn of the loop (turnpicks(), lib/pick.sh), a card in every free slot, and the
 # queue that one pick reads once (pick() and upnext(), lib/pick.sh).
-# t_turnsamefile calls ghedits(), defined in deps.test.sh: the runner sources every area file.
+# t_turnsamefile calls ghedits(), from helpers/deps.sh; turnsetup, turnissues, turnrun and started are in
+# helpers/turnstarts.sh, as machinerestart.test.sh calls them too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# <issues json> [<cap>]: #1's card on the belt (picked, not ended), the open issues, the control record's cap (5 when
-# not given), and a same-file check that answers NONE unless the case sets its own (CONVEYOR_OVERLAP_CMD).
-turnsetup() {
-  setup "$1"
-  echo '{"card":"c1-1","issue":1,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
-  jq -c --argjson c "${2:-5}" '.cap = $c' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
-  export CONVEYOR_OVERLAP_CMD='cat > /dev/null; echo NONE'
-}
-# The issues of <issue body>...: #1, then #2 on, each its own body, created a day apart in that order.
-turnissues() {
-  local n=1 b; for b in "$@"; do issue "$n" "2026-01-0$n" | jq -c --arg b "$b" '.body = $b'; n=$((n + 1)); done | jq -cs .
-}
-# One turn's picks (turnpicks), after the records are kept as turnopen() keeps them (stdbkeeps: a later pick reads
-# them only when the turn keeps them again), with run()'s variables of a turn that asks with room below the cap (the
-# control record's, turnsetup) and #1's card in flight (building, inuse, RUNNING: 1; mine: the shell's own live process standing for it). cardrun, the card's start, only notes the
-# issue. The issues are read as turnask() reads them (the wakes before the read in ISSUESWOKE).
-# <commands> run first (a case's stubs). Prints "status <n>".
-turnrun() { # [<commands>]
-  fx_in 'cardrun() { echo "$2" >> "$T/$CASE/started"; }
-    '"${1:-}"'
-    stdbkeeps; asking=1 urgent="" red="" redtc="" building=1 inuse=1 RUNNING=1 cap=$(ctl | jq .cap) lim="" left=-1 pct="" running=1 serve=1 pusher="" started=0 waits="" ctl=$(ctl) ISSUESWOKE=${nudged:-} issues=$(cat "$STUB/issues.json")
-    declare -A mine=() ranon=(); mine[$BASHPID]="c1-1 1"
-    turnpicks; echo "status $?"; wait'
-}
-started() { tr '\n' ' ' < "$T/$CASE/started" 2>/dev/null; }
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/turnstarts.sh"
 
 # Bug (issue 1874): a turn started one card at most, so with slots free and issues queued the loop filled one slot a
 # turn, about 87 s apart. Bug (issue 1888): a turn then stopped after 3 starts, and about half the

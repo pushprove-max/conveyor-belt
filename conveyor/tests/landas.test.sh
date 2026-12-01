@@ -8,93 +8,17 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# One engine function, in the loop's shell (conveyor.sh's own engine files, then the ones commands/run.sh loads).
-la_eng() { la_rec la_loop "$@"; } # <command...>
-la_loop() { eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")"; names || exit 1; "$@"; }
-# One command in the shell of conveyor.sh's own engine files alone (paths.sh, records.sh): all that writing a card's
-# lines needs. The loop's other files and names() were most of each la_eng call's time.
-la_rec() { # <command...>
-  local a=("$@")
-  # shellcheck disable=SC2034 # HERE is read by the lines of conveyor.sh (and commands/run.sh: la_loop) run by the eval
-  ( HERE=$SRC; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; set --
-    eval "$(sed -n '/^\. "\$HERE\/lib\/portable.sh"/,/^\. "\$HERE\/lib\/records.sh"/p' "$SRC/conveyor.sh")"
-    "${a[@]}" )
-}
 # `conveyor.sh <args>` as loop runs it, from a copy of the engine with no lib/fulltest.sh: a command that loads a lib it
 # does not use (issue 465: pr.sh loaded lib/fulltest.sh) fails here, at the load.
 la_nofull() { # <args...>
   [ -d "$T/$CASE/eng" ] || { mkdir -p "$T/$CASE/eng" && cp -R "$SRC"/. "$T/$CASE/eng" && rm -rf "$T/$CASE/eng/tests" "$T/$CASE/eng/lib/fulltest.sh"; } \
     || fail "the engine could not be copied"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$T/$CASE/eng/conveyor.sh" "$@"
-}
-# Card <n> of issue <n> lands: a commit on main and its lines, as a card that passed its Done-when check (its reply's
-# D<n> lines on the build line) and tests: a run of two cases of one file (its why names a second file, which the test
-# cache kept off: the body must not list it as run), then a pass that reused that run (its line
-# names no test, as card() writes it), then later runs that must not hide the cases run before: one that names both
-# files and no case (the cache kept them all), one that ran one case of a third file and case one of the first again
-# (the body names each case once: #1435), one that selected that file
-# and no case (its times carried from the run before), and one that selected no file. With <fix rounds>, that many
-# fix lines come before the tests. The lines are made as record() makes them (line()), then appended in one state
-# database call, not one call a line as record() makes.
-la_land() { # <n> [<fix rounds>]
-  local sha fx='' i
-  for ((i = 0; i < ${2:-0}; i++)); do fx+="line c$1 $1 fix ok '{}' &&"$'\n'; done
-  echo "$1" > "$R/f$1.txt"; git -C "$R" add -A; git -C "$R" commit -qm "card $1"; sha=$(git -C "$R" rev-parse HEAD)
-  la_rec eval "l=\$(line c$1 $1 picked ok '{\"title\":\"T$1\"}' &&
-    line c$1 $1 build ok '{\"doneWhen\":{\"items\":2,\"met\":2,\"failed\":[]},\"doneLines\":[\"D1 met: t/a.test.sh case one\",\"D2 met: f$1.txt holds $1\"]}' &&
-    $fx line c$1 $1 test pass '{\"ended\":\"passed\",\"tests\":{\"passed\":4,\"failed\":0},\"ran\":[\"t/a.test.sh\"],\"why\":{\"t/a.test.sh\":[\"changed\"],\"t/b.test.sh\":[\"passed before with the same inputs\"]},\"ranCases\":{\"t/a.test.sh\":[\"one\",\"two\"]}}' &&
-    line c$1 $1 test pass '{\"sec\":1,\"usage\":{\"input\":0,\"write\":0,\"write1h\":0,\"read\":0,\"output\":0},\"reused\":true}' &&
-    line c$1 $1 test pass '{\"ended\":\"passed\",\"tests\":{\"passed\":0,\"failed\":0},\"ran\":[\"t/a.test.sh\",\"t/c.test.sh\"],\"ranCases\":{}}' &&
-    line c$1 $1 test pass '{\"ended\":\"passed\",\"tests\":{\"passed\":2,\"failed\":0},\"ran\":[\"t/a.test.sh\",\"t/c.test.sh\"],\"ranCases\":{\"t/a.test.sh\":[\"one\"],\"t/c.test.sh\":[\"three\"]}}' &&
-    line c$1 $1 test pass '{\"ended\":\"passed\",\"tests\":{\"passed\":null,\"failed\":null},\"selected\":{\"files\":1,\"filesOf\":null,\"cases\":0,\"casesOf\":12,\"kept\":1},\"carried\":[\"t/c.test.sh\"],\"times\":{\"t/c.test.sh\":1}}' &&
-    line c$1 $1 test pass '{\"ended\":\"nothing selected\",\"tests\":{\"passed\":0,\"failed\":0},\"selected\":{\"files\":0,\"filesOf\":12,\"cases\":null,\"casesOf\":null}}' &&
-    line c$1 $1 landed ok '{\"sha\":\"$sha\",\"product\":false}') && locked append \"\$l\"" \
-    || fail "card $1's lines could not be written"
-}
-# gh's pull requests, in front of the shared stub (its issues): each one a file $STUB/pr.<n>, numbered from 7 (one with
-# .cross true is a fork's: listed by its branch name, as GitHub lists it, with isCrossRepository true, and by REST's
-# pulls?head={owner}:<branch> as from the owner's fork o/fork; .cross "gone" as from a deleted fork); a list is
-# newest first (highest number first), at most --limit of them (30 when none is given), of the --state asked (open when
-# none is), as gh lists them, each with a mergedAt once merged (a list of merged ones exits 124, as timeout does, while
-# $STUB/merged-fail is there); a view gives its state, with its mergedAt and closedAt (or exits 124 while
-# $STUB/view-fail is there); every
-# pr call, and every REST pulls call, is logged in $STUB/pr-calls. A merge (gh pr merge <n> --merge) makes GitHub's merge commit on origin's
-# main, of it and the head branch, unless $STUB/merge-refuse holds the reason GitHub gives (gh then exits with the
-# status $STUB/merge-exit holds, or 1); $STUB/merge-first, when there is one, is sourced before a merge, and
-# $STUB/merge-then after one.
-la_prstub() {
-  mv "$STUB/gh" "$STUB/gh.issues"
-  echo "$T/$CASE/origin" > "$STUB/origin"
-  cat > "$STUB/gh" <<'EOF'
-#!/usr/bin/env bash
-[ "$1" = pr ] || [[ "$1 $2" = 'api repos/{owner}/{repo}/pulls?'* ]] || exec "$STUB/gh.issues" "$@"
-echo "$*" >> "$STUB/pr-calls"; c=$2; n=''; [ "$c" != edit ] && [ "$c" != merge ] && [ "$c" != view ] || { n=$3; shift; }; shift 2
-l=30; s=open; while [ $# -gt 0 ]; do case $1 in --head) h=$2 ;; --base) b=$2 ;; --title) t=$2 ;; --body) y=$2 ;; --limit) l=$2 ;; --state) s=$2 ;; --merge) shift; continue ;; esac; shift 2; done
-case $c in
-  list) [ "$s" != merged ] || [ ! -e "$STUB/merged-fail" ] || exit 124
-    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select(.head == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | [.[] | {number, url: "https://github.com/o/r/pull/\(.number)", isCrossRepository: (.cross // false), mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end))}]' ;;
-  repos/*) IFS='&' read -ra q <<<"${c#*\?}"; for i in "${q[@]}"; do case ${i%%=*} in head) h=${i#*=} ;; base) b=${i#*=} ;; state) s=${i#*=} ;; per_page) l=${i#*=} ;; esac; done
-    cat "$STUB"/pr.* 2>/dev/null | jq -cs --arg h "$h" --arg b "$b" --argjson l "$l" --arg s "${s^^}" '[.[] | select("{owner}:\(.head)" == $h and .base == $b and .state == $s)] | sort_by(-.number) | .[:$l] | map({number, html_url: "https://github.com/o/r/pull/\(.number)", head: {ref: .head, repo: (if .cross == "gone" then null else {full_name: (if .cross then "o/fork" else "o/r" end)} end)}, base: {ref: .base, repo: {full_name: "o/r"}}})' ;;
-  merge) [ ! -e "$STUB/merge-first" ] || . "$STUB/merge-first"
-    [ ! -e "$STUB/merge-refuse" ] || { cat "$STUB/merge-refuse" >&2; exit "$(cat "$STUB/merge-exit" 2>/dev/null || echo 1)"; }
-    o=$(cat "$STUB/origin"); export GIT_AUTHOR_NAME=gh GIT_AUTHOR_EMAIL=gh@example.com GIT_COMMITTER_NAME=gh GIT_COMMITTER_EMAIL=gh@example.com
-    hd=$(git -C "$o" rev-parse "refs/heads/$(jq -r .head "$STUB/pr.$n")") && bs=refs/heads/$(jq -r .base "$STUB/pr.$n") \
-      && m=$(git -C "$o" commit-tree "$hd^{tree}" -p "$bs" -p "$hd" -m "Merge pull request #$n") && git -C "$o" update-ref "$bs" "$m" || exit 1
-    jq '.state = "MERGED"' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n"
-    [ ! -e "$STUB/merge-then" ] || . "$STUB/merge-then" ;;
-  create) n=$((7 + $(cat "$STUB"/pr.* 2>/dev/null | jq -s length)))
-    jq -n --argjson n "$n" --arg h "$h" --arg b "$b" --arg t "$t" --arg y "$y" '{number: $n, head: $h, base: $b, title: $t, body: $y, state: "OPEN"}' > "$STUB/pr.$n"
-    echo "https://github.com/o/r/pull/$n" ;;
-  view) [ ! -e "$STUB/view-fail" ] || exit 124
-    jq -c '{state, mergedAt: (.mergedAt // (if .state == "MERGED" then "2026-01-02T00:00:00Z" else null end)), closedAt: (.closedAt // null)}' "$STUB/pr.$n" ;;
-  edit) jq --arg t "$t" --arg y "$y" '.title = $t | .body = $y' "$STUB/pr.$n" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.$n" ;;
-esac
-EOF
-  chmod +x "$STUB/gh"
 }
 
 # Issue 247 (the owner: cards land into one open pull request that collects them until it is merged).
@@ -164,8 +88,6 @@ t_landdefault() {
   ! loop control land-as maybe 2>/dev/null && ! loop control pr-merge maybe 2>/dev/null || fail "control land-as maybe or control pr-merge maybe was not refused"
 }
 
-# The state of pull request <n> in the stub (OPEN or MERGED).
-la_prst() { jq -r .state "$STUB/pr.$1" 2>/dev/null; }
 # Issue 248 (the owner: the rule Merge PR, button by default, and the Board's Merge, which runs `conveyor.sh pr merge`).
 # Bugs it catches: with button, the loop's idle look (idlemerge()) merged the pull request by itself; health gave the
 # Board no open pull request, link or card count for its Merge; Merge did not merge with a merge commit, left main here
@@ -283,12 +205,6 @@ t_prreopen() {
   la_prset 8 CLOSED; la_prset 7 OPEN; echo OPEN > "$STUB/state.2"
   out=$(loop pr merge 2>&1) || fail "pr merge of #7, reopened, failed: $out"
   grep -qx 2 "$STUB/closed" 2>/dev/null || fail "the merge of #7, reopened with no sync, left issue 2, carried from #8, open: $(cat "$STUB/closed" 2>&1)"
-}
-# Pull request <n> of the gh stub set to <state> (OPEN, CLOSED or MERGED), as when it is closed, reopened or merged on
-# GitHub; with <time>, GitHub's closedAt (CLOSED) or mergedAt (MERGED) for it.
-la_prset() { # <n> <state> [<time>]
-  jq --arg s "$2" --arg at "${3:-}" '.state = $s | if $at == "" then . elif $s == "MERGED" then .mergedAt = $at else .closedAt = $at end' "$STUB/pr.$1" > "$STUB/pr.new" \
-    && mv "$STUB/pr.new" "$STUB/pr.$1" || fail "#$1 could not be set $2"
 }
 # Bug it catches: with #7 closed unmerged and #8 opened on GitHub before Conveyor's next push, that push (into #8)
 # found no carried cards, as it opened no pull request, and dropped card 1, pushed into #7.
