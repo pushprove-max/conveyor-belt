@@ -97,7 +97,8 @@
 # keeps off for its CPU seconds) does not run at all, nor, of an engine case file, any of its cases. After a session changed the change
 # (the list's `changed` lines: the files whose content it changed), the tests those files select, picked as above (an
 # "all" area's file runs the whole engine test; a changed map runs what the map rule says), run too, whether or not
-# they passed before. After the change moved onto a newer main (the list's `main` lines: the files main changed since
+# they passed before; of such an engine case file, the cases the session changed since the tree the list's `tested`
+# line names (the tree last tested: rerunsince() keeps the `ok` lines of the file's other cases). After the change moved onto a newer main (the list's `main` lines: the files main changed since
 # the list was made), the tests those files select run too, only where the change's own selection holds them: a test
 # file it selects, of the engine's runner the cases both select. Each file such a run runs, and each file a first run
 # of the loop's test step runs (CONVEYOR_TEST_LOG set, no list), its log says why
@@ -903,7 +904,7 @@ lang != "sh" {
   s = ""
 }
 END { if (bad || q || inhd || lv != "") print "U" }'
-NOTEXT=; TXFROM=HEAD; TXTO=
+NOTEXT=; TXFROM=HEAD; TXTO=; CASEFROM=
 declare -A parse=()
 # needles <piece>...: what a test that checks one of these texts holds: a piece whole, or any 3 words of it in a row (a
 # test checks part of a message).
@@ -1034,14 +1035,15 @@ c != "" {
 }
 { print "S\t" $0 }
 END { if (!u && c != "") print "U" }'
-# casesof <case file>: when the change of <file> (TXFROM to TXTO, as textonly reads it) leaves its shared part (CASES)
+# casesof <case file>: when the change of <file> (TXFROM, or CASEFROM when set: the tree a run again's list last tested,
+# to TXTO, as textonly reads it) leaves its shared part (CASES)
 # the same but for comments and blanks (its code and texts, TEXT, the same both sides), its changed and added cases,
 # into ccase (a removed case runs nothing). It fails, and the file runs whole, when the file cannot be read either side,
 # CASES or TEXT cannot read it, or its shared part changed: a helper or setup line that the cases share.
 casesof() {
-  local f=$1 a b sa sb n
-  [ -n "$TXFROM" ] || return 1
-  a=$(git show "$TXFROM:$f" 2>/dev/null) && a=$(awk "$CASES" <<<"$a") || return 1
+  local f=$1 a b sa sb n x=${CASEFROM:-$TXFROM}
+  [ -n "$x" ] || return 1
+  a=$(git show "$x:$f" 2>/dev/null) && a=$(awk "$CASES" <<<"$a") || return 1
   if [ -n "$TXTO" ]; then b=$(git show "$TXTO:$f" 2>/dev/null) && b=$(awk "$CASES" <<<"$b") || return 1
   else b=$(awk "$CASES" "$f") || return 1; fi
   ! grep -qx U <<<"$a"$'\n'"$b" || return 1
@@ -1948,7 +1950,10 @@ fi
 if [ -s "$RERUN" ]; then
   mapfile -t since < <(awk -F'\t' '$1 == "changed" {print $2}' "$RERUN")
   mapfile -t moved < <(awk -F'\t' '$1 == "main" {print $2}' "$RERUN")
-  [ ${#since[@]} = 0 ] || freshen "the card changed" '' "${since[@]}"
+  # An engine case file the session changed runs the cases changed since the tree last tested (the `tested` line), not
+  # since HEAD. Bug (#2140): a fix to 1 failing case ran the card's other changed cases, which had passed, and not it.
+  lasttree=$(awk -F'\t' '$1 == "tested" {print $2; exit}' "$RERUN")
+  [ ${#since[@]} = 0 ] || CASEFROM=$lasttree freshen "the card changed" '' "${since[@]}"
   [ ${#moved[@]} = 0 ] || freshen "main changed" 1 "${moved[@]}"
   run=(); for t in "${!full[@]}"; do run[$t]=1; done; cases=$fullcases
 fi
@@ -1986,10 +1991,11 @@ if [ -s "$RERUN" ]; then
   done < "$RERUN"
   sel=$cases; [ -z "$again" ] || cases=$again
   # Cases of the runner that passed in a run of it that did not (one killed part-way, after or before a case failed):
-  # the rest of its selection runs, not only the cases that failed.
+  # the rest of its selection runs, not only the cases that failed, and the cases that failed too. Bug (#2140): a fix
+  # whose list kept the `ok` lines of the selection's every case skipped its failed cases outside the selection.
   oks=$(awk -F'\t' '$1 == "ok" && $2 == "conveyor/conveyor.test.sh" {print $3}' "$RERUN")
   if [ -n "$oks" ] && [ -z "$rpass" ] && [ -n "${run[conveyor/conveyor.test.sh]:-}" ]; then
-    left=$(tr ' ' '\n' <<<"${sel:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' conveyor/tests/*.test.sh)}" | grep . | grep -vFxf <(echo "$oks") | sort -u | tr '\n' ' ')
+    left=$(tr ' ' '\n' <<<"${sel:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' conveyor/tests/*.test.sh)} $again" | grep . | grep -vFxf <(echo "$oks") | sort -u | tr '\n' ' ')
     if [ -n "$left" ]; then cases=$left; else unset "run[conveyor/conveyor.test.sh]"; fi
   fi
   [ -n "$first" ] || for t in "${!run[@]}"; do

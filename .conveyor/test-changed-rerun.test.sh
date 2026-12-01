@@ -216,6 +216,29 @@ p_fixtest() {
   got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran | sorted)
   [ "$got" = "atwo w " ] && ok "after a fix of a test file that had passed, it runs again beside the failed case" || no "fix of w.test.sh: ran '$got': $(cat "$T/out")"
 }
+# A fix to 1 failing case of a case file the card changed in 2 cases (#2140): the card made aone and atwo `true`, its
+# run passed aone and failed atwo, and the fix gave atwo back its body at HEAD. The list (testlist.sh rerunsince())
+# keeps aone's `ok` line and atwo's `fail` line and names the tree last tested. The run again runs atwo alone. Bug it
+# catches: the cases were picked by the change since HEAD (aone), so aone ran again and atwo, the case the fix
+# changed, did not run.
+p_fixcase() {
+  local t1
+  printf 't_aone() {\n  true\n}\nt_atwo() {\n  false\n}\n' > "$R/conveyor/tests/a.test.sh"
+  t1=$(GIT_INDEX_FILE=$T/idx git -C "$R" read-tree HEAD && GIT_INDEX_FILE=$T/idx git -C "$R" add conveyor/tests/a.test.sh \
+    && GIT_INDEX_FILE=$T/idx git -C "$R" write-tree) || { no "the tree last tested could not be written"; return; }
+  printf 't_aone() {\n  true\n}\nt_atwo() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
+  printf 'change\tabc\ntested\t%s\nok\tconveyor/tests/a.test.sh\taone\nfail\tconveyor/tests/a.test.sh\tatwo\nchanged\tconveyor/tests/a.test.sh\n' "$t1" > "$T/rerun"
+  got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran)
+  [ "$got" = atwo ] && ok "after a fix of 1 failing case of a case file, that case alone runs, not the file's other passed case" \
+    || no "list $(tr '\t\n' ':|' < "$T/rerun"), fix of atwo in a.test.sh: ran '$got': $(cat "$T/out")"
+  # The same change run again with no fix (no `changed` line), atwo failed, aone kept: atwo, outside the change's
+  # selection (aone), runs. Bug it catches: the cases left after the `ok` lines were taken from that selection alone,
+  # so none was left and the runner did not run.
+  printf 'change\tabc\nok\tconveyor/tests/a.test.sh\taone\nfail\tconveyor/tests/a.test.sh\tatwo\n' > "$T/rerun"
+  got=$(CONVEYOR_TEST_LOG=$T/log CONVEYOR_TEST_RERUN=$T/rerun ran)
+  [ "$got" = atwo ] && ok "a run again runs a failed case outside the change's selection though each case it selects is kept" \
+    || no "list $(tr '\t\n' ':|' < "$T/rerun"), no fix: ran '$got': $(cat "$T/out")"
+}
 # The run after the change moved onto a newer main (the loop's `main` lines, issue 460: a card ran its whole selection
 # again though main's new commits touched almost nothing its tests use): the tests main's files select run, only where
 # the change's own selection holds them; the rest stay kept. Here the change selects aone, atwo and w, all passed.
@@ -474,7 +497,7 @@ p_mapmainentry() {
     || no "--file conveyor/tests/a.test.sh after main added x2.sh to area a: ran '$got': $(cat "$T/out")"
 }
 
-for p in rerun mainrun mainwhole nodecases pycases flakyoff slowoff killed fixengine fixtest mainmoved fixpassed \
+for p in rerun mainrun mainwhole nodecases pycases flakyoff slowoff killed fixengine fixtest fixcase mainmoved fixpassed \
   core firstwhy handrun noarea why unlisted cover linked mapmainother mapmainentry; do part "$p"; done
 wait
 for p in "${PARTS[@]}"; do

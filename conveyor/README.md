@@ -771,7 +771,9 @@ last run (failed, killed or timed out) and the tests the command selects for the
 whose content differs between the staged change last tested and the staged change now (the two trees are compared,
 not the two patches). A change to only comments, blank lines, trailing spaces or indentation in a `.sh`, `.js`,
 `.mjs` or `.py` file does not count: the passes of the tests that read that file stay, and those tests do not run
-again. In any other file type, any edit counts. Every other case that passed in the last run is not run again and
+again. In any other file type, any edit counts. When the session edits only the bodies of some cases in a test file
+that had a failed case, only those cases and the failed ones run again. The file's other passed cases stay passed. An
+edit outside the cases, such as a helper, runs the whole file again. Every other case that passed in the last run is not run again and
 counts as passed. Each run has the same time limit.
 
 A run after the card's change moved onto a newer main (merged there, or rebuilt there by a session, or a retried
@@ -963,8 +965,9 @@ line `ok <case>` says it passed (a file killed part-way), and `fail<TAB><file><T
 A command that reads it runs no file it lists as passed; of a file it names passed cases of, the rest of its cases;
 of a file it names only failed cases of, only those cases; a file it does not name (one that failed naming no case, never finished or never
 began) runs whole. After a session changed the staged change, the file also has a line `changed<TAB><file>` for each
-file the session changed: the command runs the tests it selects for those files too, whether or not they passed, and
-says in its log how many cases of its selection it kept as passed and did not run (`TESTRUN kept=<n>`; the test line's
+file the session changed, and a line `tested<TAB><tree>` that names the tree of the change it last tested. The
+command runs the tests it selects for those files too, whether or not they passed. Of a test file the session changed,
+it can run only the cases that changed since that tree. The command also says in its log how many cases of its selection it kept as passed and did not run (`TESTRUN kept=<n>`; the test line's
 `selected.kept`). When the pack sets `test.changed` and the list has a `changed` or `main` line, the step first runs
 `test.command` once with `CONVEYOR_TEST_LIST` (the file it writes the selected test files to, one a line),
 `CONVEYOR_TEST_RERUN`, `CONVEYOR_TEST_FILELIST` and `CONVEYOR_TEST_CASES` (the cases the card named of each file, as

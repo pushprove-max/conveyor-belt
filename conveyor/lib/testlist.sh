@@ -149,13 +149,15 @@ readersin() { # <worktree>
 # blank line is in no case and changes none. It fails, and the file runs whole, for a file main does not have (a new
 # test file), a line the change adds or takes out that is not blank and is in no case (a helper or setup outside any
 # case: the file's shared part), a case whose end the scan cannot find, or a change that leaves no case to run (it
-# only takes cases out).
-owncases() { # <worktree> <file>
-  local c
-  git -C "$1" cat-file -e "HEAD:$2" 2>/dev/null || return 1
-  c=$({ git -C "$1" show "HEAD:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/a\t/'
-    git -C "$1" show ":$2" | awk -v q="'" "$CASESCAN" | sed 's/^/b\t/'
-    git -C "$1" diff --cached -U0 --no-renames --no-color --no-ext-diff --no-textconv HEAD -- "$2" | sed 's/^/d\t/'; } 2>/dev/null | awk -F'\t' '
+# only takes cases out). Given <tree a> and <tree b>, the same of the change from <tree a> to <tree b> in place of
+# HEAD and the staged file (rerunsince(): the tree last tested and the tree now).
+owncases() { # <worktree> <file> [<tree a> <tree b>]
+  local c a=${3:-HEAD} b=${4:-} d=(--cached "${3:-HEAD}")
+  [ -z "$b" ] || d=("$a" "$b")
+  git -C "$1" cat-file -e "$a:$2" 2>/dev/null || return 1
+  c=$({ git -C "$1" show "$a:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/a\t/'
+    git -C "$1" show "$b:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/b\t/'
+    git -C "$1" diff -U0 --no-renames --no-color --no-ext-diff --no-textconv "${d[@]}" -- "$2" | sed 's/^/d\t/'; } 2>/dev/null | awk -F'\t' '
     # The line x of side s (a: the file at HEAD, b: the staged one) that the change takes out or adds, l.
     function at(s, x, l,   i, k) {
       if (substr(l, 2) ~ /^[ \t]*$/) return
@@ -642,11 +644,12 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree>
   co=$(cut -f2 <<<"$rd" | codesame "$1" "$ot" "$4")
   [ -z "$co" ] || { rd=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($2 in s)' <(printf '%s\n' "$co") <(printf '%s\n' "$rd"))
     ch=$(grep -vxF -f <(printf '%s\n' "$co") <<<"$ch"); }
-  rd=$(lessshared "$1" "$rd") && rd=$(cachereaders "$rd" "$1" "$ot") || return 1
+  # rd: the lines kept (rerunkeep(), lib/testlines.sh: a test file edited inside some cases alone keeps its others).
+  rd=$(lessshared "$1" "$rd") && rd=$(rerunkeep "$1" "$rd" "$ot" "$4") || return 1
   RERUN_WHY="the list for this run could not be written"
-  { printf 'change\t%s\nbase\t%s\ntree\t%s\n' "$2" "$3" "$4"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
-    grep -E $'^(pass|ok|fail)\t' "$1.rerun" | awk -F'\t' -v R="$rd" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1 }
-      !($2 in d)'; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
+  # tested: the tree last tested, from which .conveyor/test-changed.sh (casesof) picks the cases of a changed case file.
+  { printf 'change\t%s\nbase\t%s\ntree\t%s\ntested\t%s\n' "$2" "$3" "$4" "$ot"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
+    awk length <<<"$rd"; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
     && mv -f "$1.rerun.new" "$1.rerun" || return 1
   # <worktree>.keptat (keptadd()) keeps only the files the list still keeps a `pass` or `ok` line of: bug, a pass the
   # list dropped kept its commit there, so a run that stopped before the file named it "kept from the run at <sha>"

@@ -121,3 +121,28 @@ codesame() { # <worktree> <tree a> <tree b>
       && printf '%s\n' "$f"
   done
 }
+# The `pass`, `ok` and `fail` lines of <worktree>.rerun that the list for a run after a fix keeps (rerunsince()), given
+# <changes> (`<status>\t<file>` a line: the files that differ between <tree a>, the tree last tested, and <tree b>, the
+# tree now): none of a test file whose last pass read one of them (cachereaders()). But a test file the fix edited (M)
+# only inside some of its cases (owncases() of the two trees), that the list keeps `ok` lines of and no `pass` line,
+# and whose pass read no other of the files, keeps its `fail` lines and the `ok` lines of each case the fix left as it
+# was: the run again runs the edited cases and the failed ones alone. Bug (#2140): a fix to 1 failing case of a file of
+# many cases ran each of its passed cases again. A file edited outside its cases (a helper, its setup) keeps no line.
+rerunkeep() { # <worktree> <changes> <tree a> <tree b>
+  local f c kc='' rd rx
+  while IFS= read -r f; do
+    awk -F'\t' -v f="$f" '$2 == f { if ($1 == "ok") o = 1; else if ($1 == "pass") p = 1 } END { exit !(o && !p) }' "$1.rerun" 2>/dev/null \
+      && c=$(owncases "$1" "$f" "$3" "$4") && kc+=$(awk -v f="$f" '{ print f "\t" $0 }' <<<"$c")$'\n'
+  done < <(awk -F'\t' '$1 ~ /^M/ { print $2 }' <<<"$2")
+  rd=$(cachereaders "$2" "$1" "$3") || return 1
+  if [ -n "$kc" ]; then # of those files, the ones whose pass read another file of the changes keep no line
+    rx=$(awk -F'\t' 'NR == FNR { s[$1] = 1; next } !($2 in s)' <(printf '%s' "$kc") <(printf '%s\n' "$2")) \
+      && rx=$(cachereaders "$rx" "$1" "$3") || return 1
+    kc=$(awk -F'\t' 'NR == FNR { s[$0] = 1; next } !($1 in s)' <(printf '%s\n' "$rx") <(printf '%s' "$kc"))
+  fi
+  # awk alone, not grep: a list with no case line (a run that ended before any test file) is no failure under pipefail.
+  awk -F'\t' -v R="$rd" -v K="$kc" 'BEGIN { n = split(R, x, "\n"); for (i = 1; i <= n; i++) d[x[i]] = 1
+      n = split(K, x, "\n"); for (i = 1; i <= n; i++) { split(x[i], y, "\t"); kf[y[1]] = 1; e[x[i]] = 1 } }
+    $1 != "pass" && $1 != "ok" && $1 != "fail" { next }
+    { if ($2 in kf) { if (!($1 == "ok" && (($2 "\t" $3) in e))) print } else if (!($2 in d)) print }' "$1.rerun"
+}
