@@ -320,12 +320,10 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
   REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; fi
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
-    OWNONLY=$([ "${3:-}" != pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
+    OWNONLY=$([ "${3:-}" != pretest ] || echo 1) FAILSLEFT=$([ "${3:-}" = pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
     # No test file linked to the change: nothing runs, and its output says so.
     [ -z "$LISTNONE" ] || { printf 'conveyor: %s\n' "$NONELINKED" > "$1.test"; runnernote "$RUNOFF" >> "$1.test"; TEST_WAIT=0; TEST_RUN=0; return 0; }
-    # The file of a case that failed in the last run runs again, though the card's list holds it no more (testlist.sh failsleft()): at the Test step, not before the review (own files alone, #2169).
-    [ "${3:-}" = pretest ] || failsleft "$1"
   fi
   if [ -z "${2:-}" ]; then
     p=$(git -C "$1" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)
@@ -511,7 +509,7 @@ TESTSKIPPED=$TESTSKIPON
 testcap() { # <file>...
   local n=${CAPMAX:-} fl ks=() defs refs
   CAPFILES=("$@"); CAPLEFT=0; CAPNOTE=''
-  [ -n "$n" ] || { packget test.cardFiles n 2>/dev/null && [[ $n =~ ^[1-9][0-9]*$ ]] || n=50; }
+  [ -n "$n" ] || n=$(cardfiles) # lib/cardlist.sh
   [ $# -gt "$n" ] || return 0
   testowners
   fl=$({ olds; recs; } 2>/dev/null | jq -cRn --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FAILURE"'

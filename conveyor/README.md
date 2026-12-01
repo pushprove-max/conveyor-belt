@@ -1052,15 +1052,22 @@ many of them ran past the 5. A link to a test file that has a pass on record wit
 that test file runs when its last pass read a file that the change touches. A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
 the test cache reads, are also always used. When the
-pack sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list.
-When the list leaves out a linked file, all the files on it run, also past the 5 and also a file that is not linked.
-When the list keeps every linked file, 5 of them run. But when the command also makes the file
-`CONVEYOR_TEST_NARROWED` (it chose only some cases of each file), all the files on its list run.
+pack sets `test.changed`, the files that `test.command` lists for the change run first.
+When the list leaves out a linked file, or the command also makes the file `CONVEYOR_TEST_NARROWED` (it chose only
+some cases of each file), the files on its list go on the card's list, also past the 5 and also a file that is not
+linked. When its list holds more than 3 times the setting `test.cardFiles` in `.conveyor/project.json`, a cap chooses
+that many of them: first the files that failed most recently, then the linked files, then the others. The card's own
+test files are not counted in the cap, and they always run. Another rule can still run a file that the cap did not
+choose: a link, its last pass, `CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The list's `left`
+counts the files that did not run. When the list keeps every linked file and the command does not make
+`CONVEYOR_TEST_NARROWED`, the cap chooses at most 5 of them.
 Before it makes the list, Conveyor also gives `test.command` the file `CONVEYOR_TEST_NOCASE`. A test file that the
 command writes there does not start, and the list names it in `noCase`. A test file that the command only leaves off
-its list stays. In the same start, the command gets the file `CONVEYOR_TEST_ALSO`. Each test file that the command
-writes there runs too, also when the list holds 5 files or fewer: a line `<file>` for the whole file, or a line
-`<file><TAB><case>` for each case to run. The note of the list says how many files the command named.
+its list stays. In the same start, the command gets the file `CONVEYOR_TEST_ALSO`. In it, the command names more
+test files to run, also when the list holds 5 files or fewer: a line `<file>` for the whole file, or a line
+`<file><TAB><case>` for each case to run. Of these files, a cap chooses at most `test.cardFiles`, those that
+failed most recently first, and `left` counts each of the others that no other rule runs. The note of the list says how
+many files the cap chose, and of how many that the command named.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test

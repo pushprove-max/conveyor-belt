@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
 # Main holds lib/cartsum.js and its test lib/cartsum.test.js, lib/tax.test.js, a test of the same name in a far folder
 # (far/cartsum.test.js) and a shared test helper (test/helpers.js); with an argument, that map as
@@ -94,4 +95,90 @@ t_testlistlinkdocs() {
   s=$(awk '/^- A source file that the map does not cover/ {on = 1} on && (/^$/ || /^- [^A]/) {exit} on' "$SRC/../docs/configuration.md" | tr '\n' ' ')
   [ -n "$s" ] || fail "docs/configuration.md: the text on a source file the map does not cover is not found"
   [[ $s == *'`.conveyor/test-links.json` links to it'* ]] || fail "docs/configuration.md: the text on a source file the map does not cover does not name its test links: $s"
+}
+
+# Main holds doc.md, sel.sh (the changed-tests command: it lists sel.list, writes also.list to CONVEYOR_TEST_ALSO and
+# says it narrowed its list), the test files <file>... and a test record for each file <failed> names, the oldest
+# failure first, and the pack's test.cardFiles is 4 (not CARDLINKED's 5, so a cap that reads CARDLINKED fails); card c7
+# changes doc.md, to which the test map gives the files <linked> names (testsel()). Its list is made as at the Test
+# step (FAILSLEFT): the list's files in $T/$CASE/got, [files, left] of .testlist in $T/$CASE/rec and .testlist in
+# $T/$CASE/list. With CAPOWN, a test file of <file>..., the card also changes its case t_one; with CAPLINK,
+# .conveyor/test-links.json links doc.md to the case x0.test.sh#t_one; CAPREAD, the last passes (cachelistrun()'s
+# LASTPASS), else one of z.test.sh that read z.txt; CAPRERUN, a file whose case t_one failed in the card's last run.
+capsetup() { # <failed> <sel.list> <also.list> <linked> <file>...
+  setup '[]'
+  local f
+  for f in "${@:5}"; do echo x > "$R/$f"; done; echo d > "$R/doc.md"; printf '%s\n' "$2" > "$R/sel.list"; printf '%s\n' "$3" > "$R/also.list"
+  [ -z "${CAPOWN:-}" ] || printf 't_one() {\n  :\n}\n' > "$R/$CAPOWN"
+  printf '%s\n' 'cat sel.list > "$CONVEYOR_TEST_LIST"; [ -z "${CONVEYOR_TEST_NARROWED:-}" ] || : > "$CONVEYOR_TEST_NARROWED"' \
+    '[ -z "${CONVEYOR_TEST_ALSO:-}" ] || grep . also.list > "$CONVEYOR_TEST_ALSO"; exit 0' > "$R/sel.sh"
+  tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh" | .test.cardFiles = 4'
+  local i=0
+  for f in $1; do
+    i=$((i + 1)); echo '{"card":"c'"$i"'","issue":'"$i"',"step":"test","time":"2026-11-10T12:00:0'"$i"'Z","result":"fail","failures":{"of":1,"files":[{"file":"'"$f"'","cases":[]}],"timeout":null}}' >> "$ST/cards.jsonl"
+  done
+  cachelistsetup "${@:5}" ${CAPOWN:+"$CAPOWN"} doc.md sel.sh sel.list also.list
+  [ -z "${CAPLINK:-}" ] || { mkdir -p "$T/$CASE/cards/c7/.conveyor" && echo '{"doc.md": ["x0.test.sh#t_one"]}' > "$T/$CASE/cards/c7/.conveyor/test-links.json"; } \
+    || fail "the links file could not be written"
+  echo two >> "$T/$CASE/cards/c7/doc.md" && { [ -z "${CAPOWN:-}" ] || printf 't_one() {\n  echo one\n}\n' > "$T/$CASE/cards/c7/$CAPOWN"; } \
+    && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
+  [ -z "${CAPRERUN:-}" ] || printf 'fail\t%s\tt_one\n' "$CAPRERUN" > "$T/$CASE/cards/c7.rerun" || fail "the last run's list could not be written"
+  LASTPASS=${CAPREAD:-$'z.test.sh\tz.txt'} cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" '"$4"'; }
+    FAILSLEFT=1 listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"; jq -c "[.files, .left]" "$wt.testlist" > "$T/$CASE/rec"; cp "$wt.testlist" "$T/$CASE/list"'
+}
+# #2171. Bug it catches: the changed-tests command named each case file of the callers of a function most cases call
+# (session1()) in CONVEYOR_TEST_ALSO, some 220 files, and alsoin() ran all of them; and a cap of CARDLINKED (5) in
+# place of test.cardFiles; and a cap that put an older failure before a newer one. It names a0 to a6.test.sh, a5 failed
+# and then a6: the card runs 4 (test.cardFiles), a6 and a5 first, .testlist's left says 3 did not run, and the note says
+# the cap of 4 chose them from 7 (bug: it said how many did not run, a count a later step could make false).
+t_testlistalsocap() {
+  local fs=(a0.test.sh a1.test.sh a2.test.sh a3.test.sh a4.test.sh a5.test.sh a6.test.sh)
+  capsetup 'a5.test.sh a6.test.sh' '' "$(printf '%s\n' "${fs[@]}")" '' "${fs[@]}"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "a6.test.sh a5.test.sh a0.test.sh a1.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[4,3]' ] \
+    && jq -e '.why == "the card ran 4 test files that the test command names for the change (the cap of 4 (test.cardFiles) chose them from 7, those that failed most recently first)"' "$T/$CASE/list" > /dev/null \
+    || fail "doc.md changed, test.cardFiles is 4, the command names a0 to a6.test.sh in CONVEYOR_TEST_ALSO, a5 failed and then a6: the list is '$(cat "$T/$CASE/got" 2>&1)', want a6, a5, a0 and a1, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 4, left 3 and a note that the cap of 4 chose them from 7: $(head -c 600 "$T/$CASE/run.out")"
+}
+# #2171. Bug it catches: a narrowed list (CONVEYOR_TEST_NARROWED) ran every file it selects, so a change to a line most
+# cases run (builder()) ran some 200 files; a cap that kept the command's order and not the linked (direct-area) files
+# first; a cap that put an older failure before a newer one; and a left or note that counted as not run a file the cap
+# left out that a later step brought back: a link's case, its last pass (it read the changed page), CONVEYOR_TEST_ALSO
+# or its case that failed in the card's last run (failsleft(), which ran after the count). The map gives l00 to
+# l19.test.sh; the command selects x0 to x4.test.sh, which are not linked, first, then all 20, x3 and then x4 failed:
+# 25 is over 12 (3 times test.cardFiles), so the card runs x4, x3, then l00 to l09, x1 for its last pass, x0 for the
+# case t_one its link names, x2 that the command names in CONVEYOR_TEST_ALSO and l19 for its failed case.
+# .testlist's left says 9 did not run; the note says 10 linked files ran and the cap of 12 did not choose 13 more files
+# (bug: the note said they did not run, though 4 of them ran).
+t_testlistselcap() {
+  local i ls=() xs=(x0.test.sh x1.test.sh x2.test.sh x3.test.sh x4.test.sh)
+  for i in $(seq -w 0 19); do ls+=("l$i.test.sh"); done
+  CAPLINK=1 CAPREAD=$'x1.test.sh\tdoc.md' CAPRERUN=l19.test.sh capsetup 'x3.test.sh x4.test.sh' "$(printf '%s\n' "${xs[@]}" "${ls[@]}")" x2.test.sh "${ls[*]}" "${ls[@]}" "${xs[@]}"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "x4.test.sh x3.test.sh ${ls[*]:0:10} x1.test.sh x0.test.sh x2.test.sh l19.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[16,9]' ] \
+    && jq -e '(.reasons["l19.test.sh"] == "rerun:t_one")
+      and (.why | startswith("the change adds or changes no test file, so the cap chose 10 of the 20 test files linked to it"))
+      and (.why | contains(" The test command selects 12 of the files that ran for the change, and they ran first. It selects 13 more files that the cap of 12 (3 times test.cardFiles) did not choose: the cap chose first those that failed most recently, then the linked files."))' "$T/$CASE/list" > /dev/null \
+    || fail "doc.md changed, test.cardFiles is 4, a link names x0.test.sh#t_one, x1's last pass read doc.md, the command names x2 in CONVEYOR_TEST_ALSO, l19's t_one failed in the last run, the map gives l00 to l19 and the narrowed command selects x0 to x4 and then them, x3 and then x4 failed: the list is '$(cat "$T/$CASE/got" 2>&1)', want x4, x3, l00 to l09, x1, x0, x2 and l19, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 16, left 9, l19's reason rerun:t_one and a note of 10 of 20 run and 13 more the cap did not choose: $(head -c 600 "$T/$CASE/run.out")"
+}
+# #2171. Bug it catches: as above, for a card with a test file of its own (listown()), and a cap that would leave out
+# the card's own file. It changes o.test.sh's t_one and doc.md; the map gives o.test.sh and l00 to l19.test.sh, and the
+# narrowed command selects x0 to x4.test.sh first and then all of them, x3 and then x4 failed: o.test.sh runs, then x4,
+# x3 and l00 to l09, and x0 for the case t_one its link names; .testlist's left and note say 12 of the 25 map files did
+# not run.
+t_testlistselcapown() {
+  local i ls=() xs=(x0.test.sh x1.test.sh x2.test.sh x3.test.sh x4.test.sh)
+  for i in $(seq -w 0 19); do ls+=("l$i.test.sh"); done
+  CAPLINK=1 CAPOWN=o.test.sh capsetup 'x3.test.sh x4.test.sh' "$(printf '%s\n' "${xs[@]}" o.test.sh "${ls[@]}")" '' "o.test.sh ${ls[*]}" "${ls[@]}" "${xs[@]}"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "o.test.sh x4.test.sh x3.test.sh ${ls[*]:0:10} x0.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[14,12]' ] \
+    && jq -e '.why == "the card ran 1 changed case of 1 test file, and 12 more test files for the other files that the change touches (12 of the 25 did not run, as the cap chose 12 of them, those that failed most recently first)"' "$T/$CASE/list" > /dev/null \
+    || fail "o.test.sh's t_one and doc.md changed, test.cardFiles is 4, a link names x0.test.sh#t_one, the map gives o.test.sh and l00 to l19, and the narrowed command selects them and x0 to x4, x3 and then x4 failed: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh, x4, x3, l00 to l09 and x0, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 14, left 12 and a note of 12 of the 25 not run: $(head -c 600 "$T/$CASE/run.out")"
+}
+# #2171. Bug it catches: a cap that cut a narrowed list at its size (12, 3 times test.cardFiles) and not only past it.
+# The map gives l00 to l19.test.sh and the narrowed command selects l00 to l11: all 12 run, and only the 8 it did not
+# select are left out.
+t_testlistselcapunder() {
+  local i ls=()
+  for i in $(seq -w 0 19); do ls+=("l$i.test.sh"); done
+  capsetup l19.test.sh "$(printf '%s\n' "${ls[@]:0:12}")" '' "${ls[*]}" "${ls[@]}"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "${ls[*]:0:12}" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[12,8]' ] \
+    && jq -e '.why | contains("It selects") | not' "$T/$CASE/list" > /dev/null \
+    || fail "doc.md changed, test.cardFiles is 4, the map gives l00 to l19 and the narrowed command selects l00 to l11: the list is '$(cat "$T/$CASE/got" 2>&1)', want l00 to l11, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 12, left 8 and no note of a selection left out: $(head -c 600 "$T/$CASE/run.out")"
 }

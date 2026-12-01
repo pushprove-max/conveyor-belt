@@ -229,7 +229,7 @@ t_narrowcaplinks() {
   narrowrun "mkdir -p .conveyor && jq -cn '{\"lib/cartsum.js\": \$ARGS.positional}' --args ${ls[*]} > .conveyor/test-links.json && echo y >> lib/cartsum.js"
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sort "$STUB/got" 2>&1)" = "$(printf 'one:t%03d.test.js\n' 1 2 3 4 5 6 7)" ] \
     || fail "a change to lib/cartsum.js alone did not run exactly its 7 linked files t001 to t007 (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
-  jq -e '.left == 3 and (.why | startswith("the change adds or changes no test file, so the card ran 5 of the 10 test files linked to it,"))
+  jq -e '.left == 3 and (.why | startswith("the change adds or changes no test file, so the cap chose 5 of the 10 test files linked to it,"))
       and (.why | endswith(" It also ran 2 more of the linked files, because .conveyor/test-links.json links them to a file that the change touches."))' \
     "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say 3 were left out and why the links ran 2 more: $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
 }
@@ -255,7 +255,7 @@ t_narrowown() {
   caprun 40 lib/card.sh 'mkdir -p tests && echo y >> tests/samefile.test.sh'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sort "$STUB/got" 2>&1)" = $'one:t001.test.js\none:t002.test.js\none:t003.test.js\none:t004.test.js\none:t005.test.js\none:tests/samefile.test.sh' ] \
     || fail "the card did not run its own test file and 5 of the 40 the map gives lib/card.sh (exit $(cat "$T/$CASE/rc")): $(cat "$STUB/got" "$T/$CASE/run.out" 2>&1)"
-  [ "$(jq -c '.list | [.files, .by, .left, .why]' "$T/$CASE/cards/c7.rec")" = '[6,"own",35,"the card ran 5 more test files for the other files that the change touches (35 of the 40 did not run, as a card runs at most 5 of them, those that failed most recently first)"]' ] \
+  [ "$(jq -c '.list | [.files, .by, .left, .why]' "$T/$CASE/cards/c7.rec")" = '[6,"own",35,"the card ran 5 more test files for the other files that the change touches (35 of the 40 did not run, as the cap chose 5 of them, those that failed most recently first)"]' ] \
     || fail "the test line's list: $(cat "$T/$CASE/cards/c7.rec")"
 }
 
@@ -357,7 +357,7 @@ t_narrowowncaselinks() {
 t_narrowcap() {
   caprun 120 lib/cartsum.js '' '{"card":"c1","issue":1,"step":"test","time":"2026-11-10T12:00:00Z","result":"fail","failures":{"of":1,"files":[{"file":"t100.test.js","cases":[]}],"timeout":null}}' \
     '{"card":"c2","issue":2,"step":"test","time":"2026-11-12T12:00:00Z","result":"fail","failures":{"of":1,"files":[{"file":"t090.test.js","cases":[]}],"timeout":null}}'
-  local note='the change adds or changes no test file, so the card ran 5 of the 120 test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs.'
+  local note='the change adds or changes no test file, so the cap chose 5 of the 120 test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs.'
   # The files start in the list's order (their `== ` lines in the run's log), and side by side each writes when it runs.
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(sort "$STUB/got" 2>&1)" = "$(printf 'one:%s\n' t001.test.js t002.test.js t003.test.js t090.test.js t100.test.js)" ] \
     && [ "$(sed -n 's/^== //p' "$T/$CASE/cards/c7.testlog/files" 2>&1)" = "$(printf '%s\n' t090.test.js t100.test.js t001.test.js t002.test.js t003.test.js)" ] \

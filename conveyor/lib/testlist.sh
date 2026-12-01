@@ -455,22 +455,22 @@ keptadd() { # <worktree> <the run's exit> <the HEAD it ran on>
 testedbefore() { # <worktree>
   [ "$(stdb ask tested "${1##*/}" 2>/dev/null)" = true ]
 }
-# A card's run (tests()): each file of a case the last run's list (<worktree>.rerun) names as failed (a `fail` line with
-# a case), that is still there, that the card's change selects (testsel() narrow) and that is not on the card's list
-# (TEST_FILES), is added to it and to the count of files the run is given (TEST_GIVEN, and <worktree>.testlist's
-# files), and the list's reasons say why: rerun:<case>, the first case of it that failed. A fix that edited only a test file has that file as its list (listcmd(): by own), and without this the case
-# that had failed did not run again. A `fail` line with no case or of a file the card's change does not
-# select (a batch's run, of another card's change) adds nothing.
+# A card's list (listcmd(), at the Test step, of a list that holds a file; not before the review, which runs the own
+# files alone, #2169, nor in the repair lane's run, mainred.sh repairproof()): each file of a case the last run's list
+# (<worktree>.rerun) names as failed (a `fail` line with a case), that is still there, that the card's change selects
+# (testsel() narrow) and that is not on the list (fs, listcmd()'s), is added to it, and RERUNWHY (listcmd()'s) says
+# why: rerun:<case>, the first case of it that failed. A fix that edited only a test file has that file as its list
+# (listcmd(): by own), and without this the case that had failed did not run again. A `fail` line with no case or of a
+# file the card's change does not select (a batch's run) adds nothing. Bug: tests() added them after listcmd() counted
+# the files the caps left out (leftout()), so one that ran again for its failed case was counted in the list's left.
 failsleft() { # <worktree>
-  local f c n=$TEST_GIVEN fs s rs=''
-  fs=$(awk -F'\t' 'FILENAME == ARGV[1] { t[$0] = 1; next } $1 == "fail" && $2 != "" && $3 != "" && !($2 in t) && !s[$2]++ { print $2 "\t" $3 }' \
-    <(printf '%s\n' "$TEST_FILES") "$1.rerun" 2>/dev/null) && [ -n "$fs" ] && s=$(testsel "$1" narrow 2>/dev/null) || return 0
+  local f c fl s
+  fl=$(awk -F'\t' 'FILENAME == ARGV[1] { t[$0] = 1; next } $1 == "fail" && $2 != "" && $3 != "" && !($2 in t) && !s[$2]++ { print $2 "\t" $3 }' \
+    <(printf '%s\n' "${fs[@]}") "$1.rerun" 2>/dev/null) && [ -n "$fl" ] && s=$(testsel "$1" narrow 2>/dev/null) || return 0
   while IFS=$'\t' read -r f c; do
     [ -f "$1/$f" ] && grep -qxF -- "$f" <<<"${s#*$'\n'}" || continue
-    TEST_FILES+=$'\n'$f; TEST_GIVEN=$((TEST_GIVEN + 1)); rs+=$f$'\t'rerun:$c$'\n'
-  done <<<"$fs"
-  [ "$n" = "$TEST_GIVEN" ] || { jq -c --argjson n "$TEST_GIVEN" --arg r "$rs" '.files = $n | .reasons += ([$r | split("\n")[] | select(. != "") | split("\t") | {key: .[0], value: .[1]}] | from_entries)' \
-    "$1.testlist" > "$1.testlist.new" && mv -f "$1.testlist.new" "$1.testlist"; } || rm -f "$1.testlist.new"
+    fs+=("$f"); RERUNWHY+=$f$'\t'rerun:$c$'\n'
+  done <<<"$fl"
 }
 # A card's run (tests()) after a session changed the change or main moved (the list has a `changed` or `main` line): of its
 # files (TEST_FILES), the ones the list keeps something of (a `pass` line, or an `ok` or `off` line: a case that passed in a run
@@ -511,10 +511,9 @@ runfiles() { # <worktree>
 # The command is asked as runfiles() asks it, with the linked files as the list and no earlier run's list, and with
 # CONVEYOR_TEST_NARROWED, a file it makes when its list is a narrowed choice (the cases its coverage map selects);
 # only a pack that sets test.changed is asked. With none, or when the command fails or writes no list, the order stays.
-# shellcheck disable=SC2034 # SELN and SELALL are read by listcmd() (lib/testrun.sh)
+# shellcheck disable=SC2034 # SELN, SELALL and SELOUT are read by listcmd() (lib/testrun.sh)
 selfirst() { # <worktree>
-  local cmd tc o=() l r=0 ks=() off
-  SELN=0; SELALL=0
+  local cmd tc o=() l r=0 ks=() off ss=() sx=() rr=() CAPFILES CAPLEFT CAPNOTE; SELN=0; SELALL=0; SELOUT=()
   [ ${#fs[@]} != 0 ] && packget test.changed tc && [ -n "$tc" ] && packget test.command cmd && [ -n "$cmd" ] || return 0
   rm -f "$1.capsel" "$1.capnarrow"; printf '%s\n' "${fs[@]}" > "$1.capfiles" \
     && (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NARROWED=$1.capnarrow CONVEYOR_TEST_RERUN='' CONVEYOR_TEST_FILELIST=$1.capfiles CONVEYOR_TEST_CASES='' CONVEYOR_TEST_LOG='' \
@@ -524,12 +523,12 @@ selfirst() { # <worktree>
     && [ "$(printf '%s\n' "${o[@]}" | grep -c $'^[sr]\t')" = ${#fs[@]} ] || o=()
   [ ${#o[@]} = 0 ] || [ ! -e "$1.capnarrow" ] || r=1
   rm -f "$1.capsel" "$1.capfiles" "$1.capnarrow"; [ ${#o[@]} != 0 ] || return 0
-  # SELALL: the command narrowed the list (it left out a linked file, or made capnarrow), so each file it selects runs,
-  # past the cap too, and with it each file it selects that is not linked (x) but is there (the case files of the cases
-  # its coverage map selects, .conveyor/test-changed.sh: bug, the cap left them out; and bug, with capnarrow unread, a
-  # change to only the body of flaky(), whose cases the map selects in all 6 linked files and in failfast.test.sh, ran 5
-  # of the 6 and not failfast.test.sh). A list that keeps every linked file with no capnarrow narrowed nothing (a whole
-  # area): the cap keeps CARDLINKED of it, and a file it adds that is not linked does not run.
+  # SELALL: the command narrowed the list (it left out a linked file, or made capnarrow), so the files it selects run past
+  # the cap, with each it selects that is not linked (x) but is there (its coverage map's case files; bug: with capnarrow
+  # unread, a change to only the body of flaky() ran 5 of its 6 linked files and not failfast.test.sh), a cap choosing up to 3 times the
+  # pack's test.cardFiles (cardfiles()) of them: those that failed most recently first, then the linked ones, then x (testcap()); SELOUT names the rest (bug:
+  # a change to a line most cases run, in builder(), ran some 200 files). A list that keeps every linked file with no
+  # capnarrow narrowed nothing (a whole area): the cap keeps CARDLINKED of it, and a file it adds that is not linked does not run.
   # off: the test files only a link the last passes rule out gives the change (linkslive()). The command reads the links
   # file itself, so it lists them: none is added here (readersin() adds one whose last pass read a changed file).
   # A card's own file (own, below) the command leaves out narrows no file of the map's.
@@ -537,14 +536,15 @@ selfirst() { # <worktree>
   ! grep -qvxF -f <(printf '%s\n' "${own[@]}") < <(printf '%s\n' "${o[@]}" | sed -n $'s/^r\t//p') || r=1
   off=$(LC_ALL=C comm -23 <(changelinks "$1" all | LC_ALL=C sort -u) <(changelinks "$1" | LC_ALL=C sort -u))
   for l in "${o[@]}"; do
-    # Nor one of the card's own test files (own, listcmd()), which the list holds already, of any kind: bug, it was
-    # listed twice; and listown() gives them in fs too, so the command sees the whole mapped list, and SELN counts none.
+    # Nor one of the card's own test files (own, listcmd()), which the list holds already, of any kind: bug, it was listed
+    # twice; and listown() gives them in fs too, so the command sees the whole mapped list; SELN and the cap count none.
     # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
     ! grep -qxF -- "${l#?$'\t'}" <<<"$(printf '%s\n' "${own[@]}")" || continue
     [[ $l != x$'\t'* ]] || { [ "$r" = 1 ] && [ -f "$1/${l#x$'\t'}" ] && ! grep -qxF -- "${l#x$'\t'}" <<<"$off"; } || continue
-    ks+=("${l#?$'\t'}"); [[ $l == r$'\t'* ]] || SELN=$((SELN + 1))
-  done
-  fs=("${ks[@]}"); SELALL=$r
+    ks+=("${l#??}"); case $l in s$'\t'*) ss+=("${l#??}") ;; x$'\t'*) sx+=("${l#??}") ;; *) rr+=("${l#??}") ;; esac
+  done; SELN=$((${#ss[@]} + ${#sx[@]}))
+  [ "$r" = 0 ] || [ "$SELN" -le $((3 * $(cardfiles))) ] || { CAPMAX=$((3 * $(cardfiles))) CAPFIRST=0 testcap "${ss[@]}" "${sx[@]}"; ks=("${CAPFILES[@]}" "${rr[@]}"); SELN=${#CAPFILES[@]}
+    mapfile -t SELOUT < <(printf '%s\n' "${ss[@]}" "${sx[@]}" | grep -vxF -f <(printf '%s\n' "${CAPFILES[@]}")); }; fs=("${ks[@]}"); SELALL=$r
 }
 # The files that differ between two trees or commits, one a line (read NUL-separated: a name with spaces is whole).
 treediff() { # <worktree> <from> <to>

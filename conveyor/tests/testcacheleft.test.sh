@@ -47,7 +47,7 @@ t_alsoleftmap() {
   LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh '"${ms[*]}"'; }
     listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"'
   [ "$(cat "$T/$CASE/got" 2>&1)" = "o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh m6.test.sh" ] \
-    && jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first), and 1 test file that the test command names for the change"' \
+    && jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as the cap chose 5 of them, those that failed most recently first), and 1 test file that the test command names for the change"' \
       "$T/$CASE/cards/c7.testlist" > /dev/null \
     || fail "o.test.sh's t_one and src.txt changed, the map gives m0 to m6 and the command names m6.test.sh: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh, m0 to m4 and m6, and .testlist is $(cat "$T/$CASE/cards/c7.testlist" 2>&1), want left 1 and a note of 1 of the 7 not run: $(head -c 600 "$T/$CASE/run.out")"
 }
@@ -67,7 +67,7 @@ t_capleftlinksnote() {
   LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" '"${ls[*]}"'; }
     listcmd "$wt" && echo $TEST_FILES > "$T/$CASE/got"'
   [ "$(cat "$T/$CASE/got" 2>&1)" = "l0.test.sh l1.test.sh l2.test.sh l3.test.sh l4.test.sh l5.test.sh l6.test.sh" ] \
-    && jq -e '(has("left") | not) and (.why | startswith("the change adds or changes no test file, so the card ran 5 of the 7 test files linked to it,"))
+    && jq -e '(has("left") | not) and (.why | startswith("the change adds or changes no test file, so the cap chose 5 of the 7 test files linked to it,"))
       and (.why | endswith(" It also ran 2 more of the linked files, because .conveyor/test-links.json links them to a file that the change touches."))' \
       "$T/$CASE/cards/c7.testlist" > /dev/null \
     || fail "src.txt changed, the map gives l0 to l6 and the links l5 and l6: the list is '$(cat "$T/$CASE/got" 2>&1)', want l0 to l6, and .testlist is $(cat "$T/$CASE/cards/c7.testlist" 2>&1), want no left and a note of 5 of the 7 and 2 more for the links: $(head -c 600 "$T/$CASE/run.out")"
