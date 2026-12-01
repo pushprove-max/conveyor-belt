@@ -47,6 +47,39 @@ t_testlistdoc() {
   listgot 'one:lib/cartsum.test.js' 'the test of the changed file alone, not the page'
 }
 
+# #2170. Bug it catches: a red engine case was linked (mainred.sh landingof()) to each file its breaking landing
+# changed, a page it read and files in other folders too, so conveyor/README.md, hooks/units.tsx and
+# .claude/dashboard/app.js each ran the port tests. Landing one changes those, README.md, lib/z.sh and
+# conveyor/lib/card.sh: the engine case gets conveyor/lib/card.sh, the one file in its own folder, alone, though its last
+# pass read conveyor/README.md, hooks/units.tsx and .claude/dashboard/app.js;
+# a doc test whose pass read README.md still gets it. Landing two changes only files outside the case's folder, one a
+# Board test file: all stay but the Board test, which the fallback to every file put on the port test.
+t_testlistlinkguard() {
+  local r=$T/$CASE/r got f e=conveyor/tests/port.test.sh b=.claude/scripts/__tests__/dashboard-view.lint-rows.test.mjs
+  for f in conveyor/README.md README.md hooks/units.tsx .claude/dashboard/app.js conveyor/lib/card.sh lib/z.sh lib/x.sh lib/y.sh "$b"; do mkdir -p "$(dirname "$r/$f")" && echo x > "$r/$f"; done
+  git -C "$r" init -q && git -C "$r" add -- conveyor README.md hooks .claude/dashboard lib/z.sh && git -C "$r" commit -qm one && git -C "$r" add -A && git -C "$r" commit -qm two \
+    || fail "the fixture could not be made"
+  printf '%s\n' "h1"$'\t'"c"$'\t'"$e"$'\tconveyor/README.md\thooks/units.tsx\t.claude/dashboard/app.js' $'h2\tc\tREADME-pages.test.sh\tREADME.md' > "$T/$CASE/passes.tsv"
+  got=$( cd "$r" && eval "$(sed -n '/^landingof() {/,/^}/p' "$SRC/lib/mainred.sh")" && maplinked() { :; } && export TESTCACHE=$T/$CASE/passes.tsv
+    landingof "$(git rev-parse HEAD~1)" ca 2 "$e" | jq -c '.links | keys'
+    landingof "$(git rev-parse HEAD~1)" ca 2 README-pages.test.sh | jq -c '.links | keys | map(select(. == "README.md"))'
+    landingof "$(git rev-parse HEAD)" cb 3 "$e" | jq -c '.links | keys' )
+  [ "$got" = $'["conveyor/lib/card.sh"]\n["README.md"]\n["lib/x.sh","lib/y.sh"]' ] \
+    || fail "landingof() given landing one (README.md, conveyor/README.md, hooks/units.tsx, .claude/dashboard/app.js, conveyor/lib/card.sh, lib/z.sh) for $e and README-pages.test.sh, then landing two (lib/x.sh, lib/y.sh, $b) for $e, its last pass reading conveyor/README.md, hooks/units.tsx and .claude/dashboard/app.js, linked: $got"
+}
+# #2170. Bug it catches: the project's own links ran the slow port tests on each doc, hook and Board edit, and the
+# engine and Board tests on each conveyor/README.md edit. A data check: the links file is the behaviour, with no code to run.
+t_testlistlinkhygiene() {
+  local got
+  got=$(jq -r 'to_entries[] | .key as $k | .value[] | select((test("^conveyor/tests/port[a-z]*\\.test\\.sh$") and ($k | IN("conveyor/lib/card.sh", "conveyor/lib/claim.sh") or test("^conveyor/tests/port[a-z]*\\.test\\.sh$") | not))
+      or (test("^conveyor/tests/metrics\\.test\\.sh$") and ($k | test("\\.[Mm][Dd]$"))) or ($k == "conveyor/README.md" and test("^conveyor/tests/|^\\.claude/scripts/__tests__/dashboard")))
+      | "\($k) -> \(.)"' "$SRC/../.conveyor/test-links.json" 2>&1)
+  [ -z "$got" ] || fail ".conveyor/test-links.json holds bystander links: $got"
+  got=$(jq -c '[(.["conveyor/lib/card.sh"] | map(select(startswith("conveyor/tests/port")))), .["docs/units.md"]]' "$SRC/../.conveyor/test-links.json" 2>&1)
+  [ "$got" = '[["conveyor/tests/port.test.sh","conveyor/tests/portagain.test.sh","conveyor/tests/portauto.test.sh","conveyor/tests/portfix.test.sh"],[".claude/scripts/__tests__/dashboard.test.sh","README-pages.test.sh"]]' ] \
+    || fail ".conveyor/test-links.json lost a genuine link of conveyor/lib/card.sh to the port tests or of docs/units.md to its doc test: $got"
+}
+
 # The project's own map wins over the name: .conveyor/test-links.json links lib/cartsum.js to far/cartsum.test.js.
 t_testlistmap() {
   listsetup '{"lib/cartsum.js": ["far/cartsum.test.js"]}'

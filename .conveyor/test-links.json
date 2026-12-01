@@ -47,11 +47,7 @@
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/lib/setup.sh": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -71,11 +67,7 @@
   "conveyor/tests/judge.test.sh": [
     ".claude/scripts/__tests__/dashboard-view.focus.test.mjs",
     "conveyor/tests/judgeminor.test.sh",
-    "conveyor/tests/judgesnap.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/tests/judgesnap.test.sh"
   ],
   "conveyor/tests/landas.test.sh": [
     "conveyor/tests/landaspush.test.sh",
@@ -128,10 +120,6 @@
   ],
   ".claude/dashboard/app.js": [
     ".claude/scripts/__tests__/dashboard-view.focus.test.mjs",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/dashboard/panels/belt.js": [
@@ -159,10 +147,6 @@
   ],
   ".claude/scripts/__tests__/dashboard-view.helpers.mjs": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.output-rows.test.mjs": [
@@ -184,10 +168,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.tests-fixes.test.mjs": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   ".claude/scripts/__tests__/dashboard-view.tests-limits.test.mjs": [
@@ -251,19 +231,6 @@
   "README.md": [
     "conveyor/tests/snapexec.test.sh"
   ],
-  "conveyor/README.md": [
-    ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard-view.focus.test.mjs",
-    ".claude/scripts/__tests__/dashboard-view.overview.test.mjs",
-    ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
-    "conveyor/tests/snapexec.test.sh"
-  ],
   "conveyor/conveyor.test.sh": [
     "conveyor/tests/snapexec.test.sh"
   ],
@@ -318,10 +285,6 @@
   ],
   "conveyor/lib/testaction.sh": [
     "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/lib/testfiles.sh": [
@@ -364,10 +327,6 @@
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
     "conveyor/tests/opencode.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
@@ -393,10 +352,6 @@
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
     "conveyor/tests/opencode.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh",
     "conveyor/tests/testruns.test.sh"
@@ -411,10 +366,6 @@
     "conveyor/tests/models.test.sh",
     "conveyor/tests/modelsproxy.test.sh",
     "conveyor/tests/opencode.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/proxyroute.test.sh",
     "conveyor/tests/snapexec.test.sh",
     "conveyor/tests/testruns.test.sh"
@@ -476,10 +427,6 @@
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/tests/testaction.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/snapexec.test.sh"
   ],
   "conveyor/tests/testactrun.test.sh": [
@@ -590,11 +537,7 @@
     "conveyor/foreman/foreman-size.test.sh",
     "conveyor/foreman/foreman-standing.test.sh",
     "conveyor/foreman/foreman.test.sh",
-    "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/foreman/lib.sh": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -640,11 +583,7 @@
   "conveyor/commands/release-prep.sh": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   "conveyor/foreman/foreman.test.sh": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -667,10 +606,6 @@
     ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   "conveyor/tests/rerun.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/rerunkept.test.sh"
   ],
   "conveyor/tests/visible.test.sh": [
@@ -684,10 +619,6 @@
   ],
   "conveyor/tests/resume.test.sh": [
     "conveyor/tests/kept.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/tests/rerunkept.test.sh",
     "conveyor/tests/review.test.sh",
     "conveyor/tests/reviewback.test.sh",
@@ -719,11 +650,7 @@
   ],
   "conveyor/foreman/foreman-size.test.sh": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    "conveyor/tests/judge.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/tests/judge.test.sh"
   ],
   "hooks/hooks.json": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"
@@ -758,11 +685,7 @@
   ".claude/scripts/dashboard_panels.sh": [
     ".claude/scripts/__tests__/dashboard-limit-projection.test.sh",
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   ".claude/scripts/dashboard_server_auth.py": [
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
@@ -777,11 +700,7 @@
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
   ],
   ".claude/scripts/dashboard_server_pages.py": [
-    ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
   ],
   ".claude/scripts/dashboard_service.sh": [
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs"
@@ -829,10 +748,6 @@
   "conveyor/bench/swe.sh": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     "conveyor/tests/filedhold.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh",
     "conveyor/bench/swe_harness.test.py"
   ],
   "conveyor/bench/swe_arms.sh": [
@@ -887,11 +802,7 @@
     "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/lib/fulltest.sh": [
-    "conveyor/tests/metrics.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/tests/metrics.test.sh"
   ],
   "conveyor/lib/pick.sh": [
     "conveyor/tests/metrics.test.sh"
@@ -934,72 +845,8 @@
     ".claude/scripts/__tests__/dashboard-local.test.sh",
     ".claude/scripts/__tests__/dashboard-view.focus.test.mjs"
   ],
-  ".claude/dashboard/parts/rules-prices.js": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  ".claude/dashboard/parts/tests-mutation.js": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
   ".claude/scripts/__tests__/dashboard-cards.test.sh": [
-    ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  ".claude/scripts/__tests__/dashboard-server-time.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  ".claude/scripts/__tests__/dashboard-view.rules-prices.test.mjs": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  ".claude/scripts/__tests__/dashboard-view.timeformat.test.mjs": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "conveyor/tests/mainredproof.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "conveyor/tests/release.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "conveyor/tests/swebenchshow.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "conveyor/tests/testhistory.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "conveyor/tests/viewslive.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    ".claude/scripts/__tests__/dashboard.test.sh"
   ],
   "docs/units.md": [
     ".claude/scripts/__tests__/dashboard.test.sh",
@@ -1007,31 +854,11 @@
   ],
   "hooks/sources.test.tsx": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/foreman/foreman-size.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/foreman/foreman-size.test.sh"
   ],
   "hooks/sources.ts": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/foreman/foreman-size.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "hooks/units.test.tsx": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
-  ],
-  "hooks/units.tsx": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/foreman/foreman-size.test.sh"
   ],
   ".claude/dashboard/head.js": [
     ".claude/scripts/__tests__/dashboard.test.sh"
@@ -1044,11 +871,7 @@
   ],
   "conveyor/foreman/watch-conveyor.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh",
-    "conveyor/foreman/watch-conveyor-prices.test.sh",
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/foreman/watch-conveyor-prices.test.sh"
   ],
   "conveyor/foreman/watch-recordsnewer.test.sh": [
     ".claude/scripts/__tests__/dashboard.test.sh"
@@ -1070,12 +893,6 @@
   ],
   "conveyor/tests/swebenchcheck.test.sh": [
     "conveyor/tests/filedhold.test.sh"
-  ],
-  "conveyor/foreman/watch-retry.test.sh": [
-    "conveyor/tests/port.test.sh",
-    "conveyor/tests/portagain.test.sh",
-    "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
   ],
   "conveyor/tests/lintyes.test.sh": [
     "conveyor/tests/fail.test.sh"
