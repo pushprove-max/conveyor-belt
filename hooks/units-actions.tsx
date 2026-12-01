@@ -76,17 +76,26 @@ export type Ctx = { main: string; fetch: () => Promise<string> }
 type El = any
 
 // The two tabs: the one shown is a filled label, the other its Button (a click, or 1 or 2 while the pane has the
-// focus). The Actions tab's name counts the cards that need you. On one line when both fit the width, else one a line.
+// focus); each is followed by its key in dim text, as an action's button. The Actions tab's name counts the cards that
+// need you (`1 needs you`, `2 need you`). On one line, a space between them, when both fit the width, else one a line.
 export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void) => {
   const { Box, Text, Button } = ui
   const n = snap.needs.length
-  const tabs: [Tab, string, string][] = [['board', 'Board', '1'], ['actions', n ? `Actions · ${n} need you` : 'Actions', '2']]
-  const wide = tabs.reduce((x, [, l]) => x + cols(l) + 5, 0) <= w
+  const tabs: [Tab, string, string][] = [['board', 'Board', '1'], ['actions', n ? `Actions · ${n} ${n === 1 ? 'needs' : 'need'} you` : 'Actions', '2']]
+  // Each tab: `[ label ]` (4 columns more than its label), a space and its key; a space between the two.
+  const wide = tabs.reduce((x, [, l]) => x + 1 + cols(l) + 6, -1) <= w
   return (
     <Box key="tabs" flexDirection={wide ? 'row' : 'column'}>
-      {tabs.map(([t, label, key]) => (t === cur
-        ? <Text key={`tab-${t}`} bold inverse color={C.head}>{` ${label} `}</Text>
-        : <Button key={`tab-${t}`} label={label} hotkey={key} onPress={() => pick(t)} />))}
+      {tabs.map(([t, label, key], i) => (
+        <Box key={`tabrow-${t}`} flexDirection="row">
+          {wide && i ? <Text key="gap"> </Text> : null}
+          {t === cur
+            ? <Text key="tab" bold inverse color={C.head}>{` ${label} `}</Text>
+            : <Button key={`tab-${t}`} label={label} hotkey={key} onPress={() => pick(t)} />}
+          <Text key="sp"> </Text>
+          <Text key="key" dimColor>{key}</Text>
+        </Box>
+      ))}
     </Box>
   )
 }

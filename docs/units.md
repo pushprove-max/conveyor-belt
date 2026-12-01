@@ -260,9 +260,10 @@ A word wider than the pane breaks between whole characters.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The tabs**, under the count band: `Board` and `Actions`. The pane opens on Board in each session. Click a tab, or
-  press `1` (Board) or `2` (Actions) while the pane has the focus. When cards need you, the Actions tab shows how
-  many: `Actions · 2 need you`. When the two tabs do not fit on one line, each goes on a line of its own. Board shows
-  the parts below. Actions shows the [Actions tab](#the-actions-tab).
+  press `1` (Board) or `2` (Actions) while the pane has the focus. Each tab has its key after it in dim text. When
+  cards need you, the Actions tab shows how many: `Actions · 1 needs you`, `Actions · 2 need you`. When the two tabs
+  do not fit on one line, each goes on a line of its own. Board shows the parts below. Actions shows the
+  [Actions tab](#the-actions-tab).
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
@@ -340,7 +341,27 @@ The pane and `/units` write times of day in the form that the Board's **Time** s
 
 ### The Actions tab
 
-The Actions tab has the actions of the Board's Overview, in three parts:
+The Actions tab has the actions of the Board's Overview, in three parts. A blank line comes before the title of each
+part:
+
+```
+[ Board ] 1  Actions · 2 need you  2
+
+CONTROLS
+bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
+every project [ Pause all projects ] a
+
+PUSH AND TESTS · bookstore
+2 landed, not pushed [ Push landed ] l [ Push now ] n
+full test suite [ Run full test suite ] t passed 2h 0m ago
+pull request #2011 · 2 [ Merge the pull request ] g
+
+NEEDS YOU
+#2012 waits for your yes: Fast lane [ Approve ] [ Decline ]
+  a condition or a reason: on the Board
+#2006 blocked failed at Test (step 4 of 6) after 12m
+  [ Retry ] [ Hold ] [ Close ]
+```
 
 - **CONTROLS**: one line for each project of the host file, with its state. The buttons follow the project's
   control mode, as on the Board. A project set to run has `[ Pause after current ]` and `[ Stop now: requeue 3 ]`,

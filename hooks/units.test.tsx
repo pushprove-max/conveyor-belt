@@ -1944,6 +1944,29 @@ const paneLines = async ($: any, bodyColumns: number) => {
 // The lines of the Actions tab from its CONTROLS head to the head after `last`.
 const between = (lines: string[], last: string) => lines.slice(lines.indexOf('CONTROLS'), lines.indexOf(last))
 
+// Bug it catches (issue 2086): tabs that showed no key `1` or `2`, so the keys that switch them were hidden, and an
+// Actions tab with no blank line before a section title, its sections run together.
+test('each tab shows its key, 1 and 2, and a blank line comes before each Actions section title', async ($, on) => {
+  await openActions($, on)
+  const board = await paneLines($, 72)
+  expect(board.filter(l => l.includes('Actions ·')), 'the tab line on the Board tab with two cards that need you').toEqual([' Board  1 [ Actions · 2 need you ] 2'])
+  await key($, '2')
+  const lines = await paneLines($, 72)
+  expect(lines.filter(l => l.includes('Actions ·')), 'the tab line on the Actions tab').toEqual(['[ Board ] 1  Actions · 2 need you  2'])
+  for (const title of ['CONTROLS', 'PUSH AND TESTS · bookstore', 'NEEDS YOU']) {
+    const at = lines.indexOf(title)
+    expect(at > 0 ? lines[at - 1] : `no line ${title}`, `the line before the section title ${title}`).toBe(' ')
+  }
+})
+
+// Bug it catches (issue 2086): the tab read `Actions · 1 need you` for one card.
+test('with one card that needs you the tab reads Actions · 1 needs you', async ($, on) => {
+  const w = world(on, 'main', answer(FULL))
+  await start($, 'main')
+  await w.clock.settle()
+  expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2'])
+})
+
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
 // together at 29 columns drawn on one line there.
 test('at 30 columns each tab is on a line of its own, and below 30 each button', async ($, on) => {
