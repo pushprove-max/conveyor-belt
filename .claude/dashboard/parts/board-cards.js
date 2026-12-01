@@ -412,6 +412,9 @@
     });
     else if (waiting(item)) tags.append(waitingChip(item.waitsFor, item.url, item.waitsOn));
     else if (forced(item)) tags.append(ctx.chip(`Forced past ${item.waitsFor.map(ctx.depRef).join(', ')}`, 'warn'));
+    // Pinned in the order and still in the record's held list (Order first keeps a hold it cannot release): the engine skips it until it is queued.
+    const c = ctl() || {}, is = (n) => String(n) === String(item.issue);
+    if (Array.isArray(c.order) && Array.isArray(c.held) && c.order.some(is) && c.held.some(is)) tags.append(ctx.chip('Pinned, still held', 'warn'));
     // The machine holds this card back (its cap, its load or its free memory): why, with the reading.
     if (col === 'queue' && typeof item.room === 'string' && item.room) tags.append(ctx.chip(item.room, 'warn'));
     // The release limit keeps it off the belt until that release is out or stopped (the snapshot's release: its version).

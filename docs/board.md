@@ -750,7 +750,15 @@ order. If the build machine has other pins, for example a pin set in another tab
 refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue
 again once the Board shows the new pins. **Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
 pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
-**Order first** of an issue that is already first changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
+**Order first** of an issue that is already first and that you do not hold changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
+
+**Order first** also queues each selected issue that only your hold keeps back, as **Queue** does. Conveyor does not
+build a held issue, pinned or not. These holds stay: the hold of a split issue, the hold on an issue that someone
+outside the project opened, and your hold that came back when someone changed the issue after your release. The line
+after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
+the issues that it queued, then puts back the pins. The tag **Pinned, still held** on a row of **All open issues** and
+on a card of **Held and queued issues** shows an issue that has a pin and that you still hold. Conveyor does not build
+it until you queue it.
 
 The other rules save when you change them. A setting changed there shows its new value at once. A value the host
 refuses goes back, with the refusal beside it.

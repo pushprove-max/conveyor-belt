@@ -274,11 +274,11 @@
   // controls are off. The first one refused stops the rest. what: the change in words, for the head. Every one names
   // the project on screen when they were asked for; an answer that comes after another project was picked is not shown.
   // A step is [action, args], or [action, args, saved]: saved(res) is called with the host's answer (post()) once the
-  // host saved that step, whatever the later steps' answers and whichever project is on screen then. undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
+  // host saved that step, whatever the later steps' answers and whichever project is on screen then; the steps it returns, if any, are sent next (Order first: the releases its answer allows). undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
   // last change here. to: the project they are for when it is not the one on screen: an Undo pressed after another
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
-  // built from the pins shown: while a change from the Board is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again).
-  function run(steps, what, done, undo, to, again) {
+  // built from the pins shown: while a change from the Board is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
+  function run(steps, what, done, undo, to, again, told) {
     if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out)) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
@@ -319,7 +319,7 @@
         moves(res.ok ? { at: res.at, rec: res.rec } : { error: `${MOVES[action]}: ${S.ctx.refusal(res.said)}` });
         if (!res.ok) { back(res.said, res.at); tell(`Not done: ${S.ctx.refusal(res.said)}${steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : ''}`, again || null); return false; }
         put({ guessed: false });
-        if (saved) saved(res);
+        const more = saved ? saved(res) : null; if (Array.isArray(more)) steps.splice(i, 0, ...more);  // sent next
         // A model price saved shows at once (pricesSection), its Undo's too. It stands until a snapshot begun at or
         // after the answer (savedShown): the pack is not an input of the snapshot, so one kept from before the change
         // is served for a while after it. It is kept for its project (by repo), whichever project is on screen when
@@ -369,7 +369,7 @@
         undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), pins = isUndo(undo) && undo.some((x) => x[0] === 'order'), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => run(undo, `undid: ${what}`, null, null, repo, shown)), repo) : null;
         lastWrite(what, undo || null, repo, pins ? window.DASH_APP.control.pins(left) : undefined, held);
         if (done && repo === S.d.repo) done();
-        const shown =u && pins ? window.DASH_APP.control.undo(u, repo, left, () => (repo === S.d.repo ? ctl() : (S.kept.get(repo) || {}).ctl || null), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u; tell('Done. Queue forecast updates in about a minute.', shown);  // shown: kept by a refused Undo (again)
+        const shown =u && pins ? window.DASH_APP.control.undo(u, repo, left, () => (repo === S.d.repo ? ctl() : (S.kept.get(repo) || {}).ctl || null), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u; tell((told && told(left)) || 'Done. Queue forecast updates in about a minute.', shown);  // shown: kept by a refused Undo (again)
       }
       return free(ok);
     }, () => { tell('Not done: the host did not answer.'); return free(false); });

@@ -339,6 +339,16 @@
     const mine = new Set(c ? list(c.held) : list(d.open.held).filter((x) => list(x.reasons).some((r) => r && r.kind === 'you')).map((x) => x.issue));
     const q = list(d.queue).map((x) => x.issue), belt = new Set(list(d.onBelt)), blocked = new Set(list(d.blocked).map((x) => x.issue));
     const splitting = new Set(list(d.splitting));
+    const holdOf = (issue) => {
+      const h0 = held.get(issue) || {};
+      const split = splitting.has(issue) || list(h0.umbrella).some((n) => num(n) !== null) || list(h0.sliceCards).some((c) => c && typeof c.card === 'string');
+      // A plain hold (plainHold, read by bulk() only): held by you alone, as Queue would release it. Its you reason is
+      // {kind: "you"} and nothing more: one opened by someone outside the project (outside), one held again after an
+      // edit (changed), one of another shape and one the snapshot does not list yet stay held after Order first. It is
+      // only the snapshot's word: bulk() releases one only when the host's answer to the pin still holds it plainly.
+      const you = list(h0.reasons).find((r) => r && r.kind === 'you');
+      return { split, plainHold: mine.has(issue) && !split && !!you && Object.keys(you).every((key) => key === 'kind') };
+    };
     return d.open.issues.filter((x) => x && num(x.issue) !== null).map((x) => {
       const why = list((held.get(x.issue) || {}).reasons).filter((r) => r && r.kind !== 'you'), k = (kind) => why.find((r) => r.kind === kind);
       const at = q.indexOf(x.issue);
@@ -357,10 +367,8 @@
       else if (at >= 0) state = at < NEXT ? 'next' : 'queued';
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
-      // clear that hold and build nothing, so Queue leaves it out (split).
-      const h0 = held.get(x.issue) || {};
-      const split = splitting.has(x.issue) || list(h0.umbrella).some((n) => num(n) !== null) || list(h0.sliceCards).some((c) => c && typeof c.card === 'string');
-      return Object.assign({}, x, { state, mine: mine.has(x.issue), split, waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
+      // clear that hold and build nothing, so Queue leaves it out (split). holdOf() works out split and plainHold.
+      return Object.assign({}, x, { state, mine: mine.has(x.issue), ...holdOf(x.issue), waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
     });
   }
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}` : STATES.find(([k]) => k === x.state)[1]);
@@ -389,23 +397,54 @@
   }
   // The pinned order with these issues first, ahead of the pins already there.
   const pinnedFirst = (ns) => ns.concat(list((ctl() || {}).order).map(String).filter((n) => !ns.includes(n)));
+  // The steps [action, <at most RELEASE_MAX of ns>] that act on ns, as the host takes them (hold, release, unpin).
+  const batches = (action, ns) => {
+    const out = [];
+    for (let i = 0; i < ns.length; i += RELEASE_MAX) out.push([action, ns.slice(i, i + RELEASE_MAX)]);
+    return out;
+  };
+  // The record's held issues as text, or null when the record has no held list it can read.
+  const heldIn = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.held) ? rec.held.map(String) : null);
   function bulk(action, xs) {
-    const ns = xs.map((x) => String(x.issue)), steps = [];
+    const ns = xs.map((x) => String(x.issue)), steps = [], orderUndo = [];
     const was = list((ctl() || {}).order).map(String), to = action === 'order' ? pinnedFirst(ns) : [];
-    if (action === 'hold' || action === 'release') for (let i = 0; i < ns.length; i += RELEASE_MAX) steps.push([action, ns.slice(i, i + RELEASE_MAX)]);
+    if (action === 'hold' || action === 'release') steps.push(...batches(action, ns));
     else if (action === 'retry') ns.forEach((n) => steps.push(['retry', [n]]));
     // Order first names the pins it was worked out from (--was), as the Board's orders do (panels/board.js send).
-    else steps.push(['order', ['--was', JSON.stringify(was)].concat(to)]);
+    // Then it releases each issue only you hold, RELEASE_MAX a request, after the pin, as a drag onto the queue does
+    // (dropOnQueue, panels/board.js): the engine skips a held issue, pinned or not. Which ones comes from the host's
+    // answer to the pin, not from the snapshot shown: an issue the snapshot shows as a plain hold (plainHold) is
+    // released only when that record still holds it and has not held it again after an edit (released.<n>.changed).
+    // Any other hold stays, and its Undo holds again the ones released.
+    else {
+      steps.push(['order', ['--was', JSON.stringify(was)].concat(to), (res) => {
+        const held = heldIn(res.rec) || [], rel = res.rec && res.rec.released && typeof res.rec.released === 'object' ? res.rec.released : {};
+        const changed = (n) => rel[n] && typeof rel[n] === 'object' && rel[n].changed != null;
+        const frees = batches('release', xs.filter((x) => x.plainHold && held.includes(String(x.issue)) && !changed(String(x.issue))).map((x) => String(x.issue)));
+        orderUndo.unshift(...frees.map(([, args]) => ['hold', args]));
+        return frees;
+      }]);
+    }
+    // The line after Order first: how many of its issues the host's last record still holds (none, or no record:
+    // the forecast line).
+    const told = action !== 'order' ? null : (rec) => {
+      const held = heldIn(rec), still = held ? ns.filter((n) => held.includes(n)).length : 0;
+      return still === 1 ? 'Done. 1 pinned issue is still held: Queue it to build it.'
+        : still ? `Done. ${still} pinned issues are still held: Queue them to build them.` : null;
+    };
     const said = { hold: 'held', release: 'queued', retry: 'retried', order: 'pinned first' }[action];
     // Hold and Queue undo each other, and Order first undoes as orderBack works it out when sent; a retry is not undone.
-    // Order first moves only the issues after the pins it leaves in place at the top: one already there is not moved,
-    // and with none moved there is nothing to undo.
+    // Order first moves only the issues after the pins it leaves in place at the top: one already there is not moved.
+    // Its Undo holds again the issues it released, then puts the pins back; with none moved and none released there is
+    // nothing to undo.
     let top = 0;
     while (top < to.length && to[top] === was[top]) top += 1;
     const moved = ns.filter((n) => to.indexOf(n) >= top);
+    // orderUndo gets its holds when the host answers the pin, before run() keeps it as the Undo: empty then, no Undo.
+    if (moved.length) orderUndo.push(['order-back', [JSON.stringify(was), JSON.stringify(moved)]]);
     const back = action === 'hold' || action === 'release' ? steps.map(([a, args]) => [a === 'hold' ? 'release' : 'hold', args])
-      : action === 'order' && moved.length ? [['order-back', [JSON.stringify(was), JSON.stringify(moved)]]] : null;
-    run(steps, `${said} ${plural(ns.length, 'issue', 'issues')}`, () => { S.picked.clear(); }, back);
+      : action === 'order' ? orderUndo : null;
+    run(steps, `${said} ${plural(ns.length, 'issue', 'issues')}`, () => { S.picked.clear(); }, back, undefined, undefined, told);
   }
   // The Undo of Order first, ['order-back', [<the pins before it>, <the issues it moved>]], each a JSON list of
   // issue numbers or card ids, kept as the last change here: run() turns it into the steps to send from the newest pins
@@ -428,7 +467,7 @@
       if (!was || !ns || !ns.length) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
       const now = list((ctl() || {}).order).map(String);
       if (ns.some((n) => was.includes(n))) out.push(['order', ['--was', JSON.stringify(now)].concat(window.DASH_APP.control.back(was, ns, now))]);
-      else for (let i = 0; i < ns.length; i += RELEASE_MAX) out.push(['unpin', ns.slice(i, i + RELEASE_MAX)]);
+      else out.push(...batches('unpin', ns));
     }
     return out;
   }
@@ -451,6 +490,9 @@
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
     li.append(age, S.ctx.chip(stateWord(x), { blocked: 'bad', you: 'warn', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet'));
+    // Pinned in the order and still in the record's held list: the engine skips it until it is queued.
+    const c = ctl() || {}, is = (n) => String(n) === String(x.issue);
+    if (list(c.order).some(is) && list(c.held).some(is)) li.append(S.ctx.chip('Pinned, still held', 'warn'));
     const m = moveOf(x.issue);
     if (m) { if (!m.error) li.classList.add('is-pending'); li.append(moveNote(m)); }
     return li;
