@@ -15,6 +15,10 @@ trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT # u+w: the installs are read-only
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
 # failed), no case runs.
 . "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
+# The engine folder and its HEAD, read once per run: each engine a case starts from this folder takes its commit (RAN,
+# lib/paths.sh) from these and starts no git for it (herehead.test.sh). No case commits to this checkout (the fence).
+CONVEYOR_HERE_HEAD=$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null) || CONVEYOR_HERE_HEAD=''
+export CONVEYOR_HERE_DIR=$SRC CONVEYOR_HERE_HEAD
 # The machine's test slots (lib/slots.sh), which each case takes one of (the runner; run_case): the pool of the
 # runner's own host file (the machine's, or the testSlotsDir it names) and this run's home slot, read before the
 # cases' environment below names a host file of their own. A loop a case runs is told the case's slot
