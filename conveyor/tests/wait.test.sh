@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the tests' own wait for a condition (wait.sh), which every case uses in place of a set pause.
+# Engine cases: the tests' own wait for a condition (wait.sh), which every case uses in place of a set pause, and the
+# event barriers a case waits on in place of a poll (ev_signal and ev_wait, lib.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -161,4 +162,104 @@ t_casessidelast() {
   for n in 8 f; do eval "side_$n() { side_case $n; }"; done
   cases_side side_ 8 f; rc=$?
   [ "$rc" = 1 ] || fail "cases_side side_ 8 f returned $rc, not 1, when case f failed"
+}
+
+# Bugs (event barriers, lib.sh): ev_wait goes on before the background process calls ev_signal, or without reading the
+# signal; it does not wake when that process does; a signal sent while no ev_wait runs is lost, or taken by two of
+# them; a signal sent before the first ev_wait of its name is lost; once the ev folder is made anew, ev_wait reads the
+# old pipe it kept, or a plain file at the pipe's path.
+t_evsignal() {
+  local d=$T/$CASE b rc; mkdir -p "$d"
+  # The background process sends `go` only once the case has sent it `start` and its own ev_wait hold 0.5 has ended,
+  # and marks the time it does: an ev_wait go that does not block goes on before the mark is there. Once that process
+  # has ended, its signal is in the pipe unless ev_wait go took it: one that returned without a read leaves it there
+  # for the next ev_wait go.
+  ( ev_wait start 30 && { ev_wait hold 0.5 2> /dev/null; : > "$d/sent"; ev_signal go; } ) 2> "$d/b.err" & b=$!
+  ev_signal start
+  ev_wait go 30 || fail "ev_wait go 30 failed though the background process sent go: $(cat "$d/b.err")"
+  [ -e "$d/sent" ] || fail "ev_wait go 30 went on before the background process sent go"
+  wait "$b" || fail "the background process of ev_wait start 30 and ev_signal go failed: $(cat "$d/b.err")"
+  ev_wait go 0.2 2> /dev/null; rc=$?
+  [ "$rc" = 1 ] || fail "ev_wait go 0.2 after the one signal go returned $rc, not 1: the first ev_wait go did not read it"
+  # The case's ev folder made anew after this shell's ev_wait go opened its pipe: ev_wait go opens the new pipe, not
+  # the kept one that no ev_signal can reach; a plain file in place of the pipe is refused.
+  rm -rf "$T/$CASE/ev"
+  ( ev_signal go ) 2> "$d/new.err" & b=$!
+  ev_wait go 5 || { kill "$b" 2> /dev/null; fail "ev_wait go 5 did not take the signal sent to the pipe made anew: $(cat "$d/new.err")"; }
+  wait "$b" || fail "ev_signal go to the pipe made anew failed: $(cat "$d/new.err")"
+  rm -f "$T/$CASE/ev/go"; : > "$T/$CASE/ev/go"
+  ev_wait go 1 2> "$d/f.err"; rc=$?
+  [ "$rc" = 2 ] && grep -q "is not a named pipe" "$d/f.err" || fail "ev_wait go 1 with a plain file in place of its kept pipe returned $rc, not 2: $(cat "$d/f.err")"
+  # Two signals sent before and while the case waits: two ev_waits take one each, and a third has none.
+  ( ev_signal two && ev_signal two ) 2> "$d/two.err" & b=$!
+  ev_wait two 30 || fail "the first ev_wait two 30 did not take the first of two signals: $(cat "$d/two.err")"
+  wait "$b" || fail "the background process of two ev_signal two failed: $(cat "$d/two.err")"
+  ev_wait two 30 || fail "the second ev_wait two 30 lost the signal sent while no ev_wait ran"
+  ev_wait two 0.2 2> /dev/null; rc=$?
+  [ "$rc" = 1 ] || fail "a third ev_wait two 0.2 after two signals returned $rc, not 1: a signal was taken twice"
+}
+# Bugs: ev_wait has no ceiling, so a signal that never comes hangs the case; at its ceiling it does not say which event
+# it waited for; with no ceiling given, it does not wait WAIT_CEILING seconds; it waits by a sleep poll or spins; it takes a name that leaves the case's ev folder, or a ceiling of 0,
+# for which `read -t` takes no signal.
+t_evtimeout() {
+  local d=$T/$CASE rc a; mkdir -p "$d"
+  # A sleep the wait calls, as a function or by `command sleep` (the one first on PATH), marks that it polled; the
+  # subshell keeps that sleep from the rest of the case.
+  mkdir -p "$d/bin"; printf '#!/usr/bin/env bash\n: > "%s/slept"\n' "$d" > "$d/bin/sleep"; chmod +x "$d/bin/sleep"
+  ( sleep() { : > "$d/slept"; }; PATH=$d/bin:$PATH; TIMEFORMAT='%R %U %S'
+    { time { ev_wait none 0.5 2> "$d/err"; echo $? > "$d/rc"; }; } 2> "$d/time" )
+  [ "$(cat "$d/rc")" = 1 ] || fail "ev_wait none 0.5 with no signal returned $(cat "$d/rc"), not 1: $(cat "$d/err")"
+  grep -q "no ev_signal none within 0.5 s" "$d/err" || fail "ev_wait none 0.5 did not name the event and its ceiling: $(cat "$d/err")"
+  [ ! -e "$d/slept" ] || fail "ev_wait none 0.5 called sleep: it polled"
+  read -r a < "$d/time"
+  awk -v t="$a" 'BEGIN { split(t, x, " "); exit !(x[1] >= 0.5 && x[2] + x[3] < 0.2) }' \
+    || fail "ev_wait none 0.5 did not wait 0.5 s at about 0% CPU (real, user and system seconds): $a"
+  # With no ceiling given, ev_wait waits WAIT_CEILING seconds.
+  WAIT_CEILING=0.3 ev_wait none 2> "$d/err"; rc=$?
+  [ "$rc" = 1 ] && grep -q "no ev_signal none within 0.3 s" "$d/err" || fail "WAIT_CEILING=0.3 ev_wait none returned $rc, not 1 at 0.3 s: $(cat "$d/err")"
+  for a in '' ../x 'a b' .; do
+    ev_wait "$a" 1 2> "$d/name.err"; rc=$?
+    [ "$rc" = 2 ] && grep -q "is not letters" "$d/name.err" || fail "ev_wait '$a' 1 returned $rc, not 2 with the name refused: $(cat "$d/name.err")"
+    ev_signal "$a" 2> "$d/name.err"; rc=$?
+    [ "$rc" = 2 ] || fail "ev_signal '$a' returned $rc, not 2: $(cat "$d/name.err")"
+  done
+  for a in 0 0.0 -1 x 1s; do
+    ev_wait none "$a" 2> "$d/t.err"; rc=$?
+    [ "$rc" = 2 ] && grep -q "is not a number of seconds" "$d/t.err" || fail "ev_wait none '$a' returned $rc, not 2 with the ceiling refused: $(cat "$d/t.err")"
+  done
+  # A file at the pipe's path that is not a pipe is refused, never read as one.
+  : > "$T/$CASE/ev/file"
+  ev_wait file 1 2> "$d/f.err"; rc=$?
+  [ "$rc" = 2 ] && grep -q "is not a named pipe" "$d/f.err" || fail "ev_wait file 1 on a plain file returned $rc, not 2: $(cat "$d/f.err")"
+}
+# Bugs (the virtual clock, lib.sh): clock() (lib/control.sh) does not print the time CONVEYOR_NOW sets; clock_advance
+# waits the seconds out, or moves the clock by another amount, or leaves CONVEYOR_NOW out of the environment, so clock()
+# (a jq that reads $ENV) does not see it; a second advance starts from the first one's start; a number with a leading 0
+# is read as octal; seconds or a CONVEYOR_NOW that are not whole move the clock to a time no case set.
+t_clockadvance() {
+  local d=$T/$CASE; mkdir -p "$d"
+  ( eval "$(grep '^clock() {' "$SRC/lib/control.sh")"; declare -F clock > /dev/null || fail "clock() could not be read from lib/control.sh"
+    local s e a rc n
+    export CONVEYOR_NOW=1700000000
+    [ "$(clock)" = 2023-11-14T22:13:20Z ] || fail "clock with CONVEYOR_NOW=1700000000 printed $(clock), not 2023-11-14T22:13:20Z"
+    s=$EPOCHREALTIME; clock_advance 60 2> "$d/err" || fail "clock_advance 60 failed: $(cat "$d/err")"; e=$EPOCHREALTIME
+    [ "$CONVEYOR_NOW" = 1700000060 ] && [ "$(clock)" = 2023-11-14T22:14:20Z ] \
+      || fail "clock_advance 60 from 1700000000 left CONVEYOR_NOW $CONVEYOR_NOW and clock $(clock), not 1700000060 and 2023-11-14T22:14:20Z"
+    awk -v s="$s" -v e="$e" 'BEGIN { exit !(e - s < 0.5) }' || fail "clock_advance 60 took $s to $e of wall time: it waited"
+    clock_advance 30; clock_advance 08
+    [ "$CONVEYOR_NOW" = 1700000098 ] || fail "clock_advance 30 then 08 from 1700000060 left CONVEYOR_NOW $CONVEYOR_NOW, not 1700000098"
+    # Unset, the clock starts at now, and clock() sees the variable clock_advance sets.
+    unset CONVEYOR_NOW; n=$(date +%s); clock_advance 60
+    [ "$CONVEYOR_NOW" -ge $((n + 60)) ] && [ "$CONVEYOR_NOW" -le $((n + 62)) ] || fail "clock_advance 60 with CONVEYOR_NOW unset at $n set it to ${CONVEYOR_NOW:-nothing}"
+    [ "$(clock)" = "$(jq -rn --argjson n "$CONVEYOR_NOW" '$n | todate')" ] || fail "clock printed $(clock) after clock_advance 60 set CONVEYOR_NOW $CONVEYOR_NOW unset: it was not exported"
+    for a in '' 1.5 -3 x 1s '1 2'; do
+      CONVEYOR_NOW=1700000000; clock_advance "$a" 2> "$d/err"; rc=$?
+      [ "$rc" = 2 ] && [ "$CONVEYOR_NOW" = 1700000000 ] && grep -q "must be whole seconds" "$d/err" \
+        || fail "clock_advance '$a' from 1700000000 returned $rc and left CONVEYOR_NOW $CONVEYOR_NOW, not 2 and 1700000000: $(cat "$d/err")"
+    done
+    for a in abc 1.5 -3; do
+      CONVEYOR_NOW=$a; clock_advance 60 2> "$d/err"; rc=$?
+      [ "$rc" = 2 ] && [ "$CONVEYOR_NOW" = "$a" ] && grep -q "CONVEYOR_NOW '$a'" "$d/err" \
+        || fail "clock_advance 60 from CONVEYOR_NOW '$a' returned $rc and left it $CONVEYOR_NOW, not 2 with it kept: $(cat "$d/err")"
+    done ) || exit 1
 }

@@ -124,6 +124,23 @@ AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 st() { jq -r "$1" "$ST/cards.jsonl"; }
+# Event barriers, with no poll: ev_signal <name> writes a line to the pipe $T/$CASE/ev/<name>; ev_wait <name> [<seconds>]
+# takes one, blocked in `read -t` at 0% CPU, or at its ceiling (else WAIT_CEILING, 120) names the event and returns 1.
+# A shell's first ev_wait of a name keeps its pipe open until that shell ends: a signal is kept for its next ev_wait; with
+# no shell, it waits for an ev_wait. A name not of [A-Za-z0-9_-], or a ceiling not over 0 (`read -t 0` takes none): 2.
+declare -gA EV_FD=() # each pipe ev_wait keeps open, by its path
+ev_pipe() { # <name>: sets the caller's evp to that pipe, made when no process has
+  [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || { echo "ev: the event name '$1' is not letters, digits, _ and -" >&2; return 2; }
+  evp=$T/$CASE/ev/$1; mkdir -p "${evp%/*}" && { [ -p "$evp" ] || mkfifo "$evp" 2>/dev/null || [ -p "$evp" ]; } \
+    || { echo "ev: $evp is not a named pipe and could not be made one" >&2; return 2; }; }
+ev_signal() { local evp; ev_pipe "$1" && echo "$1" > "$evp"; }
+ev_wait() { local evp fd t=${2:-${WAIT_CEILING:-120}} # a kept pipe no longer at its path (the folder made anew) is opened again
+  [[ $t =~ ^[0-9]*\.?[0-9]+$ && $t =~ [1-9] ]] || { echo "ev_wait: the ceiling '$t' of $1 is not a number of seconds over 0" >&2; return 2; }
+  ev_pipe "$1" || return; fd=${EV_FD[$evp]:-}
+  [ -n "$fd" ] && [ "/dev/fd/$fd" -ef "$evp" ] || { [ -z "$fd" ] || exec {fd}<&-; exec {fd}<> "$evp" || return 2; EV_FD[$evp]=$fd; }
+  read -r -t "$t" -u "$fd" _ || { echo "ev_wait: no ev_signal $1 within $t s ($evp)" >&2; return 1; }; }
+# The virtual clock: clock_advance <sec> moves CONVEYOR_NOW (what clock() in lib/control.sh reads) on by <sec> whole seconds at once, with no wait; unset or empty, it starts at now. Seconds or a CONVEYOR_NOW that are not whole: 2.
+clock_advance() { [[ $1 =~ ^[0-9]+$ && ${CONVEYOR_NOW:-0} =~ ^[0-9]+$ ]] || { echo "clock_advance: '$1' s on from CONVEYOR_NOW '${CONVEYOR_NOW:-}': each must be whole seconds" >&2; return 2; }; export CONVEYOR_NOW=$((10#${CONVEYOR_NOW:-$(date +%s)} + 10#$1)); }
 # Fails naming each line of the records file the record check (jq/check.jq) refuses, with the field it refused. A case
 # that proves a writer's line checks calls this, not `loop check`: that sets a refused line aside and still exits 0.
 recok() { # <records file> <what wrote them>
@@ -369,21 +386,14 @@ conflicted() {
   OUTCOME=$(cat "$T/$CASE/outcome" 2>/dev/null)
   [ "$RC" = 0 ] || fail "landconflict could not be called on #$1, or the commands after it failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
-
 setup() { # <issues json>: a fresh main repo, the three stubs, one billing and one prism ruling
   export R=$T/$CASE/main STUB=$T/$CASE/stub ST
-  local sp sj gc og ou=$'\turl = ../origin\n'
   # The fixture of this run (fixture, below), copied whole in one cp: main, with its per-file test links committed and
   # its state seeded, the stubs and origin. Merged into what the case may have made there before. Setup starts no git
   # and no jq (setupspawn.test.sh): each was a process start in every one of thousands of cases.
   mkdir -p "$T/$CASE" && cp -a "$FIXTURE/main" "$FIXTURE/stub" "$FIXTURE/origin" "$T/$CASE/" \
     || fail "the run's fixture could not be copied into the case's folder"
-  # Main's origin, ../origin in the fixture, named by its whole path in main's git config, as a quoted git config
-  # value: git takes a relative URL from the folder it runs in, and the engine pushes from worktrees elsewhere (the
-  # push worktree, a lanesDir lane), where ../origin is no repo.
-  og=$T/$CASE/origin; og=${og//\\/\\\\}; og=${og//\"/\\\"}
-  { IFS= read -r -d '' gc < "$R/.git/config"; [[ $gc == *"$ou"* ]]; } || fail "main's git config $R/.git/config names no origin at ../origin"
-  printf %s "${gc/"$ou"/$'\turl = "'"$og"$'"\n'}" > "$R/.git/config" || fail "main's origin could not be set to $T/$CASE/origin"
+  caseown
   # The state folder, as every reader finds it: with no host file (a case writes one into its own folder before
   # setup, if any), it is the checkout's conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the
   # engine cost each case 0.08 s. With one, the seeded state moves to the folder the engine names.
@@ -393,11 +403,22 @@ setup() { # <issues json>: a fresh main repo, the three stubs, one billing and o
     [ "$ST" = "$R/conveyor/state" ] || { mkdir -p "$ST" && cp -a "$R/conveyor/state/." "$ST/" && rm -rf "$R/conveyor/state"; } \
       || fail "the fixture's state could not be moved to $ST, the state folder of the case's host file"
   fi
+  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
+}
+# Main's origin and pack made the case's own, in a copy of the fixture (setup) or of a checkpoint (ckpt, tests/ckpt.sh)
+# in $T/$CASE, which names origin as ../origin and has no pack of its own. Starts no git and no jq (setupspawn.test.sh).
+caseown() {
+  local sp sj gc og ou=$'\turl = ../origin\n'
+  # Main's origin, ../origin in the fixture, named by its whole path in main's git config, as a quoted git config
+  # value: git takes a relative URL from the folder it runs in, and the engine pushes from worktrees elsewhere (the
+  # push worktree, a lanesDir lane), where ../origin is no repo.
+  og=$T/$CASE/origin; og=${og//\\/\\\\}; og=${og//\"/\\\"}
+  { IFS= read -r -d '' gc < "$R/.git/config"; [[ $gc == *"$ou"* ]]; } || fail "main's git config $R/.git/config names no origin at ../origin"
+  printf %s "${gc/"$ou"/$'\turl = "'"$og"$'"\n'}" > "$R/.git/config" || fail "main's origin could not be set to $T/$CASE/origin"
   # The pack (fixture): its __STUB__ is the case's stub folder, as a JSON string's text (jsonstr, its quotes off).
   { IFS= read -r -d '' sp < "$FIXTURE/project.json.tmpl"; [ -n "$sp" ]; } || fail "the fixture's pack $FIXTURE/project.json.tmpl could not be read"
   jsonstr sj "$STUB"; sj=${sj:1:${#sj}-2}
   printf %s "${sp//__STUB__/"$sj"}" > "$R/.conveyor/project.json" || fail "the case's pack could not be written"
-  echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
 }
 # The per-file fixture, every case's, made once a run in $FIXTURE (fixture(); a case may call it again with $R and
 # $STUB set), as a card runs each test file alone (tests(), lib/testrun.sh): main commits
@@ -481,6 +502,9 @@ template() { # <name> <make>
   ln -s "${b##*/}" "$t" 2>/dev/null || rm -rf "$b"
   [ -e "$t" ]
 }
+# The stage checkpoints (ckpt_after_build, ckpt_after_nogo, ckpt_ready_to_land, ckpt_blocked_kept), templates made by
+# the first case that copies one (ckpt): a run with no such case makes none.
+. "$SRC/tests/ckpt.sh"
 issue() { # <number> <created> <label>...: an open issue as asked() gives it, opened by the owner
   local n=$1 d=$2; shift 2
   jq -cn --argjson n "$n" --arg d "$d" '{number:$n,title:"title \($n)",body:"body of \($n)",milestone:null,createdAt:$d,labels:($ARGS.positional|map({name:.})),authorAssociation:"OWNER"}' --args "$@"
@@ -489,7 +513,6 @@ landed() { # <issue> [follow-ups json]: the landed line of an earlier card for t
   jq -cn --argjson n "$1" --argjson f "${2:-null}" '{card:"c0-\($n)",issue:$n,step:"landed",time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"abc",reason:"",product:false}
     + if $f then {leftover:true,followups:$f} else {} end'
 }
-
 # <text> as a JSON string, quotes and all, in bash alone: run_case writes a record for each of thousands of cases, and a
 # jq for each was one process start more for every case. Backslash and quote first, then each control character as
 # \uXXXX (a bash string holds no NUL). Set in <variable>, so no subshell is started either.

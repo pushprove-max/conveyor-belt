@@ -82,7 +82,39 @@ filing 'grep "$(gh issue create --title y --body-file b.md)" some/file'
 filing "bash -c 'gh issue create --title y --body-file b.md'"
 }
 
-cases=(edit api search)
+# #2117: an edit of a comment with an inline body that holds a code span, a `$`, a `;` and a new line files no issue.
+# Bug caught: a gh api flag value with a space was not read, and the command was cut at the `;` and the new line in
+# the quote, so the backtick or `$` in the body was taken for an expansion and the edit was refused as an issue with
+# no Benefit line. A post of the same body to the issues list is still refused for its missing Benefit line.
+t_comment() {
+case_ comment
+allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body='The \`Depends\` line let #2057 build; it costs \$5.
+It stays.'"
+allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"Depends on #2056; it stays.\""
+# Bug caught (follow-up F1 of #2117): a backslash in a double-quoted body was not read, so an escaped code span or `$`,
+# which bash sends as text, was taken for an expansion and the edit was refused for a missing Benefit line.
+allowed "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"The \\\`Depends\\\` line costs \\\$5.\""
+# An escaped backslash ends its escape: the `$(` after it still runs, so the command still files.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\\\\$(gh issue create -t y --body-file b.md)\""
+# Bug caught (review E1): the hook decodes %5C to a backslash, which bash does not, so the `$(` after it was read as
+# escaped text and the edit was let through while bash runs the filing in it.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"%5C\$(gh issue create -t y --body-file b.md)\""
+# Bug caught (review E1 again): a \ before the %5C, which bash keeps as text, paired with the backslashes the hook
+# decoded it to, so the last of them was read as escaping the `$(`; a \x5c after a \ did the same.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\%5C\$(gh issue create -t y --body-file b.md)\""
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\\\\x5c\$(gh issue create -t y --body-file b.md)\""
+# Bug caught: a %27 on each side was decoded to single quotes, so the `$(` between them was read as quoted text.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=%27\$(gh issue create -t y --body-file b.md)%27"
+local c="gh api repos/o/n/issues -f title=x -f body='The \`Depends\` line let #2057 build; it costs \$5.'"
+out=$(hook "$c")
+jq -e '.hookSpecificOutput.permissionDecision == "deny" and (.hookSpecificOutput.permissionDecisionReason | startswith("Not run: each issue you file needs a line \"Benefit:"))' <<<"$out" >/dev/null \
+  || fail "a post to the issues list with no Benefit line was not refused for it; command: $c; output: $out"
+# A command substitution in a double-quoted body runs, and a `;` after the quote ends the edit: both still file.
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"\$(gh issue create -t y --body-file b.md)\""
+filing "gh api -X PATCH repos/o/n/issues/comments/9 -f body=\"it's\"; gh issue create -t y --body-file b.md; x=\"it's\""
+}
+
+cases=(edit api search comment)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
