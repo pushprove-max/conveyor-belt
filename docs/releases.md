@@ -156,12 +156,16 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    wrote. In this repository the command is
    `.conveyor/coverage.sh`, and the map is `.conveyor/coverage.jsonl`.
 
-   When the last release tag holds a map, the command gets the commit of that tag. On this machine it also gets the
-   test results cache, which lists the files that each test file read. `.conveyor/coverage.sh` then traces again
-   only the tests that a change since that map can
+   When the last release tag holds a map, the command gets the commit of that tag. It also gets the test results
+   cache of this machine, which lists the files that each test file read. On a box over ssh or a devbox, Conveyor
+   sends the cache to the box first, but only when the cache is a readable file that is not empty. When the cache is
+   missing, empty or not readable, Conveyor sends nothing and writes no line about it in the release log. The command
+   on the box then gets no cache, and the output of `.conveyor/coverage.sh` says that no inputs record is given. When
+   the send fails, the release log says so, and the command gets no cache. `.conveyor/coverage.sh` then traces again only the
+   tests that a change since that map can
    affect, and keeps the other rows of that map. A test runs again when it is new, when a function it ran changed,
    when its test file changed, or when it read a changed file that the map does not trace. A test that the cache
-   lists no files for also runs again, and on a box over ssh or a devbox that is each test. The command makes the
+   lists no files for also runs again. With no cache, each test runs again. The command makes the
    whole map when no release tag holds a map, and on each 5th release, counted by the release tags. The output says
    which form runs. You can run the same form by hand: `bash .conveyor/coverage.sh --since <commit> [--inputs <file>]`.
 5. Ask the owner for a yes in chat. After the yes, run `conveyor.sh release <version>` in the main checkout, on `main`.

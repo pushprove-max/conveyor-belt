@@ -447,13 +447,19 @@ hosttests() { # <worktree> <field> [alone]
 # brings back no map. The command's output goes to <out>, and its process group to wt.pid, as the suite's, so
 # `release-run stop` stops it there (HOSTKILL). The map <file> is then brought back to <worktree>/<file>, whole or not
 # at all. Its exit is the command's (on a devbox, 1 for any but 0), and 124 when it runs past the time limit of a run
-# here (testTimeout).
-hostmap() { # <worktree> <command> <file> <out>
-  local rc lim=${TEST_TIMEOUT:-} q m=$$.$RANDOM.$RANDOM
+# here (testTimeout). With <inputs> (issue 2073: the test results cache, relcov()), that file is first sent to
+# $D/in/testpasses.tsv there, as the suite's files reach $D/in (hostin()), and the command gets
+# CONVEYOR_COVERAGE_INPUTS=<that path>; a send that fails is said in the output, and the command runs with none.
+hostmap() { # <worktree> <command> <file> <out> [inputs]
+  local rc lim=${TEST_TIMEOUT:-} q m=$$.$RANDOM.$RANDOM e='' o
   [[ $lim =~ ^[1-9][0-9]*$ ]] || lim=3600
   hoststep map
   q=$(hostq "$3")
-  hostssh "$SH_D"'; cd "$D/wt" && rm -f -- '"$q"' && echo '"$m"' > ../wt.map-ran && { S=$(command -v setsid || :); $S bash -c '"$(hostq "$2")"' < /dev/null 2>&1 & echo $! > ../wt.pid; wait $!; }' "$lim" < /dev/null > "$4" 2>&1; rc=$?
+  if [ -n "${5:-}" ]; then
+    if o=$(hostin "$SH_D"'; mkdir -p "$D/in" && cat > "$D/in/testpasses.tsv"' 60 < "$5" 2>&1); then e='export CONVEYOR_COVERAGE_INPUTS="$D/in/testpasses.tsv" && '
+    else echo "conveyor: the test results cache could not be sent to $SH_NAME, so the map is made with no inputs record: $(grep . <<<"$o" | tail -n 1)"; fi
+  fi
+  hostssh "$SH_D"'; cd "$D/wt" && rm -f -- '"$q"' && echo '"$m"' > ../wt.map-ran && '"$e"'{ S=$(command -v setsid || :); $S bash -c '"$(hostq "$2")"' < /dev/null 2>&1 & echo $! > ../wt.pid; wait $!; }' "$lim" < /dev/null > "$4" 2>&1; rc=$?
   mkdir -p "$(dirname "$1/$3")" && hostssh "$SH_D"'; [ "$(cat "$D/wt.map-ran" 2>/dev/null)" = '"$m"' ] && cat -- "$D/wt/"'"$q" 300 < /dev/null > "$1/$3" 2>/dev/null || rm -f "$1/$3"
   return $rc
 }

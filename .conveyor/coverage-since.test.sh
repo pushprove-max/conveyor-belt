@@ -72,6 +72,17 @@ o1=$(unitno one) o6=$(jq -s '[.[] | .unit // empty] | max' "$M") oi=$(unitno idl
 # nums: each unit's and test file's number in the map, `u <case>=<n>` and `t <path>=<n>`, sorted.
 nums() { jq -r 'if has("unit") then "u \(.case // "")=\(.unit)" elif has("path") then "t \(.path)=\(.testfile)" else empty end' "$M" | LC_ALL=C sort; }
 n0=$(nums)
+# Issue 2073: on a box over ssh or a devbox the map's command is given no option, only the environment hostmap() sets
+# there: CONVEYOR_COVERAGE_SINCE, and CONVEYOR_COVERAGE_INPUTS at the box's copy of the test results cache
+# (<run folder>/in/testpasses.tsv). Bug it catches: a map run there kept no unit's rows, so each release traced every
+# unit. With no change since C0, it keeps each unit but norec, which has no record line; the map is then put back as C0 holds it.
+mkdir -p "$T/box/in" && cp "$T/rec" "$T/box/in/testpasses.tsv"
+ran=$(CONVEYOR_COVERAGE_SINCE=$C0 CONVEYOR_COVERAGE_INPUTS=$T/box/in/testpasses.tsv cov)
+kept=$(sed -n 's/^coverage\.sh: the rows of \([0-9]*\) of \([0-9]*\) units are kept from the map at .*/\1 \2/p' "$T/out")
+[ "$(cat "$T/rc")" = 0 ] && [ "${kept%% *}" -gt 0 ] 2>/dev/null && [ "$ran" = "norec" ] \
+  && ok "the box's form (environment only, the record at in/testpasses.tsv) keeps the rows of ${kept/ / of } units" \
+  || no "with CONVEYOR_COVERAGE_INPUTS=$T/box/in/testpasses.tsv, kept '$kept', traced '$ran' (exit $(cat "$T/rc")), not 'norec': $(cat "$T/out")"
+git -C "$R" checkout -q "$C0" -- .conveyor/coverage.jsonl || no "the map at C0 could not be put back"
 
 # Step 1: fb's body changes, data.txt changes (b.test.sh's last record line names it), d.test.sh is deleted, and
 # c.test.sh adds t_new.
