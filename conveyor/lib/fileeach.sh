@@ -54,14 +54,19 @@
 # starts, and each other file still running is ended then, not once the failed file has ended. The file that made it
 # is not ended: it ends on its own, and its exit and output say what failed. A run so stopped fails, though that file
 # then passes, as files were not run.
+# With CONVEYOR_TEST_POOLCMD, the pack's test.poolCommand (side only: filecmd() files), the files run through that
+# command's persistent workers in place of the command each (fe_pool, below), with the same output, log lines, time
+# limits, fast stop and end; a run of a list's `fail` lines (one) runs each file alone with the command it is given.
 fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]
-  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red=''
+  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc=''
   local -A job=()
   local -a fs=("${@:6}") ex=() fn=() fsec=()
   echo "TESTRUN files=${#fs[@]}" >> "$l"
   [ "$1" != side ] || [ "${CONVEYOR_TEST_FAILFAST:-}" != 1 ] || fast=1
+  [ "$1" != side ] || pc=${CONVEYOR_TEST_POOLCMD:-} # one (a run of a list's `fail` lines) runs each file alone
   # shellcheck source=/dev/null
   if [ "$1" = side ] && [ -n "${CONVEYOR_TEST_SLOTS:-}" ] && . "$CONVEYOR_TEST_SLOTS" && slot_pool; then sl=1; mkdir -p "$o" || exit 1; fi
+  [ -z "$pc" ] || mkdir -p "$o" || exit 1
   [ -z "$fast" ] || [ -z "$sl" ] || { red=$(cd "$o" && pwd -P) || exit 1; rm -f "$red"/*.red; }
   # The end of file <pid>'s run, its exit <x> (K: it was ended with the run; N: the first failure ended it), for
   # fe_shown: its process logged it. A failure of a fast run is its first failure (ff), not a file logged not started (TESTRUN host).
@@ -89,7 +94,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     local f x w
     while [ -n "${ex[nx]+x}" ]; do
       f=${fs[nx - 1]}; x=${ex[nx]}
-      [ -z "$sl" ] || [ "$x" = S ] || { echo "== $f"; cat "$o/$nx" 2>/dev/null; rm -f "$o/$nx" "$o/$nx.red"; }
+      [ -z "$sl$pc" ] || [ "$x" = S ] || { echo "== $f"; cat "$o/$nx" 2>/dev/null; rm -f "$o/$nx" "$o/$nx.red"; }
       if [ "$x" = K ]; then :; elif [ "$x" = 0 ]; then echo "-- ok $f"
       elif [ "$x" = N ]; then echo "conveyor: $f did not finish, and is not run: the run stopped at its first failure"
       elif [ "$x" = S ]; then echo "conveyor: $f is not run: the run stopped at its first failure"
@@ -113,9 +118,10 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     local q x
     for q in "${!job[@]}"; do kill -TERM "$q" 2>/dev/null; done
     for q in "${!job[@]}"; do wait "$q"; x=$?; [ "$x" != 143 ] || x=K; fe_ended "$q" "$x"; done
-    fe_shown; rmdir "$o" 2>/dev/null; exit 143
+    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out; rmdir "$o" 2>/dev/null; exit 143
   }
   trap fe_stop TERM INT
+  [ -z "$pc" ] || { fe_pool; fe_end; }
   for f in "${fs[@]}"; do
     i=$((i + 1))
     # The waits' own processes (slot_take's, the sleep below) are the run's: one the run's end kills is not reported
@@ -125,11 +131,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     if [ -n "$sl" ]; then { SLOT_STOP=${fast:+fe_red} slot_take; } 2> /dev/null || break; else for g in "${!job[@]}"; do wait "$g"; fe_ended "$g" $?; done; fi
     fe_reap
     [ -z "$ff" ] || { [ -z "$sl" ] || slot_free; break; }
-    [ $i = 1 ] || for g in "${l%/*}"/*; do [ ! -f "$g" ] || [ "$g" = "$l" ] || echo "=@ $(($(wc -c < "$g"))) ${g##*/}"; done >> "$l"
-    echo "== $f" >> "$l"; [ -n "$sl" ] || echo "== $f"
-    n=$(awk "$fl" "$f" 2>/dev/null); [ "${n:-0}" -gt 0 ] 2>/dev/null || n=0
-    s=$n; [ "$n" = 0 ] || s=$(awk -v n="$n" -v f="${CONVEYOR_LOAD_FACTOR:-1}" "$ls")
-    fn[i]=$n; fsec[i]=$s
+    fe_begin "$i" "$f"
     # The file's own process: its trap ends the file's group when the run is ended, before the file's run has begun too.
     # shellcheck disable=SC2030,SC2031 # p is the subshell's own
     ( p=''; trap '[ -z "$p" ] || { kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; }; exit 143' TERM
@@ -150,7 +152,98 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
   done
   # sleep: a file that ended is asked for by itself (fe_reap), as `wait -n` before bash 5.3 misses one that ended first
   while [ ${#job[@]} -gt 0 ]; do fe_reap; [ -z "$ff" ] || fe_halt; [ ${#job[@]} = 0 ] || { sleep 0.2; } 2> /dev/null; done
+  fe_end
+}
+# fileeach()'s own parts, called by it alone (they read and set its variables), so filecmd() puts their text in its
+# command too. File <n>'s begin, logged (and printed, when the run prints as it goes), and its time limit read (fn,
+# fsec; n and s).
+fe_begin() { # <n> <file>
+  [ "$1" = 1 ] || for g in "${l%/*}"/*; do [ ! -f "$g" ] || [ "$g" = "$l" ] || echo "=@ $(($(wc -c < "$g"))) ${g##*/}"; done >> "$l"
+  echo "== $2" >> "$l"; [ -n "$sl$pc" ] || echo "== $2"
+  n=$(awk "$fl" "$2" 2>/dev/null); [ "${n:-0}" -gt 0 ] 2>/dev/null || n=0
+  s=$n; [ "$n" = 0 ] || s=$(awk -v n="$n" -v f="${CONVEYOR_LOAD_FACTOR:-1}" "$ls")
+  fn[$1]=$n; fsec[$1]=$s
+}
+# The run's end: a fast run's stop (fe_halt), every file printed, the run's folders gone, and its exit.
+fe_end() {
   [ -z "$ff" ] || fe_halt
-  fe_shown; [ -z "$sl" ] || rmdir "$o" 2>/dev/null
+  fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
   [ -z "$ff" ] || [ -n "$to" ] || r=1; exit "${to:-$r}" # a stopped run fails, though a marked file passed
+}
+
+# The run of fileeach()'s files through the pool command (pc: CONVEYOR_TEST_POOLCMD, the pack's test.poolCommand),
+# called by fileeach() alone: it reads and sets fileeach()'s own variables. A worker is one process of that command,
+# started with `bash -c` in a process group of its own (timeout's, with no limit of its own), that reads a file's
+# path a line on its stdin and prints, for each, `== <file>`, the file's output, a `TESTRUN sec` line and
+# `-- ok <file>` or `-- FAIL <file>` on its stdout. A file goes to a worker that has none; with none free, a new worker
+# starts, on a slot of its own (slot_take, as a file takes one in fileeach() side, its wait ended as a worker comes
+# free: fp_idle), up to CONVEYOR_TEST_POOLMAX workers when set. With no slots one worker runs them all. The worker's
+# output (<log>.out/w<k>.out) is cut at each end line: the lines since the one before, but the worker's own
+# `== <file>`, are the file's output (<log>.out/<n>), which fe_shown prints as it prints a file run alone, and its end
+# line goes to <log>. A file past its time limit (fe_begin) is logged `-- timeout <file>` as a file run alone is, and
+# its worker alone is ended, its group with it; a worker that ends before a file's end line fails that file, its
+# output says so. Either worker is gone, so the next file starts a new one. Once every file has ended, or the run
+# stops at its first failure (fe_halt ends each busy worker), each idle worker is ended.
+fe_pool() {
+  local -A wp=() wi=() wt=() wl=() wd=()
+  local k q e i=0 nw=0 max=${CONVEYOR_TEST_POOLMAX:-0}
+  trap '' PIPE # a write to a worker that just ended fails, and the next read sees it ended
+  # Worker <k>'s file ended, its exit <x>: 0 or 1 by its end line (on line <b>), 124 past its limit, D its worker ended.
+  fp_done() { # <k> <x> [b]
+    local w=$1 x=$2 j=${wi[$1]} b=${3:-}
+    [ -n "$b" ] || b=$(awk 'END { print NR + 1 }' "$o/w$w.out")
+    awk -v a="${wl[$w]}" -v b="$b" -v f="${fs[j - 1]}" 'NR > a && NR < b && $0 != "== " f' "$o/w$w.out" > "$o/$j"
+    [ "$x" != D ] || { echo "conveyor: the pool worker ended while it ran ${fs[j - 1]}, so the file failed"; x=1; } >> "$o/$j"
+    case $x in 0) echo "-- ok ${fs[j - 1]}" ;; 124) echo "-- timeout ${fs[j - 1]}" ;; *) echo "-- FAIL ${fs[j - 1]}" ;; esac >> "$l"
+    wl[$w]=$b; wi[$w]=''; unset "job[${wp[$w]}]"; ex[j]=$x
+    [ -z "$fast" ] || [ "$x" = 0 ] || ff=1
+  }
+  # Worker <k> is ended (with TERM: kill), waited for and forgotten.
+  fp_drop() { # <k> [kill]
+    [ -z "${2:-}" ] || kill -TERM "${wp[$1]}" 2>/dev/null
+    wait "${wp[$1]}" 2>/dev/null; eval "exec ${wd[$1]}>&-"
+    unset "wp[$1]" "wi[$1]" "wt[$1]" "wl[$1]" "wd[$1]"
+  }
+  # Each busy worker's file that ended, ran past its limit or lost its worker, then printed (fe_shown); an idle
+  # worker that ended is forgotten.
+  fp_read() {
+    local w e
+    for w in "${!wp[@]}"; do
+      [ -n "${wi[$w]}" ] || { kill -0 "${wp[$w]}" 2>/dev/null || fp_drop "$w"; continue; }
+      e=$(awk -v a="${wl[$w]}" -v f="${fs[wi[$w] - 1]}" 'NR > a && ($0 == "-- ok " f || $0 == "-- FAIL " f) { print NR, $2; exit }' "$o/w$w.out")
+      if [ -n "$e" ]; then fp_done "$w" "$([ "${e#* }" = ok ] && echo 0 || echo 1)" "${e% *}"
+      elif ! kill -0 "${wp[$w]}" 2>/dev/null; then fp_done "$w" D; fp_drop "$w"
+      elif [ "${wt[$w]}" != 0 ] && [ "$EPOCHSECONDS" -ge "${wt[$w]}" ]; then fp_done "$w" 124; fp_drop "$w" kill
+      fi
+    done
+    fe_shown
+  }
+  # True once a worker is free, or a fast run has failed (fe_red's part for slot_take, SLOT_STOP).
+  fp_idle() { local w; fp_read; [ -z "$ff" ] || return 0; for w in "${!wp[@]}"; do [ -n "${wi[$w]}" ] || return 0; done; return 1; }
+  # A new worker, k: on the slot the run holds now (slot_mine), its stdin a FIFO the run writes to; no other
+  # worker's FIFO is open in it, so each worker sees the end of its own.
+  fp_spawn() {
+    local d
+    nw=$((nw + 1)); k=$nw; mkfifo "$o/w$k.in" || { echo "conveyor: the pool worker's input $o/w$k.in could not be made" >&2; exit 1; }
+    # trap - PIPE: the worker and its tests get SIGPIPE as any process does, not the run's own ignore of it.
+    ( trap - PIPE; for d in "${wd[@]}"; do eval "exec $d>&-"; done; [ -z "$sl" ] || slot_mine || exit 1
+      exec timeout --kill-after=10 0 bash -c "$pc" ) < "$o/w$k.in" > "$o/w$k.out" 2>&1 &
+    wp[$k]=$!; exec {d}> "$o/w$k.in"; wd[$k]=$d; wl[$k]=0; wi[$k]=''
+  }
+  while :; do
+    fp_read; [ -z "$ff" ] || break
+    if [ "$i" -ge ${#fs[@]} ]; then [ ${#job[@]} != 0 ] || break; { sleep 0.2; } 2> /dev/null; continue; fi # sleep: a worker's end line is read as it comes
+    k=''; for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || { k=$q; break; }; done
+    if [ -z "$k" ]; then
+      if { [ "$max" = 0 ] || [ ${#wp[@]} -lt "$max" ]; } && { [ -n "$sl" ] || [ ${#wp[@]} = 0 ]; }; then
+        if [ -z "$sl" ]; then fp_spawn
+        elif { SLOT_STOP=fp_idle slot_take; } 2> /dev/null; then fp_spawn; slot_free
+        else continue; fi # a worker came free, or the run failed, while it waited for a slot
+      else { sleep 0.2; } 2> /dev/null; continue; fi # sleep: as above, while each worker it may have is busy
+    fi
+    i=$((i + 1)); fe_begin "$i" "${fs[i - 1]}"
+    e=${fs[i - 1]}; wi[$k]=$i; wt[$k]=0; [ "${fsec[i]}" = 0 ] || wt[$k]=$((EPOCHSECONDS + fsec[i])); job[${wp[$k]}]=$i
+    printf '%s\n' "$e" 1>&"${wd[$k]}" 2> /dev/null
+  done
+  for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || fp_drop "$q" kill; done
 }

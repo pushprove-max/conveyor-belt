@@ -110,7 +110,33 @@ t_lintsize() {
   done
 }
 
-ALL="required mismatch get keyword pattern effort lintsize"
+# Bugs: the opt-in test.shellAccel is refused as not a field of the schema, a value that is not a boolean (the string
+# "true", 1, null) passes so the engine reads it as on, or a pack that leaves it out reads anything but false (off).
+t_shellaccel() {
+  for v in true false; do pk check "$(edited ".test.shellAccel = $v")" >/dev/null || fail "a pack with test.shellAccel = $v was refused"; done
+  for v in '"true"' 1 null '[]'; do
+    out=$(pk check "$(edited ".test.shellAccel = $v")" 2>&1) && fail "a pack with test.shellAccel = $v passed"
+    grep -qF '.test.shellAccel' <<<"$out" || fail "the failure for test.shellAccel = $v does not name the field: $out"
+  done
+  [ "$(pk get test.shellAccel "$(edited 'del(.test.shellAccel)')")" = false ] || fail "the default of test.shellAccel: $(pk get test.shellAccel "$T/pack.json")"
+  [ "$(pk get test.shellAccel "$(edited '.test.shellAccel = true')")" = true ] || fail "a set true of test.shellAccel: $(pk get test.shellAccel "$T/pack.json")"
+}
+
+ALL="required mismatch get keyword pattern effort lintsize shellaccel"
+# Bug (#2049): test.poolCommand, the command a card's test step starts its persistent test workers with, was refused
+# as no field of the schema, or a value that is no command (a number, a list, an empty text) passed and the engine
+# ran it. A pool command passes and get reads it; each other value fails, the failure naming the field.
+t_poolcommand() {
+  local p out e
+  p=$(edited '.test.poolCommand = "node pool.mjs"'); pk check "$p" > /dev/null || fail "a pack with a test.poolCommand was refused: $(pk check "$p" 2>&1)"
+  [ "$(pk get test.poolCommand "$p")" = 'node pool.mjs' ] || fail "get did not read test.poolCommand: $(pk get test.poolCommand "$p" 2>&1)"
+  for e in 1 '["node"]' '""'; do
+    out=$(pk check "$(edited ".test.poolCommand = $e")" 2>&1) && fail "a pack with test.poolCommand $e passed"
+    grep -qF '.test.poolCommand' <<<"$out" || fail "the failure for test.poolCommand $e does not name it: $out"
+  done
+}
+
+ALL="required mismatch get keyword pattern effort lintsize poolcommand"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

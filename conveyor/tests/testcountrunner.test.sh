@@ -51,6 +51,34 @@ t_testcountinner() {
   [ ! -e "$d/red" ] || fail "the failed inner case made the run's failed mark of the case that passed: $(cat "$d/out")"
 }
 
+# A case run as the runner runs each, in a loop's test log folder, writes its record {file, case, result, sec} as one
+# valid JSON line, its case's name kept whole though it needs escaping (a quote, a backslash, a tab), and starts no jq
+# for it: a jq on the PATH that counts its calls is called by none. The case's name has no t_ function, so it fails.
+# Bug it catches: the record was written with a `jq -cn` for each case, one process start more for every case of every
+# run; a printf with the strings not escaped wrote a line the loop's reader (testrun.sh testfails()) drops.
+t_caserecnojq() {
+  local d=$T/$CASE name=$'rec"q\\b\tt' real
+  real=$(command -v jq)
+  mkdir -p "$d/log" "$d/bin" "$d/t"
+  # stub: a jq that counts its calls, then runs the real one, so a call of it is seen and still does its work
+  printf '#!/usr/bin/env bash\necho x >> "%s"\nexec "%s" "$@"\n' "$d/jqcalls" "$real" > "$d/bin/jq" && chmod +x "$d/bin/jq"
+  ( export CONVEYOR_TEST_LOG=$d/log CASE_RED=$d/red PATH=$d/bin:$PATH CASE_RUNFILE=$'dir\\one".test.sh'; T=$d/t CASE=$name; run_case ) > "$d/out" 2>&1
+  [ ! -e "$d/jqcalls" ] || fail "run_case started jq $(wc -l < "$d/jqcalls") time(s) for case $(printf %q "$name"): $(cat "$d/out")"
+  [ "$(wc -l < "$d/log/results/$name")" = 1 ] || fail "the record of case $(printf %q "$name") is not one line: $(cat "$d/log/results/$name")"
+  jq -e --arg c "$name" --arg f $'dir\\one".test.sh' '.case == $c and .file == $f and .result == "fail" and (.sec | type == "number" and . >= 0) and (keys == ["case", "file", "result", "sec"])' \
+    "$d/log/results/$name" > /dev/null || fail "the record of case $(printf %q "$name") is not valid JSON {file, case, result, sec}: $(cat "$d/log/results/$name")"
+  # Its odd data, written by caserec() alone: a name with a newline and a control character, no time, a time that is
+  # not a number, a whole one, and the ends ok and timeout; each row <case>|<file>|<end>|<microseconds>|<record>.
+  local rec got
+  for rec in $'a\nb\x01c|f|ok||{"file":"f","case":"a\\nb\\u0001c","result":"ok","sec":0}' \
+    'c|f|timeout|1x|{"file":"f","case":"c","result":"fail","sec":0}' \
+    'c|f|ok|1234567|{"file":"f","case":"c","result":"ok","sec":1.234567}' '||failed|0|{"file":"","case":"","result":"fail","sec":0}'; do
+    IFS='|' read -r -d '' -a got <<<"$rec"; got[4]=${got[4]%$'\n'}
+    caserec "${got[1]}" "${got[0]}" "${got[2]}" "${got[3]}" | jq -se --argjson w "${got[4]}" '. == [$w]' > /dev/null \
+      || fail "caserec $(printf '%q ' "${got[1]}" "${got[0]}" "${got[2]}" "${got[3]}")wrote $(caserec "${got[1]}" "${got[0]}" "${got[2]}" "${got[3]}"), not ${got[4]}"
+  done
+}
+
 # Bug (#35): releaserun.test.sh defined reusesetup(), the name of batchreuse.test.sh's fixture. The runner loads every
 # case file into one shell, so the later definition replaced the batch one, and four batchreuse cases failed on main.
 # tools/fnclash.sh fails on a fixture of two case files that both define helperx(), and names both files and helperx;

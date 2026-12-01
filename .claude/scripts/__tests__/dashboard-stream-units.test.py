@@ -27,8 +27,8 @@ DRAWN = {'health': {'state': 'ok'}, 'needsYou': {'waiting': [], 'blocked': []}, 
          'testMap': {'state': 'running', 'done': 3, 'of': 8, 'started': 1700000000},
          # Bug (issue 1923): the feed dropped testSkip, so /units drew the Test column of a project that skips the step.
          'testSkip': True,
-         # Bug: the feed dropped pushedCards, so /units drew no row for a card of the open landing pull request that its
-         # header counted (prRowsOf() in hooks/sources.ts reads the list).
+         # Bug: the feed dropped pushedCards, so /units did not find the cards of the open landing pull request that its
+         # header counts (prCardsOf() in hooks/sources.ts reads the list).
          'pushedCards': [{'card': 'c1', 'pr': 7}],
          # Bug (#2004, review): the feed dropped control, so /units put a pinned follow-up card to build next after
          # the others. Bug (#2011, review): the feed dropped control's mode and fullTest, so the pane's Actions tab

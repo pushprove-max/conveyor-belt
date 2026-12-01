@@ -599,7 +599,10 @@ all the command started have ended, and a test runner holds one more for each wo
 The host file's `testSlots` is the size of the pool (the default, and the most, is the machine's cores); the pool is the folder
 `/tmp/conveyor-test-slots`, the same for every Conveyor on the machine (`testSlotsDir` names another, for a test of
 the slots themselves). A slot is a core: on Linux a test command is pinned to its slot's core, so the workers it
-starts without a slot of their own share that one core, and one that cannot be pinned does not start. A project's runner that wants more cores sources the file
+starts without a slot of their own share that one core, and one that cannot be pinned does not start. A pinned test
+command gets `GOMAXPROCS=1`, `RAYON_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`,
+`UV_THREADPOOL_SIZE=2` and `CONVEYOR_WORKER_THREADS=1`, so its thread pools fit the one core; a value already set in
+its environment is kept. A project's runner that wants more cores sources the file
 `CONVEYOR_TEST_SLOTS` names and, for each worker, calls `slot_pool` once, then `slot_take` before the worker,
 `slot_mine` in it and `slot_free` after starting it. When Conveyor runs a card's failing tests on main next to the
 controls, it sets `CONVEYOR_TEST_ONESLOT`: `slot_take` then gives each worker the run's own slot, one at a time, so
@@ -963,13 +966,18 @@ A card never runs the suite command (`test.command`, `test.full`) to run tests; 
 lists the files to start is described above, with the test command. Each run of a card's tests runs each test file
 of its list alone, one process a file, through `test.fileCommand`: the card's test step, the run again after a
 failure, the bug-card check, the run on main, the main-red check, the checks of Fix hollow cases, Fix the waiting,
-Make it run alone and the speed-up cards, the mutation check and `testaction run`. Each process has the file's own
+Make it run alone and the speed-up cards, the mutation check and `testaction run`. When the pack sets
+`test.poolCommand`, the card's test step and its run again after a failure run their files on the workers of that command in place of one process a file
+([Which tests a card runs](../docs/configuration.md#which-tests-a-card-runs)). Each process has the file's own
 time limit, its `# timeout: <seconds>` line, if it has one. When the file runs past it, Conveyor stops the file
 and every process it started, and the file fails. A file with no such line has no limit of its own: the `testTimeout`
 setting limits the whole run, shared by all its files. The `# timeout:` limit is multiplied by the run's load factor, the
 1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. Each run gets
 the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gives the factor when it is over 1
-([configuration.md](../docs/configuration.md#the-load-factor)). With no `test.fileCommand`, Conveyor runs each file with the runner
+([configuration.md](../docs/configuration.md#the-load-factor)). Each run also gets its own git config in
+`GIT_CONFIG_GLOBAL`, with no disk flush and no automatic gc
+([configuration.md](../docs/configuration.md#git-settings-of-a-test-run)). Set `CONVEYOR_TEST_GIT_FSYNC=1` where
+Conveyor runs to keep your own git config. With no `test.fileCommand`, Conveyor runs each file with the runner
 of its language, from the folder of its package (`conveyor/lib/filerun.sh`: Node, pytest, Go, Cargo, RSpec, Gradle,
 Maven, dotnet, swift, PHPUnit, mix, CTest and Dart or Flutter). When
 it has no runner for a file to run, the card stops at its test step under Needs you, and the reason names

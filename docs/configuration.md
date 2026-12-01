@@ -84,6 +84,9 @@ Some pack settings that this site names:
   a "Main is red" card. For each other case, the machine is at fault: no "Main is red" card opens for it, and the
   loop picks no card until the failing files pass again ([Cards](cards.md#tests)). Empty by default. When it is empty, no control
   runs, and a failure on main is main's unless its test file passed before with the same inputs.
+- `test.shellAccel`: `true` or `false`, in `.conveyor/project.json`. The default is `false`. The pack check accepts
+  this setting, but no test run reads it yet: `true` and `false` run your tests the same way. Any other value fails
+  the pack check.
 - `linkFromMain`: the folders, as paths from the top of your checkout, that each card's worktree links from your
   checkout, such as `node_modules`. These are the dependencies its build and tests need. Setup fills it from the
   ignored dependency folders it finds, when you answer yes ([Setup](setup.md#setup)).
@@ -224,7 +227,8 @@ lines of its own, then retry the card.
 
 ## Which tests a card runs
 
-A card never runs the whole suite. It runs each of its test files alone with the pack's `test.fileCommand`. Conveyor
+A card never runs the whole suite. It runs each of its test files alone with the pack's `test.fileCommand`, or on the
+workers of `test.poolCommand` (below). Conveyor
 adds the path of the file at the end of the command. The files run at the same time, each on a test slot of its own:
 a file uses the slot of the card's test run when no other file of the card uses it, else a free slot of the pool. A card never
 runs more files at once than it holds slots. A file waits until a slot is free. The output shows each file whole, in
@@ -237,6 +241,26 @@ A change to the `test` settings of the pack, or to a file that its suite command
 ([releases.md](releases.md)). In this repository the suite is `.conveyor/test-full.sh`. It runs each area file under
 `conveyor/tests/`. It does not run the whole engine test, even when `test.command` picks
 it, so each engine case runs once. The whole test on main runs `test.main`.
+
+To save the start time of your test runtime on each file, set `test.poolCommand` in the pack. It is a command that
+starts one test worker, which runs many test files one after another. A card's test step then starts one worker on
+each test slot that the run holds, and no more workers than files. It sends each worker the path of one file at a time
+from the top of your checkout, one path a line on the worker's stdin. For each file, the worker prints these lines on
+its stdout:
+
+```
+== <file>
+<the output of the file>
+TESTRUN sec<TAB><file><TAB><clock seconds><TAB><CPU seconds>
+-- ok <file>
+```
+
+It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. The card's
+output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
+stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
+file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
+first file that fails stops every worker. A run of failed files alone, and the check of a bug card, use
+`test.fileCommand`.
 
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
@@ -424,6 +448,14 @@ factor.
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
 test run keeps the factor of that run.
+
+## Git settings of a test run
+
+Each test run gets its own git config in `GIT_CONFIG_GLOBAL`. This config includes your global git config, so a test
+keeps your name and email. It then sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
+`advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
+cleanup, and it needs no signing key. To keep your own git config in test runs, set `CONVEYOR_TEST_GIT_FSYNC=1` in the
+environment of the engine.
 
 ## Test progress
 

@@ -5,11 +5,14 @@
 # checkout's code once its HEAD moves to a commit that changes engine code (stale(), lib/install.sh); past one that
 # changes none, RAN moves to it with no restart (samecode()). RAN is the commit this process runs: OWN, or the checkout's
 # HEAD read here, before bash reads the rest of this file, so a commit that lands while the engine is read is newer
-# than RAN and restarts the loop. RAN is empty when the engine's folder is in no git checkout. FOLLOW is set for a
-# `serve` run from a checkout (run()).
+# than RAN and restarts the loop. RAN is empty when the engine's folder is in no git checkout. The engine's test run
+# reads its engine folder's HEAD once (CONVEYOR_HERE_DIR, CONVEYOR_HERE_HEAD, tests/lib.sh): an engine a case starts
+# from that same folder takes RAN from it and starts no git; one from any other folder (an install, a case's copy)
+# reads its own HEAD. FOLLOW is set for a `serve` run from a checkout (run()).
 VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions; OWN=''; RAN=''; FOLLOW=''
 up=${HERE%/*}; [ "$(cd "$VERSIONS" 2>/dev/null && pwd -P)" != "${up%/*}" ] || [ -z "${up%/*}" ] || OWN=${up##*/}
-RAN=$OWN; [ -n "$OWN" ] || RAN=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) || RAN=''
+RAN=$OWN; [ -n "$OWN" ] || { [ -n "${CONVEYOR_HERE_DIR:-}" ] && [ "$HERE" = "$CONVEYOR_HERE_DIR" ] && RAN=${CONVEYOR_HERE_HEAD:-}; } \
+  || RAN=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) || RAN=''
 # The main checkout is CONVEYOR_MAIN when it is set. If not, it is the checkout of the folder the command is called in
 # for these commands: `setup`, `doctor`, `foreman`, `lane`, `take`, `board`, `lint` and `size`, which are for the
 # project they are called in (the plugin copy runs them before the project has an engine, `board` runs from an install,

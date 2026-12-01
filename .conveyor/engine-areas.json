@@ -23,7 +23,9 @@
 {"area": "base", "file": "conveyor/lib/test-hooks.json"}
 {"area": "base", "why": "every case runs through these: the dispatcher sources portable.sh and paths.sh before any other engine file, and every case's main is made from the test pack, rules and hooks; a change to paths.sh's functions alone runs the case files that name them or their callers (test-changed.sh callersof)"}
 {"area": "wait", "test": "wait.test.sh"}
-{"area": "wait", "why": "wait.sh, what these cases test, is in core (every case waits through it); this area names the case file so a change to it alone runs it"}
+{"area": "herehead", "test": "herehead.test.sh"}
+{"area": "herehead", "why": "paths.sh's RAN and tests/lib.sh's CONVEYOR_HERE_HEAD, what these cases test, are in base and core (every case runs through them); this area names the case file so a change to it alone runs it"}
+{"area": "wait", "why":"wait.sh, what these cases test, is in core (every case waits through it); this area names the case file so a change to it alone runs it"}
 {"area": "slots", "test": "slots.test.sh"}
 {"area": "slots", "test": "slotwhole.test.sh"}
 {"area": "slots", "test": "caseslot.test.sh"}
@@ -526,6 +528,10 @@
 {"area": "testrun", "file": "conveyor/lib/donewhen.sh"}
 {"area": "testrun", "file": "conveyor/lib/failat.sh"}
 {"area": "testrun", "file": "conveyor/lib/loadfactor.sh"}
+{"area": "testrun", "file": "conveyor/lib/testgit.sh"}
+{"area": "testrun", "test": "testgit.test.sh"}
+{"area": "testrun", "file": "conveyor/lib/testtmpfs.sh"}
+{"area": "testrun", "test": "testtmpfs.test.sh"}
 {"area": "testrun", "file": "conveyor/lib/fileeach.sh"}
 {"area": "testrun", "test": "fileeach.test.sh"}
 {"area": "testrun", "test": "failfast.test.sh"}
@@ -1150,6 +1156,9 @@
 {"area": "kept", "file": "conveyor/tools/kept-gate.sh"}
 {"area": "testtime", "test": "testtime.test.sh"}
 {"area": "testtime", "file": "conveyor/tools/testtime.sh"}
+{"area": "shaccel", "test": "shaccel.test.sh"}
+{"area": "shaccel", "file": "conveyor/tools/sh-accel/load.sh"}
+{"area": "shaccel", "file": "conveyor/tools/sh-accel/conveyor_builtins.c"}
 {"area": "testreport", "test": "testreport.test.sh"}
 {"area": "testreport", "file": "conveyor/tools/testreport.py"}
 {"area": "testreport", "file": "conveyor/tools/mochatimes.cjs"}
@@ -1381,6 +1390,7 @@
 {"area": "cmd-release-prep", "test": "fullreuse.test.sh"}
 {"area": "cmd-release-prep", "test": "releaseanyway.test.sh"}
 {"area": "cmd-release-prep", "test": "releaseprivate.test.sh"}
+{"area": "cmd-release-prep", "test": "releasebinary.test.sh"}
 {"area": "cmd-release-prep", "test": "releasealone.test.sh"}
 {"area": "cmd-release-prep", "test": "releasefixes.test.sh"}
 {"area": "cmd-release-prep", "test": "inheritedfds.test.sh"}

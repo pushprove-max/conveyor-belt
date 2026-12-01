@@ -14,7 +14,7 @@
 . "${BASH_SOURCE[0]%/*}/speedproof.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/donewhen.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/failat.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/loadfactor.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/loadfactor.sh" && . "${BASH_SOURCE[0]%/*}/testgit.sh" && . "${BASH_SOURCE[0]%/*}/testtmpfs.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/fileeach.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/cardlist.sh" || return 1
 # Only the lines the jq of testfails() acts on reach it, so a log of millions of lines of noise (a loop, a stuck retry)
@@ -645,11 +645,11 @@ NOTPASSED='def notpassed: [.failures.files[] | .file as $f | if .cases == [] the
 # command selects nothing of (testlist.sh runfiles()).
 # With fast too (the rule Stop a card's tests at the first failure: failfast()), the run stops at its first failure:
 # the command exports CONVEYOR_TEST_FAILFAST=1, which fileeach() and each file's command read (lib/fileeach.sh).
-# The command holds fileeach()'s own text, so it needs no file of the engine's where it runs.
-filecmd() { # <the pack's test.fileCommand> [files [fast]]
-  local q m=one; q=$(printf %q "$1")
-  if [ "${2:-}" = files ]; then m=side
-    [ "${3:-}" != fast ] || echo 'export CONVEYOR_TEST_FAILFAST=1'
+# With files and test.poolCommand, they run on its workers (CONVEYOR_TEST_POOLCMD, fe_pool); `fail` lines alone never do.
+# The command holds fileeach()'s own text and its parts', so it needs no file of the engine's where it runs.
+filecmd() { # <the pack's test.fileCommand> [files [fast [the pack's test.poolCommand]]]
+  local q m=one p=''; q=$(printf %q "$1")
+  if [ "${2:-}" = files ]; then m=side; [ -z "${4:-}" ] || p="CONVEYOR_TEST_POOLCMD=$(printf %q "$4") "; [ "${3:-}" != fast ] || echo 'export CONVEYOR_TEST_FAILFAST=1'
     printf '%s\n' 'fs=() t=$'"'"'\t'"'"' c=; l=$CONVEYOR_TEST_LOG/files' \
       '! grep -qE "^(changed|main)$t" "${CONVEYOR_TEST_RERUN:-/dev/null}" 2>/dev/null || c=1' \
       'while IFS= read -r f; do' \
@@ -662,7 +662,7 @@ filecmd() { # <the pack's test.fileCommand> [files [fast]]
       '  [ "$k" = fail ] && [ -n "$f" ] || continue; [ ${#fs[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf "%s\n" "${fs[@]}")" || continue; fs+=("$f")' \
       'done < "${CONVEYOR_TEST_RERUN:-/dev/null}"'
   fi
-  printf '%s\n' "$(declare -f fileeach)" "fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
+  printf '%s\n' "$(declare -f fileeach fe_begin fe_end fe_pool)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
 }
 # The awk program that prints a test file's own time limit: the number of its `# timeout: <seconds>` line in the
 # comments the file starts with (as the engine's runner reads it for its cases), words after the number (a note) left
@@ -747,7 +747,7 @@ nopass() { # <worktree> <the run's record>
 # (cpuplan(), lib/testfiles.sh). CONVEYOR_LOAD_FACTOR is the machine's load factor as the run starts (loadfactor()),
 # which the run's limits are scaled by too (testclock()'s and TEST_HARD). CONVEYOR_TEST_FILELIST is the path of <worktree>.testfiles,
 # the files a card's run is given (TEST_FILES), one a line; empty with none. A file, not the list itself: one value of
-# the environment over Linux's 128 KiB limit stops the command from starting.
+# the environment over Linux's 128 KiB limit stops the command from starting. Its GIT_CONFIG_GLOBAL: lib/testgit.sh; its TMPDIR: lib/testtmpfs.sh.
 # TEST_HARD, when set, is a limit in seconds (scaled, as above) that timeout itself keeps: the run ends there even while a runner of the
 # command waits for a whole-suite turn, which stops testclock's clock (the check on main, mainred.sh verdicts()).
 # The command gets none of the engine's own settings (TEST_STILL, TEST_GIVEN, TEST_HARD, TEST_PACKONLY, PACK and
@@ -770,7 +770,7 @@ testonce() { # <worktree> <cmd>
   printf '%s\n' "$lim" > "$1.limit" || return 1
   [ -z "${TALIMIT:-}" ] || talimit "$lim"
   [ "$hard" = 0 ] || hard=$(awk -v n="$hard" -v f="$lf" "$LOADSCALE") || hard=$TEST_HARD
-  (cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
+  ({ [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || testgit "$1.gitconfig"; } && cd "$1" && unset TEST_STILL TEST_GIVEN TEST_HARD TEST_PACKONLY PACK MUT_RUN && { [ -n "$SLOT_HOME" ] || slot_mine; } && testtmpenv "$1.test" && { [ ${#REPORT_ENV[@]} = 0 ] || export "${REPORT_ENV[@]}"; } && CONVEYOR_TEST_SLOTS=$HERE/lib/slots.sh CONVEYOR_TEST_LOG=$1.testlog CONVEYOR_TEST_TURNWAIT=$1.turnwait \
     CONVEYOR_TEST_TIME=$HERE/tools/testtime.sh CONVEYOR_LOAD_FACTOR=$lf CONVEYOR_TEST_RERUN=$r CONVEYOR_TEST_FILELIST=$given CONVEYOR_TEST_CASES=${TEST_CASES:-} exec "${KEEP[@]}" timeout --kill-after=30 "$hard" bash -c "$2" > "$1.test" 2>&1 < /dev/null 8>&-) &
   pid=$!; testclock $pid "$1.turnwait" "$lim" & clock=$!
   watch $pid "$1.test" "$1.live" test; rc=$?

@@ -1614,41 +1614,23 @@ const PR_SNAP = {
 const LANDING_PR = { number: 1962, url: 'https://github.com/example/shop/pull/1962', merge: null, cards: 3 }
 const prHealth = (over: object = {}) => ({ loop: true, state: 'running', building: 1, builderCap: 4, landingPr: LANDING_PR, ...over })
 const prMatrix = (s: State) => section(paneModel(s, 100, 0).map(plain).join('\n'), 'BUILD MATRIX').split('\n')
-const prRows = (s: State) => s.snap?.loops.find(l => l.repo === 'bookstore')?.prRows ?? []
-// Bug it catches: a card in the landing pull request was not drawn as waiting for it: it had no row, or its P cell
-// was ▶, so 21 of them read as 21 pushes stuck, and no text said which pull request they wait for.
-test('/units draws ‖ in the P cell of each card that waits in the landing pull request, and names the pull request', () => {
-  const feed = 'feed: pushedCards #4200, #4201 (twice: #4200), #4198 with pr 1962, #4199 with pr 1950, #4197 with no pr; health {landingPr {number 1962}}'
-  const s = board({ ...PR_SNAP, health: prHealth() })
-  const m = prMatrix(s)
-  for (const n of [4200, 4201]) expect(rowOf(m, n), `${feed}: row #${n}`).toMatch(/^#\d+ +✓ ✓ ✓ ✓ ✓ ‖ /)
-  // Review of issue 1965: #4198 has no landed entry and no track, so its steps before Push are not known: never ✓.
-  expect(rowOf(m, 4198), `${feed}: row #4198, in no landed list`).toMatch(/^#\d+ +· · · · · ‖ /)
-  for (const n of [4198, 4200, 4201])
-    expect(prRows(s).find(b => b.issue === n)?.waits, `${feed}: waits of #${n}`).toBe('Waiting for pull request #1962 to merge')
-  expect(rowOf(m, 4200), `${feed}: row #4200 has its landed title`).toContain('Card 4200')
-  expect(m.filter(l => l.startsWith('#4200 ')).length, `${feed}: rows of #4200`).toBe(1)
-  for (const n of [4199, 4197]) expect(rowOf(m, n), `${feed}: row #${n}`).toBe('')
-  expect(s.snap?.belt.map(b => b.issue), `${feed}: the belt`).toEqual([4202, 4203])
+// Issue 2090. Bug it catches: a card that waits in the open landing pull request had a row in the BUILD MATRIX, with
+// ‖ in its P cell, so a card off the belt that waits only for the owner's merge looked like a card still in work.
+test('/units draws no BUILD MATRIX row for a card that waits in the landing pull request, and counts it in the header', () => {
+  const snap = { ...PR_SNAP, belt: [PR_SNAP.belt[0]], pushedCards: [pushedCard(4200, 1962), pushedCard(4201, 1962), pushedCard(4199, 1950), pushedCard(4197)] }
+  const feed = 'feed: #4202 on the belt; pushedCards #4200, #4201 with pr 1962, #4199 with pr 1950, #4197 with no pr; health {landingPr {number 1962, cards 2}}'
+  const m = prMatrix(board({ ...snap, health: prHealth({ landingPr: { ...LANDING_PR, cards: 2 } }) }))
+  expect(rowsOf(m).map(l => l.split(' ')[0]), `${feed}: rows`).toEqual(['#4202'])
+  expect(m[0], `${feed}: header`).toMatch(/^BUILD MATRIX +bookstore · 1\/4 slots · 2 wait for PR #1962$/)
 })
-// Bugs it catches (review of issue 1965): a card the open pull request carried from one closed unmerged (its pushed
-// line names that one, t_prclosed) had no row; a card that landed before today (the pull request open past midnight)
-// drew its skipped Fix as ✓ and had no title; and a waiting row showed `–` for a landed card's known cost.
-test('/units draws a carried card and a card landed before today in the landing pull request, with their steps and cost', () => {
-  const fixSkipped = { ...trackAt(5), steps: trackAt(5).steps.map((st, i) => (i === 2 ? { ...st, state: 'skipped' } : st)) }
-  const snap = {
-    ...PR_SNAP, landed: [prLanded(4200)],
-    pushedCards: [pushedCard(4200, 1962), { ...pushedCard(4195, 1962), landed: { ...prLanded(4195), track: fixSkipped } }, pushedCard(4194, 1961), pushedCard(4193, 1961)],
-  }
-  const feed = 'feed: landed #4200; pushedCards #4200 and #4195 (landed in its entry, Fix skipped, $4.211) with pr 1962, #4194 and #4193 with pr 1961; landingPr {number 1962, carried [c-4194]}'
-  const s = board({ ...snap, health: prHealth({ landingPr: { ...LANDING_PR, carried: ['c-4194'] } }) })
-  const m = prMatrix(s)
-  expect(rowOf(m, 4194), `${feed}: row #4194, carried`).toMatch(/^#\d+ +· · · · · ‖ /)
-  expect(rowOf(m, 4193), `${feed}: row #4193, in #1961 and not carried`).toBe('')
-  expect(rowOf(m, 4195), `${feed}: row #4195, landed before today`).toMatch(/^#\d+ +✓ ✓ · ✓ ✓ ‖ /)
-  expect(prRows(s).find(b => b.issue === 4195)?.title, `${feed}: title of #4195`).toBe('Card 4195')
-  for (const n of [4195, 4200]) expect(rowOf(m, n), `${feed}: cost of row #${n}`).toContain('$4.21')
-  expect(rowOf(m, 4194), `${feed}: cost of row #4194, no landed entry`).toMatch(/ – /)
+// Bug it catches (review of issue 1965): a card the open pull request carried from one closed unmerged (its pushed
+// line names that one, t_prclosed) was not counted, and a card pushed twice was counted twice.
+test('/units counts a carried card of the landing pull request once, and a card of another pull request not at all', () => {
+  const snap = { ...PR_SNAP, pushedCards: [pushedCard(4200, 1962), pushedCard(4200, 1962), pushedCard(4195, 1962), pushedCard(4194, 1961), pushedCard(4193, 1961)] }
+  const feed = 'feed: pushedCards #4200 (twice) and #4195 with pr 1962, #4194 and #4193 with pr 1961; landingPr {number 1962, no cards count, carried [c-4194]}'
+  const s = board({ ...snap, health: prHealth({ landingPr: { ...LANDING_PR, cards: undefined, carried: ['c-4194'] } }) })
+  expect(matrixHead(s), feed).toMatch(/ · 3 wait for PR #1962$/)
+  expect(rowsOf(prMatrix(s)).map(l => l.split(' ')[0]), `${feed}: rows`).toEqual(['#4202', '#4203'])
 })
 // Bug it catches: a landingPr the reader does not fully understand (none, merged, a number as text or 0) drew the
 // cards of an old pull request as waiting in an open one.
@@ -1677,7 +1659,6 @@ test('/units still draws ▶ in the P cell of a card in Push while a landing pul
     const feed = `feed: #4203 on the belt at step push (Push now), health {landingPr {number 1962}}, ${what}`
     const s = board({ ...PR_SNAP, health })
     expect(rowOf(prMatrix(s), 4203), `${feed}: row #4203`).toMatch(/^#\d+ +✓ ✓ ✓ ✓ ✓ ▶ /)
-    expect(s.snap?.belt.find(b => b.issue === 4203)?.waits ?? null, `${feed}: waits of #4203`).toBeNull()
   }
 })
 // Bug it catches: the header gave no count of the cards that wait for the pull request, or counted them as building,
@@ -1689,15 +1670,17 @@ test('/units gives the count of cards that wait for the landing pull request in 
   // landingPr also counts a card it carried from a pull request closed unmerged, which has no row.
   expect(matrixHead(board({ ...PR_SNAP, health: prHealth({ landingPr: { ...LANDING_PR, cards: 22 } }) })), `${feed}, landingPr {cards 22}`)
     .toMatch(/ · 22 wait for PR #1962$/)
-  // A count the snapshot does not give, or one below the rows, is the rows' count.
+  // A count the snapshot does not give, or one below the cards pushedCards names in it, is that number of cards.
   for (const cards of [undefined, 1, '3'])
     expect(matrixHead(board({ ...PR_SNAP, health: prHealth({ landingPr: { ...LANDING_PR, cards } }) })), `${feed}, landingPr {cards ${JSON.stringify(cards)}}`)
       .toMatch(/ · 3 wait for PR #1962$/)
   // With no building count, the belt's two cards build; the three in the pull request are not counted.
   expect(matrixHead(board({ ...PR_SNAP, health: prHealth({ building: undefined, builderCap: undefined }) })), `${feed}, health with no building count and no cap`)
     .toMatch(/^BUILD MATRIX +bookstore · 2 building · 3 wait for PR #1962$/)
-  // Every card of the project in the pull request, none on the belt: the matrix still has its rows.
-  expect(prMatrix(board({ ...PR_SNAP, belt: [], health: prHealth({ building: 0 }) })).filter(l => /^#\d+ /.test(l)).length, `${feed}, an empty belt`).toBe(3)
+  // Every card of the project in the pull request, none on the belt: no row, and the header still counts them.
+  const emptyBelt = prMatrix(board({ ...PR_SNAP, belt: [], health: prHealth({ building: 0 }) }))
+  expect(rowsOf(emptyBelt).length, `${feed}, an empty belt: rows`).toBe(0)
+  expect(emptyBelt[0], `${feed}, an empty belt: header`).toMatch(/ · 3 wait for PR #1962$/)
 })
 // Bug it catches: at a narrow width the waiting count made the header's right side too wide, so the project and its
 // slots were dropped whole; the idle line and the legend were cut, the legend's `✗ failed` lost. The waiting parts go

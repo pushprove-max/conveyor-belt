@@ -30,14 +30,24 @@ sidefile() { # <name> <n> [fail]
 # A card's run of the test files <file>... of the worktree, each alone with bash, as its Test step runs it: the command
 # filecmd() makes for a card's list, run by testonce() with the engine as serve.sh loads it. SLOT_HOME is set, so the run
 # itself takes no slot (as in loadfactor.test.sh): each file takes one of the case's pool. With SIDEFAST set, the run
-# stops at its first failure (filecmd() fast: failfast.test.sh). Exits as the run;
+# stops at its first failure (filecmd() fast: failfast.test.sh). With SIDEPOOL, the pack's test.poolCommand, the files
+# run through its workers (filecmd()'s fourth argument). Exits as the run;
 # testfails()'s reading of its output is in $T/$CASE/fails.
 siderun() { # <file>...
   local w=$T/$CASE/wt
   # shellcheck disable=SC2034 # LIVE, STUCK, TEST_TIMEOUT, TEST_FILES and TEST_GIVEN (as listcmd() sets them) are read by watch(), testclock() and testonce()
   ( LIVE=0.2 STUCK=1200 TEST_TIMEOUT=${SIDELIMIT:-60} TEST_FILES=$(printf '%s\n' "$@") TEST_GIVEN=$#; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards SLOT_HOME=$T/$CASE/slot
     cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" || exit 99
-    testonce "$w" "$(filecmd bash files ${SIDEFAST:+fast})"; rc=$?; testfails "$w.test" "$rc" > "$T/$CASE/fails"; exit $rc )
+    testonce "$w" "$(filecmd bash files "${SIDEFAST:+fast}" "${SIDEPOOL:-}")"; rc=$?; testfails "$w.test" "$rc" > "$T/$CASE/fails"; exit $rc )
+}
+# A pool command (test.poolCommand) of the case, $T/$CASE/pool.sh: each worker adds its pid to $T/$CASE/workers as it
+# starts, then for each path it reads prints `== <file>`, runs the file with bash, prints a `TESTRUN sec` line of fixed
+# numbers and its end line. On die.test.sh it prints `dying` and ends with no end line, as a worker that crashed.
+poolcmd() {
+  printf '%s\n' "echo \$\$ >> '$T/$CASE/workers'" 'while IFS= read -r f; do' '  echo "== $f"' \
+    '  [ "$f" != die.test.sh ] || { echo dying; exit 3; }' '  if bash "$f"; then r=ok; else r=FAIL; fi' \
+    '  printf "TESTRUN sec\t%s\t0.1\t0.0\n" "$f"; echo "-- $r $f"' 'done' > "$T/$CASE/pool.sh"
+  echo "bash $T/$CASE/pool.sh"
 }
 
 # Bug it catches (#1594): a card's Test step ran its files one at a time, though test slots were free, so its time grew
@@ -198,4 +208,67 @@ t_fileeachstop() {
   for f in "${pids[@]}"; do wait_until "! kill -0 $f 2>/dev/null" || fail "a file's process ran on after the run's limit stopped the run: $f"; done
   [ "$(grep -v '^conveyor: ' "$T/$CASE/wt.test" | tr '\n' '|')" = "== a.test.sh|begun|== b.test.sh|begun|== c.test.sh|begun|" ] \
     || fail "the stopped files are not each printed begun with no end line: $(cat "$T/$CASE/wt.test")"
+}
+
+# Bug it catches (#2049): with test.poolCommand a card's files did not go to persistent workers, or the workers' output
+# lost each file's own lines. Four files on a pool of two slots, through the pack's pool command: each waits until two
+# files have begun, so one worker alone fails them; c.test.sh fails its case `bad`. Two workers run all four, and the
+# output is each file's whole in the list's order, with the worker's `TESTRUN sec` and end line, as a file run alone.
+# No file sees SIGPIPE ignored, as the run's own writes to the workers have it.
+t_fileeachpool() {
+  local rc f c pc
+  sidewt 2; pc=$(poolcmd)
+  for f in a b c d; do
+    printf '%s\n' "$(wait_fn 30)" "mkdir -p '$T/$CASE/at'; : > '$T/$CASE/at/$f'" "two() { [ \"\$(ls '$T/$CASE/at' | wc -l)\" -ge 2 ]; }" \
+      "wait_poll two" "trap -p PIPE >> '$T/$CASE/pipe'" "echo 'ran $f'" > "$T/$CASE/wt/$f.test.sh" # the file's own shell (no wait_until there)
+  done
+  echo 'echo "FAIL [bad]: wrong"; exit 1' >> "$T/$CASE/wt/c.test.sh"
+  SIDEPOOL=$pc siderun a.test.sh b.test.sh c.test.sh d.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "the pool run with a failing file exited $rc, not 1: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  [ "$(wc -l < "$T/$CASE/workers")" = 2 ] || fail "four files on a pool of two slots did not run on two workers: $(cat "$T/$CASE/workers" 2>&1)"
+  # The run ignores SIGPIPE for its writes to the workers; a test run by a worker must not inherit that.
+  [ -e "$T/$CASE/pipe" ] && [ ! -s "$T/$CASE/pipe" ] || fail "a file run by a pool worker had SIGPIPE ignored: $(cat "$T/$CASE/pipe" 2>&1)"
+  f=''; for c in a b c d; do f+="== $c.test.sh|ran $c|"; [ $c != c ] || f+='FAIL [bad]: wrong|'; f+="TESTRUN sec $c.test.sh 0.1 0.0|-- $([ $c = c ] && echo FAIL || echo ok) $c.test.sh|"; done
+  [ "$(tr '\n\t' '| ' < "$T/$CASE/wt.test")" = "$f" ] || fail "the pool's output is not each file's whole, in the list's order: $(cat "$T/$CASE/wt.test")"
+  f=$(jq -c '[(.files | map([.file, (.cases | map(.name))])), .passed]' "$T/$CASE/fails")
+  [ "$f" = '[[["c.test.sh",["bad"]]],["a.test.sh","b.test.sh","d.test.sh"]]' ] || fail "the failure does not name c.test.sh and its case alone: $f"
+}
+
+# Bug it catches (#2049): a pool file past its time limit hung the run or took the other workers with it, and a worker
+# that ended mid-file lost the files after it. On a pool of two slots: a.test.sh (`# timeout: 2`) never ends; b.test.sh
+# waits until four workers have started, so it passes only while its own worker lives through a.test.sh's end;
+# die.test.sh ends its worker; c.test.sh runs on the fourth. The run exits 124 well before a.test.sh's 30 s, says
+# a.test.sh timed out, fails die.test.sh, and passes b and c.
+t_fileeachpooltime() {
+  local rc pc s=$SECONDS
+  sidewt 2; pc=$(poolcmd)
+  printf '%s\n' '# timeout: 2' 'echo begun; exec sleep 30' > "$T/$CASE/wt/a.test.sh" # sleep: a file its time limit stops
+  printf '%s\n' "$(wait_fn 30)" "four() { [ \"\$(wc -l < '$T/$CASE/workers')\" -ge 4 ]; }" 'wait_poll four' 'echo "ran b"' > "$T/$CASE/wt/b.test.sh" # the file's own shell (no wait_until there)
+  echo 'echo "ran c"' > "$T/$CASE/wt/c.test.sh"; echo 'echo "not run"' > "$T/$CASE/wt/die.test.sh"
+  SIDEPOOL=$pc siderun a.test.sh b.test.sh die.test.sh c.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 124 ] && [ $((SECONDS - s)) -lt 30 ] || fail "the pool run with a file past its limit did not time out before the file's 30 s (exit $rc, $((SECONDS - s)) s): $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  [ "$(wc -l < "$T/$CASE/workers")" = 4 ] || fail "the timed-out and the ended worker were not each replaced once: $(cat "$T/$CASE/workers")"
+  grep -q '^conveyor: a.test.sh timed out' "$T/$CASE/wt.test" && grep -qxF -- '-- timeout a.test.sh' "$T/$CASE/wt.testlog/files" \
+    || fail "a.test.sh is not said timed out: $(cat "$T/$CASE/wt.test" "$T/$CASE/wt.testlog/files")"
+  grep -qxF 'dying' "$T/$CASE/wt.test" && grep -q '^conveyor: the pool worker ended while it ran die.test.sh' "$T/$CASE/wt.test" && grep -qxF -- '-- FAIL die.test.sh' "$T/$CASE/wt.test" \
+    || fail "die.test.sh, whose worker ended, did not fail with its output and the reason: $(cat "$T/$CASE/wt.test")"
+  grep -qxF -- '-- ok b.test.sh' "$T/$CASE/wt.test" && grep -qxF -- '-- ok c.test.sh' "$T/$CASE/wt.test" \
+    || fail "b.test.sh and c.test.sh did not both pass after the other worker's end: $(cat "$T/$CASE/wt.test")"
+}
+
+# Bug it catches (#2049): a fast pool run went on past its first failure, and a run of failed files alone (fileeach()
+# one, the run of a list's `fail` lines) went to the pool, not to test.fileCommand. One slot, a.test.sh fails: b and c
+# are not run, and one worker started. Then a.test.sh alone, with the pool command still set, runs with bash.
+t_fileeachpoolfast() {
+  local rc pc
+  sidewt 1; pc=$(poolcmd)
+  echo 'echo "FAIL [bad]: wrong"; exit 1' > "$T/$CASE/wt/a.test.sh"; echo 'echo "ran b"' > "$T/$CASE/wt/b.test.sh"; echo 'echo "ran c"' > "$T/$CASE/wt/c.test.sh"
+  SIDEFAST=1 SIDEPOOL=$pc siderun a.test.sh b.test.sh c.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "the fast pool run with a failing file exited $rc, not 1: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  grep -qxF -- '-- notrun b.test.sh' "$T/$CASE/wt.testlog/files" && grep -qxF -- '-- notrun c.test.sh' "$T/$CASE/wt.testlog/files" && ! grep -q '^ran ' "$T/$CASE/wt.test" \
+    || fail "the fast pool run did not stop at a.test.sh's failure: $(cat "$T/$CASE/wt.test" "$T/$CASE/wt.testlog/files")"
+  [ "$(wc -l < "$T/$CASE/workers")" = 1 ] || fail "the fast pool run started more than one worker: $(cat "$T/$CASE/workers")"
+  mkdir -p "$T/$CASE/one" && ( cd "$T/$CASE/wt" && . "$SRC/lib/fileeach.sh" && CONVEYOR_TEST_POOLCMD=$pc fileeach one bash '' '' "$T/$CASE/one/files" a.test.sh ) > "$T/$CASE/one/out" 2>&1
+  [ "$(wc -l < "$T/$CASE/workers")" = 1 ] && [ "$(tr '\n' '|' < "$T/$CASE/one/out")" = "== a.test.sh|FAIL [bad]: wrong|-- FAIL a.test.sh|" ] \
+    || fail "a.test.sh run alone (fileeach one, the pool command set) did not run with test.fileCommand: $(cat "$T/$CASE/one/out" "$T/$CASE/workers")"
 }

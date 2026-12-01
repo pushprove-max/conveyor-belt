@@ -282,6 +282,24 @@ t_slotcores() {
   [ ! -e "$d/started" ] || fail "a worker that could not be pinned to its slot's core started all the same"
 }
 
+# A worker pinned to one core whose tools start a thread for each core of the machine (Go, Rayon, OpenMP, OpenBLAS,
+# libuv) runs that many threads on the one core. slot_mine caps them to the core, and keeps a value the project set.
+t_slotthreads() {
+  local d=$T/$CASE v
+  slotpool 2
+  taskset() { [ $# != 2 ] || { echo "pid $2's current affinity list: 0-1"; return 0; }; }
+  slot_pool || fail "the pool could not be made"
+  slot_take
+  # The case itself runs in a slot (run_case), so the caps are unset first; GOMAXPROCS and an empty OMP_NUM_THREADS
+  # stand for a project's own settings.
+  ( unset RAYON_NUM_THREADS OPENBLAS_NUM_THREADS UV_THREADPOOL_SIZE CONVEYOR_WORKER_THREADS
+    export GOMAXPROCS=4 OMP_NUM_THREADS=''
+    slot_mine; env ) > "$d/env" || fail "the worker of slot $SLOT_K did not start"
+  for v in GOMAXPROCS=4 RAYON_NUM_THREADS=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 UV_THREADPOOL_SIZE=2 CONVEYOR_WORKER_THREADS=1; do
+    grep -qx "$v" "$d/env" || fail "a worker pinned to one core did not get $v: $(grep -E '^(GOMAXPROCS|RAYON|OMP|OPENBLAS|UV_THREADPOOL|CONVEYOR_WORKER)' "$d/env" | tr '\n' ' ')"
+  done
+}
+
 # A test command may leave a process running that closed every descriptor it inherited (a program that starts another
 # so: Python's subprocess), the slot's among them: the slot then came back when the command ended, and the next card's
 # tests ran beside that process, on its core. With a pool of 1, a card's test command leaves such a process: the

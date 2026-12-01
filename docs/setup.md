@@ -544,6 +544,11 @@ The host file holds the machine's settings. Each is unset by default:
   write those numbers to its temp folder, the reason says only that its temp folder, output file or pipe could not be
   made. When your quota on
   the space is the problem, the reason also gives your biggest folders there, so you can see what to clear.
+- `testTmpfs`: `"auto"` when unset. The folder where test runs write their temp files, when `TMPDIR` is not set. With
+  `"auto"` on Linux, test runs use `/dev/shm` (a RAM disk) when you can write to it and it has at least 2 x
+  the number of test slots x `testTmpMB` free. Otherwise, and on macOS, they use `/tmp`. Set `false` to always use `/tmp`, or
+  set the full path of a folder that you can write to, outside your home folder. Each test file keeps its `testTmpMB` share in that folder too.
+  If the value is not one of these, no test runs, and the reason gives the value.
 - `reserveCores`: 0 when unset. The cores that card work never uses, so that you always have free cores. A number
   keeps that many of the highest-numbered cores, and a list of core numbers keeps those cores
   ([Cores kept for you](configuration.md#cores-kept-for-you)).

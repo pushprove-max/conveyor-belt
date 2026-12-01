@@ -15,6 +15,10 @@ trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT # u+w: the installs are read-only
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
 # failed), no case runs.
 . "$SRC/lib/gitfence.sh" && gitfence "$T" || exit 1
+# The engine folder and its HEAD, read once per run: each engine a case starts from this folder takes its commit (RAN,
+# lib/paths.sh) from these and starts no git for it (herehead.test.sh). No case commits to this checkout (the fence).
+CONVEYOR_HERE_HEAD=$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null) || CONVEYOR_HERE_HEAD=''
+export CONVEYOR_HERE_DIR=$SRC CONVEYOR_HERE_HEAD
 # The machine's test slots (lib/slots.sh), which each case takes one of (the runner; run_case): the pool of the
 # runner's own host file (the machine's, or the testSlotsDir it names) and this run's home slot, read before the
 # cases' environment below names a host file of their own. A loop a case runs is told the case's slot
@@ -426,6 +430,26 @@ landed() { # <issue> [follow-ups json]: the landed line of an earlier card for t
     + if $f then {leftover:true,followups:$f} else {} end'
 }
 
+# <text> as a JSON string, quotes and all, in bash alone: run_case writes a record for each of thousands of cases, and a
+# jq for each was one process start more for every case. Backslash and quote first, then each control character as
+# \uXXXX (a bash string holds no NUL). Set in <variable>, so no subshell is started either.
+jsonstr() { # <variable> <text>
+  local js_s=$2 js_c js_h js_re='[[:cntrl:]]' # its own names all js_: a name of the caller's it shadowed could not be set
+  js_s=${js_s//\\/\\\\}; js_s=${js_s//\"/\\\"}
+  while [[ $js_s =~ $js_re ]]; do js_c=${BASH_REMATCH[0]}; printf -v js_h '\\u%04x' "'$js_c"; js_s=${js_s//"$js_c"/"$js_h"}; done
+  printf -v "$1" '"%s"' "$js_s"
+}
+# A case's record (run_case), one JSON line {file, case, result, sec}: result "ok" for an end of ok and "fail" for any
+# other, sec the case's microseconds as seconds (0 when they are not a whole number).
+caserec() { # <file> <case> <end> <microseconds>
+  local r=fail u=$4 f c
+  [ "$3" != ok ] || r=ok
+  [[ $u =~ ^[0-9]{1,15}$ ]] || u=0
+  u=$((10#$u))
+  jsonstr f "$1"; jsonstr c "$2"
+  printf '{"file":%s,"case":%s,"result":"%s","sec":%d.%06d}\n' "$f" "$c" "$r" $((u / 1000000)) $((u % 1000000))
+}
+
 # Cases run several at a time, the slowest first (one after another the file ran past its 300 s budget; the runner
 # starts one for each test slot it gets); each has its own $T/$CASE. A
 # case's output, its ok line included, is printed whole under one lock when it ends, so two cases never interleave,
@@ -495,8 +519,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec},
   # its file CASE_RUNFILE, in a file of its own under results/, so no other worker's output can mix with it or take
   # its case.
-  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && jq -cn --arg f "$CASE_RUNFILE" --arg c "$CASE" --arg r "$end" \
-    --arg s "$(cat "$T/$CASE.sec" 2>/dev/null)" '{file: $f, case: $c, result: (if $r == "ok" then "ok" else "fail" end), sec: (($s | tonumber? // 0) / 1e6)}' > "$CONVEYOR_TEST_LOG/results/$CASE"; }
+  [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
   [ -e "$T/$CASE.rc" ] || echo "FAIL [$CASE]: the case's keeper did not start, or was ended before the case was: $(cat "$T/$CASE.keeper" 2>/dev/null)" >> "$T/$CASE.out"
   [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || echo "ok $CASE" >> "$T/$CASE.out"
   # Told to end from here, it prints the output once, here, and then ends as told: the trap above would print it again

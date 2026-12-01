@@ -357,6 +357,11 @@ slot_mine() {
   read -ra c <<<"$SLOT_CPUS"
   [ -n "${c[SLOT_K - 1]:-}" ] && taskset -cp "${c[SLOT_K - 1]}" "$BASHPID" >/dev/null 2>&1 \
     || { echo "conveyor: test slot $SLOT_K has no core this worker can be pinned to: the worker does not start" >&2; exit 1; }
+  # A worker on one core caps the thread pools of what it starts (Go, Rayon, OpenMP, OpenBLAS, libuv) to that core,
+  # so they do not start a thread for each core of the machine. A value already set is kept: the project's choice.
+  export GOMAXPROCS=${GOMAXPROCS:-1} RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-1} OMP_NUM_THREADS=${OMP_NUM_THREADS:-1} \
+    OPENBLAS_NUM_THREADS=${OPENBLAS_NUM_THREADS:-1} UV_THREADPOOL_SIZE=${UV_THREADPOOL_SIZE:-2} \
+    CONVEYOR_WORKER_THREADS=${CONVEYOR_WORKER_THREADS:-1}
 }
 
 # Closes every descriptor from 3 up this shell holds, whatever its number, but those named. A shell that inherited
