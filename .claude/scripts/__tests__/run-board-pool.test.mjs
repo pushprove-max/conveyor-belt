@@ -53,21 +53,26 @@ test('the pool runs several files in one process, with each file\'s result and t
     // resolution is still pending but the event loop has already resolved"; now each one fails, and names why.
     fs.writeFileSync(path.join(dir, 'dashboard-view.g.test.mjs'), [...head, '// node:test runs this file alone.',
       ...[1, 2, 3, 4, 5, 6].map((n) => `test('g ${n} ends its worker', () => { process.exit(0); });`)].join('\n'));
+    // h's 6 cases each print the thread they ran on. Bug: the pool sized its threads with no poolSize() and no
+    // CONVEYOR_WORKER_THREADS (12 at least), so with CONVEYOR_WORKER_THREADS=3 they ran on 6 threads, not 3.
+    fs.writeFileSync(path.join(dir, 'dashboard-view.h.test.mjs'), [...head,
+      ...[1, 2, 3, 4, 5, 6].map((n) => `test('h ${n}', () => { console.log(\`h ran on thread \${threadId}\`); });`)].join('\n'));
     // A path that is no file fails, and the files after it still run; an empty line is no file.
     const files = ['dashboard-view.a.test.mjs', 'dashboard-view.b.test.mjs', 'gone.test.mjs', '', 'dashboard-view.c.test.mjs', 'dashboard-view.d.test.mjs',
-      'dashboard-view.e.test.mjs', 'dashboard-view.g.test.mjs'];
-    const p = spawn(process.execPath, [path.join(HERE, 'run-board-pool.mjs')], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, TZ: 'UTC' } });
+      'dashboard-view.e.test.mjs', 'dashboard-view.g.test.mjs', 'dashboard-view.h.test.mjs'];
+    const p = spawn(process.execPath, [path.join(HERE, 'run-board-pool.mjs')], { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, TZ: 'UTC', CONVEYOR_WORKER_THREADS: '3' } });
     let text = '', err = '';
     p.stdout.on('data', (d) => { text += d; });
     p.stderr.on('data', (d) => { err += d; });
     p.stdin.end(`${files.join('\n')}\n`);
     const code = await new Promise((res) => p.on('close', res));
-    const said = `the pool given ${files.join(', ')} with TZ=UTC printed:\n${text}${err}`;
+    const said = `the pool given ${files.join(', ')} with TZ=UTC and CONVEYOR_WORKER_THREADS=3 printed:\n${text}${err}`;
     assert.equal(code, 0, said);
     // Each file: its `==` line, its output, its `TESTRUN sec` line and its result, in the order given.
     const blocks = text.split(/^(?=== )/m).filter((b) => b.startsWith('== '));
     const want = { 'dashboard-view.a.test.mjs': 'ok', 'dashboard-view.b.test.mjs': 'ok', 'gone.test.mjs': 'FAIL', 'dashboard-view.c.test.mjs': 'FAIL', 'dashboard-view.d.test.mjs': 'ok',
-      'dashboard-view.e.test.mjs': 'ok', 'dashboard-view.g.test.mjs': 'FAIL' };
+      'dashboard-view.e.test.mjs': 'ok', 'dashboard-view.g.test.mjs': 'FAIL', 'dashboard-view.h.test.mjs': 'ok' };
     assert.deepEqual(blocks.map((b) => b.split('\n')[0].slice(3)), Object.keys(want), said);
     for (const b of blocks) {
       const f = b.split('\n')[0].slice(3), l = b.trimEnd().split('\n');
@@ -88,6 +93,9 @@ test('the pool runs several files in one process, with each file\'s result and t
     assert.doesNotMatch(of('dashboard-view.g.test.mjs'), /Promise resolution is still pending/, said);
     assert.match(of('dashboard-view.g.test.mjs'), /no case worker is left to run it: the last one exited \(0\)/, said);
     assert.match(of('dashboard-view.g.test.mjs'), /ℹ fail 6\n/, said);
+    const ran = [...of('dashboard-view.h.test.mjs').matchAll(/^h ran on thread (\d+)$/gm)].map((m) => m[1]);
+    assert.equal(ran.length, 6, `h's 6 cases each said their thread: ${said}`);
+    assert.equal(new Set(ran).size, 3, `h's 6 cases ran on ${new Set(ran).size} threads, not the 3 CONVEYOR_WORKER_THREADS=3 sets: ${said}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
