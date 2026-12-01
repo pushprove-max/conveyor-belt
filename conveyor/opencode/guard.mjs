@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-// The guard plugin of an OpenCode card session (README.md, OpenCode builder). session.sh loads it into every OpenCode
-// build, fix and rebase session (the `plugin` of the config file OPENCODE_CONFIG names) and starts none without it.
+// The guard plugin of an OpenCode 1.x card session (README.md, OpenCode builder); v2/ beside it is the one for 2.x.
+// session.sh loads it into every OpenCode 1.x build, fix and rebase session (the `plugin` of the config file
+// OPENCODE_CONFIG names) and starts none without it.
 // Before each tool call (OpenCode 1.x's tool.execute.before), it gives the call to guard.sh beside it, in the shape
 // Claude Code gives a PreToolUse hook (tool_name, tool_input), and guard.sh runs the card's guards on it: the hooks of
 // the card's settings file, the one a Claude session of the card runs with. A call they refuse is refused here with

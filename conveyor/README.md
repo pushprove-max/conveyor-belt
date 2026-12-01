@@ -478,12 +478,13 @@ account's Claude folder (`~/.claude` for the default login). Other folders in `p
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
 `conveyor.sh control model opencode <provider>/<model>` (the provider and model as `opencode models` names them; one
 it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab; the pack's `models.allowed.opencode`,
-as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 1.x
-must be on PATH (`npm install -g opencode-ai`) and signed in to the provider (`opencode auth login`). OpenCode is
+as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 1.x,
+or 2.x with `--standalone` and `--archived`, must be on PATH (`npm install -g opencode-ai@1` for 1.x,
+`npm install -g @opencode/cli` for 2.x) and signed in to the provider (`opencode auth login`). OpenCode is
 given no effort: name the model alone. A step it runs names its model `opencode:<provider>/<model>`.
 
-Each session runs `opencode run --model <provider>/<model> --format json --auto` in the card's worktree, under the
-build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
+Each session runs `opencode run --model <provider>/<model> --format json --auto` in the card's worktree (on 2.x with
+`--standalone`, so it does not use the shared `opencode service`, and `--archived`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
 every permission nothing denies, as a Claude session's bypass mode does; OpenCode's run mode denies its question
 tool itself. The project's own OpenCode config is not read (`OPENCODE_DISABLE_PROJECT_CONFIG`), as a Claude session
 reads no project settings; the config file the engine writes for the card (`<worktree>.opencode.json`, named by
@@ -505,25 +506,27 @@ a Codex reviewer it reads none, and Claude's limit holds no card back).
 
 Every command guard of a Claude card session applies to an OpenCode one. A Claude session runs the PreToolUse hooks of
 the card's settings file (`<worktree>.settings`: `card-settings.json` and the pack's `hooks.json`); an OpenCode
-session loads the guard plugin, `opencode/guard.mjs`, which before each tool call (OpenCode's `tool.execute.before`)
-gives the call, in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the same hooks of the
-same file and refuses the call as Claude Code does, with the hook's message:
+session loads the guard plugin (on 1.x `opencode/guard.mjs`, with OpenCode's `tool.execute.before`; on 2.x the
+plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which before each tool call gives the call,
+in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the same hooks of the same file and
+refuses the call as Claude Code does, with the hook's message:
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
-| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call; a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
+| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call (`shell` on 2.x); a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
-| No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` |
+| No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` (`subagent` on 2.x) |
 | No MCP server (`--strict-mcp-config`) | flag | the plugin refuses every tool it does not map to a Claude tool, each MCP tool among them |
 
 An `apply_patch` call that does not read as a patch (no `*** Begin Patch` ... `*** End Patch`) or names no file is
-refused, as are `patch` and `batch`. A hook marked `onFailure: block` that
+refused, as are `patch` and `batch` on 1.x. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
 runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
-report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x (the plugin
-API the guard plugin is written for), the guard plugin or `guard.sh` is missing, or the card's settings file is.
+report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x or 2.x (the plugin
+APIs the guard plugins are written for), when `opencode run --help` of a 2.x does not show `--standalone` and
+`--archived`, when the guard plugin of that version or `guard.sh` is missing, or when the card's settings file is.
 Plugins the host's user installed for OpenCode (`~/.config/opencode`) still load, after the guard plugin; one that
 rewrites a call after the guards' turn is not seen by them.
 

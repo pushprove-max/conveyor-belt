@@ -1729,7 +1729,9 @@ To use OpenCode for a seat:
    `conveyor.sh control judge opencode openrouter/<model>`, or pick OpenCode and then the model on the Rules tab.
 
 For the reviewer and the judge, OpenCode gets the effort as the model's variant. OpenCode reviews are read-only: it can
-read and search, but it cannot edit files or run commands. For the OpenCode and Codex builders, see OpenCode builder
+read and search, but it cannot edit files or run commands. On OpenCode 2.x, each OpenCode run starts with
+`--standalone`, so it does not use the shared `opencode service`, which does not have the read-only settings. Plugins
+that you installed for OpenCode load on 2.x. For the OpenCode and Codex builders, see OpenCode builder
 and Codex builder in [conveyor/README.md](../conveyor/README.md).
 
 To use Antigravity for a seat:

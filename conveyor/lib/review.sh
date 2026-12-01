@@ -216,20 +216,18 @@ noshell() { # <worktree> <brief> <instructions> [<shell>]
   [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
-# One OpenCode run, a review's or the judge's, read-only: in the worktree, under REVIEW_TIMEOUT, its prompt on stdin
-# and its events (--format json) on stdout; the model is OpenCode's <provider>/<model> and the effort its --variant,
-# which a model with no such variant runs without. Every tool is denied but read, glob, grep and list (no edit or
-# write, no shell, no web, no subagent), and so is every folder outside the worktree but <worktree>.rv (noshell()).
-# Those permissions are the last config it reads, over the host's own, and it runs as an agent of its own
-# (conveyor-readonly) holding them, named on its command line: an agent's permissions win over the global ones, so the
-# host's default agent, or its own build agent, could allow writes. The worktree's own config (an opencode.json the
-# change under review adds) is not read, nor are plugins (--pure). A headless run refuses any permission it asks.
+# One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
+# (--format json) on stdout; the model OpenCode's <provider>/<model>, the effort its variant (1.x --variant; 2.x
+# <provider>/<model>#<variant>), which a model without it runs without. Every tool but read, glob, grep and list is
+# denied, and every folder outside the worktree but <worktree>.rv (noshell()), in the last config read and in its own
+# agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read, nor on 1.x any
+# plugin (--pure); 2.x runs --standalone, not in the shared `opencode service`, and --archived (ocmajor(), lib/paths.sh).
 ocrun() { # <worktree> <opencode:provider/model> <effort>
-  local p
+  local p v a=(--pure) m=(-m "${2#opencode:}" --variant "$3"); v=$(ocmajor) || { echo "$v" >&2; return 1; }; [ "$v" = 1 ] || a=(--standalone --archived) m=(-m "${2#opencode:}${3:+#$3}")
   p=$(jq -cn --arg rv "$1.rv/**" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", external_directory: {"*": "deny", ($rv): "allow"}}') || return 1
   OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" '{permission: $p, default_agent: "conveyor-readonly", agent: {"conveyor-readonly": {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
-  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run --pure --format json --agent conveyor-readonly -m "${2#opencode:}" --variant "$3"
+  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent conveyor-readonly "${m[@]}"
 }
 # One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
 # with no shell (noshell()), and the same answer file, record fields (OCREVIEWREAD's) and spent file. Its answer is the

@@ -487,8 +487,8 @@ newtexts() { # <the name of a variable that holds a prompt>
 # OpenCode (README.md, OpenCode builder): `opencode run` in the worktree, the prompt on stdin, its events as JSON
 # lines; --auto approves what nothing denies, as bypass mode does; the config file (ocready()) loads the guard plugin,
 # which runs the same settings file's hooks before each call; the project's own OpenCode config is not read, as a
-# Claude session reads no project settings. It runs on no Claude account.
-# Codex (README.md, Codex builder): `codex exec --json` in the worktree, the prompt on stdin, its events as JSON lines,
+# Claude session reads no project settings. It runs on no Claude account. On 2.x (ocv: session1()) it runs --standalone,
+# with that config, not the shared `opencode service`'s, and --archived. Codex (README.md, Codex builder): `codex exec --json` in the worktree, the prompt on stdin, its events as JSON lines,
 # on the model and effort as a Codex review is; its sandbox lets it write in the worktree, /tmp and $TMPDIR (where the
 # brief's background runs and a test run's own scratch folder go) and the machine's test slots folder (slot_pool; the
 # host's testSlotsDir may lie outside /tmp), which a test run takes a slot in, and the card's briefs folder, and nowhere
@@ -517,29 +517,29 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec --json "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
-    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1; [ "${ocv:-}" != 2 ] || a=(--standalone --archived)
+      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" ;;
     *) proxyenv && acctrun "$5" || exit 1; claudedyn; [ -z "${7:-}" ] || a=(--resume "$7") # the session it resumes (session1()); CLAUDE_DYN: claudedyn(), lib/control.sh
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
         --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose "${CLAUDE_DYN[@]}" <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
   esac
 }
-# An OpenCode session starts only with every guard in place, else it prints why and fails: OpenCode 1.x on PATH (the
-# plugin API guard.mjs is written for), the guard plugin and its runner (OC_GUARD, guard.sh and screen.mjs beside it) and the card's
-# settings file. Writes the session's config file, <worktree>.opencode.json, that loads the plugin.
+# An OpenCode session starts only with every guard in place, else it prints why and fails: OpenCode 1.x, or 2.x with
+# --standalone (ocmajor(), lib/paths.sh); its guard plugin (1.x OC_GUARD, 2.x the folder v2/ beside it), guard.sh and
+# screen.mjs beside OC_GUARD; the card's settings file. Writes <worktree>.opencode.json, which loads it; prints 1 or 2.
 ocready() { # <worktree>
-  local v
+  local v p
   command -v opencode >/dev/null || { echo "opencode is not on PATH, for the OpenCode builder model"; return 1; }
-  v=$(timeout 60 opencode --version 2>/dev/null | head -n 1)
-  [[ $v =~ ^v?1\.[0-9]+ ]] || { echo "OpenCode ${v:-of no version it would say} is not 1.x, whose plugin API the guard plugin is written for: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ -f "$OC_GUARD" ] && [ -x "${OC_GUARD%/*}/guard.sh" ] \
-    || { echo "the OpenCode guard plugin $OC_GUARD (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+  v=$(ocmajor) || { echo "$v"; return 1; }
+  if [ "$v" = 1 ]; then p=$OC_GUARD; [ -f "$p" ]; else p=${OC_GUARD%/*}/v2; [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ]; fi && [ -x "${OC_GUARD%/*}/guard.sh" ] \
+    || { echo "the OpenCode guard plugin $p (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -f "${OC_GUARD%/*}/screen.mjs" ] \
-    || { echo "screen.mjs, which the OpenCode guard plugin $OC_GUARD imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+    || { echo "screen.mjs, which the OpenCode guard plugin $p imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  jq -n --arg p "file://$OC_GUARD" '{"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false}' > "$1.opencode.json" \
+  jq -n --arg p "file://$p" '{"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false}' > "$1.opencode.json" \
     || { echo "the OpenCode config file $1.opencode.json could not be written"; return 1; }
+  echo "$v"
 }
 # A Codex session starts only with every guard in place, else it prints why and fails: a Codex on PATH whose exec runs
 # hooks headless (--dangerously-bypass-hook-trust; the hooks of an older one wait for a trust prompt nobody answers,
@@ -559,14 +559,14 @@ cxready() { # <worktree>
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
 }
 session1() {
-  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost=''
+  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' ocv=''
   s=$(seat "$role") && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; }
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
   # Every session, each fix round too, runs at the effort of its seat.
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
   # OpenCode takes no effort here; OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
   case $agent in
-    opencode) effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
+    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; } ;; # ocv: OpenCode's major version, for builder()
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
     *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix or a test fix resumes (lib/claudelast.sh)

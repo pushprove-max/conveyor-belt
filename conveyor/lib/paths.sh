@@ -421,8 +421,29 @@ RULES=${CONVEYOR_CARD_RULES:-$HERE/rules/card-core.md}
 # `run --only 3838,3840` limits a run to the listed issue numbers: the set of issues it builds (at run below).
 ONLY=''                                   # that list as JSON, '' for a run with no --only
 CARD_SETTINGS=${CONVEYOR_CARD_SETTINGS:-$HERE/card-settings.json}
-# The guard plugin every OpenCode session loads (ocready(), README.md OpenCode builder), with guard.sh beside it.
+# The guard plugin every OpenCode 1.x session loads (ocready(), README.md OpenCode builder), with guard.sh beside it;
+# a 2.x session loads the plugin folder v2/ beside it.
 OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$HERE/opencode/guard.mjs}
+# The major version of the OpenCode on PATH, 1 or 2, for its sessions (ocready()), its read-only runs (ocrun(),
+# lib/review.sh) and doctor (lib/setup.sh); else why no OpenCode run may start, and it fails. Only a version line of the
+# form [opencode ][v]<major>.<minor>.<patch>[-<tag>] is read (2.x prints `opencode v2.4.1`). A 2.x is taken only when
+# `opencode run --help` lists --standalone and --archived: without --standalone, a 2.x run joins the shared background
+# `opencode service`, which holds its own config, so the guard plugin and the read-only permissions this run gives it
+# would not hold; every 2.x run passes --archived, which an early 2.x does not have, so each of its runs would fail.
+ocmajor() {
+  local v h f
+  v=$(timeout 60 opencode --version </dev/null 2>/dev/null); v=${v%%$'\n'*}
+  [[ $v =~ ^(opencode )?v?([12])\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
+    || { echo "OpenCode ${v:-of no version it would say} is not 1.x or 2.x, whose plugin API the guard plugin is written for: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+  [ "${BASH_REMATCH[2]}" = 1 ] && { echo 1; return 0; }
+  h=$(timeout 60 opencode run --help </dev/null 2>&1)
+  for f in --standalone --archived; do
+    grep -E -- "(^|[^-[:alnum:]])$f([^-[:alnum:]]|\$)" >/dev/null <<<"$h" && continue
+    [ "$f" = --archived ] || { echo "OpenCode $v lists no --standalone for opencode run: its runs would join the shared OpenCode service, whose config holds none of the guards, so it does not start"; return 1; }
+    echo "OpenCode $v lists no --archived for opencode run, which every OpenCode 2.x run passes, so each would fail: install a later 2.x"; return 1
+  done
+  echo 2
+}
 # The guard hook every Codex build, fix and rebase session runs (cxready(), README.md Codex builder).
 CX_GUARD=${CONVEYOR_CODEX_GUARD:-$HERE/codex/guard.mjs}
 # The guard hook every agy build, fix and rebase session runs (agyready(), lib/agy.sh).

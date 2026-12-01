@@ -34,7 +34,7 @@ t_reviewkeptclaude() {
 # Bug: as t_reviewkeptclaude, for a failed OpenCode review.
 t_reviewkeptopencode() {
   setup '[]'
-  local s=('#!/usr/bin/env bash' 'cat > /dev/null'
+  local s=('#!/usr/bin/env bash' '[ "$1" != --version ] || { echo 1.4.0; exit 0; }' 'cat > /dev/null'
     'echo "{\"type\":\"step_finish\",\"timestamp\":1,\"sessionID\":\"rk-events\",\"part\":{\"type\":\"step-finish\",\"tokens\":{\"input\":3,\"output\":2,\"reasoning\":0,\"cache\":{\"read\":0,\"write\":0}}}}"' 'echo rk-err >&2; exit 1')
   # stub: an OpenCode review that spent tokens, wrote events and stderr, and failed (the shared stub cannot fail a review)
   printf '%s\n' "${s[@]}" > "$STUB/opencode"
@@ -46,7 +46,7 @@ t_reviewkeptopencode() {
 # its usage could not be read was lost with the card (clean()).
 t_reviewkeptopencodenouse() {
   setup '[]'
-  local s=('#!/usr/bin/env bash' 'cat > /dev/null'
+  local s=('#!/usr/bin/env bash' '[ "$1" != --version ] || { echo 1.4.0; exit 0; }' 'cat > /dev/null'
     'echo "{\"type\":\"text\",\"sessionID\":\"rk-events\",\"part\":{\"text\":\"VERDICT: GO\"}}"' 'echo rk-err >&2; exit 0')
   # stub: an OpenCode review that answers and exits 0 but writes no step_finish usage (the shared stub reports usage)
   printf '%s\n' "${s[@]}" > "$STUB/opencode"
