@@ -454,8 +454,7 @@ test run keeps the factor of that run.
 Each test run gets its own git config in `GIT_CONFIG_GLOBAL`. This config includes your global git config, so a test
 keeps your name and email. It then sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
 `advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
-cleanup, and it needs no signing key. To keep your own git config in test runs, set `CONVEYOR_TEST_GIT_FSYNC=1` in the
-environment of the engine.
+cleanup, and it needs no signing key. Your global git config does not change.
 
 ## Test progress
 
