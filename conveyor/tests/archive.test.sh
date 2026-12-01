@@ -128,6 +128,8 @@ landcard() {
 # or the loop's turn does not run it, or picks an issue whose landed or shut card it archived.
 t_archmove() {
   local old m out sums tl ts
+  # It reads state.db on disk: its fx_in runs state.py itself, never the slot Zygote's state daemon (tests/lib.sh).
+  export CONVEYOR_STDB_DIRECT=1
   setup "$(jq -cs . <(issue 4 2026-01-01 P1) <(issue 6 2026-01-02 P1) <(issue 10 2026-01-03 P1))"
   old=$(ago 3) tl=$(ago 3.002) ts=$(ago 3.001); m=${tl:0:7}
   { landcard cL 4 "$tl"

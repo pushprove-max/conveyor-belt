@@ -269,6 +269,8 @@ t_slicesshutgrown() {
 # shut's first read (stuckcard() wrapped): shut must let the call end, then end and block the card under issue 7.
 t_slicesshutdb() {
   local p l
+  # It holds a write on state.db on disk: its fx_in runs state.py itself, never the slot Zygote's state daemon (tests/lib.sh).
+  export CONVEYOR_STDB_DIRECT=1
   setup "[$(big 7)]"
   mkdir -p "$T/$CASE/db"
   # A stand-in for the engine's state.py (the name shut knows it by): once told (go), it holds the write transaction

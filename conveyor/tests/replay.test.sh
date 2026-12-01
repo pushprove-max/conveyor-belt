@@ -208,6 +208,8 @@ F2 [outside the diff; proof line: none] [P2] a.txt:1 F-two
 # Bugs caught: the estimate called the judge or wrote a replay line, or did not price the recorded judges' token use
 # at the model asked; a model the pack does not allow the judge was replayed.
 t_replayestimate() {
+  # It finds the state.db made on disk: its fx_in runs state.py itself, never the slot Zygote's state daemon (tests/lib.sh).
+  export CONVEYOR_STDB_DIRECT=1
   replaysetup
   local before; before=$(cd "$ST" && find . -type f | sort)
   fx_in '. "$HERE/lib/replay.sh"; judgecall() { echo called >> "$STUB/judged"; return 1; }; replay judge claude-haiku-5-5 --estimate; replay judge m9 --estimate; echo "rc $?"'

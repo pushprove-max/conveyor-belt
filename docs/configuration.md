@@ -96,8 +96,8 @@ Some pack settings that this site names:
   loop picks no card until the failing files pass again ([Cards](cards.md#tests)). Empty by default. When it is empty, no control
   runs, and a failure on main is main's unless its test file passed before with the same inputs.
 - `test.shellAccel`: `true` or `false`, in `.conveyor/project.json`. The default is `false`. The pack check accepts
-  this setting, but no test run reads it yet: `true` and `false` run your tests the same way. Any other value fails
-  the pack check.
+  only `true` and `false`. Any other value fails the pack check. Your own test commands run the same way with `true`
+  and `false`: only the tests of Conveyor itself read this setting.
 - `linkFromMain`: the folders, as paths from the top of your checkout, that each card's worktree links from your
   checkout, such as `node_modules`. These are the dependencies its build and tests need. Setup fills it from the
   ignored dependency folders it finds, when you answer yes ([Setup](setup.md#setup)).

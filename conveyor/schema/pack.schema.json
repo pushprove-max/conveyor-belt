@@ -105,7 +105,7 @@
           }
         },
         "slowIssues": { "description": "Files nothing: the test rules (rules) replace the \"Slow test\" issues it filed.", "type": "boolean", "default": false },
-        "shellAccel": { "description": "The opt-in switch of the shell test accelerator (docs/configuration.md). Accepted, but no test run reads it yet: true and false run the tests the same way.", "type": "boolean", "default": false },
+        "shellAccel": { "description": "The opt-in switch of the shell test accelerator (docs/configuration.md). Read by the engine's own test run (conveyor/tests/lib.sh) alone: true, on Linux, loads the builtins and gives each test slot a Zygote; a project's own tests run the same way with true and false.", "type": "boolean", "default": false },
         "rules": {
           "description": "The test rules (conveyor/README.md, Test rules): each files one issue about a test file that meets its limit, behind one switch and the guards. Set with `conveyor.sh testrules`; `conveyor.sh testrules preview` lists what they match now and files nothing.",
           "type": "object", "additionalProperties": false, "default": {},
