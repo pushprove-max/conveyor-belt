@@ -17,8 +17,9 @@
 // the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
 // of that version passed on main's head (step 2 and the confirm say "Uses the suite that passed"), else release-prep first
 // ("Runs the suite first"); then release makes the tag and the GitHub release. Beside release-prep's red result on main's
-// head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Release without tests, in each
-// state but released, sends `release-run skip <version>` (the release record's version, else the one typed): release with
+// head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Release without tests sends
+// `release-run skip <version>` (the release record's version while it is not released, else the one typed; skipOf()
+// says when it shows): release with
 // no suite run; the head then says "released without the test suite". Each button that starts the
 // suite (Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
 // its second click and before it sends, whether the suite runs its test files one by one or in parallel, and sends the

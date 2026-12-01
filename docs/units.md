@@ -374,7 +374,7 @@ NEEDS YOU
   of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
-  its version has no tag yet and its release step does not run.
+  its version is higher than the newest tag and its release step does not run.
   It sends `conveyor.sh release-run skip <version>`, as the Board's Release panel does.
 - **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
