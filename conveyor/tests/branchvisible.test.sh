@@ -5,7 +5,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/branch.sh"
 
 # Split from branch.test.sh, whose setup (branchsetup) and bugs these cases share, so no one file is over the
 # CPU budget (test.fileBudget): its six cases cost about 17 CPU s together.

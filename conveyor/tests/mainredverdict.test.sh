@@ -7,7 +7,10 @@
 # file runs its own cases through the runner. redrunner() is mainredproof.test.sh's; eng(), linkfix() and linkfns()
 # are mainred.test.sh's.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 

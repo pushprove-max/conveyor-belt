@@ -8,7 +8,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
 
 # oldboard -- a Board loop left running from the install of the commit before the pin ($A), as after an update: a
 # process whose command is a bash running VERSIONS/$A/.claude/scripts/dashboard.sh --loop, as the Board's service

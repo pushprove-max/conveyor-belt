@@ -6,7 +6,7 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # A card's steps priced with the fixture pack's prices, each 1M input tokens: claude-new-9 has no built-in row and is
 # an added model ($3); claude-opus-5-5 has one ($4) and is priced at its override ($1) instead; a step run as

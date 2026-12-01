@@ -57,6 +57,8 @@ lockedfor() { # <step> <command> [args]
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
 # records file's own bytes.
 # -S: it imports the standard library alone, and the site start-up was a fifth of each call's time.
+# With CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, a call asks the daemon on that socket (`state.py --daemon`,
+# through the stdb_rpc builtin of tools/sh-accel/) in place of a python3 of its own: the same answer, no process start.
 #
 # The answer to one question (`ask <question> <arg>...`, no -o) is kept in the shell that asked (ASKED_V, by the
 # question) while the files of the tables it reads are unchanged since (ASKED_K: p_filekey of each, or that it is not
@@ -67,7 +69,8 @@ lockedfor() { # <step> <command> [args]
 # look (settle()), so their readers, in subshells, ask the database once between two writes, not once each.
 declare -A ASKED_K=() ASKED_V=()
 stdb() {
-  local q k='' t v rc
+  local q k='' t v rc run=(python3 -S "$HERE/state.py")
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
     case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit) t=$2 ;; *) t=cards ;; esac
     for t in $t; do
@@ -75,7 +78,12 @@ stdb() {
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'
     done
   fi
-  [ -n "$k" ] || { python3 -S "$HERE/state.py" "${STATE%/*}" "$@"; return; }
+  # Only append and rewrite read stdin. stdb_rpc sends the daemon all the stdin it can read until the answer comes, so
+  # each other call gets /dev/null: a caller's stdin (the card list control resume reads line by line) stays unread.
+  if [ -z "$k" ]; then
+    case ${1:-} in append|rewrite) "${run[@]}" "${STATE%/*}" "$@" ;; *) "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
+    return
+  fi
   printf -v q '%q ' "${@:2}"
   # A table whose file is not there, or empty, holds no line (the database takes its lines from the file): its lines,
   # an issue's, its tail, its readings and its samples are none, asked of no database, and no older answer is kept.
@@ -84,7 +92,7 @@ stdb() {
       issue:4|tail:4) [[ $4 =~ ^[0-9]+$ ]] && { unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0; } ;; esac
   fi
   if [ "$k" != "${ASKED_K[$q]:-}" ]; then
-    v=$(python3 -S "$HERE/state.py" "${STATE%/*}" "$@" && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
+    v=$("${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
     ASKED_K[$q]=$k ASKED_V[$q]=${v%.}
   fi
   # A reader may stop before the end (a jq given a bad --argjson stops before it reads its input). The service runs
@@ -134,8 +142,9 @@ skipunknown() {
 olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask lines retried; else cat -- "$READ_OLD"; fi; }
 # The lines of finished cards moved out of the live records: one gzip file a month, cards-YYYY-MM.jsonl.gz, each run
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
-# prints them and then the live records (recs). Only the all-time totals read allrecs (the snapshot's cost, tokens,
-# metrics and history: archrows(), lib/snapshot.sh), never a step under the card records' lock: every other reader
+# prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
+# history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock: every other reader
 # reads the live records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
 # under the lock an archive run writes them under (snapcopy(), lib/snapshot.sh), it prints those files to those sizes
 # only: a gzip member appended after the copy holds lines the copy holds too.

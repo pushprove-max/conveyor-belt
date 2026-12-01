@@ -7,7 +7,11 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/followmain.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -18,9 +22,6 @@ pushed() { # <shell command>
   (cd "$D" && eval "$1") && git -C "$D" add -A && git -C "$D" commit -qm "$1" && git -C "$D" push -q origin HEAD:main \
     && NEW=$(git -C "$D" rev-parse HEAD) || fail "the commit ($1) was not pushed"
 }
-# The project's take, run by the install of <commit> as the loop on that commit runs it.
-takeby() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$V/$1/conveyor/conveyor.sh" take; } # <commit>
-engine() { jq -cr "$1" "$R/.git/conveyor-engine.json"; } # <jq filter> of the project's engine record
 
 # Bug: a pack names both a pin and main to follow, or neither, and the engine guesses which it runs; the message does
 # not say what to set.

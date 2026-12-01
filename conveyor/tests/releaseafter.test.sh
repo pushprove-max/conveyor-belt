@@ -7,7 +7,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseafter.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
 # aftersetup <suite> <exit of the command>: runsetup (gh keeps each conveyor/release-suite status it is sent), with the pack's release.after set to $STUB/after-cmd. The command notes, a line a run in $STUB/after-calls: its folder, the four facts it
 # is given, the commit origin's tag v<version> is on as it runs (empty before the push) and origin's main as it runs
@@ -24,11 +27,6 @@ aftersetup() {
     "git commit -q --allow-empty -m 'the deploy record' && git push -q origin main" \
     'echo "some output"' "echo \"recorded \$CONVEYOR_RELEASE_COMMIT $AFTERPAD\"" 'echo' "exit $2" > "$STUB/after-cmd"
   tune '.release.after = ". \"$STUB/after-cmd\""' || fail "the fixture could not be made"
-}
-# plainsetup <path>...: after cutsetup, a commit on main that untracks <path> (git rm -r), pushed; O is that commit.
-plainsetup() {
-  git -C "$R" rm -rq -- "$@" && git -C "$R" commit -qm "untrack $*" && git -C "$R" push -q origin main || fail "the fixture could not be made"
-  O=$(git -C "$R" rev-parse HEAD)
 }
 # Bug (issue 1943): a project that is not a Claude Code plugin (no .claude-plugin/) could not release: release refused
 # it at the marketplace check, so nothing was tagged and its release.after (its deploy) never ran. It tags the commit

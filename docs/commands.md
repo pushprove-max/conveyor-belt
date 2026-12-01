@@ -106,14 +106,15 @@
   `amend` line on the card that split the issue keeps the old items and the time in the card records. The next card
   of the part builds against the new items: give it back with `conveyor.sh retry <card id> --fresh`, or with
   `retry <card id>` to keep its work. If you change a part twice, the second change replaces the first one.
-- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card that has no GitHub
-  issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
+- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card or a split part card
+  that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
-  of the scope came from the finding and which came from the owner. The next card of the follow-up is built and
+  of the scope came from the finding (for a split part, from the part's text) and which came from the owner. The next card of the follow-up or part is built and
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
-  that is not a review follow-up (a split part is not one), and says which of these it is. When it refuses, it changes nothing and exits 2.
+  that is not a review follow-up or a split part, and says which of these it is. It refuses a card with a GitHub issue
+  too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
@@ -237,8 +238,11 @@ Cards:
 
 Tests:
 
-- `full-test` runs the pack's `test.full` on main. `full-test push` runs it and pushes what landed when it is green.
-  `full-test anyway <run id> [--by <who>]` pushes over a red run.
+- `full-test` runs the full test suite on main: the pack's `test.full`, or each test file through `test.fileCommand`
+  when the test cache is on and `test.fullPerFile` is not `true`. `full-test push` runs it and pushes what landed when
+  it is green. `full-test anyway <run id> [--by <who>]` pushes over a red run. `full-test --no-cache` and
+  `full-test --no-cache push` run each test file, also the files that the test cache or an earlier green run keeps
+  ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 - `push-now` pushes what landed as Conveyor pushes each card when the rule is On, with no `test.full` run: the test
   files linked to the landings run first when `push.check` or Push after a combined test run is on, then the project's
   pre-push hook. When Push after a combined test run is on (`pushbatch`) and `pushbatchtests` is `all`, every test file of
@@ -374,6 +378,27 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   Then it makes each label of the map that GitHub does not have. When it cannot make one, it stops and gives no issue
   a label. Each open issue with no area label gets the area of the file that its body names, else the map's area for
   all other files. With no map in the pack, it changes nothing and exits 2.
+
+Findings that repeat:
+
+- `pitfalls` prints the kinds of mistake that the review finds again and again, with a rule line for each that you can
+  add to the project's card rules. It reads the findings the judge accepted in the last 30 days, also on cards that
+  you gave back with `retry`. A finding that a later review of the same card gives again counts once. A finding that a
+  later review names by its id, such as `[E1]`, counts when its first report is older than 30 days or was declined. It groups them by
+  the area of the file each one names and by the judge's kind (`harm`, `self-heals`,
+  `cleanup`, `already guarded` or `docs drift`). A `LIMIT CONFLICT:` finding is in the area of its own wrong output,
+  not of the listed line that it quotes. The area is the one that `.conveyor/engine-areas.json` in the main checkout
+  gives the file, when that file names it, else the one from the pack's `labels.areaPaths`. The command stops with the
+  line number of a line in `.conveyor/engine-areas.json` that it cannot read. A group shows when it has 3 findings or
+  more from 3 cards or more.
+  At most 3 groups show, the largest first. Each group shows its count, 3 example findings with their cards and a
+  proposed rule line from the judge's model. The judge runs on the account and the route that a review's judge uses. A
+  finding that names no file is in the area "no area". The command writes no file in the project or its state folder.
+  The Foreman runs it once a week and asks you about each proposed line. When you say yes, it files an issue, and a
+  card adds the line to the card rules. A proposed line must not name the project, a login from the pack's `owners`,
+  a commit author's full name, a URL, an e-mail address or an `@` login. When the judge gives no usable line for a
+  group, the group shows why, and the command exits 1. With no
+  group, it prints one line that says so.
 
 Lanes and the Foreman:
 

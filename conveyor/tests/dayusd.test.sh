@@ -9,7 +9,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
 
 DAYNOW=1796040000 DAYTZ=EST5 # 2026-11-30T12:00:00Z; EST5: 5 hours behind UTC, no summer time
 dayline() { # <card> <issue> <dollars> <time> [<records file>]: a build line (usdline) that cost <dollars> and ended at <time>

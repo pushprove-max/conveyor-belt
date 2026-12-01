@@ -6,11 +6,12 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/visible.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-# visrun and paychange are visible.test.sh's: the runner loads every case file into one shell. A change to
-# visible.test.sh runs this file too, through its link in .conveyor/test-links.json.
+# visrun and paychange are from helpers/visible.sh. A change to visible.test.sh runs this file too, through its link
+# in .conveyor/test-links.json.
 
 # Bugs: an issue whose section "What customers or staff will see" names a change is built before the owner's yes,
 # and a no wastes the build; it is not listed for the owner's yes before the build; with the approval line it is not picked,

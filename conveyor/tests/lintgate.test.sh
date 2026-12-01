@@ -6,33 +6,13 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
 # A page of the repository says <text> (lines joined, spaces folded). Each case file that calls it defines its own, named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing, and the runner sources the case files into one shell, where one name cannot be defined twice.
 pagesays_lintgate() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The case's main ($R, setup with <issues json>) with the stub linter $STUB/lint as the pack's one lint command, on
-# *.txt and *.md files (each given to it): it notes each run in $STUB/lint-args and prints `<file>:<n>: E1 a bad word`
-# for each line holding BAD; exit 1 with a finding, else 0. <run> (default `$L {files}`) is the command, $L in it the
-# stub linter.
-gatesetup() { # <issues json> [<run>]
-  setup "$1"
-  printf '%s\n' 'echo "run $*" >> "$STUB/lint-args"; r=0' \
-    'for f; do n=0; while IFS= read -r l; do n=$((n + 1)); [[ $l != *BAD* ]] || { echo "$f:$n: E1 a bad word"; r=1; }; done < "$f"; done; exit $r' \
-    > "$STUB/lint" || fail "the stub linter"
-  tune --arg l "bash $STUB/lint" --arg r "${2:-\$L {files\}}" '.lint = {commands: [{files: ["*.txt", "*.md"], run: ($r | gsub("\\$L"; $l))}]}'
-}
-# Every session of card #7 is $STUB/build: a lint fix session (its brief holds the heading of LINTFIX) runs <lint fix>,
-# a review fix session (FIX's heading) <review fix>, a rebuild (a landing conflict) <rebuild>, and the build <build>.
-# Each notes its kind in $STUB/did.
-gatesessions() { # <build> <lint fix> [<review fix>] [<rebuild>]
-  printf '%s\n' "if grep -q '^# Lint findings: fix them' \"\$STUB/brief\"; then echo lintfix >> \"\$STUB/did\"; $2" \
-    "elif grep -q '^# Reviewer findings' \"\$STUB/brief\"; then echo fix >> \"\$STUB/did\"; ${3:-:}" \
-    "elif grep -q '^# \(Landing conflict\|Main moved\)' \"\$STUB/brief\"; then echo rebuild >> \"\$STUB/did\"; ${4:-:}" \
-    "else echo build >> \"\$STUB/did\"; $1; fi" > "$STUB/build"
-}
-did() { paste -sd' ' "$STUB/did" 2>/dev/null; }
 # The engine as the loop loads it, in a shell of main, <commands> run there: output in run.out, exit in RC (fx_in).
 # Card c7's worktree, $FXWT, is made by fx_wt.
 
@@ -507,17 +487,6 @@ t_lintgatelate() {
     || fail "the review gate did not skip the late command and the landing gate pass it: $(st 'select(.step == "lint") | .reason')"
 }
 
-# The landing gate's card #7: the build adds a line and a BAD line to a.txt, which the lint command finds only in a tree that holds
-# gone.txt, so the review gate passes it. The card's first test run puts gone.txt on main, so the merge onto main
-# brings the finding to the landing gate. The lint fix runs <lint fix>; review 1 is a GO, review 2 <review 2>.
-# gone.txt is the command's trigger, as a file that changes its result is: main changes none of the card's files, and a
-# trigger it changes is what keeps the landing gate's earlier pass from standing (lintstands()).
-landgate() { # <lint fix> <review 2> [<build>]
-  gatesetup "[$(issue 7 2026-01-01)]" '[ ! -e gone.txt ] || $L {files}'; tune '.lint.commands[0].triggers = ["gone.txt"]'
-  echo "$GO" > "$STUB/review.1"; printf '%s\n' "$2" > "$STUB/review.2"
-  gatesessions "${3:-echo seven >> a.txt; echo BAD >> a.txt}" "$1"
-  echo '[ -e "$STUB/moved" ] || { : > "$STUB/moved"; echo gone > "$R/gone.txt"; git -C "$R" add gone.txt; git -C "$R" commit -qm "main moves"; }' >> "$STUB/test-cmd"
-}
 # The card's steps from its first lint line on, the marks (start, deps, filed) left out.
 gatesteps() { st 'select(.step | IN("lint", "review", "fix", "test", "landed", "blocked")) | .step' | sed -n '/^lint$/,$p' | paste -sd' '; }
 

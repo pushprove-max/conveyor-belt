@@ -8,7 +8,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/batch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/batchreuse.sh"
 
 # A file whose cases cannot run apart (x.test) honours only a `pass` line. #7
 # passed x.test, its log naming each case (`ok x1`, `ok x2`, so its units are x.test's two cases), and no other card

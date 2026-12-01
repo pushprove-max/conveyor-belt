@@ -4,12 +4,13 @@
 # Engine cases: the push of Land as pr checks the remote's LANDING before the pull request step (lib/push.sh pushone,
 # landingat): a git push that exits 0 but did not move LANDING where the pull request is opened from is a push
 # failure that names both commits, with no pull request call, and the push stays owed. Its cases call la_prstub(),
-# la_land(), la_eng() and la_prset(), defined in landas.test.sh: the runner sources every area file.
+# la_land(), la_eng() and la_prset(), from helpers/landas.sh, which this file sources.
 # .conveyor/test-links.json links landas.test.sh to this file, so a change to those helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
 
 # Card 1 lands and is pushed with Land as pr (LANDING at its commit, #7 opened), then #7 is merged on GitHub, so the
 # next push opens a new pull request, as in the field report. With <pushurl>, origin's pushurl is a second bare

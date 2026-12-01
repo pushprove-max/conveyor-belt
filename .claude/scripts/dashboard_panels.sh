@@ -171,7 +171,8 @@
 #           swe_board(), and the versions now, swe_versionsnow()), drift (the snapshot's: the latest drift watch, conveyor/bench/drift.sh)
 #           and guard (its control record's weekly-limit guard: a change reads the runs again);
 #           each null from a snapshot without it. The runs and their results are read when shown (--bench).
-#   metrics records (each record's measured totals, today and week, and toReset: its cards and dollars to the limit's
+#   metrics records (each record's measured totals, today and week, reviewerRates (the snapshot's: what the judge did
+#           with each reviewer model's findings in 30 days; null from a snapshot without it), and toReset: its cards and dollars to the limit's
 #           reset at its 24-hour rates), limitProjection (limproj(): {ptsPerHour, projectedPct, hoursToReset}, over
 #           every record), limitHistory (the limit's readings since its last reset; null with no limit) and cards (each card of the 7 days with
 #           its metrics: step timeline, seconds, tokens, dollars, findings; null from a snapshot without them), steps
@@ -605,7 +606,7 @@ PANELS_JQ='
    # toReset: the cards and dollars of each record to the limit reset, at its h24 rates (null where one is null).
    metrics: (if $R == null then {error: $cerr, data: null} else limproj($R; $lim.limit; $at | fromdate) as $lp | {error: null, data: {
         records: [$R[] | {repo, today: (.snap.metrics.today // null), week: (.snap.metrics.week // null), prev: (.snap.metrics.prev // null),
-          days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null),
+          days: (.snap.metrics.days // null), slots: (.snap.metrics.slots // null), reviewerRates: (.snap.reviewerRates | arrays // null),
           rates: (.snap.metrics.rates | objects // null), projection: (.snap.metrics.projection | objects // null),
           toReset: ((.snap.metrics.rates.h24? // null) as $h | (($h | objects | .cardsPerHour | numbers) // null) as $c
             | (($h | objects | .usdPerHour | numbers) // null) as $d

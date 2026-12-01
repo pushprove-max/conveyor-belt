@@ -5,7 +5,10 @@
 # setup, in a trial and in its grade, of a run whose process is gone, a repeated Stop and a late one; and the end of a
 # Conveyor arm's trial whose card only waits (swe_watch). The fixture is swebench.test.sh's swe().
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebenchshow.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
 # An arms check's container, which runs apart from any run: a Stop or a run's end leaves it.
 swecheckbox() {

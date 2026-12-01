@@ -8,7 +8,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 
 # recok (lib.sh) fails on each line the check refuses. The writers the cases here do not reach are checked by recok in
 # the cases that already make their lines: the rebase line (port.test.sh t_rebase), the filed line and a landed line
@@ -274,4 +275,33 @@ t_recunknown() {
   : > "$ST/cards.jsonl"
   out=$(loop health 2>&1) && [ "$(jq -c .unknownRecords <<<"$out")" = null ] \
     || fail "health on card records emptied since its last count of 2 did not drop the count: $(jq -c .unknownRecords <<<"$out" 2>&1)"
+}
+
+# Bug (#2039): an engine copy older than the one that wrote its records set aside card lines for cardKind, cacheFirst,
+# before, a step it did not know and proofLines, so the status, the Board and the cost counts left those cards' steps
+# out. Each line here has its field as the engine writes it: the picked line's kind and lane (pick.sh), a session's
+# cacheFirst (session.sh), the run before the first review's start and test lines (cardland.sh pretest()) and a
+# review's proofLines (card.sh). The check takes each one (it fails when check.jq's known fields lack one), and the
+# next read puts back each one set aside for that field, at its time place.
+t_recenginefields() {
+  local l=() r out
+  setup '[]'
+  l[0]=$(qrec 1 ',"title":"T1","created":"2026-10-30T00:00:00Z","cardKind":"followup","lane":2')
+  r=$(qrec 2 ',"model":"m","effort":"high","usage":{"input":100,"write":5000,"write1h":0,"read":20000,"output":800},"cacheFirst":{"read":20000,"write":5000}')
+  l[1]=${r/picked/build}
+  r=$(qrec 3 ',"of":"test","before":"review"'); l[2]=${r/picked/start}
+  r=$(qrec 4 ',"sec":3,"before":"review"'); l[3]=${r/\"picked\"/\"test\"}; l[3]=${l[3]/\"ok\"/\"pass\"}
+  r=$(qrec 5 ',"counts":{"P0":0,"P1":1,"P2":0,"P3":0},"visible":"no","proofLines":{"differs":1,"match":1,"none":0}'); l[4]=${r/picked/review}
+  printf '%s\n' "${l[@]}" > "$T/$CASE/lines"
+  recok "$T/$CASE/lines" "the picked, build, start, test and review lines with cardKind, cacheFirst, before and proofLines"
+  # c0-3's picked line stays in the records: a card's start line never comes before its picked line.
+  printf '%s\n' "$(qrec 3)" "$(qrec 6)" > "$ST/cards.jsonl"
+  jq -Rnc --argjson f '["cardKind","cacheFirst","step","before","proofLines"]' \
+    '[inputs] | to_entries[] | {line: (.key + 1), field: $f[.key], time: "2026-11-02T00:00:00Z", record: .value}' < "$T/$CASE/lines" > "$ST/quarantined.jsonl"
+  out=$(loop cards 2>&1) || fail "cards failed with the set-aside lines of cardKind, cacheFirst, step, before and proofLines: $out"
+  # Whole records, not card ids: a second copy of c0-3's picked line in place of its start line has the same ids.
+  printf '%s\n' "${l[0]}" "${l[1]}" "$(qrec 3)" "${l[2]}" "${l[3]}" "${l[4]}" "$(qrec 6)" | jq -c . > "$T/$CASE/want"
+  [ "$(jq -c . "$ST/cards.jsonl" 2>&1)" = "$(cat "$T/$CASE/want")" ] \
+    || fail "the lines set aside for cardKind, cacheFirst, step, before and proofLines are not back whole at their time place: $(cat "$ST/cards.jsonl")"
+  [ ! -e "$ST/quarantined.jsonl" ] || fail "lines the check takes are still set aside: $(cat "$ST/quarantined.jsonl")"
 }

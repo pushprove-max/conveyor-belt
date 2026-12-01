@@ -11,7 +11,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
 # Card c6 makes both parts of #7 and stops before its split line. Its first part is picked as c-part1 and lands; its
 # lines go to the ended list (archived), and an older engine's trim took its entry out of the queue. <title> is the

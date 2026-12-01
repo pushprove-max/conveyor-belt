@@ -7,23 +7,11 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/needsask.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# nainit <issue>...: the ledger in the case's folder, and the blocked card c0-<issue> of each, its patch kept in
-# kept/c0-<issue>/ (a.txt gets the line two), as the engine blocks a card whose work it keeps.
-nainit() {
-  local n; export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl; mkdir -p "$ST"
-  for n; do
-    mkdir -p "$ST/kept/c0-$n" && echo two >> "$R/a.txt" && git -C "$R" diff > "$ST/kept/c0-$n/c0-$n.patch" && git -C "$R" reset -q --hard || fail "the kept patch of c0-$n"
-    landed "$n" | jq -c --arg k "kept/c0-$n" '(.step = "picked"), (.step = "blocked" | .result = "blocked" | .reason = "build: it failed" | .kept = $k)' >> "$ST/cards.jsonl"
-  done
-}
-# nask: one pass of needsask(); its output is in run.out.
-nask() { fx_in needsask; [ "$RC" = 0 ] || fail "needsask exited $RC: $(cat "$T/$CASE/run.out")"; }
-# nadec <card>: the ledger's latest snapshot of the card's decision, as one JSON line.
-nadec() { jq -cs --arg id "blocked-$1" 'map(select(.id == $id)) | last // empty' "$CONVEYOR_LEDGER" 2>/dev/null; }
 # nanswer <card> <answer>: the owner's answer, as the Board records it.
 nanswer() { bash "$SRC/../.claude/scripts/decision.sh" answer "blocked-$1" "$2" --by owner > /dev/null || fail "the answer $2 to blocked-$1 was not recorded"; }
 
@@ -106,23 +94,6 @@ t_needsserve() {
       && needsask ) > "$T/$CASE/run.out" 2>&1 || fail "needsask did not run with the libraries serve loads: $(cat "$T/$CASE/run.out")"
   [ -n "$(nadec c0-7)" ] || fail "serve's libraries did not post the decision blocked-c0-7: $(cat "$T/$CASE/run.out")"
 }
-
-# mmain <issue>...: the nightly whole test's record naming each issue as filed for a failing case ("case <issue>"), the
-# control record holding each one with issue 8 first in `order` (the owner's earlier pick), every issue open on GitHub, and the
-# ledger in the case's folder.
-mmain() {
-  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl; mkdir -p "$ST"
-  jq -cn --args '{sha: "abc", filed: [$ARGS.positional[] | {issue: tonumber, cases: ["x.test.sh: case \(.)"]}]}' "$@" > "$ST/maintest.json" || fail "the whole test's record could not be made"
-  echo OPEN > "$STUB/state" # GitHub's state of every issue (the gh stub); a case closes one with state.<issue>
-  loop control hold "$@" > /dev/null && loop control order 8 > /dev/null || fail "the held issues or the order could not be set"
-}
-# nmain: one pass of needsmain(); its output is in run.out.
-nmain() { fx_in needsmain; [ "$RC" = 0 ] || fail "needsmain exited $RC: $(cat "$T/$CASE/run.out")"; }
-# mdec <issue>: the ledger's latest snapshot of the issue's decision, as one JSON line.
-mdec() { jq -cs --arg id "mainred-$1" 'map(select(.id == $id)) | last // empty' "$CONVEYOR_LEDGER" 2>/dev/null; }
-# manswer <issue> <answer> [--by owner]: an answer that names no one, as `auto decide` records it; with --by owner, as
-# the Board records the owner's.
-manswer() { bash "$SRC/../.claude/scripts/decision.sh" answer "mainred-$1" "$2" "${@:3}" > /dev/null || fail "the answer $2 to mainred-$1 was not recorded"; }
 
 # Bug (#1167): an issue the nightly whole test filed for a test that fails on main stayed held until the owner released
 # it by hand, and no ledger decision held it, so `auto decide` had nothing to decide. One pass puts one open decision in
@@ -234,16 +205,6 @@ t_needsdoc() {
       || fail "docs/foreman.md does not give the recommended step \"$l\" in the item that starts \"$item\", which auto decides"
   done
 }
-
-# naauto <on|narrow>: auto turned on in the case's state folder, with an empty ruling log of the case's unless one is
-# written; AUTOLOG is its log. najob: one run of the loop's job beside the cards (needsjob()), as the serving loop runs it.
-naauto() {
-  export CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl; touch "$CONVEYOR_RULING_LOG"
-  loop auto "$1" > "$T/$CASE/auto.out" 2>&1 && AUTOLOG=$(jq -r .log "$ST/auto/mode.json") || fail "auto $1 failed: $(cat "$T/$CASE/auto.out")"
-}
-najob() { fx_in needsjob; [ "$RC" = 0 ] || fail "needsjob exited $RC: $(cat "$T/$CASE/run.out")"; }
-# naretried <card>: 0 when the card was given back, as `retry` does.
-naretried() { [ "$(jq -r --arg c "$1" 'select(.card == $c and .step == "blocked") | .retriedAt != null' "$ST/retried.jsonl" 2>/dev/null)" = true ]; }
 
 # Bug (#1168): only the Foreman session ran `auto decide`, so while the owner's machine was off, or the session ran no
 # turn, auto decided nothing for hours. With auto on and no Foreman, one run of the loop's job answers the new decision
@@ -423,14 +384,6 @@ t_needsauto300() {
     || fail "for a block reason of exactly 300 characters that names nothing reserved, the decision was not answered with its recommended option, or the card not retried: $(nadec c0-7) $(cat "$AUTOLOG")"
 }
 
-# nareview: the case's blocked card (nainit) blocked by its review instead, as card.sh words that block; auto on, with
-# the standing kind review-retry on in the pack.
-nareview() {
-  jq -c 'if .step == "blocked" then .reason = "the fix for [P1] a.txt:1 drops the line did not hold after 3 rounds" else . end' "$ST/cards.jsonl" > "$T/$CASE/cards.new" \
-    && mv "$T/$CASE/cards.new" "$ST/cards.jsonl" || fail "the card's reason"
-  tune '.auto.standing = ["review-retry"]'; naauto on
-}
-
 # Bug (#1168, review): the engine left the standing review-retry to the Foreman's watcher, so while the watcher was
 # down, a card blocked by its review was put to the owner as a decision, not given back as the owner said ahead of
 # time. With auto on and review-retry on, one job gives the card back, logs the act as `auto act` does (the ruling
@@ -476,11 +429,6 @@ t_needsretryonce() {
   najob
   ! grep -q 'review-retry of #7' "$T/$CASE/run.out" || fail "a second job tried the failed review-retry of #7 again: $(cat "$T/$CASE/run.out")"
 }
-
-# naback <id>: the ledger's rows of the decision get an asking time long before the case: decision.sh's times are whole
-# seconds, and a decision asked again in the second of its first asking keeps that time, so a case could not tell them apart.
-naback() { jq -c --arg id "$1" 'if .id == $id then .askedAt = "2026-01-01T00:00:00Z" else . end' "$CONVEYOR_LEDGER" > "$T/$CASE/led.new" \
-  && mv "$T/$CASE/led.new" "$CONVEYOR_LEDGER" || fail "the asking time of $1 was not set back"; }
 
 # Bug it catches (R280): needsauto() took a decision its log listed by id as seen, so x-1, held for the owner (it names
 # "delete", the default auto.reserved), answered, then asked again under the same id with nothing reserved, ran no auto
@@ -532,13 +480,6 @@ t_needsautoreopen() {
     || fail "x-1, held, then answered and reopened in the second it was asked, got no auto pass ($RC): $(cat "$CONVEYOR_LEDGER") $(cat "$AUTOLOG.seen" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 
-# narecard <card> <issue> <finding> [<reason>]: the card the last retry of <issue> started, blocked by its review on
-# <finding> (the fix did not hold after one round), or for <reason> when given, its work kept as the first card's.
-narecard() {
-  mkdir -p "$ST/kept/$1" && cp "$ST/kept/c0-$2/c0-$2.patch" "$ST/kept/$1/$1.patch" || fail "the kept patch of $1"
-  landed "$2" | jq -c --arg c "$1" --arg f "$3" --arg r "${4:-}" '.card = $c | (.step = "picked"), (.step = "blocked" | .result = "blocked"
-    | .reason = (if $r == "" then "the fix for \($f) did not hold after 1 round" else $r end) | .kept = "kept/\($c)")' >> "$ST/cards.jsonl"
-}
 # Bug (#1589): review-retry remembered the card, not the issue, and each retry is a new card, so an issue whose fix did
 # not hold came back on a narrower finding each time and was given back again with no end. Its first review block is
 # given back once, marked as review-retry's in retriedBy, not retriedWhy (the Board shows retriedWhy after the reason,

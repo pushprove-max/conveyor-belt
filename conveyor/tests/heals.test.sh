@@ -9,16 +9,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# An open issue <n> of area:engine with <title> and <body>, as gh lists it.
-hissue() { # <n> <title> <body> [<label>...]
-  jq -cn --argjson n "$1" --arg t "$2" --arg b "$3" '{number: $n, title: $t, body: $b, state: "OPEN", milestone: null, createdAt: "2026-01-01",
-    labels: ($ARGS.positional | map({name: .})), authorAssociation: "OWNER"}' --args "${@:4}"
-}
-# A review follow-up's issue, as followups() files one: its body's "Follow-up depth: 1".
-fubody() { printf 'Follow-up to #3 (Conveyor card c20261101T000000-main-3). The last review of that card said NO-GO.\n\nFinding: %s\nWhere: a.txt:1\nFollow-up depth: 1' "$1"; }
-heals() { jq -rc "$1" "$ST/selfheals.jsonl" 2>/dev/null; } # <jq filter>: of each line of the self-heals list
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 
 # Bugs (issue 1559): on a follow-up card's review a self-heals finding gets a fix round, or is filed as a follow-up
 # again, so each fix files the next card; it is lost instead of listed; a harm finding, or a self-heals one whose Proof

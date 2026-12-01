@@ -3,12 +3,12 @@
 # timeout: 120
 # Engine cases: `conveyor.sh machine-restart` (machinerestart(), lib/machine.sh), the restart of the machine's
 # Conveyor once no project has a card running, and its marker, which holds every project's next card (room(),
-# lib/pick.sh). t_restarthold calls turnsetup(), turnissues() and turnrun(), defined in turnstarts.test.sh: the runner
-# sources every area file.
+# lib/pick.sh). t_restarthold calls turnsetup(), turnissues(), turnrun() and started(), from helpers/turnstarts.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/turnstarts.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 

@@ -6,9 +6,11 @@
 # file runs its own cases through the runner.
 # shellcheck disable=SC2154 # p is set by drypicks() in deps.test.sh
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/startrule.sh"
 
-# drypicks and readopen are deps.test.sh's: the runner loads every case file into one shell. A change to deps.test.sh's
+# drypicks and readopen are deps.test.sh's, in helpers/deps.sh, which this file sources. A change to deps.test.sh's
 # helpers or setup runs this file too, through its link in .conveyor/test-links.json.
 
 # Where new issues start. Bugs: a new issue picked while the setting is Held, or not shown as held; a released
@@ -17,16 +19,6 @@
 # while it was Held (even in the second of the switch back), or holding one opened after it in that same second; a
 # switch made when the newest issue number cannot be read; a hold that could not be saved shown as queued; the setting
 # refused, or not named by health and snapshot.
-# The start of each start-rule case (t_start, t_startheld, t_startqueue), which run side by side: #4 open. These cases
-# check which issues are picked, not what lands: each card's build changes nothing, so the card ends after its build
-# (blocked: no change to review), with no review, tests or landing. t_start and t_startheld run the loop; the others
-# ask the dry pick (drypicks()), as the loop's pick reads the same record.
-startsetup() {
-  setup "[$(issue 4 2000-01-01T00:00:00Z P2)]"; C=$ST/control.json; echo : > "$STUB/build"
-  ctl() { loop control "$@" 2>&1; }
-  picks() { st 'select(.step == "picked") | .issue' | sort -n | tr '\n' ' '; }
-  add() { jq -c ". + [$1]" "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"; }
-}
 t_start() {
   startsetup
   # Queue, the default: a new issue is picked.
@@ -112,7 +104,6 @@ t_startadoptold() {
 # project) is picked, or not shown held for that reason. Issue 1807: with start queue and startCollaborator held (its
 # default), a member's or a collaborator's new issue was queued as the owner's is; the snapshot did not say who opened
 # an issue (by: login, role, pastContributor for a CONTRIBUTOR).
-out() { jq -c --arg a "$2" --arg l "${3:-o}" '.authorAssociation = $a | .author = {login: $l}' <<<"$1"; } # <issue json> <authorAssociation> [<author login>]
 t_startoutside() {
   startsetup
   add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" CONTRIBUTOR n6),$(out "$(issue 7 2000-01-01T00:00:00Z P2)" MEMBER n7),$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
@@ -283,24 +274,6 @@ t_startoutpicked() {
   ctl hold 5 > /dev/null; fx_in 'locked pick "" "" "$(asked)"'
   [ "$RC" = 0 ] && [ ! -e "$ST/released-bodies/5.md" ] || fail "pick (exit $RC) left the kept text of the closed #5 after its hold: $(cat "$C"); $(ls "$ST/released-bodies"); $(cat "$T/$CASE/run.out")"
 }
-# #5 (opened outside by n5, released): its text becomes the last of <edits> (a JSON list of [login, text], oldest
-# first, the first as n5 opened it; a third item true: that version deleted from the history, as GitHub then gives it
-# with no text, or a time: deleted then), with that edit history (the gh stub's edits), of [<total>] versions. Version
-# <n> (from 1) is saved at <Y5, else 2026>-01-0<n>T00:00:00Z.
-edits5() { # <edits> [<total>]
-  jq -c --argjson e "$1" --argjson n "${2:-null}" --arg y "${Y5:-2026}" 'map(if .number == 5 then .body = $e[-1][1] | .editTotal = $n
-    | .edits = [$e | to_entries[] | {by: .value[0], at: "\($y)-01-0\(.key + 1)T00:00:00Z", text: .value[1],
-        deleted: (.value[2] == true or (.value[2] | type) == "string"), deletedAt: (.value[2] | if type == "string" then . else null end)}] else . end)' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json"
-}
-# #5 held and then released by the owner, with its history as it is now (edits5()).
-release5() { ctl hold 5 > /dev/null && ctl release 5 > /dev/null || fail "cannot release #5"; }
-# The card's issue (cardissueof(), as cardopen() gives it to visplan() and lintyes()) of #5, released and then edited
-# as <edits> (edits5()), is the released text 'body of 5' and then <the lines> it should count.
-yes5() { # <edits> <the lines, as a JSON string> <what the edits are> [<total>] [<commands before>]
-  edits5 "$1" "${4:-}"; fx_in "${5:-} cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
-  [ "$RC" = 0 ] && [ "$(jq -c --argjson l "$2" '.body == "body of 5" + $l' "$STUB/brief")" = true ] \
-    || fail "cardissueof c1-5 5 (exit $RC) after $3 (edits $1) did not give the released text 'body of 5' with the lines $2: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
-}
 # The owner's yes after the release of #5. Bugs: the kept body replaced the owner's approval lines, so the card stopped
 # again for the same yes at every retry (the two same lines, CRLF as GitHub's editor saves); an approval line the
 # outside author n5 wrote counted as the owner's yes, alone or under the Board's; the owner's yes on the Board (as m,
@@ -391,13 +364,6 @@ t_startoutyes() {
   rm "$ST/released-bodies/5.rev"; noyes5 "[$h,[\"m\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]" "o's copy, with no kept place"
   grep -q 'is not kept, so no line added since counts' "$T/$CASE/run.out" || fail "the lost place of #5 was not said: $(cat "$T/$CASE/run.out")"
   echo 2 > "$ST/released-bodies/5.rev"; noyes5 "[$h,[\"m\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"]]" "o's copy, with the kept place at o's other text"
-}
-# cardissueof() of #5, released as 'body of 5' and one approval line, after <edits> (edits5()), gives the released
-# text and no line more.
-noyes5() { # <edits> <what the edits are>
-  edits5 "$1"; fx_in "cardissueof c1-5 5 '' '' > \"\$STUB/brief\""
-  [ "$RC" = 0 ] && [ "$(jq -c '.body' "$STUB/brief")" = '"body of 5\nVisible change approved: yes"' ] \
-    || fail "cardissueof c1-5 5 (exit $RC) after $2 (edits $1) counted a line as a new yes: $(cat "$STUB/brief"); $(cat "$T/$CASE/run.out")"
 }
 # The owner's yes after the release of #5, with a version deleted from its history. Bug: n5's old edit deleted after
 # the pick (GitHub keeps it with no text) made the whole history unread, so the Board's later yes was lost and the

@@ -316,9 +316,9 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     cmd=$(filecmd "$cmd")
   fi
   # A card's run and the full test suite (fulltest(), release-prep's relsuite()) ask for the runner's report: setup
-  # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file
-  # its own report (reportask() files).
-  REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; fi
+  # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file its own report (reportask() files).
+  # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
+  REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; fi
   if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
     MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD

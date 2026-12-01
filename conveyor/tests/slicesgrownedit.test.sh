@@ -7,23 +7,16 @@
 # keep what held it back (its hold, and the issues that wait on it), each only for the files it takes, also after a
 # stop between the close and the filing; when that cannot be done, the new slices are withdrawn and the change is kept
 # whole; a card whose change holds files of an open slice that a stopped filing left is blocked (growleft()) before
-# each review, also when it files slices of its own for other files. The helpers (grownagain, grownwhy, GROWN) are slices.test.sh's, killatfile is splitresume.test.sh's: the
-# runner sources every case file into one shell.
+# each review, also when it files slices of its own for other files. The helpers (grownagain, grownwhy, GROWN) are slices.test.sh's, killatfile is splitresume.test.sh's, in
+# helpers/slices.sh and helpers/splitresume.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slicesgrownedit.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/splitresume.sh"
 
-# The body of <issue> in $STUB/filed made by the jq filter <filter> (on .body), its labels by <labels filter>.
-editfiled() { # <issue> <filter> [<labels filter>]
-  jq -c --argjson n "$1" "if .number == \$n then .body |= ($2) | .labels |= (${3:-.}) else . end" "$STUB/filed" > "$STUB/filed.new" \
-    && mv "$STUB/filed.new" "$STUB/filed" || fail "#$1 could not be edited"
-}
-# gh issue list --label conveyor-followup gives only the issues with that label, as GitHub does.
-listbylabel() {
-  # stub: the shared gh stub's list reads $STUB/list-cmd; this one keeps the follow-up label's filter.
-  printf '%s\n' 'case " $* " in *" --label conveyor-followup "*) issues() { jq -cs "(.[0] + .[1:]) | map(select(any(.labels[]?; .name == \"conveyor-followup\")))" "$STUB/issues.json" $(ls "$STUB/filed"); } ;; esac' > "$STUB/list-cmd"
-}
 # The answer of a judge that splits the grown change into two slices: src/s1.sh, then src/s2.sh.
 GROWN2='{"verdict":"split","why":"apart","core":["src/c1.sh","src/c2.sh","src/c3.sh"],"slices":[{"title":"one","doneWhen":["a"],"files":["src/s1.sh"]},{"title":"two","doneWhen":["b"],"files":["src/s2.sh"]}]}'
 # The shell a case runs before c7's growcheck: #100102 (src/x.sh) depends on #100101 (src/s1.sh), and GitHub refuses
@@ -166,11 +159,6 @@ t_slicesgrownsecondsibling() {
   [ "$RC" = 0 ] && [ "$(jq -c '[.held | index(100102, 100103) != null]' "$ST/control.json")" = '[false,true]' ] \
     && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
     || fail "splitcheck c9 7, with #100102 (filed by c8 for src/s2.sh) edited to take src/s1.sh and to say slice 2 of 2, did not hand the hold of #100101 to #100103 alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
-}
-# GitHub's list of open issues leaves out those in $STUB/closed.
-openonly() {
-  # stub: the shared stub's list keeps a closed issue.
-  printf '%s\n' '[ "$4" != open ] || issues() { jq -cs --rawfile cl "$STUB/closed" "(.[0] + .[1:]) | (\$cl | split(\"\n\")) as \$c | map(select(.number | tostring | IN(\$c[]) | not))" "$STUB/issues.json" $(ls "$STUB/filed"); }' > "$STUB/list-cmd"
 }
 
 # The owner held #100101 (src/s1.sh and src/s2.sh); c7 closes it and is killed before it files its replacement; c8

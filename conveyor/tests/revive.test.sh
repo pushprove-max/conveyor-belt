@@ -6,7 +6,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -14,11 +16,6 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # before the processes under it are looked for, so none starts another unseen; KILL then ends them all at once, as a
 # power cut does.
 gonestop() { local k; kill -STOP "$1" 2>/dev/null; echo "$1"; for k in $(pgrep -P "$1"); do gonestop "$k"; done; }
-# gonecard <card> <issue> <pid> <started> [<step>]: the lines of a card that the machine stopped mid-build (or mid-step).
-gonecard() {
-  jq -cn --arg c "$1" --argjson n "$2" --argjson p "$3" --arg s "$4" --arg o "${5:-build}" '{card:$c,issue:$n,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
-    | (. + {step:"picked"}), (. + {step:"worktree",pid:$p,started:$s}), (. + {step:"start",of:$o})' >> "$ST/cards.jsonl"
-}
 
 # The owner, 2026-11-14: a power cut left five cards open for good, each listed stuck, the restarted loop not picking
 # them and `retry` refusing them ("has a card that is still open"); each was saved and given back by hand. Here #7's

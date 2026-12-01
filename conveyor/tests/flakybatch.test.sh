@@ -7,7 +7,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/batch.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/flaky.sh"
 
 # Bug: the entries were read only once the card's tests had all passed, after its batch's run, which clears what its
 # own run said: a card whose own run passed on re-run and whose batch (landBatch 8) then passed first time added none.

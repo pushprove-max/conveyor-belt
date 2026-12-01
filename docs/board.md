@@ -137,6 +137,14 @@ the note under **Pause all projects** say what the button does, at each width.
     estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
     in their place.
+  - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
+    of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
+    and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
+    counts as accepted, or as outside when the judge found it outside the change. The row also shows the declined
+    share as a percent, and the declined findings by kind, such as `claim wrong`. A declined finding keeps the kind
+    of the ruling it had at that review, also when it is ruled again later. Only a review that the judge ruled on
+    counts. A card that Conveyor has archived is not counted, also when its review is less than 30 days old. On a
+    phone, each reviewer is a block with a label over each figure.
   - **Held and queued issues** has two columns, **Held (not built)** and **Queue (builds next)**. A card that Conveyor builds or reviews is in On
     the belt. A card that stops for you is in Needs you. A card that landed today is in Landed today. In those three
     panels, a card of the project shown has its **Done when** line, its stalls, its split and its seats

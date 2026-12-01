@@ -7,7 +7,8 @@
 # grade itself (bench/swe_harness.py's class, measures and dataset lock) is tested in ../bench/swe_harness.test.py; the
 # cases here use swebench.test.sh's swe().
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
 
 # What a new result shows in the three readers: the grade's class, tests, ref and measures in the result, in each task's
 # cell of `show`, in each task of `results --json` and as the count of each class in `history`'s columns. The grade is the

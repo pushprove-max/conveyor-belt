@@ -9,18 +9,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# redsetup's fixture, both cases failing on main unless <ok.txt on main> names one, its entry's fix card cfix, and
-# cfix's worktree on main. Each <entry> ({sha, cases, card}) goes into the main-red record, before cfix's entry when its
-# sha is `old`, else after it; each <card line> ({card, step}) into the card records.
-replfix() { # <entries json array> <card lines json array> [<ok.txt on main>]
-  redsetup "${3:-}"
-  jq -c --argjson e "$1" '.reds[0].card = "cfix" | .reds = [$e[] | select(.sha == "old")] + .reds + [$e[] | select(.sha != "old")]' \
-    "$ST/mainred.json" > "$STUB/red.new" && mv "$STUB/red.new" "$ST/mainred.json" \
-    && jq -c '.[] | {issue: 0, time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .' <<<"$2" >> "$ST/cards.jsonl" \
-    && git -C "$R" worktree add -q --detach "$T/$CASE/cards/cfix" HEAD || fail "the fixture could not be made"
-}
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredreplaced.sh"
 
 # Issue 1666. Bug it catches: a fix card whose session made no change was blocked under Needs you while newer fix cards
 # on the belt already held each of its failing cases, cnew1 (`a.test: one`, building) and cnew2 (`c.test`, picked), so

@@ -14,7 +14,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
 
 # fixred: the record of a red release-prep of 1.1.0 that ended at 10:00 (RUN); fixcall: relfixes(), with the loop's
 # libraries loaded once per case and pack (engine_once, lib.sh); fixissue <number> <created hour> <OPEN|CLOSED> <body>: one issue as gh issue list gives it.

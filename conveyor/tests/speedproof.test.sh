@@ -14,9 +14,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh"
 
-# nopush is bugproof.test.sh's: the runner loads every case file into one shell. A change to bugproof.test.sh's
+# nopush is bugproof.test.sh's, in helpers/bugproof.sh, which this file sources. A change to bugproof.test.sh's
 # helpers or setup runs this file too, through its link in .conveyor/test-links.json.
 
 # The median on record of f.test.sh, 10 CPU s: three whole-suite runs of 9, 10 and 11 (after setup).

@@ -3,12 +3,13 @@
 # timeout: 300
 # Engine cases: what the owner does to a card with no GitHub issue before the loop picks it (testcardact(),
 # lib/testcardact.sh): `control hold <card id>`, `control release` with card ids and issue numbers together, and `shut
-# <card id>`, and `decide <card id> <decision>` of a review follow-up (carddecide()). Their fixture is testcards.test.sh's
+# <card id>`, and `decide <card id> <decision>` of a review follow-up or a split part (carddecide()). Their fixture is testcards.test.sh's
 # tcsetup and tcask: two queued cards, f.test.sh's first; or tkfu, below: one blocked review follow-up.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh"
 
 # The helpers are named tk*: every case file is sourced into one shell, so a name another file uses would replace its.
 # tkcards: two queued cards, f.test.sh's (its id in $TKF) and g.test.sh's ($TKG).
@@ -357,7 +358,7 @@ t_tcdecide() {
 # D2 of #1969. Bug it catches: a decision recorded on a follow-up in flight or landed would change nothing its card
 # builds, or would be lost, while the Foreman believed it kept. Each is refused naming the card's state, and the body
 # stays as it was, also once the engine has trimmed the landed card's entry. So is a decision on a card that is no
-# review follow-up (a Tests page card, or a split part, which has the follow-up label too), and an empty one.
+# review follow-up or split part (a Tests page card, or a card with a GitHub issue of its own), and an empty one.
 t_tcdecidelate() {
   tkfu; local out was
   loop retry "$TKC" > /dev/null 2>&1 || fail "retry $TKC of the blocked follow-up failed"
@@ -373,16 +374,39 @@ t_tcdecidelate() {
   if out=$(loop decide "$TKC" 'Leave the paper settings out.' 2>&1); then fail "decide $TKC of a landed follow-up with its entry trimmed was accepted: $out"; fi
   [[ $out == *"card $TKC has landed"*"nothing changed" ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
     || fail "decide $TKC of a landed follow-up with its entry trimmed did not say it landed, or changed the record: $out $(cat "$ST/testactions/cards.json")"
-  # A split part carries the follow-up label too (splitcards()), but has no Findings section for a decision to scope.
-  fx_in 'tcadd "" "A part" "Body." "" "Split part of #7" "$(jq -cn --arg f "$FOLLOWUP" "[\$f]")" 7'
-  out=$(cat "$T/$CASE/run.out"); was=$(jq -c . "$ST/testactions/cards.json")
-  if out=$(loop decide "$out" 'Leave it.' 2>&1); then fail "decide of a split part with the follow-up label was accepted: $out"; fi
-  [[ $out == *"is no review follow-up"*"nothing changed" ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
-    || fail "decide of a split part did not refuse it as no review follow-up, or changed the record: $out"
+  # D2 of #2108: a card with a GitHub issue of its own (its owner edits that issue's body) is still refused, and the
+  # record stays as it was.
+  was=$(jq -c . "$ST/testactions/cards.json")
+  if out=$(loop decide c20261101T000000-r-7 'Leave it.' 2>&1); then fail "decide c20261101T000000-r-7, a card of GitHub issue 7, was accepted: $out"; fi
+  [[ $out == *"usage: conveyor.sh decide <card id> <decision>"* ]] && [ "$(jq -c . "$ST/testactions/cards.json")" = "$was" ] \
+    || fail "decide c20261101T000000-r-7 of a card with a GitHub issue did not refuse it, or changed the record: $out"
   tcask f.test.sh 'Optimize the test file f.test.sh' 'Make it cheaper.'
   out=$(jq -r '.cards[] | select(.file == "f.test.sh") | .id' "$ST/testactions/cards.json")
   if out=$(loop decide "$out" 'Leave it.' 2>&1); then fail "decide of a Tests page card, no review follow-up, was accepted: $out"; fi
   [[ $out == *"is no review follow-up"*"nothing changed" ]] || fail "decide of a Tests page card did not refuse it as no review follow-up: $out"
   if out=$(loop decide "$TKC" '  ' 2>&1); then fail "decide $TKC with a blank decision was accepted: $out"; fi
   [[ $out == *"usage: conveyor.sh decide <card id> <decision>"* ]] || fail "decide $TKC with a blank decision did not print its usage: $out"
+}
+
+# D1 of #2108. Bug it catches: decide refused a split part with no GitHub issue (it is no review follow-up), so a part
+# blocked on the owner's question could only be given back with no answer, and blocked again on the same question. The
+# decision is kept on the blocked part's body under the decisions heading, with a scope line about the part's own text
+# (it has no Findings section), and the brief of the part's next card holds it.
+t_tcdecidepart() {
+  local b=$'Follow-up of #7: slice 1 of 2.\n\n## Done when\n- one done' p c2 out
+  tcsetup
+  fx_in 'tcadd "" "A part" "$b" "" "Split part of #7" "$(jq -cn --arg f "$FOLLOWUP" "[\$f]")" 7'
+  p=$(cat "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $p =~ -0$ ]] || fail "the split part card was not filed: $p"
+  fx_in 'locked pick "" "" "[]"'; [ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$T/$CASE/run.out")" = "$p" ] || fail "the pick did not take the split part $p: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg c "$p" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: the session changed nothing and waits for the owner'"'"'s decision"}' >> "$ST/cards.jsonl"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$p" 'Option 2: the runner records the manifests.' 2>&1) \
+    && [[ $out == *"card $p keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] || fail "decide $p of a blocked split part with no GitHub issue failed: $out"
+  out=$(loop retry "$p" --fresh 2>&1) || fail "retry $p --fresh of the blocked split part failed: $out"
+  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$p" ] || fail "the pick after retry $p --fresh did not take a new card of the split part: $(cat "$T/$CASE/run.out")"
+  fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"- one done"*"## Owner decisions"*"Scope: the text above is the split part"*"### The owner's decision of 2025-11-30T02:43:00Z"*"> Option 2: the runner records the manifests."* ]] \
+    || fail "the brief of card $c2, given back by retry $p --fresh after decide $p, does not hold the part's text and the decision: $out"
+  [[ $out != *"Findings section"* ]] || fail "the brief of split part card $c2 scopes the decision by a Findings section it has not: $out"
 }

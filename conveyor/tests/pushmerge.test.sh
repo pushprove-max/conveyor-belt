@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: a push the remote refuses, and the merge of the remote's commits into main (from every URL it pushes to).
-# Its cases call serveeng(), stubland() and loopend(), defined in serve.test.sh: the runner sources every area file.
+# Its cases call serveeng(), stubland() and loopend(), from helpers/serve.sh, which this file sources.
 # .conveyor/test-links.json links serve.test.sh to this file, so a change to those helpers runs these cases too.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 

@@ -1279,8 +1279,9 @@ the whole-suite run of the release covers that change. When a fix, or a newer ma
 the card's next test run does not use the pass of that file from the card's earlier run. One exception applies to all
 of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to an engine case file
 (`conveyor/tests/<name>.test.sh`) or to an engine library file (`conveyor/lib/<name>.sh`) does not add an engine case
-file. The engine's runner loads every case file, and every case loads every library file, so each pass of a case file
-reads all of them. The test map gives a card the case files of a library file. A test file that is not an engine case
+file. A whole run of the engine's runner loads every case file, and every case loads every library file, so a pass of a
+case file can read all of them. A run of one case file loads only that file, `conveyor/tests/lib.sh` and the
+`conveyor/tests/helpers/*.sh` files it names. The test map gives a card the case files of a library file. A test file that is not an engine case
 file and read the changed file still gets on the list. A file that the change adds or deletes changes only the folder
 that holds it, not the folders above it. The test map and the test
 links still give the tests that have no kept pass. Each

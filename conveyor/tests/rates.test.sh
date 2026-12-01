@@ -5,7 +5,7 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # The fixture, its snapshot taken at 12:30 UTC of today ($d), so the current hour is 12:00 and the 24 hours start at
 # 13:00 yesterday. Sessions on claude-sonnet-5-5 are $2 (1M input tokens), reviews on gpt-6.1-sol $1, the judge's 10M

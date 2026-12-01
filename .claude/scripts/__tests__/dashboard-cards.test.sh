@@ -180,6 +180,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
     {"issue": 33, "title": "Backlog one", "priority": "P2", "followup": false, "labels": ["backlog"], "created": null, "parent": null, "reasons": [{"kind": "label", "label": "backlog"}]}],
     "umbrellas": [{"issue": 34, "title": "Parent one", "parts": ["#35", "#36"], "done": 1, "all": 2, "inFlight": [], "closed": ["#35"]}]},
   "awaitingDeploy": [{"issue": 802, "title": "Stack split", "since": "2026-11-05T00:00:00Z"}, {"issue": 803, "title": "No time", "since": null}],
+  "reviewerRates": [{"key": "claude-x/high", "model": "claude-x", "effort": "high", "reviews": 2, "findings": 4, "accepted": 3, "declined": 1, "outside": 0, "declinedPct": 25, "byKind": {"claim wrong": 1}}],
   "metrics": {"cards": [{"card": "c5-1", "issue": 1, "metrics": {"buildSec": 600, "reviewSec": 300, "fixSec": null}}, {"card": "c5-2", "issue": 2, "metrics": {"buildSec": 200, "reviewSec": 100, "fixSec": 0}},
     {"card": "c5-3", "issue": 3, "metrics": {"buildSec": 400}}], "prev": {"cards": 2, "landed": 1}, "days": [{"day": "2026-11-09", "landed": 1, "blocked": 0}],
     "slots": [{"hour": 9, "slots": 1.5, "cap": 3}],
@@ -328,6 +329,9 @@ q '.panels.declined.data.heals | map(.docs | [.areas, (.entries | map([.id, .url
 # Metrics' tiles and charts: each record's 7 days before, its days and today's slots, as its snapshot gives them.
 q '.panels.metrics.data.records | map([.repo, .prev, .days, .slots]) == [["sample", {cards: 2, landed: 1}, [{day: "2026-11-09", landed: 1, blocked: 0}], [{hour: 9, slots: 1.5, cap: 3}]], ["widgetshop", null, null, null]]' \
   "metrics carries each record's 7 days before, its days and its slots by hour; a record without them has null"
+# Bug it catches: the snapshot's reviewerRates did not reach the Metrics panel, so its Reviewers table had no rows.
+q '.panels.metrics.data.records | map([.repo, (.reviewerRates | if . == null then null else map([.key, .declinedPct]) end)]) == [["sample", [["claude-x/high", 25]]], ["widgetshop", null]]' \
+  "metrics carries each record's reviewerRates; a record without them has null"
 # Bug caught: the cache-write alert read only the newest cards (the snapshot's cut), so it could not name the step of
 # an older card's session. The snapshot's uncut steps reach the panel, each with its repo; a record without them has none.
 q '.panels.metrics.data.steps | map([.repo, .card, .issue, .steps]) == [["sample", "c5-9", 9, [{step: "review", time: "2026-11-09T09:00:00Z", judgeWrites: {model: "claude-haiku-5-5", write: 40, write1h: 0}}]]]' \

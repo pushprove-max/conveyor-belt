@@ -10,7 +10,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
 # Main holds two test files: a.test.sh, whose command names a.txt, e.txt, the link ln.txt (to e.txt; e2.txt holds the
 # same text) and the folder lst/ (which holds one.txt) as its inputs (`TESTRUN inputs`), and b.test.sh, which it
@@ -302,20 +303,6 @@ t_testcacheshared() {
   [ "$(cat "$T/$CASE/got2")" = '[]' ] && [ "$(cat "$T/$CASE/rec2")" = '[0,["tests/lib.sh"]]' ] \
     || fail "a change to tests/lib.sh alone listed test files: $(cat "$T/$CASE/got2" "$T/$CASE/rec2" "$T/$CASE/run.out" 2>&1)"
 }
-cachelistsetup() {
-  git -C "$R" add -- "$@" && git -C "$R" commit -qm files || fail "main's files could not be committed"
-  tune '.test.fileCommand = "true" | .tests.patterns = ["*.test.sh"]'
-  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c7" || fail "the card's worktree could not be made"
-}
-# cachelistrun <code>: <code> in the engine's shell (the loop's libraries sourced, names() run), wt the card's worktree and
-# $TESTCACHE holding the line `h<n><TAB>c0<TAB><line>` for the <n>th line of $LASTPASS (a pass of a file and its inputs,
-# in a run on the commit c0); its output in $T/$CASE/run.out.
-cachelistrun() {
-  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; wt=$T/$CASE/cards/c7
-    . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" || exit 1
-    names && mkdir -p "${TESTCACHE%/*}" && awk '{ print "h" NR "\tc0\t" $0 }' <<<"$LASTPASS" > "$TESTCACHE" || exit 1; eval "$1" ) > "$T/$CASE/run.out" 2>&1 \
-    || fail "the engine's code could not be run: $(cat "$T/$CASE/run.out")"
-}
 
 # #1619: card c7 changes the case t_one of j.test.sh and of k.test.sh, and e.txt, which k.test.sh's last pass read
 # whole (j.test.sh's read f.txt): k.test.sh runs whole, and of j.test.sh only t_one. Bugs it catches: the list kept
@@ -412,8 +399,8 @@ t_testcachefix() {
     || fail "after a fix changed e.txt, which r.test.sh's last pass read, the list still keeps r.test.sh, or lost q.test.sh's pass (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
-# The engine's runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so the traced
-# pass of each engine case file names every other one, and their folder, as read. Card c7 changes only t_one of the
+# A whole run of the engine's runner sources every case file (conveyor.test.sh), so a pass traced in such a run names
+# every other case file, and their folder, as read. Card c7 changes only t_one of the
 # engine case file conveyor/tests/j.test.sh; the passes on record of the case file conveyor/tests/k.test.sh (which read
 # e.txt too) and of s.test.sh, a test run on its own, read it and listed conveyor/tests/. The card's list is s.test.sh
 # whole and j.test.sh's t_one (listcmd(), the whole path a card's test step takes); a case file added to

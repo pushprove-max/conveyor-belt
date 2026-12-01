@@ -3,11 +3,15 @@
 # timeout: 300
 # Engine cases: a serve loop that restarts on new code adopts the cards in flight. (A loop takes up the cards whose
 # process is gone, the machine or the loop stopped under them: revive.test.sh.) Its cases call serveeng(), nojobs(),
-# pushstub() and turn(), defined in serve.test.sh: the runner sources every area file.
+# pushstub() and turn(), from helpers/serve.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/adopt.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -33,9 +37,6 @@ adoptrun() { serveeng "$1" "nojobs; BASH=\$STUB/adoptloop; $2"; }
 # $STUB/cardruns and runs until the case kills it (its pid in kids): a card that ended at once would be blocked as
 # gone at the next turn.
 firstwait='me=$BASHPID; cardrun() { echo "$1 $2 $BASHPID" >> "$STUB/cardruns"; standin; }; sleep() { [ "${FUNCNAME[1]:-}" != run ] || [ "$1" = 0.1 ] || { kill -KILL "$me"; exit 0; }; command sleep "$@"; }' # sleep: the engine's own, passed on as called
-# A stand-in process for a card, its review or a push, that runs until the case kills it: called with &, or as the
-# last command of a job, it keeps the job's own pid, so killing that pid ends it.
-standin() { exec sleep 120; } # sleep: a stand-in that runs until it is killed
 # adoptrec <card> <issue> <step> [extra json]: one line of the card records, as record() writes it.
 adoptrec() {
   jq -cn --arg c "$1" --argjson i "$2" --arg s "$3" --argjson x "${4:-{\}}" \

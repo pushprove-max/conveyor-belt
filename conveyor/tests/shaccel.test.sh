@@ -7,16 +7,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# Whether this host can build the builtins: Linux with gcc.
-shaccel_host() { [ "$(uname -s)" = Linux ] && command -v gcc > /dev/null; }
-
-# Runs <command> with the NAME=value pairs given, and without the loader's names that the run inherits: a test runner
-# can set BASH_ENV (test-changed.sh sets its hook there), and a shell that has loaded the builtins sets the other two.
-shaccel_env() { env -u BASH_ENV -u CONVEYOR_SH_ACCEL_SO -u CONVEYOR_SH_ACCEL_NEXT "$@"; } # [NAME=value ...] <command> [args]
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/shaccel.sh"
 
 # Bugs caught: the loader fails or loads on a host it cannot load on (not Linux, no gcc, a compile that fails), so a
 # test run there stops; it compiles to a file whose name does not carry the arch, the bash version and the C file's

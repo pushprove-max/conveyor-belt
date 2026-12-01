@@ -7,7 +7,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/heals.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 
 # The clock of these cases: 2026-12-01T00:00:00Z. The entries are 31 days old (2026-10-31), 10 days old (2026-11-21).
 HNOW=$(jq -rn '"2026-12-01T00:00:00Z" | fromdateiso8601')

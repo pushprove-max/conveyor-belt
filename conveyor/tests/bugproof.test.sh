@@ -5,20 +5,19 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # A page of the repository says <text> (lines joined, spaces folded). Each case file that calls it defines its own, named after the file: the bug check puts only the card's test files on main's code, where a helper in lib.sh is missing, and the runner sources the case files into one shell, where one name cannot be defined twice.
 pagesays_bugproof() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
-
-# The control record's rule "Push when a card lands" off, after setup: no case here checks a push, and the push after a
-# landing was about a seventh of a landing card's CPU (where the pack sets test.fileCommand, it runs the landing's test
-# files before the push, pushtests(); with the default pack it runs none).
-nopush() { jq -c '.rules.push = false' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the control record"; }
 
 # card.sh cardbuild() on card c7 of #7 with the given labels, its worktree on main, as card() takes it (its locals): a
 # card that is not a bug skips the check (cardbuild() reads the labels), and an unproven card goes back to build with
 # the reason in its brief and its build line, then is blocked. Its build fixes a.txt (adds `two`) and adds a.test.sh
 # holding <test>. The run on main (a worktree under cards/mainrun/) notes its folder and staged files in
 # $STUB/mainran and runs a.test.sh. What cardbuild() leaves in go is the last line of run.out (fx_in).
+# shellcheck disable=SC2034 # ISSUE is read by the bugproof() call (helpers/bugproof.sh)
 bugcard() { # <test> <label>...
   local t=$1 ISSUE; shift
   setup '[]'; ISSUE=$(issue 7 2026-01-01 "$@")
@@ -32,28 +31,6 @@ bugcard() { # <test> <label>...
   FXWT=$T/$CASE/cards/c7
   git -C "$R" worktree add -q --detach "$FXWT" || fail "the card's worktree could not be made"
   fx_in 'c=c7 n=7 br="" mode="" wt=$FXWT issue=$ISSUE sprompt=brief sf="" go=end; cardbuild; echo "go $go"'
-}
-
-# bugproof.sh bugproof() called as card() calls it, on card c7 of #7 ($ISSUE, when set, is its issue json): its worktree on main
-# runs <change>, staged, and main holds the <file> <content> pairs first (fx_wt). Each run on main runs
-# $STUB/mainrun-cmd, which the case writes after setup. The check's exit is in $RC, its reason (BUGWHY) in $BW.
-bugwt() { # <change> [<file> <content>]...
-  local ISSUE=${ISSUE:-'{"number": 7}'}
-  fx_wt "$@"
-  fx_in 'bugproof c7 "$FXWT" "$ISSUE"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/bugwhy"; exit $r'
-  BW=$(cat "$T/$CASE/bugwhy" 2>/dev/null)
-}
-# bugwt() on a change that fixes a.txt (adds `two`; runs $FIX in its place when set, `:` for no fix) and, unless
-# <test> is empty, writes <test> into a.test.sh (or the file $TF names), which main holds as `true`; main holds the
-# <file> <content> pairs too. Each run on main notes its folder and staged files in $STUB/mainran and runs that test
-# file. $TUNE, when set, is a jq filter of the pack (tune); $LINKS, when set, is main's committed test links (linkset).
-bugtest() { # <test> [<file> <content>]...
-  local t=$1 tf=${TF:-a.test.sh}; shift
-  setup '[]'
-  [ -z "${TUNE:-}" ] || tune "$TUNE"
-  [ -z "${LINKS:-}" ] || linkset "$LINKS"
-  echo '{ pwd; git diff --cached --name-only; } >> "$STUB/mainran"; '"bash '$tf'" > "$STUB/mainrun-cmd"
-  bugwt "${FIX-echo two >> a.txt}${t:+; mkdir -p \"\$(dirname '$tf')\"; printf '%s\n' '$t' > '$tf'}" a.test.sh true "$@"
 }
 
 # D1. Bug it catches: a bug card whose new test fails without the fix (it proves the fix) is sent back to build, or
@@ -484,21 +461,6 @@ t_buginlinecomment() {
   out=$(. "$SRC/lib/bugproof.sh" && inlinesplit "$w" src/lib.rs '{"start": "#\\[(cfg\\(test\\)|([A-Za-z_]+::)?test)\\]", "end": "braces"}'); rc=$?
   [ "$rc" = 0 ] && [ "$out" = "$(printf '%s\n' '#[test]' 'fn two() {' '    /* The delimiter is " */ /* a /* b */ "} */' '    assert_eq!(f(), 2);' '}' 'pub fn f() -> i32 {' '    1' '}')" ] \
     || fail "inlinesplit on src/lib.rs, a #[test] fn holding /* The delimiter is \" */ and /* a /* b */ \"} */ above the fix in f(), exited $rc (not 0) or did not take the fix out: $out"
-}
-
-# bugwt() on a change that only rewords a comment of s.sh (`# an old word` becomes `# a new word`), on a main that holds
-# s.sh and w.test.sh holding <test>; its issue's body is <body>. The run on main runs each file its CONVEYOR_TEST_RERUN
-# list names as `fail`; with none, it selects nothing (its log says files=0), as a runner does for a comment-only
-# change. Each run notes in $STUB/mainran its staged files, whether s.sh holds the fix and its fail lines.
-commentwt() { # <test> <body>
-  setup '[]'
-  local ISSUE; ISSUE=$(jq -cn --arg b "$2" '{number: 7, body: $b}')
-  cat > "$STUB/mainrun-cmd" <<'EOF'
-n=0 r=0; while IFS=$'\t' read -r k f; do [ "$k" = fail ] || continue; n=$((n + 1)); bash "$f" || r=1; done < "${CONVEYOR_TEST_RERUN:-/dev/null}"
-echo "staged: $(git diff --cached --name-only | tr '\n' ' ')fix: $(grep -c new s.sh) ran: $n" >> "$STUB/mainran"
-[ $n != 0 ] || echo 'TESTRUN files=0 of=1' >> "$CONVEYOR_TEST_LOG/r"; exit $r
-EOF
-  bugwt "printf '#!/usr/bin/env bash\n# a new word\n' > s.sh" s.sh $'#!/usr/bin/env bash\n# an old word' w.test.sh "$1"
 }
 
 # D1. Bug it catches: a comment-only bug card selects no test (no test file is linked to s.sh), so it was blocked as

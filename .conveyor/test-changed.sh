@@ -271,7 +271,7 @@ end != "" { l = $0; if (dash) sub(/^\t+/, "", l); if (l == end) end = ""; next }
 /^[A-Za-z_][A-Za-z0-9_]*\(\) *[{(]/ { k = $0; sub(/\(.*/, "", k)
   if (!((k, FILENAME) in seen)) { seen[k, FILENAME] = 1; nf[k]++; at[k] = at[k] (nf[k] > 1 ? ", " : "") FILENAME } }
 { end = opener($0) }
-END { for (k in nf) if (nf[k] > 1) print k "(): defined in " nf[k] " case files (" at[k] "); the runner sources them all, so one replaces the others in every run: rename it" }'
+END { for (k in nf) if (nf[k] > 1) print k "(): defined in " nf[k] " case files (" at[k] "); a whole run sources them all, so one replaces the others: rename it" }'
 mapcheck() {
   local bad
   [ -n "$AMAP" ] && bad=$(git ls-files -co --exclude-standard conveyor | while read -r f; do [ -e "$f" ] && echo "$f"; done \
@@ -2132,8 +2132,8 @@ done
 # Each engine case file is a test file of its own (the owner, 2026-11-17; issue 214): the runner's chosen cases run as
 # the case files that hold them, each with its own cases alone (ecases), its own process, start-up, test slot and
 # result, so a failure, a red main, a flaky entry and a time name the case file, and a broken start-up of one file
-# fails no other file's cases. A file runs so as it runs alone (its first lines): the runner, which sources every case
-# file, given that file's cases, under that file's mark (below). The runner as a test file of its own runs only when it
+# fails no other file's cases. A file runs much as it runs alone: the runner, given that file's cases, sources only
+# tests/lib.sh and the case files that define them, under that file's mark (below). The runner as a test file of its own runs only when it
 # runs every case file (enginewhole: whole-only, or its card mode).
 declare -A ecases=()
 if [ -n "${run[conveyor/conveyor.test.sh]:-}" ] && [ -n "$cases" ] && ! enginewhole; then

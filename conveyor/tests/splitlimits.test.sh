@@ -3,11 +3,12 @@
 # timeout: 120
 # Engine cases: the four limits of the rule Split large issues set in the pack (conveyor.sh split-limits), as the next
 # split check (splitcheck(), lib/slices.sh) reads them.
-# The fixtures (slices, judged) are those of slices.test.sh: the runner sources every case file into one shell.
+# The fixtures (slices, judged) are those of slices.test.sh, in helpers/slices.sh, which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"
 
 # Issue #7 names five files and has one Done-when item: under the schema's split.files (6) and the fixture's
 # split.doneWhen (3). Bugs caught: `split-limits files=5` is saved where the split check does not read it (the issue

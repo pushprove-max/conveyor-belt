@@ -6,7 +6,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -26,25 +27,6 @@ deps_setup() { # <issues json>
   # Each card adds a file of its own, so cards built side by side do not conflict.
   echo 'echo x > "f${PWD##*-}.txt"' > "$STUB/build"
 }
-# Sets p to the issues the loop would pick one after another, in that order, a space after each: `pick --dry`
-# (drypick(), the loop's upnext() on the same records, pick.test.sh), each answer then given a landed line, until it
-# answers none (ten at most). For a case that checks which issues are picked, not what a card does: no card is built.
-# Run in the case's own shell, not in $(...), so a dry pick that fails fails the case and is not read as no pick.
-drypicks() {
-  local n i=0
-  p=''; mkdir -p "$ST"
-  while [ $i -lt 10 ]; do
-    n=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST") || fail "pick --dry failed (exit $?) after: $p"
-    [ -n "$n" ] || break
-    p+="$n "; landed "$n" >> "$ST/cards.jsonl"; i=$((i + 1))
-  done
-}
-# The open issues read as the loop's pick and the snapshot read them: adopt() under the records' lock, which saves the
-# holds the start rule and the forced list give them in the control record, with no snapshot built.
-readopen() {
-  fx_in 'locked adopt "$(cat "$STUB/issues.json")"'; [ "$RC" = 0 ] || fail "adopt() failed (exit $RC): $(cat "$T/$CASE/run.out")"
-}
-dep() { jq -c --arg b "$2" '.body = "body\n" + $b' <<<"$1"; } # <issue json> <Depends on: lines>
 order() { st 'select(.step == "picked" or .step == "landed") | "\(.step):\(.issue)"' | tr '\n' ' '; }
 t_depends() {
   # #7 is held: the snapshot still says what it waits on, on its held entry. The control record holds #2 and #7; their
@@ -132,13 +114,6 @@ t_dependscycle() {
 # own instead of the same one, a remove that changes other bytes of the body (its trailing newline among them) or leaves
 # an empty line; and a self-dependency, a closed or unknown issue, a cycle, a dependency added to an issue whose card
 # runs, or a remove of a number the body does not name, written all the same, or refused with no reason.
-# gh issue edit <n> --body-file <file>, as gh_write calls it: the issue's body becomes the file's bytes.
-ghedits() {
-  mv "$STUB/gh" "$STUB/gh0"
-  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1 $2 $4" = "issue edit --body-file" ]; then echo "$3" >> "$STUB/edits"' \
-    '  jq -c --argjson n "$3" --rawfile b "$5" "map(if .number == \$n then .body = \$b else . end)" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; exit; fi' \
-    'exec "$STUB/gh0" "$@"' > "$STUB/gh"; chmod +x "$STUB/gh"
-}
 # A dependency in another repository: `Depends on: other/repo#600` names that repository's #600, asked of GitHub with
 # gh issue view --repo. Bug it catches (issue 605): the line was read as this repository's #600, closed here, so the
 # issue was picked at once, before the other repository's issue landed.

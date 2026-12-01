@@ -7,7 +7,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/gitfence.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -95,5 +96,76 @@ t_casefnclash() {
   printf '%s\n' 't_twice() { :; }' 't_twice() { echo second; }' > "$d/three.test.sh"
   out=$(bash "$SRC/tools/fnclash.sh" "$d/three.test.sh" 2>&1); [ $? = 1 ] && [ "$out" = "t_twice: three.test.sh three.test.sh" ] \
     || fail "a case file that defines t_twice() twice was not named as a clash: $out"
-  out=$(bash "$SRC/tools/fnclash.sh" "$SRC/tests/lib.sh" "$SRC"/tests/*.test.sh 2>&1) || fail "a function is defined twice in the files the runner loads: $out"
+  out=$(bash "$SRC/tools/fnclash.sh" "$SRC/tests/lib.sh" "$SRC"/tests/*.test.sh "$SRC"/tests/helpers/*.sh 2>&1) \
+    || fail "a function is defined twice in the files the runner loads (the case files and the helpers they source): $out"
+}
+
+# The fixture engine of the two cases below (fxengine()): its tests/ holds the real testcases.test.sh and fx.test.sh,
+# an unrelated case file that marks $T/$CASE/other when it is sourced.
+# Why the real runner, run whole: which case files it sources is seen only in a run of it, from its first line.
+runnerfx() {
+  fxengine "$T/$CASE" "t_fxother() { :; }"$'\n'": > '$T/$CASE/other'"
+  ln -s "$SRC/tests/testcases.test.sh" "$T/$CASE/src/tests/" || fail "the fixture could not be made"
+}
+# Bug it catches (#2054): a case file run alone (bash tests/<file>.test.sh, its self-exec line) had the runner source
+# every case file of tests/, so the file could call another file's helpers and pass alone, and a whole run of the
+# files that define them hid it. Run alone, the file names itself (CONVEYOR_SHELL_TEST_FILE), and the runner sources
+# tests/lib.sh and that one file. A value that is not a case file of the runner's tests/ exits 2 and names the value.
+t_runnerfileonly() {
+  local d=$T/$CASE f out rc
+  runnerfx
+  for f in "$d/fx.test.sh" "$d/src/tests/lib.sh" "$d/src/tests/none.test.sh" "$d/src/tests/../tests/Fx.test.sh"; do
+    out=$(CONVEYOR_SHELL_TEST_FILE=$f timeout "$(loadlimit 60)" bash "$d/src/conveyor.test.sh" 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"CONVEYOR_SHELL_TEST_FILE=$f: not a case file of "* ]] \
+      || fail "CONVEYOR_SHELL_TEST_FILE=$f did not exit 2 naming it (exit $rc): $out"
+  done
+  [ ! -e "$d/other" ] || fail "a refused CONVEYOR_SHELL_TEST_FILE still sourced fx.test.sh"
+  # fx.test.sh defines tfcasenames too: a self-exec line that named its cases but not its file (no
+  # CONVEYOR_SHELL_TEST_FILE) had the runner source each file that defines them, fx.test.sh with it.
+  echo 't_tfcasenames() { :; }' >> "$d/src/tests/fx.test.sh" || fail "the fixture could not be made"
+  timeout "$(loadlimit 120)" bash "$d/src/tests/testcases.test.sh" > "$d/run.out" 2>&1 \
+    || fail "bash tests/testcases.test.sh failed: $(cat "$d/run.out")"
+  [ ! -e "$d/other" ] || fail "bash tests/testcases.test.sh sourced fx.test.sh, an unrelated case file: $(cat "$d/run.out")"
+  grep -qx 'ok tfcasenames' "$d/run.out" && ! grep -q 'fxother' "$d/run.out" \
+    || fail "bash tests/testcases.test.sh did not run its own cases alone: $(cat "$d/run.out")"
+}
+# Bug it catches (#2054): a run of named cases (conveyor.test.sh <case>, no file named) sourced every case file. It
+# sources the files that define the cases named, and still finds the one file that defines each: named cases of two
+# files source both.
+t_runnercaseonly() {
+  local d=$T/$CASE
+  runnerfx
+  timeout "$(loadlimit 120)" bash "$d/src/conveyor.test.sh" tfcasenames > "$d/run.out" 2>&1 \
+    || fail "conveyor.test.sh tfcasenames failed: $(cat "$d/run.out")"
+  grep -qx 'ok tfcasenames' "$d/run.out" || fail "conveyor.test.sh tfcasenames did not run the case: $(cat "$d/run.out")"
+  [ ! -e "$d/other" ] || fail "conveyor.test.sh tfcasenames sourced fx.test.sh, which does not define it: $(cat "$d/run.out")"
+  CONVEYOR_SHELL_TEST_CASE=tfcasenames,fxother timeout "$(loadlimit 120)" bash "$d/src/conveyor.test.sh" > "$d/run2.out" 2>&1 \
+    && grep -qx 'ok tfcasenames' "$d/run2.out" && grep -qx 'ok fxother' "$d/run2.out" && [ -e "$d/other" ] \
+    || fail "CONVEYOR_SHELL_TEST_CASE=tfcasenames,fxother did not source both files and run both cases: $(cat "$d/run2.out")"
+}
+# Bug it catches (#2054): a helper's area in the Test step's map (test-changed.sh --map) named only the case files that
+# source it, not those that source it through another helper (setupprogress.test.sh reaches helpers/install.sh through
+# helpers/setup.sh), so a change to that helper ran none of them. Each case file is followed through the helpers it
+# sources, and each helper it reaches must have the file in its area's tests.
+t_helperareas() {
+  local d=$T/$CASE t h miss seen next
+  local src='s|^\. "$(dirname "${BASH_SOURCE\[0\]}")/\(helpers/\)\{0,1\}\([a-z0-9]*\.sh\)"$|\2|p'
+  mkdir -p "$d" && (cd "$SRC/.." && bash .conveyor/test-changed.sh --map) > "$d/map.json" || fail "test-changed.sh --map failed"
+  # Each case file and each helper it reaches, one pair a line: the helpers a file sources, then theirs, each once.
+  for t in "$SRC"/tests/*.test.sh; do
+    seen=" "; next=$(sed -n "$src" "$t")
+    while [ -n "$next" ]; do
+      h=${next%%$'\n'*}; [ "$h" = "$next" ] && next= || next=${next#*$'\n'}
+      case $seen in *" $h "*) continue ;; esac
+      seen+="$h "; echo "${t##*/} $h"
+      next+=$'\n'$(sed -n "$src" "$SRC/tests/helpers/$h"); next=$(grep . <<<"$next")
+    done
+  done > "$d/pairs"
+  [ -s "$d/pairs" ] || fail "no case file sources a helper: the source lines were not read"
+  miss=$(jq -rR --slurpfile m "$d/map.json" 'split(" ") as [$t, $h] | "conveyor/tests/helpers/\($h)" as $f
+    | [$m[0].areas[] | select(.files | index($f))] as $a
+    | if $a == [] then "\($t) -> helpers/\($h): no area names the helper"
+      elif any($a[]; .tests == "all" or (.tests // [] | index($t))) then empty
+      else "\($t) -> helpers/\($h): not in the helper area'"'"'s tests" end' "$d/pairs")
+  [ -z "$miss" ] || fail "test-changed.sh --map: a case file is missing from the area of a helper it reaches: $miss"
 }

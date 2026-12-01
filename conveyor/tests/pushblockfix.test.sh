@@ -8,12 +8,17 @@
 # block origin no longer has gets no card; and a fix card's cases passing on main does not close it while its push
 # check fails (card.sh cardbuild(), bugproof.sh bugproof(), followups.sh nochange()).
 # The fixtures are pushflaky.test.sh's (pfix, pnow), pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH),
-# mainredproof.test.sh's (redsetup, redbuild, redcheck), mainredreplaced.test.sh's (replfix) and mainred.test.sh's (eng): the runner sources every case
-# file before it runs a case.
+# mainredproof.test.sh's (redsetup, redbuild, redcheck), mainredreplaced.test.sh's (replfix) and mainred.test.sh's (eng), each in its helpers/ file,
+# which this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredreplaced.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
 
 # pfix's landing c1 (issue 1) pushed through main's pre-push hook, which fails the check typecheck-web (no test file):
 # the real push (pnow) holds it as a failed check. Sets base and l1.

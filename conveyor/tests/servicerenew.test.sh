@@ -7,41 +7,11 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/install.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/servicerenew.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# The machine's loop as its service runs it, faked: $STUB/fakeloop <commit> starts a process that stays alive and
-# writes MACH/loop.json naming it and <commit>, as machineloop writes it. The systemctl and launchctl stubs run it when
-# they start the machine's service, on the commit its unit or agent names, unless $STUB/norestart is there; when
-# $STUB/packat names a pack, they first note its tests field as it is then ($STUB/packseen). Each process ends with
-# the case. The stubs note every call in $STUB/svc.
-fakeloops() {
-  mkdir -p "$STUB"
-  # It keeps no file of its caller open (the engine's copy of stderr among them): a $( ) that ran the stub would wait
-  # for it to end.
-  cat > "$STUB/fakeloop" <<'EOF'
-#!/usr/bin/env bash
-for n in {3..255}; do eval "exec $n>&-"; done
-sleep 600 </dev/null >/dev/null 2>&1 & # sleep: the faked loop's process, alive until the case ends it
-p=$!; echo "$p" >> "$STUB/pids"
-s=$(LC_ALL=C ps -o lstart= -p "$p" | sed 's/^ *//; s/ *$//')
-mkdir -p "$XDG_CONFIG_HOME/conveyor/machine"
-jq -cn --argjson p "$p" --arg t "$s" --arg c "$1" '{pid: $p, started: $t, commit: $c}' > "$XDG_CONFIG_HOME/conveyor/machine/loop.json"
-EOF
-  cat > "$STUB/started" <<'EOF'
-#!/bin/sh
-[ ! -e "$STUB/norestart" ] || exit 0
-[ ! -e "$STUB/packat" ] || jq -c '.tests' "$(cat "$STUB/packat")" >> "$STUB/packseen"
-exec "$STUB/fakeloop" "$(sed -n 's|.*/versions/\([0-9a-f]\{40\}\)/conveyor/conveyor\.sh.*|\1|p' "$1" | head -1)"
-EOF
-  printf '#!/bin/sh\necho "systemctl $*" >> "$STUB/svc"\ncase "$*" in "--user restart conveyor-machine.service") exec "$STUB/started" "$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service";; esac\n' > "$STUB/systemctl"
-  printf '#!/bin/sh\necho "launchctl $*" >> "$STUB/svc"\ncase "$*" in "bootstrap "*conveyor-machine.plist) exec "$STUB/started" "$3";; print*) exit 1;; esac\n' > "$STUB/launchctl"
-  chmod +x "$STUB/fakeloop" "$STUB/started" "$STUB/systemctl" "$STUB/launchctl"
-  # A run of these cases under a machine's Conveyor carries its mark, which tells servicerenew it runs inside it.
-  unset CONVEYOR_MACHINE_ID
-  trap 'kill $(cat "$STUB/pids" 2>/dev/null) 2>/dev/null; chmod -R u+w "$T/$CASE"' EXIT
-}
 
 # Bugs: install-service on a new pin rewrote the unit and left the machine's loop running on the old commit, which then
 # refused the pack's new fields; it did not say whether the loop runs the new commit. It restarts the unit, checks the

@@ -6,7 +6,8 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/metrics.sh"
 
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -115,7 +116,7 @@ t_metricsstoppause() {
 # t_metricstotals sets them. Not named runs: the runner sources every case file into one shell, and that is
 # batchreuse.test.sh's helper (issue 607).
 restartedruns() { # [landed]
-  # shellcheck disable=SC2034 # y is read by l(), defined in metrics.test.sh
+  # shellcheck disable=SC2034 # y is read by l(), from helpers/metrics.sh
   local y=$d blk B='{"usage":{"write":0,"write1h":0,"read":0,"output":0},"model":"claude-sonnet-5-5"}' V='{"usage":{"read":0,"output":0},"counts":{"P0":0,"P1":0,"P2":0,"P3":0},"model":"gpt-6.1-sol"}'
   seatset model claude-sonnet-5-5; seatset reviewer gpt-6.1-sol
   tk() { jq -c --argjson n "$1" --arg k "$2" '.tokens = {claude: 0, codex: 0} | .tokens[$k] = $n | .usage.input = $n' <<<"$3"; }

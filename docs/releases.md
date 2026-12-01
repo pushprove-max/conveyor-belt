@@ -66,7 +66,8 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    ([Where the suite runs](#where-the-suite-runs)).
 
    You choose for each run how the suite runs its test files: `conveyor.sh release-prep <version> --serial` runs them
-   one at a time, and `--parallel` runs several at once on the machine's test slots. With neither, the run uses the
+   one at a time, and `--parallel` runs several at once on the machine's test slots. In both, the engine's case files
+   under `conveyor/tests/` run together as one file, and their cases run at the same time. With neither, the run uses the
    project's rule: `conveyor.sh control suite-mode <serial|parallel>`, or **Release suite mode** on the Board's Rules
    tab. A project that has not set the rule runs serial.
    `conveyor.sh release-run [prep] <version>` takes the same choice at the end, for the `release-prep` it starts.
@@ -130,6 +131,12 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    `.conveyor/test-full.sh` or the engine's test runner). When the files pass, the status is a pass, and its text
    says how many files ran and how many passes it kept, and from which commit. The Release panel says the same
    in its step 2.
+
+   This step does not use the test cache (`test.cache`, `noCache` in `test.files`, and the host file's
+   `testCacheSpotCheck`): it runs each file that it selects. **Run full test suite** and **Push landed** use the
+   cache. A file that the cache kept in one of those runs counts as a pass of that run, so when that run passed every
+   file on the head of `main`, this step runs no test
+   ([The test cache of the full test suite](configuration.md#the-test-cache-of-the-full-test-suite)).
 
    When the suite fails, this step runs each failed case alone three times on the same commit, as **Run full test
    suite** does. Before each of these runs, Conveyor waits until the load of the machine that runs the tests is below

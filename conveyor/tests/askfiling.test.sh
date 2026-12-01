@@ -8,7 +8,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
 # Bugs these catch (#1637): the filing ask filed the issue, then was stopped at the ask limit (or lost its ssh
 # connection) before it gave the link back: it ended 124 with no link, and the Foreman filed the issue again. Each runs

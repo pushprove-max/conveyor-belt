@@ -397,8 +397,6 @@ Kind: $ek$cost${why:+$'\n'"Why: the judge of that card's review found it real, b
 # says (HARMRULE, lib/review.sh).
 # shellcheck disable=SC2034 # read by judged() (lib/review.sh) and healsjudge() (lib/heals.sh)
 SEENRX='proof:.*\b(seen|observed)\b[^.]*\b(logs?|records?)\b'
-# jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches.
-HEALSONE='def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");'
 # The judge's kinds that keep a finding off the belt (HARMRULE, lib/review.sh), as a JSON list: self-heals, cleanup and
 # already guarded go to the self-heals list, docs drift to the docs list (healsfile()). Any other kind, or none, is harm.
 LISTKINDS='["self-heals", "cleanup", "already guarded", "docs drift"]'

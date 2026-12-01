@@ -6,7 +6,9 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
 
 # Bug (#91): setup and doctor said nothing of the project's CLAUDE.md and AGENTS.md, so a project without them gave
 # every card's sessions no project context and no one was told. The case runs setup, then doctor, which must print
@@ -52,26 +54,6 @@ t_agentfileslane() {
   [ "$(git -C "$f" show --name-only --format= HEAD)" = CLAUDE.md ] && [ "$(git -C "$f" diff --cached --name-only)" = other.txt ] \
     || fail "step 4's command '$cmd', with other.txt staged in $f, committed $(git -C "$f" show --name-only --format= HEAD | paste -sd' ')"
 }
-
-# A PATH holding every program this one does but <name>...: a folder of links, so the machine's own copy is gone too.
-# The first of a name on PATH is the one linked; all are made by one ln, not one ln a program (thousands of them).
-without() { local p=$T/$CASE/without-${*// /-} d f n fs=(); local -A seen; mkdir -p "$p"
-  for d in ${PATH//:/ }; do for f in "$d"/*; do n=${f##*/}
-    case " $* " in *" $n "*) ;; *) [ -x "$f" ] && [ -z "${seen["$n"]:-}" ] && seen["$n"]=1 && fs+=("$f") ;; esac
-  done; done; [ ${#fs[@]} = 0 ] || ln -s "${fs[@]}" "$p/"; echo "$p"; }
-# Each doctor case below is the sample, set up with its pin (doctordone), and the doctor runs it is about: one after
-# another, about 3 s a run, they made one case of 10 s.
-doctordone() { sample; X=$D/conveyor/conveyor.sh; (cd "$S" && bash "$X" setup --fast-lane no --research-lane no --owner Dana --product src/ --test t --survey no --pin >/dev/null) || fail "setup exited non-zero"; }
-# The Board running (#108), for a doctor run with $T/$CASE/board first on PATH and CONVEYOR_DASHBOARD_PORT=8791: curl
-# gets its login page, under its own certificate (there, beside the case's login store, sample), on the port the Board
-# is set to.
-boardup() {
-  local tls; tls=$(dirname "${CONVEYOR_DASHBOARD_AUTH:?sample sets it}")/dashboard-tls
-  mkdir -p "$T/$CASE/board" "$tls" && : > "$tls/cert.pem" && printf '#!/bin/sh\ncase "$*" in "-q -s --cacert "*/dashboard-tls/cert.pem" --max-time 2 https://127.0.0.1:8791/login") echo "<title>Conveyor Board</title>";; *) exit 7;; esac\n' > "$T/$CASE/board/curl" \
-    && chmod +x "$T/$CASE/board/curl" || fail "the curl stub was not made"
-}
-# The pinned commit's install removed, as the fix of a damaged one leaves it.
-uninstalled() { chmod -R u+w "$V/$B" && rm -rf "${V:?}/$B"; }
 
 # Bugs: doctor passes with a piece missing, or names one without its fix; a missing jq or git stops it before it
 # names the rest.

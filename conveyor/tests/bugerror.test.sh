@@ -6,9 +6,12 @@
 # that text. The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run
 # alone, this file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 
-# bugtest() (bugproof.test.sh; the runner sources every case file before it runs a case) on an issue whose body is <body>,
+# bugtest() (bugproof.test.sh's, in helpers/bugproof.sh, which this file sources) on an issue whose body is <body>,
 # with the new test <test>, which fails on main's code (the fix adds the line it greps for). RC and BW are the check's
 # exit and reason.
 bugerr() { # <body> <test>

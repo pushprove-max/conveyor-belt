@@ -6,7 +6,7 @@
 # name, read at each pick (tcparents(), lib/partwait.sh); the snapshot's queue.cards names those waits (fromParent).
 # The runner, ../conveyor.test.sh, sources this file after lib.sh and runs its cases; run alone, it runs them through it.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 # The helpers are named fp*: every case file is sourced into one shell.
 # fpsetup <open|closed> <body of #7>: #8 and #9 open on GitHub, #7 with that body (open, or closed as once its card

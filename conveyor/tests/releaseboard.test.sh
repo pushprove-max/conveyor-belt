@@ -8,24 +8,10 @@
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
-  exec bash "$(dirname "$0")/../conveyor.test.sh"
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/release.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh"
 
-# relwait <what> <jq test>: waits up to 60 s for the test to hold of $RUN (the release's record), failing with <what>.
-relwait() {
-  local i
-  for ((i = 0; i < 600; i++)); do jq -e "$2" "$RUN" > /dev/null 2>&1 && return; sleep 0.1; done
-  fail "$1: $(cat "$RUN" 2>&1)"
-}
-# The Board's Release (release-run): cutsetup, with gh keeping each conveyor/release-suite status it is sent, so release
-# takes release-prep's pass, and the suite counting its whole runs in $STUB/runs (not a red run's failed case run alone,
-# CONVEYOR_TEST_RERUN set: release-prep's judging of it, fulljudge()).
-runsetup() {
-  cutsetup "[ -n \"\${CONVEYOR_TEST_RERUN:-}\" ] || echo run >> \"\$STUB/runs\"; $1"
-  printf '%s\n' '#!/usr/bin/env bash' 'if [ "$1" = release ] || [[ " $* " == *" -X POST "* ]]; then printf "%s\n" "$*" >> "$STUB/gh-calls"' \
-    '[[ " $* " =~ \ state=([a-z]+)\  ]] && printf "[{\"context\":\"conveyor/release-suite\",\"state\":\"%s\"}]\n" "${BASH_REMATCH[1]}" > "$STUB/statuses" || :' \
-    'else cat "$STUB/statuses" 2>/dev/null || echo "[]"; fi' > "$STUB/gh"
-  RUN=$T/$CASE/cards/release/run.json
-}
 # Bug: the Board's Release does not run release-prep, then on its pass release (the tag and the GitHub release), or
 # runs the suite twice; or the Board's ask waits for the whole run.
 t_relboard() {
