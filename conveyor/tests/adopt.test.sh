@@ -339,7 +339,7 @@ switchtry() { # <sed script> [<shell>]
   echo "$GO" > "$STUB/review.1"
   printf '%s\n' 'echo x >> "$STUB/tests"; cp "$STUB/says" "$(cat "$STUB/sayspath")"' "${2:-}" > "$STUB/test-cmd"
   printf '%s\n' 'cp "$STATE" "$STUB/cards.land"; cp "$CARDS/$1.settings" "$STUB/settings"; newtexts sprompt; printf "%s\n" "$sprompt" > "$STUB/prompt"' > "$STUB/landsave"
-  mkdir -p "$new" && cp -a "$SRC/." "$new/" && sed -i -e "$1" -e "/^redbrief() {/r $STUB/landsave" "$new/lib/card.sh" && echo 'newmark() { :; }' >> "$new/lib/card.sh" \
+  copy_engine "$new" --with-tests && sed -i -e "$1" -e "/^redbrief() {/r $STUB/landsave" "$new/lib/card.sh" && echo 'newmark() { :; }' >> "$new/lib/card.sh" \
     && echo 'A rule of commit new2.' >> "$new/rules/card-core.md" || fail "no copy of the engine to switch to"
   adoptrec c-5 5 picked
   out=$(serveeng "$SRC" "OWN=1 RAN=old1; jq -n --argjson p \$\$ --arg d '$new' '{pid: \$p, commit: \"new2\", checkout: \$d}' > \"\$STUB/says\" && echo \"\$SAYS\" > \"\$STUB/sayspath\" || exit 1
@@ -409,7 +409,7 @@ t_switchcode() {
 t_switchfirst() {
   local new out
   setup "[$(issue 5 2026-01-01)]"; export XDG_DATA_HOME=$T/$CASE/data; new=$XDG_DATA_HOME/conveyor/versions/new2/conveyor
-  mkdir -p "$new" && cp -a "$SRC/." "$new/" && sed -i '/^redbrief() {/a exit 0' "$new/lib/card.sh" || fail "no copy of the engine to switch to"
+  copy_engine "$new" --with-tests && sed -i '/^redbrief() {/a exit 0' "$new/lib/card.sh" || fail "no copy of the engine to switch to"
   adoptrec c-5 5 picked
   out=$(serveeng "$SRC" "OWN=new2 RAN=new2; nojobs; speedretry() { ( OWN=old1 RAN=old1; cd \"\$R\" && card c-5 5 ); exit 0; }; run 1 serve" 2>&1)
   [ "$(st 'select(.card == "c-5" and .step == "start") | "\(.of) \(.engine // "")"' | head -n 1)" = 'build new2' ] \
@@ -473,7 +473,7 @@ t_switchsave() {
 t_switchsplit() {
   local new out
   slices on "$SPLIT2" "[$(big 5)]"; export XDG_DATA_HOME=$T/$CASE/data; new=$XDG_DATA_HOME/conveyor/versions/new2/conveyor
-  mkdir -p "$new" && cp -a "$SRC/." "$new/" && echo 'newmark() { :; }' >> "$new/lib/card.sh" || fail "no copy of the engine to switch to"
+  copy_engine "$new" --with-tests && echo 'newmark() { :; }' >> "$new/lib/card.sh" || fail "no copy of the engine to switch to"
   adoptrec c-5 5 picked
   out=$(serveeng "$SRC" "OWN=1 RAN=old1; jq -n --argjson p \$\$ --arg d '$new' '{pid: \$p, commit: \"new2\", checkout: \$d}' > \"\$SAYS\" || exit 1
     cd \"\$R\" && card c-5 5; echo \"card exit \$?\"; declare -F newmark >/dev/null || echo 'none of the new code loaded'" 2>&1)

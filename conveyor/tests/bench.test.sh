@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -123,7 +124,7 @@ t_benchreplay() {
     || fail "the replay's reviewer did not read the brief at the recorded worktree, or its retry read another prompt"
   out=$(rp "$SRC" b) && out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/b/snap") && [ "$out" = exact ] || fail "two replays on one engine are not exact: $out"
   # The second engine version: one byte more in the review's instructions.
-  mkdir -p "$d/v2" && cp -a "$SRC/." "$d/v2/" && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
+  copy_engine "$d/v2" --with-tests && sed -i.bak 's/^REVIEWT=\$REVIEWHEAD'"'"' /REVIEWT=$REVIEWHEAD'"'"'  /' "$d/v2/lib/prompts.sh" \
     && ! cmp -s "$SRC/lib/prompts.sh" "$d/v2/lib/prompts.sh" || fail "the second engine version could not be made"
   rp "$d/v2" c > /dev/null || fail "the replay on the second engine failed: $(cat "$d/c/reviewed.out" 2>/dev/null)"
   out=$("$SRC/bench/promptcheck.sh" compare "$d/a/snap" "$d/c/snap") && fail "two engine versions with other review prompts compared exact"

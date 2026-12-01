@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/swebench.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 
 # Bugs: --arm ran one arm only, or the arms on other tasks; an arm ran with no preflight; a trial shared a container
 # or left one behind; the login copied into a container reached the results; the results of two arms were mixed, or
@@ -393,7 +394,7 @@ t_swerefusedoffline() {
 # so the case fails when swe_run names the refused run's engine by another list than swe_relname's.
 t_swerelnamefetched() {
   swe; local w=$T/$CASE/eng o c
-  git clone -q "$SWE_FX/eng.git" "$w" && cp -a "$SRC" "$w/engine" && git -C "$w" remote set-url origin https://example.com/eng.git || fail "the checkout was not made"
+  git clone -q "$SWE_FX/eng.git" "$w" && copy_engine "$w/engine" --with-tests && git -C "$w" remote set-url origin https://example.com/eng.git || fail "the checkout was not made"
   printf 'gitdir: %s\n' "$SWE_FX/eng.git" > "$T/$CASE/eng.gitfile" || fail "the origin's stand-in was not made"
   swerelease v1.1.0; c=$(git -C "$SWE_FX/eng.git" rev-parse 'v1.1.0^{commit}'); : > "$SWE_FX/nodocker"
   o=$(unset CONVEYOR_BENCH_SOURCE; export HERE=$w/engine RTAG=x CONVEYOR_NOW=1700000000; . "$SRC/bench/swe.sh" && swe_versionsnow | jq -r 'map(select(.name == "v1.1.0")) | first.name // ""') \

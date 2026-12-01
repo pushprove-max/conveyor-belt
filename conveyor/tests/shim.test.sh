@@ -17,7 +17,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 t_shimmain() {
   setup '[]'; local c=0123456789abcdef0123456789abcdef01234567 v o=$T/$CASE/other out
   v=$T/$CASE/data/conveyor/versions/$c; trap 'chmod -R u+w "$T/$CASE"' EXIT
-  mkdir -p "$v" && cp -a "$SRC" "$v/conveyor" && cp "$SRC/../shim.sh" "$v/" && chmod -R a-w "$v" && cp -a "$R" "$o" \
+  mkdir -p "$v" && copy_engine "$v/conveyor" --with-tests && cp "$SRC/../shim.sh" "$v/" && chmod -R a-w "$v" && cp -a "$R" "$o" \
     || fail "the fixture install could not be made"
   tune --arg c "$c" '.plugin.commit = $c'
   shim() { (cd "$R" && exec env -u CLAUDE_PROJECT_DIR -u CONVEYOR_CARDS -u CONVEYOR_MAIN XDG_DATA_HOME="$T/$CASE/data" "$@" bash "$v/shim.sh" conveyor/conveyor.sh control hold 1 2>&1); }
@@ -39,7 +39,7 @@ t_shimlanepack() {
   setup '[]'; local c=0123456789abcdef0123456789abcdef01234567 v rw=$T/$CASE/research fw=$T/$CASE/fast out want
   export XDG_DATA_HOME=$T/$CASE/data XDG_CONFIG_HOME=$T/$CASE/config XDG_STATE_HOME=$T/$CASE/state
   v=$XDG_DATA_HOME/conveyor/versions/$c
-  mkdir -p "$v" && cp -a "$SRC" "$v/conveyor" && cp "$SRC/../shim.sh" "$v/" \
+  mkdir -p "$v" && copy_engine "$v/conveyor" --with-tests && cp "$SRC/../shim.sh" "$v/" \
     && git -C "$R" worktree add -q --detach "$rw" && git -C "$R" worktree add -q --detach "$fw" \
     && git -C "$R" config extensions.worktreeConfig true && git -C "$fw" config --worktree protocol.allow never \
     || fail "the install and the two lane worktrees could not be made"
@@ -79,7 +79,7 @@ t_shimlanepack() {
 t_shimmarket() {
   service_start; tune --arg c "$A" '.plugin.commit = $c'
   local p=$T/$CASE/plugins/cache/m/conveyor-belt/1.1.1 n=$T/$CASE/nogit x i=6 err=$T/$CASE/err out
-  mkdir -p "$p" "$n" && cp -a "$SRC" "$p/conveyor" && ln -s "$SRC/../.claude" "$p/.claude" && cp "$SRC/../shim.sh" "$p/" \
+  mkdir -p "$p" "$n" && copy_engine "$p/conveyor" --with-tests && ln -s "$SRC/../.claude" "$p/.claude" && cp "$SRC/../shim.sh" "$p/" \
     && ! git -C "$p" rev-parse --git-dir >/dev/null 2>&1 && ! git -C "$n" rev-parse --git-dir >/dev/null 2>&1 \
     || fail "the plugin copy, in no git checkout, could not be made"
   for x in 7 8 9; do

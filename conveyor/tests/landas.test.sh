@@ -10,13 +10,14 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # `conveyor.sh <args>` as loop runs it, from a copy of the engine with no lib/fulltest.sh: a command that loads a lib it
 # does not use (issue 465: pr.sh loaded lib/fulltest.sh) fails here, at the load.
 la_nofull() { # <args...>
-  [ -d "$T/$CASE/eng" ] || { mkdir -p "$T/$CASE/eng" && cp -R "$SRC"/. "$T/$CASE/eng" && rm -rf "$T/$CASE/eng/tests" "$T/$CASE/eng/lib/fulltest.sh"; } \
+  [ -d "$T/$CASE/eng" ] || { copy_engine "$T/$CASE/eng" && rm -f "$T/$CASE/eng/lib/fulltest.sh"; } \
     || fail "the engine could not be copied"
   CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$T/$CASE/eng/conveyor.sh" "$@"
 }

@@ -8,6 +8,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/engine.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -518,7 +519,7 @@ ended: h1,h2,h6 mark=yes" ] || fail "turns with no adopted card while a card on 
 t_fuparkedland() {
   local old=$T/$CASE/data/conveyor/versions/old1/conveyor br=c20260101T000000-main-7 w k rc
   setup "[$(issue 7 2026-01-01 conveyor-followup bug P1 | jq -c '.body = "Follow-up depth: 3"')]"; export XDG_DATA_HOME=$T/$CASE/data
-  mkdir -p "$old" && cp -a "$SRC/." "$old/" && mkfifo "$STUB/go" \
+  copy_engine "$old" --with-tests && mkfifo "$STUB/go" \
     && sed -i 's|healscap "$1" "$2" "$a" "$f"|{ : > "$STUB/paused"; read -r _ < "$STUB/go"; healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }|' "$old/lib/followups.sh" \
     && grep -q 'healsadd "$1" "$2" "$a" "$FUCAP" "$f" review; }' "$old/lib/followups.sh" \
     && git -C "$R" worktree add -q -b "$br" "$T/$CASE/lane" main && echo two >> "$T/$CASE/lane/a.txt" && git -C "$T/$CASE/lane" commit -qam "fix: two" \

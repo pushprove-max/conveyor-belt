@@ -613,7 +613,7 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   # its case.
   [ -z "$mark" ] || { mkdir -p "$CONVEYOR_TEST_LOG/results" && caserec "$CASE_RUNFILE" "$CASE" "$end" "$(cat "$T/$CASE.sec" 2>/dev/null)" >"$CONVEYOR_TEST_LOG/results/$CASE"; }
   [ -e "$T/$CASE.rc" ] || echo "FAIL [$CASE]: the case's keeper did not start, or was ended before the case was: $(cat "$T/$CASE.keeper" 2>/dev/null)" >> "$T/$CASE.out"
-  [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || echo "ok $CASE" >> "$T/$CASE.out"
+  [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || { echo "ok $CASE" >> "$T/$CASE.out"; chmod -R u+w "$T/$CASE" 2>/dev/null; rm -rf "${T:?}/${CASE:?}"; } # a passed case's folder goes now: a run of every case file kept thousands until its end, past its temp share (testTmpMB); a failed one's stays to be read
   # Told to end from here, it prints the output once, here, and then ends as told: the trap above would print it again
   # once this print had ended. Its flock and cat ignore those signals: a file's timeout sends TERM to the file's whole
   # process group (fileeach.sh), and it would stop them with the output part printed or not at all; its
