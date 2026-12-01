@@ -69,8 +69,8 @@ test('after 1.5.1 is released with 1.5.1 still typed, Release is disabled and sa
   assert.deepEqual([rel.disabled, rel.textContent], [true, 'Release 1.5.1: v1.5.1 is already released']);
 });
 
-// Bug it guards: a release made with `release-run skip` (no suite ran, its record's skipped) counted as released, so a
-// pass: step 2 said "Passed" and "Ran the whole suite".
+// Bug it guards: a release made with `release-run skip` (no suite ran, its record's skipped) counted as a green suite
+// run: step 2 said "Passed" and "Ran the whole suite".
 test('after 1.5.1 is released without the test suite, step 2 says the suite was not run, not Passed', () => {
   const w = boot({ open: ['release'] });
   deliver(w, data([], { tag: 'v1.5.0', next: '1.5.1', written: ['1.5.0', '1.5.1'] }));
@@ -86,7 +86,7 @@ test('after 1.5.1 is released without the test suite, step 2 says the suite was 
 
 // Bug it guards: after `release-run skip 9.9.9`, a full test run that passed on main's head drew step 2 from that run:
 // done, "The full test suite passed" and "Uses the full test suite that passed on", for a release that ran no suite.
-test('9.9.9 released without the test suite, then a full test run passes on main: step 2 still says Not run', () => {
+test('9.9.9 released without the test suite, then a full test run is green on main: step 2 still says Not run', () => {
   const w = boot({ open: ['release'] });
   deliver(w, data([], { tag: 'v1.5.0', next: '1.6.0', written: ['1.5.0', '9.9.9'] }));
   const field = card(w).querySelector('[data-field="version"]');
@@ -307,13 +307,40 @@ test('Release without tests is disabled while its request is under way and while
   assert.equal(skip().title, 'Release without tests waits for the release of 1.0.0 under way to end.');
 });
 
-// Bug it guards: a release made with no suite run read as any other release, and Release without tests stayed in the
-// released state, offering the next version in the box (1.1.0) though the record, released, is the one it acts on.
-test('a released record with skipped: the head says released without the test suite, and Release without tests is gone', () => {
+// Bug it guards: a release made with no suite run read as any other release. Release without tests then acts on the
+// next version in the box (1.1.0), never on the released record's 1.0.0 (issue 2133).
+test('a released record with skipped: the head says released without the test suite, and Release without tests acts on the box\'s next version', () => {
   const w = boot({ open: ['release'] });
   deliver(w, data([{ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', skipped: { by: 'owner', at: '2026-11-14T08:25:00Z' } }],
     { tag: 'v1.0.0', next: '1.1.0', written: ['1.0.0', '1.1.0'] }));
   assert.equal(card(w).querySelector('[data-field="version"]').value, '1.1.0', 'the box holds the next version');
   assert.equal(card(w).querySelector('[data-figure="skipped"]')?.textContent, 'released without the test suite');
-  assert.equal(act(card(w), 'release-skip'), null, 'no Release without tests for a version released already');
+  assert.equal(act(card(w), 'release-skip')?.dataset.arm, 'release-skip:plugin:1.1.0', 'Release without tests for the next version, not the released 1.0.0');
+});
+
+// Bug it guards (issue 2133): skipOf() took the version of a released record over the one typed and then hid the button,
+// so after any finished release the panel never offered Release without tests for the next version. The /units pane gives no
+// typed version, and for a released record it still offers nothing.
+test('after 1.16.0 is released, Release without tests shows for 1.17.0 typed, not for 1.16.0 typed, and the /units pane offers none', () => {
+  const w = boot({ open: ['release'] });
+  const done = { ...RUN, version: '1.16.0', step: 'release', ended: '2026-11-30T23:52:46Z', state: 'released' };
+  deliver(w, data([done], { tag: 'v1.16.0', next: '1.17.0', written: ['1.16.0', '1.17.0'] }));
+  const type = (v) => { const f = card(w).querySelector('[data-field="version"]'); f.value = v; f.dispatchEvent(new w.Event('input')); };
+  type('1.17.0');
+  const skip = act(card(w), 'release-skip');
+  assert.deepEqual([skip?.dataset.arm, skip?.disabled, skip?.textContent], ['release-skip:plugin:1.17.0', false, 'Release without tests'], 'typed 1.17.0');
+  type('1.16.0');
+  assert.equal(act(card(w), 'release-skip'), null, 'typed 1.16.0, tagged v1.16.0 already');
+  // Review E1: an older version (v1.15.0 exists, and release() refuses a version not higher than the newest tag).
+  type('1.15.0');
+  assert.equal(act(card(w), 'release-skip'), null, 'typed 1.15.0, below the newest tag v1.16.0');
+  const { skipOf } = w.DASH_RELEASE_SKIP;
+  // Each part compared as a number, not as text: 1.16.10 is above v1.16.9, and 1.9.0 below v1.16.0.
+  assert.equal(skipOf(done, '1.16.10', 'v1.16.9')?.version, '1.16.10', 'typed 1.16.10 with the newest tag v1.16.9');
+  assert.equal(skipOf(done, '1.9.0', 'v1.16.0'), null, 'typed 1.9.0 with the newest tag v1.16.0');
+  // A tag not read or of another form says nothing of the order: the typed version stays offered.
+  assert.equal(skipOf(done, '1.17.0', 'release-1')?.version, '1.17.0', 'typed 1.17.0 with a tag of another form');
+  // The /units pane's call: the record, no typed version, the record's tag (none on a suite record).
+  assert.equal(skipOf(done, '', undefined), null, '/units pane with the released record of 1.16.0');
+  assert.equal(skipOf(done, '1.16.0', ''), null, 'typed 1.16.0 with the tag not read: the record says it is released');
 });

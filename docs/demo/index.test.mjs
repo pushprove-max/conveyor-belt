@@ -47,10 +47,11 @@ test('beats 10 and 11 are the Claude Code clips, each its section long', () => {
 test("the end card's install lines are the README's Install section's, in its order", () => {
   const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
   const install = readme.match(/^## Install\n([\s\S]*?)^## /m)[1];
-  // The section's one code block, a line a command.
-  const block = install.match(/^```[^\n]*\n([\s\S]*?)^```/m);
-  assert.ok(block, 'the Install section has a code block');
-  const readmeLines = block[1].split('\n').filter((l) => l.trim() !== '');
+  // The section's code blocks, in order, a line a command: one block a step (add the marketplace, then install), so a
+  // reader of the first block only loses the install.
+  const blocks = [...install.matchAll(/^```[^\n]*\n([\s\S]*?)^```/gm)];
+  assert.ok(blocks.length, 'the Install section has a code block');
+  const readmeLines = blocks.flatMap((b) => b[1].split('\n')).filter((l) => l.trim() !== '');
   assert.deepEqual(readmeLines.map((l) => l.match(/^\/plugin (marketplace add|install) /)?.[1]), ['marketplace add', 'install'],
     'the README gives the marketplace add and the plugin install');
   const { document } = new JSDOM(beats.at(-1).body).window;

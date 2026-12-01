@@ -8,17 +8,28 @@
   'use strict';
   // A version as release-prep and release take it: three numbers, no leading zero.
   const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+  // True when version and tag (v<version>) are both of that form and the version is not higher than the tag's, as
+  // release() compares them (sort -V); false when either is not, as nothing is known of the order then.
+  function notAbove(version, tag) {
+    const a = VERSION.exec(version), b = typeof tag === 'string' && tag.startsWith('v') ? VERSION.exec(tag.slice(1)) : null;
+    if (!a || !b) return false;
+    for (let i = 1; i <= 3; i++) if (Number(a[i]) !== Number(b[i])) return Number(a[i]) < Number(b[i]);
+    return true;
+  }
   // run: the release record (the snapshot's suite of kind release), or null; typed: the version in the Release panel's
   // field ('' where there is none: /units); tag: the newest release tag on main (the snapshot's release.tag), '' when
-  // not read. null: not offered, as the record is released or the version is tagged already (relskip() refuses a tag
-  // that exists, lib/relskip.sh). Else {version, why}: the record's version when it has one, else the typed one; why
-  // is '' when a press can send it, else why not, after the words "Release without tests": it needs a version, or it
-  // waits for the end of the release step under way (a second skip would stop that release: releasestop(),
-  // lib/fulltest.sh).
+  // not read. The version: the record's when it has one and is not released, else the typed one, as a released record
+  // is done and the next release is the one typed. null: not offered, as the version is not higher than the newest
+  // tag (relskip() refuses a tag that exists, lib/relskip.sh, and release() a version not higher than the newest tag,
+  // commands/release-prep.sh; the snapshot names only the newest tag), or it is the released record's own version, or
+  // none is typed after a release (/units). Else {version, why}: why is '' when a press can send it, else why not,
+  // after the words "Release without tests": it needs a version, or it waits for the end of the release step under way
+  // (a second skip would stop that release: releasestop(), lib/fulltest.sh).
   function skipOf(run, typed, tag) {
     const rec = run && typeof run === 'object' ? run : null;
-    const version = rec && VERSION.test(String(rec.version)) ? String(rec.version) : String(typed == null ? '' : typed);
-    if ((rec && rec.state === 'released') || tag === `v${version}`) return null;
+    const released = !!rec && rec.state === 'released';
+    const version = rec && !released && VERSION.test(String(rec.version)) ? String(rec.version) : String(typed == null ? '' : typed);
+    if ((released && (version === '' || version === String(rec.version))) || notAbove(version, tag)) return null;
     const why = !VERSION.test(version) ? 'needs a version such as 1.2.0'
       : rec && rec.ended === null && rec.step === 'release' ? `waits for the release of ${version} under way to end` : '';
     return { version, why };

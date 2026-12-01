@@ -17,8 +17,9 @@
 // the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
 // of that version passed on main's head (step 2 and the confirm say "Uses the suite that passed"), else release-prep first
 // ("Runs the suite first"); then release makes the tag and the GitHub release. Beside release-prep's red result on main's
-// head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Release without tests, in each
-// state but released, sends `release-run skip <version>` (the release record's version, else the one typed): release with
+// head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Release without tests sends
+// `release-run skip <version>` (the release record's version while it is not released, else the one typed; skipOf()
+// says when it shows): release with
 // no suite run; the head then says "released without the test suite". Each button that starts the
 // suite (Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
 // its second click and before it sends, whether the suite runs its test files one by one or in parallel, and sends the
@@ -37,7 +38,7 @@
 // that run (its record's fixes), each with its state, and what happens next. The panel is Small by default: in that
 // narrow column every line wraps, a change's title too.
 (() => {
-  // The version's form and when Release without tests is offered: parts/release-skip.js, which /units uses too.
+  // The version's form and when Release without tests is offered: parts/release-skip.js, which the /units pane uses too.
   const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
   const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
   const PAGE = 10;         // the changes shown at a time
@@ -267,8 +268,8 @@
     const mapFailed = mapping && said === 'failed';
     const suite = going && !mapping && !(run.step === 'release-prep' && !(typeof run.sha === 'string' && run.sha)
       && !(run.machine && typeof run.machine === 'object'));
-    // A release made with no suite run (`release-run skip`, its record's skipped) is no pass, and a full test run that
-    // passes later (green) is not its suite: step 2 says Not run.
+    // A release made with no suite run (`release-run skip`, its record's skipped) ran no suite, and a full test run that
+    // is green later is not its suite: step 2 says Not run.
     const skipped = !!(cur && cur.ended !== null && cur.skipped && typeof cur.skipped === 'object');
     const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha && !skipped
       && (cur.state === 'passed' || cur.state === 'released' || (cur.state === 'refused' && cur.step === 'release' && !cur.failed)));
@@ -678,7 +679,7 @@
     go.append(input, btn, rel);
     // Release without tests (`release-run skip <version>`, actions.json release-skip): the tag and the GitHub release with
     // no suite run, a release-prep of that version under way stopped first. When it shows, for which version and when a
-    // click can send it: skipOf() (parts/release-skip.js), as /units offers it. It is disabled too while a click's
+    // click can send it: skipOf() (parts/release-skip.js), as the /units pane offers it. It is disabled too while a click's
     // request is under way (said is SENDING), so a second request never stops the release the first one started.
     const sk = skipOf(run, v, m.tag);
     if (sk) {

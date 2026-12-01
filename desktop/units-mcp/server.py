@@ -202,6 +202,73 @@ def queued_text(recs):
     return f"{sum(len(q) for q in nexts)}{'+' if any(len(q) >= 10 for q in nexts) else ''} queued"
 
 
+def _objs(v):
+    return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
+
+
+def _truthy(v):
+    """JavaScript's truth of a JSON value: an empty object or list is true there."""
+    return v is not None and v is not False and v != "" and not (num(v) is not None and v == 0)
+
+
+def _same(a, b):
+    """JavaScript's === of two JSON values (indexOf): true is not 1."""
+    return isinstance(a, bool) == isinstance(b, bool) and isinstance(a, str) == isinstance(b, str) and a == b
+
+
+def _place(order, x):
+    pins = x.get("pins") if isinstance(x.get("pins"), list) and x.get("pins") else [x.get("card")]
+    return min((next((k for k, o in enumerate(order) if _same(o, p)), math.inf) for p in pins), default=math.inf)
+
+
+def followups_of(j):
+    """A record's open follow-ups, as followups() of .claude/dashboard/parts/app-followups.js counts them for /units
+    (sources.ts followupsOf): (on the belt, to build next, held, follow-up issues queued), each counted once."""
+    seen = set()
+
+    def once(x):
+        issue = x.get("issue")
+        keys = ([f"card:{x['card']}"] if isinstance(x.get("card"), str) and x["card"] else []) + \
+            ([f"issue:{int(issue)}"] if num(issue) is not None and issue == int(issue) and issue > 0 else [])
+        if not keys or any(k in seen for k in keys):
+            return False
+        seen.update(keys)
+        return True
+
+    q = j["queue"]
+    ctl = j.get("control") if isinstance(j.get("control"), dict) else {}
+    order = ctl.get("order") if isinstance(ctl.get("order"), list) else []
+    belt = [x for x in _objs(j["belt"]) if x.get("followup") is True and x.get("landed") is not True and once(x)]
+    ready = [x for x in _objs(q.get("cards")) if x.get("cardKind") == "followup" and not _truthy(x.get("rule"))
+             and not (isinstance(x.get("waitsFor"), list) and x["waitsFor"]) and not _truthy(x.get("release"))]
+    cards = [x for x in sorted(ready, key=lambda x: _place(order, x)) if once(x)]
+    issues = [x for x in _objs(q.get("next")) + _objs(q.get("order")) if x.get("followup") is True and once(x)]
+    held = sum(1 for x in cards if x.get("held") is True)
+    return len(belt), len(cards) - held, held, len(issues)
+
+
+def follow_parts(recs):
+    """The head's follow-ups figures (sources.ts followParts), as parts to wrap whole; none without one."""
+    each = [followups_of(j) for _, j in recs]
+    belt, nxt, held, issues = (sum(f[i] for f in each) for i in range(4))
+    all_ = belt + nxt + held + issues
+    return [f"follow-ups {all_} ({belt} on the belt", f"{nxt} queued", f"{held} held)"] if all_ else []
+
+
+def wrap_parts(parts, w):
+    """Parts on lines of w columns, each part whole, joined by ' · ' (sources.ts wrapParts with no lead); a part
+    wider than a line is cut at its end."""
+    out, cur = [], ""
+    for p in parts:
+        nxt = f"{cur} · {p}" if cur else p
+        if cur and cols(nxt) > w:
+            out.append(cur)
+            cur = f"  {p}"
+        else:
+            cur = nxt
+    return [fit_width(t, w) for t in out + ([cur] if cur else [])]
+
+
 def limit_text(limit, now):
     """sources.ts limitLine as text: the weekly limit and its reset (elements.ts resetIn), from a parsed limit."""
     if not limit:
@@ -229,8 +296,11 @@ def head_lines(host, recs, unread, limit_line="weekly limit not read", w=WIDTH):
         t = full if cols(full) <= w else f"{'~' if est else ''}{usd(day_usd)} + {left_out} not priced"
         lines.append(fit_width(" " * max(0, w - cols(t)) + t, w))
     belt = sum(len(j["belt"]) for _, j in recs)
-    lines.append(spread(limit_line, f"{belt} on belt · {queued_text(recs)}", w))
-    return lines
+    counts, fu = f"{belt} on belt · {queued_text(recs)}", follow_parts(recs)
+    # The follow-ups figures after the counts where the limit stays whole beside them; else on lines of their own.
+    if fu and cols(limit_line) + cols(" · ".join([counts, *fu])) + 2 > w:
+        return [*lines, spread(limit_line, counts, w), *wrap_parts(fu, w)]
+    return [*lines, spread(limit_line, " · ".join([counts, *fu]), w)]
 
 
 # ---- the tool ----

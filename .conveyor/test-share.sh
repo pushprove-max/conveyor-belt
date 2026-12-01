@@ -182,7 +182,9 @@ share_quotanote() {
 
 # share_guard <temp folder> <pid file> <mark>: stops the test file that <pid file> names once its temp folder holds its
 # share or more, as the size limit (ulimit -f, share_run) caps one file but not many: TERM to it and its children,
-# KILL 10 s later. <mark> keeps the folder's size then, for share_run's reason. It looks once the file has started and
+# KILL 10 s later. It first stops the file (STOP, a builtin) and lets it go on (CONT) only once the TERM is sent: the
+# pkill that finds its children reads every process, 0.2 s and more on a busy machine, and a file wrote two shares in
+# that time. <mark> keeps the folder's size then, for share_run's reason. It looks once the file has started and
 # then every 0.1 s: a look each 1 s let a file write a share and more before the first look (#1394). It first closes
 # every descriptor from 3 up it inherited: its `sleep` runs on for up to 0.1 s after share_run kills it, and held the
 # test file's slot (the lock its worker inherits, conveyor/lib/slots.sh) that long, so the suite's next file waited.
@@ -193,7 +195,8 @@ share_guard() {
     if [ -n "$p" ] || read -r p < "$2"; then
       k=$(du -sk "$1"); k=${k%%[[:space:]]*}
       if [ "${k:-0}" -ge "$LIMKB" ]; then
-        echo "$k" > "$3"; pkill -TERM -P "$p"; kill -TERM "$p"; sleep 10; pkill -KILL -P "$p"; kill -KILL "$p"; return 0
+        kill -STOP "$p"; echo "$k" > "$3"; pkill -TERM -P "$p"; kill -TERM "$p"; kill -CONT "$p"
+        sleep 10; pkill -KILL -P "$p"; kill -KILL "$p"; return 0
       fi
     fi
     sleep 0.1 || return 0

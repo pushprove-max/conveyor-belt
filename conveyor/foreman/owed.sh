@@ -1,5 +1,5 @@
-# shellcheck shell=bash
 # SPDX-License-Identifier: Apache-2.0
+# shellcheck shell=bash
 # owed.sh -- the owed-check lines of the Foreman's saved state ($FD/state.md); stop.sh and watch-conveyor.sh source it.
 # An owed-check line names a check the Foreman owes once an issue lands: the word OWED, in capitals, and "check",
 # "beside", "compare" or "list differences". The landing does not end it, as the check is still to do: overlines()

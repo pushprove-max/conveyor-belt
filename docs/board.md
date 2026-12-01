@@ -97,8 +97,8 @@ the note under **Pause all projects** say what the button does, at each width.
   of cards stopped for you, "Overview · 4", and a paused loop counts as one more. The browser tab's title shows the same
   count, "(4) Conveyor Board", also while the page is in a background tab. With no card stopped, the title is
   "Conveyor Board".
-  The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the Actions tab of the
-  `/units` pane in Claude Code ([The Actions tab](units.md#the-actions-tab)).
+  The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
+  `/units` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
     the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
@@ -1281,8 +1281,9 @@ says "v<version> is already released".
   `conveyor.sh release-prep <version>`, which runs the whole suite first, and runs `conveyor.sh release <version>` when
   the suite passes. The second click's text says which of the two occurs. Release anyway and Release without tests, below, also start
   a release.
-- **Release without tests** shows in each state but released. It acts on the version of the last release run, or,
-  when there is none, on the version in the box. It does not show when that version already has its tag. It is off
+- **Release without tests** acts on the version of the last release run while that run is not released. Otherwise it
+  acts on the version in the box. It does not show when that version is not higher than the newest tag, or when it
+  is the version of the last release run and that run is released. It is off
   while its request is sent, and while the release step of that version runs. The first click reads `Release <version> without
   tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
   `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the

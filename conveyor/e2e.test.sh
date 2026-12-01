@@ -17,6 +17,10 @@ T=$(mktemp -d); trap 'chmod -R u+w "$T"; rm -rf "$T"' EXIT
 # A run inside a Conveyor card inherits the loop's own environment.
 unset CONVEYOR_CARD_SETTINGS CONVEYOR_CARD_RULES
 export CONVEYOR_LIMIT_CMD=false
+# The pool a loop takes test slots from when its host file names none (CONVEYOR_TEST_POOL, else the machine's) is a
+# folder that cannot be made: a scenario that takes a slot of any pool but its own fails at once, at its step, rather
+# than at random with the machine's load.
+: > "$T/machine-slots"; export CONVEYOR_TEST_POOL=1:$T/machine-slots/pool
 # An address is put together with AT, so this file holds none itself (the privacy check runs over it).
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
@@ -32,9 +36,11 @@ scenario() { # <dir> <engine dir> [<step> ...]
   loop() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$D/cards bash "$E/conveyor.sh" "$@"; }
   st() { jq -r "$1" "$ST/cards.jsonl"; }
   issue() { jq -cn --argjson n "$1" '[{number:$n,title:"title \($n)",body:"body of \($n)",milestone:null,createdAt:"2026-01-01",labels:[]}]' > "$STUB/issues.json"; }
-  # The host file names the state folder, so none is made inside the engine the main checkout links to.
+  # The host file names the state folder, so none is made inside the engine the main checkout links to, and a slot
+  # pool of the scenario's own (testSlotsDir, lib/slots.sh): the card's test step and the push take a slot, and with
+  # none named took one of the machine's pool, so the scenario waited on, or failed with, what else ran on the machine.
   export XDG_CONFIG_HOME=$D/config; mkdir -p "$XDG_CONFIG_HOME/conveyor" "$STUB" "$ST"
-  jq -n --arg s "$ST" '{stateDir: $s}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  jq -n --arg s "$ST" --arg p "$D/slots" '{stateDir: $s, testSlots: 1, testSlotsDir: $p}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   echo '{"mode":"run","cap":1,"guard":null,"held":[],"order":[],"rules":{"P0":true,"P1":true,"P2":true,"followups":true,"push":true,"never":[]},"model":{"model":"m","effort":"medium"},"reviewer":{"model":"x","effort":"medium"},"start":"queue","startHeld":[],"startSeen":[]}' > "$ST/control.json"
   # The sample repo: default branch master, its remote a bare repo beside it. Its conveyor/ links to the engine, as a
   # project's checkout holds the plugin, so the review gate finds the card records through it.
@@ -132,11 +138,24 @@ BREAKS=(
   retry 'if git -C "$wt" apply --index "$fromk/$from.patch" 2>/dev/null; then' 'if false; then'
   gate 'git push ${nv:+"$nv"} "$REMOTE" "$sha:refs/heads/$to"' 'git push --no-verify ${nv:+"$nv"} "$REMOTE" "$sha:refs/heads/$to"'
 )
+# A break's engine copy holds only the engine's files that git keeps or would keep (tracked, or new and not ignored),
+# those still on disk: never the ignored conveyor/state/ of the checkout it runs in, which holds the loop's own records
+# and kept work (GBs on a host that runs the loop) and took the copies past the file's temp share.
+mapfile -d '' -t all < <(git -C "$SRC" ls-files -z -co --exclude-standard .)
+files=() main=''
+for f in "${all[@]}"; do
+  [ -e "$SRC/$f" ] || [ -L "$SRC/$f" ] || continue
+  files+=("$f"); [ "$f" != conveyor.sh ] || main=1
+done
+[ -n "$main" ] && [ -f "$SRC/conveyor.sh" ] \
+  || { echo "FAIL: git lists no conveyor.sh in the engine at $SRC, so no break can be planted in a copy of it"; exit 1; }
 ( scenario "$T/engine" "$SRC" ) > "$T/engine.out" 2>&1 &
 for ((i = 0; i < ${#BREAKS[@]}; i += 3)); do
   s=${BREAKS[i]} from=${BREAKS[i + 1]} to=${BREAKS[i + 2]}
   # Planted in the engine file that holds the text: conveyor.sh or one of its parts in lib/.
-  mkdir -p "$T/$s" && cp -R "$SRC" "$T/$s/engine" && f=$(grep -lF -- "$from" "$T/$s/engine/conveyor.sh" "$T/$s/engine"/lib/*.sh | head -n 1)
+  mkdir -p "$T/$s/engine" && tar -C "$SRC" -cf - "${files[@]}" | tar -xf - -C "$T/$s/engine" \
+    || { echo "the break for $s is not planted: the engine at $SRC could not be copied" > "$T/$s.out"; continue; }
+  mapfile -t hits < <(grep -lF -- "$from" "$T/$s/engine/conveyor.sh" "$T/$s/engine"/lib/*.sh); f=${hits[0]:-}
   # A break whose text the engine no longer holds plants nothing: say so, rather than pass on an engine left whole.
   [ -n "$f" ] || { echo "the break for $s is not planted: the engine no longer holds: $from" > "$T/$s.out"; continue; }
   c=$(<"$f"); printf '%s\n' "${c/"$from"/"$to"}" > "$f"

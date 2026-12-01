@@ -298,8 +298,9 @@ t_setupfresh() {
   # check call (and of the judge's, askcheck()), which are information, not a check; and the one warning a fresh pack
   # is meant to get: setup sets no test.fileCommand, so a card with tests stops at its test step. Doctor's one line on the
   # lean settings (leandoctor(), lib/lean.sh, #1825) is information too, and so is its note that serena (optional, rule
-  # off) is not installed (serenadoctor(), lib/serena.sh), on a machine without serena. Any other line is a fault.
-  ! grep -vE '^(ok|builder|reviewer): |^note: lean settings \(setup --lean-settings\): answer |^note: serena is not installed |^conveyor: (checking .* with one call|asking the [a-z]+ \(.*\) one question with no tools) \(up to [0-9]+ s\)\.\.\.$' <<<"$out" \
+  # off) is not installed (serenadoctor(), lib/serena.sh), on a machine without serena, and its one line on auto-update
+  # for Conveyor's marketplace (audoctor(), lib/lean.sh). Any other line is a fault.
+  ! grep -vE '^(ok|builder|reviewer): |^note: lean settings \(setup --lean-settings\): answer |^note: serena is not installed |^note: auto-update for the conveyor-belt marketplace \(extraKnownMarketplaces\.conveyor-belt\.autoUpdate\): |^conveyor: (checking .* with one call|asking the [a-z]+ \(.*\) one question with no tools) \(up to [0-9]+ s\)\.\.\.$' <<<"$out" \
     | grep -qvxF 'warning: a card runs each of its test files alone, and the pack sets no test.fileCommand, and Conveyor cannot run a.test.sh itself: it has no runner for a file of this kind; set test.fileCommand in .conveyor/project.json to a command that runs one test file' \
     && grep -qx 'ok: no terms file (it is optional): the privacy check runs with no word list' <<<"$out" \
     || fail "doctor after setup printed a line that is not ok:, a seat's route or check progress, the lean settings note, the serena note or the test.list warning, or did not say the terms file is optional: $out"
