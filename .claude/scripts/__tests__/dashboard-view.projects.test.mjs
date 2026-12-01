@@ -158,6 +158,31 @@ test('All open issues: Priority keeps P0 to P3 and the direction sets the number
   assert.deepEqual(order(), [49, 48, 47, 46, 45, 44, 43, 42, 41, 5], 'Number, Descending: the highest first');
 });
 
+// Bugs: Age started Descending (a new sort must start Ascending), and Descending turned the Area, State and Opened by
+// groups round, or left the rows of one group (#44 and #47, the same age) lowest number first.
+test('All open issues: Age starts Ascending, and Descending keeps the Age, Area, State and Opened by groups and reverses the numbers inside each', () => {
+  const w = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
+  const d = two();
+  const by = { 41: 'outside', 42: 'collaborator', 43: 'you', 44: 'outside', 45: 'collaborator' };
+  for (const x of d.panels.rules.data.others.widgetshop.open.issues) {
+    if (x.issue === 44 || x.issue === 47) x.created = day(30);
+    if (by[x.issue]) x.by = { login: `u${x.issue}`, role: by[x.issue], pastContributor: false };
+  }
+  deliver(w, d);
+  const order = () => rows(w).map((r) => r[0]);
+  const both = (sort, asc, desc) => {
+    choose(w, listP(w), 'isort', sort);
+    assert.equal(new URL(w.location.href).searchParams.get('idir'), null, `${sort}: a new sort sets no direction`);
+    assert.deepEqual(order(), asc, `${sort}, the default (Ascending)`);
+    choose(w, listP(w), 'idir', 'desc');
+    assert.deepEqual(order(), desc, `${sort}, Descending`);
+  };
+  both('age', [42, 41, 44, 47, 5, 43, 48, 46, 45, 49], [42, 41, 47, 44, 5, 43, 48, 46, 45, 49]);
+  both('area', [5, 41, 48, 43, 46, 42, 44, 45, 47, 49], [41, 5, 48, 46, 43, 49, 47, 45, 44, 42]);
+  both('state', [46, 49, 44, 45, 47, 5, 41, 42, 43, 48], [49, 46, 44, 45, 47, 5, 43, 42, 41, 48]);
+  both('opened', [41, 44, 42, 45, 43, 5, 46, 47, 48, 49], [44, 41, 45, 42, 43, 49, 48, 47, 46, 5]);
+});
+
 test('every project: three filtered rows held at once, for that project only; select all takes only the rows shown', async () => {
   const w = boot({ query: '?tab=rules&repo=widgetshop&project=widgetshop' });
   deliver(w, two());
