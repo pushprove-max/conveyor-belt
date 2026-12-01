@@ -352,15 +352,25 @@ The Actions tab has the actions of the Board's Overview, in three parts:
   `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the last result
   of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
-- **NEEDS YOU**: one line for each card that needs you, with the buttons the Board gives it. A blocked card has
+- **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
   its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
   pipeline change has `[ Queue ]` and `[ Close ]`.
 
-A line starts with its text, then its buttons. A button of the line with a key has the key after it in dim text, for
-example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space comes between
-the parts:
+A blocked card under NEEDS YOU is one short line, then its buttons together on the next line, indented. The line
+names the step the card failed at and how long that step ran, when the snapshot gives them. Else it has the first
+sentence of the block reason, with no markdown marks. The line is cut at the pane's width. The whole reason is on the
+Board:
+
+```
+#2006 blocked failed at Test (step 4 of 6) after 12m
+  [ Retry ] [ Hold ] [ Close ]
+```
+
+Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
+text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space
+comes between the parts:
 
 ```
 bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s

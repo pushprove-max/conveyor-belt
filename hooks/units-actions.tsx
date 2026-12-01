@@ -3,7 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import { actionsOf, parseActions, parseFixes } from './actions'
 import type { Act, Def, Fix, Row } from './actions'
-import { C, cols } from './elements'
+import { C, cols, fitWidth, plain } from './elements'
 import type { Snap } from './sources'
 
 // The /units pane's two tabs, Board and Actions (hooks/units.tsx draws them under the count band and keeps the tab),
@@ -13,9 +13,9 @@ export type Tab = 'board' | 'actions'
 // the action is out, then the done text, with the Undo it offers, or `Not done: <the host's answer>`); undoRow: the row
 // whose Undo the key u presses, the newest done line with one. An answer keeps its row's lead and section: a row the
 // next snapshot no longer lists (a Queue or a Hold done, a card closed) is still drawn there with its answer and Undo.
-type Said = { text: string; sending?: boolean; undo?: Act | null; lead?: string; section?: string }
-// The line an answer is for: its row's address, its lead and its section's title.
-type Line = { addr: string; lead: string; section: string }
+type Said = { text: string; sending?: boolean; undo?: Act | null; lead?: string; section?: string; alone?: boolean }
+// The line an answer is for: its row's address, its lead, its section's title and whether its lead is alone (Row alone).
+type Line = { addr: string; lead: string; section: string; alone?: boolean }
 type Presses = { armed: { addr: string; at: number } | null; said: Record<string, Said>; undoRow: string | null }
 export const presses = atom({ plugin: 'conveyor-belt', key: 'presses' } as const, { armed: null, said: {}, undoRow: null } as Presses)
 // A first press of a two-press action is forgotten after ARM_MS, as the Board's ARM_MS.
@@ -42,7 +42,7 @@ function fixesOf($: EngineInterface) {
 // The press's command: the fetch script's act mode, in the main checkout. An install whose fetch has no act mode (an
 // engine older than it) would take `act` for a whole fetch: it is never run, and the line says why.
 async function send($: EngineInterface, ctx: Ctx, a: Act, line: Line, undo: Act | null) {
-  const row = line.addr, kept = { lead: line.lead, section: line.section }
+  const row = line.addr, kept = { lead: line.lead, section: line.section, ...(line.alone ? { alone: true } : {}) }
   await update($, presses, p => ({ ...p, armed: null, said: { ...p.said, [row]: { text: 'Sending…', sending: true, ...kept } } }))
   const fetch = await ctx.fetch()
   const text = await $.fs.read(fetch).catch(() => undefined)
@@ -121,7 +121,9 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
   const own = snap.own ?? ''
   const rowEl = (section: string) => (r: Row) => {
     const said = p.said[r.addr]
-    const line = { addr: r.addr, lead: r.lead, section }
+    const line = { addr: r.addr, lead: r.lead, section, ...(r.alone ? { alone: true } : {}) }
+    // A lone lead (Row alone) is cut to the width, and no part goes on its line.
+    const lead = r.alone ? plain(fitWidth([{ t: r.lead }], w)) : r.lead
     // The parts after the lead: each button, `[ label ]`, with its key in dim text after it, then the tail.
     const items: { k: string; w: number; els: El[] }[] = []
     if (!said?.sending) {
@@ -136,13 +138,13 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
     }
     const buttons = items.length
     if (r.tail) items.push({ k: 'tail', w: cols(r.tail), els: [<Text key="tail" dimColor>{r.tail}</Text>] })
-    const lines = rowLines(cols(r.lead), items, buttons, w)
+    const lines = rowLines(r.alone ? Infinity : cols(lead), items, buttons, w)
     const u = said?.undo
     return (
       <Box key={r.addr} flexDirection="column">
         {lines.map((l, n) => (
           <Box key={`line${n}`} flexDirection="row">
-            {n ? <Text key="indent">{INDENT}</Text> : <Text key="lead">{r.lead}</Text>}
+            {n ? <Text key="indent">{INDENT}</Text> : <Text key="lead">{lead}</Text>}
             {l.flatMap((i, m) => [...(n && !m ? [] : [<Text key={`sp:${i.k}`}> </Text>]), ...i.els])}
           </Box>
         ))}
@@ -159,7 +161,7 @@ export async function actionsEl($: EngineInterface, ui: { Box: El; Text: El; But
   // A section's rows, then each answer of it whose row the snapshot no longer lists, with its lead and no button.
   const withGone = (title: string, rows: Row[]): Row[] => [...rows, ...Object.entries(p.said)
     .filter(([addr, x]) => x.section === title && !rows.some(r => r.addr === addr))
-    .map(([addr, x]) => ({ addr, lead: x.lead ?? '', acts: [], tail: '' }))]
+    .map(([addr, x]) => ({ addr, lead: x.lead ?? '', acts: [], tail: '', ...(x.alone ? { alone: true } : {}) }))]
   return (
     <Box key="actions" flexDirection="column">
       {'error' in got ? <Text color={C.bad}>{got.error}</Text> : null}
