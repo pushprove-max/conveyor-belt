@@ -24,6 +24,17 @@
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again.
+- `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
+  `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
+  ready issue of `now` before the queue order, with no lane or same-file check. When all slots are full, its card takes
+  a slot beyond the cap, and the Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
+  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
+  paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
+  split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
+  sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
+  has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
+  your yes. It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
+  message says why.
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits

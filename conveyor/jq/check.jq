@@ -159,8 +159,8 @@ def ok: . as $r | (keys - known) == need
         and (.ranWhole // [] | type == "array" and all(type == "string"))
         # A full run the test step refused (tests()): "refused full run: <why>".
         and (.refused // "refused full run: " | type == "string" and startswith("refused full run: "))
-        # A picked line's slot beyond the cap (pick(): a main-red fix, issue 612): why it took one.
-        and (.beyond // "main is red" | . == "main is red")
+        # A picked line's slot beyond the cap (pick(): a main-red fix, issue 612, or an issue of the control record's now): why it took one.
+        and (.beyond // "main is red" | IN("main is red", "control now"))
         # A picked line's lane (a whole number from 1) and its card's kind (pick(): lib/cardlanes.sh).
         and (.lane // 1 | type == "number" and . >= 1 and . == floor)
         and (.cardKind // "issue" | IN("issue", "followup", "test", "red", "release", "hand", "heal"))

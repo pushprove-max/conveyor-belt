@@ -188,6 +188,22 @@ adds the issue to `forced`, and it is picked despite its open dependencies; it l
 landed or its issue is closed. With the guard on, `control force` is refused (exit 2) and changes nothing; a forced
 issue waits again while the guard is on.
 
+`conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
+most). It releases the issue as `control release` does and wakes the loop. At the loop's next turn, after a card that
+a card on the belt waits on and a main-red fix card, the pick takes a ready issue of `now`. It goes ahead of the order
+list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
+beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
+of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
+It also leaves when a list of open issues that the loop reads after the issue joined `now` does not show it.
+When `control now` adds an issue while the loop's pick is under way, that pick starts no other issue, and the next turn takes the issue of `now` first.
+A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
+changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
+queue reads it as it reads every issue: closed, the parent of GitHub sub-issues, a card in the card records or the
+ended list, a label or a rule that keeps it out (a `Depends on:` line that is not a list of issues in the form #N
+too), an open issue in its `Depends on:` lines (the message names each one), or a visible change that waits for the
+owner's yes. The message says which. It also refuses a fourth open issue while 3 open issues are in `now`. When it
+adds an issue, it removes the closed issues from `now`.
+
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files linked to the
 landings since the last push run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
