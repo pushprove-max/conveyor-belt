@@ -158,7 +158,7 @@ snapsum_builds() {
   local p real
   setup "[$(issue 1 2026-01-01)]"; mkdir -p "$ST"; D=$T/$CASE; snapsum_history80
   for p in awk cat cksum cp cut grep head sed sort tail jq; do
-    real=$(command -v "$p") || fail "no $p to wrap"
+    real=$(type -P "$p") || fail "no $p to wrap"
     # stub: a reader that notes a call given the records or the kept copy, then runs the real program (jq also notes rows.jq's input)
     { printf '#!/usr/bin/env bash\nfor a in "$@" /dev/stdin; do if [ "$a" -ef %q ] || [ "$a" -ef %q ]; then echo "%s $*" >> %q; break; fi; done\n' \
         "$ST/cards.jsonl" "$ST/cards.jsonl.copy" "$p" "$STUB/reads"

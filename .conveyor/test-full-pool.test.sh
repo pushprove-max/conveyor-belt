@@ -5,6 +5,8 @@
 # for every file, so each paid its runtime's start again. In parallel mode on a pool of two slots, two pool files that
 # each wait until both have begun run on two persistent workers, beside a file run alone, and the output and the run's
 # log have each file's lines as a file run alone has them. A pool command with no files named for it runs nothing.
+# With no pool command set, the Board's test files run on one Board pool that holds no slot, and a run of a failed
+# case alone runs it by node, off the pool. With no room for a share of the temp space, the pool does not start.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
@@ -52,5 +54,47 @@ grep -q $'^TESTRUN sec\tlib/z.test.sh\t' "$T/out" && grep -qxF -- '-- ok lib/z.t
 out=$(cd "$R" && CONVEYOR_SUITE_POOL="bash $T/pool.sh" bash .conveyor/test-full.sh 2>&1); rc=$?
 [ $rc = 2 ] && grep -qF 'CONVEYOR_SUITE_POOLFILES is not' <<<"$out" && [ "$(wc -l < "$T/workers")" = 2 ] \
   || no "a pool command with no CONVEYOR_SUITE_POOLFILES did not stop the run with the reason (exit $rc): $out"
+
+# With no pool command set, the Board's test files (.claude/scripts/__tests__/*.test.mjs) run through one Board pool
+# (run-board-pool.mjs) even in parallel mode on two slots, and it holds no slot; another file still runs alone. Bug
+# (#2049): each Board file started node and loaded jsdom again. A stand-in pool notes each start, the slot it was given,
+# and the files it read, and passes each file; each Board file notes each case it runs.
+B=$T/b; D=$B/.claude/scripts/__tests__; mkdir -p "$B/.conveyor" "$B/conveyor/lib" "$B/lib" "$D"
+cp "$R/.conveyor/test-full.sh" "$R/.conveyor/test-share.sh" "$B/.conveyor/" && cp "$R/conveyor/lib/fileeach.sh" "$B/conveyor/lib/"
+printf '%s\n' "import fs from 'node:fs'; import readline from 'node:readline';" \
+  "fs.appendFileSync('$T/board', \`\${process.pid} \${process.env.CONVEYOR_TEST_SLOT || 'no slot'}\\n\`);" \
+  'for await (const f of readline.createInterface({ input: process.stdin })) {' \
+  "  fs.appendFileSync('$T/board.files', \`\${f}\\n\`); console.log(\`== \${f}\\nTESTRUN sec\\t\${f}\\t0.1\\t0.0\\n-- ok \${f}\`);" \
+  '}' > "$D/run-board-pool.mjs"
+for f in p q; do
+  printf '%s\n' "import { test } from 'node:test'; import fs from 'node:fs';" \
+    "test('$f one', () => fs.appendFileSync('$T/ran', '$f one\\n'));" "test('$f two', () => fs.appendFileSync('$T/ran', '$f two\\n'));" > "$D/$f.test.mjs"
+done
+echo 'echo "z ran"' > "$B/lib/z.test.sh"
+git -C "$B" init -q && git -C "$B" add -A && git -C "$B" commit -qm init
+# The whole suite script: the code under test is its top-level choice of the pool and of its slots, as above.
+(cd "$B" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES \
+  && XDG_CONFIG_HOME=$T/config CONVEYOR_TEST_POOL=2:$T/slots CONVEYOR_TEST_SLOTS=$HERE/../conveyor/lib/slots.sh \
+  CONVEYOR_SUITE_MODE=parallel timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/bout" 2>&1; rc=$?
+[ $rc = 0 ] || no "the suite with the Board pool did not pass (exit $rc; 124: it hung): $(cat "$T/bout")"
+[ "$(cut -d' ' -f2- "$T/board" 2>&1)" = 'no slot' ] \
+  || no "the Board's files did not run on one Board pool that holds no slot (each start and its slot): $(cat "$T/board" 2>&1)"
+[ "$(sort "$T/board.files" 2>&1 | tr '\n' ' ')" = '.claude/scripts/__tests__/p.test.mjs .claude/scripts/__tests__/q.test.mjs ' ] \
+  || no "the Board pool was not given each Board file: $(cat "$T/board.files" 2>&1)"
+grep -qxF 'z ran' "$T/bout" && grep -qxF -- '-- ok lib/z.test.sh' "$T/bout" || no "the other file did not run alone: $(cat "$T/bout")"
+# A run of a failed case alone runs it by node's name pattern, not on the pool.
+printf 'fail\t.claude/scripts/__tests__/p.test.mjs\tp two\n' > "$T/rerun"
+(cd "$B" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES \
+  && CONVEYOR_TEST_RERUN=$T/rerun timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/bout" 2>&1; rc=$?
+[ $rc = 0 ] && [ "$(wc -l < "$T/board")" = 1 ] && [ "$(cat "$T/ran" 2>&1)" = 'p two' ] \
+  || no "the run of the failed case 'p two' alone did not run it alone by node, off the pool (exit $rc; pool starts: $(wc -l < "$T/board"); cases run: $(cat "$T/ran" 2>&1)): $(cat "$T/bout")"
+# A share of 9,999,999 MB (the host file's testTmpMB), which no space here holds: the Board pool does not start, as a
+# file run alone does not, and each Board file fails with the reason. Bug: the pool's files started with no room check.
+mkdir -p "$T/noroom/conveyor" && echo '{"testTmpMB": 9999999}' > "$T/noroom/conveyor/host.json" && : > "$T/board"
+(cd "$B" && unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES \
+  && XDG_CONFIG_HOME=$T/noroom timeout "$(loadlimit 60)" bash .conveyor/test-full.sh) > "$T/bout" 2>&1; rc=$?
+[ $rc = 1 ] && [ ! -s "$T/board" ] && grep -q "^test-full: the pool's files did not start: .*testTmpMB, 9999999 MB" "$T/bout" \
+  && grep -qxF -- '-- FAIL .claude/scripts/__tests__/p.test.mjs' "$T/bout" && grep -qxF -- '-- FAIL .claude/scripts/__tests__/q.test.mjs' "$T/bout" \
+  || no "with no room for a share (testTmpMB 9999999), the Board pool started or its files did not fail with the reason (exit $rc; pool starts: $(wc -l < "$T/board")): $(cat "$T/bout")"
 [ "$fails" = 0 ] && echo "ok - files named for a pool command run on its persistent workers, each printed as a file run alone"
 exit $fails

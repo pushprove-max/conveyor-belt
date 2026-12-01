@@ -29,7 +29,7 @@ t_packread() {
   # jq, counting the pack's checks and its reads (each runs jq on a program only it has). A read of a checked text
   # starts no program (packall read every field with the check), so the reads counted are those runs alone.
   printf '#!/usr/bin/env bash\ncase "$*" in *"JSON documents, not one"*) echo >> "$STUB/checks" ;; *"not a field of the schema"*) echo >> "$STUB/reads" ;; esac\nexec %q "$@"\n' \
-    "$(command -v jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
+    "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   # An edited pack, longer than one argument may be: its new test.fileCommand runs a.test.sh, the test file linked to
   # a.txt. The text is checked once per process that reads it, not at every read.
   echo 'echo two >> a.txt; { printf "%131072s" ""; jq ".test.fileCommand =\"echo edited > \\\"\$STUB/edited\\\"\"" "$STUB/pack.good"; } > "$STUB/p.new" && mv "$STUB/p.new" "'"$P"'"' > "$STUB/build"
@@ -104,7 +104,7 @@ t_packnames() {
   # jq, counting names()'s own runs (the one program that makes PRODUCT: map(rx)), the reads of a field by a run of
   # its own (packget's: $ARGS.positional[] as $f) and the loop's turns (the cap in force, read once a turn: run()).
   printf '#!/usr/bin/env bash\ncase "$*" in *"map(rx)"*) echo >> "$STUB/names" ;; *"positional[] as \\$f"*) echo >> "$STUB/fields" ;; *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
-    "$(command -v jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
+    "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/names"; : > "$STUB/fields"; : > "$STUB/turns"
   # #5's build makes "shipped" the label of a built issue: #6 carries it, so the turn after it is not picked.
   echo 'echo two >> a.txt; jq ".labels.built = \"shipped\"" "$STUB/pack.good" > "$STUB/p.new" && mv "$STUB/p.new" "'"$P"'"' > "$STUB/build"

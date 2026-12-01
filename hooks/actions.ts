@@ -5,14 +5,24 @@
 // what an action's Undo sends and its key are .claude/dashboard/actions.json's, read by parseActions; the labels are
 // the pane's own, as the Board keeps its own.
 import { fmtSec } from './elements'
+import { stoppedOf } from './sources'
 import type { Need, Pipeline, Snap } from './sources'
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
 // acts on, what it reads before a press and after a first one (again), and the line a done press shows.
 export type Act = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string }
-// One line: its address, what it says, its buttons and a dim note after them.
-export type Row = { addr: string; lead: string; acts: Act[]; tail: string }
+// One line: its address, what it says, its buttons and a dim note after them. alone: the lead is a line of its own,
+// cut to the width, and the buttons go on the next (a blocked card).
+export type Row = { addr: string; lead: string; acts: Act[]; tail: string; alone?: boolean }
+
+// A block reason's first sentence, with no markdown marks (bold, code, links, heading, quote and star-list marks): the
+// Board draws them; the pane would show them raw.
+export const sentenceOf = (text: string): string => {
+  const t = text.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\*\*|__|`/g, '')
+    .replace(/(^|\s)(?:#{1,6}|[*>])(?=\s)/g, '$1').replace(/\s+/g, ' ').trim()
+  return t.match(/^.*?[.!?](?=\s|$)/)?.[0] ?? t
+}
 export type Section = { title: string; rows: Row[] }
 
 const FILE = '.claude/dashboard/actions.json'
@@ -136,7 +146,10 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[]
     // Close would close its issue before it is pushed).
     if (n.push) return { addr: `need:${k}`, lead: `${t} push failed: ${n.text || 'no reason recorded'}`, tail: 'Conveyor pushes again by itself', acts: [] }
     const fix = n.issue > 0 ? fixes.find(([re]) => re.test(n.text)) : undefined
-    return { addr: `need:${k}`, lead: `${t} blocked: ${n.text || 'no reason recorded'}`, tail: '', acts: [
+    // One short line, as the mockup's `#2006 blocked failed at Test (step 4 of 6) after 12m`: the step it failed at
+    // when its track gives it, else the first sentence of its reason; the whole reason is the Board's.
+    const stopped = stoppedOf(n.track)
+    return { addr: `need:${k}`, lead: stopped ? `${t} blocked ${stopped}` : `${t} blocked: ${sentenceOf(n.text) || 'no reason recorded'}`, alone: true, tail: '', acts: [
       act(`retry:${k}`, 'retry', n.repo, 'Retry', `retry ${t}`, left('Retried'), args),
       ...(isPart(n) ? [act(`fresh:${k}`, 'retry-fresh', n.repo, 'Retry fresh', `retry ${t} without its kept work`, left('Retried'), [n.card])] : []),
       ...(fix ? [act(`fix:${k}`, 'fix', n.repo, 'Fix', `fix ${t}`, left('Fixed'), [...args, ...fix[1]])] : []),

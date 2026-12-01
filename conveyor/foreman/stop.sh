@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # stop.sh state | reply -- the Foreman's Stop hooks (the Foreman session only; every other session passes).
-# state: while the open lines of the saved state ($FD/state.md: all but the '- DONE' items, with their indented lines,
-#   which the next start archives, archive.py) are over the cap (CAP in foreman.sh), the stop is blocked once with their size; the
+# state: each stop first archives the '- DONE' items of the saved state ($FD/state.md), with their indented lines
+#   (archive.py; a failure blocks the stop once with its error). While the open lines (all but those items) are over the
+#   cap (CAP in foreman.sh), the stop is blocked once with their size and a request to cut them to TRIM bytes; the
 #   second stop (stop_hook_active) passes, so it never loops. A warning at startup alone was ignored. So are open lines that wait
-#   on something that is over (overlines(): an issue no longer open, a path to remove that is gone), with each line and why. First, each stop
+#   on something that is over (overlines(): an issue no longer open, a commit origin has, a path to remove that is gone), with each line and why. First, each stop
 #   sends the owner's profile items to the build hosts when they changed since last sent (`conveyor.sh auto send`); when
 #   that fails (a host not reached), the stop is blocked once with its error, so the owner is told.
 # reply: the turn's last reply (every text block after its last tool call or user entry, such as a refused stop's
@@ -54,20 +55,62 @@ block() {
 # judged, as the issue can be that project's; nor is an issue above the highest number one snapshot names (open
 # or landed; any issue, when it names none) on a line that may be newer than that snapshot (its item's "YYYY-MM-DD HH:MM ET" time is not a full minute
 # before that snapshot's snapshotAt, or one of the two does not read). Each project's snapshot is held to its own numbers:
-# a line names no repository, and issue numbers are per repository, so the issue may be a new one of any project. A path it says to remove ("remove [the] [worktree|clone|folder|file]
+# a line names no repository, and issue numbers are per repository, so the issue may be a new one of any project.
+# A wait on several issues (ov_waits) is over only when each of them is judged and none is open. A commit it waits on
+# ("once origin has <sha>") that a branch of origin holds, in the main checkout on this machine of one of its projects
+# (ov_onorigin). A path it says to remove ("remove [the] [worktree|clone|folder|file]
 # <path>") that is gone: from this machine, and from the host file's ssh target when it names one (askrun: the build
 # host's folders, /mnt/..., are not on this machine); when that host does not answer in 10 s, no path is judged.
 # Bug (the owner, 2026-11-27): finished items stayed open in state.md until it filled its cap again, as nothing but its
 # size was checked.
+# ov_waits <line>: each wait on issues the line names, a line apiece of its issue numbers: "after|once|when|until #<n>
+# lands|landed|closes|is closed" and "close #<n>" (one issue), "after #<a>, #<b> and #<c> land(s)" (the issues
+# listed), and "after it lands", "after both land", "after each lands" (every issue the line names: none, so an empty
+# line, when it names none). Bug (#2042): only the first two were read, so "after both land" stayed open in state.md.
+ov_waits() {
+  local m all
+  all=$(grep -oE '#[0-9]+' <<<"$1" | tr -d '#' | sort -un | tr '\n' ' ')
+  grep -oiE '(after|once|when|until|till) #[0-9]+ (lands|landed|closes|is closed)|close #[0-9]+|after #[0-9]+((,|,? and) #[0-9]+)+ lands?([^[:alnum:]]|$)|after (it|both|each) lands?([^[:alnum:]]|$)' <<<"$1" \
+    | while IFS= read -r m; do
+      if [[ ${m,,} =~ ^after\ (it|both|each)\  ]]; then printf '%s\n' "$all"; else tr -cs '0-9' ' ' <<<"$m"; echo; fi
+    done
+}
+# ov_closed <n>: 0 when issue #n is judged (overlines: each snapshot's limit in lims, the line's time in at) and no
+# snapshot holds it open (ids).
+ov_closed() {
+  local top built
+  while read -r top built; do
+    # n is judged only when each snapshot was built after the line's minute ended, or names a number at or above n. A
+    # snapshot that names no issue has no top, so only its time can say (bug: alpha's empty snapshot let its #12,
+    # filed after it, be named "no longer open").
+    { [ -n "$at" ] && [ "$built" != - ] && [ $((at + 60)) -le "$built" ]; } || { [ "$top" != - ] && [ "$1" -le "$top" ]; } || return 1
+  done <<<"$lims"
+  ! grep -qx "$1" <<<"$ids"
+}
+# ov_onorigin <sha>: 0 when a branch of origin (refs/remotes/origin/*, as last fetched) holds the commit, in one of the
+# checkouts on this machine of its projects (overlines: mains, each project's ledger() checkout: its main, or this
+# checkout for the record of its repository whose belt runs on another host). A commit no checkout has, or a sha that
+# names none, is not. Bug: with the belt on a host, the record's main is the host's path, so no checkout was read.
+ov_onorigin() {
+  local m ref
+  for m in "${mains[@]}"; do
+    while IFS= read -r ref; do
+      [ "$ref" = refs/remotes/origin/HEAD ] || ! git -C "$m" merge-base --is-ancestor "$1" "$ref" 2>/dev/null || return 0
+    done < <(git -C "$m" for-each-ref --format='%(refname)' refs/remotes/origin 2>/dev/null)
+  done
+  return 1
+}
 overlines() {
-  local open l n p g c r ids='' lims='' top built at itemat='' host gone='' asked=0 snaps=() miss=() lost=() why=() res=()
+  local open l n p g c r m s ids='' lims='' at itemat='' host gone='' asked=0 snaps=() mains=() miss=() lost=() why=() res=()
   open=$(cat)
   # snaps: the snapshot of each project mine names, not the files on disk: a project of the group with no snapshot yet
   # can own the issue, and a project that left the group does not (bug: with only beta's snapshot, alpha's new #13 was
   # named "no longer open"). Empty when one of them has no open list to read (open null: gh did not list them), or does
   # not read, so no issue is judged: its record may hold any issue open (bug: alpha's open null let beta's 10:10 ET
   # snapshot judge its #12).
-  while IFS=$'\t' read -r r _; do [ -z "$r" ] || snaps+=("$FD/conveyor-snapshot-$r.json"); done < <(mine 2>/dev/null)
+  while IFS=$'\t' read -r r m; do
+    [ -z "$r" ] || snaps+=("$FD/conveyor-snapshot-$r.json"); ! m=$(ledger "$r" "$m") || mains+=("$m")
+  done < <(mine 2>/dev/null)
   for p in "${snaps[@]}"; do jq -e '.open.issues | arrays' "$p" >/dev/null 2>&1 || { snaps=(); break; }; done
   # ids: "read" for each snapshot, then the issues it holds open; empty when no issue is judged.
   [ ${#snaps[@]} = 0 ] || ids=$(jq -r '.open.issues | arrays | "read", (.[].issue? | numbers)' "${snaps[@]}" 2>/dev/null)
@@ -105,16 +148,18 @@ overlines() {
           && at=$(TZ=America/New_York p_date "${BASH_REMATCH[1]}" +%s 2>/dev/null) || at=''
         itemat=$at
       fi
-      for n in $(grep -oiE '(after|once|when|until|till) #[0-9]+ (lands|landed|closes|is closed)|close #[0-9]+' <<<"$l" | grep -oE '#[0-9]+' | tr -d '#' | sort -u); do
-        # n is judged only when each snapshot was built after the line's minute ended, or names a number at or above n. A
-        # snapshot that names no issue has no top, so only its time can say (bug: alpha's empty snapshot let its #12,
-        # filed after it, be named "no longer open").
-        while read -r top built; do
-          { [ -n "$at" ] && [ "$built" != - ] && [ $((at + 60)) -le "$built" ]; } || { [ "$top" != - ] && [ "$n" -le "$top" ]; } || continue 2
-        done <<<"$lims"
-        grep -qx "$n" <<<"$ids" || why+=("#$n is no longer open")
-      done
+      # A wait is over when it names an issue and each issue it names is closed; each is named once on the line.
+      while read -r g; do
+        [ -n "$g" ] || continue
+        for n in $g; do ov_closed "$n" || continue 2; done
+        for n in $g; do [[ " ${why[*]} " == *" #$n is no longer open "* ]] || why+=("#$n is no longer open"); done
+      done < <(ov_waits "$l")
     fi
+    while IFS= read -r m; do
+      # The match ends with the character after the sha (a space, a period, a backtick) or with the line: cut it first.
+      s=${m%[^0-9a-fA-F]}; s=${s##* }; s=${s#\`}
+      ov_onorigin "$s" && why+=("$s is on origin")
+    done < <(grep -oiE 'once origin has `?[0-9a-f]{7,40}([^[:alnum:]]|$)' <<<"$l" | sort -u)
     while IFS= read -r p; do
       for g in "${lost[@]}"; do [ "$g" != "$p" ] || why+=("$p is gone"); done
     done < <(rmpaths <<<"$l" | sort -u)
@@ -129,16 +174,24 @@ case ${1:-} in
     # it last got, so the stop is refused once with why, for the owner; each later stop sends them again. Only exit 1 is
     # that failure (a host not reached, the profile not read): another code (no conveyor.sh beside it) is not.
     sent=$(bash "$(dirname "${BASH_SOURCE[0]}")/../conveyor.sh" auto send 2>&1 < /dev/null > /dev/null); rc=$?
+    # Every stop, the second one too, moves the finished items out, so the open lines counted below are what is left.
+    # A missing state.md has nothing to archive; archive.py's last line says why it failed.
+    arch=''
+    if [ -e "$FD/state.md" ] && ! arch=$(python3 -I "$(dirname "${BASH_SOURCE[0]}")/archive.py" "$FD/state.md" 2>&1); then
+      arch="The DONE items of state.md were not archived: ${arch##*$'\n'}"
+    else arch=''; fi
     [ "$(jq -r '.stop_hook_active // false' <<<"$INPUT" 2>/dev/null)" != true ] || exit 0
     [ "$rc" != 1 ] || block "The owner's profile items (owner-way.md) did not reach a build host, so the engine there can still decide what a new item holds, until a later stop sends them: ${sent//$'\n'/ } Tell the owner."
     cap=$(sed -n 's/^CAP=\([0-9][0-9]*\)[ ;].*/\1/p' "$(dirname "${BASH_SOURCE[0]}")/foreman.sh" 2>/dev/null)
     [ -n "$cap" ] || { echo "stop.sh: no CAP=<bytes> line in foreman.sh" >&2; exit 2; }
+    # Over the cap, the open lines are cut well under it, so the next turns have room before it refuses a stop again.
+    TRIM=5500
     # The same split archive.py makes: an item starts at a line beginning '- DONE', or beginning '- ' and ending ' - DONE', and runs over the indented lines after it.
     ow='/^- DONE/ || /^- .* - DONE[ \t]*$/ { skip = 1; next } /^[ \t]/ { if (!skip) print; next } { skip = 0; print }'
     open=$(LC_ALL=C awk "$ow" "$FD/state.md" 2>/dev/null)
     n=$(LC_ALL=C awk "$ow" "$FD/state.md" 2>/dev/null | wc -c | tr -d ' ')
-    msg=''
-    [ "${n:-0}" -le "$cap" ] || msg="state.md has $n bytes of open lines, over its $cap-byte cap: begin the line of a finished item with '- DONE', as '- DONE 2026-11-21 08:20 ET: ...' (they are archived at the next start) and shorten the rest"
+    msg=$arch
+    [ "${n:-0}" -le "$cap" ] || msg="${msg:+$msg. }state.md has $n bytes of open lines, over its $cap-byte cap: cut them to $TRIM bytes: begin the line of a finished item with '- DONE', as '- DONE 2026-11-21 08:20 ET: ...' (they are archived at the next stop) and shorten the rest"
     over=$(overlines <<<"$open")
     [ -z "$over" ] || msg="${msg:+$msg. }These open lines of state.md wait on something that is over: $over. Do what each still owes now, then begin its line with '- DONE', or write in it what is still owed"
     [ -z "$msg" ] || block "$msg"

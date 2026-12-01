@@ -164,7 +164,8 @@ snapwriter() {
 # While recordsNewer is true, or loop.json changed after that build began (its counts are newer than the snapshot's),
 # recordsNow (recordsnow) follows it, and each card of its started is added to the belt (its issue taken out of
 # queue.next, queue.order and queue.waiting, a card with no GitHub issue out of queue.cards, a main-red fix out of
-# queue.red, and each of them out of queue.unserved, whose counts then name only what is still queued).
+# queue.red, and each of them out of queue.unserved, whose counts then name only what is still queued); a main-red fix
+# of the commit of a failed push check (health.pushError.sha) is that block's fix card (pushError.fix), in its step.
 # KEPTREAD (snapkeep) is taken only when it is newer than the kept snapshot: an older one is an older build's. A newer
 # build that replaces both after this test puts its snapshot in place first, and the snapshot is read here last: its
 # counts go with the snapshot printed, and an older snapshotAt only reads lines again (recordsnow lists a card once).
@@ -188,6 +189,14 @@ snapheld() {
       | if $ch == null then . else (.health | objects | .pushFlaky | objects | select(.issues | type == "array")) |= (.held = [.issues[] | select(IN($ch[]))]) end'
   fi
 }
+# Of the main-red fix cards started since the build ($z, snapprint()), the one of the commit whose push failed its
+# check (health.pushError.sha) is the push block's fix card when the build named none or named that card (the build
+# read the main-red record before the pick): pushError.fix is {card, issue, state: its step, name}, needsYou only when
+# no loop runs, as health says of a card in progress. So a wake does not miss a fix card the same snapshot shows on the
+# belt (issue 2061).
+PUSHFIXNOW=' | (.health | objects | select(.pushError | objects | .kind == "check" and (.fix | type) == "object")) |= (.loop as $lp | .pushError as $e
+    | ([$z[] | select(.mainRed == $e.sha and (.card | type) == "string")] | last) as $p
+    | if $p != null and ($e.fix.card == null or $e.fix.card == $p.card) then .pushError.fix = ($p | {card, issue, state: .step, name} + {needsYou: ($lp != true)}) else . end)'
 snapprint() {
   local k s m now newer=false ctl=false at rn='' r='' off=''
   [ "$KEPTREAD" -nt "$KEPT" ] && off=$KEPTREAD
@@ -223,7 +232,7 @@ snapprint() {
   # picked line names), so the Rules tab's lanes do not give it a second lane. Neither goes by title: a fix's title
   # grows with the cases that fail on its commit before the pick, and two entries can share one. Its issue leaves the held issues
   # (open.held), and the count of the split it was held in goes to the belt's (open.split, the Board's held total), as
-  # a build lists no issue on the belt as held.
+  # a build lists no issue on the belt as held. A main-red fix of a failed push check is its fix card (PUSHFIXNOW).
   # A card of its issue in Needs you (needsYou waiting and blocked, but for the push item, which names a landing not
   # pushed) leaves it when the records now hold it neither blocked nor waiting (recordsNow): retry took its lines out.
   # One the records still hold stays: a land-branch card can start beside a blocked card of its issue (pickbranch(),
@@ -272,7 +281,7 @@ snapprint() {
   [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [.queue | objects | (.next, .order, .holding, .waiting) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
-      | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
+      | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs'"$PUSHFIXNOW"'
       | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))
       | (.queue | objects | .red | arrays) |= map(select(.sha | IN($zs[]) | not))
       | (.queue | objects | select(.unserved | type == "array")) |= ([(.order | arrays | .[] | objects | .issue), (.cards | arrays | .[] | objects | .card), (.red | arrays | .[] | objects | .sha)] as $left

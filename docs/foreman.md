@@ -23,12 +23,25 @@ name when you send your next message. A session that is not the Foreman gets no 
 ends the role but leaves the name.
 
 The Foreman keeps its saved state in `state.md`, in the Foreman's folder (`foreman` in the folder that
-`conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`, and the next start moves those
-items to an archive file. The cap on the saved state counts only its open lines, not the `- DONE` items. When the open
-lines go over the cap, the first try to end the turn is refused, with a request to mark the finished items and make
-the rest shorter. The next try ends the turn. The same first try is refused when an open line waits on something that is over: an
-issue it waits on ("after #<n> lands", "close #<n>") that is no longer open, or a path it says to remove that is gone,
-on this machine and on the build host. The request names each line and why. The open issues come from the last
+`conveyor.sh state-dir` prints). The line of a finished item starts with `- DONE`. Each try to end a turn, and each
+start, moves those items, with their indented lines, to `state-archive-<date>.md` beside `state.md`. If that move
+fails, the first try to end the turn is refused with the error.
+The cap on the saved state counts only its open lines, not the `- DONE` items. The cap is 8,000 bytes. When the open
+lines go over the cap, the first try to end the turn is refused, with a request to cut them to 5,500 bytes: mark the finished items and make the rest shorter. The next try
+ends the turn. The same first try is refused when an open line waits on something that is over: an
+issue it waits on that is no longer open, a commit it waits on that origin has, or a path it says to remove that is gone,
+on this machine and on the build host. These are the waits that a line can say:
+
+- `after #<n> lands` (or `once`, `when`, `until`, `till` in place of `after`; `landed`, `closes`, `is closed` in place of
+  `lands`), and `close #<n>`: the issue it names.
+- `after #<a>, #<b> and #<c> land`: each issue in the list.
+- `after it lands`, `after both land`, `after each lands`: each issue that the line names. A line that names no issue
+  is never refused.
+- `once origin has <sha>`: the commit, when a branch of `origin` in the project's checkout on this machine has it, as
+  that checkout last fetched it. With the Foreman on your own machine (below), this is your checkout of the project.
+- `remove <path>` (or `remove the worktree <path>`, `clone`, `folder`, `file`): the path.
+
+A wait on two or more issues is over only when each of them is closed. The request names each line and why. The open issues come from the last
 status that the Foreman kept of each project of its group. While one of these projects has no kept status with a list
 of its open issues, no issue is checked. Each project's status is a limit of its own, as issue numbers are per
 project: an issue that has a higher number than all the issues in any one of these statuses is not checked on a line
@@ -38,8 +51,8 @@ it and has that item's time: a line that you add later to an item dated before t
 is checked once each project of the group has a kept status made after the minute of the item ended.
 
 Claude Code keeps the output of a hook over 10,000 characters out of the session. So the Foreman's start sends its text
-in two outputs, each kept short. The first holds the fixed text, the rules of auto mode, the standing kinds of routine,
-the live summary and the saved state. The live summary gets only the room that the text before it leaves, and is cut
+in three outputs, each kept short. The first holds the fixed text, the rules of auto mode, the standing kinds of routine
+and the live summary. The live summary gets only the room that the text before it leaves, and is cut
 at a whole line. Run `conveyor.sh foreman status` for the full status of the cards. The Board's Needs you panel shows
 all open decisions. The start does not hold the Foreman's steps for a release's suite, a pack that is not committed
 and a card that waits for main. It names a command that prints them, and the Foreman runs it when one of them comes
@@ -48,7 +61,7 @@ puts them in `start-rest.md` in the Foreman's folder. A start or claim that also
 the move lets a larger set of the saved state and the rules fit. The sets, largest first: the saved state, the owner
 rules and `rules.md`; the saved state and the owner rules; the owner rules only. When the move gives more room but the
 same set, the text stays where it is. One line in their place tells the Foreman to read that file now.
-When the saved state does not fit with the rest, the start leaves it out and
+When the first output holds the saved state (see the third output below) and the state does not fit with the rest, the start leaves it out and
 has one line in its place that tells the Foreman to read that file now, with its path. The second, a SessionStart
 hook of its own, holds the project's `rules.md` from the Foreman's folder, and only in the Foreman's session: any other
 session gets no rules. A `rules.md` that is too long for its output is cut at a whole line, and the last line names
@@ -58,6 +71,19 @@ Conveyor commit are of different versions still gets its rules: when the plugin 
 output holds `rules.md` after the rest, cut the same way. When the Conveyor commit is older than the second hook, its
 start holds `rules.md` before the rest when the whole fits, and otherwise has one line in its place that tells the
 Foreman to read that file now.
+
+The third output, also a SessionStart hook of its own (`foreman.sh state`), holds `state.md`, and only in the
+Foreman's session: any other session gets no saved state. It comes after the start has moved the `- DONE` items out,
+and has a room of 9,000 bytes. When `state.md` is too long for it, the output is cut at a whole line, and the last line
+names the file and tells the Foreman to read the rest. When the open lines are over the cap, a warning line comes
+before the file. When open items are older than 7 days, a note line comes before the file too:
+
+`# Note: <k> open item(s) are older than 7 days: <their dates>`
+
+The note gives each date one time. An item gets its date from the start of its line (`- 2026-11-21 08:20 ET: ...`).
+A line with no date at its start is never counted. The note does not stop the Foreman: check each old item, and mark
+it `- DONE` or write in it what it still waits on. When the plugin lacks the third hook, or the Conveyor commit is
+older than it, the first output holds the saved state after the rest, as a claim in a running session does.
 
 The same second output starts with the rules on working with the owner. Every project's Foreman gets them, with no
 `rules.md` needed; the plugin ships them, and `rules.md` follows them:
@@ -421,7 +447,8 @@ The Foreman's reply to a wake says only what needs you, and the `Done without as
 standing yes since its last reply. While a push is blocked, the reply can also have one line that says what blocks
 the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
-block, not a new one. When the push goes through after such a wake, one more wake comes, and the reply says
+block, not a new one. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
+says that nothing is asked of you. When the push goes through after such a wake, one more wake comes, and the reply says
 `Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
 blocked card as `not yet reported`, or names it in its own first wake (`<project>: <card> is blocked since <time>:

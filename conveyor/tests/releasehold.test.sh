@@ -34,7 +34,7 @@ rh_land() { rh_eng "$T/$CASE/land.out" 'land c7-7 7 "$CARDS/c7-7" "seven (#7)"; 
 t_relhold() {
   local O RUN out j
   runsetup "$RHSUITE"; rh_card
-  j=$(command -v jq) && printf '%s\n' '#!/usr/bin/env bash' \
+  j=$(type -P jq) && printf '%s\n' '#!/usr/bin/env bash' \
     "if [ \"\$#\" = 3 ] && [ \"\$2\" = '.sha // \"\"' ] && [ \"\$3\" = '$RUN' ]; then flock -n -s '$ST/release.hold' true && echo free >> '$STUB/gap' || echo held >> '$STUB/gap'; fi" \
     "exec '$j' \"\$@\"" > "$STUB/jq" && chmod +x "$STUB/jq" || fail "the jq wrapper could not be made" # wraps the jq call that gives release the commit its suite passed on
   out=$(loop release-run 1.1.0 2>&1) || fail "release-run did not start the run: $out"

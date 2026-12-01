@@ -312,7 +312,7 @@ jq -cn --arg r "$NOWISO" '{limit: {usedPct: 41.5, resetsAt: $r, goalPct: 50, usd
 # Each jq run of --publish is counted. The feed runs one --publish per change, up to one each 2 s, so its cost is the
 # Board's CPU. Bug caught: one --publish ran jq about ten times: stream.json read twice, every part checked again and
 # its own data.js parsed again.
-stub jq "echo jq >> '$T/jq-runs'; exec '$(command -v jq)' \"\$@\""; rm -f "$T/jq-runs"
+stub jq "echo jq >> '$T/jq-runs'; exec '$(type -P jq)' \"\$@\""; rm -f "$T/jq-runs"
 env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
   CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --publish || fail "--publish exited non-zero"
 rm "$BIN/jq" "$BIN/sleep"

@@ -842,11 +842,13 @@
     "conveyor/tests/port.test.sh",
     "conveyor/tests/portagain.test.sh",
     "conveyor/tests/portauto.test.sh",
-    "conveyor/tests/portfix.test.sh"
+    "conveyor/tests/portfix.test.sh",
+    "conveyor/bench/swe_harness.test.py"
   ],
   "conveyor/bench/swe_arms.sh": [
     ".claude/scripts/__tests__/dashboard-local.test.sh",
-    "conveyor/tests/filedhold.test.sh"
+    "conveyor/tests/filedhold.test.sh",
+    "conveyor/bench/swe_harness.test.py"
   ],
   "conveyor/tests/swebencharms.test.sh": [
     ".claude/scripts/__tests__/dashboard-local.test.sh"

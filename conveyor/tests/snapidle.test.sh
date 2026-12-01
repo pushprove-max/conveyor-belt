@@ -22,22 +22,6 @@ snapidle_build() {
 snapidle_read() {
   loop snapshot < /dev/null > "$T/$CASE/snap" || fail "the reader exited non-zero"
 }
-# One poll (--once) of the watcher on <T>/<case>/snap, <n> minutes after the first; wake: the wake it put in pending,
-# or empty. Its own Foreman folder, host file and main checkout, set for the watcher alone: the engine's own commands
-# in the case keep the state folder setup gave them.
-snapidle_poll() { # <n>
-  local w=$T/$CASE/watch fd=$T/$CASE/watch/foreman
-  if [ ! -d "$w/main" ]; then
-    mkdir -p "$w/home" "$w/config/conveyor" && jq -n --arg m "$w/main" '{records: [{repo: "alpha", main: $m}]}' > "$w/config/conveyor/host.json" \
-      && git init -q "$w/main" && mkdir -p "$w/main/.conveyor" && jq -n '{plugin: {follow: "main"}}' > "$w/main/.conveyor/project.json" \
-      || fail "the watcher's fixture was not made"
-  fi
-  rm -f "$fd"/pending/*.wake
-  env -u CONVEYOR_FOREMAN -u CLAUDE_PROJECT_DIR HOME="$w/home" XDG_CONFIG_HOME="$w/config" CONVEYOR_FOREMAN_DIR="$fd" CONVEYOR_MAIN="$w/main" \
-    CONVEYOR_FOREMAN_NOW=$(($(date +%s) + 60 * $1)) CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in snapshot) cat '$T/$CASE/snap' ;; *) exit 3 ;; esac" \
-    bash "$SRC/foreman/watch-conveyor.sh" --once 2>> "$T/$CASE/watch.err"
-  wake=$(cat "$fd"/pending/*.wake 2>/dev/null)
-}
 
 # Bug (#1961): `control release` writes the control record alone, so the kept snapshot built before it still had an
 # empty queue.next and recordsNewer false (the card records had not changed), and the watcher woke the Foreman with
@@ -52,8 +36,8 @@ t_snapidlerelease() {
   snapidle_read
   out=$(jq -c '{recordsNewer, controlNewer, belt, next: .queue.next}' "$T/$CASE/snap")
   [ "$(jq -r .controlNewer "$T/$CASE/snap")" = true ] || fail "after control release 1, the reader did not say controlNewer: $out"
-  snapidle_poll 0; ! grep -qF 'Conveyor is idle' <<<"$wake" || fail "the first poll of $out woke as idle: $wake"
-  snapidle_poll 1; ! grep -qF 'Conveyor is idle' <<<"$wake" \
+  watchpoll 0; ! grep -qF 'Conveyor is idle' <<<"$wake" || fail "the first poll of $out woke as idle: $wake"
+  watchpoll 1; ! grep -qF 'Conveyor is idle' <<<"$wake" \
     || fail "the second poll of the snapshot built before control release 1 ($out) woke as idle: $wake $(cat "$T/$CASE/watch.err")"
   exec {lk}>&-
 }
@@ -68,10 +52,10 @@ t_snapidlequiet() {
   out=$(jq -c '{recordsNewer, controlNewer, belt, next: .queue.next}' "$T/$CASE/snap")
   jq -e '.controlNewer == false and .recordsNewer == false and .belt == [] and .queue.next == []' "$T/$CASE/snap" > /dev/null \
     || fail "the snapshot read with no change since its build is not idle and current: $out"
-  snapidle_poll 0; ! grep -qF 'Conveyor is idle' <<<"$wake" || fail "the first poll of $out woke as idle (idle wakes on the second): $wake"
-  snapidle_poll 1; [ "$(grep -cF 'Conveyor is idle' <<<"$wake")" = 1 ] \
+  watchpoll 0; ! grep -qF 'Conveyor is idle' <<<"$wake" || fail "the first poll of $out woke as idle (idle wakes on the second): $wake"
+  watchpoll 1; [ "$(grep -cF 'Conveyor is idle' <<<"$wake")" = 1 ] \
     || fail "the second poll of the idle snapshot $out did not wake as idle once: ${wake:-no wake} $(cat "$T/$CASE/watch.err")"
-  snapidle_poll 2; ! grep -qF 'Conveyor is idle' <<<"$wake" || fail "the third poll of the same idle snapshot $out woke as idle again: $wake"
+  watchpoll 2; ! grep -qF 'Conveyor is idle' <<<"$wake" || fail "the third poll of the same idle snapshot $out woke as idle again: $wake"
   exec {lk}>&-
 }
 
@@ -92,7 +76,7 @@ SNAPIDLE_ASK='eng() { HOME=$SI_HOME XDG_CONFIG_HOME=$SI_XDG CONVEYOR_MAIN=$SI_R 
       if [ -e "$SI_C/betaidle" ]; then eng snapshot; else jq ".queue.next = [2]" "$SI_C/snap"; fi ;;
     *) exit 3 ;;
   esac'
-# One poll (--once) of the watcher on SNAPIDLE_ASK, <n> minutes after the first. wake: as snapidle_poll's.
+# One poll (--once) of the watcher on SNAPIDLE_ASK, <n> minutes after the first. wake: as watchpoll's.
 snapidle_two() { # <n>
   local w=$T/$CASE/two fd=$T/$CASE/two/foreman
   if [ ! -d "$w/main" ]; then

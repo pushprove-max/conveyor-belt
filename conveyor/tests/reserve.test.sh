@@ -103,7 +103,7 @@ t_reservetestrun() {
 t_reservemac() {
   local d=$T/$CASE KEEP t out
   mkdir -p "$d/bin"
-  for t in jq nproc bash; do ln -s "$(command -v "$t")" "$d/bin/$t" || fail "no $t"; done
+  for t in jq nproc bash; do ln -s "$(type -P "$t")" "$d/bin/$t" || fail "no $t"; done
   reserve_host '{reserveCores: 2, steer: true}'
   out=$(PATH=$d/bin OSTYPE=darwin23; slot_reserve_why; echo "kept:$(slot_reserved)"; slot_keep && echo keep; slot_keepwords; echo "words:${KEEP[*]}")
   [ "$out" = $'macOS lets no program keep a process off a core\nkept:\nwords:' ] || fail "on macOS the setting is not shown as not available, or a core is kept: $out"

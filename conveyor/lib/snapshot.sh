@@ -580,12 +580,12 @@ snapcopy() { # [<open issues json>]
   { [ ! -e "$CONTROL" ] || cp -- "$CONTROL" "$d/control.json"; } || return 1
   # The copy, and what the snapshot reads of the records past their rows, are the state database's answers to one
   # call (state.py), read at one time: the pushes, the cards waiting for the owner's yes (yes), the samples and the
-  # declined list.
+  # declined list; and the main-red record's push entries, read with it (redheld(), lib/views.sh: $d/redpush).
   ( flock 5 || exit 1
     k=$STATE.copy e=0 m=- g='' b=0 w=''
     { read -r e m g b < "$k.at"; } 2>/dev/null
     [ -f "$k" ] && [ -f "$k.counts" ] && [[ $e =~ ^[0-9]+$ && $b =~ ^[0-9]+$ && $g == g* ]] || e=0 b=0
-    stdb ask -o "$d/since" since cards "$e" "$m" -- -o "$d/${RETRIED##*/}" lines retried -- -o "$d/pushes" pushes \
+    redheld "$d/redpush" stdb ask -o "$d/since" since cards "$e" "$m" -- -o "$d/${RETRIED##*/}" lines retried -- -o "$d/pushes" pushes \
       -- -o "$d/yes" yes "$YES" "$ST" -- -o "$d/samples" samples -- -o "$d/${DECLINED##*/}" lines declined || exit 1
     read -r f e m n < "$d/since" && [[ $f =~ ^[0-9]+$ && $n =~ ^[0-9]+$ ]] || exit 1
     # The archive files as they are with this copy (an archive run writes them under this lock): archrows() reads them
@@ -983,6 +983,8 @@ snapshot() (
   # snapcopy reads beside it (the pushes among them) then all hold it.
   { [ ! -s "$QUARANTINE" ] || putback; } || exit 1
   snapcopy "$issues"; case $? in 0) ;; 3) issues='' ;; *) echo "conveyor: cannot copy the card records" >&2; exit 1 ;; esac
+  # shellcheck disable=SC2034 # read by health (lib/views.sh)
+  REDPUSH=$d/redpush
   # READ is the kept copy of the card records (snapcopy's link) and READG its lineage and size, which the check, the
   # rows and the summaries of READ (linesum(), lib/records.sh) read in place of a sum of the whole copy.
   # shellcheck disable=SC2034 # read by endedrecs() (lib/records.sh)

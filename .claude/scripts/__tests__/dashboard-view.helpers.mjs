@@ -21,6 +21,10 @@ import { fileURLToPath } from 'node:url';
 // its name, so a file whose cases differ between loads fails rather than runs the wrong body.
 const POOL = workerData && workerData.dashboardCases;
 const registered = [];
+// A worker thread of the persistent Board pool (run-board-pool.mjs) runs the cases of many files, one file after
+// another: each file's cases are kept under its own URL here, for the pool to run, and none is given to node:test.
+const BOARD = Boolean(workerData && workerData.boardPool);
+export const poolCases = new Map();
 // With CONVEYOR_TEST_FAILFAST=1 (a card's Test step with the rule Stop a card's tests at the first failure on:
 // .conveyor/test-changed.sh), a file's first failed case stops it: no further case starts, each case still running is
 // ended with its worker, and each of them and each case not begun is reported skipped, not run, never as passed. The
@@ -42,6 +46,7 @@ const SKIPS = POOL ? [] : patterns('--test-skip-pattern');
 const selected = (name) => (NAMES.length === 0 || NAMES.some((r) => r.test(name))) && !SKIPS.some((r) => r.test(name));
 export function cases(file) {
   if (POOL) return (name, fn) => { registered.push({ name, fn }); };
+  if (BOARD) { const list = []; poolCases.set(String(file), list); return (name, fn) => { list.push({ name, fn }); }; }
   let pool = null;
   let count = 0;
   const queue = [];
@@ -197,17 +202,24 @@ if (POOL && workerData.listCases) {
       if (LINES) await linesTake();
       parentPort.postMessage({ ok: true });
     } catch (e) {
-      const m = { ok: false, message: String(e && e.message), stack: String(e && e.stack) };
-      // An assertion's values go with it, so node's reporter prints `expected:` and `actual:` for the case, as it
-      // does for a case run in its own process. A value that cannot be copied (a function, a DOM node) is left out.
-      const vals = {};
-      for (const k of ['code', 'operator', 'expected', 'actual']) if (e && typeof e === 'object' && k in e) vals[k] = e[k];
-      try { parentPort.postMessage({ ...m, vals }); } catch { parentPort.postMessage(m); }
+      sendFailure(parentPort, e);
     }
   });
 }
+// sendFailure(port, error, more) -- a case's worker tells its runner the case failed: the error's message and stack,
+// and `more` (fields of the runner's own). An assertion's values go with it, so node's reporter prints `expected:` and
+// `actual:` for the case, as it does for a case run in its own process. A value that cannot be copied (a function, a
+// DOM node) is left out.
+export function sendFailure(port, e, more = {}) {
+  const m = { ...more, ok: false, message: String(e && e.message), stack: String(e && e.stack) };
+  const vals = {};
+  for (const k of ['code', 'operator', 'expected', 'actual']) if (e && typeof e === 'object' && k in e) vals[k] = e[k];
+  try { port.postMessage({ ...m, vals }); } catch { port.postMessage(m); }
+}
 
-// The owner reads the board in Eastern time; the page formats in the process's local zone.
+// The owner reads the board in Eastern time; the page formats in the process's local zone. Set in a worker thread,
+// it changes only the thread's copy of the environment: the Board pool (run-board-pool.mjs) imports this file in its
+// main thread too, for the zone of its threads.
 process.env.TZ = 'America/New_York';
 // jsdom is loaded at the first boot, not on import: a file that takes only the snapshots (fit) never needs it. Each
 // worker loads it again, so its compiled code is kept on disk (Node's own cache, in the temp folder) for the next.

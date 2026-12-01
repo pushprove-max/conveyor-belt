@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""archive.py <state.md> -- the Foreman's saved state kept small with no hand trim (foreman.sh start runs it).
+"""archive.py <state.md> -- the Foreman's saved state kept small with no hand trim (foreman.sh start and each stop, stop.sh state, run it).
 
 Every item whose line starts `- DONE` (or starts `- ` and ends ` - DONE`), with its indented continuation lines, is appended to
 state-archive-<YYYY-MM-DD>.md beside state.md under one timestamp line, then state.md is swapped in one step with a

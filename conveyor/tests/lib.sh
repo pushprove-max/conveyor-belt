@@ -139,6 +139,23 @@ NOMARK='(.step | IN("deps", "start", "filed", "pushed", "issue") | not)'
 # test fails on main's code without the fix, wherever main is (bugproof.sh bugproof()). Without it the card is sent back to build
 # and blocked, never reviewed.
 provenbug() { echo 'echo two >> a.txt; echo "[ \$(wc -l < a.txt) -ge $(wc -l < a.txt) ]" > a.test.sh' > "$STUB/build"; echo 'bash a.test.sh' > "$STUB/mainrun-cmd"; }
+# One poll (--once) of the Foreman's Conveyor watcher on the snapshot in <T>/<case>/snap, <n> minutes after the first;
+# wake: the wake it put in pending, or empty. Its own Foreman folder, host file and main checkout, set for the watcher
+# alone: the engine's own commands in the case keep the state folder setup gave them.
+watchpoll() { # <n>
+  local w=$T/$CASE/watch fd=$T/$CASE/watch/foreman
+  if [ ! -d "$w/main" ]; then
+    mkdir -p "$w/home" "$w/config/conveyor" && jq -n --arg m "$w/main" '{records: [{repo: "alpha", main: $m}]}' > "$w/config/conveyor/host.json" \
+      && git init -q "$w/main" && mkdir -p "$w/main/.conveyor" && jq -n '{plugin: {follow: "main"}}' > "$w/main/.conveyor/project.json" \
+      || fail "the watcher's fixture was not made"
+  fi
+  rm -f "$fd"/pending/*.wake
+  env -u CONVEYOR_FOREMAN -u CLAUDE_PROJECT_DIR HOME="$w/home" XDG_CONFIG_HOME="$w/config" CONVEYOR_FOREMAN_DIR="$fd" CONVEYOR_MAIN="$w/main" \
+    CONVEYOR_FOREMAN_NOW=$(($(date +%s) + 60 * $1)) CONVEYOR_FOREMAN_ASK="case \$CONVEYOR_CMD in snapshot) cat '$T/$CASE/snap' ;; *) exit 3 ;; esac" \
+    bash "$SRC/foreman/watch-conveyor.sh" --once 2>> "$T/$CASE/watch.err"
+  # shellcheck disable=SC2034 # read by the cases that call it
+  wake=$(cat "$fd"/pending/*.wake 2>/dev/null)
+}
 # engine_once <commands>: <commands> run (eval) with the engine loaded as fx_in loads it (CONVEYOR_MAIN=$R, cards under
 # the case's folder, `names` run), but loaded once per case: an engine load of the libraries is about as slow as a
 # new engine start, so a case that called the engine many times paid for many loads. The first call starts one shell
@@ -218,7 +235,8 @@ tune() { jq "$@" "$R/.conveyor/project.json" > "$STUB/pack.new" && mv "$STUB/pac
 tuned() { # <jq filter> <command...>
   local rc; cp "$R/.conveyor/project.json" "$STUB/pack.was"; tune "$1"; shift; "$@"; rc=$?; mv "$STUB/pack.was" "$R/.conveyor/project.json"; return $rc
 }
-# The control record, the only home of the cap and the two seats' models: as setup seeds it (seed), or with one
+# The control record, the only home of the cap and the two seats' models: as the fixture seeds it (seed, once a run;
+# setup copies it, and a case that changed the state may seed it again with $ST set), or with one
 # seat's model changed and its effort kept (seatset). The judge off, visible changes waiting for the owner's yes and
 # a push after each landing are set here, not left to control-defaults.json (judge on, visible off, push off): a case
 # turns them as it needs. The rule Split large
@@ -336,32 +354,37 @@ conflicted() {
 
 setup() { # <issues json>: a fresh main repo, the three stubs, one billing and one prism ruling
   export R=$T/$CASE/main STUB=$T/$CASE/stub ST
-  # The fixture of this run, copied (fixture, below). Merged into what the case may have made there before.
-  mkdir -p "$R" "$STUB" "$T/$CASE/origin" && cp -a "$FIXTURE/main/." "$R/" && cp -a "$FIXTURE/stub/." "$STUB/" \
-    && cp -a "$FIXTURE/origin/." "$T/$CASE/origin/" && git -C "$R" remote set-url origin "$T/$CASE/origin" \
+  local sp sj gc og ou=$'\turl = ../origin\n'
+  # The fixture of this run (fixture, below), copied whole in one cp: main, with its per-file test links committed and
+  # its state seeded, the stubs and origin. Merged into what the case may have made there before. Setup starts no git
+  # and no jq (setupspawn.test.sh): each was a process start in every one of thousands of cases.
+  mkdir -p "$T/$CASE" && cp -a "$FIXTURE/main" "$FIXTURE/stub" "$FIXTURE/origin" "$T/$CASE/" \
     || fail "the run's fixture could not be copied into the case's folder"
+  # Main's origin, ../origin in the fixture, named by its whole path in main's git config, as a quoted git config
+  # value: git takes a relative URL from the folder it runs in, and the engine pushes from worktrees elsewhere (the
+  # push worktree, a lanesDir lane), where ../origin is no repo.
+  og=$T/$CASE/origin; og=${og//\\/\\\\}; og=${og//\"/\\\"}
+  { IFS= read -r -d '' gc < "$R/.git/config"; [[ $gc == *"$ou"* ]]; } || fail "main's git config $R/.git/config names no origin at ../origin"
+  printf %s "${gc/"$ou"/$'\turl = "'"$og"$'"\n'}" > "$R/.git/config" || fail "main's origin could not be set to $T/$CASE/origin"
   # The state folder, as every reader finds it: with no host file (a case writes one into its own folder before
-  # setup, if any), it is the checkout's conveyor/state (lib/paths.sh), and asking the engine cost each case 0.08 s.
-  if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json" ]; then ST=$(loop state-dir); else ST=$R/conveyor/state; fi
-  # The project pack: the test pack (lib/test-pack.json, no checks) with its own card rules and hooks
-  # (lib/test-card-rules.md, lib/test-hooks.json, in the fixture), never this repo's .conveyor/, the stub as its test command, the case's stub's ruling log, the stub models m and x allowed, a live record every
-  # 0.2 s, no wait for GitHub to close an issue, no pause before a review with no verdict runs again, a made-up owner,
-  # Dana, each card landing alone (landBatch 1: a case of batches, tests/batch.test.sh, turns them on), and no monthly
-  # test-speed survey (a `serve` run at 03:00 on the 1st would file one: tests/survey.test.sh turns it on).
-  jq --arg l "$STUB/rulings" '.test.command = "case $PWD in */mainrun/*) [ ! -f \"$STUB/mainrun-cmd\" ] || . \"$STUB/mainrun-cmd\" ;; *) . \"$STUB/test-cmd\" ;; esac" | .test.survey = false | .rulings.log = $l | .owner.name = "Dana" | .landBatch = 1
-      | .models.allowed.claude += ["m"] | .models.allowed.codex += ["x"] | .tunables += {live: 0.2, closeWait: 0, reviewPause: 0}' \
-    "$SRC/lib/test-pack.json" > "$R/.conveyor/project.json"
-  filemode
-  seed
-  # The release limit's reason as a loop logs it once, on its first turn with no release (rellimit(), lib/pick.sh,
-  # RELLIMITF): a case that reads what pick or the loop prints does not get that line first; releaselimit.test.sh
-  # reads the other reasons, which differ from it and so are still logged.
-  mkdir -p "$ST" && echo 'the release limit is off: no release has run; pick takes the queue in its order' > "$ST/release-limit.txt"
+  # setup, if any), it is the checkout's conveyor/state (lib/paths.sh), where the fixture seeded it, and asking the
+  # engine cost each case 0.08 s. With one, the seeded state moves to the folder the engine names.
+  ST=$R/conveyor/state
+  if [ -e "${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json" ]; then
+    ST=$(loop state-dir) && [ -n "$ST" ] || fail "loop state-dir named no state folder for the case's host file"
+    [ "$ST" = "$R/conveyor/state" ] || { mkdir -p "$ST" && cp -a "$R/conveyor/state/." "$ST/" && rm -rf "$R/conveyor/state"; } \
+      || fail "the fixture's state could not be moved to $ST, the state folder of the case's host file"
+  fi
+  # The pack (fixture): its __STUB__ is the case's stub folder, as a JSON string's text (jsonstr, its quotes off).
+  { IFS= read -r -d '' sp < "$FIXTURE/project.json.tmpl"; [ -n "$sp" ]; } || fail "the fixture's pack $FIXTURE/project.json.tmpl could not be read"
+  jsonstr sj "$STUB"; sj=${sj:1:${#sj}-2}
+  printf %s "${sp//__STUB__/"$sj"}" > "$R/.conveyor/project.json" || fail "the case's pack could not be written"
   echo "$1" > "$STUB/issues.json"; PATH=$STUB:$PATH
 }
-# The per-file fixture, every case's, as a card runs each test file alone (tests(), lib/testrun.sh): main commits
+# The per-file fixture, every case's, made once a run in $FIXTURE (fixture(); a case may call it again with $R and
+# $STUB set), as a card runs each test file alone (tests(), lib/testrun.sh): main commits
 # a.txt's stub test file a.test.sh and .conveyor/test-links.json linking a.txt to it, and pushes them; the pack's
-# test.fileCommand is the stub $STUB/file-cmd (the test command setup gives: $STUB/mainrun-cmd on main, else
+# test.fileCommand is the stub $STUB/file-cmd (the test command the fixture's pack gives: $STUB/mainrun-cmd on main, else
 # $STUB/test-cmd), and test.command is that stub too. push.check is false, so a landing runs no linked test before its
 # push (a case of that check turns it on). So a card that changes a.txt runs a.test.sh alone, through test.fileCommand.
 # The run of a card's tests before its first review (cardland.sh pretest(): in the card's worktree, cards/<card>,
@@ -387,25 +410,44 @@ linkset() { # <links json>
     && git -C "$R" push -q origin main || fail "main's test links could not be set to $1"
 }
 # The fixture every case's setup copies (cp -a), made once per run, as this file is read, in $FIXTURE: main's repo
-# (a.txt and .gitignore committed, its pack's card rules and hooks, untracked), origin (a bare repo main is pushed to)
-# and the stubs. Made afresh by each case it cost the case about 0.15 s; copied, about 0.03 s. Nothing in it names its
-# own folder: the stubs find the case's by $STUB and $R, and setup points main's origin at the case's own.
+# (a.txt and .gitignore committed, then the per-file fixture's a.test.sh and test links: filemode; its pack's card
+# rules and hooks, untracked; its state seeded in conveyor/state: seed, and the release limit's reason), origin (a
+# bare repo main is pushed to), the stubs, and the pack as project.json.tmpl beside them. Made afresh by each case it
+# cost the case about 0.15 s; copied, about 0.03 s. Nothing in it names its own folder: the stubs find the case's by
+# $STUB and $R, main names origin as ../origin (its folder's sibling), which setup makes the case's origin's whole
+# path, and the pack names the stub folder as __STUB__, which setup fills in.
 fixture() { # <folder>
-  local R=$1/main STUB=$1/stub
+  local R=$1/main STUB=$1/stub ST=$1/main/conveyor/state
   mkdir -p "$R/.claude/metrics" "$R/.conveyor" "$STUB" || return 1
   git -C "$R" init -q -b main; echo one > "$R/a.txt"
   cp "$SRC/lib/test-card-rules.md" "$R/.conveyor/card-rules.md"; cp "$SRC/lib/test-hooks.json" "$R/.conveyor/hooks.json"
   # The pack is left untracked, so a case that changes it (tune) leaves main's checkout clean.
   printf 'conveyor/\n.conveyor/\n' > "$R/.gitignore"; git -C "$R" add -A; git -C "$R" commit -qm init || return 1
   # The loop pushes each landing: origin is a bare repo beside main.
-  git init -q --bare -b main "$1/origin"; git -C "$R" remote add origin "$1/origin"; git -C "$R" push -q origin main || return 1
+  git init -q --bare -b main "$1/origin"; git -C "$R" remote add origin ../origin; git -C "$R" push -q origin main || return 1
   echo 'echo two >> a.txt' > "$STUB/build"
   # $STUB/move ("<line> <subject>"): the next test run sets main's a.txt to that line, so a card's landing conflicts
   # after its review (main moving before a review or landing is caught there, not at the landing).
   echo 'echo x >> "$STUB/tests"; [ ! -e "$STUB/move" ] || { read -r l m < "$STUB/move"; rm "$STUB/move"; echo "$l" > "$R/a.txt"; git -C "$R" commit -qam "$m"; }' > "$STUB/test-cmd"
   printf '%s\n' '{"id":"r-1","question":"billing export rule?","answer":"yes"}' '{"id":"r-2","question":"prism rule?","answer":"no"}' > "$STUB/rulings"
   # The CLIs are the shared stubs (stubs/README.md): a case sets their answers with files in $STUB.
-  cp "$SRC/tests/stubs/gh" "$SRC/tests/stubs/claude" "$SRC/tests/stubs/codex" "$SRC/tests/stubs/opencode" "$STUB/"
+  cp "$SRC/tests/stubs/gh" "$SRC/tests/stubs/claude" "$SRC/tests/stubs/codex" "$SRC/tests/stubs/opencode" "$STUB/" || return 1
+  # The project pack: the test pack (lib/test-pack.json, no checks) with its own card rules and hooks
+  # (lib/test-card-rules.md, lib/test-hooks.json, above), never this repo's .conveyor/, the stub as its test command, the case's stub's ruling log, the stub models m and x allowed, a live record every
+  # 0.2 s, no wait for GitHub to close an issue, no pause before a review with no verdict runs again, a made-up owner,
+  # Dana, each card landing alone (landBatch 1: a case of batches, tests/batch.test.sh, turns them on), and no monthly
+  # test-speed survey (a `serve` run at 03:00 on the 1st would file one: tests/survey.test.sh turns it on). The ruling
+  # log is in the case's stub folder, __STUB__ until setup names it.
+  jq '.test.command = "case $PWD in */mainrun/*) [ ! -f \"$STUB/mainrun-cmd\" ] || . \"$STUB/mainrun-cmd\" ;; *) . \"$STUB/test-cmd\" ;; esac" | .test.survey = false | .rulings.log = "__STUB__/rulings" | .owner.name = "Dana" | .landBatch = 1
+      | .models.allowed.claude += ["m"] | .models.allowed.codex += ["x"] | .tunables += {live: 0.2, closeWait: 0, reviewPause: 0}' \
+    "$SRC/lib/test-pack.json" > "$R/.conveyor/project.json" || return 1
+  filemode
+  seed
+  # The release limit's reason as a loop logs it once, on its first turn with no release (rellimit(), lib/pick.sh,
+  # RELLIMITF): a case that reads what pick or the loop prints does not get that line first; releaselimit.test.sh
+  # reads the other reasons, which differ from it and so are still logged.
+  echo 'the release limit is off: no release has run; pick takes the queue in its order' > "$ST/release-limit.txt" || return 1
+  mv "$R/.conveyor/project.json" "$1/project.json.tmpl"
 }
 # FIXTURE is named once, here: a case that runs a case of its own under another scratch folder (machineend.test.sh
 # t_machineleft: T=$d/in) copies this run's fixture, as $T/fixture is none there.

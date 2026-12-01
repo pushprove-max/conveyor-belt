@@ -1944,6 +1944,29 @@ const paneLines = async ($: any, bodyColumns: number) => {
 // The lines of the Actions tab from its CONTROLS head to the head after `last`.
 const between = (lines: string[], last: string) => lines.slice(lines.indexOf('CONTROLS'), lines.indexOf(last))
 
+// Bug it catches (issue 2086): tabs that showed no key `1` or `2`, so the keys that switch them were hidden, and an
+// Actions tab with no blank line before a section title, its sections run together.
+test('each tab shows its key, 1 and 2, and a blank line comes before each Actions section title', async ($, on) => {
+  await openActions($, on)
+  const board = await paneLines($, 72)
+  expect(board.filter(l => l.includes('Actions ·')), 'the tab line on the Board tab with two cards that need you').toEqual([' Board  1 [ Actions · 2 need you ] 2'])
+  await key($, '2')
+  const lines = await paneLines($, 72)
+  expect(lines.filter(l => l.includes('Actions ·')), 'the tab line on the Actions tab').toEqual(['[ Board ] 1  Actions · 2 need you  2'])
+  for (const title of ['CONTROLS', 'PUSH AND TESTS · bookstore', 'NEEDS YOU']) {
+    const at = lines.indexOf(title)
+    expect(at > 0 ? lines[at - 1] : `no line ${title}`, `the line before the section title ${title}`).toBe(' ')
+  }
+})
+
+// Bug it catches (issue 2086): the tab read `Actions · 1 need you` for one card.
+test('with one card that needs you the tab reads Actions · 1 needs you', async ($, on) => {
+  const w = world(on, 'main', answer(FULL))
+  await start($, 'main')
+  await w.clock.settle()
+  expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2'])
+})
+
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit
 // together at 29 columns drawn on one line there.
 test('at 30 columns each tab is on a line of its own, and below 30 each button', async ($, on) => {
@@ -1955,8 +1978,9 @@ test('at 30 columns each tab is on a line of its own, and below 30 each button',
   await ui.press({ key: 'tab-actions' })
   await ui.unmount()
   const lines = await paneLines($, 29)
-  const at = lines.indexOf('#3850 blocked: review 3 was NO-GO')
-  expect(lines.slice(at, at + 4), 'the NEEDS YOU line of #3850 at 29 columns').toEqual(['#3850 blocked: review 3 was NO-GO', '  [ Retry ]', '  [ Hold ]', '  [ Close ]'])
+  // The blocked card's line is cut to the width (issue 2086).
+  const at = lines.indexOf('#3850 blocked: review 3 was …')
+  expect(lines.slice(at, at + 4), 'the NEEDS YOU line of #3850 at 29 columns').toEqual(['#3850 blocked: review 3 was …', '  [ Retry ]', '  [ Hold ]', '  [ Close ]'])
 })
 
 // Bug it catches: a button that shares the lead's line below 30 columns (`bakery  paused [ Resume ] p`, 28 columns, at
@@ -2028,8 +2052,8 @@ test('an Actions row is its lead, then each button with its key, spaced; the but
     '  [ Merge the pull request ] g',
     ' ',
   ])
-  // At 30 columns, buttons that fit together share their line.
-  const at = narrow.indexOf('#3850 blocked: review 3 was NO-GO')
+  // At 30 columns, buttons that fit together share their line; the blocked card's line is cut to the width.
+  const at = narrow.indexOf('#3850 blocked: review 3 was N…')
   expect(narrow[at + 1], 'the buttons of #3850 at 30 columns').toBe('  [ Retry ] [ Hold ] [ Close ]')
   // The key is dim text: the mockup's `[ Pause after current ] p`.
   const ui = await mountPane($)
@@ -2044,6 +2068,45 @@ test('an Actions row is its lead, then each button with its key, spaced; the but
   walk(await ui.drawn())
   await ui.unmount()
   expect(after.map(n => typeof n === 'string' ? n : [asText(n), n.props?.dimColor]), 'what follows the button Pause after current').toEqual([[' ', undefined], ['p', true]])
+})
+
+// A block reason of 17 lines with raw markdown, as the one the owner saw in the pane (issue 2086), and a card blocked
+// at its Test step after 12 minutes, whose track the snapshot gives.
+const LONG_REASON = [
+  '**the session made no change**, so there is `nothing` to review. The builder read the issue and stopped.',
+  '', '## What the builder said', '', '- `hooks/units.tsx` already draws the tabs', '- the tests pass as they are',
+  '', '## What to do', '', '1. Read the issue again.', '2. Retry the card, or close it.', '',
+  '> the session ended with no diff', '', '**Run:** 1 of 2', '[the log](https://example.com/log)', 'end of the reason',
+].join('\n')
+const STEP_NAMES = ['Build', 'Review', 'Fix', 'Test', 'Land', 'Push']
+const AT_TEST = { steps: STEP_NAMES.map((name, i) => ({ name, state: i < 3 ? 'done' : i === 3 ? 'failed' : 'todo', sec: i < 3 ? 60 : i === 3 ? 720 : null })), at: 3, label: '', since: ago(12) }
+const BLOCKS = snapshot({
+  needsYou: { waiting: [], blocked: [
+    { card: 'c9-3890', issue: 3890, title: 'Long reason', reason: LONG_REASON, since: ago(20) },
+    { card: 'c9-3891', issue: 3891, title: 'Test failed', reason: 'tests failed: 2 of 40', since: ago(12), track: AT_TEST },
+    { card: 'c9-3892', issue: 3892, title: 'No reason', reason: '', since: ago(5) }] },
+  health: { state: 'running', loop: true, machine: null }, control: { mode: 'run' },
+})
+// Bug it catches: a blocked card under NEEDS YOU drawn with its whole block reason (17 lines, raw `**` and backticks)
+// and its buttons beside or under it one a line; the mockup has one short line, then the buttons together (issue 2086).
+test('a blocked Needs you card is one short line, the step it failed at or its first sentence, with its buttons together on the next', async ($, on) => {
+  world(on, 'main', answer(BLOCKS))
+  await start($, 'main')
+  await key($, '2')
+  const at = (lines: string[], lead: string) => lines.slice(lines.findIndex(l => l.startsWith(lead)), lines.findIndex(l => l.startsWith(lead)) + 2)
+  const wide = await paneLines($, 100)
+  expect(wide.slice(wide.indexOf('NEEDS YOU')), `the NEEDS YOU lines at 100 columns for the snapshot\n${BLOCKS}`).toEqual([
+    'NEEDS YOU',
+    '#3890 blocked: the session made no change, so there is nothing to review.',
+    '  [ Retry ] [ Hold ] [ Close ]',
+    '#3891 blocked failed at Test (step 4 of 6) after 12m',
+    '  [ Retry ] [ Hold ] [ Close ]',
+    '#3892 blocked: no reason recorded',
+    '  [ Retry ] [ Hold ] [ Close ]',
+  ])
+  // At 48 columns the sentence is cut to the width; the buttons stay on the next line.
+  expect(at(await paneLines($, 48), '#3890'), `the long reason's card at 48 columns, reason:\n${LONG_REASON}`).toEqual([
+    '#3890 blocked: the session made no change, so t…', '  [ Retry ] [ Hold ] [ Close ]'])
 })
 
 // Bug it catches: a key that pressed another project's button, or a CONTROLS line for one project only. bakery, the

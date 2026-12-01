@@ -23,6 +23,9 @@ const orderFirst = (w, n) => {
   act(listP(w), 'bulk-order').click();
 };
 const bodies = (w) => w.posts.splice(0).map((p) => p.body);
+// #76 held by you as an issue someone outside the project opened: a hold Order first keeps (it releases only a plain
+// one, issue 2089), so #76 stays held with its pin.
+const heldOutside = (d) => { d.panels.rules.data.open.held.find((x) => x.issue === 76).reasons = [{ kind: 'you', outside: true }]; return d; };
 // An answer that comes only when the test lets it: the change stays out until then.
 const held = (rec) => { let go; const out = new Promise((r) => { go = r; }); return [{ ...rec, text: () => out.then(() => rec.text()) }, go]; };
 
@@ -55,7 +58,7 @@ test('a Move up on the Board after Order first, before the next snapshot, keeps 
 // Order first on held #76 (with #90 open, so #76 is not the newest) sent `control order 21` and dropped #76's pin.
 test('a Move up on the Board after Order first on a held issue keeps that pin', async () => {
   const w = boot();
-  const d = unpinned();
+  const d = heldOutside(unpinned());
   d.panels.rules.data.open.issues.push({ repo: 'sample', issue: 76, title: 'Split the PROD stack', priority: 'P1', labels: ['P1'], created: '2026-11-01T00:00:00Z' });
   d.panels.board.data.open = { issues: [20, 21, 22, 76, 90].map((issue) => ({ issue })) };
   deliver(w, d);
@@ -72,7 +75,7 @@ test('a Move up on the Board after Order first on a held issue keeps that pin', 
 // `control order 76 20 76`, and the host kept the first #76 and released it ahead of #20.
 test('a drag of a held issue pinned by Order first onto the queue puts it where it was dropped, once', async () => {
   const w = boot();
-  const d = unpinned();
+  const d = heldOutside(unpinned());
   d.panels.rules.data.open.issues.push({ repo: 'sample', issue: 76, title: 'Split the PROD stack', priority: 'P1', labels: ['P1'], created: '2026-11-01T00:00:00Z' });
   deliver(w, d);
   w.reply = record({ order: [76] });

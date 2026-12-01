@@ -182,7 +182,7 @@ t_controlread() {
   # jq, counting the record's checks (the one program that reads judgeAlways) and the loop's turns (the cap in force,
   # read once a turn: run()).
   printf '#!/usr/bin/env bash\ncase "$*" in *"judgeAlways | type"*) echo >> "$STUB/checks" ;; *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
-    "$(command -v jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
+    "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/checks"; : > "$STUB/turns"
   # #5's build pauses the loop: the turn after it reads the changed record and picks nothing.
   echo 'echo two >> a.txt; jq -c ".mode = \"pause\"" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"
@@ -201,7 +201,7 @@ t_seatread() {
   # jq, counting the seats worked out (the runs given seatnow's definition), the host's reports read (the runs that
   # take a CLI's models from CLIS's clis), the seats' start checks (missing) and the loop's turns (the cap in force).
   printf '#!/usr/bin/env bash\ncase "$*" in *"def seatnow("*) echo >> "$STUB/seats" ;; *"\\$o.clis["*) echo >> "$STUB/hosts" ;; *"missing(\\$h) // empty"*) echo >> "$STUB/ready" ;; *".cap // \\$d end"*) echo >> "$STUB/turns" ;; esac\nexec %q "$@"\n' \
-    "$(command -v jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
+    "$(type -P jq)" > "$STUB/jq" && chmod +x "$STUB/jq"
   : > "$STUB/seats"; : > "$STUB/hosts"; : > "$STUB/ready"; : > "$STUB/turns"
   # #5's build sets the reviewer: its review runs on the new one.
   echo 'echo two >> a.txt; jq -c ".reviewer = {model: \"x2\", effort: \"low\"}" "'"$C"'" > "$STUB/c.new" && mv "$STUB/c.new" "'"$C"'"' > "$STUB/build"

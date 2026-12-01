@@ -3,7 +3,7 @@
 export type AutoBand = { scope: 'full' | 'narrow' | 'off'; since: string | null; count: number }
 // One line's answer on the /units pane's Actions tab, and the Undo it offers (hooks/actions.ts Act).
 export type PaneAct = { addr: string; id: string; args: string[]; repo: string; label: string; again: string; done: string }
-export type PaneSaid = { text: string; sending?: boolean; undo?: PaneAct | null; lead?: string; section?: string }
+export type PaneSaid = { text: string; sending?: boolean; undo?: PaneAct | null; lead?: string; section?: string; alone?: boolean }
 
 declare module 'claude-code' {
   interface PluginState {

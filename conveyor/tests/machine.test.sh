@@ -286,7 +286,7 @@ t_machinecards() {
   local R=$T/$CASE/race; mkdir -p "$R/alpha/conveyor/state" "$R/bin"; git -C "$R/alpha" init -q -b main || fail "the repo $R/alpha was not made"
   jq -n --arg a "$R/alpha" '{records: [{repo: "alpha", main: $a}]}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   printf '%s\n' '#!/usr/bin/env bash' "[ \"\${2:-}\" != '.records | arrays | .[] | objects | .main | strings' ] || echo conveyor-cards-alpha > '$R/alpha/conveyor/state/cards-folder'" \
-    "exec '$(command -v jq)' \"\$@\"" > "$R/bin/jq"; chmod +x "$R/bin/jq"
+    "exec '$(type -P jq)' \"\$@\"" > "$R/bin/jq"; chmod +x "$R/bin/jq"
   (unset CONVEYOR_CARDS; PATH=$R/bin:$PATH CONVEYOR_MAIN=$R/alpha bash "$SRC/conveyor.sh" check >/dev/null 2>&1) || fail "check in $R/alpha failed"
   [ -d "$R/conveyor-cards-alpha" ] && [ ! -e "$R/conveyor-cards" ] || fail "a command kept its own cards folder after another kept the project's: $(ls "$R")"
   # Bug: a kept-name file that held no name (an empty one) was never replaced, so the project went on choosing: once

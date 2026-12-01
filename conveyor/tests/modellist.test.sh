@@ -256,7 +256,7 @@ missing() { jq -c .missing "$ST/noprice.json" 2>&1; }
 # writes the models half a second later, as on a busy machine. The look runs the check twice (miss, then gaps): one
 # case for each, as the first check failing returns before the second runs.
 pipelook() { # <NOPRICE_CMD>
-  local real; real=$(command -v jq) || fail "no jq"
+  local real; real=$(type -P jq) || fail "no jq"
   setup '[]'; mkdir -p "$T/$CASE/bin"
   # stub: jq that waits before it writes the price check's input ({prices: ...}), so the check has ended by then.
   printf '#!/usr/bin/env bash\ncase "$*" in *"{prices: "*) sleep 0.5;; esac\nexec %q "$@"\n' "$real" > "$T/$CASE/bin/jq" # sleep: the check must have ended before jq writes, and the look offers no hook to wait on

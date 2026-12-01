@@ -1720,7 +1720,7 @@ for f; do
   fi
   case $f in
     conveyor/tests/*.test.sh) [ -n "$cpart" ] || area[$f]=1; continue ;;
-    *.test.sh|*.test.mjs|*.test.ts|*.test.tsx) run[$f]=1; continue ;;
+    *.test.sh|*.test.mjs|*.test.py|*.test.ts|*.test.tsx) run[$f]=1; continue ;;
   esac
   # The Board tests that import a changed module or draw a changed panel, before the rules below can end the pick: a
   # panel's texts and rows are what those tests check (boardtests).

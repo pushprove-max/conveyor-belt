@@ -6,11 +6,15 @@
         "hooks": [
           {
             "type": "command",
-            "command": "CONVEYOR_HOOK=1 CONVEYOR_PIN=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/foreman.sh start --rules-apart"
+            "command": "CONVEYOR_HOOK=1 CONVEYOR_PIN=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/foreman.sh start --rules-apart --state-apart"
           },
           {
             "type": "command",
             "command": "CONVEYOR_HOOK=1 CONVEYOR_PIN=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/foreman.sh rules || true"
+          },
+          {
+            "type": "command",
+            "command": "CONVEYOR_HOOK=1 CONVEYOR_PIN=1 \"${CLAUDE_PLUGIN_ROOT}\"/shim.sh conveyor/foreman/foreman.sh state || true"
           },
           {
             "type": "command",

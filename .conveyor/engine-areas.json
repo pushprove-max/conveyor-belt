@@ -5,6 +5,7 @@
 {"outside": "conveyor/tools/closure.sh"}
 {"outside": "conveyor/tests/speed/"}
 {"outside": "conveyor/unit/"}
+{"outside": "conveyor/bench/swe_harness.test.py"}
 {"area": "core", "tests": "all"}
 {"area": "core", "file": "conveyor/conveyor.sh"}
 {"area": "core", "file": "conveyor/conveyor.slowest"}
@@ -24,6 +25,8 @@
 {"area": "base", "why": "every case runs through these: the dispatcher sources portable.sh and paths.sh before any other engine file, and every case's main is made from the test pack, rules and hooks; a change to paths.sh's functions alone runs the case files that name them or their callers (test-changed.sh callersof)"}
 {"area": "wait", "test": "wait.test.sh"}
 {"area": "herehead", "test": "herehead.test.sh"}
+{"area": "setupspawn", "test": "setupspawn.test.sh"}
+{"area": "setupspawn", "why": "tests/lib.sh's setup and fixture, what these cases test, are in core (every case runs through them); this area names the case file so a change to it alone runs it"}
 {"area": "herehead", "why": "paths.sh's RAN and tests/lib.sh's CONVEYOR_HERE_HEAD, what these cases test, are in base and core (every case runs through them); this area names the case file so a change to it alone runs it"}
 {"area": "wait", "why":"wait.sh, what these cases test, is in core (every case waits through it); this area names the case file so a change to it alone runs it"}
 {"area": "slots", "test": "slots.test.sh"}
@@ -505,6 +508,8 @@
 {"area": "testrun", "test": "testfiles.test.sh"}
 {"area": "testrun", "test": "testcache.test.sh"}
 {"area": "testrun", "test": "testcacheleft.test.sh"}
+{"area": "testrun", "test": "testcachedeps.test.sh"}
+{"area": "testrun", "test": "testcachedigest.test.sh"}
 {"area": "testrun", "test": "mutidle.test.sh"}
 {"area": "testrun", "test": "testpaths.test.sh"}
 {"area": "testrun", "test": "testlist.test.sh"}
@@ -518,6 +523,8 @@
 {"area": "testrun", "file": "conveyor/lib/testcache.sh"}
 {"area": "testrun", "file": "conveyor/lib/testlines.sh"}
 {"area": "testrun", "file": "conveyor/jq/linkslive.jq"}
+{"area": "depstrace", "test": "testcachedeps.test.sh"}
+{"area": "depstrace", "file": "conveyor/tools/libconveyor_deps.c"}
 {"area": "testrun", "file": "conveyor/jq/ranlines.jq"}
 {"area": "testrun", "file": "conveyor/lib/mainred.sh"}
 {"area": "testrun", "file": "conveyor/lib/redfix.sh"}

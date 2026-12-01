@@ -260,9 +260,10 @@ A word wider than the pane breaks between whole characters.
   With an open follow-up, the follow-ups figures of the `/units` head show on a line of their own under the band
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The tabs**, under the count band: `Board` and `Actions`. The pane opens on Board in each session. Click a tab, or
-  press `1` (Board) or `2` (Actions) while the pane has the focus. When cards need you, the Actions tab shows how
-  many: `Actions · 2 need you`. When the two tabs do not fit on one line, each goes on a line of its own. Board shows
-  the parts below. Actions shows the [Actions tab](#the-actions-tab).
+  press `1` (Board) or `2` (Actions) while the pane has the focus. Each tab has its key after it in dim text. When
+  cards need you, the Actions tab shows how many: `Actions · 1 needs you`, `Actions · 2 need you`. When the two tabs
+  do not fit on one line, each goes on a line of its own. Board shows the parts below. Actions shows the
+  [Actions tab](#the-actions-tab).
 - **The status line**: the Foreman's state (`Foreman listening`, or `Foreman not listening` with the reason), a loop
   that is not picking (`shop paused`), and on the right `! 2 plugin problems` when the Foreman noted some.
 - **`[ Machine details ]`**: closed at first. Click it, or press `m` while the pane has the focus, to open or close it.
@@ -340,7 +341,27 @@ The pane and `/units` write times of day in the form that the Board's **Time** s
 
 ### The Actions tab
 
-The Actions tab has the actions of the Board's Overview, in three parts:
+The Actions tab has the actions of the Board's Overview, in three parts. A blank line comes before the title of each
+part:
+
+```
+[ Board ] 1  Actions · 2 need you  2
+
+CONTROLS
+bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s
+every project [ Pause all projects ] a
+
+PUSH AND TESTS · bookstore
+2 landed, not pushed [ Push landed ] l [ Push now ] n
+full test suite [ Run full test suite ] t passed 2h 0m ago
+pull request #2011 · 2 [ Merge the pull request ] g
+
+NEEDS YOU
+#2012 waits for your yes: Fast lane [ Approve ] [ Decline ]
+  a condition or a reason: on the Board
+#2006 blocked failed at Test (step 4 of 6) after 12m
+  [ Retry ] [ Hold ] [ Close ]
+```
 
 - **CONTROLS**: one line for each project of the host file, with its state. The buttons follow the project's
   control mode, as on the Board. A project set to run has `[ Pause after current ]` and `[ Stop now: requeue 3 ]`,
@@ -352,15 +373,25 @@ The Actions tab has the actions of the Board's Overview, in three parts:
   `[ Push landed ]` and `[ Push now ]` when the count is above 0. Then `[ Run full test suite ]` with the last result
   of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
-- **NEEDS YOU**: one line for each card that needs you, with the buttons the Board gives it. A blocked card has
+- **NEEDS YOU**: each card that needs you, with the buttons the Board gives it. A blocked card has
   `[ Retry ]`, `[ Retry fresh ]` (a split part that waits on no other part), `[ Fix ]` (when Conveyor has a fix for
   its reason), `[ Hold ]` and `[ Close ]`. A landed card whose push failed has no buttons: Conveyor pushes it again.
   A visible change has `[ Approve ]` and `[ Decline ]`. To add a condition or a reason, use the Board. A held
   pipeline change has `[ Queue ]` and `[ Close ]`.
 
-A line starts with its text, then its buttons. A button of the line with a key has the key after it in dim text, for
-example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space comes between
-the parts:
+A blocked card under NEEDS YOU is one short line, then its buttons together on the next line, indented. The line
+names the step the card failed at and how long that step ran, when the snapshot gives them. Else it has the first
+sentence of the block reason, with no markdown marks. The line is cut at the pane's width. The whole reason is on the
+Board:
+
+```
+#2006 blocked failed at Test (step 4 of 6) after 12m
+  [ Retry ] [ Hold ] [ Close ]
+```
+
+Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
+text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space
+comes between the parts:
 
 ```
 bookstore  running [ Pause after current ] p [ Stop now: requeue 1 ] s

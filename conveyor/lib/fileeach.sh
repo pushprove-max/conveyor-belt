@@ -59,7 +59,7 @@
 # limits, fast stop and end; a run of a list's `fail` lines (one) runs each file alone with the command it is given.
 fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]
   local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc=''
-  local -A job=()
+  local -A job=() wp=() wi=() wt=() wl=() wd=() # wp to wd: fe_pool's workers, still read by fe_halt after it returns
   local -a fs=("${@:6}") ex=() fn=() fsec=()
   echo "TESTRUN files=${#fs[@]}" >> "$l"
   [ "$1" != side ] || [ "${CONVEYOR_TEST_FAILFAST:-}" != 1 ] || fast=1
@@ -70,8 +70,10 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
   [ -z "$fast" ] || [ -z "$sl" ] || { red=$(cd "$o" && pwd -P) || exit 1; rm -f "$red"/*.red; }
   # The end of file <pid>'s run, its exit <x> (K: it was ended with the run; N: the first failure ended it), for
   # fe_shown: its process logged it. A failure of a fast run is its first failure (ff), not a file logged not started (TESTRUN host).
+  # <pid> a pool worker (fe_stop, fe_halt ended it): fp_stopped reads the file's end, or its output so far, from it.
   fe_ended() { # <pid> <x>
-    local k=${job[$1]}; ex[k]=$2; unset "job[$1]"
+    local k=${job[$1]} w; ex[k]=$2; unset "job[$1]"
+    [ -z "$pc" ] || for w in "${!wp[@]}"; do [ "${wp[$w]}" != "$1" ] || ! fp_stopped "$w" || return 0; done
     [ -z "$fast" ] || [ "$2" = 0 ] || [ "$2" = K ] || [ "$2" = N ] || grep -qsF "TESTRUN host"$'\t'"${fs[k - 1]}"$'\t' "${l%/*}"/* || ff=1
   }
   # The first failure of a fast run: each file still running is ended (its own trap ends its group) and, as each
@@ -81,8 +83,8 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     for q in "${!job[@]}"; do if [ -n "$red" ] && [ -e "$red/${job[$q]}.red" ]; then kept[$q]=1; else kill -TERM "$q" 2>/dev/null; fi; done
     for q in "${!job[@]}"; do
       k=${job[$q]}; wait "$q"; x=$?
-      [ -n "${kept[$q]:-}" ] || [ "$x" != 143 ] || { x=N; echo "-- notrun ${fs[k - 1]}" >> "$l"; }
-      fe_ended "$q" "$x"
+      [ -n "${kept[$q]:-}" ] || [ "$x" != 143 ] || x=N
+      fe_ended "$q" "$x"; [ "${ex[k]}" != N ] || echo "-- notrun ${fs[k - 1]}" >> "$l" # a pool file's late end line is its end (fe_ended)
     done
     for ((k = 1; k <= ${#fs[@]}; k++)); do
       [ -z "${fn[k]+x}" ] && [ -z "${ex[k]+x}" ] || continue
@@ -185,18 +187,35 @@ fe_end() {
 # output says so. Either worker is gone, so the next file starts a new one. Once every file has ended, or the run
 # stops at its first failure (fe_halt ends each busy worker), each idle worker is ended.
 fe_pool() {
-  local -A wp=() wi=() wt=() wl=() wd=()
   local k q e i=0 nw=0 max=${CONVEYOR_TEST_POOLMAX:-0}
   trap '' PIPE # a write to a worker that just ended fails, and the next read sees it ended
+  # Worker <k>'s output of its file, up to its end line (line <b>; else all of it), but its `== <file>`: the file's own.
+  fp_cut() { # <k> [b]
+    local w=$1 j=${wi[$1]} b=${2:-}
+    [ -n "$b" ] || b=$(awk 'END { print NR + 1 }' "$o/w$w.out")
+    awk -v a="${wl[$w]}" -v b="$b" -v f="${fs[j - 1]}" 'NR > a && NR < b && $0 != "== " f' "$o/w$w.out" > "$o/$j"
+  }
   # Worker <k>'s file ended, its exit <x>: 0 or 1 by its end line (on line <b>), 124 past its limit, D its worker ended.
   fp_done() { # <k> <x> [b]
     local w=$1 x=$2 j=${wi[$1]} b=${3:-}
     [ -n "$b" ] || b=$(awk 'END { print NR + 1 }' "$o/w$w.out")
-    awk -v a="${wl[$w]}" -v b="$b" -v f="${fs[j - 1]}" 'NR > a && NR < b && $0 != "== " f' "$o/w$w.out" > "$o/$j"
+    fp_cut "$w" "$b"
     [ "$x" != D ] || { echo "conveyor: the pool worker ended while it ran ${fs[j - 1]}, so the file failed"; x=1; } >> "$o/$j"
     case $x in 0) echo "-- ok ${fs[j - 1]}" ;; 124) echo "-- timeout ${fs[j - 1]}" ;; *) echo "-- FAIL ${fs[j - 1]}" ;; esac >> "$l"
     wl[$w]=$b; wi[$w]=''; unset "job[${wp[$w]}]"; ex[j]=$x
     [ -z "$fast" ] || [ "$x" = 0 ] || ff=1
+  }
+  # Worker <k>'s end line of its file, as `<line> <exit 0|1>`; nothing while it has none.
+  fp_end() { # <k>
+    awk -v a="${wl[$1]}" -v f="${fs[wi[$1] - 1]}" 'NR > a && ($0 == "-- ok " f || $0 == "-- FAIL " f) { print NR, ($2 == "ok" ? 0 : 1); exit }' "$o/w$1.out"
+  }
+  # Worker <k>, its file not yet ended, was ended by the run (fe_ended): an end line it wrote after the run's last read
+  # of it (fp_read) ends the file as that read would have (fp_done: logged, its exit), and is true; else the
+  # worker's output so far is the file's (fp_cut).
+  fp_stopped() { # <k>
+    local e; e=$(fp_end "$1")
+    [ -n "$e" ] || { fp_cut "$1"; return 1; }
+    fp_done "$1" "${e#* }" "${e% *}"
   }
   # Worker <k> is ended (with TERM: kill), waited for and forgotten.
   fp_drop() { # <k> [kill]
@@ -210,8 +229,8 @@ fe_pool() {
     local w e
     for w in "${!wp[@]}"; do
       [ -n "${wi[$w]}" ] || { kill -0 "${wp[$w]}" 2>/dev/null || fp_drop "$w"; continue; }
-      e=$(awk -v a="${wl[$w]}" -v f="${fs[wi[$w] - 1]}" 'NR > a && ($0 == "-- ok " f || $0 == "-- FAIL " f) { print NR, $2; exit }' "$o/w$w.out")
-      if [ -n "$e" ]; then fp_done "$w" "$([ "${e#* }" = ok ] && echo 0 || echo 1)" "${e% *}"
+      e=$(fp_end "$w")
+      if [ -n "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
       elif ! kill -0 "${wp[$w]}" 2>/dev/null; then fp_done "$w" D; fp_drop "$w"
       elif [ "${wt[$w]}" != 0 ] && [ "$EPOCHSECONDS" -ge "${wt[$w]}" ]; then fp_done "$w" 124; fp_drop "$w" kill
       fi

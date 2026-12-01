@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases: the Bash builtins for Linux test runs (tools/sh-accel/): the loader that compiles and enables them,
-# load.sh, and the builtins subreaper and stdb_rpc (conveyor_builtins.c). Linux only, with gcc: elsewhere the loader
-# loads nothing, which t_shaccelload checks on any host.
+# load.sh, and the builtins subreaper, stdb_rpc and jq (conveyor_builtins.c). Linux only, with gcc (and, for jq,
+# /usr/bin/jq and its libjq.so.1): elsewhere the loader loads nothing, which t_shaccelload checks on any host.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -199,4 +199,196 @@ t_shaccelrpc() {
   grep -q 'closed the connection before its exit code' "$d/res" && grep -qx 'noexit=1' "$d/res" || fail "stdb_rpc with a daemon that ends with no exit code did not fail with 1: $(cat "$d/res")"
   grep -q 'unknown type 0x5a' "$d/res" && grep -qx 'badtype=1' "$d/res" || fail "stdb_rpc with a daemon frame of type Z did not fail with 1: $(cat "$d/res")"
   grep -q "could not connect to $d/none" "$d/res" && grep -qx 'nosock=1' "$d/res" || fail "stdb_rpc with no socket at $d/none did not fail with 1: $(cat "$d/res")"
+}
+
+# The calls of t_shacceljq that the builtin runs itself, one a line: the words after `jq`, as bash reads them.
+shaccel_jq_cases() {
+  cat << 'EOF'
+. < in.json
+-c . < in.json
+-r .c < in.json
+-j '.c, .a' < in.json
+-S . < unsorted.json
+-cS . < unsorted.json
+-s -c . < in.json
+-sc 'map(.a)' < in.json
+-n '1 + 1'
+-rn '"a\u0000b"'
+-e '.b[1]' < one.json
+-e .a < one.json
+-e empty < in.json
+-e '.b[0], .b[1]' < one.json
+-en false
+-R . < raw.txt
+-Rs . < raw.txt
+-Rr . < raw.txt
+-Rnc '[inputs]' < raw.txt
+-f prog.jq < in.json
+-cf prog.jq in.json
+--arg x v -n '$x'
+--arg x 1 --arg x 2 -n '$x'
+--argjson x '{"k":[1]}' -nc '$x'
+--slurpfile s in.json -nc '$s'
+--rawfile r raw.txt -n '$r'
+--slurpfile s bad.json -n '$s'
+--rawfile r nofile.txt -n '$r'
+--slurpfile s nofile.json --slurpfile s bad.json -n 1
+-nc '$ARGS' --args a 'b c'
+-nc --arg k v '$ARGS' --args a -- -x
+-c -- . in.json
+. < bad.json
+-c . in.json bad.json
+-e . < bad.json
+.a.b < in.json
+.a.b in.json
+'.a |' < in.json
+-e '.a |' < in.json
+. nofile.json
+-n '"bye\n" | halt_error(1)'
+-n '{"a":1} | halt_error'
+-n halt
+-n 'error({"x":1})'
+-n 'error(null)'
+-n input < empty.json
+-c 'debug | stderr | .a' < in.json
+-nc '[limit(1; inputs)]' < in.json
+EOF
+}
+
+# The calls of t_shacceljq that the builtin gives to the jq on PATH: another flag, a flag with a bad or missing
+# argument, no filter, a filter that reads the environment, a -f file that is not a regular file. A --slurpfile,
+# --rawfile or -f file from a process substitution is read only by the jq that runs the call.
+shaccel_jq_delegated() {
+  cat << 'EOF'
+--tab . < one.json
+--indent 1 . < one.json
+-C . < one.json
+-a -n '"é"'
+--raw-output .c < one.json
+--jsonargs -nc '$ARGS' 1 '{"a":2}'
+--argjson x '{' -n '$x'
+--slurpfile s <(echo 1 2) -nc '[$s, $ENV.SHACCEL_X]'
+--rawfile r <(echo hi) -nc '[$r, env.SHACCEL_X]'
+--slurpfile s <(echo 3) --argjson x '{' -nc '$s'
+-nc -f <(echo '[1]')
+-n --arg x
+-c < one.json
+-n '$ENV.SHACCEL_X'
+-n 'env.SHACCEL_X'
+EOF
+}
+
+# Bugs caught: the jq builtin's stdout, stderr or exit code is not the system jq's for a flag it runs (-r -c -n -e -s
+# -R -j -S -f, --arg, --argjson, --slurpfile, --rawfile, --args, --), for invalid JSON input, a runtime or compile
+# error, a file it cannot open, halt and halt_error, or -e's codes; a filter run a second time, from the cache of
+# compiled filters, gives another answer (a halt or an input left from the run before); a filter dropped from the full
+# cache breaks a later run; a call with another flag or that reads the environment does not give what the system jq
+# gives; -S does not sort keys (unsorted.json's are not sorted); a --slurpfile, --rawfile or -f pipe is read by the
+# builtin before it gives the call to the jq on PATH, which then reads it empty. Each call runs in a shell with the builtins and in one without, and the files are compared. The calls the
+# builtin runs itself run under `ulimit -u 1`, so a call it gave to /usr/bin/jq instead fails to fork and fails the
+# compare (as root the limit does not hold, and the compare then shows only that the answers are the same).
+t_shacceljq() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh run list p n c f out
+  mkdir -p "$d/o" || fail "the fixture could not be made"
+  printf '{"a":1,"b":[true,null],"c":"x\\ty"}\n{"a":2,"b":[false]}\n' > "$d/in.json" \
+    && printf '{"a":0,"b":[1,null]}\n' > "$d/one.json" && printf '{"a":1} {' > "$d/bad.json" \
+    && printf 'line 1\nline 2\n' > "$d/raw.txt" && printf '.a\n' > "$d/prog.jq" && : > "$d/empty.json" \
+    && printf '{"b":{"d":1,"c":[{"z":0,"y":2}]},"a":null}\n' > "$d/unsorted.json" \
+    && shaccel_jq_cases > "$d/supported" && shaccel_jq_delegated > "$d/delegated" || fail "the fixture could not be made"
+  # $1: r (the system jq), b (the builtin, with no fork allowed) or d (the builtin); $2: the folder; $3: load.sh; $4:
+  # the list of calls. With the builtin, each call runs twice: the second run takes the filter from the cache.
+  # shellcheck disable=SC2016 # the child shell's script
+  run='cd "$2" || exit 9; n=0
+    if [ "$1" != r ]; then . "$3"; [ "$(type -t jq)" = builtin ] || exit 8; fi
+    if [ "$1" = b ]; then ulimit -u 1 || exit 7; fi
+    while IFS= read -r c; do n=$((n + 1))
+      eval "jq $c" > "o/$1$4$n" 2> "o/$1$4$n.err"; echo $? > "o/$1$4$n.rc"
+      [ "$1" = r ] || { eval "jq $c" > "o/$1$4$n.2" 2> "o/$1$4$n.2.err"; echo $? > "o/$1$4$n.2.rc"; }
+    done < "$4"
+    if [ "$1" = b ]; then for i in {1..200} {1..200}; do jq -n "$i + 0"; done > o/lru 2>&1; fi'
+  for p in "r supported" "r delegated" "b supported" "d delegated"; do
+    shaccel_env PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache SHACCEL_X=set bash -c "$run" _ "${p% *}" "$d" "$L" "${p#* }" \
+      < /dev/null > "$d/o/run-${p/ /}" 2>&1 || fail "the run '$p' exited $?: $(cat "$d/o/run-${p/ /}")"
+  done
+  for list in supported delegated; do
+    [ "$list" = supported ] && p=b || p=d
+    n=0
+    while IFS= read -r c; do
+      n=$((n + 1))
+      for f in "" .2; do
+        for out in "" .err .rc; do
+          cmp -s "$d/o/r$list$n$out" "$d/o/$p$list$n$f$out" \
+            || fail "jq $c, run ${f:-.1} with the builtin: its ${out:-.out} is not /usr/bin/jq's: want: $(head -c 400 "$d/o/r$list$n$out"); got: $(head -c 400 "$d/o/$p$list$n$f$out")"
+        done
+      done
+    done < "$d/$list"
+  done
+  [ "$(cat "$d/o/lru")" = "$(printf '%s\n' {1..200} {1..200})" ] \
+    || fail "jq -n '\$i + 0' for i 1 to 200, twice, over the 128 filters the cache keeps: not each i: $(head -c 400 "$d/o/lru")"
+}
+
+# Bugs caught: the jq builtin runs in place of a jq shim that a test puts earlier on PATH, by a PATH=... on the call or
+# by an exported PATH; the shim does not get the call's own variables (FOO=a), its args or its exit code; with
+# /usr/bin first on PATH again, the call does not run in the builtin (under `ulimit -u 1`, a call given to a jq on
+# PATH fails to fork; as root the limit does not hold).
+t_shacceljqshim() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out
+  # stub: the jq a test puts earlier on PATH; it says that it ran, with FOO and its args
+  mkdir -p "$d/shim" && printf '#!/bin/sh\necho "shim FOO=$FOO $*"; exit 3\n' > "$d/shim/jq" && chmod +x "$d/shim/jq" \
+    || fail "the fixture could not be made"
+  out=$(shaccel_env PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; [ "$(type -t jq)" = builtin ] || exit 9
+    FOO=a PATH=$2:$PATH jq -n 1; echo "rc=$?"
+    export PATH=$2:$PATH; jq -cn "[1]"; echo "rc=$?"
+    ulimit -u 1; PATH=/usr/bin:$PATH jq -cn "[2]"; echo "rc=$?"' _ "$L" "$d/shim" 2>&1)
+  [ "$out" = "shim FOO=a -n 1
+rc=3
+shim FOO= -cn [1]
+rc=3
+[2]
+rc=0" ] || fail "with the builtin loaded: FOO=a PATH=$d/shim:\$PATH jq -n 1, then jq -cn [1] after export PATH=$d/shim:\$PATH, then PATH=/usr/bin:\$PATH jq -cn [2] under ulimit -u 1: not the shim twice (its FOO, args and exit 3), then the builtin: $out"
+}
+
+# Bugs caught: the jq builtin compiles a filter again on each call (no cache), or drops the oldest filter, not the
+# least recently used one, from the full cache of 128. The log of CONVEYOR_SH_ACCEL_JQ_LOG names each compile and drop.
+t_shacceljqcache() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out want
+  mkdir -p "$d" || fail "the fixture could not be made"
+  out=$(shaccel_env PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache CONVEYOR_SH_ACCEL_JQ_LOG="$d/log" bash -c '. "$1"
+    [ "$(type -t jq)" = builtin ] || exit 9
+    for i in {1..128}; do jq -n "$i + 0"; done; jq -n "1 + 0"; jq -n null; jq -n "1 + 0"; jq -n "2 + 0"' _ "$L" 2>&1) \
+    || fail "the run exited $?: $out"
+  want=$(printf 'compile %s + 0\n' {1..128}; printf '%s\n' 'compile null' 'drop 2 + 0' 'compile 2 + 0' 'drop 3 + 0')
+  [ "$(cat "$d/log")" = "$want" ] && [ "$out" = "$(printf '%s\n' {1..128} 1 null 1 2)" ] \
+    || fail "jq -n '\$i + 0' for i 1 to 128, then '1 + 0', null, '1 + 0', '2 + 0': not one compile each and the least recently used dropped: log: $(tail -n 6 "$d/log"); out: $(tail -n 5 <<< "$out")"
+}
+
+# Bug caught: a filter that stops before the end of a named input file (first(inputs)) leaves the file open in the
+# shell, one more open file each call. A run that reads to the end must not close a file twice.
+t_shacceljqclose() {
+  shaccel_host && [ -x /usr/bin/jq ] || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out
+  mkdir -p "$d" && printf '{"a":1}\n{"a":2}\n' > "$d/two.json" || fail "the fixture could not be made"
+  out=$(shaccel_env PATH=/usr/bin:$PATH XDG_CACHE_HOME=$T/shaccel-cache CONVEYOR_SH_ACCEL_JQ_LOG="$d/log" bash -c '. "$1"
+    [ "$(type -t jq)" = builtin ] || exit 9
+    jq -nc "first(inputs)" "$2" "$2"; jq -nc "[inputs]" "$2"
+    for f in /proc/$$/fd/*; do [ "$(readlink "$f")" != "$2" ] || echo "open: $f"; done' _ "$L" "$d/two.json" 2>&1)
+  [ "$out" = '{"a":1}
+[{"a":1},{"a":2}]' ] && [ "$(wc -l < "$d/log")" = 2 ] \
+    || fail "with the builtin: jq -nc 'first(inputs)' with $d/two.json named twice, then jq -nc '[inputs]' on it: not both results, run in the builtin (log: $(cat "$d/log" 2>&1)), with the file closed after: $out"
+}
+
+# Bug caught: on a host where libjq.so.1 does not open, load.sh fails, says so, or leaves out the other builtins,
+# here or in a child bash; or jq stays a builtin that cannot run. An empty libjq.so.1 first on LD_LIBRARY_PATH is
+# one that dlopen cannot open.
+t_shacceljqnolib() {
+  shaccel_host || return 0
+  local d=$T/$CASE L=$SRC/tools/sh-accel/load.sh out
+  mkdir -p "$d/lib" && : > "$d/lib/libjq.so.1" || fail "the fixture could not be made"
+  out=$(shaccel_env LD_LIBRARY_PATH=$d/lib XDG_CACHE_HOME=$T/shaccel-cache bash -c '. "$1"; echo "rc=$? $(type -t subreaper stdb_rpc jq | tr "\n" ,)"
+    bash -c "type -t stdb_rpc jq | tr \"\n\" ,"' _ "$L" 2>&1)
+  [ "$out" = "rc=0 builtin,builtin,file,
+builtin,file," ] || fail "sourced with an empty libjq.so.1 first on LD_LIBRARY_PATH, load.sh did not load subreaper and stdb_rpc with no message and leave jq to PATH, here and in a child bash: $out"
 }

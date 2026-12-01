@@ -44,6 +44,11 @@
 # start --rules-apart: the start without rules.md (see rules); the plugin's hook passes it. An engine from before the
 #   rules hook ignores it and puts rules.md before the rest when the whole fits, or a Read line in its place when it does
 #   not; a start without it here puts rules.md after the rest, cut to what the limit leaves.
+# start --state-apart: the start without state.md (see state); the plugin's hook passes it. A start without it (a
+#   plugin from before the state hook) keeps state.md in the start, as above.
+# state (SessionStart, a hook of its own): in the Foreman session only, once start has ended (so after its archive),
+#   $FD/state.md under STATE_LIMIT, cut at a whole line with a Read line when it is longer, with the over-cap warning
+#   and a line "# Note: <k> open item(s) are older than 7 days: <their dates>" (state_old); any other session gets nothing.
 # rules (SessionStart, a hook of its own): in the Foreman session only, this project's $FD/rules.md, under RULES_LIMIT, cut at
 #   a whole line with a Read line when it is longer; any other session gets nothing. claim prints it in a session already running.
 #   A session that was the Foreman and no longer is gets one line saying so, once, shown to the owner (systemMessage).
@@ -81,14 +86,14 @@
 #   keeps and what shows it. `ask <repo> note ...` names it in one line (conveyor.sh has no note command).
 set -uo pipefail
 case ${1:-} in
-  setup | launch | start | rules | words | live | filing | filed | off | procedures) ;;
+  setup | launch | start | rules | state | words | live | filing | filed | off | procedures) ;;
   claim) [ $# = 2 ] && [[ $2 =~ ^[A-Za-z0-9-]+$ ]] || { echo "usage: foreman.sh claim <session id>" >&2; exit 2; } ;;
   ask) [ $# -ge 3 ] && [[ $2 =~ ^[A-Za-z0-9._-]+$ ]] || { echo "usage: foreman.sh ask <repo> <command> [<argument>...]" >&2; exit 2; }; [ "$3" != note ] || { echo "foreman: ask: conveyor.sh has no note command; run foreman.sh note <card> [--ask] <what you do about it>" >&2; exit 2; } ;;
   note) shift; exec bash "$(dirname "${BASH_SOURCE[0]}")/note.sh" "$@" ;;
-  *) echo "usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | words | live | filing | filed | procedures" >&2; exit 2 ;;
+  *) echo "usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | filing | filed | procedures" >&2; exit 2 ;;
 esac
 # A hook's input, and the session it names.
-case $1 in start | rules | words | filing | filed) IN=$(cat); SID=$(jq -r '.session_id // empty | strings' <<<"$IN" 2>/dev/null) ;; esac
+case $1 in start | rules | state | words | filing | filed) IN=$(cat); SID=$(jq -r '.session_id // empty | strings' <<<"$IN" 2>/dev/null) ;; esac
 # words: every prompt of every session comes here, so a session with no valid id ends before anything more is read, and
 # so does an ordinary prompt from a folder with no .conveyor/project.json in its checkout (a worktree of a Conveyor
 # project passes this, and words() stops it, as it stops any session outside the main checkout); the rest runs in the
@@ -117,12 +122,14 @@ case $1 in
     || { [ "$1" = filed ] && [ -n "$SID" ] && K="$SID"$'\t'"$FD"$'\t'"$TID" awk -F'\t' '($1 FS $2 FS $3) == ENVIRON["K"] { f = 1 } END { exit !f }' "$SF/in" 2>/dev/null; } || exit 0 ;;
 esac
 MAIN=${CONVEYOR_MAIN:-$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null | sed 's|/\.git$||')}
-CAP=5000 LIVE_CAP=1500 CTX_LIMIT=9000 RULES_LIMIT=9000
+CAP=8000 LIVE_CAP=1500 CTX_LIMIT=9000 RULES_LIMIT=9000
 # What the words hook adds around the claim (words()), in bytes: its two lines, the title, the \ JSON puts before each
 # newline. claim_cmd leaves it room (CLAIM_ADD), and the claim's lines, measured (bug: a guess cut the saved state).
 WORDS_ADD=300
-# --rules-apart: the start's caller sends rules.md by the rules hook, so the start leaves it out (context).
-RULES_APART=; [ "$1" = start ] && [ "${2:-}" = --rules-apart ] && RULES_APART=1
+# --rules-apart: the start's caller sends rules.md by the rules hook, so the start leaves it out (context); likewise
+# --state-apart and state.md, sent by the state hook.
+RULES_APART='' STATE_APART=''
+if [ "$1" = start ]; then for a in "${@:2}"; do case $a in --rules-apart) RULES_APART=1 ;; --state-apart) STATE_APART=1 ;; esac; done; fi
 
 setup() {
   local n pin pct
@@ -428,7 +435,8 @@ off() {
 # the room the others leave; when auto's rules and the standing kinds leave them none, or (without --rules-apart) when
 # that lets more state and rules fit, those go to $FD/start-rest.md, and a line to Read it stands for them.
 # This project's rules.md is not part of it when the start is called with --rules-apart (the plugin's hooks.json does):
-# the SessionStart hook `rules` sends it in an output of its own. A call without it (a claim in a running session, which
+# the SessionStart hook `rules` sends it in an output of its own. So does the hook `state` with state.md when the start
+# is called with --state-apart (as the plugin's hooks.json does): then neither the state nor its Read line is here. A call without it (a claim in a running session, which
 # no SessionStart follows, or a plugin from before the rules hook) gets rules.md after the rest, cut to what the limit
 # leaves, and its state and rules come before the rest. When the whole is over the limit, state.md is swapped for a line
 # that tells the Foreman to Read the file; when the fixed text and the rest alone leave no room for the owner rules, a
@@ -442,14 +450,15 @@ context() {
   # mid keeps the blank line context_mid ends with, which comes before the live summary.
   head=$lw${lw:+$'\n'}$(context_head) mid=$(context_mid; printf x); mid=${mid%x}
   # The lines that may stand for the state and owner rules below, which the room keeps space for; after head's archive.
-  stl=$(context_state_warn; context_read "$FD/state.md")
+  # With --state-apart the state hook (state) sends state.md and its warning, so neither is here.
+  stl=''; [ -n "$STATE_APART" ] || stl=$(context_state_warn; context_read "$FD/state.md")
   [ "$own" = 0 ] || rdl="# $FHERE/owner-rules.md$([ ! -s "$FD/rules.md" ] || echo " and $FD/rules.md") did not fit in this start (Claude Code cuts a start over 10,000 characters): Read $([ -s "$FD/rules.md" ] && echo both || echo it) now, before you act."
   # Without --rules-apart, what the state and rules need beyond those lines, best first (tiers): state, owner rules and
   # rules.md; state and owner rules; owner rules. The live summary gets what the rest, those lines and the best tier that
   # fits (res; ctx_tier <bytes> gives its place) leave, up to LIVE_CAP, less the shortest notes list (context_notes 0) and
   # live()'s cut line (lcut), printed at any cap. If under 0, or if a better tier then fits, auto's rules and the standing
   # kinds go to start-rest.md, named by a Read line. Bug: a start over the limit, or the state or rules.md swapped or cut.
-  st=$(context_state); [ -n "$RULES_APART" ] || { i=$(($([ -z "$st" ] && echo 0 || printf '%s\n' "$st" | wc -c) - $(printf '%s\n%s\n\n' "$stl" "$rdl" | wc -c))); tiers="$((i + $(rules_text "$CTX_LIMIT" | wc -c))) $((i + own))"; [ "$own" = 0 ] || tiers+=" $((own - ${#rdl} - 2))"; }
+  st=''; [ -n "$STATE_APART" ] || st=$(context_state); [ -n "$RULES_APART" ] || { i=$(($([ -z "$st" ] && echo 0 || printf '%s\n' "$st" | wc -c) - $(printf '%s\n%s\n\n' "$stl" "$rdl" | wc -c))); tiers="$((i + $(rules_text "$CTX_LIMIT" | wc -c))) $((i + own))"; [ "$own" = 0 ] || tiers+=" $((own - ${#rdl} - 2))"; }
   ctx_tier() { local t n=0; for t in $tiers; do [ "$t" -le "$1" ] && break; n=$((n + 1)); done; echo "$n"; }
   lcut="[live summary cut at $LIVE_CAP bytes]"; lcut=$((${#lcut} + 1)); ctx_room() { room=$((CTX_LIMIT - $(printf '%s\n%s%s\n%s\n\n' "$head" "$mid" "$stl" "$rdl" | wc -c))) cap=$((room - $(context_notes 0 | wc -c) - 1 - lcut)); }
   mrd=$(printf '\n# %s (auto'"'"'s rules and the standing kinds of routine yes) did not fit in this start (Claude Code cuts a start over 10,000 characters): Read it now, before you act.\n\nx' "$FD/start-rest.md"); mrd=${mrd%x}
@@ -498,7 +507,7 @@ context_head() {
 $plug
 # Check status with conveyor.sh foreman status, not your own snapshot reads. Run a command that ends in under 2 minutes in the foreground, several checks in one command; start a background command only for a long run. Read an image (a screenshot, a GIF frame) only when the owner asks or a check needs it.
 # To be woken when a card's issue lands, append its number to $FD/await-<project>.txt (append only; -<n> ends a wait); not for a batch, which the idle wake ("Conveyor is idle") awaits.
-# Your saved state is $s: keep it current, its open lines under $CAP bytes; begin the line of a finished item with "- DONE" to archive it at the next start.
+# Your saved state is $s: keep it current, its open lines under $CAP bytes; begin the line of a finished item with "- DONE" to archive it at the next stop.
 EOF
   # An empty state.md still runs archive: only archive reports a late write kept beside it.
   [ ! -e "$s" ] || err=$(python3 -I "$FHERE/archive.py" "$s" 2>&1) \
@@ -577,28 +586,7 @@ context_mid() {
   echo
 }
 
-# context_state_warn: the warning for a saved state over its cap; nothing for one that fits. A start that swaps the
-# state for a Read line keeps it.
-context_state_warn() {
-  local n
-  [ -s "$FD/state.md" ] || return 0
-  n=$(p_stat "$FD/state.md" | cut -d' ' -f1)
-  [ "$n" -le "$CAP" ] || echo "# WARNING: $FD/state.md is $n bytes, over its $CAP-byte cap: trim it."
-}
-
-context_state() {
-  local s=$FD/state.md n
-  [ -s "$s" ] || return 0
-  echo
-  echo "# $s (your saved state)"
-  n=$(context_state_warn)
-  if [ -z "$n" ]; then cat "$s"; return 0; fi
-  echo "$n"
-  n=$(p_stat "$s" | cut -d' ' -f1)
-  # Whole lines up to the cap, then a line naming the file.
-  LC_ALL=C awk -v cap=$((CAP - 200)) '{ used += length($0) + 1; if (used > cap) exit; print }' "$s"
-  echo "[cut to fit $CAP of $n bytes; Read the rest from $s]"
-}
+. "$FHERE/start-state.sh" || exit 1 # context_state_warn, context_state, state (the state hook) and state_old: start-state.sh
 
 # files <hook input>: 0 when its command files an issue, by gh or by the engine's gh-write; quotes and backslashes
 # are dropped first, so `gh issue 'create'` is seen too (after files.jq drops the shapes that file none); a subcommand or command group made by an expansion

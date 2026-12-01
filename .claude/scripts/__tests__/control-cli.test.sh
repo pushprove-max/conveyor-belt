@@ -91,6 +91,12 @@ for case, argv in (('server_refuses_retry_of_no_issue', ['retry', 'alpha', 'x'])
     rc, out, err = run(argv)
     check(case, rc == 2 and out == '' and err.strip() != '', 'control_cli.py %s: exit %s, printed %r, said %r' % (' '.join(argv), rc, out, err))
 check('cap_is_a_server_action', ds.control_ok({'action': 'cap', 'args': ['5'], 'repo': 'alpha'}), 'the not-in-the-list case must be one only the list refuses')
+# Order first's release goes as `release --plain <issue>...` (at most 50 issues), so the host keeps a hold set again
+# after an edit; the server refused it, or took --plain with no issue, a word that is no issue, or one too many.
+fifty = [str(n) for n in range(1000, 1050)]
+for args, want in ((['--plain', '12'], True), (['--plain'] + fifty, True), (['--plain'], False), (['--plain', 'x'], False),
+                   (['--plain'] + fifty + ['1050'], False), (['12', '--plain'], False), (['--plain', '--plain', '12'], False)):
+    check('release_plain_%d_%s' % (len(args), want), ds.control_ok({'action': 'release', 'args': args, 'repo': 'beta'}) is want, args)
 
 # A build machine: the machine is steered as the host's main, which the server's /machine route ran before.
 with open(os.path.join(T, 'cfg', 'conveyor', 'host.json'), 'w') as f:

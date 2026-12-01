@@ -138,3 +138,120 @@ stepwait() { # start|end|none
   elif [ "$1" = end ] && [ -n "${TEST_STEPAT:-}" ]; then TEST_STEPWAIT=$((${TEST_SLOTS:-0} - TEST_STEPAT)); TEST_STEPAT=''
   else TEST_STEPWAIT=''; TEST_STEPAT=''; fi
 }
+# The read-manifest tracer (tools/libconveyor_deps.c, its lines there): the path of its library, built on first use
+# to ${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/libconveyor_deps-<arch>-<sha>.so, <sha> the start of the sha256 of the
+# source, so a changed source builds a new one. A run sets LD_PRELOAD to it and CONVEYOR_DEPS_OUT to the file the lines
+# go to. Exit 1, with the reason on stderr, when it is unavailable: on macOS (no LD_PRELOAD), with no gcc, or when the
+# build fails. The build writes a file of its own and renames it, so runs side by side never load a half-written one.
+cachedeps() {
+  local src=${BASH_SOURCE[0]%/*}/../tools/libconveyor_deps.c dir sha so err
+  if p_darwin; then echo "cachedeps: the read-manifest tracer is unavailable on macOS" >&2; return 1; fi
+  command -v gcc > /dev/null || { echo "cachedeps: the read-manifest tracer is unavailable: no gcc" >&2; return 1; }
+  sha=$(p_sha256 < "$src") && [ -n "$sha" ] || { echo "cachedeps: $src cannot be read" >&2; return 1; }
+  dir=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor; so=$dir/libconveyor_deps-$(uname -m)-${sha:0:16}.so
+  [ -s "$so" ] && { printf '%s\n' "$so"; return 0; }
+  mkdir -p "$dir" || { echo "cachedeps: $dir cannot be made" >&2; return 1; }
+  if ! err=$(gcc -shared -fPIC -O2 -o "$so.$$" "$src" -ldl 2>&1) || ! mv -f "$so.$$" "$so"; then
+    rm -f "$so.$$"; printf 'cachedeps: the read-manifest tracer did not build: %s\n' "$err" >&2; return 1
+  fi
+  printf '%s\n' "$so"
+}
+# The content-addressed test cache (#2052): each pass of a test file whose run the tracer watched, one file a pass in
+# $ST/testcache/v1/, named `<key>-<digest>` (<key>: tc_key() of the test file's path; <digest>: tc_digest()), that holds
+# the run's read manifest (cachedeps(): its F, M, D and X lines). tc_check() keeps a test off when one of its kept
+# manifests, hashed again in the worktree, gives the digest it is kept under: each file it read, each path it found
+# missing and each folder it listed is as it was at that pass. Only a pass whose manifest has no X line (a read outside
+# the repository: the run is not hermetic) is kept (tc_store()). The TC_KEEP passes used last are kept (tc_prune()). The
+# digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
+# version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
+# input). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
+TC_SCHEMA=1 TC_KEEP=5000 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3'
+# The lines of a read manifest, sorted, each once. Exit 1, the line named on stderr, at a line that is not `X <path>`
+# or `F|M|D <path>` (a relative path with no empty, `.` or `..` part and no tab; `D .` is the root), or for a manifest
+# that cannot be read or holds no line (the tracer did not run: the test would be kept on its own file alone).
+tc_lines() { # <manifest>
+  local l
+  [ -f "$1" ] && [ -r "$1" ] || { echo "tc: the manifest $1 cannot be read" >&2; return 1; }
+  l=$(awk -v m="$1" 'function ok(p, n, i, s) { if (p == "" || p ~ /\t/) return 0
+      n = split(p, s, "/"); for (i = 1; i <= n; i++) if (s[i] == "" || s[i] == "." || s[i] == "..") return 0; return 1 }
+    /^X ./ { print; next }
+    /^[FMD] / { p = substr($0, 3); if (ok(p) || (p == "." && /^D/)) { print; next } }
+    { printf "tc: the manifest %s, line %d, is not a read manifest line: %s\n", m, NR, $0 > "/dev/stderr"; exit 1 }' "$1") || return 1
+  [ -n "$l" ] || { echo "tc: the manifest $1 holds no line: the tracer did not run" >&2; return 1; }
+  LC_ALL=C sort -u <<<"$l"
+}
+tc_key() { local s; s=$(printf '%s' "$1" | p_sha256) && [ -n "$s" ] && printf '%s\n' "${s:0:16}"; } # <test file>
+# The SHA-256 of a test's inputs in the worktree, given the read manifest of a run of it: the schema (TC_SCHEMA), the
+# system and bash version, each TC_TOOLS name with the first line its `--version` prints (or as missing from PATH), the
+# command (TC_CMD) and each TC_ENV name with its value (or as unset), the test file's
+# hash, then each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
+# blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
+# a folder, the hidden ones too; untracked files count, as a glob sees them) and an X line as it is.
+tc_digest() { # <worktree> <test file> <manifest>
+  local l d e p ls n=0 rc=0
+  l=$(tc_lines "$3") || return 1
+  for e in $TC_ENV; do [[ $e =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "tc: TC_ENV names '$e', not an environment name" >&2; return 1; }; done
+  for e in $TC_TOOLS; do [[ $e =~ ^[A-Za-z0-9_][A-Za-z0-9._+-]*$ ]] || { echo "tc: TC_TOOLS names '$e', not a program name" >&2; return 1; }; done
+  d=$(mktemp -d) || return 1
+  { printf '%s\n' "$2"; sed -n 's/^[FM] //p' <<<"$l"; } | LC_ALL=C sort -u | cachesums "$1" > "$d/sums" || rc=1
+  : > "$d/dirs"
+  while IFS= read -r p; do
+    [ $rc = 0 ] || break
+    n=$((n + 1))
+    if [ -d "$1/$p" ] && [ ! -L "$1/$p" ]; then
+      ls=$(cd "$1/$p" && shopt -s nullglob dotglob && for e in *; do
+        if [ -d "$e" ] && [ ! -L "$e" ]; then printf '%s/\n' "$e"; else printf '%s\n' "$e"; fi; done) || { rc=1; break; }
+      LC_ALL=C sort <<<"$ls" > "$d/l$n"
+    elif [ -e "$1/$p" ] || [ -L "$1/$p" ]; then echo 'not a folder' > "$d/l$n"
+    else echo missing > "$d/l$n"; fi
+    printf '%s\t%s\n' "$p" "$d/l$n" >> "$d/dirs"
+  done < <(sed -n 's/^D //p' <<<"$l")
+  [ $rc = 0 ] && { [ ! -s "$d/dirs" ] || cut -f2 "$d/dirs" | git -C "$1" hash-object --no-filters --stdin-paths | paste <(cut -f1 "$d/dirs") - > "$d/dsums"; } \
+    && : >> "$d/dsums" && {
+      printf 'schema\t%s\nsystem\t%s\nbash\t%s\ncmd\t%q\n' "$TC_SCHEMA" "$(uname -srm)" "$BASH_VERSION" "${TC_CMD-}"
+      for e in $(tr ' ' '\n' <<<"$TC_TOOLS" | LC_ALL=C sort -u); do
+        # type -P: the file, never the engine's own function of that name (git).
+        if p=$(type -P "$e"); then printf 'tool\t%s\t%q\n' "$e" "$("$p" --version 2>&1 < /dev/null | sed -n 1p)"
+        else printf 'tool\t%s\tmissing\n' "$e"; fi; done
+      for e in $(tr ' ' '\n' <<<"$TC_ENV" | LC_ALL=C sort -u); do
+        if [ -n "${!e+set}" ]; then printf 'env\t%s\t%q\n' "$e" "${!e}"; else printf 'env\t%s\tunset\n' "$e"; fi; done
+      awk -v t="$2" 'FILENAME == S { i = index($0, "\t"); h[substr($0, i + 1)] = substr($0, 1, i - 1); next }
+        FILENAME == G { i = index($0, "\t"); g[substr($0, 1, i - 1)] = substr($0, i + 1); next }
+        !p++ { print "test\t" t "\t" h[t] }
+        { k = substr($0, 1, 1); q = substr($0, 3); print k "\t" q (k == "D" ? "\t" g[q] : k == "X" ? "" : "\t" h[q]) }' \
+        S="$d/sums" G="$d/dsums" "$d/sums" "$d/dsums" - <<<"$l"
+    } > "$d/input" && p_sha256 < "$d/input" || rc=1
+  rm -rf "$d"; return $rc
+}
+# Exit 0 when a kept pass of the test file gives its digest in the worktree (its file is touched: the LRU keeps it),
+# else 1. With no tracer (cachedeps(): macOS, no gcc) each check misses, the reason on stderr: no pass is kept then.
+tc_check() { # <worktree> <test file>
+  local f k
+  cachedeps > /dev/null || return 1
+  k=$(tc_key "$2") || return 1
+  for f in "${ST:?}/testcache/v1/$k"-*; do
+    [ -f "$f" ] && [ "$(tc_digest "$1" "$2" "$f" 2>/dev/null)" = "${f##*-}" ] || continue
+    touch "$f" 2>/dev/null; return 0
+  done
+  return 1
+}
+# Keeps the pass of a test file: only for exit status 0 and a manifest with no X line, and only with the tracer there
+# (cachedeps()). Written to a hidden file of its own and renamed, so a check side by side never reads half of one;
+# then tc_prune(). Exit 1 for a manifest tc_lines() refuses, or a pass that cannot be written.
+tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
+  local dir=${ST:?}/testcache/v1 l h k
+  [ "$4" = 0 ] || return 0
+  cachedeps > /dev/null || return 0
+  l=$(tc_lines "$3") || return 1
+  ! grep -q '^X ' <<<"$l" || return 0
+  h=$(tc_digest "$1" "$2" "$3") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
+  printf '%s\n' "$l" > "$dir/.$k-$h.$$" && mv -f "$dir/.$k-$h.$$" "$dir/$k-$h" || { rm -f "$dir/.$k-$h.$$"; return 1; }
+  tc_prune "$dir"
+}
+# Of the passes in the folder, the TC_KEEP stored or hit last (the file's time) stay; the others are removed. Hidden
+# files (a pass being written) are not counted. Two prunes side by side remove the same files.
+tc_prune() { # <folder>
+  local f
+  # shellcheck disable=SC2012 # the names are <hex>-<hex>, with no space or newline
+  ls -t "$1" | tail -n +$((TC_KEEP + 1)) | while IFS= read -r f; do rm -f "$1/$f"; done
+}

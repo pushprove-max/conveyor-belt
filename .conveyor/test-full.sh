@@ -41,8 +41,15 @@ AT=${CONVEYOR_SUITE_AT_ONCE:-2}; unset CONVEYOR_SUITE_AT_ONCE
 # docs/configuration.md), runs the files whose paths match the shell pattern CONVEYOR_SUITE_POOLFILES through such
 # workers (fileeach(), conveyor/lib/fileeach.sh), before the other files: one worker in serial mode, in parallel mode
 # one on each slot it takes, at most CONVEYOR_SUITE_AT_ONCE. Each prints as a file run alone does (poolrun, below).
-# A run of failed files alone (CONVEYOR_TEST_RERUN, below) runs each file alone. Unset: every file runs alone.
-POOL=${CONVEYOR_SUITE_POOL:-} PMATCH=${CONVEYOR_SUITE_POOLFILES:-}; unset CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES
+# A run of failed files alone (CONVEYOR_TEST_RERUN, below) runs each file alone, a node file's failed cases by
+# `node --test --test-name-pattern`. Set empty: every file runs alone. Unset: the Board's test files
+# (.claude/scripts/__tests__/*.test.mjs) run through one persistent Board pool (BOARD),
+# .claude/scripts/__tests__/run-board-pool.mjs: one process in either mode, held to no slot or core, as its own
+# threads run the cases of each file side by side.
+BOARD=''
+if [ -n "${CONVEYOR_SUITE_POOL+set}" ]; then POOL=$CONVEYOR_SUITE_POOL PMATCH=${CONVEYOR_SUITE_POOLFILES:-}
+else POOL='node .claude/scripts/__tests__/run-board-pool.mjs' PMATCH='.claude/scripts/__tests__/*.test.mjs' BOARD=1; fi
+unset CONVEYOR_SUITE_POOL CONVEYOR_SUITE_POOLFILES
 [ -z "$POOL" ] || [ -n "$PMATCH" ] || { echo "test-full: CONVEYOR_SUITE_POOL is set and CONVEYOR_SUITE_POOLFILES is not, so no file is named for the pool; nothing run" >&2; exit 2; }
 # The host file's testTmpMB (docs/setup.md) is each test file's share, in MB, of the space its temp files go in (the
 # file system of TMPDIR, else /tmp), 2048 when unset: a file that writes past it fails alone, and the others and the
@@ -126,6 +133,9 @@ runlog "TESTRUN cases=$((engine + other))" "TESTRUN files=${#files[@]}"
 # file whose temp folder reaches its share fails with the reason. With OUTKB (parallel mode, below) its output, which
 # goes to a file in $tmp, is cut at OUTKB KB (ulimit -f), and a file whose output reached it fails with the reason.
 OUTKB=
+# Why a file, or the pool's files (poolrun), cannot start, printed: the space has no room for its share (share_noroom)
+# and no file of another run holds a share there, for share_run to wait for. Fails when it can start.
+nostart() { share_noroom "$tmp" 0 && [ "$(share_others "$tmp")" = 0 ]; }
 runone() { # <test file> <n>
   local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef
   case $t in
@@ -135,7 +145,7 @@ runone() { # <test file> <n>
     *) c=(bash "$t") ;;
   esac
   n=$(marks); touch "$stamp"; echo "== $t"
-  if why=$(share_noroom "$tmp" 0) && [ "$(share_others "$tmp")" = 0 ]; then
+  if why=$(nostart); then
     echo "test-full: $t did not start: $why"; st=1
   else
     times > "$tt"; s=${EPOCHREALTIME/,/.}
@@ -157,25 +167,37 @@ runone() { # <test file> <n>
 }
 # The files of the pool (POOL and PMATCH, above), taken out of the run's list and run through its workers: fileeach()
 # side, its output a file's whole as a file run alone prints it, with the workers' `TESTRUN sec` lines and less their
-# `TESTRUN cases=|files=` lines. Its temp files are in a folder of its own in $tmp. Each file is named in the run's
-# log, and with the engine's test log folder, there as a case of its own: the workers are given no log folder, so they
-# name none. A file that failed sets rc to 1.
+# `TESTRUN cases=|files=` lines. The pool's files hold one share of the temp space together, as runone's file does
+# (share_run): its temp folder in $tmp, not started while there is no room (nostart), and stopped at its share. Each
+# file is named in the run's log, and with the engine's test log folder, there as a case of its own: the workers are
+# given no log folder, so they name none. A file that failed sets rc to 1, and so does each file when the pool did not
+# start or failed with no file failed (its share). A file the pool printed no result line for is printed failed.
+poolgo() { # <file>...: the pool's files through fileeach(), in share_run's subshell
+  # shellcheck source=conveyor/lib/fileeach.sh
+  . conveyor/lib/fileeach.sh || exit 1
+  unset CONVEYOR_TEST_LOG CONVEYOR_TEST_FAILFAST
+  if [ "$MODE" = parallel ] && [ -z "$BOARD" ]; then export CONVEYOR_TEST_SLOTS=$SLOTS; else unset CONVEYOR_TEST_SLOTS; fi
+  CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' '' '' "$tmp/pool/log/files" "$@"
+}
 poolrun() {
-  local pooled=() rest=() t r
+  local pooled=() rest=() t r why st=1
   [ -n "$POOL" ] || return 0
   # shellcheck disable=SC2053 # PMATCH is a shell pattern, matched as one
   for t in "${files[@]}"; do if [[ $t == $PMATCH ]]; then pooled+=("$t"); else rest+=("$t"); fi; done
   [ ${#pooled[@]} != 0 ] || return 0
   files=("${rest[@]}")
-  mkdir -p "$tmp/pool/log" "$tmp/pool/tmp" || { rc=1; return 1; }
-  # shellcheck source=conveyor/lib/fileeach.sh
-  ( . conveyor/lib/fileeach.sh || exit 1
-    unset CONVEYOR_TEST_LOG CONVEYOR_TEST_FAILFAST; export TMPDIR=$tmp/pool/tmp
-    if [ "$MODE" = parallel ]; then export CONVEYOR_TEST_SLOTS=$SLOTS; else unset CONVEYOR_TEST_SLOTS; fi
-    CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' '' '' "$tmp/pool/log/files" "${pooled[@]}" ) < /dev/null 2>&1 \
-    | grep -avE '^TESTRUN (cases|files)='
+  mkdir -p "$tmp/pool/log" || { rc=1; return 1; }
+  if why=$(nostart); then
+    echo "test-full: the pool's files did not start: $why"
+  else
+    share_run "test-full: the pool's files" "$tmp/pool/tmp" poolgo "${pooled[@]}" < /dev/null 2>&1 | grep -avE '^TESTRUN (cases|files)='
+    st=${PIPESTATUS[0]}
+  fi
   for t in "${pooled[@]}"; do
-    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null; then r=ok; runlog "== $t" "-- ok $t"; else r=failed; rc=1; runlog "== $t" "-- FAIL $t"; fi
+    grep -qxF -e "-- ok $t" -e "-- FAIL $t" "$tmp/pool/log/files" 2>/dev/null || printf '== %s\n-- FAIL %s\n' "$t" "$t"
+    if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null && { [ "$st" = 0 ] || grep -q '^-- FAIL ' "$tmp/pool/log/files"; }; then
+      r=ok; runlog "== $t" "-- ok $t"
+    else r=failed; rc=1; runlog "== $t" "-- FAIL $t"; fi
     [ ! -d "$LOG" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
   done
 }

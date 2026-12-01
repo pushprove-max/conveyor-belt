@@ -424,10 +424,20 @@ p_mapnames() {
   [ -z "$big" ] && ok "no area of this checkout's map lists more than half the case files without a why" || no "areas over half the $cases case files with no why: $big"
 }
 
+# Bug it catches: a changed Python test file (*.test.py) was in no rule of the pick, so a change to it alone (or one that
+# moved engine cases into it) ran nothing and passed. A new lib/w.test.py, the only change, runs.
+p_pychanged() {
+  mkdir -p "$R/lib"
+  printf '%s\n' 'import os' "with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ran'), 'a') as f:" "    f.write('py\\n')" > "$R/lib/w.test.py"
+  got=$(ran)
+  [ "$got" = py ] && [ "$(cat "$T/rc")" = 0 ] && ok "a change to a Python test file alone runs that file" \
+    || no "lib/w.test.py changed: ran '$got', exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+
 # The parts on this checkout's map copy are in test-changed-map.test.sh, and the map's own parts (checkout, area,
 # selected, the map changes, the shellcheck of changed lines and the time lines) are in test-changed-areas.test.sh
 # alone: a map change runs all three files (MAPTESTS), so a copy here ran each twice.
 for p in globlinked rerun mainrun mainwhole nodecases flakyoff slowoff killed fixengine fixtest mainmoved fixpassed core firstwhy handrun noarea why unlisted \
-  cover linked caselinked slotsparse; do part "$p"; done
+  cover linked caselinked slotsparse pychanged; do part "$p"; done
 part mapnames
 results
