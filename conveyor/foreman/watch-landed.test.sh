@@ -234,6 +234,19 @@ snap ga '' 5
 check 'ga #5 landed: one wake' poll ga
 check 'it names the owed check for ga alone' test "$(cat "$T/ga.wake")" = "Conveyor: ga: check owed: #5
 ga: a check is owed for #5: - 2026-11-27 10:00 ET: OWED: check ga #5 after it lands."
+# Bug it catches: a repository was matched by its name alone, so fork/ga#6 woke ga (whose repository is example/ga)
+# when ga's #6 landed; an issue link (/issues/7) gave no wake, and "gb issue #8" was read as an issue of each project.
+# example/ga#9 is ga's by its repository (record_of).
+git -C "$T/ga" remote add origin https://github.com/example/ga.git
+printf '%s\n' '- 2026-11-27 10:00 ET: OWED: check fork/ga#6 after it lands.' '- 2026-11-27 10:01 ET: OWED: check https://github.com/example/ga/issues/7 after it lands.' \
+  '- 2026-11-27 10:02 ET: OWED: check gb issue  #8 after it lands.' '- 2026-11-27 10:03 ET: OWED: check example/ga#9 after it lands.' > "$T/ga.fd/state.md"
+# "gb issue  #8" (two spaces) is gb's alone: it wakes for gb's #8, and a reference read as no issue would give none.
+snap ga '' '6, 7, 8, 9'; snap gb '' 8
+check 'fork/ga#6, example/ga/issues/7, gb issue  #8 and example/ga#9 named, ga #6 to #9 and gb #8 landed: one wake' poll ga
+check 'it names the link and example/ga#9 for ga, and gb issue  #8 for gb alone' test "$(cat "$T/ga.wake")" = "Conveyor: ga: check owed: #7 #9 | gb: check owed: #8
+ga: a check is owed for #7: - 2026-11-27 10:01 ET: OWED: check https://github.com/example/ga/issues/7 after it lands.
+ga: a check is owed for #9: - 2026-11-27 10:03 ET: OWED: check example/ga#9 after it lands.
+gb: a check is owed for #8: - 2026-11-27 10:02 ET: OWED: check gb issue #8 after it lands."
 
 [ "$fails" = 0 ] || { cat "$T"/*.err >&2; exit 1; }
 echo "ok watch-landed" # the pass of the case its FAIL lines name, as the main-red proof reads it

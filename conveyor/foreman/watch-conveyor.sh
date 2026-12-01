@@ -457,7 +457,7 @@ record() { # <repo> <main> <now> <await>
   local repo=$1 main=$2 now=$3 await=$4 rec cur first last err held keep
   local down=$FD/conveyor-down-$repo.txt idle=$FD/conveyor-idle-$repo.txt ghreach=$FD/conveyor-ghreach-$repo.txt ghout=$FD/conveyor-ghout-$repo.txt stuckf=$FD/conveyor-stuck-$repo.txt errf=$FD/conveyor-watch-$repo.err
   local histf=$FD/conveyor-history-$repo.json reading=$FD/conveyor-reading-$repo.txt owed
-  owed=$(owed_lines "$FD/state.md" "$repo" "$(cut -f1 <<<"$RECS")") # this project's issues of owed-check lines (owed.sh)
+  owed=$(owed_lines "$FD/state.md" "$repo" "$RECS") # this project's issues of owed-check lines (owed.sh)
   # The history is asked for only when an awaited issue, or an issue of an owed-check line, is not pushed by the snapshot
   # alone, or an awaited issue is pushed with no commit in it (below); one that does not read is left out (null), and the
   # next poll asks again. It goes to jq in a file: a busy day's history is over the 128 KB a single argument may hold
