@@ -290,7 +290,8 @@ class Grade(Harness):
         # Bug: an unresolved patch was counted clean when its other measures held. The patch is a comment swap, so lint,
         # size and strays all hold, and resolved is the only measure that can make clean false.
         m = out['measures']
-        self.same([m['lintClean'], m['strays'], m['size'] <= 2, m['clean']], [True, False, True, False],
+        # typed() first: a bool size then fails the <= with a TypeError, where Python (and jq) would order true below 2.
+        self.same([m['lintClean'], m['strays'], typed(m['size']) <= 2, m['clean']], [True, False, True, False],
                          f'an unresolved patch whose lint, size and strays hold is not clean false: {out}')
         self.assertEqual(self.leaks(), [], f'text of the reference fix or a hidden test is on disk after the grade: {out}')
         self.assertNotRegex(json.dumps(out), 'REFFIX|HIDDENTEST', 'text of the reference fix or a hidden test is in the result')
@@ -340,7 +341,7 @@ class Measures(Harness):
     def test_cleansize(self):
         self.base({'lib/x.py': 'x = 1\ny = 2\n'})
         m = self.grade_files({'lib/x.py': 'a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\n'})['measures']
-        self.same([m['lintClean'], m['strays'], m['size'] == 4, m['clean']], [True, False, True, False],
+        self.same([m['lintClean'], m['strays'], m['size'], m['clean']], [True, False, 4, False],
                          f'a resolved, lint clean patch of size 4 with no strays is not clean false: {m}')
 
     # Bug: a measure that could not be taken was counted as false. With Docker not answering, lintClean is not known: a
@@ -349,7 +350,7 @@ class Measures(Harness):
         open(os.path.join(self.c, 'nodocker'), 'w').close()
         self.base({'lib/x.py': 'x = 1\ny = 2\n'})
         m = self.grade_files({'lib/x.py': 'x = 1\ny = 3\n'})['measures']
-        self.same([m['lintClean'], m['strays'], m['size'] == 1, m['clean']], [None, False, True, None],
+        self.same([m['lintClean'], m['strays'], m['size'], m['clean']], [None, False, 1, None],
                          f'a resolved patch whose lintClean could not be measured is not clean null: {m}')
 
     # Bug: a result did not say whether the patch's new test shows the fix. A new test that fails on the base commit (with
