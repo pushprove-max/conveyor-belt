@@ -636,7 +636,7 @@ MAPLEFT=' (<left> of the <all> did not run, as a card runs at most <max> of them
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 MAPREAD=', and <k> more of them past the cap of <max>, because <its> last pass read a file that the change touches'
 # Added to a card's list note (after "the card ran ", after ", and ", or as a sentence " It also ran ... .") when the
-# pack's changed-tests command names <k> test files for the change that the list did not hold (testlist.sh alsoin()).
+# pack's changed-tests command names <k> test files for the change that the list did not hold (cardlist.sh alsoin()).
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 ALSONAMED='<k> test file<s> that the test command names for the change'
 # The last sentence of a card's list note when the change touches <files>, files that the test map marks as read by

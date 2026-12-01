@@ -1257,6 +1257,6 @@
     "README-pages.test.sh"
   ],
   "conveyor/tests/*.test.sh": [
-    "conveyor/tests/testcountrunner.test.sh"
+    "conveyor/tests/testcountrunner.test.sh#casefnclash"
   ]
 }

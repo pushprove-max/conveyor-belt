@@ -383,7 +383,9 @@ p_caselinked() {
 # links each case file it matches: a change to one case of a.test.sh runs that case and b.test.sh's cases (a run after a fix
 # picks the tests of its `changed` lines with the same links). Bug it catches (#1827
 # review): a card that added a function name that another case file defines did not run testcountrunner.test.sh, the
-# one check of such a name.
+# one check of such a name. A link to one case (b.test.sh#btwo, as this repository links testcountrunner.test.sh#casefnclash)
+# runs that case alone, and one with a case of another shape after the # links nothing, with an error that names it.
+# Bug it catches: such a link was read as a file name that is not there, so it linked nothing.
 p_globlinked() {
   echo '{"conveyor/tests/*.test.sh": ["conveyor/tests/b.test.sh"]}' > "$R/.conveyor/test-links.json"
   printf 't_aone() {\n  :\n}\nt_atwo() {\n  :\n}\n' > "$R/conveyor/tests/a.test.sh"
@@ -391,6 +393,12 @@ p_globlinked() {
   printf 't_aone() {\n  :\n}\nt_atwo() {\n  true\n}\n' > "$R/conveyor/tests/a.test.sh"; got=$(mran2)
   [ "$got" = "atwo bone" ] && ok "a change to one case of a case file runs the case file that a * key links to it" \
     || no "a.test.sh atwo changed, conveyor/tests/*.test.sh links b.test.sh: ran '$got': $(cat "$T/out")"
+  echo '{"conveyor/tests/*.test.sh": ["conveyor/tests/b.test.sh#btwo", "conveyor/tests/b.test.sh#bad case"]}' > "$R/.conveyor/test-links.json"
+  printf 't_bone() {\n  :\n}\nt_btwo() {\n  :\n}\n' > "$R/conveyor/tests/b.test.sh"
+  git -C "$R" commit -qm caselink -- .conveyor/test-links.json conveyor/tests/b.test.sh; got=$(mran2)
+  [ "$got" = "atwo btwo" ] && grep -qF 'b.test.sh#bad case of conveyor/tests/*.test.sh is no' "$T/out" \
+    && ok "a change to one case of a case file runs only the case that a * key links by case" \
+    || no "a.test.sh atwo changed, conveyor/tests/*.test.sh links b.test.sh#btwo and b.test.sh#bad case: ran '$got': $(cat "$T/out")"
 }
 # Issue 1001. Bug it catches: a case of this checkout's slots.test.sh that the reader of case files (CASES) cannot
 # read (t_slotnoroom's `...; }` on a line of its own body) made a change to one case run the file whole, and so every

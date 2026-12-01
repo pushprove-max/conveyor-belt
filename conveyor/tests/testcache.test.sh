@@ -479,7 +479,8 @@ t_testcacheownmap() {
 
 # The links key t/*.test.sh links each test file of t/ to t/x.test.sh. Card c7 changes the case t_one of t/a.test.sh:
 # its list is t_one and t/x.test.sh whole (changelinks()). The test t/sub/b.test.sh matches no key, and this
-# repository's own links bring testcountrunner.test.sh for a case file (linksto()). The card then changes only the
+# repository's own links bring testcountrunner.test.sh#casefnclash for a case file, and for testcountrunner.test.sh
+# itself (linksto(); a case link runs its case alone: testcachelinkcase.test.sh). The card then changes only the
 # case t_one of t/x.test.sh, which the key links to itself: its list is t/x.test.sh whole, with no case named
 # (listcmd()). Bug it catches (#1827 review): a card that added a case file whose function name another case file
 # defines did not run testcountrunner.test.sh, whose t_casefnclash is the one check of such a name, and the duplicate
@@ -497,10 +498,10 @@ t_testcachelinkglob() {
   [ "$(cat "$T/$CASE/got" 2>&1)" = $'t/a.test.sh t/x.test.sh|t/a.test.sh\tone' ] \
     || fail "a change to t_one of t/a.test.sh did not run t_one and t/x.test.sh, which t/*.test.sh links, whole (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   [ ! -s "$T/$CASE/sub" ] || fail "t/sub/b.test.sh, in a folder below t/, matched t/*.test.sh: $(cat "$T/$CASE/sub")"
-  [ "$(cat "$T/$CASE/own" 2>&1)" = conveyor/tests/testcountrunner.test.sh ] \
-    || fail "this repository's links do not bring testcountrunner.test.sh for a change to a case file: '$(cat "$T/$CASE/own" 2>&1)'"
-  [ "$(cat "$T/$CASE/self" 2>&1)" = conveyor/tests/testcountrunner.test.sh ] \
-    || fail "this repository's links do not bring testcountrunner.test.sh, whole, for a change to testcountrunner.test.sh: '$(cat "$T/$CASE/self" 2>&1)'"
+  [ "$(cat "$T/$CASE/own" 2>&1)" = conveyor/tests/testcountrunner.test.sh#casefnclash ] \
+    || fail "this repository's links do not bring only the case casefnclash of testcountrunner.test.sh for a change to a case file: '$(cat "$T/$CASE/own" 2>&1)'"
+  [ "$(cat "$T/$CASE/self" 2>&1)" = conveyor/tests/testcountrunner.test.sh#casefnclash ] \
+    || fail "this repository's links do not bring the case casefnclash for a change to testcountrunner.test.sh: '$(cat "$T/$CASE/self" 2>&1)'"
   cp "$R/t/a.test.sh" "$w/t/a.test.sh" && printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$w/t/x.test.sh" && git -C "$w" add -A || fail "the card's change to t/x.test.sh could not be staged"
   LASTPASS='' cachelistrun 'listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/xgot"'
   [ "$(cat "$T/$CASE/xgot" 2>&1)" = 't/x.test.sh|' ] \

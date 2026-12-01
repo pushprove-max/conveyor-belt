@@ -153,7 +153,7 @@ NOCASE=${CONVEYOR_TEST_NOCASE:-}; unset CONVEYOR_TEST_NOCASE
 # The file the loop names for the test files this script adds for the change that no map, link or pass gives the loop
 # (CONVEYOR_TEST_ALSO, written in the list mode: DOCALSO, the tests that name a changed page, issue 1829, and those callersof gives), a line
 # `<file>` for a file to run whole or `<file><TAB><case>` for each case of it to run. The loop lists them
-# (conveyor/lib/testlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
+# (conveyor/lib/cardlist.sh alsoin()) and gives the cases back as the cases to run (TCASES); unset, as the list is.
 ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
 # The file the list mode makes when the coverage map chose its cases (cnarrow, below; CONVEYOR_TEST_NARROWED): the loop
 # then runs each file the list names past its cap (conveyor/lib/testlist.sh selfirst()); unset, as the list is.
@@ -647,8 +647,10 @@ linesof() {
 # by the engine (conveyor/lib/mainred.sh brokeby(), testlinks()) and committed by the main-red fix card. LINKS holds
 # one `<changed file><TAB><test file>` a line; a link whose test file no longer exists is dropped as it is read, and a
 # file that cannot be read links nothing. A key with a * links each file it matches, the * standing for any characters
-# but / (conveyor/tests/*.test.sh brings testcountrunner.test.sh for each case file: the owner, 2026-11-27), as the
-# engine reads it (conveyor/lib/testlist.sh linksto()). Each test file a link adds to a pick (an engine case file to the engine's
+# but / (conveyor/tests/*.test.sh brings testcountrunner.test.sh#casefnclash for each case file: the owner, 2026-11-27),
+# as the engine reads it (conveyor/lib/testlist.sh linksto()). A link `<case file>#<case>` names one case of an engine
+# case file, which runs alone (ccase); a link of another shape after the # links nothing, with an error that names it.
+# Each test file a link adds to a pick (an engine case file to the engine's
 # runner, as a changed one; a meta-runner by its pack mark, below) the log names: linked, `<test file><TAB><changed file>`.
 # The links are read as the engine reads them (conveyor/lib/testlist.sh linkslive(), by its conveyor/jq/linkslive.jq):
 # less each link to a test file that has a pass on record in the engine's state folder (testpasses.tsv), which the
@@ -664,7 +666,13 @@ livelinks() {
     || cat .conveyor/test-links.json 2>/dev/null
 }
 LINKS=$(livelinks | jq -r 'to_entries[] | .key as $k | .value | arrays[] | strings | "\($k)\t\(.)"' 2>/dev/null \
-  | while IFS=$'\t' read -r f t; do [ ! -f "$t" ] || printf '%s\t%s\n' "$f" "$t"; done)
+  | while IFS=$'\t' read -r f t; do [ ! -f "${t%%#*}" ] || printf '%s\t%s\n' "$f" "$t"; done)
+# linkcase <link> <its key> <changed file>: a link `<case file>#<case>` (LINKS) of the changed file, its case into
+# ccase and the link into linked; any other link with a # links nothing, and the error names it.
+linkcase() {
+  if [[ $1 =~ ^conveyor/tests/[^/]+\.test\.sh#([a-z0-9]+)$ ]]; then ccase[${BASH_REMATCH[1]}]=1; linked[${1%%#*}$'\t'$3]=1
+  else echo "test-changed: .conveyor/test-links.json: the link $1 of $2 is no <case file>#<case>: it links nothing" >&2; fi
+}
 declare -A linked=()
 # Test names that are no source file's beside them (<folder>/<name>): dashboard-view.* test the page in
 # .claude/dashboard, not dashboard.sh (owned).
@@ -1652,7 +1660,7 @@ for f; do
   [ -z "$LINKS" ] || [ -n "$NOTEXT" ] || while IFS=$'\t' read -r s t; do
     [ "$s" = "$f" ] || [ "$s" = "$of" ] || { [[ $s == *'*'* ]] && [ "$t" != "$f" ] \
       && [[ $f =~ ^$(sed 's/[.+?^${}()|[\]\\]/\\&/g; s/\*/[^\/]*/g' <<<"$s")$ ]]; } || continue
-    case $t in conveyor/tests/*.test.sh) [ -z "$helpers" ] || ! grep -qwF -f <(printf '%s\n' "$helpers") -- "$t" || continue ;; esac
+    case $t in *'#'*) linkcase "$t" "$s" "$f"; continue ;; conveyor/tests/*.test.sh) [ -z "$helpers" ] || ! grep -qwF -f <(printf '%s\n' "$helpers") -- "$t" || continue ;; esac
     case $t in conveyor/tests/*.test.sh) larea[$t]+=$f$'\n' ;; *) run[$t]=1 ;; esac
     linked[$t$'\t'$f]=1
   done <<<"$LINKS"
