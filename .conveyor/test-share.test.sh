@@ -28,12 +28,22 @@ why=$(share_noroom "$T" 1) || no "share_noroom $T 1 found room with 2,048 KB of 
   || no "share_noroom $T 1, with 2,048 KB of quota left, gave another reason: $why"
 # The same quota, no file running: 2 shares (2 MB) fit in it.
 share_noroom "$T" 0 > /dev/null && no "share_noroom $T 0 found no room with 2,048 KB of quota left and 2 MB needed"
+# freenear <what>: share_free "$T" gives the space's free blocks, within 1 MB of df read just before and just after
+# it. The space is shared with the other test files running, so its free blocks move while this file runs: a df read
+# at the start of the file can be more than 1 MB off by the time share_free reads it.
+freenear() {
+  local d1 d2 f lo hi
+  d1=$(df -Pk "$T" | awk 'NR == 2 { print $4 }'); f=$(share_free "$T"); d2=$(df -Pk "$T" | awk 'NR == 2 { print $4 }')
+  lo=$((d1 < d2 ? d1 : d2)); hi=$((d1 > d2 ? d1 : d2))
+  [[ $f =~ ^[0-9]+$ ]] && [ "$f" -ge $((lo - 1024)) ] && [ "$f" -le $((hi + 1024)) ] \
+    || no "share_free $T gave '$f' KB with $1 and $d1 KB free in the space before it, $d2 KB after it"
+}
 # A quota with more left than the space has free: the space's free blocks stand.
 share_quota() { echo $((df * 4)); }
-f=$(share_free "$T"); [ $((f - df)) -le 1024 ] && [ $((df - f)) -le 1024 ] || no "share_free $T gave $f KB with a quota of $((df * 4)) KB left and $df KB free in the space"
+freenear "a quota of $((df * 4)) KB left"
 # No quota (share_quota fails): the space's free blocks stand.
 share_quota() { return 1; }
-f=$(share_free "$T"); [ $((f - df)) -le 1024 ] && [ $((df - f)) -le 1024 ] || no "share_free $T gave $f KB with no quota and $df KB free in the space"
+freenear "no quota"
 
 # Bug #1662: the build user's own old files (caches, old repo copies) filled the user's quota on /tmp while df still
 # showed free space, test files did not start, and the reason named only the free space, so nothing told the owner
