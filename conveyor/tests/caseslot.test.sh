@@ -81,7 +81,7 @@ t_caserecords() {
 
 # Issue 2053. With the subreaper builtin loaded (tools/sh-accel/load.sh) in the runner, which loads it in each case's
 # keeper too: the case <case> run as the runner runs it (run_case), with a time limit (so its keeper has its guard),
-# on a pool of 1. Each of python3, ps and pgrep on PATH is a stand-in that logs its call and runs the real one. Status
+# on a pool of 1. Each of python3, ps, pgrep and sleep on PATH is a stand-in that logs its call and runs the real one. Status
 # 3 where the builtin cannot be loaded (not Linux, no gcc to build it): nothing to test there.
 # Issue 2178: the inner run has no slot Zygote (ZYG_ON, CONVEYOR_ZYGOTE: tests/zygcall.sh), as its case has a host file
 # (zyg_ok refuses each call). With the outer run's, its zyg_up started a Zygote and its state daemon (python3) for its
@@ -90,7 +90,7 @@ casereap() { # <case>
   local d=$T/$CASE b rc
   mkdir -p "$d/bin" "$d/config/conveyor" && echo "{\"testSlots\": 1, \"testSlotsDir\": \"$d/slots\"}" > "$d/config/conveyor/host.json" \
     || fail "the fixture could not be made"
-  for b in python3 ps pgrep; do
+  for b in python3 ps pgrep sleep; do
     printf '#!/bin/sh\necho "%s $*" >> "%s/calls"\nexec %s "$@"\n' "$b" "$d" "$(type -P "$b")" > "$d/bin/$b" && chmod +x "$d/bin/$b" \
       || fail "the stand-in for $b could not be made"
   done
@@ -104,9 +104,11 @@ casereap() { # <case>
 
 # Issue 2178, bug it catches too: the keeper's time limit timer (case_keep) waited on a sleep of its own, and, told to
 # end before it had that sleep's pid, left it running as the keeper's child, so the keeper looked with ps and pgrep.
+# The TERM's moment cannot be forced from here, so the case catches the cause, whenever the TERM comes: the timer
+# starts a sleep at all (the sleep stand-in logs it). A timer that starts no process leaves none.
 # Bugs it catches: each case started python3 to make its keeper the case's subreaper, and once it ended a `ps` of the
 # machine and pgrep in its keeper (case_end) and in its slot's watcher (slot_watch), though most cases leave nothing.
-# A case that leaves nothing passes, and from its keeper's start to its slot's return no python3, ps or pgrep runs.
+# A case that leaves nothing passes, and from its keeper's start to its slot's return no python3, ps, pgrep or sleep runs.
 t_casenoneleft() {
   local d=$T/$CASE
   t_noneleft() { :; }
