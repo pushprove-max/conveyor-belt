@@ -138,3 +138,21 @@ stepwait() { # start|end|none
   elif [ "$1" = end ] && [ -n "${TEST_STEPAT:-}" ]; then TEST_STEPWAIT=$((${TEST_SLOTS:-0} - TEST_STEPAT)); TEST_STEPAT=''
   else TEST_STEPWAIT=''; TEST_STEPAT=''; fi
 }
+# The read-manifest tracer (tools/libconveyor_deps.c, its lines there): the path of its library, built on first use
+# to ${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/libconveyor_deps-<arch>-<sha>.so, <sha> the start of the sha256 of the
+# source, so a changed source builds a new one. A run sets LD_PRELOAD to it and CONVEYOR_DEPS_OUT to the file the lines
+# go to. Exit 1, with the reason on stderr, when it is unavailable: on macOS (no LD_PRELOAD), with no gcc, or when the
+# build fails. The build writes a file of its own and renames it, so runs side by side never load a half-written one.
+cachedeps() {
+  local src=${BASH_SOURCE[0]%/*}/../tools/libconveyor_deps.c dir sha so err
+  if p_darwin; then echo "cachedeps: the read-manifest tracer is unavailable on macOS" >&2; return 1; fi
+  command -v gcc > /dev/null || { echo "cachedeps: the read-manifest tracer is unavailable: no gcc" >&2; return 1; }
+  sha=$(p_sha256 < "$src") && [ -n "$sha" ] || { echo "cachedeps: $src cannot be read" >&2; return 1; }
+  dir=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor; so=$dir/libconveyor_deps-$(uname -m)-${sha:0:16}.so
+  [ -s "$so" ] && { printf '%s\n' "$so"; return 0; }
+  mkdir -p "$dir" || { echo "cachedeps: $dir cannot be made" >&2; return 1; }
+  if ! err=$(gcc -shared -fPIC -O2 -o "$so.$$" "$src" -ldl 2>&1) || ! mv -f "$so.$$" "$so"; then
+    rm -f "$so.$$"; printf 'cachedeps: the read-manifest tracer did not build: %s\n' "$err" >&2; return 1
+  fi
+  printf '%s\n' "$so"
+}

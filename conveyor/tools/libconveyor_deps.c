@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: Apache-2.0
+// The read-manifest tracer of a test run: an LD_PRELOAD library (Linux, glibc) that writes, one a line, each path a
+// process and its children read to $CONVEYOR_DEPS_OUT. lib/testcache.sh cachedeps() builds it; with no
+// $CONVEYOR_DEPS_OUT it records nothing. The repository is $CONVEYOR_DEPS_ROOT (when unset, the folder each traced process
+// starts in, so a run sets it). Lines:
+//   F <relpath>  a file in the repository that was read, run, or looked at (stat, access, readlink) and exists
+//   M <relpath>  a path in the repository that was looked for and is missing (ENOENT, ENOTDIR)
+//   D <relpath>  a folder in the repository that was opened or listed (opendir, open of a folder): a file added to it
+//                can change the run
+//   X <abspath>  a path outside the repository and outside the allowed folders that was read or looked for: the run is
+//                not hermetic
+// A path in $TMPDIR or in a .git/objects folder is not recorded (the deeper of $TMPDIR and the repository wins when
+// one holds the other). The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp. A write-only
+// open is not a read and is not recorded; a folder only looked at (stat) is not recorded. A path with a newline in it
+// is recorded as an X line with the newline written as \n, so the run is never kept as hermetic. Paths are made
+// absolute and cut of . and .. by their text, not by following links: a link counts as its own path, F even when it
+// leads to a folder. An open or a run through a link records the file it leads to as well, as that is what it reads.
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static char root[PATH_MAX], tmp[PATH_MAX], out[PATH_MAX];
+static int ready;
+static __thread int busy;
+
+static void real_path(const char *in, char *res) { // the path with links followed, else as given
+  if (!realpath(in, res)) snprintf(res, PATH_MAX, "%s", in);
+}
+
+__attribute__((constructor)) static void deps_init(void) {
+  const char *o = getenv("CONVEYOR_DEPS_OUT"), *r = getenv("CONVEYOR_DEPS_ROOT"), *t = getenv("TMPDIR");
+  char cwd[PATH_MAX];
+  if (!o || !*o) return;
+  snprintf(out, sizeof out, "%s", o);
+  if (r && *r) real_path(r, root);
+  else if (getcwd(cwd, sizeof cwd)) real_path(cwd, root);
+  else return;
+  if (t && *t) real_path(t, tmp);
+  ready = 1;
+}
+
+// The absolute path of <p> as seen from <dirfd>, cut of ., .. and repeated slashes; 0 when it cannot be made.
+static int absolute(int dirfd, const char *p, char *res) {
+  char base[PATH_MAX], joined[2 * PATH_MAX + 2], link[64];
+  if (!p || !*p) return 0;
+  if (p[0] == '/') snprintf(joined, sizeof joined, "%s", p);
+  else {
+    if (dirfd == AT_FDCWD) { if (!getcwd(base, sizeof base)) return 0; }
+    else {
+      ssize_t n;
+      snprintf(link, sizeof link, "/proc/self/fd/%d", dirfd);
+      n = syscall(SYS_readlinkat, AT_FDCWD, link, base, sizeof base - 1);
+      if (n <= 0) return 0;
+      base[n] = 0;
+    }
+    snprintf(joined, sizeof joined, "%s/%s", base, p);
+  }
+  size_t len = 0;
+  char *s = joined, *e;
+  for (; *s; s = e) {
+    while (*s == '/') s++;
+    if (!*s) break;
+    e = strchr(s, '/');
+    if (!e) e = s + strlen(s);
+    size_t n = (size_t)(e - s);
+    if (n == 1 && s[0] == '.') continue;
+    if (n == 2 && s[0] == '.' && s[1] == '.') { while (len > 0 && res[--len] != '/') {} continue; }
+    if (len + n + 2 > PATH_MAX) return 0;
+    res[len++] = '/';
+    memcpy(res + len, s, n);
+    len += n;
+  }
+  if (!len) res[len++] = '/';
+  res[len] = 0;
+  return 1;
+}
+
+// The length of <dir> when <p> is it or is in it, else 0.
+static size_t under(const char *p, const char *dir) {
+  size_t n = strlen(dir);
+  if (!n) return 0;
+  if (n == 1) return 1; // "/"
+  return strncmp(p, dir, n) == 0 && (p[n] == 0 || p[n] == '/') ? n : 0;
+}
+
+static int allowed(const char *p) {
+  return under(p, "/usr") || under(p, "/lib") || strncmp(p, "/etc/ld.so", 10) == 0 || under(p, "/proc")
+         || under(p, "/dev") || under(p, "/tmp"); // /dev holds /dev/shm
+}
+
+static void emit(char kind, const char *p) {
+  char line[2 * PATH_MAX + 4];
+  size_t n = 0;
+  line[n++] = kind;
+  line[n++] = ' ';
+  for (; *p && n < sizeof line - 3; p++) {
+    if (*p == '\n') { line[0] = 'X'; line[n++] = '\\'; line[n++] = 'n'; }
+    else line[n++] = *p;
+  }
+  line[n++] = '\n';
+  int fd = (int)syscall(SYS_openat, AT_FDCWD, out, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
+  if (fd < 0) return;
+  ssize_t w = syscall(SYS_write, fd, line, n); // one write of O_APPEND: lines of processes side by side stay whole
+  (void)w;
+  syscall(SYS_close, fd);
+}
+
+// Records the absolute path <a> after a call that succeeded (<ok>) or failed with errno <err>; busy is set. <listed>:
+// the call opens a folder to list it, so a folder there is a D line; else a folder is none. A link is looked at itself
+// (no follow): a link to a folder is a file, F.
+static void record_abs(const char *a, int ok, int err, int listed) {
+  struct stat st;
+  if (strchr(a, '\n')) { emit('X', a); return; }
+  static const char objects[] = "/.git/objects";
+  size_t alen = strlen(a), olen = sizeof objects - 1;
+  if (strstr(a, "/.git/objects/") || (alen >= olen && strcmp(a + alen - olen, objects) == 0)) return;
+  size_t r = under(a, root), t = tmp[0] ? under(a, tmp) : 0;
+  if (t && t >= r) return;
+  if (!ok && err != ENOENT && err != ENOTDIR) return;
+  // busy: this call records nothing
+  int dir = ok && fstatat(AT_FDCWD, a, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode);
+  if (dir && !listed) return;
+  if (r) {
+    const char *rel = a[r] ? a + r + 1 : ".";
+    if (r == 1) rel = a[1] ? a + 1 : ".";
+    emit(!ok ? 'M' : dir ? 'D' : 'F', rel);
+  } else if (!allowed(a)) emit('X', a);
+}
+
+// Records the path <p> (from <dirfd>) after a call that succeeded (<ok>) or failed with errno <err>. <listed>: the
+// call opens a folder to list it (opendir, open with O_DIRECTORY). <follow>: the call reads what the path leads to
+// (an open, a run), so when a link is on the path, the file it leads to is recorded too.
+static void record(int dirfd, const char *p, int ok, int err, int listed, int follow) {
+  char a[PATH_MAX], target[PATH_MAX];
+  if (!ready || busy) return;
+  busy = 1;
+  if (absolute(dirfd, p, a)) {
+    record_abs(a, ok, err, listed);
+    if (ok && follow && !strchr(a, '\n') && realpath(a, target) && strcmp(target, a) != 0)
+      record_abs(target, 1, 0, listed);
+  }
+  busy = 0;
+}
+
+#define REAL(name) static __typeof__(name) *real_; if (!real_) real_ = (__typeof__(name) *)dlsym(RTLD_NEXT, #name)
+#define DONE(call, path, dirfd, flags_read, listed, follow) \
+  int err_ = errno; if (flags_read) record(dirfd, path, (call), err_, listed, follow); errno = err_
+
+static int reads(int flags) { return (flags & O_ACCMODE) != O_WRONLY; }
+// O_TMPFILE holds the O_DIRECTORY bit: such an open makes a file in the folder and lists nothing.
+static int lists(int flags) { return (flags & O_DIRECTORY) && (flags & O_TMPFILE) != O_TMPFILE; }
+// The mode argument is there only with O_CREAT or the whole of O_TMPFILE: an open with O_DIRECTORY alone has none.
+static mode_t mode_of(int flags, va_list ap) {
+  return (flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE ? (mode_t)va_arg(ap, int) : 0;
+}
+
+int open(const char *p, int flags, ...) {
+  va_list ap; va_start(ap, flags); mode_t m = mode_of(flags, ap); va_end(ap);
+  REAL(open);
+  int rc = real_(p, flags, m);
+  DONE(rc >= 0, p, AT_FDCWD, reads(flags), lists(flags), 1);
+  return rc;
+}
+int open64(const char *p, int flags, ...) {
+  va_list ap; va_start(ap, flags); mode_t m = mode_of(flags, ap); va_end(ap);
+  REAL(open64);
+  int rc = real_(p, flags, m);
+  DONE(rc >= 0, p, AT_FDCWD, reads(flags), lists(flags), 1);
+  return rc;
+}
+int openat(int dirfd, const char *p, int flags, ...) {
+  va_list ap; va_start(ap, flags); mode_t m = mode_of(flags, ap); va_end(ap);
+  REAL(openat);
+  int rc = real_(dirfd, p, flags, m);
+  DONE(rc >= 0, p, dirfd, reads(flags), lists(flags), 1);
+  return rc;
+}
+int openat64(int dirfd, const char *p, int flags, ...) {
+  va_list ap; va_start(ap, flags); mode_t m = mode_of(flags, ap); va_end(ap);
+  REAL(openat64);
+  int rc = real_(dirfd, p, flags, m);
+  DONE(rc >= 0, p, dirfd, reads(flags), lists(flags), 1);
+  return rc;
+}
+static int fopen_reads(const char *mode) { return mode && (mode[0] == 'r' || strchr(mode, '+')); }
+FILE *fopen(const char *p, const char *mode) {
+  REAL(fopen);
+  FILE *f = real_(p, mode);
+  DONE(f != NULL, p, AT_FDCWD, fopen_reads(mode), 0, 1);
+  return f;
+}
+FILE *fopen64(const char *p, const char *mode) {
+  REAL(fopen64);
+  FILE *f = real_(p, mode);
+  DONE(f != NULL, p, AT_FDCWD, fopen_reads(mode), 0, 1);
+  return f;
+}
+int stat(const char *p, struct stat *st) {
+  REAL(stat);
+  int rc = real_(p, st);
+  DONE(rc == 0, p, AT_FDCWD, 1, 0, 0);
+  return rc;
+}
+int lstat(const char *p, struct stat *st) {
+  REAL(lstat);
+  int rc = real_(p, st);
+  DONE(rc == 0, p, AT_FDCWD, 1, 0, 0);
+  return rc;
+}
+int fstatat(int dirfd, const char *p, struct stat *st, int flags) {
+  REAL(fstatat);
+  int rc = real_(dirfd, p, st, flags);
+  DONE(rc == 0, p, dirfd, p && *p, 0, 0); // an empty path with AT_EMPTY_PATH is the open file itself
+  return rc;
+}
+// The names a program built for large files calls (dash's test, for one) in place of stat, lstat and fstatat.
+int stat64(const char *p, struct stat64 *st) {
+  REAL(stat64);
+  int rc = real_(p, st);
+  DONE(rc == 0, p, AT_FDCWD, 1, 0, 0);
+  return rc;
+}
+int lstat64(const char *p, struct stat64 *st) {
+  REAL(lstat64);
+  int rc = real_(p, st);
+  DONE(rc == 0, p, AT_FDCWD, 1, 0, 0);
+  return rc;
+}
+int fstatat64(int dirfd, const char *p, struct stat64 *st, int flags) {
+  REAL(fstatat64);
+  int rc = real_(dirfd, p, st, flags);
+  DONE(rc == 0, p, dirfd, p && *p, 0, 0);
+  return rc;
+}
+int statx(int dirfd, const char *p, int flags, unsigned int mask, struct statx *st) {
+  REAL(statx);
+  int rc = real_(dirfd, p, flags, mask, st);
+  DONE(rc == 0, p, dirfd, p && *p, 0, 0);
+  return rc;
+}
+int access(const char *p, int mode) {
+  REAL(access);
+  int rc = real_(p, mode);
+  DONE(rc == 0, p, AT_FDCWD, 1, 0, 0);
+  return rc;
+}
+int faccessat(int dirfd, const char *p, int mode, int flags) { // bash's -r, -w and -x tests, dash's too
+  REAL(faccessat);
+  int rc = real_(dirfd, p, mode, flags);
+  DONE(rc == 0, p, dirfd, 1, 0, 0);
+  return rc;
+}
+ssize_t readlink(const char *p, char *buf, size_t size) {
+  REAL(readlink);
+  ssize_t rc = real_(p, buf, size);
+  DONE(rc >= 0, p, AT_FDCWD, 1, 0, 0);
+  return rc;
+}
+DIR *opendir(const char *p) {
+  REAL(opendir);
+  DIR *d = real_(p);
+  DONE(d != NULL, p, AT_FDCWD, 1, 1, 1);
+  return d;
+}
+int execve(const char *p, char *const argv[], char *const envp[]) {
+  REAL(execve);
+  int err_ = errno, ok = syscall(SYS_faccessat, AT_FDCWD, p, F_OK) == 0; // the raw call: access() here is traced
+  record(AT_FDCWD, p, ok, errno, 0, 1); // recorded before: a successful execve does not return
+  errno = err_;
+  return real_(p, argv, envp);
+}
