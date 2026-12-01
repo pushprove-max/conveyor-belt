@@ -1033,7 +1033,8 @@ gives only the card's own files. A change with none runs at most 5 of the test f
 way, each test file that `.conveyor/test-links.json` links to a changed file also runs, whole, and the note says how
 many of them ran past the 5. A link to a test file that has a pass on record with the files it read is not used:
 that test file runs when its last pass read a file that the change touches. A link between two engine files is always
-used. When the
+used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
+the test cache reads, are also always used. When the
 pack sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list.
 When the list leaves out a linked file, all the files on it run, also past the 5 and also a file that is not linked.
 When the list keeps every linked file, 5 of them run. But when the command also makes the file
@@ -1284,7 +1285,12 @@ of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to
 file. A whole run of the engine's runner loads every case file, and every case loads every library file, so a pass of a
 case file can read all of them. A run of one case file loads only that file, `conveyor/tests/lib.sh` and the
 `conveyor/tests/helpers/*.sh` files it names. The test map gives a card the case files of a library file. A test file that is not an engine case
-file and read the changed file still gets on the list. A file that the change adds or deletes changes only the folder
+file and read the changed file still gets on the list, unless the changed file is a test file too (a path that ends
+`.test.sh`, `.test.mjs` or `.test.py`): a change to one test file adds no other test file through the cache. The test
+map and the test links give a card the tests of a test file. A kept pass that names more inputs than half the files
+that the repository tracks (and more than `TESTCACHE_WHOLE` in `lib/testcache.sh`) adds no test file at all: such a
+test file reads most of the repository, and it would get on every card's list. The card's test log, and the log of the test run
+before a push, name such a pass with a `conveyor: <file> read <n> paths` line. A file that the change adds or deletes changes only the folder
 that holds it, not the folders above it. The test map and the test
 links still give the tests that have no kept pass. Each
 other file on the card's list gets a `TESTRUN why` line that tells why it runs: its inputs changed since its last

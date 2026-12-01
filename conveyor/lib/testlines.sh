@@ -36,10 +36,14 @@ lineskeep() { # <passes> <log>...
 # An engine case file (conveyor/tests/<name>.test.sh) that changes, or is added or deleted, brings no reader that is an
 # engine case file: the runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so
 # the trace of each one names every other one, and its folder, as read, and a change to one case file picked every
-# engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). Any other reader is
-# still picked: spdx.test.sh reads the SPDX line of each tracked file in a run of its own. A case file's own read of
+# engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). No test file (a path
+# that ends .test.sh, .test.mjs or .test.py) that changes brings another test file as its reader either: a change to
+# conveyor/e2e.test.sh picked 16 test files whose traces named it, one of them a case file that failed on main. Only
+# the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file. A case file's own read of
 # another (testcountrunner.test.sh's check of function names) cannot be told from the runner's, so it brings no
-# reader either; the full test suite, which does not use the cache, still runs it. The changed case file
+# reader either; the full test suite, which does not use the cache, still runs it. A pass that names more inputs than
+# cachewhole() allows (lib/testcache.sh: most of the repository) is not read: it would pick its test file for every
+# change. The changed case file
 # itself still runs: it is the card's own test (listcmd()). An engine library file (conveyor/lib/<name>.sh) that
 # changes brings no reader that is an engine case file either: every case starts the engine, which sources every
 # library file, so each case file's trace names each of them (a change to bugproof.sh picked budgetkept.test.sh,
@@ -57,18 +61,20 @@ cachereaders() { # <changes> [<worktree>]
   # engine case file. A file whose only reason is a file the change edits (status M) of which $TESTLINES holds the
   # lines it ran is not printed at once: a line `?\t<file>\t<source>\t<blob>\t<lines>\t<gaps>` for each such source,
   # and lineshit() says whether the change touches one of them.
-  out=$(C=$1 awk -F'\t' -v LR="$lr" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
+  out=$(C=$1 awk -F'\t' -v LR="$lr" -v W="$(cachewhole "${2:-${MAIN:-.}}")" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
     function src(p) { return eng(p) || p ~ /^conveyor\/lib\/[^\/]+\.sh$/ }
-    function mark(p, e) { ch[p] = 1; if (!e) cx[p] = 1 }
+    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.(sh|mjs|py)$/ }
+    function mark(p, e, t) { ch[p] = 1; if (t) return; ct[p] = 1; if (!e) cx[p] = 1 }
+    function hit(p, e, t, f) { return e ? (p in cx) : t ? ((p in ct) || (p == f && (p in ch))) : (p in ch) }
     BEGIN { n = split(ENVIRON["C"], l, "\n")
-      for (i = 1; i <= n; i++) { if (split(l[i], x, "\t") < 2) continue; e = src(x[2]); mark(x[2], e); if (x[1] ~ /^M/) ed[x[2]] = 1; if (x[1] !~ /^[AD]/) continue
-        q = x[2]; if (sub(/[^\/]+$/, "", q) && q == "") q = "./"; mark(q, e) } }
+      for (i = 1; i <= n; i++) { if (split(l[i], x, "\t") < 2) continue; e = src(x[2]); mark(x[2], e, tst(x[2])); if (x[1] ~ /^M/) ed[x[2]] = 1; if (x[1] !~ /^[AD]/) continue
+        q = x[2]; if (sub(/[^\/]+$/, "", q) && q == "") q = "./"; mark(q, e, 0) } }
     LR != "" && FILENAME == LR { rec[$1, $2] = $3 "\t" $4 "\t" $5; next }
     { last[$3] = $0 }
-    END { for (f in last) { k = split(last[f], a, "\t"); e = eng(f); sure = 0; q = ""
+    END { for (f in last) { k = split(last[f], a, "\t"); if (k - 3 > W + 0) continue; e = eng(f); t = tst(f); sure = 0; q = ""
         for (i = 4; i <= k && !sure; i++) {
-          own = e ? (a[i] in cx) : (a[i] in ch)
-          if (!own && !(a[i] !~ /\/$/ && (e ? ((a[i] "/") in cx) : ((a[i] "/") in ch)))) continue
+          own = hit(a[i], e, t, f)
+          if (!own && !(a[i] !~ /\/$/ && hit(a[i] "/", e, t, f))) continue
           if (own && (a[i] in ed) && ((f, a[i]) in rec)) q = q "?\t" f "\t" a[i] "\t" rec[f, a[i]] "\n"; else sure = 1 }
         if (sure) print f; else printf "%s", q } }' ${lr:+"$lr"} "$TESTCACHE")
   m=$(grep $'^?\t' <<<"$out" | cut -f2-)

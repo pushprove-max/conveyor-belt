@@ -135,6 +135,18 @@ $l2 lib/cart.test.js 1" ] || fail "pushtests c2 2 $l2 $base with pushbatchtests 
     || fail "cachehits with lib/cart.js changed still names a file whose kept pass read it (its input was lost): $(cat "$T/$CASE/changed" "$T/$CASE/push.out" 2>&1)"
 }
 
+# Issue 2136: the run before the push traces lib/cart.test.js, which reads every tracked file, more inputs than
+# cachewhole() allows. The push's log (pushtest.log) names that pass. Bug it catches: cachekeep() wrote the note only
+# to a card's log (<worktree>.test), which the run before a push does not have, so such a pass was kept unseen.
+t_pushtestswhole() {
+  local l1 l2 base
+  pushfix true
+  printf '%s\n' "$PUSHNOTE" 'printf -- "-- ok %s\nTESTRUN inputs\t%s\t%s\n" "$1" "$1" "$(git ls-files | paste -sd "\t" -)" >> "$CONVEYOR_TEST_LOG/test-changed.log"' > "$STUB/one"
+  pushnow "TESTCACHE_WHOLE=0; pushtests c2 2 $l2 $base"
+  grep -q '^conveyor: lib/cart.test.js read [0-9]* paths' "$T/$CASE/cards/pushtest.log" \
+    || fail "pushtests c2 2 $l2 $base kept a pass of lib/cart.test.js that read every tracked file, and its log does not name it: $(cat "$T/$CASE/cards/pushtest.log" "$T/$CASE/push.out" 2>&1)"
+}
+
 # #1709 D2. With pushbatchtests all, a.test.sh and lib/cart.test.js run on a pool of three slots: each file's command
 # leaves its mark and waits, up to 10 s times the load factor, until both files have begun, then notes how many it
 # saw; lib/cart.test.js then fails on main, printing a stack frame of its line 1. Bugs it catches: the run before the push ran its files one at a time

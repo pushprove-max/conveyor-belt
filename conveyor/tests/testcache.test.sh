@@ -396,12 +396,12 @@ t_testcachefix() {
 # A whole run of the engine's runner sources every case file (conveyor.test.sh), so a pass traced in such a run names
 # every other case file, and their folder, as read. Card c7 changes only t_one of the
 # engine case file conveyor/tests/j.test.sh; the passes on record of the case file conveyor/tests/k.test.sh (which read
-# e.txt too) and of s.test.sh, a test run on its own, read it and listed conveyor/tests/. The card's list is s.test.sh
-# whole and j.test.sh's t_one (listcmd(), the whole path a card's test step takes); a case file added to
-# conveyor/tests/ picks s.test.sh alone, and a change to e.txt still picks k.test.sh (cachereaders()). Bugs it catches:
-# a change to one case of review.test.sh ran 34 other engine case files whole (2026-11-27); and a rule that kept every
-# changed test file from picking its readers left out a test that reads it in a run of its own (spdx.test.sh, which
-# reads each file's SPDX line).
+# e.txt too) and of s.test.sh, a test run on its own, read it, conveyor/e2e.test.sh and conveyor/tests/. The card's
+# list is j.test.sh's t_one alone (listcmd(), the whole path a card's test step takes); a change to conveyor/e2e.test.sh
+# picks no test file, a case file added to conveyor/tests/ picks s.test.sh alone, and a change to e.txt still picks
+# k.test.sh (cachereaders()). Bugs it catches: a change to one case of review.test.sh ran 34 other engine case files
+# whole (2026-11-27); and a change to conveyor/e2e.test.sh ran 16 test files whose traces named it, one of them a case
+# file that failed on main.
 t_testcachetestreads() {
   setup '[]'
   local f
@@ -412,11 +412,12 @@ t_testcachetestreads() {
   cachelistsetup s.test.sh e.txt
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$T/$CASE/cards/c7/conveyor/tests/j.test.sh" && git -C "$T/$CASE/cards/c7" add -A \
     || fail "the card's change could not be staged"
-  LASTPASS=$'conveyor/tests/k.test.sh\tconveyor/tests/\tconveyor/tests/j.test.sh\te.txt\ns.test.sh\tconveyor/tests/\tconveyor/tests/j.test.sh' \
-    cachelistrun 'listcmd "$wt" && printf "%s|%s" "$TEST_FILES" "$TEST_CASES" > "$T/$CASE/got" \
+  LASTPASS=$'conveyor/tests/k.test.sh\tconveyor/tests/\tconveyor/tests/j.test.sh\tconveyor/e2e.test.sh\te.txt\ns.test.sh\tconveyor/tests/\tconveyor/tests/j.test.sh\tconveyor/e2e.test.sh' \
+    cachelistrun 'listcmd "$wt" && printf "%s|%s" "$TEST_FILES" "$TEST_CASES" > "$T/$CASE/got" && cachereaders $'"'"'M\tconveyor/e2e.test.sh'"'"' > "$T/$CASE/e2e" \
     && cachereaders $'"'"'A\tconveyor/tests/n.test.sh'"'"' > "$T/$CASE/add" && cachereaders $'"'"'M\te.txt'"'"' > "$T/$CASE/src"'
-  [ "$(cat "$T/$CASE/got" 2>&1)" = $'conveyor/tests/j.test.sh\ns.test.sh|conveyor/tests/j.test.sh\tone' ] \
-    || fail "a change to one case of conveyor/tests/j.test.sh, which the passes of conveyor/tests/k.test.sh and s.test.sh read, did not run s.test.sh whole and j.test.sh's t_one alone (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = $'conveyor/tests/j.test.sh|conveyor/tests/j.test.sh\tone' ] \
+    || fail "a change to one case of conveyor/tests/j.test.sh, which the passes of conveyor/tests/k.test.sh and s.test.sh read, did not run j.test.sh's t_one alone (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
+  [ ! -s "$T/$CASE/e2e" ] || fail "a change to conveyor/e2e.test.sh, which both passes read, picked a test file: '$(cat "$T/$CASE/e2e")' $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/add" 2>&1)" = s.test.sh ] \
     || fail "a case file added to conveyor/tests/, which both passes listed, did not pick s.test.sh alone: '$(cat "$T/$CASE/add" 2>&1)' $(cat "$T/$CASE/run.out")"
   [ "$(cat "$T/$CASE/src" 2>&1)" = conveyor/tests/k.test.sh ] \

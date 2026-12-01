@@ -8,7 +8,17 @@
 # kept one (cacheoff()). A file its log gives no inputs line for is never kept, so never kept off. The last
 # TESTCACHE_KEEP lines are kept; one writer at a time, under a lock of its own. Its name is not the one of the cache
 # with no commit (testcache.tsv): a line of that form, read as this one, gave a file it read as a test file to run.
-TESTCACHE=${STATE%/*}/testpasses.tsv TESTCACHE_KEEP=5000
+TESTCACHE=${STATE%/*}/testpasses.tsv TESTCACHE_KEEP=5000 TESTCACHE_WHOLE=50
+# The most inputs a pass of $TESTCACHE can name for cachereaders() to read it: half the files the repository of <dir>
+# tracks, and never less than TESTCACHE_WHOLE (TESTCACHE_WHOLE when <dir> is no repository). A pass that names more
+# read most of the repository (a test that walks every tracked file): a change to any file picked it, for every card
+# (1,560 of 1,561 tracked files named by one pass). cachekeep() notes such a pass in the run's log.
+cachewhole() { # <dir>
+  local n
+  n=$(git -C "$1" ls-files 2>/dev/null | wc -l)
+  n=$((n / 2)); [ "$n" -gt "$TESTCACHE_WHOLE" ] || n=$TESTCACHE_WHOLE
+  echo "$n"
+}
 # Of lines `<file>\t<input>...` on stdin, each as `<hash>\t<the line>`: the hash of the line's paths, in its order,
 # each with the hash of its content in the worktree and whether it can run (a path that is no file there counts as
 # missing), by two git calls. A symbolic link counts as the path it names, not the file it leads to (#1619): a test
@@ -51,8 +61,9 @@ cachesums() { # <worktree>
 # absolute or climbs out of the worktree (`..`) is not kept, nor is any file of a worktree whose HEAD cannot be read.
 # A file its log names in a `TESTRUN reads` line in place of an inputs line (it read a path that is not tracked, such
 # as node_modules: .conveyor/test-changed.sh inputsof()) is kept with `-` before its hash, which no hash in a worktree
-# matches: cachereaders() picks it for a change to one of its inputs, and cachehits() never keeps it off.
-cachekeep() { # <worktree>
+# matches: cachereaders() picks it for a change to one of its inputs, and cachehits() never keeps it off. <log>: the
+# run's log, which names a pass of too many inputs (below); <worktree>.test, the card's, when not given.
+cachekeep() { # <worktree> [<log>]
   local l=() add sums lock r=/dev/null cs h rf
   mapfile -t l < <(testlogs "$1"); [ ${#l[@]} -gt 0 ] && grep -qhE $'^TESTRUN (inputs|reads)\t' "${l[@]}" 2>/dev/null || return 0
   h=$(git -C "$1" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] || return 0
@@ -70,6 +81,10 @@ cachekeep() { # <worktree>
     $1 == "TESTRUN inputs" || $1 == "TESTRUN reads" { if (bad($2)) next; seen[$2] = 1; for (i = 3; i <= NF; i++) { if (bad($i)) part[$2] = 1; inp[$2] = inp[$2] "\t" $i } }
     END { for (f in seen) if ((f in ok) && !(f in part) && (!(f in hc) || ng[f] == na[f])) print f inp[f] }' "$r" "${l[@]}")
   [ -n "$add" ] || return 0
+  # A pass that names more inputs than cachewhole() allows is kept, and cachereaders() does not read it: a line in the
+  # run's log (<log>, when the run has one) names it, so a test that starts to walk the repository is seen.
+  [ ! -f "${2:-$1.test}" ] || awk -F'\t' -v w="$(cachewhole "$1")" 'NF - 1 > w {
+    print "conveyor: " $1 " read " NF - 1 " paths, more than " w " (cachewhole(): half the tracked files, at least TESTCACHE_WHOLE): a change to one of them does not pick it (cachereaders())" }' <<<"$add" >> "${2:-$1.test}"
   # Each line `<hash>\t<file>\t<input>...` with the run's commit after its hash, and `-` before the hash of a reads one.
   sums=$(printf '%s\n' "$add" | cachesums "$1" | R=$rf awk -F'\t' -v h="$h" 'BEGIN { n = split(ENVIRON["R"], x, "\n"); for (j = 1; j <= n; j++) rd[x[j]] = 1 }
     { i = index($0, "\t"); print ($2 in rd ? "-" : "") substr($0, 1, i) h substr($0, i) }') && [ -n "$sums" ] || return 1
