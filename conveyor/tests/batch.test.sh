@@ -111,8 +111,15 @@ EOF
   echo '[ ! -e needs-b ] || [ -e supplied-by-b ] || { echo "FAIL needs.test: needs-b without supplied-by-b"; exit 1; }' >> "$STUB/test-cmd"
   # #7's tests after its fix end only once #8 has landed: #8, at its claim, looks again each `live` second, and #7's
   # stubbed fix is faster than that, so without this wait #8 could land before those tests start or after they end.
-  echo 'case $PWD in *-7) [ -e needs-b ] || while [ -d "$STUB" ]; do jq -e "select(.issue == 8 and .step == \"landed\")" "$ST/cards.jsonl" >/dev/null 2>&1 && break; sleep 0.1; done ;; esac' >> "$STUB/test-cmd"
-  out=$(loop run 2>&1) || fail "run exited non-zero: $out"
+  # Main's reference-transaction hook marks #8 landed and signals mask8 when main moves to a commit that closes #8, and
+  # those tests wait for it with no poll. The case keeps the pipe open, so a signal sent before they wait is kept.
+  local evp k; ev_pipe mask8 && exec {k}<> "$evp" || fail "the pipe mask8 could not be opened"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" = committed ] || exit 0; n=$(awk '\''$3 == "refs/heads/main" { print $2 }'\'')' \
+    "[ -n \"\$n\" ] && git log -1 --format=%B \"\$n\" | grep -qE '#8([^0-9]|\$)' && : > \"\$STUB/landed8\" && echo > $(printf %q "$evp"); :" > "$R/.git/hooks/reference-transaction"
+  chmod +x "$R/.git/hooks/reference-transaction"
+  echo 'case $PWD in *-7) [ -e needs-b ] || [ -e "$STUB/landed8" ] || read -r -t 120 _ <> '"$(printf %q "$evp")"' ;; esac' >> "$STUB/test-cmd"
+  # loop: the order of many steps of two cards (#7's red test, fix and second test around #8's landing) is the case
+  out=$(loop run 2>&1); rc=$?; exec {k}>&-; [ "$rc" = 0 ] || fail "run exited non-zero: $out"
   c7=$(cardof 7); c8=$(cardof 8)
   st 'select(.issue == 7 and .step == "test" and .result == "fail") | .tail' | grep -q 'FAIL needs.test' || fail "#7's own tests did not fail: $(st 'select(.issue == 7) | "\(.step) \(.result)"' | tr '\n' ,)"
   [ -z "$(git -C "$R" log --format=%h -- needs-b)" ] || fail "needs-b, which fails #7's own tests, landed: $(git -C "$R" log --stat | head -40)"
