@@ -304,24 +304,30 @@ t_branchslice() {
     append "$(line '"$a"' 0 blocked fail "{\"reason\":\"the review found a fault\"}")"
     append "$(line '"$a"' 0 closed ok "$(jq -cn --arg r "$OWNSHUT" "{reason: \$r}")")"
     append "$(line '"$b"' 0 landed ok "{\"sha\":\"'"$sd"'\",\"product\":false}")"; umbrellas "$(asked)"'
-  [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed with its slice $a shut and not landed: $(cat "$STUB/closed")"
+  [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed with its slice $b landed off main: $(cat "$STUB/closed")"
   # Bugs: the snapshot counted b landed though main does not hold its commit (umbrellas() does not count it), and gave
   # #7's own hold no mark of the split's, so the Board grouped it under Held by you. (Each slice entry may also carry
   # its card's name, which the snapshot adds to every object that names a card; only card and state are in question.)
-  [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | [.reasons[0], (.sliceCards | map({card, state}))]')" = "[{\"kind\":\"you\",\"split\":true},[{\"card\":\"$a\",\"state\":\"shut\"},{\"card\":\"$b\",\"state\":\"waiting\"}]]" ] \
-    || fail "the snapshot does not give #7 the split's hold and its slice cards, $a shut and $b waiting (its commit off main): $(loop snapshot --fresh | jq -c '.open.held')"
+  [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | [.reasons[0], (.sliceCards | map({card, state}))]')" = "[{\"kind\":\"you\",\"split\":true},[{\"card\":\"$a\",\"state\":\"ended\"},{\"card\":\"$b\",\"state\":\"waiting\"}]]" ] \
+    || fail "the snapshot does not give #7 the split's hold and its slice cards, $a ended (a plain shut) and $b waiting (its commit off main):$(loop snapshot --fresh | jq -c '.open.held')"
   git -C "$R" merge -q --ff-only side || fail "main could not take the side branch"
   # The land-branch of slice a, with two bugs forced. A competing writer of the record of the cards with no GitHub
   # issue (tcadd()) acts at once after the card's id is picked, before the slice's entry keeps it, with the clock held
   # so it would pick the same id: it waits for the record's lock when pickbranch() holds it, else it runs then. And
   # the card stand-in keeps the issue the card is reviewed against (cardissueof()), which was the branch's commit
-  # messages in place of the slice's own Done-when items.
+  # messages in place of the slice's own Done-when items. Bug (#2040): while the new card is on the belt (the card
+  # stand-in, after slicetake() made it the slice's card), a turn closed #7, as the plain shut of a's first card still
+  # ended the slice, and the snapshot named slice a shut, not waiting.
   fx_in 'date() { if [ "${2:-}" = +%Y%m%dT%H%M%S ]; then k=$(( $(cat "$STUB/dates" 2>/dev/null || echo 0) + 1 )); echo "$k" > "$STUB/dates"; printf "20990101T0000%02d\n" "$(( k < 3 ? 0 : k ))"; else command date "$@"; fi; }
     eval "real$(declare -f slicetake)"
     slicetake() { if ( [ -z "${lock:-}" ] || exec {lock}>&-; flock -n "$TACARDS.lock" true ); then tcadd "" Other "other body" > "$STUB/tcid"
       else ( exec {lock}>&-; tcadd "" Other "other body" > "$STUB/tcid" ) & fi; realslicetake "$@"; }
-    card() { cardissueof "$1" "$2" "$3" "$4" > "$STUB/issue"; append "$(line "$1" "$2" landed ok "{\"sha\":\"abe\",\"product\":false}")"; }; landbranch '"$a"'; umbrellas "$(asked)"'
+    card() { cardissueof "$1" "$2" "$3" "$4" > "$STUB/issue"; umbrellas "$(asked)"; [ ! -e "$STUB/closed" ] || cp "$STUB/closed" "$STUB/early"
+      loop snapshot --fresh | jq -c ".open.held[] | select(.issue == 7) | .sliceCards | map([.card, .state])" > "$STUB/midsnap"
+      append "$(line "$1" "$2" landed ok "{\"sha\":\"abe\",\"product\":false}")"; }; landbranch '"$a"'; umbrellas "$(asked)"'
   c=$(newest)
+  [ ! -e "$STUB/early" ] && [ "$(cat "$STUB/midsnap")" = "[[\"$a\",\"waiting\"],[\"$b\",\"landed\"]]" ] \
+    || fail "with a's first card plainly shut and land-branch $a's card on the belt, a turn closed #7 or the snapshot did not name slice a waiting: $(cat "$STUB/early" "$STUB/midsnap" 2>&1) $(cat "$T/$CASE/run.out")"
   [ "$c" != "$a" ] && [ "$(jq -c --arg a "$a" '.cards[] | select(.id == $a) | [.card, .was]' "$(nicards)")" = "[\"$c\",[\"$a\"]]" ] \
     || fail "land-branch $a did not land as slice $a (its entry's card the new card ${c:-none}, $a in its was): $(cat "$T/$CASE/run.out") $(cat "$(nicards)")"
   [ -s "$STUB/tcid" ] && [ "$(cat "$STUB/tcid")" != "$c" ] && [ "$(jq -c --arg t "$(cat "$STUB/tcid")" '[.cards[] | select(.id == $t) | .title]' "$(nicards)")" = '["Other"]' ] \

@@ -44,19 +44,27 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   issue, under the umbrella issue, which stays open and held. A part that depends on an earlier part has the line
   `Depends on: <card id>`. The Board shows each as "Split part of #<umbrella>". At the next turn after each part card
   is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
-  does its work), or when you shut it with `conveyor.sh shut <card id> --done`. A part that you shut and that did not
-  land keeps the umbrella open. A part inherits the yes that the owner gave to the umbrella for a
+  does its work), or when you shut it with `conveyor.sh shut <card id> --done`. The umbrella also does not wait for
+  a part whose current card you shut with a plain `conveyor.sh shut <card id>`. If you start a new card for the
+  part with `conveyor.sh land-branch`, the umbrella waits for that card. A part that a grown part was cut into
+  must land or be done. The comment that closes the umbrella
+  names each part that you shut without landing, and says that `conveyor.sh retry <umbrella>` builds them again.
+  A part inherits the yes that the owner gave to the umbrella for a
   visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
   past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge
   answers keep, the part stays whole. In On, when the judge splits it, its slices are part cards too, each
   "Split part of #<umbrella>" with `Depends on:` the part's card, and the umbrella also waits for them.
   The hold on the umbrella is the split's, not yours: `conveyor.sh foreman status` and the Board show it as "held as
-  the umbrella of a split: waits for <part card ids>". The list has the parts that are not landed, and a shut part
-  has "(shut)" after its id. A part that depends on a part that was shut and did not land does not wait with no end.
+  the umbrella of a split: waits for <part card ids>". The list has the parts that the umbrella waits for. A part
+  that the umbrella still waits for after a shut (a part that a grown part was cut into, or a part that Conveyor
+  shut) has "(shut)" after its id. When no part is in the list, it says "each slice landed; the loop closes it at
+  its next turn", or "each slice landed or was shut" when you shut one. A part that depends on a part that was shut and did not land does not wait with no end.
   Needs you and `conveyor.sh foreman status` show it as blocked: "waits on <card id> (<title>), which was shut
   without landing". Retry on it retries the shut part, and the blocked part then waits for that part again.
   `conveyor.sh retry <card id>` of the shut part does the same. When the shut part lands by hand (`land-branch`,
-  below), the blocked part goes on at the next turn. Shut stops the blocked part. The umbrella stays held.
+  below), the blocked part goes on at the next turn. Shut stops the blocked part. The umbrella stays held
+  while it waits for one of its other parts (see above). When it waits for no part, Conveyor closes the umbrella at
+  the next turn.
   A part that was shut while it waited to be picked again is off the queue. `conveyor.sh retry <card id> --fresh` of
   it puts it back from the split, with its title, its Done-when items and its `Depends on:` lines, and its next card
   builds from nothing. The parts that depend on it wait for it again. When a card of that part landed already, the

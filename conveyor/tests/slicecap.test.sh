@@ -154,6 +154,11 @@ t_slicecapumbrella() {
     || fail "the snapshot's sliceCards of #7 does not name $g, the slice of grown part $a, and $k, the slice of grown slice $g, as waiting: $(loop snapshot --fresh | jq -c '.open.held')"
   fx_in 'append "$(line '"$g"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"; umbrellas "$(asked)"'
   [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed with slice $k of grown slice $g still held: $(cat "$STUB/closed") $(cat "$T/$CASE/run.out")"
+  # Bug (#2040): a plain shut of k, a grown slice that `retry 7` does not give back (umbrellaback() reads the split
+  # line's cards only), ended it, so #7 closed with a comment that told the owner to run that retry.
+  fx_in 'append "$(line '"$k"' 0 closed ok "$(jq -cn --arg r "$OWNSHUT" "{reason: \$r}")")"; umbrellas "$(asked)"'
+  [ ! -e "$STUB/closed" ] && [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | .sliceCards | map([.card, .state])')" = "[[\"$a\",\"landed\"],[\"$b\",\"landed\"],[\"$g\",\"landed\"],[\"$k\",\"shut\"]]" ] \
+    || fail "with grown slice $k plainly shut, #7 closed or the snapshot did not name $k shut (still waited for):$(cat "$STUB/closed" "$STUB/close-comments" 2>&1) $(loop snapshot --fresh | jq -c '.open.held')"
   fx_in 'append "$(line '"$k"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"; umbrellas "$(asked)"'
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] || fail "the umbrella #7 was not closed once $a, $b and the grown slices $g and $k landed: $(cat "$STUB/closed" 2>&1) $(cat "$T/$CASE/run.out")"
 }

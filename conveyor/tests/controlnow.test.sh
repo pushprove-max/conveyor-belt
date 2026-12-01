@@ -130,7 +130,7 @@ t_controlnowrefuse() {
   for n in 3 4 6 7 99 8 9 2; do
     case $n in
       3) want='conveyor: control now: #3 depends on open issues: #2; nothing changed' ;;
-      4) want='conveyor: #4 is the umbrella of the split of card c1-4: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed' ;;
+      4) want='conveyor: #4 is the umbrella of the split of card c1-4: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed' ;;
       6) want='conveyor: control now: #6 is the parent of GitHub sub-issues (#2), which are built in its place; nothing changed' ;;
       7) want='conveyor: control now: #7 already has a card (c7), so the pick does not take it again; nothing changed' ;;
       9) want='conveyor: control now: #9 already has a card (c9), so the pick does not take it again; nothing changed' ;;

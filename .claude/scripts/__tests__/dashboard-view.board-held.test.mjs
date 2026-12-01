@@ -217,13 +217,16 @@ test('the Board: an issue held again after an edit names who changed it in Held'
 
 // Issue 1674: a split whose slices are cards with no GitHub issue holds its umbrella, but the Board called that hold
 // "Held by you" and offered Queue, which would clear the hold and build nothing. The chip names the split's hold, the
-// slice cards not landed yet and a shut one as shut, and the card has no Queue. It was also grouped under "Held by
+// slice cards it waits for and a shut one as shut, and the card has no Queue. It was also grouped under "Held by
 // you", the group of its first reason: the split's hold (split: true) goes with its closed card. Once each slice landed,
 // the chip said "waits for" and no card until the loop's next turn closed it: it says each slice landed.
 test('the Board: the umbrella of a split into cards with no GitHub issue is held by the split, names its slice cards, and has no Queue', () => {
   const held = clone(OPEN.held);
   held[0].reasons = [{ kind: 'you', split: true }, { kind: 'card', step: 'closed', card: 'c76' }];
-  held[0].sliceCards = [{ card: 'c20261124T230045-sample-0', state: 'landed' }, { card: 'c20261124T230046-sample-0', state: 'shut' }, { card: 'c20261124T230047-sample-0', state: 'waiting' }];
+  // #2040: a slice a plain shut ended (state ended) is not waited for, so it is not listed; one shut that the
+  // umbrella still waits for (state shut) keeps its marker. Bug: the chip listed the ended one and dropped the marker.
+  held[0].sliceCards = [{ card: 'c20261124T230045-sample-0', state: 'landed' }, { card: 'c20261124T230046-sample-0', state: 'shut' }, { card: 'c20261124T230047-sample-0', state: 'waiting' },
+    { card: 'c20261124T230048-sample-0', state: 'ended' }];
   const w = boot({ tab: 'control' });
   deliver(w, withOpen({ held }));
   // Every chip, not only `you`: while the split's hold is there, the closed card's chip must not repeat the slice list.
@@ -237,6 +240,11 @@ test('the Board: the umbrella of a split into cards with no GitHub issue is held
   assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => c.textContent),
     ['Held as the umbrella of a split: each slice landed; the loop closes it at its next turn', 'Card closed'],
     'split umbrella, each slice landed, reasons [you split, card closed]');
+  held[0].sliceCards[3].state = 'ended';
+  next(w, withOpen({ held }));
+  assert.deepEqual(Array.from(bcard(w, 76).querySelectorAll('.chip[data-reason]'), (c) => c.textContent),
+    ['Held as the umbrella of a split: each slice landed or was shut; the loop closes it at its next turn', 'Card closed'],
+    'split umbrella, each slice landed or ended by a plain shut, reasons [you split, card closed]');
   // An umbrella the record does not hold (a release before control release refused it) has no `you` reason; its closed card still holds it. Only the `you` chip named
   // the slices, so the card said only "Card closed": the closed card's chip names them, once. The release also takes
   // 76 out of the record's held list, which the Board reads as `you` too.

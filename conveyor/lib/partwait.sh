@@ -202,7 +202,7 @@ partrestore() { # <card>
       | [inputs | fromjson? | objects] as $x | [$x[] | select(.step == "picked" and (.entry // .card) == $e and .card != $c)] | sort_by(.time) | map(.card) | unique as $was
       | [$x[] | select(.step == "blocked" and (.waitsOn | type) == "string" and (.card | IN($was[], $c))) | .card] | unique as $dep
       | $sp.split.cards as $ids | ($ids | index($e)) as $i | $sp.split.slices[$i] as $s | $sp.issue as $n
-      | {cards: ($r + [{file: null, title: ($s.title | .[0:200]), body: ("Follow-up of #\($n): slice \($i + 1) of \($ids | length). Conveyor card \($sp.card) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands or is already done on main."
+      | {cards: ($r + [{file: null, title: ($s.title | .[0:200]), body: ("Follow-up of #\($n): slice \($i + 1) of \($ids | length). Conveyor card \($sp.card) split #\($n) under the rule Split large issues. #\($n) stays open and held until each of its slices lands, is already done on main or has its current card shut by you (a slice cut from a grown slice must land)."
           + ([$s.covers // [] | .[]? | numbers | "- D\(.)"] | if . == [] then "" else "\n\n## The Done-when items of #\($n) this slice covers\n" + join("\n") end)
           + (($s.dependsOn // []) | if . == [] then "" else "\n\n" + (map("Depends on: \($ids[. - 1])") | join("\n")) end)
           + (if $am == null then "" else "\n\n" + partnote($am.time; $am.card) end)
@@ -376,7 +376,7 @@ partamendon() { # <card id> <items json>, under the record's lock (partamend())
 # <issue> is no such umbrella; 2 and a line when its split line is not of the shape read here (the line names it),
 # when the records cannot be read, when no slice is to be given back, or when one could not be (the others are).
 umbrellaback() { # <issue> [fresh]
-  local n=$1 l s r tac o i c how x e rc=0 f=()
+  local n=$1 l s r tac o i c how x e b off rc=0 f=()
   [ -z "${2:-}" ] || f=(fresh)
   l=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || { echo "conveyor: the card records of #$n could not be read; nothing changed" >&2; return 2; }
   s=$(jq -sc --argjson n "$n" '[.[] | select(.issue == $n)] as $i | [$i[] | select(.step == "split" and (.split.cards // []) != [])] | sort_by(.time) | last
@@ -387,8 +387,14 @@ umbrellaback() { # <issue> [fresh]
     || { echo "conveyor: #$n is the umbrella of a split, but its split line is not of the shape its slices are read from: ${s:0:300}; nothing changed" >&2; return 2; }
   if [ ! -e "${TACARDS:-/nonexistent}" ]; then tac='[]'; else tac=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue ($TACARDS) could not be read; nothing changed" >&2; return 2; }; fi
-  o=$(jq -rn --slurpfile sp <(printf '%s' "$s") --slurpfile tac <(printf '%s' "$tac") --slurpfile live <(printf '%s\n' "$l") --slurpfile ret <(printf '%s\n' "$r") \
-    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '$sp[0].split.cards as $ids | $tac[0] as $tac | ($live | map(select(.card | type == "string"))) as $live
+  # A landed line whose commit main does not hold (offmain(), lib/lane.sh) is not done, as umbrellas() reads it: the
+  # slice umbrellas() names as shut without landing is one this gives back. Bug: a slice landed off main, given a new
+  # card by land-branch and that card shut, closed the umbrella, and this retry then read the slice as done.
+  b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main ($BRANCH) could not be read; nothing changed" >&2; return 2; }
+  off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$l" | offmain "$b") || { echo "conveyor: the landed commits of #$n could not be read against main ($BRANCH); nothing changed" >&2; return 2; }
+  o=$(jq -rn --slurpfile sp <(printf '%s' "$s") --slurpfile tac <(printf '%s' "$tac") --slurpfile live <(printf '%s\n' "$l") --slurpfile ret <(printf '%s\n' "$r") --rawfile off <(printf '%s' "$off") \
+    --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '$sp[0].split.cards as $ids | $tac[0] as $tac | ($off | split("\n") - [""]) as $off
+    | ($live | map(select(.card | type == "string") | select(.step != "landed" or (.sha | IN($off[]) | not)))) as $live
     | range($ids | length) as $i | $ids[$i] as $e
     | ([$e] + [$tac[] | select(.id == $e) | .card, (.was // [])[]] + [($live + $ret)[] | select(.step == "picked" and (.entry // .card) == $e) | .card] | map(strings) | unique) as $m0
     | (def linked($r): . as $s | ($s + [$r[] | select(.step == "picked" and (.branch | strings | IN($s[]))) | .card | strings] | unique) as $n

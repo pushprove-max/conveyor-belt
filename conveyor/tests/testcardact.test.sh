@@ -76,7 +76,7 @@ t_tcmixsplit() {
   loop control hold 7 "$TKF" > /dev/null || fail "control hold 7 $TKF failed"
   jq -cn '{card: "c1-7", issue: 7, step: "split", time: "2026-11-01T00:00:07Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "", split: {verdict: "split", filed: [101]}}' >> "$ST/cards.jsonl"
   out=$(loop control release 7 "$TKF" 2>&1) || rc=$?
-  [ "$rc" = 2 ] && [ "$out" = 'conveyor: #7 is the umbrella of the split of card c1-7: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed' ] \
+  [ "$rc" = 2 ] && [ "$out" = 'conveyor: #7 is the umbrella of the split of card c1-7: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed' ] \
     && [ "$(loop control | jq -c .held)" = '[7]' ] && [ "$(tkheld)" = '[["f.test.sh",true],["g.test.sh",false]]' ] \
     || fail "control release 7 $TKF, #7 the umbrella of a split, exited $rc: $out; held $(loop control | jq -c .held) $(tkheld)"
 }

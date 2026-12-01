@@ -12,6 +12,11 @@
 SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
   | (reduce ($grown[] | select(.card | IN($k[])) | .cards[]) as $x ($ids; if any(.[]; . == $x) then . else . + [$x] end)) as $n
   | if ($n | length) == ($ids | length) then $ids else splitgrown($n; $grown; f) end;'
+# A jq def, given the SHUT and OWNSHUT reasons (lib/issues.sh): a card record line that is the closed line of a plain
+# `shut <card>` (no --done), of a blocked card (SHUT) or of an open one (OWNSHUT); not the engine's shut (ENGSHUT). A
+# split's slice whose listed card ended so no longer holds its umbrella open (#2040).
+# shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
+PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
 # Before card <card> files <slices> (the slices of its grown change, whose files are <files>), the slices that earlier
 # cards of <issue> filed for their grown changes and that are still open (growopen()), each with the files its body
 # lists now (the owner may have edited them), and only those you opened (own; bug: an issue someone else opened with a

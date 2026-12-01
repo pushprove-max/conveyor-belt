@@ -2147,7 +2147,7 @@ splitrefuse() { # <control record> <issue>...
   x=$(splitholds "$@") || return 1
   [ -n "$x" ] || return 0
   while IFS=$'\t' read -r p ag; do
-    echo "conveyor: #$p is the umbrella of the split of card $ag: the split holds it until each of its slices lands, and then Conveyor closes it; queue its slices instead; nothing changed" >&2
+    echo "conveyor: #$p is the umbrella of the split of card $ag: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" >&2
   done <<<"$x"
   return 2
 }
