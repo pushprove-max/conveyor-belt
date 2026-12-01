@@ -9,7 +9,7 @@
 # of main with that engine once a minute at most, beside the hook and never waited for, so a machine that runs hooks
 # and commands but no loop moves with main too:
 # the hook runs on the engine it has, and a later one on the commit taken. Otherwise it only resolves (from a cache of
-# 30 seconds when it can, below) and execs.
+# 30 seconds when it can, below) and execs; the hook `waiter.sh --check` it may end first (waitercheck, below).
 # import.sh places it at the plugin's top as shim.sh.
 # A plugin hook (hooks/hooks.json sets CONVEYOR_HOOK=1) must never cost a session its tools, as the plugin is on in
 # every project of its user: outside a Conveyor project (no git checkout, or no .conveyor/project.json) it does
@@ -18,6 +18,41 @@
 set -uo pipefail
 [ $# -ge 1 ] || { echo "usage: shim.sh <path in the plugin> [<arg>...]" >&2; exit 2; }
 top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
+# waitercheck: the hook `waiter.sh --check` (each tool call and prompt of every session runs it) ends here, before the
+# shim reads the pack or runs the engine, when it has nothing to do; else it returns and the hook goes on. The session
+# is the input's session_id, read only as its first key in its first 256 bytes (a tool's output in the rest can be
+# large, and a "session_id" further on may be one of a tool's input). The Foreman's folder is CONVEYOR_FOREMAN_DIR,
+# else the one the session's file in the machine's index of marked sessions names (MARKS in conveyor/foreman/marks.sh;
+# the claim writes it before the mark): a session with no file is marked in no folder. The hook ends as waiter.sh
+# would end at once: the session has no file and is no launcher's (CONVEYOR_FOREMAN); the folder has no mark (session)
+# while the session is no launcher's; its mark names no session or another; or a waiter holds waiter.lock and the
+# session's process waiter.pid names is alive. Anything else (an input that does not start with its session_id, a lock
+# flock cannot read) goes on to waiter.sh, with the input whole, which decides. Ending is safe outside a Conveyor
+# project too, where the hook does nothing (below).
+waitercheck() {
+  local fd=${CONVEYOR_FOREMAN_DIR:-} marks=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-marks pre sid='' s='' osp
+  IFS= read -r -N 256 pre || :
+  [[ $pre =~ ^\{[[:space:]]*\"session_id\"[[:space:]]*:[[:space:]]*\"([A-Za-z0-9_-]{1,128})\" ]] && sid=${BASH_REMATCH[1]}
+  if [ -z "$fd" ] && [ -n "$sid" ]; then
+    if [ -e "$marks/$sid" ]; then
+      { IFS= read -r fd < "$marks/$sid"; } 2>/dev/null; [[ $fd == /* ]] || fd=''
+    elif [ "${CONVEYOR_FOREMAN:-}" != 1 ]; then exit 0; fi
+  fi
+  if [ -n "$fd" ]; then
+    # As waiter.sh's foreman() reads the mark: its first word; no mark is the Foreman only in a launcher's session.
+    if [ -e "$fd/session" ]; then
+      read -r s _ < "$fd/session" 2>/dev/null
+      [ -n "$s" ] && { [ -z "$sid" ] || [ "$s" = "$sid" ]; } || exit 0
+    elif [ "${CONVEYOR_FOREMAN:-}" != 1 ]; then exit 0; fi
+    # flock -n exits 1 when another holds the lock; any other status (no flock on the PATH) says nothing.
+    if [ -e "$fd/waiter.lock" ] && { flock -n "$fd/waiter.lock" true 2>/dev/null; [ $? = 1 ]; } \
+      && { read -r _ _ osp _ < "$fd/waiter.pid"; } 2>/dev/null && [[ $osp =~ ^[0-9]+$ ]] && kill -0 "$osp" 2>/dev/null; then
+      exit 0
+    fi
+  fi
+  exec < <(printf '%s' "$pre"; exec cat)
+}
+[ -z "${CONVEYOR_HOOK:-}" ] || [ $# != 2 ] || [ "$1" != conveyor/foreman/waiter.sh ] || [ "$2" != --check ] || waitercheck
 pack=$top/.conveyor/project.json
 # A lane (the research lane's hooks name it, CONVEYOR_LANE; the fast lane has its push refusal in its own config,
 # lib/lane.sh laneseal) made by the first setup, before the pack was committed, has no pack of its own: its project's

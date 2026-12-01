@@ -2556,6 +2556,22 @@ The shim does not use a cache file in these cases, and finds the commit again:
 The hooks of a Foreman session start (`CONVEYOR_PIN`) do not use the cache. A project that follows the plugin's
 `main` still starts a take in the background at most once a minute when the shim uses the cache.
 
+Each tool call and each prompt runs the hook `waiter.sh --check`, which starts the Foreman's waiter again when it is
+down. The shim ends this hook before it finds the commit, with no `jq` and no engine run, in these cases:
+
+- No Foreman claim marked the session, and the session is not the launcher's (`CONVEYOR_FOREMAN=1`). The launcher's
+  session is the Foreman before it has a mark, so its hook goes on.
+- The Foreman's folder has no mark (`session`), and the session is not the launcher's.
+- The mark names no session, or names a session other than the `session_id` at the start of the hook's input.
+- A waiter holds `waiter.lock`, and the session process that `waiter.pid` names is alive.
+
+The shim reads the session from the `session_id` at the start of the hook's input. It finds the Foreman's folder in
+`CONVEYOR_FOREMAN_DIR`. Else it reads the session's file in `conveyor/foreman-marks` under `XDG_STATE_HOME` (by
+default `~/.local/state`). Each Foreman claim writes this file with the folder it marks, and a later claim or
+`/conveyor-belt:foreman off` removes it. A session marked by an older engine gets its file at its next waiter run,
+at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, which starts a waiter when
+`waiter.lock` is free or when the session process of the waiter that holds it has ended.
+
 ## Foreman
 
 The Foreman is a Claude Code session in a project's main checkout that watches that project's Conveyor and brings

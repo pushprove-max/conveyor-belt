@@ -11,9 +11,10 @@
 # and delivers what is pending at once, so a wake seen during a turn reaches the session once that turn ends, once.
 # --check is every other hook of the Foreman session (UserPromptSubmit, PostToolUse): when nothing holds waiter.lock
 # (the waiter died, or its hook was ended at its timeout) it starts a --held waiter; when a waiter runs it does
-# nothing. Every waiter ends when the session's process has gone (the nearest process above the hook that is no
-# shell; CONVEYOR_FOREMAN_SESSION_PID in tests): it checks at each look, and again before and after it relays a wake,
-# so a wake it could not relay stays in pending. A session that goes on in a new process runs its hooks from that
+# nothing. shim.sh ends that hook before this runs when it can tell at once that it has nothing to do (waitercheck),
+# from marks.sh's MARKS. Every waiter ends when the session's process has gone (the nearest process
+# above the hook that is no shell; CONVEYOR_FOREMAN_SESSION_PID in tests): it checks at each look, and again before
+# and after it relays a wake, so a wake it could not relay stays in pending. A session that goes on in a new process runs its hooks from that
 # one: a stop or hook that finds waiter.lock held by a waiter of another process that has ended takes over (stops it,
 # then takes the lock), as that waiter would hold the lock and relay its wakes to no one. A session that goes on in
 # the same process (Claude Code's /restart) no longer reads its old hook: that hook's waiter ends at the first wake its
@@ -65,10 +66,13 @@ case $MODE in '' | --check | --held | --start) ;; *) echo "usage: waiter.sh [--c
 IN=$(cat)
 SID=$(jq -r '.session_id // empty | strings' <<<"$IN" 2>/dev/null)
 # AFTER: true when this stop follows a stop another hook refused, false when it follows none; empty when the input does
-# not say (any other hook, a held waiter, a waiter that moved to a new install).
-AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
+# not say or is not read (any other hook, a held waiter, a waiter that moved to a new install).
+AFTER=''
+[ -n "$MODE" ] || AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 0 # reidle.sh: IDLETEXT, for pending_run
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
+# reidle.sh: IDLETEXT, for pending_run, which --check never runs (it delivers nothing).
+[ "$MODE" = --check ] || . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" || exit 0
 # The session's own SessionStart hook (foreman.sh start), which runs beside this one, may mark it the Foreman or claim
 # it again (the launcher's session, a resume or fork that adopts the mark, a /clear in the Foreman's process, a new
 # session in the main checkout), and a claim by the session replaces its waiter with one that cannot wake it (lib.sh
@@ -76,6 +80,9 @@ SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 # $FD/started (lib.sh await_start), at most 10 s; then the mark is read once.
 [ "$MODE" != --start ] || [ -z "$SID" ] || await_start "$SID"
 foreman "$SID" || exit 0
+# A mark an older engine's claim wrote has no file in marks.sh's MARKS, so shim.sh ends this session's --check hooks:
+# this run (its Stop hook's at the latest) writes it.
+[ -z "$SID" ] || [ "$(marked)" != "$SID" ] || { f=$(markfile "$SID") && [ ! -e "$f" ] && markindex "$SID"; } || :
 # KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none.
 KEY=''
 [ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)")}
