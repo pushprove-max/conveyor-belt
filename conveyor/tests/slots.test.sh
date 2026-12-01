@@ -474,3 +474,23 @@ t_casebare() {
 t_slotnoroom() { slotpool 1; local h=$XDG_CONFIG_HOME/conveyor/host.json; jq '.pressure = {strained: {wakeMs: 0, freeMB: 999999999}}' "$h" > "$h.n" && mv "$h.n" "$h"
   ( . "$SRC/lib/slots.sh" && slot_pool && slot_try ) || fail "a free test slot was refused under the old machine-room settings: $(cat "$h")"
 }
+
+# Issue 2053. Bug it catches: slot_left ran pgrep for every worker's group as the worker ended, though the group has
+# almost always ended by then. On Linux, with pgrep a stand-in that logs its call and finds nothing: a group that has
+# ended makes slot_left return with no pgrep and no process of its own; a group that still runs is seen, with no
+# pgrep; and the group 1, which kill -0 would read as every process of this user, is not asked with kill.
+t_slotleftnone() {
+  [ "$(uname -s)" = Linux ] || return 0
+  local d=$T/$CASE g live SLOT_FD=''
+  mkdir -p "$d" || fail "the fixture could not be made"
+  pgrep() { echo "pgrep $*" >> "$d/calls"; return 1; }
+  set -m; sleep 0 & g=$!; set +m; wait "$g" # sleep: a process group that has ended
+  slot_left "$g"
+  [ "$!" = "$g" ] || fail "slot_left $g (a group that has ended) started a process ($!) to hold the slot"
+  [ ! -s "$d/calls" ] || fail "slot_left $g (a group that has ended) ran: $(cat "$d/calls")"
+  set -m; sleep 60 & live=$!; set +m # sleep: a process group that still runs, until the case kills it
+  slot_grouplive "$live"; g=$?; kill "$live"; wait "$live" 2>/dev/null
+  [ "$g" = 0 ] || fail "slot_grouplive $live (a group that still runs) did not see it"
+  [ ! -s "$d/calls" ] || fail "slot_grouplive $live (a group that still runs) ran: $(cat "$d/calls")"
+  ! slot_grouplive 1 && [ "$(cat "$d/calls")" = "pgrep -g 1" ] || fail "slot_grouplive 1 was not asked of pgrep: $(cat "$d/calls" 2>&1)"
+}

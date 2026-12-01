@@ -385,10 +385,18 @@ closefds() { # [<fd to keep>...]
 # last process has ended: it holds no other descriptor of the runner's (a lock, or a pipe the runner's caller reads
 # to its end), and the runner waits on it nowhere.
 slot_left() { # <process group>
-  pgrep -g "$1" >/dev/null 2>&1 || return 0
+  slot_grouplive "$1" || return 0
   ( closefds "$SLOT_FD"
-    while pgrep -g "$1" >/dev/null 2>&1; do sleep 0.5; done ) </dev/null >/dev/null 2>&1 &
+    while slot_grouplive "$1"; do sleep 0.5; done ) </dev/null >/dev/null 2>&1 &
   disown $!
+}
+
+# True while the process group <pgid> has a process. On Linux one signal check of the group (kill -0), which starts
+# no process, as slot_left and slot_watch ask it for every worker; on macOS pgrep. Only a group of 2 and up is asked
+# so: kill -0 -- -1 is every process this user may signal, and -0 the asker's own group. kill -0 does not see a
+# process of another user (a setuid program) in the group, which a runner's group of its own processes has none of.
+slot_grouplive() { # <process group>
+  if ! p_darwin && [[ $1 =~ ^[1-9][0-9]*$ ]] && [ "$1" -gt 1 ]; then kill -0 -- "-$1" 2>/dev/null; else pgrep -g "$1" >/dev/null 2>&1; fi
 }
 
 # Run by a worker before it starts its work, as a process of its own that reads a pipe (an engine case, tests/lib.sh
@@ -398,13 +406,18 @@ slot_left() { # <process group>
 # end. A process still alive then closed what it inherited, the slot's descriptor too: it is found by the work's
 # group, or, in a session or group of its own, by the work's mark in its environment (the work exports <mark>, a
 # NAME=value no other process has). A signal that ends the worker's group does not end this process.
+# A later line SLOT_NONE_LEFT, which the work's subreaper writes once it has seen that nothing the work started is
+# left (tests/lib.sh case_keep, Linux), ends it at the pipe's end with no look: any other line is ignored.
+SLOT_NONE_LEFT='none left'
 slot_watch() { # <mark>
-  local f g
+  local f g l none=''
   trap '' TERM
   closefds "$SLOT_FD" ${SLOT_CAPFD:+"$SLOT_CAPFD"} # the session's permit too (slot_permit)
-  read -r g; cat > /dev/null
+  read -r g
+  while IFS= read -r l; do [ "$l" != "$SLOT_NONE_LEFT" ] || none=1; done
+  [ -z "$none" ] || return 0
   # The processes' environments are read into a variable: a search started for the mark would carry it itself.
-  while pgrep -g "${g:-none}" >/dev/null 2>&1 || { f=$(ps axeww -o pid= -o command= 2>/dev/null); [[ $f == *" $1"* ]]; }; do sleep 0.5; done
+  while slot_grouplive "${g:-none}" || { f=$(ps axeww -o pid= -o command= 2>/dev/null); [[ $f == *" $1"* ]]; }; do sleep 0.5; done
 }
 
 # Closes the runner's own descriptor of the slot, once the worker it started holds it too: the slot is then the
