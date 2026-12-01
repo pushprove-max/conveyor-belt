@@ -10,6 +10,11 @@
 - A test encodes why the behaviour matters and fails if the behaviour breaks.
 - A new engine test case goes in the area file it belongs to under `conveyor/tests/`, or a new file there; never in
   the runner, `conveyor/conveyor.test.sh`. No case file over 600 lines.
+- A new engine test case of one stage's behaviour (a review, a landing, a block) prefers a stage checkpoint
+  (`ckpt after_build`, `after_nogo`, `ready_to_land` or `blocked_kept`, in `conveyor/tests/ckpt.sh`) and a direct call
+  of that stage's engine function through `fx_in`, not a `loop run` from the pick to get there. A stage with no
+  checkpoint before it (a pick) starts from `setup`. A full `loop run` stays for a case of many steps together: the
+  order of the steps, or the next card after one ends.
 - A build or fix that changes a lock, a retry, a snapshot or a merge decision names what must stay true and the other
   reader or writer, and its test forces that one to act at the weak point through the real caller: for example, pause
   the idle merge after its last rule read, change the rule, resume, and assert no merge was asked. The test asserts the
