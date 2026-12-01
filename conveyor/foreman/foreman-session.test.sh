@@ -51,10 +51,12 @@ jq -n --arg s "$ST" --arg a "$M" --arg b "$T/beta" '{stateDir: $s, records: [{re
 # The pinned install is this checkout, so the hooks setup writes run through the real shim.
 mkdir -p "$XDG_DATA_HOME/conveyor/versions" && ln -s "$(cd "$SRC/../.." && pwd -P)" "$XDG_DATA_HOME/conveyor/versions/$PIN"
 }
-# REPOS: alpha and beta as each case starts them, an empty git checkout pinned to PIN, copied by fixture.
+# REPOS: alpha and beta as each case starts them, an empty git checkout pinned to PIN, copied by fixture. Made by
+# tpl_init, with no global git config, as no case has set its scratch HOME yet.
 REPOS=$B/.repos
+. "$SRC/tests/tplgit-helper.sh"
 for r in alpha beta; do
-  git init -q "$REPOS/$r" && mkdir -p "$REPOS/$r/.conveyor" && jq -n --arg p "$PIN" '{plugin: {commit: $p}}' > "$REPOS/$r/.conveyor/project.json" \
+  tpl_init "$REPOS/$r" && mkdir -p "$REPOS/$r/.conveyor" && jq -n --arg p "$PIN" '{plugin: {commit: $p}}' > "$REPOS/$r/.conveyor/project.json" \
     || { echo "FAIL: the checkout $r was not made" >&2; exit 1; }
 done
 # ready: the Foreman set up, and run as its launcher runs it (as the cases setup and launch, in foreman.test.sh, leave it).

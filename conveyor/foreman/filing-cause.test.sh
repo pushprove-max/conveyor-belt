@@ -16,7 +16,7 @@ trap 'rm -rf "$B"' EXIT
 cd "$B" || exit 1
 unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR CONVEYOR_FOREMAN_ASK CONVEYOR_LANE CONVEYOR_MAIN CONVEYOR_MACHINE_ID CLAUDE_PROJECT_DIR
 # case_ <name>: a project alpha and a host file naming it; every record command is noted in calls. alpha is a copy of
-# the empty checkout made once below (ALPHA), not a git init of its own.
+# the empty checkout made once below (ALPHA, by tpl_init, with no global git config), not a git init of its own.
 case_() {
   T=$B/$1 M=$B/$1/alpha CASE=$1
   export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M
@@ -25,7 +25,8 @@ case_() {
     && jq -n --arg m "$M" '{records: [{repo: "alpha", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 }
 fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
-ALPHA=$B/.alpha; git init -q "$ALPHA" || { echo "FAIL: the checkout alpha was not made" >&2; exit 1; }
+. "$SRC/tests/tplgit-helper.sh"
+ALPHA=$B/.alpha; tpl_init "$ALPHA" ||{ echo "FAIL: the checkout alpha was not made" >&2; exit 1; }
 # hook <command>: foreman.sh filing's output for the command as the Foreman's PreToolUse hook sees it.
 hook() { (cd "$M" && jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", hook_event_name: "PreToolUse", tool_input: {command: $c}}' | CONVEYOR_FOREMAN=1 bash "$SRC/foreman.sh" filing 2>&1); }
 refused() { # <command>: the refusal says what the Cause section holds
@@ -737,8 +738,23 @@ for mb in '# Café|7|' $'# Café é\nx|10|\nx'; do
   [ "$(sort -u "$s/locale")" = C ] || fail "uncommented, called in C.UTF-8, ran awk in LC_ALL '$(sort -u "$s/locale" | tr '\n' ' ')', not C only; command: $cmd"
 done
 }
+# Bug caught: the empty checkout this file and foreman-session.test.sh make once (tpl_init), before any case sets its
+# scratch HOME, read the build user's git config: its init.defaultBranch named the branch, its init.templateDir filled
+# .git. Planted as ~/.gitconfig and $XDG_CONFIG_HOME/git/config, and as the GIT_CONFIG_GLOBAL the test step sets.
+t_tplhome() {
+CASE=tplhome; local h=$B/tplhome how
+mkdir -p "$h/xdg/git" "$h/tpl" && : > "$h/tpl/host-marker" && git config -f "$h/.gitconfig" init.defaultBranch host-home \
+  && git config -f "$h/xdg/git/config" init.templateDir "$h/tpl" && git config -f "$h/global.gitconfig" init.defaultBranch host-global \
+  && git config -f "$h/global.gitconfig" init.templateDir "$h/tpl" || fail "the planted git config was not made"
+for how in home global; do
+  if [ "$how" = home ]; then (unset GIT_CONFIG_GLOBAL; HOME=$h XDG_CONFIG_HOME=$h/xdg tpl_init "$h/$how")
+  else GIT_CONFIG_GLOBAL=$h/global.gitconfig tpl_init "$h/$how"; fi || fail "tpl_init failed under the planted $how config"
+  [ ! -e "$h/$how/.git/host-marker" ] && ! grep -q host- "$h/$how/.git/HEAD" \
+    || fail "tpl_init read the planted $how config (init.defaultBranch host-$how, init.templateDir $h/tpl): HEAD $(cat "$h/$how/.git/HEAD"), marker $(ls "$h/$how/.git/host-marker" 2>&1)"
+done
+}
 
-cases=(what heading list quote fence bug new benefit apifield design two closer catbody linked mbcomment)
+cases=(what heading list quote fence bug new benefit apifield design two closer catbody linked mbcomment tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"
