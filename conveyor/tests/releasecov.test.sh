@@ -323,6 +323,44 @@ t_relcovsince() {
   [ "$(cat "$STUB/cov-env" 2>&1)" = "$TAG $ST/testpasses.tsv" ] && grep -qF "keeps the rows of v1.0.5's map" <<<"$out" \
     || fail "the coverage command was not given v1.0.5's commit $TAG and the test results cache: '$(cat "$STUB/cov-env" 2>&1)': $out"
 }
+# Issue 2073. Bug: on a box over ssh or a devbox the map's command got no inputs record (relcov() gave the test results
+# cache only here), so coverage.sh kept no row and each release traced every unit. relcov() called on a devbox whose
+# hostssh runs its script here, in a box folder: the cache is sent to the box's in/testpasses.tsv and the command gets
+# that path; with no cache, or an empty one, or a send that fails, it gets none, the output says why for the failed
+# send, and the map is still made.
+t_relcovboxinputs() {
+  local W=$T/$CASE/w BOX=$T/$CASE/box out
+  mkdir -p "$W" "$BOX/wt" "$T/$CASE/cards/release" "$T/$CASE/bin" && git -C "$W" init -q && echo old > "$W/cov.jsonl" && git -C "$W" add cov.jsonl \
+    && git -C "$W" commit -qm map && git -C "$W" tag v1.0.0 && git -C "$W" commit -q --allow-empty -m next || fail "the fixture could not be made"
+  printf 'abc\tdef\tconveyor/tests/a.test.sh\n' > "$T/$CASE/cache"; : > "$T/$CASE/empty"
+  # A devbox whose upload copies the file to the box path, else (devbox-down) fails, as a lost connection does.
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" = upload ] && [ ! -e "${0%/*}/devbox-down" ] || { echo "no route to the box" >&2; exit 1; }' \
+    'mkdir -p "$(dirname "$4")" && cp "$3" "$4"' > "$T/$CASE/bin/devbox" && chmod +x "$T/$CASE/bin/devbox" || fail "the fixture could not be made"
+  # map <cache>: relcov() on the devbox with TESTCACHE=<cache>; prints its output, then the env the command saw. A
+  # stale copy from an earlier run stays on the box (hostfinish() removes in/ only on a box over ssh): the command must
+  # get the path only after this run's send, never because an old file is there.
+  map() {
+    rm -f "$BOX/env"; mkdir -p "$BOX/in" && echo stale > "$BOX/in/testpasses.tsv" || exit 1
+    # shellcheck disable=SC2034 # the variables are relcov()'s and suitehost.sh's
+    (cd "$W" && PATH=$T/$CASE/bin:$PATH CARDS=$T/$CASE/cards TESTCACHE=$1; . "$SRC/lib/suitehost.sh" && . "$SRC/lib/relcov.sh" || exit 1
+      relrec() { :; }; lasttag() { echo v1.0.0; }; hostssh() { bash -c "$1"; }
+      packget() { printf -v "$2" %s 'echo "${CONVEYOR_COVERAGE_INPUTS:--}" > ../env; echo map > cov.jsonl'; printf -v "$4" %s cov.jsonl; }
+      SH_KIND=devbox SH_BOX=hand-made SH_NAME=hand-made SH_D="D=$(printf %q "$BOX")" relcov release-prep "$W" HEAD) 2>&1
+    echo "env=$(cat "$BOX/env" 2>&1)"
+  }
+  out=$(map "$T/$CASE/cache")
+  grep -qxF "env=$BOX/in/testpasses.tsv" <<<"$out" && cmp -s "$T/$CASE/cache" "$BOX/in/testpasses.tsv" && grep -qF 'is kept for its release to commit' <<<"$out" \
+    || fail "with the cache $T/$CASE/cache, the devbox did not get it at in/testpasses.tsv, or the command not its path: $out"
+  out=$(map "$T/$CASE/none")
+  grep -qxF 'env=-' <<<"$out" && grep -qF 'is kept for its release to commit' <<<"$out" \
+    || fail "with no cache file ($T/$CASE/none) and a stale copy on the box, the command got an inputs record or the map was not made: $out"
+  out=$(map "$T/$CASE/empty")
+  grep -qxF 'env=-' <<<"$out" || fail "with an empty cache ($T/$CASE/empty) and a stale copy on the box, the command got an inputs record: $out"
+  : > "$T/$CASE/bin/devbox-down"; out=$(map "$T/$CASE/cache")
+  grep -qxF 'env=-' <<<"$out" && grep -qF 'the test results cache could not be sent to hand-made, so the map is made with no inputs record: ' <<<"$out" \
+    && grep -qF 'no route to the box' <<<"$out" && grep -qF 'is kept for its release to commit' <<<"$out" \
+    || fail "with the cache $T/$CASE/cache, an upload that fails and a stale copy on the box, the command got an inputs record, the output did not say why, or no map was made: $out"
+}
 # Issue 1847: a release whose last tag holds no map, and every RELCOVFULL-th release (counted by the release tags, this
 # one too), makes the whole map. Bug it catches: a map kept from release to release forever keeps a row a change could
 # not show stale; and a count of the release suites in the record missed each release that reused a green run (it

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Release panel's states that its run record alone does not show plainly: a release refused over a failed suite,
-// a full test run that passed on main's head, a version already released, the mode question on a box, and Run suite
-// again (issue 1430). The panel's other cases are in dashboard-view.release.test.mjs. Shared setup:
+// a full test run that passed on main's head, a version already released, the mode question on a box, Run suite
+// again (issue 1430), and Release without tests. The panel's other cases are in dashboard-view.release.test.mjs. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, panel, act, settle, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, panel, act, settle, later, cases } from './dashboard-view.helpers.mjs';
 // Each case opens Release, which starts collapsed: a collapsed panel is not drawn (app-feed.js, draw()).
 
 const test = cases(import.meta.url);
@@ -236,4 +236,84 @@ test('while the coverage map is made after a passed suite whose status was not p
   assert.equal(s2.dataset.state, 'now');
   assert.match(s2.querySelector('.release-line').textContent, /^Passed on bbbbbbbbbbbb · makes the coverage map · /);
   assert.ok(act(card(w), 'release-stop'), 'Stop shows while the map is made');
+});
+
+// Bug it guards: Release without tests released on one click (a release cannot be undone), a first click kept armed
+// for good (a click minutes later released with no warning), the words named no version, or the button ignored the
+// version typed and sent the box's first one (release.next, 1.0.0).
+test('with no release record, Release without tests arms with the typed version, re-arms after 5 s, and a second click within 5 s sends skip', async () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([], { written: ['1.0.0', '1.1.0'] }));
+  const field = card(w).querySelector('[data-field="version"]');
+  field.value = '1.1.0'; field.dispatchEvent(new w.Event('input'));
+  const skip = () => act(card(w), 'release-skip');
+  assert.equal(skip().textContent, 'Release without tests');
+  assert.deepEqual(await sent(w, () => skip().click()), [], 'one click sends nothing');
+  assert.equal(skip().textContent, 'Release 1.1.0 without tests: click again');
+  assert.ok(w.timeouts.some((t) => t.ms === 5000), `the first click is forgotten after 5 s: ${JSON.stringify(w.timeouts.map((t) => t.ms))}`);
+  later(w);
+  assert.equal(skip().textContent, 'Release without tests', 'after 5 s the button is no longer armed');
+  assert.deepEqual(await sent(w, () => skip().click()), [], 'a click after 5 s arms the button again, and sends nothing');
+  assert.equal(skip().textContent, 'Release 1.1.0 without tests: click again');
+  assert.deepEqual(await sent(w, () => skip().click()), [{ action: 'release-run', args: ['skip', '1.1.0'], repo: 'plugin' }]);
+});
+
+// Bug it guards: a button armed for the record's 1.0.0 was kept through a refresh that brought a record of 1.1.0
+// (ctx.patch keeps an armed node of the same data-arm), so the next click sent skip 1.0.0, a version no click named.
+test('armed for 1.0.0, then a record of 1.1.0 arrives: the next click arms for 1.1.0 and sends nothing, and the one after sends skip 1.1.0', async () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([{ ...RUN, ended: null, state: 'running' }], { written: ['1.0.0', '1.1.0'] }));
+  const skip = () => act(card(w), 'release-skip');
+  assert.deepEqual(await sent(w, () => skip().click()), []);
+  assert.equal(skip().textContent, 'Release 1.0.0 without tests: click again');
+  next(w, data([{ ...RUN, version: '1.1.0', ended: null, state: 'running' }], { written: ['1.0.0', '1.1.0'] }));
+  assert.equal(skip().textContent, 'Release without tests', 'the refresh to a record of 1.1.0 drops the arming for 1.0.0');
+  assert.deepEqual(await sent(w, () => skip().click()), [], 'the first click after the refresh only arms');
+  assert.equal(skip().textContent, 'Release 1.1.0 without tests: click again');
+  assert.deepEqual(await sent(w, () => skip().click()), [{ action: 'release-run', args: ['skip', '1.1.0'], repo: 'plugin' }]);
+});
+
+// Bug it guards: the button sent the version in the field while a release record of another version was the one
+// under way, so the run the panel shows was not the one released. The owner types 1.2.0, a third version, so a panel
+// that prefers a version typed over the record's sends 1.2.0 and fails.
+test('with a release record not released, Release without tests names and sends the record\'s version, not the one typed', async () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([{ ...RUN, version: '1.1.0', ended: null, state: 'running' }], { written: ['1.0.0', '1.1.0', '1.2.0'] }));
+  const field = card(w).querySelector('[data-field="version"]');
+  field.value = '1.2.0'; field.dispatchEvent(new w.Event('input'));
+  assert.equal(card(w).querySelector('[data-field="version"]').value, '1.2.0', 'the field holds the version typed');
+  const skip = () => act(card(w), 'release-skip');
+  assert.deepEqual(await sent(w, () => skip().click()), []);
+  assert.equal(skip().textContent, 'Release 1.1.0 without tests: click again');
+  assert.deepEqual(await sent(w, () => skip().click()), [{ action: 'release-run', args: ['skip', '1.1.0'], repo: 'plugin' }]);
+});
+
+// Bug it guards: the button stayed enabled while its request was under way ("Sending…") and while the release step
+// of that version ran, so a second confirmed request reached release-run skip, whose releasestop() stopped the
+// release the first request started.
+test('Release without tests is disabled while its request is under way and while the release step runs', async () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([{ ...RUN, ended: null, state: 'running' }]));
+  let answer = () => {};
+  w.replies = { control: { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }) } };
+  const skip = () => act(card(w), 'release-skip');
+  assert.deepEqual(await sent(w, () => skip().click()), []);
+  assert.deepEqual(await sent(w, () => skip().click()), [{ action: 'release-run', args: ['skip', '1.0.0'], repo: 'plugin' }]);
+  assert.equal(skip().disabled, true, 'disabled while the build machine has not answered');
+  answer('sent to main'); await settle(); await settle();
+  assert.equal(skip().disabled, false, 'enabled again once the build machine answered');
+  next(w, data([{ ...RUN, step: 'release', ended: null, state: 'running' }]));
+  assert.equal(skip().disabled, true, 'disabled while the release step of 1.0.0 runs');
+  assert.equal(skip().title, 'Release without tests waits for the release of 1.0.0 under way to end.');
+});
+
+// Bug it guards: a release made with no suite run read as any other release, and Release without tests stayed in the
+// released state, offering the next version in the box (1.1.0) though the record, released, is the one it acts on.
+test('a released record with skipped: the head says released without the test suite, and Release without tests is gone', () => {
+  const w = boot({ open: ['release'] });
+  deliver(w, data([{ ...RUN, step: 'release', ended: '2026-11-14T08:25:00Z', state: 'released', skipped: { by: 'owner', at: '2026-11-14T08:25:00Z' } }],
+    { tag: 'v1.0.0', next: '1.1.0', written: ['1.0.0', '1.1.0'] }));
+  assert.equal(card(w).querySelector('[data-field="version"]').value, '1.1.0', 'the box holds the next version');
+  assert.equal(card(w).querySelector('[data-figure="skipped"]')?.textContent, 'released without the test suite');
+  assert.equal(act(card(w), 'release-skip'), null, 'no Release without tests for a version released already');
 });

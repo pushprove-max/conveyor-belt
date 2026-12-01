@@ -14,9 +14,10 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # testonce <worktree> as a card's Test step runs it (the engine as serve.sh loads it, in a subshell), with the user's
 # global git config $T/$CASE/user.gitconfig (user.email and core.fsync=all) and CONVEYOR_TEST_GIT_FSYNC set to <fsync>:
 # the command writes, to <worktree>.git, the values git reads of core.fsync, gc.auto, commit.gpgsign,
-# advice.detachedHead and user.email, a line each (`-` for one not set), then its GIT_CONFIG_GLOBAL.
-gitrun() { # <fsync>
-  local w=$T/$CASE/wt u=$T/$CASE/user.gitconfig out
+# advice.detachedHead and user.email, a line each (`-` for one not set), then its GIT_CONFIG_GLOBAL, and exits with
+# <exit> (0 when not given): the run fails the case unless testonce returns that status.
+gitrun() { # <fsync> [<exit>]
+  local w=$T/$CASE/wt u=$T/$CASE/user.gitconfig out end=${2:-0} rc=0
   setup '[]'; git -C "$R" worktree add -q --detach "$w" && mkdir -p "$w.testlog" || fail "the worktree"
   git config -f "$u" user.email user@example.com && git config -f "$u" core.fsync all || fail "the user's config"
   # shellcheck disable=SC2034 # LIVE and STUCK are read by watch(), which testonce() runs
@@ -24,8 +25,8 @@ gitrun() { # <fsync>
       GIT_CONFIG_GLOBAL=$u CONVEYOR_TEST_GIT_FSYNC=$1
     cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/serve.sh")" && reportask "$w" \
     && testonce "$w" 'for k in core.fsync gc.auto commit.gpgsign advice.detachedHead user.email; do git config --get "$k" || echo -; done > "$PWD.git"
-      printf "%s\n" "$GIT_CONFIG_GLOBAL" >> "$PWD.git"' ) 2>&1 ) \
-    || fail "the run failed: $out $(cat "$w.test" 2>/dev/null)"
+      printf "%s\n" "$GIT_CONFIG_GLOBAL" >> "$PWD.git"; exit '"$end" ) 2>&1 ) || rc=$?
+  [ "$rc" = "$end" ] || fail "the run ended with $rc, not $end: $out $(cat "$w.test" 2>/dev/null)"
 }
 
 # Bug it catches: a test run used the user's own git config, so each commit a test made flushed to disk (and a test
@@ -42,6 +43,14 @@ false
 false
 user@example.com
 $T/$CASE/wt.gitconfig" ] || fail "a run with CONVEYOR_TEST_GIT_FSYNC unset, the user's config $T/$CASE/user.gitconfig, did not get the test git config over it: $(cat "$T/$CASE/wt.git")"
+}
+
+# Bug it catches: <worktree>.gitconfig was removed only when the test command passed, so each card whose tests failed
+# left it in the cards folder.
+t_testgitfailoff() {
+  gitrun '' 3
+  [ "$(tail -n 1 "$T/$CASE/wt.git")" = "$T/$CASE/wt.gitconfig" ] || fail "the failing run (exit 3) did not get the test git config: $(cat "$T/$CASE/wt.git")"
+  [ ! -e "$T/$CASE/wt.gitconfig" ] || fail "testonce $T/$CASE/wt, its command ended with exit 3, left its test git config $T/$CASE/wt.gitconfig after the run ended"
 }
 
 # Bug it catches: CONVEYOR_TEST_GIT_FSYNC=1 still gave the run the test config, so a user who needs a test's commits

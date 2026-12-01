@@ -6,7 +6,7 @@
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
     unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
-    draw;
+    draw, guarded;
 
   // ---- the cards ----
   // Your hold put back by the pick after someone changed the issue's text since your release (the you reason's
@@ -39,6 +39,36 @@
   // and can still be held by you, so it is not picked once the issue it waits on closes.
   const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
     ordered: col === 'queue' && !waiting(item), heldWait: col === 'held' && waitsOnly(item) });
+  // Start now (`control now <issue>`), on each card of Held and Queue: Conveyor releases the issue and builds it at the next pick, ahead of the order
+  // and beyond the cap when no slot is free. It spends a card's cost, so it acts on the second click (guarded). Not on
+  // a split's umbrella (never built itself) or a card that waits on an open issue it depends on, unless control force
+  // sent it past them (the engine's own test, nowrefuse in lib/control.sh), nor once Depends on… added an issue, until
+  // a snapshot shows what it waits on (depSaid): the engine refuses those, and its refusal of any other shows on the
+  // panel's line.
+  const startable = (item) => !slicesOf(item).length && !splitHold(item) && (!waitsOf(item).length || item.forced === true)
+    && !(S.depSaid.get(item.issue) || {}).adds;
+  function startNow(item) {
+    const n = String(item.issue), t = `#${n}`;
+    return guarded(`now:${S.d.repo}:${n}`, 'spend', 'Start now', `Click again to start ${t} now`, 'now',
+      `Start ${t} now: Conveyor builds it at the next pick, beyond the cap when no slot is free`, () => send('now', [n]));
+  }
+  // What the next pick does: a record the host just answered with says it before the snapshot does (st); and who
+  // stopped the picks, in one line with how to start them again, or null (why). The bar shows both.
+  function pickState() {
+    const d = S.d, c = ctl(), mode = c ? c.mode : null;
+    const st = S.ctl && mode !== (d.control || {}).mode ? { run: 'running', pause: 'paused', stop: 'stopped' }[mode] : d.state;
+    return { st, why: S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null,
+      { spent: d.todayUsd, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
+  }
+  // Start now's line once the host took it: a loop that does not run, Pause all projects (the machine's state: it leaves
+  // the project's own state as it was), a paused or stopped project, the weekly-limit guard and the daily dollar limit
+  // still stop the pick, so the line says which ones stop it now.
+  function nowSaid(n) {
+    const all = S.ctx.machineState() === 'paused' ? S.ctx.pausedSaid('paused', null, null) : null;
+    const t = `#${n}`, stop = S.d.loop === false ? `Conveyor's loop does not run for ${S.d.repo}.` : [all, pickState().why].filter(Boolean).join(' ');
+    return stop ? `${t} does not start yet. ${stop} Then ${t} starts at the next pick.`
+      : `${t} starts at the next pick, beyond the cap when no slot is free. The Board shows it in about a minute.`;
+  }
   // The card's keys, its drag and Queue act on the card as the last draw gave it (card.item): the Board keeps a card's
   // node through a refresh (rows(), parts/board-rows.js).
   function moves(card, item, col) {
@@ -56,6 +86,8 @@
     const dep = button('Depends on…', 'btn-quiet', 'depends', `Set the issues ${t} depends on`, () => { S.dep = open ? null : item.issue; S.depText = ''; draw(); });
     dep.setAttribute('aria-expanded', String(open));
     acts.append(dep);
+    // Start now has no drag in its place, so it is on the card at every width, not in the moves (phone width only).
+    if (startable(item)) card.append(startNow(item));
     card.append(acts);
     if (open) card.append(depForm(item));
     card.tabIndex = 0;
@@ -126,7 +158,7 @@
   function depend(item, how, ns) {
     const t = ns.map((n) => `#${n}`).join(', ');
     send('depends', [String(item.issue), how].concat(ns.map(String)), (at) => {
-      S.depSaid.set(item.issue, { text: how === 'add' ? `Now waits on ${t}.` : `No longer depends on ${t}.`, at });
+      S.depSaid.set(item.issue, { text: how === 'add' ? `Now waits on ${t}.` : `No longer depends on ${t}.`, at, adds: how === 'add' });
       S.dep = null; S.depText = '';
     });
   }
@@ -699,7 +731,7 @@
   window.DASH_APP.part('board-cards', function (shared) {
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
-      draw } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote };
+      draw, guarded } = shared);
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid };
   });
 })();

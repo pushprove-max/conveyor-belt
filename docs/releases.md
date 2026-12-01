@@ -156,12 +156,16 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    wrote. In this repository the command is
    `.conveyor/coverage.sh`, and the map is `.conveyor/coverage.jsonl`.
 
-   When the last release tag holds a map, the command gets the commit of that tag. On this machine it also gets the
-   test results cache, which lists the files that each test file read. `.conveyor/coverage.sh` then traces again
-   only the tests that a change since that map can
+   When the last release tag holds a map, the command gets the commit of that tag. It also gets the test results
+   cache of this machine, which lists the files that each test file read. On a box over ssh or a devbox, Conveyor
+   sends the cache to the box first, but only when the cache is a readable file that is not empty. When the cache is
+   missing, empty or not readable, Conveyor sends nothing and writes no line about it in the release log. The command
+   on the box then gets no cache, and the output of `.conveyor/coverage.sh` says that no inputs record is given. When
+   the send fails, the release log says so, and the command gets no cache. `.conveyor/coverage.sh` then traces again only the
+   tests that a change since that map can
    affect, and keeps the other rows of that map. A test runs again when it is new, when a function it ran changed,
    when its test file changed, or when it read a changed file that the map does not trace. A test that the cache
-   lists no files for also runs again, and on a box over ssh or a devbox that is each test. The command makes the
+   lists no files for also runs again. With no cache, each test runs again. The command makes the
    whole map when no release tag holds a map, and on each 5th release, counted by the release tags. The output says
    which form runs. You can run the same form by hand: `bash .conveyor/coverage.sh --since <commit> [--inputs <file>]`.
 5. Ask the owner for a yes in chat. After the yes, run `conveyor.sh release <version>` in the main checkout, on `main`.
@@ -390,6 +394,15 @@ has the notes, then a section "Released without the test suite", which names `<w
 reads that section before anything is tagged. The record of the release (`release/run.json` in the cards folder)
 keeps `skipped`, with `<who>` and the time, and `foreman status` shows the release as "released without the test
 suite".
+
+On the Board, the Release panel shows **Release without tests** in each state but released. It acts on the version of
+the last release run, or, when there is none, on the version in the box. It does not show when that version already
+has its tag. It is off while its request is sent, and while the release step of that version runs. The first click reads
+"Release <version> without tests: click again". A second click within 5 seconds runs `conveyor.sh release-run skip
+<version>`, with you, the Board user, as `<who>`, so the release body names you in its section "Released without the
+test suite". The head of the panel then says "released without the test suite". The `/units` pane's Actions tab
+offers the same button, with the same two presses, for the version of the last release run, when the Board's
+button for that version is on.
 
 ## Pushed commits the privacy check finds
 

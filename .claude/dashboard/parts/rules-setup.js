@@ -24,6 +24,7 @@
     mode: 'the loop\'s state: run, pause or stop',
     held: 'the queue\'s state: the issues held now',
     order: 'the queue\'s state: the issues pinned now',
+    now: 'the queue\'s state: the issues control now puts on the belt at the next pick',
     cards: 'state: the seats set on one card',
     filing: 'state: set while a Foreman command files issues',
     forced: 'state: the issues let past their open dependencies',

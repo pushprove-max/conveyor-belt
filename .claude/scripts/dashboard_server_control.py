@@ -164,7 +164,7 @@ def control_ok(body):
         return issues(1, 1) or (n == 3 and globals()['ISSUE'].fullmatch(v[0]) is not None and v[1] == '--time' and ZONE.fullmatch(v[2]) is not None)
     if a == 'onboarded':  # the Board's setup finished: the keys of the rules the owner confirmed there
         return 1 <= n <= 100 and all(re.fullmatch(r'[a-z][A-Za-z0-9-]{0,39}', x) for x in v)
-    if a == 'force':  # one waiting issue built before its dependencies land (the host refuses it while the guard is on)
+    if a in ('force', 'now'):  # force: one waiting issue built before its dependencies land (the host refuses it while the guard is on); now: Start now's issue
         return issues(1, 1)
     if a == 'retry' and n == 2 and v[1] == '--fresh':  # a blocked card's Fix that drops its kept work, by its issue; a split part's Retry fresh, by its card id
         return any(globals()[k].fullmatch(v[0]) is not None for k in ('ISSUE', 'REDCARD'))  # the base part's, run in this namespace
@@ -209,21 +209,21 @@ def control_ok(body):
     if a == 'push-now':  # Push now: what landed, pushed through the pre-push hook only, with no full test run
         return n == 0
     if a == 'release-run':  # the Release panel's Release (the version typed), Draft notes and Run suite (prep, the version),
-        # Release anyway over release-prep's red suite (anyway, the version) and Stop (stop, the version of the run the panel
-        # shows: the engine stops no run of another version, so a late Stop never stops a later run of another version; a
-        # later run of the same version it still stops; or stop <since> of a wait). Release and prep may end in
+        # Release anyway over release-prep's red suite (anyway, the version), Release without tests (skip, the version) and
+        # Stop (stop, the version of the run the panel shows: the engine stops no run of another version, so a late Stop never
+        # stops a later run of another version; a later run of the same one it does; or stop <since> of a wait). Release and prep may end in
         # the suite's mode, --serial or --parallel (the owner's choice when the press runs the suite), then, last, `--machine
         # local` (the owner's choice to run that suite here, whatever the rule's machine is).
-        if n >= 3 and v[-2:] == ['--machine', 'local'] and v[0] not in ('stop', 'anyway'):
+        if n >= 3 and v[-2:] == ['--machine', 'local'] and v[0] not in ('stop', 'anyway', 'skip'):
             v, n = v[:-2], n - 2
-        if n >= 2 and v[-1] in ('--serial', '--parallel') and v[0] not in ('stop', 'anyway'):
+        if n >= 2 and v[-1] in ('--serial', '--parallel') and v[0] not in ('stop', 'anyway', 'skip'):
             v, n = v[:-1], n - 1
         version = globals()['VERSION']  # the base part's, as REDCARD is below
         # Stop of a run that waits on its notes card names that run's start (`stop <since>`), so a late one ends no suite.
         # (ASKED_AT is the base part's too.)
         if n == 2 and v[0] == 'stop' and globals()['ASKED_AT'].fullmatch(v[1]) is not None:
             return True
-        return (n == 1 and version.fullmatch(v[0]) is not None) or (n == 2 and v[0] in ('prep', 'anyway', 'stop') and version.fullmatch(v[1]) is not None)
+        return (n == 1 and version.fullmatch(v[0]) is not None) or (n == 2 and v[0] in ('prep', 'anyway', 'skip', 'stop') and version.fullmatch(v[1]) is not None)
     if a == 'test-settings':  # the Tests page: a test limit of the pack, or one file's mark
         return test_settings_ok(v)
     if a == 'standing':  # the Rules tab: one standing kind of routine yes, on or off
@@ -654,9 +654,9 @@ def control_script(action, args, main, today, record=None, user=None):
                 'echo "conveyor: the judge replay started; the Cost panel shows its result when it ends"; }') % (conv, said, conv, said)
     if action == 'release-run':
         # Release: the owner's yes to release-prep, then release, which run on the host after the answer; prep: release-prep
-        # alone (Draft notes, Run suite); or Stop. A release over a red suite (anyway) is logged under the Board user who
-        # confirmed it.
-        return '%s release-run %s%s' % (conv, ' '.join(q(x) for x in args), ' --by %s' % q('Board user %s' % user) if args[:1] == ['anyway'] else '')
+        # alone (Draft notes, Run suite); or Stop. A release over a red suite (anyway) or with no suite run (skip) is logged
+        # under the Board user who confirmed it.
+        return f'{conv} release-run {" ".join(q(x) for x in args)}' + (f' --by {q(f"Board user {user}")}' if args[:1] in (['anyway'], ['skip']) else '')
     if action in ('test-settings', 'prices', 'split-limits'):
         # The record's pack (.conveyor/project.json of its main), changed by the engine's own command, which checks it.
         return '%s %s %s' % (conv, action, ' '.join(q(x) for x in args))

@@ -206,7 +206,7 @@
   };
   // A panel's line, empty until an action there says something.
   const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
-  const doneText = (action, said) => (action === 'merge-pr' && said ? said : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already)
+  const doneText = (action, said, args, here) => (action === 'merge-pr' && said ? said : action === 'now' && here ? nowSaid(args[0]) : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already), Start now what still stops it in the project on screen (nowSaid)
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time: while an
   // action is out, the board's controls are off and no other is sent, so a second click cannot resend what the first
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
@@ -239,7 +239,7 @@
         if (here) heard(rec, ms); else keepFor(to, rec, ms);
         window.DASH_APP.control.answered(hear, to, rec, ms);
       }
-      tell(doneText(action, said), here && undo ? () => undo(to) : null);
+      tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
       if (done && here) done(Number.isFinite(at) && at > 0 ? at * 1000 : null);
       return true;
     })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
@@ -340,8 +340,8 @@
   function bar() {
     const d = S.d, h = S.ctx.h, c = ctl();
     const mode = c ? c.mode : null;
-    // A record the host just answered with says what the next pick does before the snapshot does.
-    const st = S.ctl && mode !== (d.control || {}).mode ? { run: 'running', pause: 'paused', stop: 'stopped' }[mode] : d.state;
+    // What the next pick does, and who stopped the picks (why: in one line, with how to start them again), as Start now says it too.
+    const { st, why } = pickState();
     const [said, tone] = STATES[st] || [String(st || 'not read'), 'quiet'];
     // A loop paused while a check run goes is paused for it.
     const word = st === 'paused' && running() ? `Paused for ${running().name}` : said;
@@ -355,8 +355,6 @@
     // as a code on the bar.
     else if (d.commit) S.ctx.tip(chip, `${word}: Conveyor started on its code of commit ${d.commit.slice(0, 7)}`);
     if (st === d.state && d.reason) state.append(h('span', 'board-from', d.reason));
-    // Paused or stopped: who did it and how to start it again, in one line.
-    const why = S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null, { spent: d.todayUsd, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null });
     if (why) state.append(h('span', 'board-paused', why));
     el.append(state);
     // Each control names the project it acts on, and Stop now its cost: how many cards in progress it sends back to
@@ -757,7 +755,7 @@
   ['board-rows', 'board-filters', 'board-push', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
   const { pushTest, split, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built,
-    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups } = shared;
+    rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pickState, nowSaid } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
   // false for a row with no buttons of its own) gets the card's own lines from this part (foot).
   window.DASH_APP.cardFoot = foot;

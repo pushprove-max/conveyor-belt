@@ -56,8 +56,16 @@
   // together, on every panel that lists rows of more than one project (a module with projects: true). The Board, the
   // Rules, the Tests and the Benchmarks hold one project at a time: the filter picks theirs (setProject's ?repo= with
   // it), and with every project shown they show a choice of project (pickBlock) and no project's data.
-  // The host's projects, in its order: the repos of the part the machine head is drawn from (head.js names it).
-  const repoNames = () => { const m = app.last && app.last.panels && app.headMod && app.headMod.machine && app.last.panels[app.headMod.machine.part]; return m && m.data && Array.isArray(m.data.repos) ? m.data.repos.filter((r) => typeof r === 'string') : []; };
+  // The data of the part the machine head is drawn from (head.js names it), or null. The host's projects, in its order,
+  // are its repos; its state is the whole machine's (Pause all projects leaves each project's own state as it was).
+  const machinePart = () => { const m = app.last && app.last.panels && app.headMod && app.headMod.machine && app.last.panels[app.headMod.machine.part]; return m && m.data && typeof m.data === 'object' ? m.data : null; };
+  const repoNames = () => { const d = machinePart(); return d && Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : []; };
+  // The machine's state: the one the host just took it to (Pause or Resume all projects, head.js set) until a snapshot
+  // reads a new state, else the one read.
+  const machineState = () => {
+    const d = machinePart(), read = d && typeof d.state === 'string' ? d.state : null, set = app.headMod && app.headMod.machine.set;
+    return (read && typeof set === 'function' && set(read)) || read;
+  };
   const projectOnly = () => { const p = param('project'); return p && repoNames().includes(p) ? p : null; };
   const projectSort = () => param('psort') === '1';
   // A part with only the rows of one project, or with each project's rows together: every list in it whose items all
@@ -473,7 +481,7 @@
     app = given;
     app.bind(bindNames);
     return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention,
-      setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, answerer, retryText,
+      setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,
       get histVer() { return histVer; } };

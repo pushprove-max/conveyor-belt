@@ -24,6 +24,18 @@
 
 - `conveyor.sh control hold <issue>...` keeps issues from being built. `conveyor.sh control release <issue>...` lets
   them be built again.
+- `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
+  `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
+  ready issue of `now` before the queue order, with no lane or same-file check. When all slots are full, its card takes
+  a slot beyond the cap, and the Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
+  most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
+  paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
+  split and each issue the queue would not pick once released. That is an issue that is closed, is the parent of GitHub
+  sub-issues, or already has a card, an archived card too. It is also an issue that a label or a rule keeps out, that
+  has an open issue in its `Depends on:` lines (the message names them), or that is a visible change still waiting for
+  your yes. It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
+  message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
+  second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits
@@ -143,8 +155,8 @@
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
   other issues. `control unpin` takes an issue number or a card ID. Any other word is refused, and the order
   stays as it was. An order wakes the running loop, as a hold or a release does. A turn that is filling free slots
-  then makes no more picks, and the next turn starts at once with the issues read again. A turn also reads the issues
-  again when its list is 60 seconds old.
+  then makes no more picks, and the next turn starts at once with the issues read again. With no wake, a turn fills
+  every free slot.
 
 ## Every command `conveyor.sh` takes
 
@@ -168,7 +180,7 @@ The loop:
 - `serve` runs the same loop with no end, for one project.
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. It also stops when a hold,
-  a release or an order wakes it, or when its list of issues is 60 seconds old. The next turn then starts at once.
+  a release or an order wakes it. The next turn then starts at once. With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine-restart` restarts the machine's service once no project
   has a card running ([Run](setup.md#run)).

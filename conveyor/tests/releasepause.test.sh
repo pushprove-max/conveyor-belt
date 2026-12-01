@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the notes card of the release under way goes past a pause (pick(), lib/pick.sh; pausepick() and
-# pausenotes(), lib/relfix.sh), and no other card does.
+# pausenotes(), lib/relfix.sh), and no other card does. The pause also holds the loop's pick of the control record's now
+# list (NOWONLY): it takes no card, not even the notes card.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -57,6 +58,18 @@ t_releasepausestop() {
   setup '[]'; rpcards; nprec "$RPWAIT"
   loop control stop > /dev/null || fail "control stop was refused"
   rppick; [ -z "$RPOUT" ] || fail "stopped, with release 1.1.0 waiting on notes card $RPX, a card was picked: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the loop's pick of the control record's now list (NOWONLY, turnpick(), lib/run.sh) let the notes card
+# past the pause, though it has no lanes. Paused, with the record waiting on notes card X, the now pick exits 0 and
+# takes nothing.
+t_releasepausenow() {
+  setup '[]'; rpcards; nprec "$RPWAIT"
+  loop control pause > /dev/null || fail "control pause was refused"
+  fx_in 'NOWONLY=1 locked pick "" "" ""'
+  [ "$RC" = 0 ] || fail "paused, the now pick (NOWONLY=1) failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ -z "$(grep -v '^conveyor:' "$T/$CASE/run.out")" ] \
+    || fail "paused, with release 1.1.0 waiting on notes card $RPX, the now pick (NOWONLY=1) took a card: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: the pause let the notes card past the usage guard and the free disk floor, as state() names a pause

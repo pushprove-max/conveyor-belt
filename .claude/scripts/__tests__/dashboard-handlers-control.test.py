@@ -32,7 +32,7 @@ ACTIONS = (
     'tests antigravity gem-1 low', 'judge on', 'judge off', 'judge claude claude-opus-5-5 high', 'judge default',
     'judge always security data', 'judge always', 'judge rare P2 P3', 'judge rare none', 'rules serena=build,fix,testfix',
     'rules serena=review', 'rules serena=off', 'account second', 'account default', 'account', 'review-account first',
-    'review-account', 'dep-guard off', 'dep-guard on', 'push-check off', 'push-check on', 'push-check default', 'force 12',
+    'review-account', 'dep-guard off', 'dep-guard on', 'push-check off', 'push-check on', 'push-check default', 'force 12', 'now 12',
     'land-as pr', 'land-as main', 'land-as default', 'pr-merge idle', 'pr-merge release', 'pr-merge button', 'pr-merge default',
     'onboarded build review-account dep-guard', 'onboarded ' + ' '.join(f'r{i}' for i in range(1, 61)),
     'pause', 'resume', 'stop', 'cap 3', 'cap 9', 'cap 100', 'cap off', 'guard 90', 'guard off', 'atonce 3', 'atonce 999',
@@ -67,7 +67,7 @@ BAD = (
     act('judge', 'rare', 'p3'), act('judge', 'rare', 'none', 'P3'), act('judge', 'rare', 'P3;id'), act('judge', 'claude', 'm', 'bogus'),
     act('account', 'a', 'b'), act('account', 'a;id'), act('account', '-x'), act('review-account', ''), act('dep-guard'),
     act('dep-guard', 'maybe'), act('dep-guard', 'on', 'off'), act('push-check'), act('push-check', 'maybe'), act('push-check', 'on', 'off'),
-    act('force'), act('force', 'x'), act('force', '12', '13'), act('force', '12;id'), act('land-as'), act('land-as', 'branch'),
+    act('force'), act('force', 'x'), act('force', '12', '13'), act('force', '12;id'), act('now'), act('now', 'x'), act('now', '012'), act('now', '12', '13'), act('now', '12;id'), act('land-as'), act('land-as', 'branch'),
     act('land-as', 'main', 'pr'), act('pr-merge'), act('pr-merge', 'never'), act('pr-merge', 'idle', 'button'), act('onboarded'),
     act('onboarded', 'Build'), act('onboarded', 'build;id'), act('onboarded', '-x'), act('onboarded', *(f'r{i}' for i in range(1, 102))),
     act('approve'), act('approve', '12', 'a', 'b'), act('retry', 'x'), act('retry', '12', '13'), act('retry', 'x', '--fresh'),
@@ -290,12 +290,16 @@ class Control(unittest.TestCase):
             with self.subTest(args=a):
                 self.runs(f'CONVEYOR_MAIN={HM} release-run {a}', act('release-run', *a.split()), 'release_run_reaches_conveyor')
         self.runs(f'CONVEYOR_MAIN={HM} release-run anyway 1.2.0 --by Board user max', act('release-run', 'anyway', '1.2.0'), 'release_run_anyway_names_the_user')
+        # Release without tests is logged under the Board user who confirmed it. Bug: the press reaches no command, or
+        # the release with no suite run is logged as no one's.
+        self.runs(f'CONVEYOR_MAIN={HM} release-run skip 1.2.0 --by Board user max', act('release-run', 'skip', '1.2.0'), 'release_run_skip_names_the_user')
         # Bug: a Stop with no version reached the engine, which stopped whatever run was under way.
         bad = ('', 'stop', 'stop 1.2', 'stop 1.2.0 1.3.0', '1.2', '01.2.0', 'v1.2.0', '1.2.0 stop', '1.2.0;id', 'prep', 'prep stop',
                'prep 1.2', '1.2.0 prep', 'anyway', 'anyway 1.2', 'anyway 1.2.0 --by', '--parallel', 'prep --parallel', 'stop --serial',
                'anyway 1.2.0 --parallel', '1.2.0 --fast', '1.2.0 --serial --parallel', '--machine local', 'stop --machine local',
                'stop 2026-11-14', 'stop 2026-11-14T08:00:00Z;id', 'anyway 1.2.0 --machine local', 'prep 1.2.0 --machine ssh',
-               'prep 1.2.0 --machine local --serial', 'prep 1.2.0 --machine')
+               'prep 1.2.0 --machine local --serial', 'prep 1.2.0 --machine',
+               'skip', 'skip 1.2', 'skip 1.2.0 --by', 'skip 1.2.0 --parallel', 'skip 1.2.0 --machine local', '1.2.0 skip')
         self.refused([act('release-run', *a.split()) for a in bad], 'release_run_takes_a_version_or_stop')
 
     def test_test_settings_and_standing(self):

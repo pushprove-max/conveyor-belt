@@ -797,7 +797,9 @@ says what a direct check cannot show. The reviewer raises a test with no such co
 finding when the test also breaks one of the fast test rules (see Build).
 
 A project lists what it knowingly lives with under the heading `## Accepted limits` in its own `README.md`. Every
-card's reviewer reads that section and does not raise what it lists.
+card's reviewer reads that section and does not raise what it lists. When a card's change gives a concrete wrong
+output that a listed limit or a declined finding would hide, the reviewer still reports it as a finding that
+starts with its level and `LIMIT CONFLICT:`, and the judge rules on it as on any finding.
 
 ## Declined findings and follow-ups
 

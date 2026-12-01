@@ -563,12 +563,19 @@ t_lanesnoissue() {
 # for its turn (turncards(): ASKED_K, ASKED_V) whether an issue was queued. #9 landed after they were kept: they still
 # showed it on the belt and #5 waiting on it, so the check returned and the pick then started #5, unjudged beside #8.
 # The check reads the live records, as the pick does, and judges #5 against #8.
+# #8 is an open issue too (#2096 review): else overlapcall() cannot show it in the prompt's belt section, and a check
+# that left #8 out of the prompt would pass as well.
 t_lanesovllive() {
-  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #9"') <(issue 9 2026-01-01))"; : > "$ST/cards.jsonl"
+  local beltpart
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #9"') <(issue 8 2026-01-01) <(issue 9 2026-01-01))"; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [[], ["issue"]]'; heldline cA 8 1; heldline cB 9 1
   # The turn keeps its records (stdbkeeps, as run() does), then #9's card lands; its issue is still open.
   kept() { stdbkeeps; landed 9 | jq -c '.card = "cB"' >> "$ST/cards.jsonl"; "$@"; }
   CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn kept overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
   grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "#9 landed after the turn kept its records: the same-file check did not judge #5 beside #8: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
+  # #5 is judged against #8: the prompt's belt section shows #8, still on the belt.
+  beltpart=$(sed -n '/^# The cards on the belt$/,$p' "$T/$CASE/asked")
+  grep -q '^#8 ' <<<"$beltpart" \
+    || fail "#9 landed after the turn kept its records: the prompt's belt section does not show #8: $beltpart"
 }

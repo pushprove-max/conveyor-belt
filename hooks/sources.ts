@@ -133,8 +133,10 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
-// failed) once it ended; both '' in a record from an older engine.
-export type Suite = { repo: string; kind: string; version: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
+// failed) once it ended; both '' in a record from an older engine. step: a release's step (release-prep or release), ''
+// when the record does not say; tag: for a release, the newest release tag on main (the snapshot's release.tag), ''
+// when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both.
+export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
   coverage: string; suiteResult: string
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
@@ -486,7 +488,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       .map((x: any) => ({ id: one(x.id), at: time(x.time) as number })),
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
-      .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
+      .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
         coverage: one(x.coverage), suiteResult: one(x.suiteResult),
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,

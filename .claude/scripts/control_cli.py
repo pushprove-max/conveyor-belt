@@ -5,7 +5,8 @@ hooks/units-fetch.sh act to run on the host, so the /units pane and the Board se
 
 The action is an id of .claude/dashboard/actions.json, or the action an id's Undo sends. Each is the POST /control
 action of the same name, with these exceptions: full-test-push is full-test push (Push landed), retry-fresh is retry
-<card> --fresh (Retry fresh), fix is retry <issue> with the fix's arguments (Fix, which has at least one), and
+<card> --fresh (Retry fresh), fix is retry <issue> with the fix's arguments (Fix, which has at least one),
+release-skip is release-run skip <version> (Release without tests), and
 machine-pause and machine-resume are POST /machine's pause and resume, which name no project. The body is checked
 as the server checks it (control_ok, machine_ok), the repo must be a record of the host file, and the command is the
 server's own (control_script, machine_script), for the Board user "this device" (LOCAL), as a request from the
@@ -24,6 +25,8 @@ ACTIONS = os.path.join(HERE, '..', 'dashboard', 'actions.json')
 ENTRY_KEYS = {'id', 'presses', 'undo', 'key'}
 # The ids the Board posts as another action: (that action, the arguments it adds after the ones given).
 POSTS = {'full-test-push': ('full-test', ['push']), 'retry-fresh': ('retry', ['--fresh']), 'fix': ('retry', [])}
+# The ids the Board posts as another action with arguments before the ones given: (that action, those arguments).
+LEADS = {'release-skip': ('release-run', ['skip'])}
 MACHINE = {'machine-pause': 'pause', 'machine-resume': 'resume'}
 
 
@@ -73,7 +76,8 @@ def command(ds, name, repo, args):
         except ValueError as e:
             raise Refused(str(e)) from e
     action, more = POSTS.get(name, (name, []))
-    body = {'action': action, 'args': args + more, 'repo': repo}
+    action, lead = LEADS.get(name, (action, []))
+    body = {'action': action, 'args': lead + args + more, 'repo': repo}
     if not ds.control_ok(body) or (name == 'fix' and len(args) < 2):
         raise Refused(f'the Board does not send {" ".join([name, *args])}')
     today = datetime.datetime.now(ds.ET).strftime('%Y-%m-%d')

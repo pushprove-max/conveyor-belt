@@ -1048,6 +1048,15 @@ Each card in the Held and Queue columns has **Depends on…**: type or pick open
 writes the issue's `Depends on: #N` line on GitHub (`conveyor.sh control depends`). It refuses a self-dependency, an
 issue that is not open, a cycle, or an issue whose card already runs.
 
+Each card in the Held and Queue columns also has **Start now**, at every screen width. Use it to build one issue next.
+Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
+issue. Conveyor releases the issue and builds it at the next pick, before the queue order. When all slots are full,
+its card takes a slot beyond **Cards at once**. The umbrella of a split has no **Start now**. An issue that waits on
+an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor
+refuses the issue, the line above the Held and Queue columns shows its message. **Pause all projects**, a paused or
+stopped project, a loop that does not run and the daily dollar limit still stop the pick. In that case the line says
+which one stops it and how to start the picks again.
+
 ## Settings for one card
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
@@ -1259,7 +1268,14 @@ says "v<version> is already released".
   When the suite of that version passed on the head of `main`, and `main` did not move after it, Conveyor uses that
   pass and runs `conveyor.sh release <version>` ([Releases](releases.md)). Else Conveyor runs
   `conveyor.sh release-prep <version>`, which runs the whole suite first, and runs `conveyor.sh release <version>` when
-  the suite passes. The second click's text says which of the two occurs. Nothing else starts a release.
+  the suite passes. The second click's text says which of the two occurs. Release anyway and Release without tests, below, also start
+  a release.
+- **Release without tests** shows in each state but released. It acts on the version of the last release run, or,
+  when there is none, on the version in the box. It does not show when that version already has its tag. It is off
+  while its request is sent, and while the release step of that version runs. The first click reads `Release <version> without
+  tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
+  `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the
+  test suite". See [A release without the test suite](releases.md#a-release-without-the-test-suite).
 - **Release anyway** shows beside a failed suite on the head of `main`. A release that was refused after that failed
   suite keeps it: step 2 still shows the suite as failed, with its mode. The first click shows the failed files and
   cases. The second click is your yes to release over them: Conveyor runs `conveyor.sh release-run anyway <version>`,

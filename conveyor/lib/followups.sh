@@ -582,15 +582,19 @@ declineddismiss() { # [--by <who>] <id>...
 # characters) and the last 20 declined findings the owner has not asked to be built, each with its reason. Only a line
 # whose kind (declined(), the kind the judge wrote, JUDGE in review.sh) is `claim wrong`, `cannot happen` or `fixed` is
 # listed: a line of another kind or with no kind (every decline from before kinds were kept, and one by the code or
-# the owner) is not, so a finding raised again is judged again. Nothing when the project has neither.
+# the owner) is not, so a finding raised again is judged again. A concrete wrong output of the change that one of these
+# lines would hide is still written, as a finding `[P<n>] LIMIT CONFLICT: <line> | <input> -> <output>` the judge rules
+# on (judged(), review.sh), keyed on its own input and output, not the listed line (findings(), donewhen.sh).
+# Nothing when the project has neither.
 donotraise() {
   local lim dec
   lim=$(awk '/^##? / { on = ($0 ~ /^## +Accepted limits[[:space:]]*$/); next } on' "$MAIN/README.md" 2>/dev/null | sed '/[^[:space:]]/,$!d' | head -c 4000)
   dec=$(stdb ask lines declined 2>/dev/null | jq -r 'select(.built == null and (.kind | IN("claim wrong", "cannot happen", "fixed"))) | "- \(.why) (the finding: \(.finding[0:300]))"' 2>/dev/null | tail -n 20)
   [ -n "$lim$dec" ] || return 0
-  printf '\n\n# Do not raise these\nA problem named here is no finding and is not written on any line of the review.'
+  printf '\n\n# Do not raise these\nA problem named here is no finding and is not written on any line of the review, except as the next sentence says.'
+  printf '\nA problem named here is still reported when this change gives a concrete wrong output because of it, as a finding of its level written `[P0|P1|P2|P3] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>`.'
   [ -z "$lim" ] || printf "\nThe project's stated limits (its README's accepted limits):\n%s" "$lim"
-  [ -z "$dec" ] || printf '\nFindings of earlier reviews that were declined, each as its reason, then the finding. Raise no finding one of these reasons declines:\n%s' "$dec"
+  [ -z "$dec" ] || printf '\nFindings of earlier reviews that were declined, each as its reason, then the finding. Raise no finding one of these reasons declines, other than a `LIMIT CONFLICT:` finding:\n%s' "$dec"
 }
 
 # No follow-up issue (the pack's labels.followup) marked with one of its first two priorities is waiting: exit 0.

@@ -12,6 +12,7 @@
 # (watch()) fails with 2 whatever it wrote: it did not end by itself, so what it wrote is not taken for its answer.
 # Bug: a Codex review the model API refused (429 at every try) was run again once only, as one without a verdict is,
 # and marked no API error, so the queue went on into the outage. It runs under apitries() as a Claude review does.
+. "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which judgemarks() and excerpts() read a LIMIT CONFLICT finding through
 # A review that ends with no verdict (a non-zero exit, a timeout included, or an answer without one clear verdict) is
 # most often a passing fault of the reviewer's network: the same review runs once more, after REVIEW_PAUSE, before the
 # card blocks. The failed attempt is no review line of its own (the Board counts review lines as review rounds): it is
@@ -335,8 +336,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # outside (real, but not caused by the card's change), with a one-line reason, and declines a finding at any level (P0 to P3) only when its claim is wrong about the code, its proof cannot happen with what the project really runs, or its defect is already fixed on main ("rare case" is
 # no reason, except at a level the control record's judgeRare names: judgeprompt(); a P3 is not declined for being minor). A declined finding becomes a line `DECLINED:
 # <finding> (judge: <reason>)` of the review, which is no finding (NOTFINDING): it causes no fix round and no
-# follow-up, and a review left with no finding is a GO; it goes to the declined list
-# (declined(), by: "judge", why: the reason, kind: the kind the reason starts with, JUDGE, when it starts with one). An outside finding becomes a line `OUTSIDE: <finding> (judge: <reason>)`
+# follow-up, and a review left with no finding is a GO; it goes to the declined list (declined(), by: "judge", why: the reason, kind: the kind the reason starts with, JUDGE, when it starts with one;
+# `claim wrong` for a `LIMIT CONFLICT:` line, a wrong output a do-not-raise line would hide: donotraise()). An outside finding becomes a line `OUTSIDE: <finding> (judge: <reason>)`
 # of the review, no finding either (no fix round for this card), and a JSON line {finding, reason} of
 # <worktree>.outside, kept over the card's rounds (a later round's ruling of a finding replaces it, and one that is no
 # longer outside, or goes to the self-heals list, leaves it): when the card lands, followups() files each as a follow-up of the
@@ -462,16 +463,16 @@ KINDS='The project always accepts a finding of one of these kinds: <kinds>. A fi
 square brackets right after its level, as `[P1][<kind>] file:line what. Proof: <proof>`. Tag no other finding.'
 # The findings of the review beside the worktree as the judge is given them, one JSON array: {n, finding, place:
 # "inside", "outside" or "none" (inside when any file:line it cites is a changed line), anchor: the same for its first file:line alone (the line it is about, never one
-# its proof cites: judged() takes a card's own lines by it), kind: the always-accepted kind it is tagged with, or null; an id mark of a finding that came back ([E2], REREVIEW) before or after its kind mark leaves it tagged}.
+# its proof cites: judged() takes a card's own lines by it; a `LIMIT CONFLICT:` one's citations are read after the listed line it quotes, LIMITCUT), kind: the always-accepted kind it is tagged with, or null; an id mark of a finding that came back ([E2], REREVIEW) before or after its kind mark leaves it tagged}.
 judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
   grep -Ev "$NOTFINDING" "$1.review" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
     | jq -cRn --argjson always "$2" --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --rawfile names <(git -C "$1" diff --cached --no-renames --name-only) --rawfile pl <(proofline "$1") \
       --rawfile hunks <(git -C "$1" diff --cached --no-renames -U0 | awk '/^diff --git / { h = 1; f = "" } h && /^\+\+\+ b\// { f = substr($0, 7); sub(/\t$/, "", f) }
-        /^@@ / { h = 0; if (f != "") { split($3, a, ","); s = substr(a[1], 2) + 0; print f "\t" s "\t" s + (a[2] == "" ? 1 : a[2] == 0 ? 2 : a[2] + 0) - 1 } }') "$RX"'
+        /^@@ / { h = 0; if (f != "") { split($3, a, ","); s = substr(a[1], 2) + 0; print f "\t" s "\t" s + (a[2] == "" ? 1 : a[2] == 0 ? 2 : a[2] + 0) - 1 } }') "$RX$LIMITCUT"'
       ($names | split("\n") | map(select(. != ""))) as $files | ($pl | split("\n")) as $pw
       | ($hunks | split("\n") | map(select(. != "") | split("\t") | {file: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber)})) as $h
       | def changed: (.[0] | ltrimstr("./")) as $p | (.[1] | tonumber) as $ln | any($files[]; . == $p) and (all($h[]; .file != $p) or any($h[]; .file == $p and .from <= $ln and $ln <= .to));
-        [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
+        [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
            anchor: (if ($ws | length) == 0 then "none" elif $ws[0] | changed then "inside" else "outside" end),
@@ -480,8 +481,7 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
 # The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
 # review read after the card's worktree is gone (history excerpts); a finding the judge declined (a DECLINED: line),
 # found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first file:line or file:a-b,
-# read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only,
-# never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
+# a `LIMIT CONFLICT:` one its first after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
 # of the worktree's HEAD (side "old"); and, for a review that follows a fix round, the tree before that fix (side
 # "fix", the second argument). An older tree's lines are kept when no tree before it kept the cited first line, or
 # when the cited lines, read as that tree's, take in lines the staged tree no longer has (git diff -U0 of that tree and
@@ -523,7 +523,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
         || { [ "$(jq length <<<"$got")" -le $((a - ra)) ] || kept=1; out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); }
     done
   done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
-    'split($wt) | join("") | split($real) | join("") | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
+    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
       | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")] | @tsv' | awk '!seen[$0]++')
   printf '%s\n' "$out"
 }
@@ -728,7 +728,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
               + (if $d.d == "ACCEPT" or $own then {accept: true, reason: ($er // $rc.r), cost: $rc.c} + (if $own then {own: true} else {} end)
                  elif $x.kind != null then {accept: true, reason: "always accepted: a \($x.kind) finding (the judge \(if $d.d == "OUTSIDE" then "found it outside the change" else "declined it" end): \($rc.r))", cost: $rc.c}
                  elif $d.d == "OUTSIDE" then {accept: false, outside: true, reason: ($er // $d.r)}
-                 else {accept: false, outside: false, reason: $d.r} + (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end)
+                 else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end) end)
               + (if $e == null then {} else {effect: $e} end)
               + (if $e != null and $e != "harm" and $x.kind == null and ($d.d == "OUTSIDE" or $fu != "") then {heals: true} else {} end) end
           else null end)

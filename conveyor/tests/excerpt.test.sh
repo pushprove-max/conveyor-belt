@@ -51,11 +51,14 @@ t_excerpts() {
   [ "$(jq -c '.[0].lines | length' <<<"$x")" = 20 ] || fail "a wide range is kept whole: $x"
   # A finding the judge declined is a DECLINED line (judge step); the Board lists it with its Reviewed lines, so they are
   # kept as for an accepted finding, from the finding's place, never from one the judge's reason names.
-  printf '%s\n' '[P1] a.txt:1 kept' 'DECLINED: [P2] mid.txt:2 declined (judge: rare, see long.txt:3)' > "$w.review"
+  # Bug: a LIMIT CONFLICT line that quotes a listed decline (its finding, `Proof:` and file:line with it) cited the
+  # quote's long.txt:7, not the conflict's own long.txt:9.
+  printf '%s\n' '[P1] a.txt:1 kept' 'DECLINED: [P2] mid.txt:2 declined (judge: rare, see long.txt:3)' \
+    '[P2] LIMIT CONFLICT: - rare case (the finding: [P2] long.txt:7 slow | x. Proof: At long.txt:7: `7`) | empty queue -> wrong count. Proof: At long.txt:9: `9`' > "$w.review"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
   x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; excerpts "$w")
-  [ "$(jq -c '[.[].at] | unique' <<<"$x")" = '["a.txt:1","mid.txt:2"]' ] \
-    || fail "a declined finding's lines are not kept (a DECLINED line was read as no finding), for the review: $(cat "$w.review"): $x"
+  [ "$(jq -c '[.[].at] | unique' <<<"$x")" = '["a.txt:1","long.txt:9","mid.txt:2"]' ] \
+    || fail "a declined finding's lines are not kept (a DECLINED line was read as no finding), or a LIMIT CONFLICT cited its quote, for the review: $(cat "$w.review"): $x"
   # Bugs caught (#1381): the lines beside each finding in the judge's message (judgefindings()) left out the lines near
   # the cited one, and, with the tree before the last fix round, the cited line that fix deleted (f2).
   echo '[{"n":1,"place":"inside","finding":"[P1] f.txt:2 the fix deleted f2"},{"n":2,"place":"inside","finding":"[P1] a.txt:2 wrong case"},{"n":3,"place":"inside","finding":"[P1] f.txt:3 f3 is wrong"}]' > "$w.judge.marks"

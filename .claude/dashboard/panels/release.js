@@ -17,7 +17,9 @@
 // the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
 // of that version passed on main's head (step 2 and the confirm say "Uses the suite that passed"), else release-prep first
 // ("Runs the suite first"); then release makes the tag and the GitHub release. Beside release-prep's red result on main's
-// head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Each button that starts the
+// head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Release without tests, in each
+// state but released, sends `release-run skip <version>` (the release record's version, else the one typed): release with
+// no suite run; the head then says "released without the test suite". Each button that starts the
 // suite (Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
 // its second click and before it sends, whether the suite runs its test files one by one or in parallel, and sends the
 // choice, `--serial` or `--parallel`, then, last, `--machine local` when the control record's suiteMachine (the record's
@@ -35,8 +37,10 @@
 // that run (its record's fixes), each with its state, and what happens next. The panel is Small by default: in that
 // narrow column every line wraps, a change's title too.
 (() => {
-  const VERSION = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-  const PAGE = 10;          // the changes shown at a time
+  // The version's form and when Release without tests is offered: parts/release-skip.js, which /units uses too.
+  const { VERSION, skipOf } = window.DASH_RELEASE_SKIP;
+  const SENDING = 'Sending…';  // what said holds while a press's request is under way (send())
+  const PAGE = 10;         // the changes shown at a time
   const typed = new Map();  // repo -> the version typed, kept through a redraw
   const said = new Map();   // repo -> what the build machine answered to the last press
   const opened = new Set(); // repos whose changes list is open, kept through a redraw
@@ -175,7 +179,7 @@
   }
 
   function send(ctx, repo, args, what) {
-    said.set(repo, 'Sending…'); ctx.redraw();
+    said.set(repo, SENDING); ctx.redraw();
     ctx.post('control', { action: 'release-run', args, repo })
       .then((r) => r.text().then((t) => {
         const text = String(t).trim();
@@ -468,6 +472,12 @@
     const chip = ctx.chip(s.chip[0], s.chip[1]);
     chip.dataset.figure = 'status';
     head.append(h('span', 'title', String(rec.repo || '')), tag, count, chip);
+    // A release made with no suite run (`release-run skip`: the record's skipped) says so.
+    if (run && run.skipped && typeof run.skipped === 'object') {
+      const sk = h('span', 'board-from', 'released without the test suite');
+      sk.dataset.figure = 'skipped';
+      head.append(sk);
+    }
     // Each reason of the last run that ended, under its step, only when that run was of the version in the field.
     const why = [[], [], []];
     if (run && run.ended !== null && run.version === v) list(run.reasons).forEach((r) => why[stepOf(String(r), run)].push(r));
@@ -666,6 +676,26 @@
       if (!waits) start([v], `Release ${v} started.`, !s.reuse && !(green && !s.passed));
     });
     go.append(input, btn, rel);
+    // Release without tests (`release-run skip <version>`, actions.json release-skip): the tag and the GitHub release with
+    // no suite run, a release-prep of that version under way stopped first. When it shows, for which version and when a
+    // click can send it: skipOf() (parts/release-skip.js), as /units offers it. It is disabled too while a click's
+    // request is under way (said is SENDING), so a second request never stops the release the first one started.
+    const sk = skipOf(run, v, m.tag);
+    if (sk) {
+      const sv = sk.version, skip = h('button', 'btn', 'Release without tests');
+      // The button's key names the project and the version: a draw with another version puts in a new button (ctx.patch
+      // keeps an armed one only while its data-arm is the same), so a second click never sends the version of the first.
+      skip.type = 'button'; skip.dataset.act = 'release-skip'; skip.dataset.arm = `release-skip:${rec.repo}:${sv}`;
+      skip.disabled = !!sk.why || said.get(rec.repo) === SENDING;
+      skip.title = sk.why ? `Release without tests ${sk.why}.`
+        : `Make the tag v${sv} and the GitHub release with no test suite run. The release says who released it without the suite.`;
+      ctx.twice(skip, 'final', `Release ${sv} without tests: click again`, () => {
+        if (!sk.why && said.get(rec.repo) !== SENDING) send(ctx, rec.repo, ['skip', sv], `Release ${sv} started without the test suite.`);
+      });
+      const box = h('div', 'release-skip');
+      box.append(skip);
+      go.append(box);
+    }
     if (said.has(rec.repo)) { const t = h('span', 'undo-line', said.get(rec.repo)); t.setAttribute('role', 'status'); go.append(t); }
     card.append(head, steps, go);
     // The question shows while it is of the version in the field and the button pressed can still run: no run under
@@ -693,7 +723,7 @@
   window.DASH_APP.panel({
     id: 'release',
     title: 'Release',
-    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main.']],  // app.js, panel()
+    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests needs only the notes.']],  // app.js, panel()
     size: 'small',
     tab: 'overview',
     order: 12,

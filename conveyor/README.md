@@ -188,6 +188,25 @@ adds the issue to `forced`, and it is picked despite its open dependencies; it l
 landed or its issue is closed. With the guard on, `control force` is refused (exit 2) and changes nothing; a forced
 issue waits again while the guard is on.
 
+`conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
+most). It releases the issue as `control release` does and wakes the loop. At the loop's next turn, after a card that
+a card on the belt waits on and a main-red fix card, the pick takes a ready issue of `now`. It goes ahead of the order
+list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
+beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
+of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
+It also leaves when a list of open issues that the loop reads after the issue joined `now` does not show it.
+When `control now` adds an issue while the loop's pick is under way, that pick starts no other issue, and the next turn takes the issue of `now` first.
+A paused loop, a paused project and the daily dollar limit still stop the pick. `control now` refuses (exit 2), and
+changes nothing, when the issue is the umbrella of a split or when the queue would not pick it once released. The
+queue reads it as it reads every issue: closed, the parent of GitHub sub-issues, a card in the card records or the
+ended list, a label or a rule that keeps it out (a `Depends on:` line that is not a list of issues in the form #N
+too), an open issue in its `Depends on:` lines (the message names each one), or a visible change that waits for the
+owner's yes. The message says which. It also refuses a fourth open issue while 3 open issues are in `now`. When it
+adds an issue, it removes the closed issues from `now`. The Board's **Start now**, on a card of Held or Queue, sends
+`control now` for the issue on its second click. It is not on the umbrella of a split, or on an issue that waits on an
+open issue and that `control force` did not send past it. The Board shows a refusal's message, and says when Pause all
+projects, a paused loop or project or the daily dollar limit stops the pick.
+
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files linked to the
 landings since the last push run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push
@@ -239,8 +258,8 @@ goes turn after turn. Each turn calls these functions in this order:
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
-  the next turn starts. The turn also ends before a further pick when its list of issues is 60 seconds old, or when a
-  `control hold`, `release` or `order` woke the loop after the turn read that list. The next turn then starts at once
+  the next turn starts. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
+  loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
   and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
 A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
@@ -2396,8 +2415,11 @@ Every review of a change is told what not to raise, under "Do not raise these" a
 stated limits (the section of the checkout's `README.md` headed `## Accepted limits`, its first 4000 characters) and
 the last 20 declined findings the owner has not asked to be built, each as its reason and the finding. Only a line
 whose `kind` is `claim wrong`, `cannot happen` or `fixed` is on this list. A line of another kind, or with no kind, is
-not, and a finding raised again from it is judged again. A project with
-neither is told nothing. The check of an ALREADY-DONE claim is not a review of a change and is not told.
+not, and a finding raised again from it is judged again. When the change gives a concrete wrong output that a line
+of this list would hide, the reviewer still reports it, as a finding of its level written
+`[P0|P1|P2|P3] LIMIT CONFLICT: <the listed line> | <the input> -> <the wrong output>`. The judge rules on that line as on any
+finding: accepted, it is a finding of the card's change; declined, it goes to the declined list with the kind
+`claim wrong`. A project with neither is told nothing. The check of an ALREADY-DONE claim is not a review of a change and is not told.
 
 ## The snapshot
 

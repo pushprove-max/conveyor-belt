@@ -35,7 +35,7 @@
   // sort that keeps each project's rows together. It is drawn again only when what it shows changed, so the control
   // keeps the focus; what the host answered stays until the state it changed is read.
   const STATE = { running: ['Running', 'ok'], paused: ['Paused', 'warn'], stopped: ['Stopped', 'bad'], 'not read': ['Not read', 'warn'] };
-  let sent = null;  // the machine control sent last: {text, state: the state it was sent in}
+  let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null}
   let folded = true;  // on a phone, the machine head is its one line (app.css) until tapped open
   function machine(el, d, ctx) {
     const h = ctx.h, repos = Array.isArray(d.repos) ? d.repos.filter((r) => typeof r === 'string') : [];
@@ -66,11 +66,13 @@
     // for the loop (the state read is still the one it was sent in) the button gives way to that line. An Undo that went
     // through takes back a change the loop never showed: the state read is right again, so the button comes back.
     const send = (act, back) => {
-      const say = (text, undo) => { sent = { text, state: d.state, undo }; el.dataset.key = ''; machine(el, d, ctx); };
+      // A refused or unanswered change leaves the machine as the host last took it: that state stays (to).
+      const was = (sent && sent.state === d.state && sent.to) || null;
+      const say = (text, undo, to) => { sent = { text, state: d.state, undo, to: to || was }; el.dataset.key = ''; machine(el, d, ctx); };
       ctx.post('machine', { action: act }).then((r) => r.text().then((t) => (r.ok
-        ? [`${act === 'pause' ? 'Paused' : 'Resumed'} every project. The head shows it in about a minute.`, back ? null : act === 'pause' ? 'resume' : 'pause']
-        : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null])),
-      () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null]).then(([text, undo]) => say(text, undo));
+        ? [`${act === 'pause' ? 'Paused' : 'Resumed'} every project. The head shows it in about a minute.`, back ? null : act === 'pause' ? 'resume' : 'pause', act === 'pause' ? 'paused' : 'running']
+        : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null])),
+      () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null]).then(([text, undo, to]) => say(text, undo, to));
     };
     if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped') && !(sent && sent.undo)) {
       const act = d.state === 'paused' ? 'resume' : 'pause';
@@ -108,7 +110,9 @@
   }
   window.DASH_APP.head({
     label: 'At a glance',
-    machine: { part: 'machine', draw: machine },
+    // set(read): the state the host took the machine to, while the state read is still the one it was sent in, or null
+    // (machineState in parts/app-tabs.js): the panels see a pause the host took before the snapshot shows it.
+    machine: { part: 'machine', draw: machine, set: (read) => (sent && sent.to && sent.state === read ? sent.to : null) },
     tiles: [
       { key: 'today', label: 'Cost today', panel: 'cost',
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'todayUsd', 'todayLeftOut', 'todayEstimate', ctx) },

@@ -6,7 +6,10 @@
 // the pane's own, as the Board keeps its own.
 import { fmtSec } from './elements'
 import { stoppedOf } from './sources'
-import type { Need, Pipeline, Snap } from './sources'
+import type { Need, Pipeline, Snap, Suite } from './sources'
+// The Board's one source of when Release without tests is offered and for which version (skipOf()): it sets DASH_RELEASE_SKIP.
+import '../.claude/dashboard/parts/release-skip.js'
+const skipOf = (globalThis as unknown as { DASH_RELEASE_SKIP: { skipOf: (run: Suite | null, typed: string, tag: string) => { version: string; why: string } | null } }).DASH_RELEASE_SKIP.skipOf
 
 export type Def = { id: string; presses: 1 | 2; undo: string | null; key: string | null }
 // One button: its address (addr, unique in the tab), the action id and the arguments sent with it, the project it
@@ -122,6 +125,11 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[]
     // Push landed and Run full test suite start a full suite run: as on the Board (board-push.js fullOff), only when the
     // project has one (fullTest.command) and no run holds its lock, and never from an engine that does not say.
     const full = loop.full?.command === true && !loop.full.running
+    // Release without tests for the project's release record (the snapshot keeps its newest release run), as the Board
+    // offers it: skipOf(), with no typed version, as the pane has no version box. Offered only while a press can send it.
+    const rec = (snap.suites ?? []).find(x => recOf(x.repo) === own && x.kind === 'release')
+    const sk = rec ? skipOf(rec, '', rec.tag) : null
+    const rel = sk && !sk.why ? { version: sk.version, state: rec?.state ?? '' } : null
     const rows: Row[] = [
       { addr: 'push', lead: `${unpushed} landed, not pushed`, tail: '', acts: unpushed > 0 ? [
         ...(full ? [act('push-landed', 'full-test-push', own, 'Push landed', 'run the full suite, then push', 'Push landed started: the full suite runs, then the push.')] : []),
@@ -130,6 +138,11 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = []): Section[]
       ...(loop.landingPr ? [{ addr: 'merge', lead: `pull request #${loop.landingPr} · ${loop.prWait ?? 0}`, tail: '',
         // The button's address names the pull request, so a first press for one never arms Merge for the next.
         acts: [act(`merge-pr:${loop.landingPr}`, 'merge-pr', own, 'Merge the pull request', `merge pull request #${loop.landingPr}`, `Merge sent for pull request #${loop.landingPr}.`, [String(loop.landingPr)])] }] : []),
+      // Release without tests (rel, above). The version is checked again where the act runs (control_cli.py, the
+      // server's control_ok), which refuses one it does not take.
+      ...(rel ? [{ addr: 'release', lead: `release ${rel.version} · ${rel.state || 'state not read'}`, tail: '',
+        // The button's address names the version, so a first press for one never arms the release of the next.
+        acts: [act(`release-skip:${rel.version}`, 'release-skip', own, 'Release without tests', `release ${rel.version} without tests`, `Release ${rel.version} started without the test suite.`, [rel.version])] }] : []),
     ]
     sections.push({ title: `PUSH AND TESTS · ${own}`, rows })
   }

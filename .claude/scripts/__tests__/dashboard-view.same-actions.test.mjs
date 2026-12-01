@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board offers the actions of .claude/dashboard/actions.json, the list the /units pane's Actions tab offers too
 // (issue 2011): the loop bar (panels/board.js), Push and tests (parts/board-push.js), the head's Pause all projects
-// (head.js) and the card actions of Needs you (panels/needs.js). hooks/units.test.tsx asserts the same set for the pane
+// (head.js), the card actions of Needs you (panels/needs.js) and the Release panel's Release without tests
+// (panels/release.js). hooks/units.test.tsx asserts the same set for the pane
 // with the same snapshot. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -12,7 +13,7 @@ const test = cases(import.meta.url);
 
 // The snapshot: the project running, one landed card not pushed, a full test suite and no run of it under way, an open
 // pull request, #12 waiting for your yes, #13 blocked for a reason that has a Fix (panels/needs.js FIXES), the split
-// part c9-0 blocked on no sibling, and the held pipeline change #90. No question waits, so Needs you has no answer box.
+// part c9-0 blocked on no sibling, the held pipeline change #90, and release 1.3.0 refused (its record not released). No question waits, so Needs you has no answer box.
 // paused: the same, with the project and the machine paused, so Resume and Resume all projects show.
 function snapshot(paused) {
   const d = full();
@@ -24,24 +25,28 @@ function snapshot(paused) {
       { repo: 'sample', card: 'c9-0', issue: 0, name: 'Split part of #40', waitsOn: null, title: 'Second slice', reason: 'review 3 was NO-GO', since: iso(T0 - 800000), url: null }],
     pipeline: [{ repo: 'sample', issue: 90, title: 'Deploy step change', url: `${P}/90`, parent: 40 }],
   } });
+  d.panels.release.data.records[0].suites = [{ kind: 'release', version: '1.3.0', step: 'release-prep', sha: 'b'.repeat(40), since: iso(T0 - 700000), ended: iso(T0 - 600000), state: 'refused', reasons: [] }];
   if (paused) { d.panels.board.data.control.mode = 'pause'; d.panels.machine.data.state = 'paused'; }
   return d;
 }
 
-// The places the four files draw their buttons in. Left out: each panel's frame (.tool, .show-all: app.js's), and in
+// The places the five files draw their buttons in (of the Release panel, only Release without tests: its other
+// buttons send release-run, which the pane does not offer). Left out: each panel's frame (.tool, .show-all: app.js's), and in
 // Needs you a card's Settings and Pick for me (.board-seats: parts/board-cards.js) and a split part's Change Done-when
 // (.part-amend: parts/needs-amend.js), which the pane does not offer; and the buttons that only show more of a list
 // (list-more, list-all) or unfold the head (machine-fold), which post nothing.
-const SCOPES = ['#panel-board-loop', '#panel-board-push', '#panel-needs', '#machine-head'];
+const SCOPES = ['#panel-board-loop', '#panel-board-push', '#panel-needs', '#machine-head', '#panel-release .release-skip'];
 const OTHER = '.tool, .show-all, .board-seats, .part-amend, [data-act="list-more"], [data-act="list-all"], [data-act="machine-fold"]';
-// The ids the Board posts as another action (POSTS) or to /machine (MACHINE), read from control_cli.py, which maps them.
-const CLI = JSON.parse(execFileSync('python3', ['-I', '-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(VIEW, '..', 'scripts'))}); import control_cli as c; print(json.dumps({"posts": c.POSTS, "machine": c.MACHINE}))`], { encoding: 'utf8' }));
-// The actions.json id of one post: an id whose POSTS form fits the body (its action, its added arguments last), else
-// the body's action. control_cli.py refuses fix with under two arguments. Fix and Retry fresh send one shape (retry
+// The ids the Board posts as another action (POSTS, LEADS) or to /machine (MACHINE), read from control_cli.py, which maps them.
+const CLI = JSON.parse(execFileSync('python3', ['-I', '-c', `import sys, json; sys.path.insert(0, ${JSON.stringify(path.join(VIEW, '..', 'scripts'))}); import control_cli as c; print(json.dumps({"posts": c.POSTS, "leads": c.LEADS, "machine": c.MACHINE}))`], { encoding: 'utf8' }));
+// The actions.json id of one post: an id whose LEADS form fits the body (its action, its added arguments first), else
+// one whose POSTS form fits it (its action, its added arguments last), else the body's action. control_cli.py refuses fix with under two arguments. Fix and Retry fresh send one shape (retry
 // <target> --fresh): Fix's target is an issue number, Retry fresh's a card id (needs.js target()), which POSTS cannot say.
 const idOf = ({ url, body }) => {
   if (url === 'machine') return Object.keys(CLI.machine).find((k) => CLI.machine[k] === body.action) || `machine ${body.action}`;
   const { action, args } = body;
+  const led = Object.keys(CLI.leads).find((k) => CLI.leads[k][0] === action && CLI.leads[k][1].every((m, i) => args[i] === m));
+  if (led) return led;
   const fits = Object.keys(CLI.posts).filter((k) => {
     const [to, more] = CLI.posts[k];
     return to === action && args.length >= more.length && more.every((m, i) => args[args.length - more.length + i] === m) && (k !== 'fix' || args.length > 1);
@@ -55,7 +60,7 @@ const idOf = ({ url, body }) => {
 // the snapshot, running then paused, is pressed (again when its first press only arms it) while the host refuses, so
 // every button of an entry stays, and each press must post once.
 test('the Board\'s buttons send every action of actions.json for the snapshot of the pane\'s case, running then paused', async () => {
-  const w = boot({});
+  const w = boot({ open: ['release'] });
   const flush = async () => { for (let i = 0; i < 5; i += 1) await settle(); };
   const shown = (s) => Array.from(w.document.querySelectorAll(`${s} button`)).filter((b) => !b.closest(OTHER));
   const find = ([s, act, i]) => shown(s).filter((b) => b.dataset.act === act)[i] || null;
