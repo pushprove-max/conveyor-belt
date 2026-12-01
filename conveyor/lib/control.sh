@@ -705,6 +705,23 @@ cacheenv() {
   local t; t=$(jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 2>/dev/null)
   [ -z "$t" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=$t
 }
+# Claude Code's --exclude-dynamic-system-prompt-sections, as the array CLAUDE_DYN, when the claude on PATH lists it in
+# its --help: the flag keeps the worktree's path and git status out of the system prompt, so a session of one kind (a
+# build, a Claude review, a Claude judge or a Claude test action) starts on the same cached prefix in any card's
+# worktree as one of that kind in another. A claude that does not list it (an older one would refuse a flag it does not
+# know), or gives no help, gets an empty array. The help is read once, in an empty scratch folder (a claude stand-in
+# that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
+# CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after.
+claudedyn() {
+  local h='' d
+  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] ]]; then
+    if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
+    grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
+    export CONVEYOR_CLAUDEDYN
+  fi
+  # shellcheck disable=SC2034 # CLAUDE_DYN is read by lib/session.sh, lib/review.sh and lib/testaction.sh
+  if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
+}
 # Models through an API proxy. Claude's: card sessions run with --setting-sources "", so a base URL in the user's
 # settings.json never reaches them; the host file's claudeProxy, else the pack's models.claudeProxy, names it and the
 # NAME of the variable that holds its key (never the key). Prints that object as JSON; nothing when neither names one.

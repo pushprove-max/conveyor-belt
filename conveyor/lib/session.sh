@@ -467,7 +467,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 # changed tests), else the builder's, at the effort of that seat, each fix round too (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh).
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix]
   local p=$2; newtexts p; usdstop "$1" || return 1
-  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"
+  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"; claudedyn # claude --help read here, in the step's shell, once for each try's builder() (apitries() runs each try in a subshell of its own; lib/control.sh)
   apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex"; replyout "$1"; assumedkeep "$1"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
@@ -520,9 +520,9 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" ;;
-    *) proxyenv && acctrun "$5" || exit 1; [ -z "${7:-}" ] || a=(--resume "$7") # the session it resumes (session1())
+    *) proxyenv && acctrun "$5" || exit 1; claudedyn; [ -z "${7:-}" ] || a=(--resume "$7") # the session it resumes (session1()); CLAUDE_DYN: claudedyn(), lib/control.sh
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
-        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
+        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose "${CLAUDE_DYN[@]}" <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
   esac
 }
 # An OpenCode session starts only with every guard in place, else it prints why and fails: OpenCode 1.x on PATH (the

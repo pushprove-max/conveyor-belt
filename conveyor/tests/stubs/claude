@@ -8,11 +8,12 @@
 # Each --output-format answers in the shape Claude Code prints, so a call that asks for the wrong one is not read:
 # json, the one result object (with --verbose, every event in one JSON array); stream-json, which fails with no
 # --verbose as Claude Code does, an init event and then the result line; text, the text alone.
-# --version is doctor's requirement check. A call with no tools is no session; any other call is a session: its
+# --version is doctor's requirement check; --help is claudedyn()'s. A call with no tools is no session; any other call is a session: its
 # prompt is kept in a file of its own, which its $STUB/build reads as "$STUB/brief" (two sessions at once each read
 # their own), and is copied to $STUB/brief for a case that reads it after the run; its arguments are added to
 # $STUB/sessions, and $STUB/build runs in the worktree.
 [ "${1:-}" != --version ] || { echo '2.1.322 (Claude Code)'; exit 0; }
+[ "${1:-}" != --help ] || { echo 'Usage: claude [options] [command] [prompt]'; exit 0; } # claudedyn() (lib/control.sh): no session, and no flag listed, so a session's arguments stay as before
 fmt=text; case " $* " in *" --output-format stream-json "*) fmt=stream ;; *" --output-format json "*) fmt=json ;; esac
 case " $* " in *" --verbose "*) [ $fmt != json ] || fmt=jsonall ;;
   *) [ $fmt != stream ] || { echo 'Error: When using --print, --output-format=stream-json requires --verbose' >&2; exit 1; } ;; esac

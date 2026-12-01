@@ -624,7 +624,7 @@ tarun() { # <the record> <worktree> <prompt>
   [ "$how" != debug ] || { lim=$TADEBUGLIMIT tools=Read,Grep,Glob,Bash,Edit,Write pm=acceptEdits sb=workspace-write; [ "$cli" != claude ] || { bx=$(tadebugbox) || { tadrop "$wt"; tafail "$id" "the sandbox of the debugger could not be set: no Git folder of $MAIN"; return 1; }; box=(--settings "$bx"); }; }
   f=$TESTACTS/$id
   taput "$f.json" "$(jq -c --argjson p "$me" '. + {pid: $p}' <<<"$r")" || { tadrop "$wt"; return 1; }
-  : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)")
+  : > "$f.txt"; acct=$(ctlacct "$(ctl 2>/dev/null)"); [ "$cli" != claude ] || claudedyn # CLAUDE_DYN (lib/control.sh)
   # A try whose login failed, with the proxy as the builder's fallback, runs again at once through the proxy
   # (loginfallback()): its output is read once it is all written, so each try has its own writer.
   while :; do
@@ -634,7 +634,7 @@ tarun() { # <the record> <worktree> <prompt>
     case $cli in
       claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
         cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$pm" \
-          --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose ;;
+          --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" ;;
       codex) cd "$wt" && codexargs && exec timeout --kill-after=30 "$lim" codex exec --json -s "$sb" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" - ;;
       opencode) REVIEW_TIMEOUT=$TESTACTION_TIMEOUT ocrun "$wt" "$model" "$effort" ;;
       antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())

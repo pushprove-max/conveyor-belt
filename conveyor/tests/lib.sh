@@ -115,7 +115,7 @@ export CONVEYOR_PROXY_PORTS=
 # (routekey(), lib/control.sh): one found would make every setup case ask the routes, and check the key with a real
 # call. A case of the API route names its own settings file and stub API.
 unset ANTHROPIC_API_KEY OPENAI_API_KEY
-export CONVEYOR_CLAUDE_SETTINGS=$T/no-claude-settings.json
+export CONVEYOR_CLAUDE_SETTINGS=$T/no-claude-settings.json CONVEYOR_CLAUDEDYN=0 # CLAUDEDYN: no claude stub is asked --help (claudedyn(), lib/control.sh), which a stub that counts its calls would count; sessionenv.test.sh's cases of the flag unset it
 # The host file (the state folder, the terms file) is never this machine's own; a case writes its own, in a folder of
 # its own (case_keep).
 export XDG_CONFIG_HOME=$T/config
