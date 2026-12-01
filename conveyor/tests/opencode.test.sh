@@ -188,6 +188,38 @@ EOF
     || fail "write {path: package.json} with a new dependency was not refused as a Write of that file, or the patch of a.txt was refused: $g"
 }
 
+# patchcalls() (screen.mjs) as every apply_patch guard reads a patch: OpenCode 2.x applies an update hunk with no `@@`
+# line and trims a file header's indent. Bugs: a multi-file patch whose second file's change lines come before any
+# `@@`, or whose second header is indented, gives that file no call, so its edit (here, to .claude/rules/) runs
+# unscreened when the first file passes; a line the reader does not understand is skipped, not refused by its number;
+# a patch of the shapes it reads is refused or misread: a hunk's context line that starts with `***` or `@@` after its
+# space is refused as a marker, or a blank context line is dropped from the Edit. One node run calls the function
+# directly, as no guard state is needed.
+t_opencodepatchodd() {
+  command -v node >/dev/null || fail "node is needed to call patchcalls()"
+  out=$(node --input-type=module -e '
+const { patchcalls } = await import(process.argv[1])
+const ok = "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n"
+const cases = [["nohunk", ok + "*** Update File: .claude/rules/x.md\n-keep\n+drop\n*** End Patch"],
+  ["indent", ok + "*** Delete File: b.txt\n  *** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch"],
+  ["indentadd", "*** Begin Patch\n*** Add File: b.txt\n+x\n *** Add File: .claude/rules/y.md\n+drop\n*** End Patch"],
+  ["stray", ok + "junk\n*** End Patch"],
+  ["good", ok + "*** Delete File: e.txt\n\n*** Update File: c.txt\n*** Move to: d.txt\n@@ top\n keep\n\n-old\n+new\n *** Add File: $1\n @@ x\n*** End of File\n*** Add File: f.txt\n+x\n*** End Patch"]]
+for (const [n, p] of cases) {
+  try { console.log(n + " " + JSON.stringify(patchcalls(p, "/w"))) } catch (e) { console.log(n + " refused: " + e.message) }
+}' "$SRC/opencode/screen.mjs" 2>&1) || fail "node failed: $out"
+  grep -qx 'nohunk refused: conveyor: line 7 of this apply_patch call ("-keep") is a change line before any @@ line, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch whose .claude/rules/x.md hunk has no @@ line was not refused by that line: $out"
+  grep -qx 'indent refused: conveyor: line 7 of this apply_patch call ("  \*\*\* Update File: .claude/rules/x.md") is an indented patch marker, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch with an indented header of .claude/rules/x.md after a Delete File was not refused by that line: $out"
+  grep -qx 'indentadd refused: conveyor: line 4 of this apply_patch call (" \*\*\* Add File: .claude/rules/y.md") is an indented patch marker, so its files cannot be screened: refused' <<<"$out" \
+    || fail "an Add File section with an indented header of .claude/rules/y.md was not refused by that line: $out"
+  grep -qx 'stray refused: conveyor: line 6 of this apply_patch call ("junk") is not a context, removed or added line, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch with the stray line junk was not refused by that line: $out"
+  grep -qxF 'good [["Edit",{"file_path":"/w/a.txt","old_string":"one","new_string":"two","replace_all":false}],["Write",{"file_path":"/w/e.txt","content":""}],["Edit",{"file_path":"/w/c.txt","old_string":"keep\n\nold\n*** Add File: $1\n@@ x","new_string":"keep\n\nnew\n*** Add File: $1\n@@ x","replace_all":false}],["Write",{"file_path":"/w/d.txt","content":"new"}],["Write",{"file_path":"/w/f.txt","content":"x"}]]' <<<"$out" \
+    || fail "a patch of an update, a move, a delete and an add was refused or misread: $out"
+}
+
 # guard.sh's refusals as Claude Code makes them. Bugs: a hook's JSON deny is read as an allow; a hook the settings
 # mark blocking that crashes lets the call through, or the message does not name it; one not marked blocking that
 # crashes refuses; a hook of another tool's matcher runs; a read the settings deny runs; with no settings file every

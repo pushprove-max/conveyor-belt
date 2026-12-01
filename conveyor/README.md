@@ -521,7 +521,9 @@ refuses the call as Claude Code does, with the hook's message:
 | No MCP server (`--strict-mcp-config`) | flag | the plugin refuses every tool it does not map to a Claude tool, each MCP tool among them |
 
 An `apply_patch` call that does not read as a patch (no `*** Begin Patch` ... `*** End Patch`) or names no file is
-refused, as are `patch` and `batch` on 1.x. A hook marked `onFailure: block` that
+refused, as are `patch` and `batch` on 1.x. A patch with a line the plugin cannot read is refused, and the message
+gives the line number. This includes a change line before the first `@@` line of its file, and a file header with an
+indent. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
 runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
 report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x or 2.x (the plugin
