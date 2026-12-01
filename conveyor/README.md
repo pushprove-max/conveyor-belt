@@ -972,7 +972,10 @@ and every process it started, and the file fails. A file with no such line has n
 setting limits the whole run, shared by all its files. The `# timeout:` limit is multiplied by the run's load factor, the
 1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. Each run gets
 the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gives the factor when it is over 1
-([configuration.md](../docs/configuration.md#the-load-factor)). With no `test.fileCommand`, Conveyor runs each file with the runner
+([configuration.md](../docs/configuration.md#the-load-factor)). Each run also gets its own git config in
+`GIT_CONFIG_GLOBAL`, with no disk flush and no automatic gc
+([configuration.md](../docs/configuration.md#git-settings-of-a-test-run)). Set `CONVEYOR_TEST_GIT_FSYNC=1` where
+Conveyor runs to keep your own git config. With no `test.fileCommand`, Conveyor runs each file with the runner
 of its language, from the folder of its package (`conveyor/lib/filerun.sh`: Node, pytest, Go, Cargo, RSpec, Gradle,
 Maven, dotnet, swift, PHPUnit, mix, CTest and Dart or Flutter). When
 it has no runner for a file to run, the card stops at its test step under Needs you, and the reason names

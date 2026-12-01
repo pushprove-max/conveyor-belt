@@ -425,6 +425,14 @@ Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
 test run keeps the factor of that run.
 
+## Git settings of a test run
+
+Each test run gets its own git config in `GIT_CONFIG_GLOBAL`. This config includes your global git config, so a test
+keeps your name and email. It then sets `core.fsync=none`, `gc.auto=0`, `commit.gpgsign=false` and
+`advice.detachedHead=false`. A test that makes many commits does not wait for the disk or for git's automatic
+cleanup, and it needs no signing key. To keep your own git config in test runs, set `CONVEYOR_TEST_GIT_FSYNC=1` in the
+environment of the engine.
+
 ## Test progress
 
 A card in its Test step shows how many test cases have run, for example "142 of 205 tests". For this count, the test
