@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
 # Engine cases: `control now <issue>` puts one issue on the belt at the loop's next pick, beyond the cap when no slot is
-# free (control(), nowrefuse(), nowroom(), nowof(), nowjoined(), pickedput() and adopted() in lib/control.sh; turnask() and
+# free (control(), nowrefuse(), nowroom(), nowclosed(), nowof(), nowjoined(), pickedput() and adopted() in lib/control.sh; turnask() and
 # turnpick() in lib/run.sh; pick() in lib/pick.sh; pickbranch() in lib/lane.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -38,6 +38,75 @@ t_controlnowbeyond() {
     || fail "the picked line of #5 does not say it took the slot beyond the cap for control now: $(st 'select(.step == "picked")' | tr '\n' ' ')"
   [ "$(jq -c .now "$C")" = '[]' ] || fail "#5 stayed in now after its card was picked: $(jq -c .now "$C")"
   loop check >/dev/null || fail "the record check refuses a picked line with beyond \"control now\""
+}
+
+# Bug it catches: with the cap and the NOWMAX slots beyond it full, the turn asked for no open issues (turnask()), so
+# no pick dropped #7, closed since `control now 7`, from now, and #7 kept its now priority once opened again. Cap 1,
+# the loop's own c1 under the cap and c2, c3 and c4 beyond it for control now; the turn read the record with now [7]
+# (nowAsked 1), and #8 joined now after that read (its nowAt 2: `control now` while the turn ran). Only #6 is open: the turn asks for no pick,
+# #7 leaves now, and #8, which the list was not read after, stays. Then nowclosed() alone: an empty now list asks
+# GitHub nothing (no read at every turn of a full cap), and an open issues read that fails changes nothing and says so.
+t_controlnowfull() {
+  nowsetup "[$(issue 6 2026-01-01)]"
+  echo '{"now": [7, 8], "nowAsked": 2, "nowAt": {"7": 1, "8": 2}}' > "$C"
+  for c in c1:'{}' c2:'{"beyond":"control now"}' c3:'{"beyond":"control now"}' c4:'{"beyond":"control now"}'; do
+    jq -cn --arg c "${c%%:*}" --argjson m "${c#*:}" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + $m' >> "$ST/cards.jsonl"
+  done
+  fx_in 'cd "$R" || exit 8
+    declare -A shuts=() mine=([101]="c1 1" [102]="c2 2" [103]="c3 3" [104]="c4 4"); cap=1 building=4 now=running inuse=4 running=4 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
+    ctl=$(ctl | jq -c ".now = [7] | .nowAsked = 1 | .nowAt = {\"7\": 1}"); turnask >/dev/null 2>&1; echo "asking: ${asking:-no}"; echo "now: $(ctl | jq -c .now)"
+    asked() { echo "asked" >&2; return 1; }; nowclosed "{\"now\":[]}" 2>&1; echo "empty: $?"; nowclosed "{\"now\":[8]}" 2>&1; echo "now: $(ctl | jq -c .now)"'
+  [ "$(cat "$T/$CASE/run.out")" = 'asking: no
+now: [8]
+empty: 0
+asked
+conveyor: the open issues could not be read or adopted, so a closed issue of the control record'\''s now list stays there until a later turn
+now: [8]' ] || fail "the turn at the full cap (cap 1, c2 to c4 beyond it for control now, turn record now [7], record now [7, 8], only #6 open), then nowclosed() of now [] and of now [8] with a failed read, gave: $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs it catches: a fresh `control now 7` came while the turn read the open issues, after their list left out #7
+# (closed then, opened again since), and the adopt after it dropped #7 from now as the old entry: a `control now` of an
+# issue in now already changes no now list. And a `control now 8` there kept #7, closed when the list was read and
+# asked for before it, in now: the adopt dropped none once any issue was asked. Each issue's own ask decides
+# (adopted(): its nowAt against the turn record's nowAsked). The weak point is inside the read (openissues(): the list is
+# read, the adopt not yet locked), where the stand-in opens #7 again and runs the real `control now <ASK>`. Both readers
+# of the turn's record are forced there: the turn with no pick (turnask(), nowclosed()) at the full cap, then the pick
+# (pick(), the record's mode stop, so it only adopts). With `control now 7`, #7 stays each time, and a turn after that,
+# with #7 closed and no ask since, drops it. With `control now 8`, #7 leaves and #8 stays. The record check keeps only a
+# whole nowAsked and nowAt of 1 or more, nowAt keyed by issue numbers: a record with any other is not a record (ctlcheck()).
+t_controlnowreask() {
+  nowsetup "[$(issue 6 2026-01-01)]"
+  echo '{"now": [7], "mode": "stop"}' > "$C"
+  for c in c1:'{}' c2:'{"beyond":"control now"}' c3:'{"beyond":"control now"}' c4:'{"beyond":"control now"}'; do
+    jq -cn --arg c "${c%%:*}" --argjson m "${c#*:}" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + $m' >> "$ST/cards.jsonl"
+  done
+  fx_in 'cd "$R" || exit 8
+    declare -A shuts=() mine=([101]="c1 1" [102]="c2 2" [103]="c3 3" [104]="c4 4"); cap=1 building=4 now=running inuse=4 running=4 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
+    shut7() { jq -c "map(select(.number != 7))" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }
+    open7() { jq -c ". + [.[0] | .number = 7]" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }
+    eval "readopen() $(declare -f openissues | tail -n +2)"
+    openissues() { local i; i=$(readopen "$@") || return; open7; bash "$SRC/conveyor.sh" control now "$ASK" >/dev/null 2>&1; printf "%s\n" "$i"; }
+    ASK=7; ctl=$(ctl); turnask >/dev/null 2>&1; echo "turn: $(ctl | jq -c "[.now, .nowAsked]")"
+    shut7; t=$(ctl); i=$(asked); pick "" "" "$i" "$t" >/dev/null 2>&1; echo "pick: $(ctl | jq -c "[.now, .nowAsked]")"
+    eval "openissues() $(declare -f readopen | tail -n +2)"; shut7
+    ctl=$(ctl); turnask >/dev/null 2>&1; echo "turn: $(ctl | jq -c "[.now, .nowAsked]")"
+    jq -c ". + [.[0] | .number = 8]" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"
+    open7; bash "$SRC/conveyor.sh" control now 7 >/dev/null 2>&1 || echo "control now 7 was refused"; shut7
+    openissues() { local i; i=$(readopen "$@") || return; open7; bash "$SRC/conveyor.sh" control now "$ASK" >/dev/null 2>&1; printf "%s\n" "$i"; }
+    ASK=8; ctl=$(ctl); turnask >/dev/null 2>&1; echo "other: $(ctl | jq -c "[.now, .nowAsked, .nowAt]")"
+    for v in "{\"nowAsked\":3,\"nowAt\":{\"7\":3}}" "{\"nowAsked\":0}" "{\"nowAsked\":1.5}" "{\"nowAsked\":\"2\"}" "{\"nowAt\":{\"x\":1}}" "{\"nowAt\":{\"7\":0}}" "{\"nowAt\":[7]}"; do
+      ctlcheck <<<"$v" >/dev/null 2>&1 && echo "$v: kept" || echo "$v: refused"; done'
+  [ "$(cat "$T/$CASE/run.out")" = 'turn: [[7],1]
+pick: [[7],2]
+turn: [[],2]
+other: [[8],4,{"8":4}]
+{"nowAsked":3,"nowAt":{"7":3}}: kept
+{"nowAsked":0}: refused
+{"nowAsked":1.5}: refused
+{"nowAsked":"2"}: refused
+{"nowAt":{"x":1}}: refused
+{"nowAt":{"7":0}}: refused
+{"nowAt":[7]}: refused' ] || fail "control now 7 run inside the open issues read that left out closed #7 (the full-cap turn, then the pick), a turn with #7 closed, then control now 8 run inside the read that left out #7 (asked before it), and the record check of nowAsked and nowAt, gave: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: an issue the pick can never take stayed in now, so the loop asked at every turn at the cap and the
@@ -94,18 +163,18 @@ t_controlnowwake() {
 # since) was dropped from now as closed (adopted()); the loop asked for a now pick with no issue in now,
 # at cap 0, or with NOWMAX of its own cards beyond the cap for control now already, or counted the other cards beyond
 # the cap (a main-red fix) or under it against NOWMAX (nowroom()). Only #6 is open, and the loop is stopped, so pick()
-# only adopts the list its turn asked for after reading <the control record>: first a turn record of now [5, 6] (#7
-# joined later: it stays), then one of now [6, 7] (#7 closed since: it leaves). A list of unknown age (no turn record:
+# only adopts the list its turn asked for after reading <the control record>: first a turn record of now [5, 6] and nowAsked 2
+# (#7 joined later, its nowAt 3: it stays), then one of now [6, 7] and nowAsked 3 (#7 closed since: it leaves). A list of unknown age (no turn record:
 # the snapshot) drops none. Cap 1 and the loop's own cards: c1 (under the cap),
 # c2 (beyond it: main is red), c3 and c4 (beyond it: control now); c9, beyond it for control now, is not the loop's.
 t_controlnowroom() {
   nowsetup "[$(issue 6 2026-01-01)]"
-  echo '{"now": [5, 6, 7], "mode": "stop"}' > "$C"
+  echo '{"now": [5, 6, 7], "nowAsked": 3, "nowAt": {"5": 1, "6": 2, "7": 3}, "mode": "stop"}' > "$C"
   for c in c1:'{}' c2:'{"beyond":"main is red"}' c3:'{"beyond":"control now"}' c4:'{"beyond":"control now"}' c5:'{"beyond":"control now"}' c9:'{"beyond":"control now"}'; do
     jq -cn --arg c "${c%%:*}" --argjson m "${c#*:}" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + $m' >> "$ST/cards.jsonl"
   done
   fx_in 'i=$(cat "$STUB/issues.json"); adopted "$(ctl)" "$i" | jq -c .now
-    for s in "[5,6]" "[6,7]"; do pick "" "" "$i" "$(ctl | jq -c --argjson s "$s" ".now = \$s")" >/dev/null; ctl | jq -c .now; done
+    for s in "[5,6]:2" "[6,7]:3"; do pick "" "" "$i" "$(ctl | jq -c --argjson s "${s%:*}" --argjson k "${s#*:}" ".now = \$s | .nowAsked = \$k")" >/dev/null; ctl | jq -c .now; done
     for a in "{\"now\":[5]}|0|1|" "{\"now\":[5]}|4|1|c1 c2 c3 c4" "{\"now\":[5]}|5|1|c1 c2 c3 c4 c5" "{\"now\":[]}|0|1|" "{\"now\":[5]}|0|0|" "|0|1|"; do
       IFS="|" read -r r b k o <<<"$a"; if nowroom "$r" "$b" "$k" "${o// /$'\''\n'\''}"; then echo "$a: yes"; else echo "$a: no"; fi; done'
   [ "$(cat "$T/$CASE/run.out")" = '[5,6,7]

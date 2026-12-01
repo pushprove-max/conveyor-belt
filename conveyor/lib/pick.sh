@@ -495,7 +495,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
-  [ -z "$issues" ] || { adopt "$issues" "$(nowof "${4:-}")" && rehold "$issues"; } || return 1 # the loop's turn read <the control record> before its issues: what of its now they do not list has closed (adopted())
+  [ -z "$issues" ] || { adopt "$issues" "${4:-}" && rehold "$issues"; } || return 1 # the loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted())
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
