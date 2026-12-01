@@ -256,6 +256,33 @@ t_fileeachpooltime() {
     || fail "b.test.sh and c.test.sh did not both pass after the other worker's end: $(cat "$T/$CASE/wt.test")"
 }
 
+# Bug it catches (#2049 follow-up): when the run's limit stopped a pool run (fe_stop), each busy worker's file was
+# printed `== <file>` with none of its output, as that output was left in the worker's own log, then deleted. Two
+# files that never end on a pool of two slots and the run's limit (testTimeout 2): each is printed begun, with no end line.
+t_fileeachpoolstop() {
+  local rc f pc
+  sidewt 2; pc=$(poolcmd)
+  for f in a b; do echo 'echo begun; exec sleep 300' > "$T/$CASE/wt/$f.test.sh"; done # sleep: a file that runs until the run's limit stops it
+  SIDELIMIT=2 SIDEPOOL=$pc siderun a.test.sh b.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 124 ] || fail "the pool run of files that never end did not time out (exit $rc): $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  [ "$(grep -v '^conveyor: ' "$T/$CASE/wt.test" | tr '\n' '|')" = "== a.test.sh|begun|== b.test.sh|begun|" ] \
+    || fail "the stopped pool files are not each printed begun with no end line: $(cat "$T/$CASE/wt.test")"
+}
+
+# Bug it catches (#2049 follow-up): when a fast pool run stopped at its first failure (fe_halt), the file still running
+# on another worker was printed `== <file>` with none of its output. On a pool of two slots, b.test.sh prints `begun`
+# and never ends; a.test.sh fails once b.test.sh has begun. b.test.sh is printed with `begun` and as not finished.
+t_fileeachpoolhalt() {
+  local rc pc
+  sidewt 2; pc=$(poolcmd)
+  printf '%s\n' "$(wait_fn 30)" "wait_poll [ -e '$T/$CASE/b' ]" 'echo "FAIL [bad]: wrong"; exit 1' > "$T/$CASE/wt/a.test.sh" # the file's own shell (no wait_until there)
+  echo "echo begun; : > '$T/$CASE/b'; exec sleep 300" > "$T/$CASE/wt/b.test.sh" # sleep: a file that runs until the run's first failure stops it
+  SIDEFAST=1 SIDEPOOL=$pc siderun a.test.sh b.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "the fast pool run with a failing file exited $rc, not 1: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+  [ "$(sed -n '/^== b.test.sh$/,$p' "$T/$CASE/wt.test" | tr '\n' '|')" = "== b.test.sh|begun|conveyor: b.test.sh did not finish, and is not run: the run stopped at its first failure|" ] \
+    || fail "b.test.sh, stopped by a.test.sh's failure, is not printed with its output and as not finished: $(cat "$T/$CASE/wt.test")"
+}
+
 # Bug it catches (#2049): a fast pool run went on past its first failure, and a run of failed files alone (fileeach()
 # one, the run of a list's `fail` lines) went to the pool, not to test.fileCommand. One slot, a.test.sh fails: b and c
 # are not run, and one worker started. Then a.test.sh alone, with the pool command still set, runs with bash.
