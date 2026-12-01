@@ -122,7 +122,6 @@ t_shellaccel() {
   [ "$(pk get test.shellAccel "$(edited '.test.shellAccel = true')")" = true ] || fail "a set true of test.shellAccel: $(pk get test.shellAccel "$T/pack.json")"
 }
 
-ALL="required mismatch get keyword pattern effort lintsize shellaccel"
 # Bug (#2049): test.poolCommand, the command a card's test step starts its persistent test workers with, was refused
 # as no field of the schema, or a value that is no command (a number, a list, an empty text) passed and the engine
 # ran it. A pool command passes and get reads it; each other value fails, the failure naming the field.
@@ -136,7 +135,7 @@ t_poolcommand() {
   done
 }
 
-ALL="required mismatch get keyword pattern effort lintsize poolcommand"
+ALL="required mismatch get keyword pattern effort lintsize shellaccel poolcommand"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done
