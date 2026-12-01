@@ -355,7 +355,9 @@ t_dwrebase() {
 dwcall() { # <worktree> <issue json> <the build session's fields>
   # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh (SUITERUNS=${STATE%/*}/...), DWFIX (the fix
   # prompt's heading, which dwfix checks) by donewhen.sh dwchecked()
-  ( STATE=$ST/cards.jsonl DWFIX='# The Done-when check failed'; . "$SRC/lib/testrun.sh"
+  # testpaths() (lib/issues.sh, with names() of lib/prompts.sh), which donewhen() asks, is loaded as the loop (commands/run.sh) loads it.
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" && . "$SRC/lib/issues.sh" || exit 1
+    STATE=$ST/cards.jsonl DWFIX='# The Done-when check failed'; . "$SRC/lib/testrun.sh"
     eval "$(sed -n "/^ASSUMEDREVIEW='/,/'\$/p; /^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh"; sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh")"
     trailerview() { :; }
     record() { local x=${5:-}; [ -n "$x" ] || x='{}'
@@ -436,7 +438,9 @@ t_movedmarker() {
     git -C "$R" worktree add -q --detach "$w" && (cd "$w" && eval "$2") || { echo "the worktree of #$1 could not be made"; return; }
     jq -cn '{type: "result", is_error: false, result: "Done.\n\n## Done when\nD1 met: the change holds it"}' > "$w.out"
     # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh (SUITERUNS=${STATE%/*}/...)
-    ( STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"; donewhen "$w" "$(issue "$1" 2026-01-01 | jq -c '.body = "## Done when\n- the thing"')" | jq -c 'del(.detail)' ) || echo "the check of #$1 failed to run"
+    # testpaths() (lib/issues.sh, with names() of lib/prompts.sh), which donewhen() asks, is loaded as the loop (commands/run.sh) loads it.
+    ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" && . "$SRC/lib/issues.sh" || exit 1
+      STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"; donewhen "$w" "$(issue "$1" 2026-01-01 | jq -c '.body = "## Done when\n- the thing"')" | jq -c 'del(.detail)' ) || echo "the check of #$1 failed to run"
   }
   k=$(marked 7 "rm t.txt; echo 'TODO later' > t2.txt"); [ "$k" = '{"items":1,"met":1,"failed":[]}' ] || fail "a TODO line moved to another file failed the reply check: $k"
   k=$(marked 8 ": > v.txt; echo '[VERIFY] the limit' > v2.txt"); [ "$k" = '{"items":1,"met":1,"failed":[]}' ] || fail "a [VERIFY] line moved to another file failed the reply check: $k"
@@ -534,4 +538,55 @@ t_docsfix() {
     && grep -qxF 'docs/x.md:3: names foo, which this change removed' "$STUB/prompt" \
     && [ "$(cat "$STUB/records")" = 'fix: docs lines name a changed name: docs/x.md:3: names foo, which this change removed' ] \
     || fail "checked, given the reply 'Done.' with the hit docs/x.md:3 unanswered, did not run one fix session told the hit, or blocked: $(cat "$STUB/sessions" "$STUB/prompt" "$STUB/records" "$STUB/blocked" 2>&1)"
+}
+
+# Bug it catches (#2081): a met Done-when item whose evidence names no test file, on a change that has code, reached
+# the review with nothing to say so, and "implemented, never tested" passed unseen. The note is for the review alone:
+# a docs-only change gets none, a D<n> citing a test file gets none, and the item stays met. The check is the engine's
+# own donewhen(), called on one worktree of main as checked() calls it after each build, first with a docs-only change.
+t_dwnotest() {
+  setup '[]'
+  local w=$T/$CASE/cards/c9 out i
+  i=$(issue 9 2026-01-01 | jq -c '.body = "## Done when\n- the code\n- the test\n- the rest"')
+  # The card's base has a test file the change deletes later, and a runner the pack's test command runs, run.test.sh
+  # (names() lists it in TESTRUNNERS): it runs the test files and holds no case.
+  mkdir -p "$R/t"; echo 't_o() { :; }' > "$R/t/old.test.sh"; echo '. t/*.test.sh' > "$R/run.test.sh"
+  git -C "$R" add t/old.test.sh run.test.sh && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm base \
+    && tune '.test.command = "bash run.test.sh"' || fail "the base of #9 could not be made"
+  git -C "$R" worktree add -q --detach "$w" || fail "the worktree of #9 could not be made"
+  said() { # <the reply's Done-when lines>: the check's {items, met, failed} and the notes the review is given
+    jq -cn --arg r "Done."$'\n\n## Done when\n'"$1" '{type: "result", is_error: false, result: $r}' > "$w.out"
+    # testpaths() (lib/issues.sh, with names() of lib/prompts.sh) tells the test files, as the loop (commands/run.sh) has it.
+    ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" \
+        && . "$SRC/lib/issues.sh" && . "$SRC/lib/testrun.sh" || exit 1
+      donewhen "$w" "$i" | jq -c '{items, met, failed}' ) || echo "the check of #9 failed to run"
+    grep '^Note: ' "$w.donewhen" 2>/dev/null
+  }
+  mkdir -p "$w/docs"; echo page > "$w/docs/x.txt"; echo page > "$w/notes.md"
+  out=$(said $'D1 met: docs/x.txt\nD2 met: notes.md\nD3 met: all of it')
+  [ "$out" = '{"items":3,"met":3,"failed":[]}' ] || fail "a docs-only change, whose D<n> lines cite no test file, was given a note or not met: $out"
+  # A change of test files alone has no code, a deleted one too (not in the index, so read from the base): its D<n>
+  # citing no file gets no note.
+  echo 't_x() { x; }' > "$w/t/x.test.sh"; rm "$w/t/old.test.sh"
+  out=$(said $'D1 met: in the tests\nD2 met: docs/x.txt\nD3 met: all of it')
+  [ "$out" = '{"items":3,"met":3,"failed":[]}' ] || fail "a change of t/x.test.sh, the deletion of t/old.test.sh and docs alone was taken for code and given a note: $out"
+  # The runner is code, not a test file: a change of it alone gets the note on D1, which cites only the runner, while
+  # D2 citing ./t/x.test.sh (a leading ./ of the same test file) gets none.
+  echo '. t/*.test.sh; exit' > "$w/run.test.sh"
+  out=$(said $'D1 met: bash run.test.sh x\nD2 met: bash ./t/x.test.sh\nD3 met: t/x.test.sh')
+  [ "$out" = $'{"items":3,"met":3,"failed":[]}\nNote: D1 cites no test file.' ] \
+    || fail "on a change of the runner run.test.sh, D1 citing only the runner got no note, or D2 citing ./t/x.test.sh got one: $out"
+  # A test helper (t/lib.sh, no *.test.* file: no test run starts it) is code, and citing it, or a test path that is
+  # not there (t/gone.test.sh), is no test: each item gets the note.
+  echo 'h() { :; }' > "$w/t/lib.sh"
+  out=$(said $'D1 met: t/lib.sh:1\nD2 met: t/gone.test.sh\nD3 met: t/x.test.sh')
+  [ "$out" = $'{"items":3,"met":3,"failed":[]}\nNote: D2: names t/gone.test.sh, which is not in this worktree\nNote: D1 cites no test file.\nNote: D2 cites no test file.' ] \
+    || fail "on a change of the helper t/lib.sh, D1 citing t/lib.sh or D2 citing the missing t/gone.test.sh got no note, or D3 citing t/x.test.sh got one: $out"
+  echo 'x() { :; }' > "$w/x.sh"
+  out=$(said $'D1 met: x.sh:1\nD2 met: t/x.test.sh:1 and x.sh\nD3 not met: later')
+  [ "$out" = $'{"items":3,"met":2,"failed":[]}\nNote: D1 cites no test file.' ] \
+    || fail "a code change whose D1 cites only x.sh and whose D2 cites t/x.test.sh did not note D1 alone, or not as met: $out"
+  out=$(said $'D1 met: x.test.sh\nD2 met: t/x.test.sh\nD3 met: in the code')
+  [ "$out" = $'{"items":3,"met":3,"failed":[]}\nNote: D3 cites no test file.' ] \
+    || fail "on a code change, D1 citing the bare name x.test.sh or D2 citing t/x.test.sh got a note, or D3 citing no file got none: $out"
 }

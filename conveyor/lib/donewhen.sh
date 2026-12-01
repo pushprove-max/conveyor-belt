@@ -288,9 +288,10 @@ replyout() { # <worktree>
 # {items, met, failed} (and notes, the files named that are not there, when there is one), and detail (DONEWHEN's),
 # nothing when it is skipped
 # (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
-# in <worktree>.donewhen for the review.
+# in <worktree>.donewhen for the review, with a note for each met item that cites no test file (below).
 donewhen() { # <worktree> <issue json>
-  local m k n p miss='[]'
+  local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' tp untested='[]'
+  local -A tt=() rn=()
   rm -f "$1.donewhen"
   git -C "$1" add -A 2>/dev/null && ! git -C "$1" diff --cached --quiet 2>/dev/null || return 0
   m=$(addedmarks "$1") || return 1
@@ -302,7 +303,27 @@ donewhen() { # <worktree> <issue json>
     [[ /$p/ != */../* ]] && { [ -e "$1/$p" ] || { [[ $p != */* ]] && git -C "$1" ls-files | awk -F/ -v p="$p" '$NF == p {f = 1} END {exit !f}'; }; } || miss=$(jq -c --argjson n "$n" --arg p "$p" '. + [{n: $n, p: $p}]' <<<"$miss")
   done < <(jq -r '.paths[] | "\(.n)\t\(.p)"' <<<"$k")
   miss=$(jq -c 'unique_by([.n, .p])[] | "D\(.n): names \(.p), which is not in this worktree"' <<<"$miss" | jq -sc .)
-  { jq -r '.lines[]' <<<"$k"; jq -r '.[] | "Note: " + .' <<<"$miss"; } > "$1.donewhen"
+  # A met item whose cited paths hold no test file of this worktree, while the change has a code file (a changed file
+  # that is no test file, not under docs/ and not a .md file), is a note for the review alone: "D<n> cites no test
+  # file." Never a block, as an item about docs or settings is still met. A test file is one the test commands select
+  # as one: of testtracked() (lib/issues.sh: so no helper), of the index (a path that is there) or, for a changed file,
+  # of the card's base too (a test file it deletes), never a runner of the pack's test commands (TESTRUNNERS, names() in
+  # lib/prompts.sh: the engine's conveyor/conveyor.test.sh), which runs the test files and is code. A cited path is
+  # read without a leading ./; a bare name is the file of that name in any folder.
+  names > /dev/null 2>&1 || return 1
+  while IFS= read -r p; do [ -z "$p" ] || rn[$p]=1; done <<<"${TESTRUNNERS:-}"
+  mapfile -d '' -t tl < <(testtracked -z "$1"); wait $! || return 1
+  mapfile -d '' -t hl < <(testtracked -z "$1" HEAD); wait $! || return 1
+  for p in "${tl[@]}"; do [ -n "${rn[$p]:-}" ] || { tt[$p]=1; tc+=("$p"); }; done
+  for p in "${hl[@]}"; do [ -n "${rn[$p]:-}" ] || tt[$p]=1; done
+  mapfile -d '' -t cf < <(git -C "$1" diff --cached --name-only --no-renames -z); wait $! || return 1
+  for p in "${cf[@]}"; do [[ -n ${tt[$p]:-} || $p == docs/* || $p == *.md ]] || { code=1; break; }; done
+  if [ -n "$code" ]; then
+    tp=$(printf '%s\n' "${tc[@]}" | jq -Rsc 'split("\n") | map(select(. != ""))') || return 1
+    untested=$(jq -c --argjson t "$tp" '[.met[] as $n | select(any(.paths[]; .n == $n and ((.p | sub("^(\\./)+"; "")) as $p | any($t[]; . == $p or (($p | contains("/") | not) and endswith("/" + $p))))) | not)
+      | "D\($n) cites no test file."]' <<<"$k") || return 1
+  fi
+  { jq -r '.lines[]' <<<"$k"; jq -r '.[] | "Note: " + .' <<<"$miss"; jq -r '.[] | "Note: " + .' <<<"$untested"; } > "$1.donewhen"
   jq -c --argjson x "$miss" '{items, met: (.met | length), failed} + (if $x == [] then {} else {notes: $x} end) + {detail}' <<<"$k"
 }
 # `conveyor.sh history donewhen <card>`: the card's last Done-when check, item by item, which the snapshot leaves out

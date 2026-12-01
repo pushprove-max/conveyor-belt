@@ -572,7 +572,7 @@ DONEWHENREVIEW='# The card'"'"'s Done-when lines
 The build session ended its reply with these lines, one for each line of the issue'"'"'s `## Done when`. For each, check
 whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim that is false (the evidence is not
 there, or does not show the line holds) is a finding, written as any finding is. A `Note:` line names a file a D<n>
-line gives that is not in the worktree: judge whether that line'"'"'s evidence still holds.'
+line gives that is not in the worktree, or a met D<n> of a code change that cites no test file: judge whether it holds.'
 # The bug-card check (bugproof.sh bugproof(), card()): the reasons a bug card goes back to its build session or is blocked (UNFIXED
 # only when its test files ran without the fix; NOTEST when the change has none, <patterns> the pack's tests.patterns;
 # SHARED when its only new tests are inline tests that share lines with the fix in <file>;
