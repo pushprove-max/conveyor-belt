@@ -13,30 +13,40 @@ OPENAWK='/^- DONE/ || /^- .* - DONE[ \t]*$/ { skip = 1; next } /^[ \t]/ { if (!s
 OWED_WORD='(^|[^[:alnum:]])OWED([^[:alnum:]]|$)'
 # Each term is a whole word: "checklist" names no check.
 OWED_CHECK='(^|[^[:alnum:]])(check|beside|compare|list differences)([^[:alnum:]]|$)'
+# An issue reference owed_lines found, as "<project or owner/name>", "'s", " issue" and "#<n>": the spaces before
+# "issue" and "#" may be more than one, as the stop's matcher (stop.sh, \s+issue and \s*#) reads them.
+OWED_REF="^([A-Za-z0-9./_-]*)('s)?([[:space:]]+issue)?[[:space:]]*#([0-9]+)\$"
 
 owed_is() { # <line>: 0 when the line names an owed check
   [[ $1 =~ $OWED_WORD ]] && [[ ${1,,} =~ $OWED_CHECK ]]
 }
 
-# owed_lines <state.md> <repo> <the group's projects, one a line>: [[<issue>, <line>, <sum>], ...]: each issue (#<n>,
-# n > 0) of the project <repo> that an open owed-check line names, in the file's order, with the line and its cksum, so
-# each line of an issue has a wake of its own that stays with the line when lines are added or moved; [] when there
-# are none or the file does not read. An issue with a project of the group before it ("beta #5") is of that project
-# alone, and one after a repository ("example/beta#5") of the project of that name alone; any other is of each project.
+# owed_lines <state.md> <repo> <the group's records, "<repo> TAB <main>" as records prints them>: [[<issue>, <line>,
+# <sum>], ...]: each issue (#<n>, n > 0) of the project <repo> that an open owed-check line names, in the file's order,
+# with the line and its cksum, so each line of an issue has a wake of its own that stays with the line when lines are
+# added or moved; [] when there are none or the file does not read. An issue with a project of the group before it
+# ("beta #5", "beta's #5", "beta issue #5") is of that project alone; one of a repository ("example/beta#5",
+# "example/beta #5", a link ".../example/beta/issues/5") is of the record that holds that repository's issues
+# (lib.sh record_of) alone, and of none when no record does; any other is of each project.
 owed_lines() {
   local l m n w s
-  LC_ALL=C awk "$OPENAWK" "$1" 2>/dev/null | while IFS= read -r l; do
+  local -A of=() # record_of of each repository named, read once
+  while IFS= read -r l; do
     owed_is "$l" || continue
     s=$(printf '%s' "$l" | cksum); s=${s%% *}
-    grep -oE '([A-Za-z0-9._/-]+ ?)?#[1-9][0-9]*' <<<"$l" | while IFS= read -r m; do
-      n=${m##*#} w=${m%#*}
-      case $w in
-        */*[!\ ]) [ "${w##*/}" = "$2" ] || continue ;;
-        *) w=${w% }; [ -z "$w" ] || [ "$w" = "$2" ] || ! grep -qxF -- "$w" <<<"$3" || continue ;;
-      esac
+    while IFS= read -r m; do
+      if [[ $m =~ ^(.+)/issues/([0-9]+)$ ]]; then w=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+      elif [[ $m =~ $OWED_REF ]]; then w=${BASH_REMATCH[1]} n=${BASH_REMATCH[4]}
+      else continue; fi
+      if [[ $w == */* ]]; then
+        [ -n "${of[$w]+x}" ] || of[$w]=$(record_of "$w" "$3" | cut -f1)
+        [ "${of[$w]}" = "$2" ] || continue
+      else
+        [ -z "$w" ] || [ "$w" = "$2" ] || ! cut -f1 <<<"$3" | grep -qxF -- "$w" || continue
+      fi
       printf '%s\t%s\t%s\n' "$n" "$s" "$l"
-    done
-  done | awk -F'\t' '!seen[$1 FS $2]++' | jq -Rsc 'split("\n") | map(select(. != "") | split("\t")
+    done < <(grep -oE "([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+('s)?([[:space:]]+issue)?[[:space:]]*#[1-9][0-9]*|[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/issues/[1-9][0-9]*|#[1-9][0-9]*" <<<"$l")
+  done < <(LC_ALL=C awk "$OPENAWK" "$1" 2>/dev/null) | awk -F'\t' '!seen[$1 FS $2]++' | jq -Rsc 'split("\n") | map(select(. != "") | split("\t")
     | [(.[0] | tonumber), (.[2:] | join("\t")), .[1]])' 2>/dev/null || echo '[]'
 }
 
