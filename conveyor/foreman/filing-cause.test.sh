@@ -680,18 +680,36 @@ jq -e --arg p "$T/none.md" '.hookSpecificOutput.permissionDecisionReason | conta
 
 # Bug: a card that changed only no_cause did not run this file. The Foreman folder is outside the engine's area map and
 # no test is named after foreman.sh, so only its test links chose this file, one of six, and a card's Test step runs
-# five (CARDLINKED): the cap left it out. The case stages a change to no_cause in a copy of this checkout and asks the
-# engine for the card's list as its Test step does (testsel narrow, then testcap with CARDLINKED; neither runs a
+# five (CARDLINKED): the cap left it out. The case stages a change to no_cause in a copy of the files of this checkout
+# that the list reads (below) and asks the engine for the card's list as its Test step does (testsel narrow, then testcap with CARDLINKED; neither runs a
 # test): the list comes from the links, the name lookup and the cap together, which the link text alone does not show.
 # It then asks the project's selector (.conveyor/test-changed.sh) for its list of the same change.
 t_linked() {
 CASE=linked
-local root W=$B/linked R=$B/linked/r f
+local root W=$B/linked R=$B/linked/r f=conveyor/foreman/filing-cause.sh p t
 root=$(cd "$SRC/../.." && pwd -P)
-f=$(cd "$root" && grep -l '^no_cause()' conveyor/foreman/*.sh)
-[ -n "$f" ] || fail "no file under conveyor/foreman/ defines no_cause()"
-mkdir -p "$R" "$W/home" && git -C "$root" ls-files -z | while IFS= read -r -d '' p; do [ ! -e "$root/$p" ] || printf '%s\0' "$p"; done \
-  | tar -C "$root" --null -T - -cf - | tar -C "$R" -xf - || fail "the checkout was not copied"
+grep -q '^no_cause()' "$root/$f" || fail "$f no longer defines no_cause(): name the file that does here"
+# The copy holds only the files the engine and the project's selector read for this change, not the whole checkout: a
+# test run traces what each test file reads (.conveyor/test-changed.sh inputsof), and a whole copy named every file of
+# the checkout an input, so a change to any file ran this one. A file the engine comes to read is added here; the
+# error the list then gives names it. The test files of the name lookup are only listed, never read: each is an empty
+# file of its name, so the copy reads none of them.
+for p in conveyor/conveyor.sh conveyor/commands/{run,state-dir}.sh conveyor/lib/{control-defaults.json,code.awk} .conveyor/funcs.awk \
+  conveyor/lib/{agy,archive,areas,attempts,benefit,bugproof,card,cardland,cardlanes,cardlist,claim,claudelast,contract}.sh \
+  conveyor/lib/{control,donewhen,dwwhy,failat,fileeach,flaky,followups,fufile,fullcache,fulltest,ghlimit,gitkeep,grow}.sh \
+  conveyor/lib/{heals,healsharmbatch,healslist,healspos,install,issueform,issues,lane,limitcut,lint,loadfactor,machine}.sh \
+  conveyor/lib/{mainred,modelpick,needsask,pack,packread,partwait,paths,pick,portable,prompts,push,pushrun,records}.sh \
+  conveyor/lib/{redfix,relfix,repeats,review,run,serena,session,slices,slots,speedproof,standing,survey,testaction}.sh \
+  conveyor/lib/{testcache,testfiles,testgit,testlines,testlist,testmap,testrules,testrun,testtmpfs,trust,views}.sh \
+  conveyor/jq/{agyread,codexread,linkslive,metrics,opencoderead,ranlines,sessionread,tryfold}.jq \
+  conveyor/schema/pack.schema.json conveyor/unit/unit.sh package.json \
+  conveyor/foreman/filing-{cause,cause-case,cause-rest,donewhen,escape,exceptions}.sh \
+  .conveyor/{engine-areas.json,project.json,test-links.json} \
+  .conveyor/{lint-shell,no-browser-tests,no-records-split,test-changed,test-full,test-lint}.sh; do
+  mkdir -p "$R/${p%/*}" && cp -p "$root/$p" "$R/$p" || fail "$p was not copied from the checkout"
+done
+for t in "$root"/conveyor/foreman/filing-cause*.test.sh; do : > "$R/${t#"$root/"}" || fail "${t#"$root/"} was not made in the copy"; done
+mkdir -p "$W/home"
 git -C "$R" init -q && git -C "$R" add -A && git -C "$R" -c user.name=t -c user.email=t@example.com commit -qm base \
   || fail "the copy was not committed"
 sed 's/^no_cause() {/no_cause() { :;/' "$R/$f" > "$W/f.tmp" && mv "$W/f.tmp" "$R/$f" && git -C "$R" add -A || fail "no_cause was not changed"
