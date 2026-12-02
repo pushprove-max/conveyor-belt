@@ -22,7 +22,7 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -180,6 +180,8 @@ def ok: . as $r | (keys - known) == need
         # A picked line's lane (a whole number from 1) and its card's kind (pick(): lib/cardlanes.sh).
         and (.lane // 1 | type == "number" and . >= 1 and . == floor)
         and (.cardKind // "issue" | IN("issue", "followup", "test", "red", "release", "hand", "heal"))
+        # A picked line's origin (cardorigin(), lib/cardlanes.sh; read by origin, jq/metrics.jq), when it names one.
+        and (.origin // "other" | IN("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"))
         # A picked line's seconds the pick held the records' lock (line(), lockedfor(): lib/records.sh), 0 or more.
         and ((has("lockSec") | not) or (.step == "picked" and (.lockSec | type == "number" and . >= 0)))
         # A start line's seconds its code reload took (began(), lib/card.sh), 0 or more.
@@ -329,6 +331,7 @@ def typed:
   and (.skipped | . == null or . == "owner") and (.port | . == null or . == true)
   and (.ended | alt(IN("passed", "failed", "killed", "timed out", "nothing selected"))) and (.kind | alt(IN("check", "transport")))
   and (.beyond | alt(IN("main is red", "control now"))) and (.cardKind | alt(IN("issue", "followup", "test", "red", "release", "hand", "heal")))
+  and (.origin | alt(IN("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other")))
   and (.route | alt(IN("proxy", "subscription"))) and all(.wholeSuite, .checks; alt(. == true))
   and ((has("sameClass") | not) or .sameClass == true) and ((has("trust") | not) or .trust == true)
   and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))

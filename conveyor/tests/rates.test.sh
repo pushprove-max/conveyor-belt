@@ -179,3 +179,49 @@ t_ratesround() {
       ([.buckets[].usd] | add | t), (.buckets | map(select(.start | test("T(09|10|11):"))) | map(.usd) | add | t)]')" = '[4,3,1,4,4,2]' ] \
     || fail "the parts of tiny steps: $(rq '.metrics.rates.h24 | {usd, byStep, buckets: (.buckets | map(select(.usd > 0)))}')"
 }
+
+# Bugs: a card's origin is read from anything but the origin its picked line names (cardorigin(), as each picker
+# writes it: cardorigin.test.sh); a card or its dollars counted under two origins or none, so the origins do not add up
+# to the window's spend; landed or blocked counted for the wrong origin; a card of 3 days ago in the 24 hours; a card
+# with lines but no step yet left out of the count; `conveyor.sh history` without the origins. Snapshot at 12:30 today,
+# each build $2, the review $1: g1 (#1) landed 09:30; s1 (a split part) blocked 10:20; f1 (a review follow-up) its
+# review 11:10; r1 (main-red) landed 08:30; x1 (#9, a release fix, its cardKind issue: the origin, not the kind,
+# counts) its build 07:10; s2 (#12, a slice filed on GitHub) its build 11:20; w1 (#3) only picked and its worktree made
+# at 12:00, no step yet: a card of the 24 hours with no dollars; o1 (no origin: picked before picked lines named it,
+# so other) and g2 (#2, landed) 3 days ago.
+t_ratesorigin() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 1 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); w=$(date -u -d "$d 3 days ago" +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  seatset model claude-sonnet-5-5; seatset reviewer gpt-6.1-sol
+  jq -cn --arg d "$d" --arg w "$w" '
+    def at($day; $c; $i; $hm; $s; $r; $x): {card: $c, issue: $i, step: $s, time: "\($day)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    {tokens: {claude: 1000000, codex: 0}, usage: {input: 1000000, write: 0, write1h: 0, read: 0, output: 0}, model: "claude-sonnet-5-5"} as $B
+    | {tokens: {claude: 0, codex: 500000}, usage: {input: 500000, read: 0, output: 0}, counts: {P0: 0, P1: 0, P2: 0, P3: 0}, model: "gpt-6.1-sol"} as $V
+    | at($d; "g1"; 1; "09:00"; "picked"; "ok"; {title: "G1", origin: "github-issue"}), at($d; "g1"; 1; "09:10"; "build"; "ok"; $B), at($d; "g1"; 1; "09:30"; "landed"; "ok"; {sha: "a1", product: false}),
+    at($d; "s1"; 0; "10:00"; "picked"; "ok"; {title: "S1", noIssue: "Split part of #5", origin: "split-slice"}), at($d; "s1"; 0; "10:10"; "build"; "ok"; $B),
+    at($d; "s1"; 0; "10:20"; "blocked"; "fail"; {reason: "the review found P1 findings"}),
+    at($d; "f1"; 0; "11:00"; "picked"; "ok"; {title: "F1", noIssue: "Review follow-up of #1", origin: "review-followup"}), at($d; "f1"; 0; "11:10"; "review"; "GO"; $V),
+    at($d; "r1"; 0; "08:00"; "picked"; "ok"; {title: "R1", mainRed: "0123456789abcdef", origin: "main-red"}), at($d; "r1"; 0; "08:10"; "build"; "ok"; $B),
+    at($d; "r1"; 0; "08:30"; "landed"; "ok"; {sha: "a2", product: false}),
+    at($d; "x1"; 9; "07:00"; "picked"; "ok"; {title: "X1", cardKind: "issue", lane: 1, origin: "release-fix"}), at($d; "x1"; 9; "07:10"; "build"; "ok"; $B),
+    at($d; "s2"; 12; "11:00"; "picked"; "ok"; {title: "S2", origin: "split-slice"}), at($d; "s2"; 12; "11:20"; "build"; "ok"; $B),
+    at($d; "w1"; 3; "11:50"; "picked"; "ok"; {title: "W1", origin: "github-issue"}), at($d; "w1"; 3; "12:00"; "worktree"; "ok"; {}),
+    at($w; "o1"; 0; "10:00"; "picked"; "ok"; {title: "O1", noIssue: "Suite plan"}), at($w; "o1"; 0; "10:10"; "build"; "ok"; $B),
+    at($w; "g2"; 2; "11:00"; "picked"; "ok"; {title: "G2", origin: "github-issue"}), at($w; "g2"; 2; "11:10"; "build"; "ok"; $B), at($w; "g2"; 2; "11:30"; "landed"; "ok"; {sha: "a3", product: false})' > "$S/cards.jsonl"
+  recok "$S/cards.jsonl" "the origins fixture"
+  # The record check is an allowlist of the six origins: a picked line naming any other is refused, at its line.
+  l=$(jq -c 'select(.card == "w1" and .step == "picked") | .origin = "elsewhere"' "$S/cards.jsonl")
+  [ "$(jq -Rrn -f "$SRC/jq/check.jq" <<<"$l" | cut -f1-2)" = $'1\torigin' ] || fail "the record check took the origin elsewhere: $l"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the origins fixture exited non-zero"
+  o='def row: [.cards, .landed, .blocked, .usd]; .byOrigin | [.["github-issue"], .["split-slice"], .["review-followup"], .["main-red"], .["release-fix"], .other] | map(row)'
+  [ "$(rq ".metrics.rates.h24 | $o")" = '[[2,1,0,2],[2,0,1,4],[1,0,0,1],[1,1,0,2],[1,0,0,2],[0,0,0,0]]' ] \
+    || fail "h24's origins of the fixture's picked lines: $(rq '.metrics.rates.h24.byOrigin')"
+  # The origins reconcile: their dollars add up to the 24 hours' spend ($11), their cards to the 7 cards of the 24 hours.
+  [ "$(rq '.metrics.rates.h24 | [.usd, ([.byOrigin[].usd] | add), ([.byOrigin[].cards] | add)]')" = '[11,11,7]' ] \
+    || fail "h24's origins against its spend: $(rq '.metrics.rates.h24 | {usd, byOrigin}')"
+  [ "$(rq ".metrics.rates.d7 | $o")" = '[[3,2,0,4],[2,0,1,4],[1,0,0,1],[1,1,0,2],[1,0,0,2],[1,0,0,2]]' ] \
+    || fail "d7's origins of the fixture's picked lines: $(rq '.metrics.rates.d7.byOrigin')"
+  h=$(loop history) || fail "conveyor.sh history exited non-zero"
+  [ "$(jq -c '.metrics.origins' <<<"$h")" = "$(rq '{h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin}')" ] \
+    || fail "history's origins are not the snapshot's: $(jq -c '.metrics.origins' <<<"$h")"
+}

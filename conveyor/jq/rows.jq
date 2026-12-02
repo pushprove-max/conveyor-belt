@@ -69,6 +69,8 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              beyond: ($f.beyond // null),
              # The lane its picked line names (Card 1 is 1) and its kind (pick(): lib/cardlanes.sh), else null.
              lane: ($f.lane // null), cardKind: ($f.cardKind // null),
+             # The origin its picked line names (origin, jq/metrics.jq), else null.
+             origin: ($f.origin // null),
              # Its split line (splitcheck(), lib/slices.sh): {result: kept or split, slices: how many the judge gave,
              # filed: the slices filed (the rule On), else null; cards: the slices made cards with no GitHub issue
              # (splitcards()), else null}; null for a card the rule did not check.
@@ -207,7 +209,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       | if $x.step | IN("landed", "closed") then .lc = ($x | endline) else . end
       | if $x.step == "blocked" then .lb = $x.time else . end
       | if $mark then . else
-          (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind})
+          (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin})
            # A judge line is a step of its own: its tokens and usage are the judge's, which the review line's do not hold. It is
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step.

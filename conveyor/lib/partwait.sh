@@ -37,7 +37,7 @@ partshut() { # <the record's cards json> <the card lines read, one a line>
     l='.[$i] |= ((if .card == null then . else .was = (.was // []) + [.card] end) | .card = $c | .depBlocks = (.depBlocks // []) + [$c])'
     jq -c --argjson i "$i" --arg c "$c" "{cards: (.cards | $l)}" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
       && rec=$(jq -c --argjson i "$i" --arg c "$c" "$l" <<<"$rec") \
-      && l=$(line "$c" 0 picked ok "$(jq -c --argjson i "$i" '.[$i] | {title} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end)' <<<"$rec")") \
+      && l=$(line "$c" 0 picked ok "$(jq -c --argjson i "$i" --arg fu "${FOLLOWUP:-}" "$CARDKIND"'.[$i] | {title, origin: cardorigin($fu)} + (if .file != null then {testFile: .file} else {noIssue: (.label // "Card")} end) + (if .id | type == "string" then {entry: .id} else {} end)' <<<"$rec")") \
       && append "$l" && l=$(line "$c" 0 blocked ok "$(jq -cn --arg r "$why" --arg k "$k" '{reason: $r, waitsOn: $k}')") && append "$l" \
       && echo "conveyor: card $c $why" >&2 \
       || { rm -f "$TACARDS.new"; echo "conveyor: card $c waits on $k, which was shut without landing, but could not be blocked" >&2; }

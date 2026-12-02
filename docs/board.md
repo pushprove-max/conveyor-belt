@@ -143,6 +143,15 @@ the note under **Pause all projects** say what the button does, at each width.
     estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
     in their place.
+  - **Metrics** data also splits the cards of the 24 hours and the 7 days by origin. The card's picked line gives
+    the origin: `github-issue`, `split-slice` (a split part, as a GitHub issue or a card with no issue),
+    `review-followup` (a review follow-up, as a GitHub issue or a card with no issue), `main-red`, `release-fix`
+    or `other` (a Tests page, self-heals, suite plan or `land-branch` card, or a card picked before picked lines
+    gave the origin). The origin is the same with lanes on or off. Each origin gives its cards, landed, blocked and dollars. A card
+    counts when a line of its record falls in the period, its pick too, or when a step of it that runs now spent in the
+    period. The dollars of the origins add up to the period's spend.
+    `conveyor.sh snapshot` gives them as `byOrigin` under `metrics.rates.h24` and `metrics.rates.d7`.
+    `conveyor.sh history` gives them as `metrics.origins`.
   - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list

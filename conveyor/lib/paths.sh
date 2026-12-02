@@ -211,7 +211,8 @@ HEALSSORT=${STATE%/*}/healssort.jsonl
 # (movedhold). Each writes it under the lock.
 MOVED=${STATE%/*}/moved.json
 # The whole of the lists the snapshot cuts to their newest SNAPKEEP (lib/snapshot.sh), as the last snapshot left them:
-# {landed, metrics: {cards}, cost: {cards, unpriced}, declinedRest, pushedCards}. `conveyor.sh history` prints it.
+# {landed, metrics: {cards, origins}, cost: {cards, unpriced}, declinedRest, pushedCards}, with metrics.origins the card
+# origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` prints it.
 # shellcheck disable=SC2034 # read by lib/snapshot.sh, which conveyor.sh sources beside this file
 HISTORY=${STATE%/*}/history.json
 LIMIT=${STATE%/*}/limit.jsonl     # the Claude weekly limit readings taken for the guard: {time, pct}

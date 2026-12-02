@@ -251,7 +251,8 @@
 # cost.unpriced (newest step first; steps of one time in their order) and declinedRest (and pushedCards, above). Each list whole is in HISTORY, written by every snapshot as it
 # ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
 #   cksum of that history as written, less every waitMaxSec and runSec in metrics.cards (thisRun's too), which grow
-#   with the clock while a card is blocked or open (null when it could not be written); the Board reads the history again only when
+#   with the clock while a card is blocked or open, and less metrics.origins, which moves with the clock too (null when
+#   it could not be written); the Board reads the history again only when
 #   it or the day changed.
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |
@@ -365,7 +366,8 @@ SNAPKEEP=20 PUSHKEEP=100
 # {step, time, writes, judgeWrites}}), not cut at SNAPKEEP as cards is: the Board's cache-write alert names the card step of each
 # session that wrote cache in its 24 h by them, from more cards than the newest SNAPKEEP.
 # rates: the figures by running hour, {h24, d7, heat}, as rates() in jq/metrics.jq says (d7.totals is week, d7.prev.totals
-# prev); costly's dollars are usdKnown, cardUsdLimit the rule cardusd (null when off). projection, at h24's rates, every
+# prev); costly's dollars are usdKnown, cardUsdLimit the rule cardusd (null when off); byOrigin, of h24 and d7, each card
+# origin's cards, landed, blocked and usd (HISTORY has both as metrics.origins). projection, at h24's rates, every
 # hour ahead a running hour: queued (the issues of queue.order), queueEmptyHours and queueEmptyAt, dayUsd (cost.today),
 # dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the weekly limit points the cards that
 # ended in the 24 hours used, a card with none read left out); a figure whose rate is null is null.
@@ -1938,10 +1940,13 @@ snapshot() (
   # the record printed holds the newest of each. A history that cannot be written leaves the last one and says so.
   # historySum is the cksum of the history written (null when none was), so it changes when any entry of it does; less
   # every waitMaxSec and runSec in a card's metrics (its runs' sums and thisRun too), which grow with the clock alone
-  # while the card is blocked or open.
+  # while the card is blocked or open. metrics.origins, the card origins of the 24 hours and the 7 days (byOrigin of
+  # metrics.rates.h24 and .d7), is in the history and not in the cksum: it moves with the clock as well, and no list
+  # the Board reads from the history holds it.
   hs=''
-  { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards}, cost: {cards: .cost.cards, unpriced: .cost.unpriced}, declinedRest, pushedCards}' "$d/full" > "$hf" \
-      && hs=$(jq -c 'del(.metrics.cards[]?.metrics | .. | objects | .waitMaxSec, .runSec)' "$hf") && hs=$(printf '%s\n' "$hs" | cksum | tr ' ' -) && mv -f "$hf" "$HISTORY"; } \
+  { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin}},
+      cost: {cards: .cost.cards, unpriced: .cost.unpriced}, declinedRest, pushedCards}' "$d/full" > "$hf" \
+      && hs=$(jq -c 'del(.metrics.cards[]?.metrics | .. | objects | .waitMaxSec, .runSec) | del(.metrics.origins)' "$hf") && hs=$(printf '%s\n' "$hs" | cksum | tr ' ' -) && mv -f "$hf" "$HISTORY"; } \
     || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }
   # Past the cut, landed keeps every card still on the belt (the Board puts one landed today in Landed, not Building),
   # and branches the newest row of each lane's change (lanekeys), so a lane left as it was is still told it landed.
@@ -1974,7 +1979,7 @@ lanekeys() {
     jq -cn --arg b "$b" --arg f "$f" --arg t "$CTAG" '{issue: (($b | capture("^c[0-9]{8}T[0-9]{6}-\($t)-(?<n>[1-9][0-9]{0,8})$").n | tonumber) // 0), title: $f}'
   done | jq -cs .
 }
-# history -- the lists the snapshot cuts, whole (HISTORY); a state with none yet has a snapshot taken first to write it.
+# history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot taken first to write it.
 history() {
   [ -s "$HISTORY" ] || snapshot >/dev/null || return 1
   jq -ce 'objects' "$HISTORY" || { echo "conveyor: $HISTORY does not read" >&2; return 1; }

@@ -563,7 +563,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
     [ -n "$m" ] || continue
     [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]] || continue
     f=$(jq -c --argjson n "${m% *}" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" "$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
-      | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
+      | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
       && { n=$m; break; }
     echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2
   done <<<"$u"

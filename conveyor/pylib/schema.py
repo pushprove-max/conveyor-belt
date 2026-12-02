@@ -554,6 +554,7 @@ class CardRecord(Shape):
     beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
     lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
+    origin: Annotated[Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"], ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
     bookSec: Annotated[float, lambda v: v >= 0] = ABSENT
