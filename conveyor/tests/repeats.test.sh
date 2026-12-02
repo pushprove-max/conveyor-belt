@@ -172,6 +172,21 @@ t_repeatownshut() {
   [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked by block() with the reason \"shut by the owner\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
 }
 
+# A session that changed nothing and waits for the owner's decision, or asks the owner (ownerwait(), lib/donewhen.sh),
+# did what the rules ask: each card has its own decision, and waits for the owner in Needs you. Bug it catches: three
+# cards with three different decisions filed a repeat issue, as the signature's 60 characters held only the fixed
+# start, and that issue asked to fix a cause there was none of.
+t_repeatowner() {
+  setup '[]'
+  rpblocks c20261101T000000-x-1 "build: the session changed nothing and waits for the owner's decision: keep the old page or drop it?" \
+    c20261101T000000-x-2 "build: the session changed nothing and waits for the owner's decision: which file list does a run check?" \
+    c20261101T000000-x-3 "build: the session changed nothing and waits for the owner's decision: one label or two?" \
+    c20261101T000000-x-4 "build: the session changed nothing and asks the owner: which port?" \
+    c20261101T000000-x-5 "build: the session changed nothing and asks the owner: which name?" \
+    c20261101T000000-x-6 "build: the session changed nothing and asks the owner: which date?"
+  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three blocks of sessions that wait for the owner's decision or ask the owner, of each form, filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1) $(cat "$T/$CASE/block.out")"
+}
+
 # A session that changed nothing and said why in its last reply is blocked by nochange() (lib/followups.sh) with that
 # reply: its cause is the one the reply names, one a card, and the owner answers it on the card. Bug it catches: the
 # signature's 60 characters held only the reason's fixed start, so 23 cards that stopped for 23 different causes

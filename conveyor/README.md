@@ -1922,7 +1922,10 @@ the owner") is not counted. A block of a session that made no change and said wh
 in its last reply ("the session made no change, so there is nothing to review. ... Its last reply: ...") is not
 counted: the reply gives the cause of that card, and the cause is different for each card. This includes a main-red
 fix card whose cases still fail on main ("... Its cases on main as it is now: ... Its last reply: ..."). A block of a session that
-made no change and left no reply still counts. A card that the loop shut and archived still counts.
+made no change and left no reply still counts. A block of a session that changed nothing and asks the owner, or
+waits for the owner's decision ("the session changed nothing and asks the owner: ...", "the session changed nothing
+and waits for the owner's decision: ..."), is not counted: each card has its own question, and the card waits for
+your answer in **Needs you** on the Board (`docs/cards.md`). A card that the loop shut and archived still counts.
 
 While an issue for a signature is open, more blocks with that signature file nothing. This includes an older issue
 that you open again. After you close it, only the blocks after its closing count. When 3 new cards are blocked with that signature, Conveyor files a new issue, and
