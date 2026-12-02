@@ -135,12 +135,15 @@ t_keptfirsts() {
 # Bug it catches (#2182): tidy() and block()'s remove lists read "$1".trust"$1".carried as one path, so neither
 # <worktree>.trust (lib/trust.sh) nor <worktree>.carried (carried(), lib/issues.sh) was removed when the card ended.
 # And (#2172) tidy() left <worktree>.fastfit (fastfit(), lib/claim.sh) when a card that skipped its test step ended.
+# And (#2201) tidy() left <worktree>.deps, the read manifests of its test runs (lib/fullcache.sh), up to hundreds of
+# MB, with the files in it.
 t_kepttidy() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
   : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"
+  mkdir -p "$FXWT.deps" && echo 'F a.txt' > "$FXWT.deps/a.test.sh" && echo 'F k.txt' > "$FXWT.deps/k.test.sh" || fail "$FXWT.deps could not be made"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
-  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] \
-    || fail "block c7 (exit $RC) left .trust, .carried or .fastfit beside its worktree: $(ls "$(dirname "$FXWT")")"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] && [ ! -e "$FXWT.deps" ] \
+    || fail "block c7 (exit $RC) left .trust, .carried, .fastfit or .deps (two manifests) beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
 # The same bug in block()'s stay branch: the staged change could not be kept (the kept folder's place is taken), so
 # the worktree stays and block() removes the side files itself, not through tidy().
@@ -159,13 +162,13 @@ t_kepttidystay() {
 t_kepttidyhold() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt ':' k.txt kept
   : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; echo 'a patch' > "$FXWT.patch"; echo 'a base' > "$FXWT.base"
-  printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"
+  printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"; mkdir -p "$FXWT.deps" && echo 'F a.txt' > "$FXWT.deps/a.test.sh"
   mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
   st 'select(.step == "blocked") | .reason' | grep -qF "it is left at $FXWT.patch]" \
     || fail "block c7 with no change, a .patch and the kept folder's place taken did not take the hold branch: $(st 'select(.step == "blocked") | .reason')"
-  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] \
-    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried or .fastfit beside its worktree: $(ls "$(dirname "$FXWT")")"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] && [ ! -e "$FXWT.deps" ] \
+    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit or .deps beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.

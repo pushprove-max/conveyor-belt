@@ -2363,6 +2363,10 @@ nostart() {
 ob=$(share_base) || { echo "test-changed: $ob; nothing run"; exit 1; }
 o=$(mktemp "$ob/tmp.XXXXXXXXXX") && [ -n "$o" ] || nostart "test-changed: no temp file could be made in $ob"
 trap 'chmod -R u+w "$o.tmp" 2>/dev/null; rm -rf "$o" "$o".* "${rlist:-}"' EXIT
+# Told to end (a timeout's TERM, a Ctrl-C) before the test files run, the run exits with the signal's status by its
+# EXIT trap above, which removes its temp files. eend (below) takes TERM and INT over once they start. A KILL (a
+# timeout's -k) runs no trap: the traces are removed as each is read (below), so few are left then.
+trap 'exit 130' INT; trap 'exit 143' TERM
 # Each test file runs with a share of the temp space and a TMPDIR of its own in $o.tmp, removed when it ends, and
 # with $o.tmp when this run ends (share_run, .conveyor/test-share.sh, as the full suite runs them): a file that writes
 # past its share fails alone, and one starts only when the space holds its share (#1238).
@@ -2767,7 +2771,9 @@ for t in "${order[@]}"; do
     [ ! -s "${eout[$t]}.times" ] || awk -F'\t' 'NF == 3 { printf "TESTRUN sec\tconveyor/tests/%s\t%s\t%s\n", $1, $2, $3 }' "${eout[$t]}.times" >> "$log"
     marked "$t" || r=FAIL; metaran "$t" || r=FAIL
     [ -z "${etr[$t]:-}" ] || depsback "${etr[$t]}"
-    [ -z "${etr[$t]:-}" ] || [ $r != ok ] || "$INPUTSOF" "$t" "${etr[$t]}" >> "$log"
+    # Its trace is removed once read, or once its file failed: a trace can be hundreds of MB, and the run's later
+    # files would else run beside it until the run ends.
+    [ -z "${etr[$t]:-}" ] || { [ $r != ok ] || "$INPUTSOF" "$t" "${etr[$t]}" >> "$log"; rm -f "${etr[$t]}"; }
   else
     # Its CPU seconds are those share_run measures of the file's own process tree (SHARE_CPU, .conveyor/test-share.sh:
     # not the guard's, nor those of what this script starts around the file). A plugin test file, which more than one
@@ -2803,7 +2809,8 @@ for t in "${order[@]}"; do
     esac 2>&1 | tee "$o"; st=${PIPESTATUS[0]}; [ "$st" = 0 ] || r=FAIL; [ "$st" != "$SHARE_NOSTART" ] || ns=1
     marked "$t" || r=FAIL; metaran "$t" || r=FAIL
     [ -z "$tf" ] || depsback "$tf"
-    [ -z "$tf" ] || [ $r != ok ] || "$INPUTSOF" "$t" "$tf" >> "$log"; trc=
+    # Its trace is removed once read, or once its file failed, as an engine case file's is (above).
+    [ -z "$tf" ] || { [ $r != ok ] || "$INPUTSOF" "$t" "$tf" >> "$log"; rm -f "$tf"; }; trc=
     [ -z "$ld" ] || { [ $r != ok ] || linesof "$t" "$ld" >> "$log"; rm -rf "$ld"; }
     times >> "$o.cpu"; unset SHARE_CPU
     # Its own time and CPU seconds, for the times the loop records of a test file (conveyor/README.md, The test step); not

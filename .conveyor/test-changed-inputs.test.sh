@@ -186,6 +186,37 @@ got=$(run escaped "$T/trace2")
 [ -z "$got" ] && [ "$(cat "$T/escaped.rc")" = 0 ] && grep -qxF -- '-- ok hooks/r.test.sh' "$T/escaped/test-changed.log" \
   || no "given the trace $T/trace2, with an escaped path, the run named inputs or did not pass: '$got', exit $(cat "$T/escaped.rc"): $(cat "$T/escaped.out")"
 
+# Each trace is removed once its inputs line is written, not when the run ends. Bug it catches (#2201): an engine case
+# file's trace (<run's temp file>.e<k>.trace) stayed while the run's later files ran, and a file's trace (.trace)
+# while the run went on, each up to hundreds of MB. A run of a change (a.test.sh and the new hooks/obs.test.sh, in a
+# copy of the scratch repo): hooks/obs.test.sh, run after the engine case file, lists the engine traces still there
+# (its TMPDIR is <run's temp file>.tmp/f<n>, share_run); and a cat in PATH, at the runner's read of
+# <run's temp file>.fcpu (each read) after the inputs line of hooks/obs.test.sh, says whether that file's .trace is still there.
+cp -a "$R" "$T/rc" && printf 't_aone() {\n  true\n}\n' > "$T/rc/conveyor/tests/a.test.sh" || no "the scratch repo could not be copied to $T/rc"
+printf '%s\n' 'o=${TMPDIR%/*}; o=${o%.tmp}' '{ echo ran; for f in "$o".e*.trace; do [ ! -e "$f" ] || echo "kept $f"; done; } > "$OBSOUT"' > "$T/rc/hooks/obs.test.sh"
+mkdir -p "$T/catbin"
+printf '%s\n' '#!/usr/bin/env bash' 'case ${1:-} in *.fcpu) if [ -e "${1%.fcpu}.trace" ]; then echo "kept ${1%.fcpu}.trace"; else echo gone; fi >> "$CATSEEN" ;; esac' \
+  "exec $(command -v cat) \"\$@\"" > "$T/catbin/cat"
+chmod +x "$T/catbin/cat"; mkdir -p "$T/clean"
+(cd "$T/rc" && env -u CONVEYOR_DEPS_OUT -u CONVEYOR_DEPS_ROOT PATH="$T/catbin:$T/bin:$PATH" TRACEFIX="$T/trace3" OBSOUT="$T/clean.obs" CATSEEN="$T/clean.cat" \
+  CONVEYOR_TEST_LOG="$T/clean" bash .conveyor/test-changed.sh) > "$T/clean.out" 2>&1; rc=$?
+[ $rc = 0 ] && grep -qxF -- '-- ok conveyor/tests/a.test.sh' "$T/clean/test-changed.log" && grep -qxF -- '-- ok hooks/obs.test.sh' "$T/clean/test-changed.log" \
+  && [ "$(grep -c '^TESTRUN inputs' "$T/clean/test-changed.log")" = 2 ] || no "the run of a change to conveyor/tests/a.test.sh and hooks/obs.test.sh, given the trace $T/trace3, did not pass both with their inputs, exit $rc: $(cat "$T/clean.out")"
+[ "$(cat "$T/clean.obs" 2>&1)" = ran ] \
+  || no "given the trace $T/trace3, the engine case file conveyor/tests/a.test.sh's trace was still there when hooks/obs.test.sh ran after it: $(cat "$T/clean.obs" 2>&1)"
+[ "$(sort -u "$T/clean.cat" 2>&1)" = gone ] \
+  || no "given the trace $T/trace3, hooks/obs.test.sh's trace was still there after its inputs line, at the runner's read of its .fcpu: $(cat "$T/clean.cat" 2>&1)"
+
+# A run told to end (TERM, as a timeout tells it) before its test files start exits 143 and removes its temp files
+# (#2201: they stay in the temp space when no trap removes them). Bug it catches: a TERM trap there that ignores the TERM
+# or ends the run with no removal. The slots file (CONVEYOR_TEST_SLOTS), which share_init reads once the run's temp folder <its temp file>.tmp is made,
+# names the run's temp file and sends the TERM.
+printf '%s\n' "[ ! -d \"\${o:-}.tmp\" ] || { echo \"\$o\" > '$T/term.o'; kill -TERM \$\$; }" > "$T/termslots.sh"
+CONVEYOR_TEST_SLOTS=$T/termslots.sh run term > /dev/null; to=$(cat "$T/term.o" 2>/dev/null); left=
+[ -z "$to" ] || left=$(ls -d "$to" "$to".* 2>/dev/null)
+[ -n "$to" ] && [ "$(cat "$T/term.rc")" = 143 ] && [ -z "$left" ] \
+  || no "given a TERM from the slots file $T/termslots.sh, the run of hooks/r.test.sh did not exit 143 or left its temp files: temp file '$to', exit $(cat "$T/term.rc"), left: ${left:-}: $(cat "$T/term.out")"
+
 # Under the read-manifest tracer of this checkout (a card's run with test.cache "manifest": CONVEYOR_DEPS_OUT, and
 # CONVEYOR_DEPS_ROOT the checkout), the runner starts no strace and names the inputs from the manifest. Bug it catches:
 # each file ran under strace as well, and a test file that starts many shells took 12 minutes in place of 30 seconds.
