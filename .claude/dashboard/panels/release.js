@@ -3,7 +3,8 @@
 // release.releases); the others are left out. Its part: {records: [{repo, url, release, suites}]}, the snapshot's
 // release and suites of each record, url its repository's address. A card has a head row (the project, its newest tag,
 // the changes since it, one status chip), three numbered steps (the notes: the draft in the state folder, which the
-// release writes into its release commit, or notes already on main; the whole suite on main's head,
+// release writes into its release commit, or notes already on main, shown under the step to read, edit and save:
+// parts/release-notes.js; the whole suite on main's head,
 // which says whether its run reran some files and reused the files that passed in an earlier run, or ran the whole
 // suite, the release), the version (the snapshot's next filled in; a version typed is drawn at once, its notes as
 // the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
@@ -449,6 +450,14 @@
     return box;
   }
 
+  // The address #release-notes (the /units link) opens the notes of the first project of the list that shows them:
+  // set on each draw of the list and on each row a typed version draws again.
+  function markNotes(ul) {
+    ul.querySelectorAll('#release-notes').forEach((n) => n.removeAttribute('id'));
+    const notes = ul.querySelector('.release-notes');
+    if (notes) notes.id = 'release-notes';
+  }
+
   function record(rec, ctx, suitesAll) {
     const h = ctx.h, m = rec.release, card = h('li', 'row release-record');
     card.dataset.project = String(rec.repo || '');
@@ -517,6 +526,8 @@
           : notes ? `docs/releases/${v}.md on main: written` : `${v}.md in the state folder: missing: Draft notes writes it`,
         reasonsList(h, why[0]), waitStop());
     }
+    // The notes of a version that has them, to read, edit and save (#release-notes: parts/release-notes.js).
+    if (notes && VERSION.test(v)) s1.append(window.DASH_APP.use('release-notes', {}).notesPart(ctx, rec.repo, v, drafted));
     // 2. The whole suite on main's head.
     let s2;
     if (s.going) {
@@ -662,7 +673,9 @@
       typed.set(rec.repo, input.value);
       const fresh = record(r, ctx, su), field = fresh.querySelector('[data-field="version"]');
       if (!row) return;
+      const list = row.parentNode;
       row.replaceWith(fresh);
+      markNotes(list);
       field.focus({ preventScroll: true });
       if (at !== null) field.setSelectionRange(at, at);
     });
@@ -739,6 +752,7 @@
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');
       ul.append(...releasing(d).map((r) => record(r, ctx, r.suites)));
+      markNotes(ul);
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.
       ctx.patch(el, [ul]);

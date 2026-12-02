@@ -315,6 +315,7 @@ case $1 in
   # The waiting card is c1 of the issue in F/waiting, or the card of no issue in F/waiting-card.
   health) printf '{"waiting":[{"card":"%s","issue":%s}],"before":[{"issue":%s}]}\n' "$(cat "F/waiting-card" 2>/dev/null || echo c1)" "$(cat "F/waiting" 2>/dev/null || echo 0)" "$(cat "F/before" 2>/dev/null || echo 0)" ;;
   control) echo '{"mode":"run"}' ;;
+  state-dir) echo "F/state" ;;  # the host's state folder, where the Release panel's notes are saved
   retry) echo "conveyor: issue #$2 can be picked again" ;;
   shut) [ ! -e "F/shut-none" ] || { echo "conveyor: issue #$2 has no card; nothing changed" >&2; exit 4; }
     [ ! -e "F/shut-fails" ] || { echo "conveyor: the card records do not check" >&2; exit 3; }

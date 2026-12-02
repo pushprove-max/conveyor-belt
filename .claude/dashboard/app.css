@@ -869,6 +869,22 @@ strong.text-pill { font-weight: 700; }
 .panel[data-panel="release"][data-size="small"] .release-steps .row-main,
 .panel[data-panel="release"][data-size="small"] .release-go { flex-direction: column; align-items: stretch; }
 .panel[data-panel="release"][data-size="small"] .release-version { width: 100%; }
+/* The release notes under step 1 (#release-notes, parts/release-notes.js): the notes as text at a reading width, Edit,
+   and in their place the text box, as wide as the step, with Save and Cancel; the style check's findings under it.
+   A desktop gives the box the most lines, a tablet fewer; a phone fewer again, in a font no phone zooms in on, with
+   each button the width of the step. */
+.release-notes { margin-top: var(--sp-2); min-width: 0; }
+.release-notes-text { max-width: 80ch; overflow-wrap: anywhere; }
+.release-notes-text p, .release-notes-head { margin: var(--sp-1) 0; }
+.release-notes-head { font-size: var(--fs-md); font-weight: 700; }
+.release-notes-list, .release-notes-findings { margin: var(--sp-1) 0 0 var(--sp-4); padding: 0; overflow-wrap: anywhere; }
+.release-notes-edit { display: block; width: 100%; height: 20em; font-family: var(--mono); resize: vertical; }
+.release-notes-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-2); }
+@media (min-width: 701px) and (max-width: 1100px) { .release-notes-edit { height: 14em; } }
+@media (max-width: 700px) {
+  .release-notes-edit { height: 10em; font-size: 16px; }
+  .release-notes-acts { flex-direction: column; align-items: stretch; }
+}
 .board-stepper { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .board-meter { position: relative; display: inline-block; width: 150px; }
 .board-meter .meter { display: block; }

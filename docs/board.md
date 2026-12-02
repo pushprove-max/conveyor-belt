@@ -1267,8 +1267,13 @@ To release from the panel:
 1. Make sure that the field has the version to release.
 2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
    Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
-   No card starts, and nothing waits. To change the notes, edit that file before you release. The release checks the
-   notes style and refuses a draft that breaks it.
+   No card starts, and nothing waits. The notes show under step 1. For a version whose notes are already on `main`,
+   step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
+   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. **Save** writes the
+   text to `release/<version>.md` in the state folder, and the release writes it into the release commit. **Cancel**
+   closes the box and keeps the notes as they were. After each save, the style check lists under the notes each break
+   of the notes style, with its line. These breaks do not stop the save. The release checks the notes style again and
+   refuses notes that break it.
 3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run the full test suite**.
 4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails, **Release**
    says "the suite failed: <count> failures". Fix the failures, then run the suite again.

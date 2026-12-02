@@ -88,7 +88,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         def on_host(script):
             """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
             HTTP code and text of the answer, None)."""
-            argv = ['bash', '-c', script] if target is None else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', target, 'bash -c ' + shlex.quote(script)]
+            argv = globals()['host_argv'](target, script)  # the pages part's, run in this namespace
             try:
                 # (run_script and control_timeout come from other parts, run in this namespace: globals() names them
                 # where a linter reads this file alone.)
@@ -169,6 +169,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.bench()
         if path == '/part':
             return self.part()
+        if path == '/release-notes':
+            return self.release_notes()
         if path in ('/me', '/users'):
             return self.users_get(path)
         if path == '/me/qr':
@@ -646,6 +648,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.set_time()
         if self.path == '/open-at-start':
             return self.set_open_at_start()
+        if self.path == '/release-notes':
+            return self.save_release_notes()
         if self.path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(self.path[len('/plugin-'):])
         if self.path != '/answer' or not self.own_page():

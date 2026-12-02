@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Release panel's notes part (#release-notes, parts/release-notes.js): the release notes of the version in the
+// field, read from the server (GET release-notes), shown under step 1; Edit opens them in a text box, Save writes the
+// text back (POST release-notes), Cancel drops the edit, and the style check's findings show under the box without
+// stopping the Save. Shared setup: dashboard-view.helpers.mjs.
+import assert from 'node:assert/strict';
+import { boot, deliver, full, panel, act, settle, cases, cssAt } from './dashboard-view.helpers.mjs';
+
+const test = cases(import.meta.url);
+const page = () => boot({ list: ['release'], open: ['release'] });
+const HEAD = 'b'.repeat(40);
+// The plugin's next version 1.1.0: a draft of it in the state folder (drafted), or (onMain) notes of it on main only.
+function data(drafted = true) {
+  const d = full();
+  d.panels.release.data.records = [{ repo: 'plugin', url: 'https://github.com/example/plugin', suiteMachine: null, suites: [],
+    release: { tag: 'v1.0.0', count: 2, next: '1.1.0', notes: !drafted, written: drafted ? ['1.0.0'] : ['1.0.0', '1.1.0'], drafts: drafted ? ['1.1.0'] : [], head: HEAD, releases: true, commits: [] } }];
+  return d;
+}
+const DRAFT = '## Fixed\n- The Board shows `conveyor.sh release` again.\nThanks to everyone.\n';
+const notesOf = (w) => panel(w, 'release').querySelector('#release-notes');
+const typeIn = (w, box, text) => { box.value = text; box.dispatchEvent(new w.Event('input')); };
+// Edit reads the notes again (GET release-notes), then opens the box.
+async function editOpened(w) { act(notesOf(w), 'notes-edit').click(); await settle(); await settle(); await settle(); }
+async function opened(w, drafted, text = DRAFT) {
+  w.notesBody = () => ({ source: drafted ? 'draft' : 'main', text });
+  deliver(w, data(drafted));
+  await settle(); await settle();
+  return notesOf(w);
+}
+
+// Bug this guards (#2148): the draft release-prep saved in the state folder could be read only on the build machine;
+// the Release panel must show it under step 1, read from the server for the version in the field.
+test('the draft in the state folder shows under step 1, as headings, list items and code spans', async () => {
+  const w = page();
+  const part = await opened(w, true);
+  assert.deepEqual(w.notesAsks, ['release-notes?repo=plugin&version=1.1.0'], 'the notes of the version in the field are read once');
+  assert.ok(part && part.closest('[data-step="release-notes"]'), 'the part #release-notes is in step 1');
+  assert.equal(part.querySelector('.release-notes-head').textContent, 'Fixed');
+  assert.match(part.querySelector('.release-notes-list li').textContent, /The Board shows conveyor\.sh release again\./);
+  assert.equal(part.querySelector('.release-notes-list code, .release-notes-list .notes-at').textContent, 'conveyor.sh release', 'text in backticks is a code span, without its backticks');
+  assert.match(part.querySelector('.release-notes-text').textContent, /Thanks to everyone\./);
+});
+
+// Bug this guards (#2148): a version whose notes are already on main (committed by hand) has no draft; the part must
+// show main's file, so the owner can edit it too.
+test('a version with notes on main only shows main\'s file', async () => {
+  const w = page();
+  const part = await opened(w, false, 'Notes on main.\n');
+  assert.ok(part, 'the part shows for notes on main');
+  assert.equal(part.querySelector('.release-notes-text').textContent, 'Notes on main.');
+});
+
+// Bug this guards: Cancel must drop the edit: nothing is sent, and the notes shown are the ones read.
+test('Edit opens a text box with the notes; Cancel drops the edit and sends nothing', async () => {
+  const w = page();
+  await opened(w, true);
+  await editOpened(w);
+  const box = notesOf(w).querySelector('textarea.release-notes-edit');
+  assert.equal(box.value, DRAFT, 'the box holds the notes as read');
+  typeIn(w, box, 'Something else.');
+  act(notesOf(w), 'notes-cancel').click();
+  await settle();
+  assert.equal(notesOf(w).querySelector('textarea'), null, 'the box is closed');
+  assert.match(notesOf(w).querySelector('.release-notes-text').textContent, /Thanks to everyone\./, 'the notes read show again');
+  assert.deepEqual(w.posts, [], 'Cancel sends nothing');
+});
+
+// Bug this guards (#2148): Save must write the edited text through the server route, and the style check's findings
+// must show under the box as lines to look at, never as a refused Save.
+test('Save sends the text to release-notes; the style check findings show under the box and the Save stands', async () => {
+  const w = page();
+  await opened(w, true);
+  await editOpened(w);
+  typeIn(w, notesOf(w).querySelector('textarea'), '### Fixed\nIssue #12 is fixed.');
+  w.replies = { 'release-notes': { ok: true, status: 200, json: () => Promise.resolve({ checked: true,
+    findings: ['release/1.1.0.md:1: a ### heading: ### Fixed', 'release/1.1.0.md:2: an issue or pull request number: Issue #12 is fixed.'] }) } };
+  act(notesOf(w), 'notes-save').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.url, p.body]), [['release-notes', { repo: 'plugin', version: '1.1.0', text: '### Fixed\nIssue #12 is fixed.' }]]);
+  const part = notesOf(w);
+  assert.equal(part.querySelector('textarea'), null, 'a saved edit closes the box');
+  assert.match(part.querySelector('.release-notes-text').textContent, /Issue #12 is fixed\./, 'the text saved shows');
+  const check = part.querySelector('.release-notes-check');
+  // Bug: the findings were counted as lines; the check can find two breaks on one line (### Fix #12).
+  assert.match(check.textContent, /^Saved\. The style check found 2 breaks of the notes style\./);
+  assert.equal(check.querySelectorAll('.release-notes-findings li.why-block').length, 2, 'one line a finding');
+  assert.equal(w.notesAsks.length, 2, 'read to show, and again on Edit; the text saved is shown as sent, not read again');
+});
+
+// Bug this guards: Edit opened the text the panel read when it was drawn, so a Save from a second tab was lost when this
+// tab saved over it. Edit reads the notes again and opens the box with what the build machine holds now.
+test('Edit opens the notes as the build machine holds them now, not as first shown', async () => {
+  const w = page();
+  await opened(w, true);
+  w.notesBody = () => ({ source: 'draft', text: 'Saved from another tab.\n' });
+  await editOpened(w);
+  assert.equal(notesOf(w).querySelector('textarea').value, 'Saved from another tab.\n');
+  assert.equal(w.notesAsks.length, 2, 'Edit read the notes again');
+});
+
+// Bug this guards: a version typed in the field drew its row again without the #release-notes address, so the /units
+// link found no notes until the next full draw of the panel.
+test('a version typed in the field keeps the #release-notes address on the notes', async () => {
+  const w = page();
+  await opened(w, true);
+  const field = panel(w, 'release').querySelector('[data-field="version"]');
+  field.value = '1.1.0 '; field.dispatchEvent(new w.Event('input'));
+  await settle(); await settle();
+  assert.ok(notesOf(w), 'the notes of the version typed still carry the id release-notes');
+  assert.equal(panel(w, 'release').querySelectorAll('#release-notes').length, 1, 'one part has the id');
+});
+
+// Bug this guards: a Save the server refuses must keep the owner's text in the open box and say why.
+test('a refused Save keeps the box open with the text and says why', async () => {
+  const w = page();
+  await opened(w, true);
+  await editOpened(w);
+  typeIn(w, notesOf(w).querySelector('textarea'), 'My edit.');
+  w.replies = { 'release-notes': { ok: false, status: 409, text: () => Promise.resolve('the state folder could not be named') } };
+  act(notesOf(w), 'notes-save').click();
+  await settle(); await settle(); await settle();
+  assert.equal(notesOf(w).querySelector('textarea').value, 'My edit.');
+  assert.match(notesOf(w).querySelector('.release-notes-check').textContent, /^Not saved: the state folder could not be named/);
+});
+
+// The phone, tablet and desktop layouts. jsdom lays nothing out, so each width's styles (cssAt) are read as computed.
+test('the part has phone, tablet and desktop layouts', async () => {
+  const w = page();
+  await opened(w, true);
+  await editOpened(w);
+  const style = w.document.createElement('style');
+  w.document.head.append(style);
+  const at = (width) => {
+    style.textContent = cssAt(width);
+    const box = w.getComputedStyle(notesOf(w).querySelector('textarea')), acts = w.getComputedStyle(notesOf(w).querySelector('.release-notes-acts'));
+    return { height: parseFloat(box.height), font: box.fontSize, acts: acts.flexDirection };
+  };
+  const phone = at(375), tablet = at(800), desktop = at(1440);
+  assert.deepEqual([phone.font, phone.acts], ['16px', 'column'], 'a phone: a font no phone zooms in on, each button the width of the step');
+  assert.deepEqual([tablet.acts, desktop.acts], ['row', 'row'], 'a tablet and a desktop: the buttons in a row');
+  assert.ok(phone.height < tablet.height && tablet.height < desktop.height,
+    `the box has fewer lines on a smaller screen: phone ${phone.height}, tablet ${tablet.height}, desktop ${desktop.height}`);
+});

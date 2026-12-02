@@ -450,12 +450,20 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       const b = w.partBody ? w.partBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.partError || 'no part') });
     }
+    // A version's release notes (GET release-notes?repo=…&version=…): w.notesBody(url) is the server's answer
+    // ({source, text}); with none, a 502. w.notesAsks lists the addresses asked.
+    if (/^release-notes\?/.test(url)) {
+      assert.equal(opt, undefined, 'the release notes are read with a plain GET');
+      (w.notesAsks = w.notesAsks || []).push(url);
+      const b = w.notesBody ? w.notesBody(url) : null;
+      return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve('no notes') });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
       return Promise.resolve(w.openJson ? { ok: true, status: 200, json: () => Promise.resolve(w.openJson) } : { ok: false, status: 404 });
     }
-    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start and plugin-dismiss, plugin-preview and plugin-file addresses: ${url}`);
+    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file and release-notes addresses: ${url}`);
     assert.equal(opt.method, 'POST');
     assert.equal(opt.headers['Content-Type'], 'application/json');
     w.posts.push({ url, body: JSON.parse(opt.body) });
