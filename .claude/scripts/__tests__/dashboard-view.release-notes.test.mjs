@@ -4,7 +4,7 @@
 // text back (POST release-notes), Cancel drops the edit, and the style check's findings show under the box without
 // stopping the Save. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, full, panel, act, settle, cases, cssAt, STORE } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, panel, act, settle, cases, cssAt, STORE, T0, iso, clone } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const page = () => boot({ list: ['release'], open: ['release'] });
@@ -120,12 +120,16 @@ function linkData(has) {
   d.panels.release.data.records = ['plugin', 'other'].map((repo) => ({ ...rec, repo, release: drafted(repo) }));
   return d;
 }
-async function linkOpened(query, d, rows) {
+function linkBoot(query, rows, feed = false) {
   const store = rows ? { [STORE]: JSON.stringify({ tabs: { overview: { lengths: { release: rows } } } }) } : {};
-  const w = boot({ list: ['release'], query, store });
+  const w = boot({ list: ['release'], query, store, feed });
   w.scrolled = [];
   w.Element.prototype.scrollIntoView = function () { w.scrolled.push({ node: this, cut: panel(w, 'release').querySelector('.panel-body').classList.contains('scrolls') }); };
   w.notesBody = () => ({ source: 'draft', text: DRAFT });
+  return w;
+}
+async function linkOpened(query, d, rows) {
+  const w = linkBoot(query, rows);
   deliver(w, d);
   await settle(); await settle();
   while (w.frames.length) w.frames.shift()();
@@ -151,6 +155,29 @@ test('the /units link opens the collapsed Release panel at the named project\'s 
   while (w.frames.length) w.frames.shift()();
   assert.equal(w.scrolled.length, 1, 'a later draw does not scroll the page again');
   assert.equal(fieldOf(w, 'other'), '1.2.0', 'a later draw keeps the version the link put in');
+});
+
+// Bug this guards: the named project first came in a live panel event, and the page began to scroll before the next
+// frame. arrangeSoon() then held arrange() until the scroll ended (app-hold.js), but the notes scroll ran two frames
+// after the draw, before Release was cut to its one row, so the notes were left below the cut.
+test('a /units link to a project that first comes in a live event scrolls to its notes after the cut a scroll held', async () => {
+  const w = linkBoot('?notesOf=other&notes=1.2.0#release-notes', 1, true), es = w.sources[0], d = linkData(['other']);
+  const first = clone(d);
+  first.panels.release.data.records = first.panels.release.data.records.filter((r) => r.repo === 'plugin');
+  es.readyState = 1; es.emit('open');
+  es.emit('snapshot', Object.assign(first, { revs: { release: 1 } }));
+  await settle(); await settle();
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(notesOf(w), null, 'the snapshot has no project other, so no notes to scroll to yet');
+  es.emit('panel', { id: 'release', part: d.panels.release, rev: 2, updatedAt: iso(T0) });
+  w.dispatchEvent(new w.Event('scroll'));
+  await settle(); await settle();
+  while (w.frames.length) w.frames.shift()();
+  assert.deepEqual(w.scrolled, [], 'no scroll while arrange() waits for the page scroll to end');
+  // A click ends the hold at once (app-hold.js release), which runs the held arrange().
+  w.document.body.dispatchEvent(new w.Event('click', { bubbles: true }));
+  while (w.frames.length) w.frames.shift()();
+  assert.deepEqual(w.scrolled, [{ node: notesOf(w), cut: true }], 'the one scroll runs after arrange() cut Release to its one row');
 });
 
 // Bug this guards: with no ?notesOf=, the link's version must go to each project whose draft it is, and never to a

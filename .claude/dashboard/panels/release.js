@@ -473,17 +473,14 @@
     if (notes) notes.id = 'release-notes';
   }
   // The page scrolls to those notes the first time they are drawn while the address ends #release-notes: the browser
-  // finds no such id as the page loads, before the panel is drawn. It scrolls two frames after the draw, once
-  // arrange() has cut the panel to its length: a snapshot cuts it in the task of the draw (app-feed.js apply), a live
-  // panel event in the frame arrangeSoon() asks for after the draw. Scrolled before the cut, notes in a row past the
-  // panel's length were left below it, in the panel's own scroll area.
+  // finds no such id as the page loads, before the panel is drawn. It scrolls after the next arrange() (ctx.arranged),
+  // once the panel is cut to its length, also when a page scroll holds that arrange() until the scroll ends. Scrolled
+  // before the cut, notes in a row past the panel's length were left below it, in the panel's own scroll area.
   let scrolled = false;
-  function scrollToNotes(el) {
+  function scrollToNotes(el, ctx) {
     if (scrolled || window.location.hash !== '#release-notes' || !el.querySelector('#release-notes')) return;
     scrolled = true;
-    const go = () => { const at = el.querySelector('#release-notes'); if (at && typeof at.scrollIntoView === 'function') at.scrollIntoView({ block: 'start' }); };
-    if (typeof window.requestAnimationFrame !== 'function') { go(); return; }
-    window.requestAnimationFrame(() => window.requestAnimationFrame(go));
+    ctx.arranged(() => { const at = el.querySelector('#release-notes'); if (at && typeof at.scrollIntoView === 'function') at.scrollIntoView({ block: 'start' }); });
   }
 
   function record(rec, ctx, suitesAll) {
@@ -786,7 +783,7 @@
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.
       ctx.patch(el, [ul]);
-      scrollToNotes(el);
+      scrollToNotes(el, ctx);
     },
   });
 })();

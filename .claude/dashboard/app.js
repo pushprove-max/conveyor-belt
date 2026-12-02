@@ -478,8 +478,8 @@
       headActs(...nodes) { if (!nodes.length && !acts.firstChild && acts.hidden) return; acts.replaceChildren(...nodes); acts.hidden = !nodes.length; },
       // title(text): the panel's heading says text ("Board: sample", a panel that shows one project), or its title again.
       title(text) { app.setText(heading, text || mod.title); },
-      // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again.
-      relength() { clip(p); arrangeSoon(); },
+      // relength(): the panel's rows changed without a new part (a group opened): its length and place are worked out again. arranged(fn): fn runs once after the next arrange() has cut each panel to its length (app-layout.js).
+      relength() { clip(p); arrangeSoon(); }, arranged: (fn) => app.arranged(fn),
       // expand(id): panel id opened when it is collapsed, for a control that jumps into it (the presets' panels).
       expand(id) { if (modules.has(id) && layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); },
       // redraw(): the panel drawn again from the part it has, its count too (what the owner did changed what it shows).
