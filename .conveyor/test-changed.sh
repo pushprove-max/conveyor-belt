@@ -592,8 +592,12 @@ all=
 # askfiling() of the Foreman's lib.sh (outside the map) is tested by askfiling.test.sh alone. upnext.jq is read by
 # upnext() of lib/pick.sh, which deps.test.sh's t_dependsforms calls directly. An engine case file listed here for a
 # file of the map runs through the runner (area, pick) and is listed first (RANKED): bug, deps.test.sh sorted eighth
-# of upnext.jq's area's case files, and a card's cap of its first few left it out.
+# of upnext.jq's area's case files, and a card's cap of its first few left it out. The dataset lock's cases of
+# bench/swe.sh and bench/swe_arms.sh (swe_trial) are in bench/swe_harness.test.py, which the map keeps outside: bug, a
+# pass of it on record dropped its link (livelinks, below), and release prep, which selects through this script alone
+# (conveyor/lib/fulltest.sh suitereuse()), did not run it for a change to either file.
 declare -A TESTS_OF=([.claude/dashboard/panels/rules.js]=.claude/scripts/__tests__/dashboard-view.needs.test.mjs
+  [conveyor/bench/swe.sh]=conveyor/bench/swe_harness.test.py [conveyor/bench/swe_arms.sh]=conveyor/bench/swe_harness.test.py
   [.claude/scripts/dashboard.sh]=".claude/scripts/__tests__/dashboard-limit.test.sh .claude/scripts/__tests__/dashboard-limit-wait.test.sh
     .claude/scripts/__tests__/dashboard-server.test.sh .claude/scripts/__tests__/dashboard-handlers.test.py"
   [.claude/scripts/dashboard_server.py]=".claude/scripts/__tests__/dashboard-handlers.test.py .claude/scripts/__tests__/dashboard-handlers-control.test.py
