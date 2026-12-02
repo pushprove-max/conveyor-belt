@@ -1817,7 +1817,9 @@ Conveyor gives each failure a verdict. Flaky: the case failed, then passed when 
 main too. Card: the card's own change made it fail, so the test did its job. Fails often counts the flaky and main
 failures, and the failures from before Conveyor kept verdicts ("no verdict on record"). It never counts a card
 failure. The status of the file says the kinds in grey text, for example "Failed: 1 flaky, 1 failed on main too".
-Card failures show apart, as "caught 3 card changes". Point at that text to see the cards. A case can also have the
+The status of a file with a catch says the Caught count, for example "caught 3 card changes". Card failures show
+apart, as "failed on 3 card changes". Point at that text to see the cards. A card failure counts in Caught only when
+its card landed and its landed change did not change the file. A case can also have the
 verdict "a build machine fault": it failed on main too, but its inputs did not change since it last passed, or the
 control tests on the same build machine failed with it and no change on main to its test file, or to a file linked
 to it, explains the failure. Fails often does not count it. Overview of an open row lists the failed steps, each row
@@ -1898,7 +1900,7 @@ that asks a card to delete the file. For each case that matters, the card names 
 `COVERED-BY` line. The review of the card checks these lines, as it does for an Optimize card that deletes a file.
 
 The Mutants caught column shows the newest mutation check of a file, as "14 / 20": the check made 20 small changes
-(mutants) to the code that the file tests, and the file failed on 14 of them. The column is empty until a check of
+(mutants) to the code that the file tests, and the file failed on 14 of them. The column shows a dash until a check of
 the file ends. Point at the count to see when the check ran and on which commit. A check that runs, waits in the
 queue or is paused also shows "running", "queued" or "paused". The Mutation tab of an open row shows the state of its check: queued, with
 its place in the idle queue; running, with the mutant it runs ("mutant 4 of 20"); paused for a card; or done. It

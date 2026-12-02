@@ -40,7 +40,7 @@
 // check (#778: with the verdict indirect, the next step), Run and More, the next step suggested,
 // nextStep(), primary), the box of its action, the editors picked, six tiles (CPU
 // now with its median, the last 4 runs as bars with their values on hover and on focus, the last Optimize, the clock,
-// bugs caught, mutants), its failures (#188: the card changes it caught, apart, then each failed test step with its
+// bugs caught, mutants), its failures (#188: its card failures, apart, then each failed test step with its
 // kind, card and cases) and its 3 latest events with a link to the Timeline. Timeline: every event newest first (its
 // runs, each with its card's issue or "whole suite" with its result; its Optimize issues; its test edits by their
 // issue, Weakened marked; its judge runs), with the filter chips All, Runs, Optimize, Test edits and Judge. Judge: its
@@ -75,7 +75,7 @@
 // (the pack's test.report) and, by the engine's plan (the snapshot's settings.cpuTime), either has Record CPU time,
 // which previews the pack's test command wrapped in conveyor/tools/testtime.sh before an admin saves it
 // (`conveyor.sh test-settings cpu-time <file>`), or says why no action is shown (wallWhy()).
-// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check, empty before one; when it ran and
+// Mutation checks (#79): the column Mutants caught ("14 / 20": its newest done check, "—" before one; when it ran and
 // on which commit on hover; "queued", "running" or "paused" beside it); an opened row's check state (queued with its
 // place, running with mutant n of m, paused, failed or done) and surviving mutants (source and line, before and after,
 // "tests still passed"). Mutation check, in More and in the bar, is one POST control {action: mutate, args: [file...]}

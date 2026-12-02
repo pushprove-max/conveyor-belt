@@ -254,7 +254,7 @@
     const vOf = (c) => (typeof cv[c] === 'string' ? cv[c] : x.verdict), rank = (v) => { const i = ['main', 'flaky', 'card'].indexOf(v); return i < 0 ? 3 : i; };
     return [...new Set(cs.map(vOf))].sort((a, b) => rank(a) - rank(b)).map((v) => ({ ...x, verdict: v, cases: cs.filter((c) => vOf(c) === v) }));
   }
-  // Its failures (#188), on Overview: the card changes it caught, apart, with their cards; then each failed test step,
+  // Its failures (#188), on Overview: the card failures, apart, with their cards; then each failed test step,
   // newest first: when, its kind, its card and its failing cases, a line for each verdict its cases have (partsOf()).
   // null with none.
   function failures(f) {
@@ -263,7 +263,7 @@
     const el = h('div', 'tests-failures');
     el.append(h('p', 'board-head', 'Failures'));
     if (caught.length) {
-      const p = h('p', 'tests-fact tests-caught-list', `Caught ${plural(caught.length, 'card change', 'card changes')} (the test did its job; not counted as Fails often): `);
+      const p = h('p', 'tests-fact tests-caught-list', `Failed on ${plural(caught.length, 'card change', 'card changes')} (the card's own change made it fail; not counted as Fails often): `);
       caught.forEach((x, i) => p.append(...(i ? [', '] : []), S.ctx.issueLink(x)));
       el.append(p);
     }
@@ -491,19 +491,19 @@
   // The status of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as grey text.
   function fileChips(f, any) {
     const h = S.ctx.h, chips = h('span', 'rules-marks');
-    // The kinds of its failures (#188) follow the place of Fails often: those that count for it, and apart, the card
-    // changes it caught, with their cards on hover.
+    // The kinds of its failures (#188) follow the place of Fails often: those that count for it; apart, the Caught count
+    // (one source, issue 2634), then the card failures, with their cards on hover: a card that did not land, or that
+    // changed the file, is a card failure but not a catch.
     const at = MARKS.findIndex((m) => m[0] === 'fails');
     let told = false;
     const tell = () => {
       if (told) return;
       told = true;
       if (notCard(f).length) chips.append(h('span', 'tests-quiet tests-fail-kinds', `Failed: ${failKinds(f)}`));
-      if (caughtOf(f).length) {
-        const c = h('span', 'tests-quiet tests-caught-cards', `caught ${plural(caughtOf(f).length, 'card change', 'card changes')}`);
-        c.title = `Its test did its job: ${caughtOf(f).map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}`;
-        chips.append(c);
-      }
+      const n = num(f.caught) || 0, cards = caughtOf(f), c = h('span', 'tests-quiet tests-card-fails', `failed on ${plural(cards.length, 'card change', 'card changes')}`);
+      if (n > 0) chips.append(h('span', 'tests-quiet tests-caught-cards', `caught ${plural(n, 'card change', 'card changes')}`));
+      c.title = `The card's own change made it fail: ${cards.map((x) => (num(x.issue) ? `#${x.issue}` : String(x.card))).join(', ')}. Caught counts one only when its card landed and left the file as it was.`;
+      if (cards.length) chips.append(c);
     };
     marks(f).forEach(([k, words, tone]) => {
       if (MARKS.findIndex((m) => m[0] === k) > at) tell();
@@ -537,7 +537,7 @@
     const count = COLS.find((c) => c[0] === 'count')[2](f);
     const caught = cell(num(f.caught) === null ? '—' : String(f.caught), 'tests-num tests-caught');
     if (num(f.caught) !== null) caught.title = `Edited until it passed: ${num(f.changedToPass) || 0}`;
-    // Mutants caught: empty before a check; when and on which commit its newest done check ran, on hover.
+    // Mutants caught: "—" before a check; when and on which commit its newest done check ran, on hover.
     const mut = cell(mutCell(f), 'tests-num tests-mutants'), md = mutDone(f);
     if (md) mut.title = `Checked ${S.ctx.when(md.at)} on commit ${String(md.sha || 'not recorded').slice(0, 7)}`;
     return [cell(one(f.cpu), 'tests-num'), cell(one(f.median), 'tests-num'), cell(pct(f.change), 'tests-num'),

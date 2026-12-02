@@ -3,7 +3,7 @@
 // was (the engine's caught and changedToPass, testfiles.test.sh tfcaught), and the grey "Never caught anything" fact.
 // Shared setup: dashboard-view.helpers.mjs (TESTS: e2e, merge and x, here with their counts).
 import assert from 'node:assert/strict';
-import { TESTS, clone, boot, deliver, full, act, panel, cases } from './dashboard-view.helpers.mjs';
+import { TESTS, clone, boot, deliver, full, act, panel, cases, iso } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const tp = (w) => panel(w, 'tests');
@@ -33,4 +33,22 @@ test('Tests caught: the Caught column sorts, shows the edits until it passed on 
   assert.equal(never(X), null, '19 runs: too few');
   assert.equal(never(MERGE), null, 'it caught 3');
   assert.equal(Array.from(tp(w).querySelectorAll('[data-act="filter"]')).some((b) => /Never caught/.test(b.textContent)), false, 'not a problem filter');
+});
+
+// Bug it catches (issue 2634): the Status text counted the card-verdict failures ("caught 2 card changes") while the
+// Caught column counted only landed changes that left the file as it was, so one row showed 0 and "caught 2".
+test('Tests caught: the Status text says "caught N card changes" with the Caught column\'s N, and names card failures that Caught does not count apart', () => {
+  const w = boot({ tab: 'tests' });
+  const d = full(), part = clone(TESTS), card = (n) => ({ time: iso(Date.now() - n * 3600000), card: `c${n}`, issue: 700 + n, verdict: 'card', cases: ['one'] });
+  // merge: 2 caught, the same 2 card failures; x: 0 caught (its 2 cards did not land), 2 card failures.
+  const more = { [MERGE]: { caught: 2, failures: [card(1), card(2)] }, [X]: { caught: 0, failures: [card(3), card(4)] } };
+  part.files = part.files.map((f) => ({ ...f, ...COUNTS[f.file], ...more[f.file] }));
+  d.panels.tests.data.tests = part;
+  deliver(w, d);
+  const said = (f) => rowOf(w, f).querySelector('.tests-caught-cards')?.textContent ?? null;
+  assert.deepEqual([caughtCell(w, MERGE).textContent, said(MERGE)], ['2', 'caught 2 card changes'], 'merge: caught 2, failures [701 card, 702 card]');
+  assert.deepEqual([caughtCell(w, X).textContent, said(X)], ['0', null], 'x: caught 0, failures [703 card, 704 card]: no "caught" text beside 0');
+  const fails = rowOf(w, X).querySelector('.tests-card-fails');
+  assert.equal(fails.textContent, 'failed on 2 card changes', 'x: caught 0, failures [703 card, 704 card]');
+  assert.equal(fails.title, 'The card\'s own change made it fail: #703, #704. Caught counts one only when its card landed and left the file as it was.');
 });

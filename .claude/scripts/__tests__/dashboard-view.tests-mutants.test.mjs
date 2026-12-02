@@ -55,6 +55,17 @@ test('Tests mutants: the column shows "14 / 20" with when and which commit on ho
   assert.equal(stateOf(w, E2E), 'Running: mutant 4 of 20.');
 });
 
+// Bug it catches (issue 2634): a file with no mutation data drew a blank Mutants caught cell, where the other number
+// columns show "—".
+test('Tests mutants: a file with no check, a failed check or a done check of 0 mutants shows "—" in Mutants caught', () => {
+  const d = snapshot(), of = (f) => d.panels.tests.data.tests.files.find((x) => x.file === f);
+  of(MERGE).mutation = null;
+  of(X).mutation = check({ file: X, state: 'failed', reason: 'no test ran', of: 4, tried: 0, killed: null });
+  of(E2E).mutation = check({ file: E2E, of: 0, tried: 0 });
+  const w = show(d);
+  assert.deepEqual([MERGE, X, E2E].map((f) => cellOf(w, f).textContent), ['—', '—', '—'], 'mutation: [null, failed, done of 0]');
+});
+
 // Bug it guards (D2): one POST a file, a check started at once, rows that did not show the files queued, a bar that
 // did not say that a check waits while a card needs a test slot, or a paused check shown as done.
 test('Tests mutants: Mutation check on 3 selected files posts one ask with those files; the rows show "queued", then their place', async () => {
