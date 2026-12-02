@@ -4,6 +4,8 @@
 #   claude-answer  the text a call with no tools answers (askmodel, doctor's askcheck), else OK
 #   claude-rc      the exit code of a call with no tools, else 0 (the answer is still printed)
 #   claude-delay   seconds a call with no tools waits before it answers
+# A call with no tools adds a line to $STUB/ask-args, `memory:<CLAUDE_CODE_DISABLE_AUTO_MEMORY, else unset> <its
+# arguments>`, and keeps its prompt in $STUB/ask-brief.
 #   claude-usage   the stream a session prints (the lines in the file), else a result with 10/20/999/5 tokens
 # Each --output-format answers in the shape Claude Code prints, so a call that asks for the wrong one is not read:
 # json, the one result object (with --verbose, every event in one JSON array); stream-json, which fails with no
@@ -27,6 +29,7 @@ answer() { # <the result line>: printed in the shape $fmt asks for (a text answe
 STUB_BRIEF=$STUB/session-brief.$$; cat > "$STUB_BRIEF"
 # The one-word check (startcheck(), routecall()) has no tools too, but runs as a session, so a case sets its login in $STUB/build.
 case " $* " in *" --tools  "*) [ "$(cat "$STUB_BRIEF")" = "Reply with the one word OK." ] || { rm -f "$STUB_BRIEF"
+case " $* " in *" --tools  "*) cat > "$STUB/ask-brief"; printf 'memory:%s %s\n' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY:-unset}" "$*" >> "$STUB/ask-args"
   [ ! -f "$STUB/claude-delay" ] || sleep "$(cat "$STUB/claude-delay")"
   a=$(cat "$STUB/claude-answer" 2>/dev/null || echo OK)
   if [ $fmt = text ]; then printf '%s\n' "$a"

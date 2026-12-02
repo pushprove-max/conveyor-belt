@@ -167,8 +167,13 @@ t_sweengine() {
 t_swediff() {
   swe; local out
   loop bench swe 2 --engine v1.0.0 > /dev/null 2>&1 && loop bench swe 2 > /dev/null 2>&1 || fail "the two runs failed"
-  echo 'echo "B blocked at review after two NO-GO findings"' > "$STUB/build"
-  out=$(loop bench swe diff v1.0.0 main --json 2>&1) || fail "diff failed: $out"
+  # Bug: a narration call that failed gave a reading or kept a cache file, so the next diff never asked again.
+  echo 1 > "$STUB/claude-rc"
+  out=$(loop bench swe diff v1.0.0 main --json 2>&1) && jq -e '.flipped[0] | has("reading") and .reading == null' <<<"$out" > /dev/null && ! compgen -G "$B/diff/*/*/proj__a-1.txt" > /dev/null \
+    || fail "a failed narration did not fall back to a null reading with no cache file: $out"
+  rm "$STUB/claude-rc"; echo 'B blocked at review after two NO-GO findings' > "$STUB/claude-answer"
+  # The caller's shell has auto memory on, so only the narrator's own setting can turn it off.
+  out=$(unset CLAUDE_CODE_DISABLE_AUTO_MEMORY; loop bench swe diff v1.0.0 main --json 2>&1) || fail "diff failed: $out"
   [ "$(jq -c '[.flipped[].task, .flipped[0].apart, .same, .a.totals.resolved, .b.totals.resolved, .withinNoise]' <<<"$out")" = '["proj__a-1","review",["proj__b-2"],2,1,true]' ] \
     || fail "diff did not name the flipped task, the review step and the totals: $out"
   jq -e --arg c "${EB:0:7}" '.flipped[0].changes | map(.title) == ["review: stricter findings"] and (.[0].commit | startswith($c))' <<<"$out" > /dev/null \
@@ -184,8 +189,16 @@ t_swediff() {
     || fail "a tail was kept other than the NO-GO review's: $(cat "$B"/results/*-"$EB"/*.json | jq -sc '[.[].steps[] | select(has("tail"))]')"
   # Bug: the judge sessions on B's two reviews were left out of the task's sessions (build, 2 reviews, a fix: 4).
   jq -e '.flipped[0].b.sessions == 6' <<<"$out" > /dev/null || fail "the judge's sessions are not counted: $(jq -c .flipped[0].b <<<"$out")"
-  grep -q '"apart":"review"' "$STUB/brief" || fail "the model was not given the facts: $(cat "$STUB/brief")"
-  out=$(loop bench swe diff v1.0.0 main 2>&1) && grep -q "The model's reading (from the facts above only): B blocked" <<<"$out" || fail "the text form does not label the reading: $out"
+  grep -q '"apart":"review"' "$STUB/ask-brief" || fail "the model was not given the facts: $(cat "$STUB/ask-brief")"
+  # Bug (#2598): the narration ran a bare claude -p, which loads the user's tools, settings, MCP servers and memory
+  # and keeps a session, for a text answer; or it ran with auto memory on, or not in print mode.
+  local a; a=$(tail -n 1 "$STUB/ask-args")
+  [[ $a == 'memory:1 -p '* && " $a " == *' --tools  '* && " $a " == *' --setting-sources  '* && " $a " == *' --strict-mcp-config '* && " $a " == *' --no-session-persistence '* ]] \
+    || fail "the narration call is not isolated: claude $a"
+  [ "$(cat "$B"/diff/*/*/proj__a-1.txt)" = 'B blocked at review after two NO-GO findings' ] || fail "the reading was not cached: $(ls -R "$B/diff" 2>&1)"
+  # Bug: a cached reading was asked for again. The next answer differs, so the reading shown must be the cached one.
+  echo 'a new reading' > "$STUB/claude-answer"
+  out=$(loop bench swe diff v1.0.0 main 2>&1) && [ "$(wc -l < "$STUB/ask-args")" = 2 ] && grep -q "The model's reading (from the facts above only): B blocked" <<<"$out" || fail "the text form does not label the reading: $out"
   # Bug: the text form gave only a count of the tasks that stayed the same, not which they are.
   grep -q "The same in both: 1 task(s): proj__b-2\. Flipped: 1\." <<<"$out" || fail "the text form does not name the tasks that stayed the same: $out"
 }
