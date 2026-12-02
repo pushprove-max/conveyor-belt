@@ -392,11 +392,14 @@ TAIL='split("\n") | .[-60:] | join("\n")'
 # and these are kept first, in try order: the line's unread can be that try's (BOTHTRIES, APIFOLD).
 UNPRICED='(.usage | type) != "object" or (.unread | type) == "string"'
 # The output of a try with no price to read, before the next try writes over it: <worktree>.out.first for the first,
-# then <worktree>.out.first-2 and so on, as outkeep() reads them.
+# then <worktree>.out.first-2 and so on, as outkeep() reads them. A Codex try's stderr too (session1()'s
+# <worktree>.out.codex), as <worktree>.outerr.first (-2 and on alike): Codex can say the API's refusal there alone, and
+# the next try writes over it (perf_streamread(), lib/perf.sh, reads it).
 outfirst() { # <worktree>
   local f=$1.out.first n=1
   while [ -e "$f" ]; do n=$((n + 1)); f=$1.out.first-$n; done
   cp "$1.out" "$f" 2>/dev/null || :
+  [ ! -e "$1.out.codex" ] || cp "$1.err" "$1.outerr${f#"$1.out"}" 2>/dev/null || :
 }
 # A failed review's first attempt's events and err that its kept folder does not hold, set aside before reviewed()
 # (lib/review.sh) runs it again. Bug: with a kept folder that could not be written, the first attempt's events were
@@ -427,7 +430,7 @@ unpricedleft() { # <worktree>: an earlier try with no price left its output (out
   return 1
 }
 outkeep() { # <card> <step> <the line>
-  local d=$ST/kept/$1 f n=1 o i=1 u='' j
+  local d=$ST/kept/$1 f n=1 o oe i=1 u='' j
   case $2 in build | fix | rebase) ;; *) return 0 ;; esac
   # Each <card>.out.first* is a try with no price to read, kept whatever the line says: a line stopped() writes in a
   # later try's wait reads that later try alone when it wrote output, or else the tries' fold ($wt.spent), either of
@@ -435,12 +438,21 @@ outkeep() { # <card> <step> <the line>
   ! jq -e "$UNPRICED" <<<"$3" >/dev/null 2>&1 || u=1
   o=$CARDS/$1.out.first
   while :; do
-    if [ -s "$o" ] && { [ -n "$u" ] || [ "$o" != "$CARDS/$1.out" ]; }; then
+    # oe: the Codex try's stderr that outfirst() kept beside it, kept with it as <card>.<step>.outerr (-2 and on alike);
+    # with one, an empty output (the API refused it before its stream began) is kept too.
+    oe=$CARDS/$1.outerr${o#"$CARDS/$1.out"}
+    if { [ -s "$o" ] || { [ -e "$o" ] && [ -s "$oe" ]; }; } && { [ -n "$u" ] || [ "$o" != "$CARDS/$1.out" ]; }; then
       f=$d/$1.$2.out; while [ -e "$f" ]; do n=$((n + 1)); f=$d/$1.$2-$n.out; done
       # An earlier try's output is removed only once it is kept: one that could not be (a full disk) is the only copy,
       # renamed beside the card to <card>.<step>.unkept.out (-2 and on), a name that neither clean() (lib/push.sh) nor a
       # later session() (lib/session.sh) removes, as each removes <card>.out.first*. A rename takes no disk space.
-      if mkdir -p "$d" 2>/dev/null && cp "$o" "$f" 2>/dev/null; then [ "$o" = "$CARDS/$1.out" ] || rm -f "$o"
+      # -p: the copy keeps the try's time, as perf_streams() (lib/perf.sh) puts the tries of a card in order by it; a copy
+      # made once a later try is done would be read after that try.
+      if mkdir -p "$d" 2>/dev/null && cp -p "$o" "$f" 2>/dev/null; then
+        if [ -e "$oe" ] && ! cp "$oe" "${f%.out}.outerr" 2>/dev/null; then
+          rm -f "${f%.out}.outerr"; echo "conveyor: card $1: the stderr of an earlier try of its $2 could not be kept in $d" >&2
+        fi
+        [ "$o" = "$CARDS/$1.out" ] || rm -f "$o" "$oe"
       else
         if [ "$o" != "$CARDS/$1.out" ]; then
           f=$CARDS/$1.$2.unkept.out j=1; while [ -e "$f" ]; do j=$((j + 1)); f=$CARDS/$1.$2.unkept-$j.out; done
@@ -448,7 +460,7 @@ outkeep() { # <card> <step> <the line>
         fi
         echo "conveyor: card $1: its $2 line has no price to read, and its output could not be kept in $d$([ "$o" = "$CARDS/$1.out" ] || echo "; it is left at $o")" >&2
       fi
-    elif [ "$o" != "$CARDS/$1.out" ]; then rm -f "$o"
+    elif [ "$o" != "$CARDS/$1.out" ]; then rm -f "$o" "$oe"
     fi
     [ "$o" != "$CARDS/$1.out" ] || break
     i=$((i + 1)); o=$CARDS/$1.out.first-$i; [ -e "$o" ] || o=$CARDS/$1.out

@@ -11,17 +11,10 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+# shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC, their helpers do
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/perf.sh" # perffn, put, rangefix, perfago, aiof
 
-# <command> [<argument>...] with lib/perf.sh's functions (and lib/tuning.sh's, which perf_tuning reads), in a subshell,
-# as on <os> (Linux or Darwin) with the host's /proc and /sys under <root> and the case's stubs ($T/$CASE/bin) first on
-# PATH.
-perffn() { # <os> <root> <command> [<argument>...]
-  local os=$1 root=$2; shift 2
-  ( export P_OS=$os P_HOSTROOT=$root PATH=$T/$CASE/bin:$PATH; . "$SRC/lib/tuning.sh" && . "$SRC/lib/testfiles.sh" && . "$SRC/lib/perf.sh" && "$@" )
-}
-# Writes <text> to the file <path>, making its folder.
-put() { mkdir -p "$(dirname "$1")" && printf '%b' "$2" > "$1"; } # <path> <text>
 # A stub of the program <name> in the case's bin folder, running <body> (sh).
 perfstub() { put "$T/$CASE/bin/$1" "#!/bin/sh\n$2\n" && chmod +x "$T/$CASE/bin/$1"; } # <name> <body>
 # df -Pk of <tmp text> for /tmp and of <other text> for any other folder (the data line; the header is df's own).
@@ -275,23 +268,6 @@ t_perfringlock() {
   jq -se 'length == 2 and .[0].t == 2 and .[1].ram == 12' <<<"$out" > /dev/null \
     || fail "a sample that waited for the lock while the ring was replaced: want the new ring and the sample, got $out"
 }
-
-# <command> [<argument>...] with the session file reader that the range's readers call (rollout(), lib/claudelast.sh), and
-# the case's files in place of the state folder's readers: the card records ($T/$CASE/recs, recs()), the loop's
-# samples ($T/$CASE/samples, stdb ask samples) and a test-slot pool of 4 slots, 2 of them held; no busy processes. The
-# cards folder is $T/$CASE/cards, the state folder (its kept folder) $T/$CASE/state, Codex's home $T/$CASE/codex, and
-# $HOME (the hooks' fire log) $T/$CASE. In perffn's subshell.
-rangefix() {
-  export HERE=$SRC CODE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl CARDS=$T/$CASE/cards CODEX_HOME=$T/$CASE/codex HOME=$T/$CASE PERF_LOOK=0
-  . "$SRC/lib/session.sh" || return 1
-  recs() { cat "$T/$CASE/recs"; }; stdb() { cat "$T/$CASE/samples"; }
-  slot_pool() { export SLOT_N=4; }; slot_used() { echo 2; }; busy_table() { return 1; }
-  "$@"
-}
-# A UTC time, as the records write it, <seconds> ago.
-perfago() { jq -rn --argjson s "$((EPOCHSECONDS - $1))" '$s | todate'; } # <seconds>
-# perf_ai of <records> from <since>, with perf_streams' readings of the session outputs from <since> on.
-aiof() { perf_streams "$(jq -n --arg s "$1" '$s | fromdate')" > "$T/$CASE/streams" && perf_ai "$1" "$T/$CASE/streams" < "$2"; } # <since> <records>
 
 # Bugs: the trend of a range took samples from outside it (older, or after now), or took a tuning marker, a cut line or
 # a line with no number t for a sample; a point was not the mean of its step's samples, or kept a reading that is not a
