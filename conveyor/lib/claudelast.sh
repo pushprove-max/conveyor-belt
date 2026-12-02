@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# The card's last Claude, OpenCode or Codex session, so that a fix session (a review fix, seat fix, or a test fix, seat
+# The card's last Claude, OpenCode, Codex or agy session, so that a fix session (a review fix, seat fix, or a test fix, seat
 # testFix) resumes it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh
 # does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
-# SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread()), agent (claude, opencode or codex),
+# SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread(); an agy session's conversation id,
+# AGYCONVID), agent (claude, opencode, codex or antigravity),
 # end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens; for OpenCode its
-# last step_finish's; a Codex session's input tokens of its last request, from the last token_count event of the session
+# last step_finish's; for agy the input and cache reads of its last step that ended with a usage, agyuse (AGYUSE,
+# lib/agy.sh) splitting either shape; a Codex session's input tokens of its last request, from the last token_count event of the session
 # file Codex keeps, cxroll(), null when there is none), model, account (the account folder it ran on, "" for the default
-# login and for OpenCode and Codex) and step. It is written when a Claude, OpenCode or Codex build, fix (on either seat)
-# or rebase session ends, and removed when a session on another agent ends, or when the output names no id (a Claude or
-# OpenCode session's, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
+# login and for OpenCode, Codex and agy) and step. It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
+# or rebase session ends, and removed when a session on another agent ends, or when the output names no id (a Claude,
+# OpenCode or agy session's, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
 # another session (cxlastpurge()).
 # FIXRESUMEAGE: a fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
@@ -31,6 +33,10 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step>
     opencode) id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "step_finish") | .part.tokens? | objects] | last
         | select(. != null) | [.input, .cache.read?, .cache.write?] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
+      [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
+    antigravity) id=$(jq -rRn "$AGYCONVID" "$1.out" 2>/dev/null)
+      ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects] | last
+        | select(. != null) | agyuse | .input + .read' "$1.out" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,
     # so its session file stays for apitries()'s resume of a build; no fix resumes it (fixresume()).
@@ -66,35 +72,38 @@ cxlastpurge() { # <worktree>
   id=$(jq -r 'objects | select(.agent == "codex") | .id | strings' "$1.claudelast" 2>/dev/null) && [ -n "$id" ] || return 0
   rm -f "$(cxroll "$id")" 2>/dev/null || :
 }
-# The session id a fix on <agent> (claude by default, opencode or codex), <model> and <account folder> resumes: the one
+# The session id a fix on <agent> (claude by default, opencode, codex or antigravity), <model> and <account folder> resumes: the one
 # <worktree>.claudelast names when that session ran on the same agent (a record with no agent is a Claude one), model
 # and account folder, ended FIXRESUMEAGE seconds ago or less, and its context (a number) is under FIXRESUMECTX; else
 # nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is not of letters,
-# digits and dashes, or for OpenCode not of OCIDRE's form).
-fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode or codex]
+# digits and dashes, or for OpenCode and agy not of OCIDRE's form).
+fixresume() { # <worktree> <model> <account folder> [agent: claude (the default), opencode, codex or antigravity]
   jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
     'select(length == 1) | .[0] | objects
-      | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex")
-        and (.id | type) == "string" and (.id | test(if $ag == "opencode" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
+      | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode" or $ag == "codex" or $ag == "antigravity")
+        and (.id | type) == "string" and (.id | test(if $ag == "opencode" or $ag == "antigravity" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
         and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx) | .id' "$1.claudelast" 2>/dev/null
 }
 # The session id a build cut off (a stall, or an API refusal) resumes, from its output <file>: the one a Claude output
 # names (SESSID) when it holds an answer of the model (an assistant event whose model is not <synthetic>, the name
 # Claude Code gives the note of an API error no model answered), an OpenCode output names (OCSESSID) when it holds
 # an answer of the model (OCANSWERED: a text, a tool call or a finished step), or a Codex stream's thread (cxthread())
-# when it holds an item other than an error (such as the note of hooks Codex starts with); else nothing, and it fails
-# (a session cut off before its first answer holds no task).
+# when it holds an item other than an error (such as the note of hooks Codex starts with), or the conversation an agy
+# output names (AGYCONVID) when it holds a step of the model (a step_update of a tool call or an agent_response); else
+# nothing, and it fails (a session cut off before its first answer holds no task).
 resumeid() { # <output file> <agent>
   local id=''
   case $2 in
     claude) jq -Rne 'any(inputs | fromjson? | objects; .type == "assistant" and .message.model? != "<synthetic>")' "$1" >/dev/null 2>&1 && id=$(jq -rRn "$SESSID" "$1" 2>/dev/null) ;;
     opencode) jq -Rne "$OCANSWERED" "$1" >/dev/null 2>&1 && id=$(jq -rRn "$OCSESSID" "$1" 2>/dev/null) ;;
+    antigravity) jq -Rne 'any(inputs | fromjson? | objects; .event == "step_update" and (.step_update | objects | .step_type | IN("tool", "agent_response")))' "$1" >/dev/null 2>&1 \
+      && id=$(jq -rRn "$AGYCONVID" "$1" 2>/dev/null) ;;
     codex) jq -Rne 'any(inputs | fromjson? | objects; (.type == "item.started" or .type == "item.completed") and .item.type? != "error")' "$1" >/dev/null 2>&1 && id=$(cxthread "$1") ;;
     *) return 1 ;;
   esac
   [ -n "$id" ] && printf '%s\n' "$id"
 }
-# The session a Claude, OpenCode or Codex build try in <worktree> cut off resumes: resumeid() on its output.
+# The session a Claude, OpenCode, Codex or agy build try in <worktree> cut off resumes: resumeid() on its output.
 buildresume() { resumeid "$1.out" "$2"; } # <worktree> <agent>
 # Adds the id the jq <filter> reads from <output> to <ids file>, one id a line and each once. Never fails.
 idkeep() { # <ids file> <filter> <output>
@@ -139,20 +148,27 @@ ocpurge() { # <worktree>
   done < "$1.ocids"
   rm -f "$1.ocids"; return 0
 }
-# Whether a try that resumed a session (<resumed>: 1; a Claude fix's, or an OpenCode or Codex fix's or build's) found
+# Whether a try that resumed a session (<resumed>: 1; a Claude fix's, or an OpenCode, Codex or agy fix's or build's) found
 # none: a Claude one that ended with no result event in its output, or with only an error result of no turns (the CLI's
 # answer to an unknown --resume id, with exit 1); an OpenCode one (<agent> opencode, --session) that holds no answer of
 # the model (OCANSWERED); a Codex one (<agent> codex) that ended with no turn completed or failed in its stream
-# (`codex exec resume` with a thread Codex no longer keeps starts none). Then it runs once more fresh, and lost
-# (session1()'s) is set so the step's line says so. Not an OpenCode one whose output names an API error (APIERROR,
-# lib/session.sh: a 429, a 5xx, an overload or a lost connection): the session was found, and apitries() waits and
-# tries it again.
+# (`codex exec resume` with a thread Codex no longer keeps starts none); an agy one (<agent> antigravity, --conversation)
+# that ended with no result event, or with only results that are not SUCCESS and of no turns. Then it runs once more
+# fresh, and lost (session1()'s) is set so the step's line says so. Not an OpenCode or agy one whose output names an API
+# error (APIERROR, lib/session.sh: a 429, a 5xx, an overload or a lost connection): the session was found, and
+# apitries() waits and tries it again.
 # Not a try that was ended: one that stalled (it runs again fresh as it is), one a guard failure ended or that has a
 # guard failure on record (<worktree>.guardfail: session1() blocks the card on a guard that failed twice, and a fresh
 # try would start with none), or one that ran into BUILD_TIMEOUT or was killed (<exit> 124 or over: the step fails, its
 # usage recorded, as a fresh fix's does). A Codex turn that failed is the model API's answer (apitries() runs it again).
-fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default), opencode or codex]
+fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default), opencode, codex or antigravity]
   [ -n "$2" ] && [ ! -e "$1.stalled" ] && [ ! -s "$1.guardfail" ] && [[ $3 =~ ^[0-9]+$ ]] && [ "$3" -lt 124 ] || return 1
+  if [ "${4:-claude}" = antigravity ]; then
+    ! jq -enR 'any(inputs | fromjson? | objects; .event == "result" and (.result | objects | .status == "SUCCESS" or ((.num_turns | numbers) // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
+    [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
+    # shellcheck disable=SC2034 # lost is session1()'s, read there
+    lost=1; echo "conveyor: card ${1##*/}: its try resumed an agy conversation (--conversation) and gave no result, or an error of no turns (agy found no such conversation): run once more fresh" >&2; return 0
+  fi
   if [ "${4:-claude}" = opencode ]; then
     ! jq -enR "$OCANSWERED" "$1.out" >/dev/null 2>&1 || return 1
     [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1

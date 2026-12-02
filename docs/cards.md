@@ -234,11 +234,11 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
-A Claude or OpenCode build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`, `opencode run --session`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+A Claude, OpenCode or Antigravity build session that makes no progress, or that the model API refuses, continues once in the same session
+(`claude --resume`, `opencode run --session`, `agy --conversation`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
-brief. When OpenCode cannot find the session, the build runs one more time as a new session, and its line also shows
+brief. When OpenCode or `agy` cannot find the session, the build runs one more time as a new session, and its line also shows
 `resumeLost: true`. A build step resumes once at most. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
@@ -625,6 +625,11 @@ model, the same time limit and a context under the same limit. When Codex cannot
 turn, the fix runs one more time as a new session, and its line shows `resumeLost: true`. A Codex build session that
 stops making progress, or that the model API refuses after its first answer, also continues its session once, as a
 Claude build does. The file that Codex keeps for the card's last session stays until the card ends.
+
+An Antigravity fix session does the same with the card's last `agy` conversation (`agy --conversation <id>`), in the
+same cases: the same model, the same time limit and a context under the same limit. The context is the one of the
+last step of that conversation that reports its token use. When `agy` gives no result, or only an error with no turns, the fix runs one more time
+as a new session, and its line shows `resumeLost: true`.
 
 The line of a Claude build, fix or rebase in the card's steps shows `misses`: the requests of its sessions that wrote
 its prompt to the cache again, by cause, each with a count (`n`) and the tokens written again (`tokens`). The cause is

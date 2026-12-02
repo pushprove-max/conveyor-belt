@@ -46,3 +46,28 @@ agycleanfx() {
   printf '#!/usr/bin/env bash\n[ "$1 $2" = "conversations clean" ] || exit 9\necho "$*" >> "$STUB/agy-clean"; [ "$3" != cv-1 ]\n' > "$STUB/agy"
   chmod +x "$STUB/agy"
 }
+# Card c7 on agy (gem-1), its worktree with no agy run yet. Each run of the stub agy adds its arguments to $STUB/calls
+# and its stdin (the prompt as one stream-JSON user message) to $STUB/brief<n> (run <n>), names conversation cv-<n>
+# (the one --conversation names, when given), sources $STUB/agy-<n> when it is there (the case's own events, or an
+# exit), then reports three steps: a tool step of a context of 9000, one of 60000 (input_tokens holds the 59000 cache
+# reads on odd runs, leaves them out on even ones) and an answer with no usage, so only the last step that reports a
+# usage gives 60000; and a SUCCESS result of the session's sum, 500000 in: over FIXRESUMECTX, so a record of that sum
+# would resume nothing.
+agywarm() {
+  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  jq -c '.model = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  # stub: agy is not installed where the tests run, and a real one would call Google's API
+  cat > "$STUB/agy" <<'SH'
+#!/usr/bin/env bash
+[ "$1" != models ] || { echo 'gem-1                Gem 1'; exit 0; }
+echo "$*" >> "$STUB/calls"; n=$(wc -l < "$STUB/calls"); cat > "$STUB/brief$n"; c=cv-$n a="$* "; [[ " $a" != *" --conversation "* ]] || { c=${a##*--conversation }; c=${c%% *}; }
+echo "{\"event\":\"init\",\"conversation_id\":\"$c\",\"init\":{\"model\":\"gem-1\"}}"
+[ ! -f "$STUB/agy-$n" ] || . "$STUB/agy-$n"
+i=60000; [ $((n % 2)) = 1 ] || i=1000
+echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":9000,"output_tokens":5}}}'
+echo "{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"view_file\",\"usage\":{\"input_tokens\":$i,\"cache_read_tokens\":59000,\"output_tokens\":5}}}"
+echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_response"}}'
+echo '{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":500000,"output_tokens":9}}}'
+SH
+  chmod +x "$STUB/agy"; : > "$STUB/calls"
+}

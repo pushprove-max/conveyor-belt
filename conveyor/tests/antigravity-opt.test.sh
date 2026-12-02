@@ -12,12 +12,14 @@
 # stopped() records what a stopped agy build or review used; an agy error result is an API error apitries() tries
 # again (APIERROR) and the words nostart() names (NOSTARTSAID). A card's agy conversation ids are kept in
 # <worktree>.agyids (agyidkeep(), lib/claudelast.sh), and tidy() cleans them (agypurge()).
-# While a seat runs on antigravity, doctor warns about agy's global MCP servers, hooks and plugins (agyglobal()).
+# An agy session resumes the card's last agy conversation (agy --conversation <id>, agyrun()): a review fix or a test
+# fix while its cache is warm (<worktree>.claudelast, claudelast() and fixresume(), lib/claudelast.sh), and a build cut
+# off by a stall or the model API (resumeid(), RESUMEBRIEF); a resumed try that gives no result, or an error of no
+# turns, runs once more fresh (fixlost()). Doctor's warnings about agy's global config: antigravity-doctor.test.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
@@ -539,59 +541,57 @@ t_agynostart() {
   grep -qF 'the agy sign-in is missing' "$T/$CASE/run.out" || fail "an agy session ended on the error result \"not logged in: run agy and sign in\": nostart() did not name the agy sign-in: $(cat "$T/$CASE/run.out")"
 }
 
-# Bugs: doctor's check of agy's global config (agyglobal(), lib/agy.sh) named a disabled MCP server, missed an enabled
-# one beside a disabled one, read a mcp_config.json of a shape it does not know as one with no servers, or missed a
-# global hooks.json or plugins/ folder. Each home: its name, a tab and its ~/.gemini/config/mcp_config.json (-: none).
-t_agyglobal() {
-  local h=$T/$CASE/homes n j
-  setup '[]'
-  while IFS=$'\t' read -r n j; do
-    mkdir -p "$h/$n/.gemini/config" && { [ "$j" = - ] || printf '%s' "$j" > "$h/$n/.gemini/config/mcp_config.json"; } || fail "the home $n was not made"
-  done <<'EOF'
-none	-
-two	{"mcpServers": {"a": {"command": "x"}, "b": {"command": "y", "disabled": true}, "c": {"command": "z", "disabled": false}}}
-off	{"mcpServers": {"b": {"command": "y", "disabled": true}}}
-empty	{}
-list	[1]
-said	{"mcpServers": {"a": {"command": "x", "disabled": "yes"}}}
-blank
-EOF
-  mkdir -p "$h/all/.gemini/config/plugins" && echo '{}' > "$h/all/.gemini/config/hooks.json" || fail "the home all was not made"
-  fx_in "for n in none two off empty list said blank all; do echo \"[\$n]\"; HOME='$h'/\$n agyglobal; done"
-  diff - "$T/$CASE/run.out" <<EOF || fail "agyglobal over the homes none, two, off, empty, list, said, blank and all: the warnings above (< expected, > printed) differ"
-[none]
-[two]
-warning: antigravity (agy) loads the MCP servers a, c of $h/two/.gemini/config/mcp_config.json into every session Conveyor starts; fix: set "disabled": true for each one, or move the file away
-[off]
-[empty]
-[list]
-warning: antigravity (agy) reads $h/list/.gemini/config/mcp_config.json, which is not JSON in the shape {"mcpServers": {<name>: {...}}}, so its MCP servers were not checked; fix: correct the file, or move it away
-[said]
-warning: antigravity (agy) reads $h/said/.gemini/config/mcp_config.json, which is not JSON in the shape {"mcpServers": {<name>: {...}}}, so its MCP servers were not checked; fix: correct the file, or move it away
-[blank]
-warning: antigravity (agy) reads $h/blank/.gemini/config/mcp_config.json, which is not JSON in the shape {"mcpServers": {<name>: {...}}}, so its MCP servers were not checked; fix: correct the file, or move it away
-[all]
-warning: antigravity (agy) runs the hooks of $h/all/.gemini/config/hooks.json in every session Conveyor starts, beside the card guards; fix: move the file away
-warning: antigravity (agy) loads the plugins of $h/all/.gemini/config/plugins/ into every session Conveyor starts; fix: move the folder away
-EOF
+# Bugs: an agy build left no <worktree>.claudelast, or one with the result's sum of the session (500000), the context
+# of its first step that reports a usage (9000) or of its last step, which reports none, and not the context of its last
+# step that reports a usage (60000, in either token split), so a fix on the same model started cold; the fix was not
+# run with --conversation <the build's id> on the fix brief, or its line had no resumedFix; or .agyids kept the id twice.
+t_agywarmfix() {
+  agywarm; fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; cp "$FXWT.claudelast" "$STUB/last"; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; jq -c "[.id, .ctx, .step]" "$FXWT.claudelast"; cat "$FXWT.agyids"'
+  jq -e '.id == "cv-1" and .agent == "antigravity" and .ctx == 60000 and .model == "gem-1" and .account == "" and .step == "build" and (.end | type) == "number"' "$STUB/last" >/dev/null \
+    || fail "the agy build's <worktree>.claudelast (steps of 9000 in, then 60000 in, 59000 of them cache reads, then none) does not name its conversation, agent, model and last context: $(cat "$STUB/last" 2>&1) $(cat "$T/$CASE/run.out")"
+  [[ $(sed -n 2p "$STUB/calls") == *' --conversation cv-1' ]] && [ "$(jq -r .message.content "$STUB/brief2")" = 'the fix brief' ] && [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] \
+    || fail "the agy fix did not resume cv-1 on the fix brief, its line resumedFix true: $(cat "$STUB/calls") / $(cat "$STUB/brief2") / $(cat "$T/$CASE/fix")"
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' '["cv-1",60000,"fix"]' cv-1)" ] || fail "after the fix (steps of 9000 in, then 1000 in and 59000 cache reads apart, then none), the record is not cv-1 of context 60000, or .agyids not cv-1 once: $(cat "$T/$CASE/run.out")"
 }
 
-# Bugs: doctor did not warn about agy's global MCP servers, hooks and plugins with the builder on antigravity, warned
-# about them on a project whose seats do not use agy, failed on them (they are warnings), or skipped them while agy
-# was not on PATH. Three doctor runs: which seats doctor reads, and its exit, are the behaviour.
-t_agyglobaldoctor() {
-  local X out b=$T/$CASE/agybin g=$T/$CASE/home/.gemini/config; doctordone
-  # stub: agy is not installed where the tests run; this one lists one model and answers the sign-in check
-  mkdir -p "$b" "$g/plugins" && printf '%s\n' '#!/bin/sh' '[ "$1" != models ] || { echo "gem-1  Gem 1"; exit 0; }' 'echo "{}"' > "$b/agy" && chmod +x "$b/agy" \
-    && echo '{"mcpServers": {"a": {"command": "x"}}}' > "$g/mcp_config.json" && echo '{}' > "$g/hooks.json" || fail "the agy stub or the global config was not made"
-  # HOME: the case's own, with the global config above, so no ~/.gemini of the machine's is read.
-  out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed with no seat on antigravity and agy's global config in $g: $out"
-  ! grep -qF "$g/" <<<"$out" || fail "doctor with no seat on antigravity warned about agy's global config in $g: $out"
-  (cd "$S" && CONVEYOR_MAIN=$S PATH=$b:$PATH bash "$X" control model antigravity gem-1 >/dev/null 2>&1) || fail "control model antigravity gem-1 failed"
-  out=$(cd "$S" && HOME=$T/$CASE/home PATH=$b:$PATH bash "$X" doctor 2>&1) || fail "doctor failed on the warnings about agy's global config in $g, with the builder on antigravity (control model antigravity gem-1) and agy signed in: $out"
-  grep -qF "warning: antigravity (agy) loads the MCP servers a of $g/mcp_config.json" <<<"$out" && grep -qF "the hooks of $g/hooks.json" <<<"$out" \
-    && grep -qF "the plugins of $g/plugins/" <<<"$out" || fail "doctor with the builder on antigravity (control model antigravity gem-1) did not warn about each of $g/mcp_config.json, hooks.json and plugins/: $out"
-  # agy not on PATH (a reinstall): the seat stays on antigravity, so the global config is still named.
-  out=$(cd "$S" && HOME=$T/$CASE/home PATH=$(without agy) bash "$X" doctor 2>&1)
-  grep -qF "the hooks of $g/hooks.json" <<<"$out" || fail "doctor with the builder on antigravity and agy not on PATH did not warn about $g/hooks.json: $out"
+# Bug: an agy fix whose --conversation agy no longer finds (an error result of no turns, exit 1) failed the step or ran
+# fresh more than once, or its line did not say resumeLost.
+t_agywarmfixlost() {
+  agywarm; echo "echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"conversation cv-1 not found\"}}'; exit 1" > "$STUB/agy-2"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; jq -c "[.id, .step]" "$FXWT.claudelast"'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls")" = 3 ] && [[ $(sed -n 2p "$STUB/calls") == *'--conversation cv-1'* ]] && [[ $(sed -n 3p "$STUB/calls") != *--conversation* ]] \
+    && [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '["cv-3","fix"]' ] \
+    || fail "an agy fix whose resumed conversation ended on an error of no turns: not run once more fresh, resumeLost, the record the fresh cv-3 (exit $RC): $(cat "$STUB/calls") / $(cat "$T/$CASE/fix" 2>&1) / $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy build the model API refused (a 429) after a step of the model ran its retry from nothing, not with
+# --conversation and the resume brief; or a resumed retry that gave no result failed the build, or did not run fresh.
+# session() runs its tries through apitries(), as the build step does.
+t_agyapiresume() {
+  agywarm; echo 'exit 1' > "$STUB/agy-2"
+  printf '%s\n' "echo '{\"event\":\"step_update\",\"step_update\":{\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"list_dir\"}}'" \
+    "echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}'; exit 1" > "$STUB/agy-1"
+  fx_in 'session "$FXWT" "Build the issue."'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/calls")" = 3 ] && [[ $(sed -n 2p "$STUB/calls") == *'--conversation cv-1'* ]] && [[ $(sed -n 3p "$STUB/calls") != *--conversation* ]] \
+    && [[ $(jq -r .message.content "$STUB/brief2") == 'Your session was cut off'* ]] && [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.resumed, .resumeLost]')" = '[1,true]' ] \
+    || fail "an agy build refused with a 429 after a step: not resumed with --conversation cv-1 and the resume brief, then run fresh when that gave no result (exit $RC): $(cat "$STUB/calls") / $(head -c 200 "$STUB/brief2") / $(tail -n 3 "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy fix resumed a record of another agent, model, age or context, an id not of OCIDRE's form or a file of two
+# records; fixlost() took an agy try that answered (a SUCCESS, an error after turns), was refused by the API (a 429) or
+# resumed nothing for a lost conversation; resumeid() resumed a build cut off before a step of the model; or an output
+# with no step usage left a stale record.
+t_agyresumeodd() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'w=$T/$CASE/w ok="{\"id\":\"cv-1\",\"agent\":\"antigravity\",\"end\":$EPOCHSECONDS,\"ctx\":60000,\"model\":\"gem-1\",\"account\":\"\",\"step\":\"build\"}" e="{\"event\":\"result\",\"result\":{\"status\":"
+    r() { printf "%s\n" "$2" > "$w.claudelast"; printf "%s=[%s]\n" "$1" "$(fixresume "$w" "${3:-gem-1}" "" antigravity)"; }
+    r ok "$ok"; r old "$(jq -c ".end -= 300" <<<"$ok")"; r big "$(jq -c ".ctx = 130000" <<<"$ok")"; r model "$ok" gem-2; r badid "$(jq -c ".id = \"cv 1\"" <<<"$ok")"
+    r codex "$(jq -c ".agent = \"codex\"" <<<"$ok")"; r two "$ok$ok"; rm -f "$w.claudelast"; r missing ""
+    l() { printf "%s\n" "$2" > "$w.out"; if fixlost "$w" "${3-1}" 1 antigravity 2>/dev/null; then echo "$1=lost"; else echo "$1=found"; fi; }
+    l none "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}"; l noturns "$e\"ERROR\",\"error\":\"not found\"}}"; l turns "$e\"ERROR\",\"num_turns\":2}}"; l success "$e\"SUCCESS\"}}"
+    l api "$e\"ERROR\",\"error\":{\"code\":429,\"message\":\"Resource has been exhausted\"}}}"; l fresh "" ""
+    echo "{\"event\":\"init\",\"conversation_id\":\"cv-1\"}" > "$w.out"; resumeid "$w.out" antigravity || echo noanswer=none
+    printf "%s\n" "$ok" > "$w.claudelast"; claudelast "$w" antigravity gem-1 "" fix; [ -e "$w.claudelast" ] || echo nousage=gone'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[cv-1]' 'old=[]' 'big=[]' 'model=[]' 'badid=[]' 'codex=[]' 'two=[]' 'missing=[]' none=lost noturns=lost turns=found success=found api=found fresh=found noanswer=none nousage=gone)" ] \
+    || fail "fixresume(), fixlost(), resumeid() or claudelast() on odd agy records and outputs: $(cat "$T/$CASE/run.out")"
 }
