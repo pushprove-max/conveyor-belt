@@ -43,7 +43,9 @@
   card id takes one of the 3 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
   leaves the queue. `control now` refuses a card id that names no waiting card, a card already picked (running or
   ended), a card that waits on an open issue or on a card in its `Depends on:` lines, and a card that a rule keeps out.
-  A refusal changes nothing, and its message says why.
+  A refusal changes nothing, and its message says why. On the Board, **Start now** on a card with no GitHub issue in
+  Held or Queue sends `control now` with the card id. When the card takes a slot beyond the cap, the Board shows
+  "beyond the cap: control now" and the card id on it.
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits

@@ -1150,6 +1150,11 @@ refuses the issue, the line above the Held and Queue columns shows its message. 
 stopped project, a loop that does not run, the weekly-limit guard and the daily dollar limit still stop the pick. In that case the line says
 which one stops it and how to start the picks again.
 
+A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
+follow-up groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
+control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
+beyond **Cards at once**, its row in On the belt shows "beyond the cap: control now" and the card id.
+
 ## Settings for one card
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of

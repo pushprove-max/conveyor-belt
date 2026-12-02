@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
-  let S, issues, ctl, lanes, relength, shape;
+  let S, issues, ctl, lanes, relength, shape, startOn;
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   // The open follow-up cards of the Board part (followups() of parts/app-followups.js, which /units uses too): of the
   // cards on the belt (building and in review), of the part's cards in the control record's order, and of the issues
@@ -35,7 +35,7 @@
   // A queued follow-up card's row: its title, which is its finding, filled as the Rules tab's card rows fill it
   // (cardRow, parts/rules-produce.js), then drawn as a finding when the Board ends its draw (ctx.textParts: the level
   // chip first, no [P1] or [E1] mark, the place at the end as code); then its kind, the project, the Follow-up chip
-  // and, held, the Held chip.
+  // and, held, the Held chip; and Start now (startOn, parts/board-cards.js), by its card id.
   function row(x, held) {
     const h = S.ctx.h, T = window.DASH_APP.text, li = h('li', 'row'), title = typeof x.title === 'string' && x.title ? x.title : 'untitled';
     li.dataset.card = String(x.card);
@@ -43,7 +43,7 @@
     const meta = h('p', 'row-meta');
     meta.append(S.ctx.issueLink({ name: typeof x.kind === 'string' && x.kind ? x.kind : x.card }), S.ctx.tag(S.d.repo), S.ctx.chip('Follow-up', 'info'),
       ...(held ? [S.ctx.chip('Held', 'quiet')] : []));
-    li.append(t, meta);
+    li.append(t, meta, ...[startOn(x)].filter(Boolean));
     return li;
   }
   // The two groups under Queue, each a numbered list in pick order of the cards the Board's filter keeps (shape, as
@@ -65,7 +65,7 @@
     });
   }
   window.DASH_APP.part('board-followups', function (shared) {
-    ({ S, issues, ctl, lanes, relength, shape } = shared);
+    ({ S, issues, ctl, lanes, relength, shape, startOn } = shared);
     return { followups, queueChip, followSplit: split, followGroups: groups };
   });
 })();
