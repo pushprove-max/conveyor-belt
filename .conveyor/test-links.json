@@ -103,7 +103,7 @@
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "README-pages.test.sh",
-    "conveyor/tests/landas.test.sh"
+    "conveyor/tests/landmerge.test.sh"
   ],
   "docs/setup.md": [
     ".claude/scripts/__tests__/dashboard-cards.test.sh",
@@ -459,7 +459,7 @@
     ".claude/scripts/__tests__/dashboard-view.rules-index.test.mjs",
     ".claude/scripts/__tests__/dashboard.test.sh",
     "README-pages.test.sh",
-    "conveyor/tests/landas.test.sh",
+    "conveyor/tests/landmerge.test.sh",
     "docs-claims.test.sh"
   ],
   "docs/demo/capture-board.js": [
@@ -949,7 +949,7 @@
     "conveyor/tests/narrow.test.sh"
   ],
   "conveyor/lib/session.sh": [
-    "conveyor/tests/landas.test.sh"
+    "conveyor/tests/landmerge.test.sh"
   ],
   "conveyor/lib/healslist.sh": [
     "conveyor/tests/budgetrun.test.sh"

@@ -450,7 +450,7 @@ t_cutmanyfailed() {
 # Bug it catches (O223): with git status failing (core.bare=true on the checkout), its empty output read as a clean
 # checkout, and the release went on. It is refused, naming the status that could not be read, with nothing tagged:
 # by the check before the suite, then (the suite making the status fail as it ends) by the check after the suite.
-# The check after the merge of a landing pull request is t_prreleasebare in landas.test.sh.
+# The check after the merge of a landing pull request is t_prreleasebare in landmerge.test.sh.
 t_cutbare() {
   local O; cutsetup true
   git -C "$R" config core.bare true || fail "the fixture could not be made"
