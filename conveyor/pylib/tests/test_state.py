@@ -217,6 +217,22 @@ class Check(Folder):
         self.assertEqual(jq, "1\tstep\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
 
 
+class Declined(Folder):
+    def test_answers_a_cards_declines_alone_on_issue_0_and_refuses_a_bad_ask(self):
+        """`ask declined` on a card with no issue (0): the card's lines alone, not those of the other no-issue cards of
+        the repo (issue 0 is no issue to share). A missing list is no line; an issue that is not a number, or a
+        missing argument, is refused, named. Bug caught: the issue part matched issue 0, and a no-issue card's judge
+        was given every no-issue card's declines."""
+        self.assertEqual(self.call("ask", "declined", "c1", "0", "r"), (0, "", ""))
+        mine, other = json.dumps({"card": "c1", "issue": 0, "repo": "r"}), json.dumps({"card": "c2", "issue": 0, "repo": "r"})
+        self.assertEqual(self.call("append", "declined", data=f"{other}\n{mine}\nnot json\n".encode())[0], 0)
+        self.assertEqual(self.call("ask", "declined", "c1", "0", "r"), (0, mine + "\n", ""))
+        for bad in (("c1", "x", "r"), ("c1", "-1", "r"), ("c1", "0")):
+            rc, _, err = self.call("ask", "declined", *bad)
+            self.assertEqual(rc, 2, f"ask declined {bad}")
+            self.assertIn(" ".join(bad), err, f"ask declined {bad}")
+
+
 class Daemon(Folder):
     """daemon.request() in this process, on one end of a socket pair, with the daemon's state as start() makes it
     before its first request (each case calls start(), after the modules it registers); that state, the environment

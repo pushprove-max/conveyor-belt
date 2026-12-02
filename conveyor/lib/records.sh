@@ -81,7 +81,7 @@ stdb() {
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
-    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit) t=$2 ;; *) t=cards ;; esac
+    case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit|declined) t=$2 ;; *) t=cards ;; esac
     for t in $t; do
       [[ $t =~ ^(cards|retried|declined|samples|limit)$ ]] || { k=''; break; }
       k+=$(p_filekey "${STATE%/*}/$t.jsonl" || echo "none ${STATE%/*}/$t.jsonl")$'\n'
@@ -95,10 +95,11 @@ stdb() {
   fi
   printf -v q '%q ' "${@:2}"
   # A table whose file is not there, or empty, holds no line (the database takes its lines from the file): its lines,
-  # an issue's, its tail, its readings and its samples are none, asked of no database, and no older answer is kept.
+  # an issue's, its tail, a card's declines, its readings and its samples are none, asked of no database, and no older
+  # answer is kept.
   if [[ $k == 0\ * || $k == none\ * ]]; then
     case $2:$# in lines:3|limit:3|samples:2) unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0 ;;
-      issue:4|tail:4) [[ $4 =~ ^[0-9]+$ ]] && { unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0; } ;; esac
+      issue:4|tail:4|declined:5) [[ $4 =~ ^[0-9]+$ ]] && { unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0; } ;; esac
   fi
   if [ "$k" != "${ASKED_K[$q]:-}" ]; then
     v=$(PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
@@ -203,11 +204,13 @@ cardall() { # <card>
 # self-heals list), the last 50, each with its effect and reason, as the judge is given them (judged(): a repeat of one
 # gets its ruling again). OUTSIDEDEF is the jq function that reads them from a review line (outlines); the replay reads them with it too.
 # It prints no closing blank line, as a command substitution drops it: judged() adds it.
+# It asks the state database for the card's lines (no issue) or its issue's (a card's lines carry its issue), never
+# for the whole card records or retried lines: each review read them whole, and grew with the history.
 OUTSIDEDEF='def outlines: (.judge.outside[]?, (.judge.selfheals[]? | select(.outside == true))) | objects | select(.finding != null)
   | "- \(.finding) (ruled OUTSIDE: \(if .effect then "\(.effect): " else "" end)\(.reason))";'
 outsideruled() { # <card> <issue>
   local l
-  l=$({ recs; olds; } 2>/dev/null | jq -rR --arg c "$1" --argjson n "$2" --arg repo "$REPO" "$OUTSIDEDEF"'fromjson? | objects | select(.step == "review" and (.card == $c or (.issue == $n and $n != 0 and .repo == $repo)))
+  l=$({ if [ "$2" = 0 ]; then stdb ask card "$1"; else stdb ask issue cards "$2"; fi; stdb ask issue retried "$2"; } 2>/dev/null | jq -rR --arg c "$1" --argjson n "$2" --arg repo "$REPO" "$OUTSIDEDEF"'fromjson? | objects | select(.step == "review" and (.card == $c or (.issue == $n and $n != 0 and .repo == $repo)))
     | outlines' 2>/dev/null | awk '!seen[$0]++' | tail -n 50)
   [ -z "$l" ] || printf '# Findings ruled OUTSIDE on the cards of this issue\n%s' "$l"
 }

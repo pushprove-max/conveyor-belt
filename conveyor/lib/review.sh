@@ -694,9 +694,9 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # which its self-heals list entries keep.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
   area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"${6:-null}" 2>/dev/null) || area=''
-  # The findings already declined on this issue's cards, the last 50, each with its decline's kind (none on a line that
-  # has no kind): one raised again with nothing new is declined again only after a kind JUDGE allows. readat: its time.
-  readat=$(clock); before=$(stdb ask lines declined 2>/dev/null | jq -rR --arg c "$1" --argjson n "$2" --arg repo "$REPO" 'fromjson? | objects | select(.card == $c or (.issue == $n and $n != 0 and .repo == $repo))
+  # The findings already declined on this issue's cards (`ask declined`: the list is never read whole), the last 50, each with its
+  # decline's kind (none on a line that has no kind): one raised again with nothing new is declined again only after a kind JUDGE allows. readat: its time.
+  readat=$(clock); before=$(stdb ask declined "$1" "$2" "$REPO" 2>/dev/null | jq -rR 'fromjson? | objects
     | "- \(.finding) (declined: \(.why)) [kind: \(.kind // "none")]"' 2>/dev/null | awk '!seen[$0]++' | tail -n 50)
   back=$(fixedbefore "$wt"); [ -z "$back" ] || back+=$'\n\n'; outside=$(outsideruled "$1" "$2"); [ -z "$outside" ] || outside+=$'\n\n'
   if ! { judgemarks "$wt" "$ja" > "$wt.judge.marks" && jq -e 'length > 0' "$wt.judge.marks" > /dev/null; } 2>/dev/null; then

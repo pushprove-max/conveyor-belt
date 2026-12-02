@@ -34,6 +34,9 @@ Questions (cards is the card records, retried the lines `retry` took out of them
                             line); <end> and the new <mark> are the part the table holds now, to ask with next time;
                             <bytes> is how many bytes the lines after the first line take
   issue <table> <issue>     the table's lines of that issue
+  declined <card> <issue> <repo>
+                            the declined list's lines of that card, and of that issue (not 0) in that repo, in order:
+                            the earlier declines the review's judge is given (judged(), lib/review.sh)
   tail <table> <n>          the table's last n lines
   card <card>               the card's lines in the card records
   last <card>               the card's last line in the card records
@@ -72,7 +75,7 @@ except ImportError:
     from . import tables
 TABLES, MEMS, memory, connect, opened = tables.TABLES, tables.MEMS, tables.memory, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
-QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "tail": 2, "card": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
+QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
              "samples": 0, "limit": 1}
 # The daemon module (pylib/daemon.py) when it serves this one's calls (its state module's setup sets it), else None.
 DAEMON: "types.ModuleType | None" = None
@@ -275,6 +278,14 @@ def answer(db, q, a):
         if a[0] not in TABLES or not a[1].isdigit():
             fail(f"not a table and an issue number: {' '.join(a)}")
         return one(f'SELECT line FROM "{a[0]}" WHERE issue = ? ORDER BY n', int(a[1]))
+    if q == "declined":
+        if not a[1].isdigit():
+            fail(f"not a card, an issue number and a repo: {' '.join(a)}")
+        # The card and issue indexes find the rows; the repo is read from the line of another card alone (a line of
+        # the card counts with no repo: one written before the list kept it).
+        n = int(a[1])
+        rows = db.execute("SELECT line, card FROM declined WHERE card = ? OR (issue = ? AND ? != 0) ORDER BY n", (a[0], n, n))
+        return [l for l, c in rows if c == a[0] or next(objects([(l,)]), {}).get("repo") == a[2]]
     if q == "tail":
         if a[0] not in TABLES or not a[1].isdigit():
             fail(f"not a table and a count: {' '.join(a)}")
@@ -338,7 +349,7 @@ def ask(folder, argv):
     need = set()
     for _, q, a in asks:
         need |= set(a[:1]) if q in ("lines", "since", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
-                                                 "limit": {"limit"}}.get(q, {"cards"})
+                                                 "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"})
     # Every answer is read in the transaction that brought the tables up to date: one reading for all.
     db = opened(folder, sorted(t for t in need if t in TABLES))
     texts = [(out, "".join(l + "\n" for l in (since(db, folder, a) if q == "since" else answer(db, q, a)))) for out, q, a in asks]
