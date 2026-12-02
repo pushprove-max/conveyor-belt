@@ -179,3 +179,22 @@ print(json.dumps([r.get("sec") for r in track.track(json.load(open(sys.argv[2]))
   [ "$jt" = '[2,3]' ] && [ "$pt" = '[2,3]' ] \
     || fail "the track of the rows <a failed warm sec 2, a warm sec 3> did not show each ping's own seconds: jq $jt, Python $pt"
 }
+
+# Bug it catches: rows() (pylib/rowsview.py, and jq/rows.jq, which CONVEYOR_PY_VERIFY holds it to) took a warm line as
+# the card's last step (l) or as the end of the step before the review: a card whose last line is a ping read as
+# picked, not at its fix, or its review's seconds moved to the ping. The same card with and without its warm lines
+# gives one stage, one step and one review time.
+t_warmpingstage() {
+  setup "[$(issue 7 2026-01-01)]"
+  jq -nc 'def g($s; $t; $x): {card: "c1", issue: 7, step: $s, time: "2026-11-01T00:00:\($t)Z", result: "ok", tokens: {claude: 0, codex: 0}, sha: "", reason: "", repo: "r"} + $x;
+    g("picked"; "00"; {}), g("build"; "20"; {}), g("warm"; "50"; {model: "m", sec: 3, usage: {input: 3, output: 1}}),
+    g("judge"; "50"; {of: "review", model: "m", sec: 25}), g("review"; "50"; {result: "NO-GO"}),
+    g("warm"; "59"; {model: "m", sec: 4, usage: {input: 2, output: 1}})' > "$T/$CASE/warm" || fail "the fixture could not be written"
+  jq -c 'select(.step != "warm")' "$T/$CASE/warm" > "$T/$CASE/cold" || fail "the fixture with no warm line could not be written"
+  fx_in 'CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/warm" > "$T/$CASE/rows.warm" && CONVEYOR_PY_VERIFY=1 rows "$T/$CASE/cold" > "$T/$CASE/rows.cold"'
+  [ "$RC" = 0 ] || fail "CONVEYOR_PY_VERIFY=1 rows <picked, build, warm, judge, review NO-GO, warm> and the same with no warm line: the Python and jq rows differ, or one exited $RC: $(cat "$T/$CASE/run.out")"
+  local q='.[0] | {step, stage, review: [.steps[] | select(.step == "review") | .sec]}' w c
+  w=$(jq -c "$q" "$T/$CASE/rows.warm") && c=$(jq -c "$q" "$T/$CASE/rows.cold") || fail "the rows could not be read: $(cat "$T/$CASE/rows.warm" "$T/$CASE/rows.cold")"
+  [ "$c" = '{"step":"fix","stage":3,"review":[30]}' ] || fail "rows <picked, build at :20, judge, review NO-GO at :50> with no warm line did not give the fix stage and a 30 s review: $c"
+  [ "$w" = "$c" ] || fail "rows <picked, build at :20, warm, judge, review NO-GO at :50, warm at :59> did not give the stage, step and review time of the same card with no warm line: with warm $w, with none $c"
+}
