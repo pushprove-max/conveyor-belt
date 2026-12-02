@@ -184,7 +184,9 @@
 - A parent issue keeps a large piece of work as one issue. Its parts are its GitHub sub-issues, and each part is an
   issue with its own number and its own card. The loop never picks an open issue that has sub-issues. At each turn,
   the loop closes an open parent when each of its parts is closed or landed on main, with a comment that names them
-  and says which landed. This is the same with the rule **Push on landing** on or off.
+  and says which landed. This is the same with the rule **Push on landing** on or off. If the rule **Split large
+  issues** also split the parent into slices before it got its parts, the parent stays open and held until each of
+  those slices has ended too.
   `conveyor.sh parts <parent> <issue>...` attaches the issues as sub-issues of the parent. You can also attach them on
   GitHub. `conveyor.sh parts <parent> --new <title> <body> <title> <body>...` files each part as a held GitHub issue,
   in the order given, also when the rule **Skip GitHub issues for** is on for Foreman orders. Each part after the
