@@ -68,6 +68,44 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
     && m=$(jq -cRn --argjson ttl "$ttl" --argjson ids "$ids" -f "$HERE/jq/misses.jq" "$t" 2>/dev/null) && [ -n "$m" ] \
     && jq -ce --argjson m "$m" '. + {misses: $m}' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
 }
+# `conveyor.sh history misses [<card>]` (commands/history.sh): the misses fields (cachemisses() above) of the card
+# record lines, archived ones and the ones `retry` moved out (allrecs() and olds(), lib/records.sh), a blocked line's
+# from the failed step's fields it keeps (spent, block() in lib/push.sh), each cause with usd, the dollars its tokens
+# cost to write to the cache again. With a card: {card, steps: [{step, time, model, misses}]}, each of its steps with
+# misses, oldest first. With none: {since, cards, misses}, each cause summed over the steps with misses of the last 7
+# days (CONVEYOR_NOW when set), cards the cards they are of. usd is priced by dashboard_limit.py cards (the pack's
+# prices over the built-in table) at the model it prices the step at (its stats, else the model it asked for), at the
+# 5-minute or 1-hour write price when the step's usage has its cache writes all of that one time; 0 for no tokens; null
+# when the step wrote at both cache times or none (which time the misses wrote at is not known), or the pricing code
+# does not price the whole tokens at one model (no price, or more than one model ran the step); a sum with one null is
+# null, never the priced part. The lists go to jq and python on stdin: a week of steps is over the size of one argument.
+missdetail() { # [<card>]
+  local pp s p
+  packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+  s=$({ allrecs && olds; } 2>/dev/null | jq -cRn --arg c "${1:-}" '((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 7 * 86400 | todate) as $since
+    | {since: $since, lines: ([inputs | fromjson? | objects | if .step == "blocked" then (.spent | objects) + {card, time} else . end
+      | select((.misses | type) == "object" and (if $c == "" then (.time | type) == "string" and .time >= $since else .card == $c end))]
+      | sort_by(.time))}') || return 1
+  # One card a line and cause, in the order of .lines and of the causes: the cause's tokens as the step's cache writes,
+  # with the step's model and stats, so the pricing code picks the model as it does for the step.
+  p=$(jq -c --argjson pp "$pp" 'def num: if type == "number" then . else null end;
+    {prices: $pp, cards: [.lines[] as $x | ($x.usage | objects // {}) as $u | ($u.write | num) as $w | ($u.write1h | num) as $h
+      | ("prefix", "tool", "wait") as $k | ($x.misses[$k].tokens | num // 0) as $t
+      | {steps: [{step: $x.step, model: $x.model, time: $x.time, stats: $x.stats, usage: (if $h == 0 and $w > 0 then {write: $t, write1h: 0}
+          elif $w == 0 and $h > 0 then {write: 0, write1h: $t} else null end | if . then . + {input: 0, read: 0, output: 0} else . end)}]}]}' <<<"$s" \
+    | python3 "$HERE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null) && [ -n "$p" ] || p=null
+  # A cost is the price of the cause's tokens, whole, at one model; any other answer of the pricing code is null.
+  printf '%s\n%s\n' "$p" "$s" | jq -cn --arg c "${1:-}" 'input as $p
+    | def usd($i; $t): (($p | objects | .cards[$i]?.steps[0]?) // {}) as $q | ($q.pricedBy | objects // {} | [.[]]) as $b
+        | if ($q.usd | type) == "number" and ($b | length) == 1 and $b[0].tokens? == $t then $q.usd else null end; input
+    | [.lines | to_entries[] | .key as $i | .value | {step, time, model, misses: ([("prefix", "tool", "wait") as $k
+      | ["prefix", "tool", "wait"] as $all | {($k): (.misses[$k] + {usd: (if .misses[$k].tokens == 0 then 0
+        else usd($i * 3 + ($all | index($k)); .misses[$k].tokens) end)})}] | add)}] as $st
+    | if $c != "" then {card: $c, steps: $st}
+      else {since, cards: ([.lines[].card] | unique | length), misses: ([("prefix", "tool", "wait") as $k | {($k): ($st | map(.misses[$k])
+        | {n: (map(.n) | add // 0), tokens: (map(.tokens) | add // 0),
+           usd: (if any(.[]; .usd == null) then null else (map(.usd) | add // 0) * 10000 | round / 10000 end)})}] | add)} end'
+}
 # The account folder a card's Claude sessions ran on: the one its worktree line names (acctenv(), lib/paths.sh), ""
 # for the default login (a card with no worktree line too). Fails for an account the host file does not list.
 cardacctdir() { # <card>

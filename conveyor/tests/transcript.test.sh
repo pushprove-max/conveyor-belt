@@ -220,3 +220,49 @@ t_missescheck() {
     "$b,\"misses\":{\"tool\":{\"n\":\"1\",\"tokens\":5},\"wait\":$o,\"prefix\":$o}}" "$b,\"misses\":[]}" | jq -Rrn -f "$SRC/jq/check.jq") || fail "the record check did not run"
   [ "$(cut -f1 <<<"$bad" | tr '\n' ' ')" = '2 3 4 5 ' ] || fail "the check does not pass a whole misses (line 1) and refuse lines 2 to 5; it refused: $bad"
 }
+
+# `conveyor.sh history misses [<card>]` (missdetail(), lib/claudelast.sh), run as the command on card lines. The pack
+# prices m-x at $2 input ($2.50 a million 5-minute writes, $4 a million 1-hour ones) and m-y at $4 ($5 a million). c1:
+# its build (5-minute writes, live); its review (1-hour writes only), in the retried file as `retry` leaves it; a fix
+# that asked for m-x and ran on m-y (its stats); a fix that two models ran; a rebase that wrote at both cache times; a
+# build that failed on m-y and blocked the card (its fields under spent); and a line with no misses. c2's build is of
+# 11 days ago, c3's fix is on a model with no price, and c5's 400 builds of today have no misses (their 1,200 prices
+# are more than one argument can hold).
+# Bugs it catches: the command not run by `history misses`; a step's causes not printed each with its count, tokens and
+# cost; a 1-hour write priced as a 5-minute one; a cost guessed for a step that wrote at both cache times; the steps
+# not oldest first; a line `retry` moved out left out; a failed step's misses on its blocked line left out; a step
+# priced at the model it asked for, not the one that ran it; a step that two models ran priced at one of them; a line
+# with no misses listed; a card's line from another card listed; the sum with no card id counting a line older than 7
+# days, or giving a cost for a cause one of whose steps has no price (it is not known), or no cost for a cause whose only
+# unpriced step wrote no tokens for it (that costs $0 at any price), or failing on a week of many steps.
+t_missesdetail() {
+  local z='{"n":0,"tokens":0}' u='"usage":{"input":1,"write":900,"write1h":0,"read":5,"output":2}' m='{"input":1,"write":900,"read":5,"output":2}' want out
+  setup '[]'
+  tune '.prices["m-x"] = {input: 2, output: 4, cacheRead: 0.2} | .prices["m-y"] = {input: 4, output: 8, cacheRead: 0.4}'
+  jq -c . >> "$ST/cards.jsonl" <<EOF
+{"card":"c1","issue":1,"step":"build","time":"2026-11-28T00:00:00Z","model":"m-x",$u,"misses":{"prefix":$z,"tool":{"n":1,"tokens":1000000},"wait":{"n":2,"tokens":200000}}}
+{"card":"c1","issue":1,"step":"test","time":"2026-11-28T01:00:00Z"}
+{"card":"c2","issue":2,"step":"build","time":"2026-11-20T00:00:00Z","model":"m-x",$u,"misses":{"prefix":{"n":4,"tokens":40},"tool":$z,"wait":$z}}
+{"card":"c1","issue":1,"step":"fix","time":"2026-11-29T12:00:00Z","model":"m-x",$u,"stats":{"byModel":{"m-y":$m}},"misses":{"prefix":$z,"tool":{"n":1,"tokens":100000},"wait":$z}}
+{"card":"c1","issue":1,"step":"fix","time":"2026-11-29T18:00:00Z","model":"m-x",$u,"stats":{"byModel":{"m-x":$m,"m-y":$m}},"misses":{"prefix":$z,"tool":$z,"wait":{"n":1,"tokens":10}}}
+{"card":"c1","issue":1,"step":"rebase","time":"2026-11-29T20:00:00Z","model":"m-x","usage":{"input":1,"write":900,"write1h":900,"read":5,"output":2},"misses":{"prefix":$z,"tool":$z,"wait":{"n":1,"tokens":20}}}
+{"card":"c1","issue":1,"step":"blocked","time":"2026-11-29T22:00:00Z","result":"blocked","spent":{"step":"build","model":"m-y",$u,"misses":{"prefix":$z,"tool":{"n":1,"tokens":200000},"wait":$z}}}
+{"card":"c3","issue":3,"step":"fix","time":"2026-11-30T00:00:00Z","model":"no-such-model",$u,"misses":{"prefix":$z,"tool":$z,"wait":{"n":1,"tokens":100}}}
+EOF
+  jq -cn "{card: \"c5\", issue: 5, step: \"build\", time: \"2026-11-30T01:00:00Z\", model: \"m-x\", $u, misses: {prefix: $z, tool: $z, wait: $z}} | range(400) as \$i | ." >> "$ST/cards.jsonl"
+  jq -c . >> "$ST/retried.jsonl" <<EOF
+{"card":"c1","issue":1,"step":"review","time":"2026-11-29T00:00:00Z","model":"m-x","usage":{"input":1,"write":0,"write1h":700,"read":5,"output":2},"misses":{"prefix":{"n":1,"tokens":500000},"tool":$z,"wait":$z}}
+EOF
+  out=$(loop history misses c1) || fail "history misses c1 exited non-zero: $out"
+  want='{"card":"c1","steps":[{"step":"build","time":"2026-11-28T00:00:00Z","model":"m-x","misses":{"prefix":{"n":0,"tokens":0,"usd":0},"tool":{"n":1,"tokens":1000000,"usd":2.5},"wait":{"n":2,"tokens":200000,"usd":0.5}}},
+    {"step":"review","time":"2026-11-29T00:00:00Z","model":"m-x","misses":{"prefix":{"n":1,"tokens":500000,"usd":2},"tool":{"n":0,"tokens":0,"usd":0},"wait":{"n":0,"tokens":0,"usd":0}}},
+    {"step":"fix","time":"2026-11-29T12:00:00Z","model":"m-x","misses":{"prefix":{"n":0,"tokens":0,"usd":0},"tool":{"n":1,"tokens":100000,"usd":0.5},"wait":{"n":0,"tokens":0,"usd":0}}},
+    {"step":"fix","time":"2026-11-29T18:00:00Z","model":"m-x","misses":{"prefix":{"n":0,"tokens":0,"usd":0},"tool":{"n":0,"tokens":0,"usd":0},"wait":{"n":1,"tokens":10,"usd":null}}},
+    {"step":"rebase","time":"2026-11-29T20:00:00Z","model":"m-x","misses":{"prefix":{"n":0,"tokens":0,"usd":0},"tool":{"n":0,"tokens":0,"usd":0},"wait":{"n":1,"tokens":20,"usd":null}}},
+    {"step":"build","time":"2026-11-29T22:00:00Z","model":"m-y","misses":{"prefix":{"n":0,"tokens":0,"usd":0},"tool":{"n":1,"tokens":200000,"usd":1},"wait":{"n":0,"tokens":0,"usd":0}}}]}'
+  jq -e --argjson w "$want" '. == $w' <<<"$out" > /dev/null || fail "history misses c1 did not print each step's three causes with count, tokens and cost: $out"
+  out=$(loop history misses c9) && [ "$out" = '{"card":"c9","steps":[]}' ] || fail "history misses of a card with no lines is not an empty list: $out"
+  out=$(CONVEYOR_NOW=1796083200 loop history misses) || fail "history misses with no card exited non-zero: $out"
+  want='{"since":"2026-11-24T00:00:00Z","cards":3,"misses":{"prefix":{"n":1,"tokens":500000,"usd":2},"tool":{"n":3,"tokens":1300000,"usd":4},"wait":{"n":5,"tokens":200130,"usd":null}}}'
+  jq -e --argjson w "$want" '. == $w' <<<"$out" > /dev/null || fail "history misses with no card did not sum each cause over the last 7 days: $out"
+}

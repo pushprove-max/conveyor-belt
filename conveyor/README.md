@@ -2732,6 +2732,15 @@ the judge's sort (`accepted`, `declined`, `outside` or `selfheals`), effect and 
 earlier review of the card gets the findings of that earlier review's judge. When no judge read the review, the
 findings are the review's `[P<n>]` lines, with no sort. The page server gives the same to a logged-in
 page at `GET /reviews`.
+`conveyor.sh history misses <card>` prints the `misses` field of each Claude step of one card: the requests that wrote
+the prompt to the cache again, by cause (`prefix`, `tool`, `wait`). Each cause has its count (`n`), the tokens written
+again (`tokens`) and their cost in dollars (`usd`). Steps of a card that `retry` gave back are included, and so is
+a step that failed and blocked the card. `conveyor.sh history misses` with no card prints the sum for each cause over
+the steps of the last 7 days, and the number of cards (`cards`). The cost is the cache write price of the model that
+ran the step, from the built-in prices and the pack's `prices`, at the 5-minute or the 1-hour price when all of the
+step's cache writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens gets `usd` null
+when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
+for a cause is null when one of its costs is null.
 
 ## Belt 3D
 
