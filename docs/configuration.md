@@ -457,7 +457,11 @@ Mutants that gave no result do not count. The minimum score is 70 at first, and
 mutant, or when it covers no shell, JavaScript or TypeScript source. Its entry in the line's `mutation` field says
 why. Each check adds up to 21 runs of each changed test file. A card that changes no test file gets no check.
 
-- `off`: no step runs a check. This costs nothing.
+- `off`: no step runs a check. This costs nothing. A card's Done-when item that asks for a mutation target is
+  withdrawn. Such an item names mutants or mutation and sets a level, as a percent, a score, a kill rate, `at least`
+  a number, or all mutants. The build brief and the review brief list it under `Withdrawn`, and the Done-when check
+  counts it as met with the reason `withdrawn: the rule Mutation checks is off`. An item that the card's
+  `## Owner decisions` section names is not withdrawn.
 - `test`: the Test step runs the check after the card's selected tests pass. A card that waits to land in a batch gets
   the check when its tests pass while it waits. When a file scores under the minimum, the Test step fails. Its reason
   names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
