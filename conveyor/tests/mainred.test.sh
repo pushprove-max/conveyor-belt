@@ -224,6 +224,7 @@ t_mainredlinks() {
   git -C "$r" worktree add -q --detach "$w/fix" "$h"
   got=$( cd "$r" && eval "$(sed -n '/^mainred() {/,/^}/p; /^brokeby() {/,/^}/p; /^landingof() {/,/^}/p; /^testlinks() {/,/^}/p; /^linkput() {/,/^}/p; /^TESTLINK_DEPTH=/p' "$SRC/lib/mainred.sh")"
     stdb() { cat "$w/cards.jsonl"; }
+    blamed() { :; } # the case passes on A's parent: that check (issue 2174) is mainredproof.test.sh's t_mainredblamed*
     export MAINRED=$w/mainred.json
     # The loop's mainred.sh redpick() names the fix card in the entry; here the record is given it.
     mainred c9 "tests/b.test.sh: one" tests/b.test.sh "$h" && jq -c '.reds[0].card = "cfix"' "$MAINRED" > "$MAINRED.new" && mv "$MAINRED.new" "$MAINRED" \
@@ -261,6 +262,8 @@ t_mainredblame() {
     || fail "landing l1's lines could not be written"
   echo ca > "$R/ca.txt"; git -C "$R" add ca.txt; git -C "$R" commit -qm "landing ca"
   eng 'append "$(line ca 2 landed ok "{\"product\":false,\"sha\":\"$(git rev-parse HEAD)\"}")"' || fail "landing ca's line could not be written"
+  # Issue 2174: mainred() names ca only when b.test: flaky passes on ca's parent (blamed()), the one tree with no ca.txt.
+  echo '[ -e ca.txt ] || n=parent' > "$STUB/pre"
   git -C "$R" worktree add -q --detach "$T/$CASE/cards/c7" && rerunedit 'echo two >> a.txt' || fail "the card's worktree could not be made"
   eng 'append "$(line c7 7 picked ok "{\"title\":\"title 7\"}")"' || fail "the card's picked line could not be written"
   ! rerunstep || fail "the card's test step passed"
@@ -393,6 +396,7 @@ t_mainredpartial() {
     # Issue 1066: the list of the commit's test files fails here. Bug it catches: mainred.sh mainred() then searched no file for
     # the case, took r.test.sh as the case's file, and named no landing.
     testtracked() { return 1; }
+    blamed() { :; } # the case passes on A's parent: that check (issue 2174) is mainredproof.test.sh's t_mainredblamed*
     export MAINRED=$w/mainred.json
     mainred c9 "r.test.sh: one" r.test.sh "$h" && echo ok ) || fail "mainred failed: $got"
   [ "$(jq -c '.reds[0].cases[0] | [.landing, .links]' "$w/mainred.json")" = "[{\"sha\":\"$a\",\"card\":\"ca\",\"issue\":2},{\"lib/a.sh\":[\"tests/b.test.sh\"]}]" ] \

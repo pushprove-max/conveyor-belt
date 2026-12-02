@@ -131,12 +131,13 @@ t_probeoutopen() {
 # dropped, both cases of a.test get one landing to judge from, so one of the two gets the wrong verdict.
 t_mainredcontrolchanged() {
   local s v='{"files":[{"file":"a.test","cases":[{"name":"one","line":1},{"name":"three","line":2}]},{"file":"b.test","cases":[{"name":"two","line":1}]}]}'
-  mrshared; tune '.test.control = ["c.test"] | .test.map = "areas.json"'; : > "$STUB/broken"
+  mrshared one; tune '.test.control = ["c.test"] | .test.map = "areas.json"'; : > "$STUB/broken"
   mkdir -p "$R/lib" && echo 't_three() { false; }' >> "$R/a.test" && echo 't_two() { false; }' > "$R/b.test" && echo y > "$R/lib/y.sh" \
     && echo '{"lib/x.sh": ["a.test"], "lib/y.sh": ["b.test"]}' > "$R/areas.json" \
     && git -C "$R" add a.test b.test lib/y.sh areas.json && git -C "$R" commit -qm 'b.test and the map' || fail "main's b.test and map could not be committed"
   mrland l1 1 '{"a.test": 1, "b.test": 1}' || fail "landing l1 could not be made"
-  echo x > "$R/lib/x.sh" && git -C "$R" add lib/x.sh && git -C "$R" commit -qm bad && s=$(git -C "$R" rev-parse HEAD) \
+  # bad empties ok.txt, so a.test: one passes on its parent and fails from bad on: the run that proves bad (issue 2174).
+  echo x > "$R/lib/x.sh" && : > "$R/ok.txt" && git -C "$R" add lib/x.sh ok.txt && git -C "$R" commit -qm bad && s=$(git -C "$R" rev-parse HEAD) \
     && eng "append \"\$(line bad 2 landed ok '{\"sha\": \"$s\"}')\"" || fail "landing bad could not be made"
   echo l2 > "$R/l2.txt" && git -C "$R" add l2.txt && git -C "$R" commit -qm l2 && s=$(git -C "$R" rev-parse HEAD) \
     && eng "append \"\$(line l2 3 test pass '{\"times\": {\"a.test\": 1}, \"ranCases\": {\"a.test\": [\"three\"]}}')\" && append \"\$(line l2 3 landed ok '{\"sha\": \"$s\"}')\"" \
@@ -198,7 +199,8 @@ t_brokebyonlychange() {
   land() { put "$1" "$3" && eng "append \"\$(line $1 $2 landed ok '{\"sha\": \"$s\"}')\""; } # <card> <issue> <the file it changes>
   mrland l1 1 '{"a.test": 1}' && l1=$(git -C "$R" rev-parse HEAD) && land side 2 lib/y.sh && land bad 3 lib/x.sh \
     || fail "landings l1, side and bad could not be made"
-  got=$(eng "brokeby a.test $s a.test one; mainred c9 'a.test: one' a.test $s && jq -c '.reds[0].cases[0] | [.case, .landing, .links]' \"\$MAINRED\"; mainchanged a.test $s . one && echo changed" 2>&1)
+  # blamed(): a.test: one passes on bad's parent; that check (issue 2174) is mainredproof.test.sh's t_mainredblamed*.
+  got=$(eng "blamed() { :; }; brokeby a.test $s a.test one; mainred c9 'a.test: one' a.test $s && jq -c '.reds[0].cases[0] | [.case, .landing, .links]' \"\$MAINRED\"; mainchanged a.test $s . one && echo changed" 2>&1)
   want=$(printf '%s\n' "{\"sha\":\"$s\",\"card\":\"bad\",\"issue\":3,\"links\":{\"lib/x.sh\":[\"a.test\"]},\"since\":\"$l1\"}" \
     "[\"a.test: one\",{\"sha\":\"$s\",\"card\":\"bad\",\"issue\":3},{\"lib/x.sh\":[\"a.test\"]}]" changed)
   [ "$got" = "$want" ] \

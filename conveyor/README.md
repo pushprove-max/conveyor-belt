@@ -878,7 +878,11 @@ failure gets a verdict:
   do not count. With two or more such commits, Conveyor also ignores a commit that changes only documents (`.md`,
   `.txt`, `.rst`). It does not ignore a document that the case's test file names, or that the test map or
   `.conveyor/test-links.json` links to that file. If two or more commits stay, Conveyor cannot tell which one broke the
-  case, and names none. For a named landing, the case's entry keeps a link from each file that landing changed to the
+  case, and names none. Before it names a landing, Conveyor runs the case alone on the commit before that landing, and
+  on the landing too when main has moved past it, each under the card's test time limit (`tunables.testTimeout`). It
+  names the landing only if the case passes before it and fails on it. If the case fails before the landing too (a
+  flaky case or an older bug), or a run gives no result, the entry still goes to a fix card, but it names no landing
+  and keeps no links. For a named landing, the case's entry keeps a link from each file that landing changed to the
   case's test file. If the test file's last pass read some of those files, or the test map links some of them to it,
   only those get a link. If none of them do, and the landing changed files in the test file's top folder, only those
   get a link. A document (`.md`) gets a link only if that last pass read it. An engine case file

@@ -536,3 +536,48 @@ t_mainwaitsec() {
   snap=$(loop snapshot --fresh 2>/dev/null)
   [ "$(jq '.metrics.today.testFailures.mainSec >= 2' <<<"$snap")" = true ] || fail "the snapshot's mainSec leaves out the run on main of the wait: $(jq -c '.metrics.today.testFailures' <<<"$snap")"
 }
+
+# Issue 2174: landing l1's card ran a.test (so it passed there); landing bad then changed lib/x.sh and ok.txt, which
+# holds <before> before bad and <after> from bad on (redrunner: a.test: one passes while ok.txt holds one). Sets s, bad's commit.
+blamesetup() { # <before> <after>
+  redrunner "$1"
+  echo 't_one() { :; }' > "$R/a.test" && echo l1 > "$R/l1.txt" && git -C "$R" add a.test l1.txt && git -C "$R" commit -qm l1 \
+    && eng "append \"\$(line l1 1 test pass '{\"times\": {\"a.test\": 1}}')\" && append \"\$(line l1 1 landed ok '{\"sha\": \"$(git -C "$R" rev-parse HEAD)\"}')\"" \
+    || fail "landing l1 could not be made"
+  mkdir -p "$R/lib" && echo x > "$R/lib/x.sh" && printf '%s\n' "$2" > "$R/ok.txt" && git -C "$R" add lib/x.sh ok.txt && git -C "$R" commit -qm bad \
+    && s=$(git -C "$R" rev-parse HEAD) && eng "append \"\$(line bad 2 landed ok '{\"sha\": \"$s\"}')\"" || fail "landing bad could not be made"
+}
+# Bug it catches (true cause): the check of brokeby()'s guess dropped a landing that did break the case. a.test: one
+# passes on bad's parent and fails on bad; main is a later commit of a page alone. The entry names bad, with its links.
+t_mainredblamed() {
+  local s m got
+  blamesetup one ''
+  echo n > "$R/notes.md" && git -C "$R" add notes.md && git -C "$R" commit -qm notes && m=$(git -C "$R" rev-parse HEAD) || fail "main's later commit could not be made"
+  eng "mainred c9 'a.test: one' a.test $m" || fail "mainred c9 'a.test: one' a.test $m failed"
+  got=$(jq -c '[.reds[] | .sha, (.cases[] | [.case, .landing.card, (.links | has("lib/x.sh"))])]' "$ST/mainred.json" 2>&1)
+  [ "$got" = "[\"$m\",[\"a.test: one\",\"bad\",true]]" ] \
+    || fail "mainred c9 'a.test: one' a.test $m, the case passing on bad's parent and failing on bad: not an entry naming bad with its link of lib/x.sh: $got"
+}
+# Bug it catches (innocent commit): brokeby() blamed bad for a case that failed before it (a flake or an older bug), and
+# mainred() linked bad's files to a.test in .conveyor/test-links.json. The case fails on bad's parent too: main still
+# gets its entry, naming no landing and no links.
+t_mainredblamedbefore() {
+  local s got
+  blamesetup '' ''
+  eng "mainred c9 'a.test: one' a.test $s" || fail "mainred c9 'a.test: one' a.test $s failed"
+  got=$(jq -c '[.reds[] | .sha, (.cases[] | [.case, .landing, .links])]' "$ST/mainred.json" 2>&1)
+  [ "$got" = "[\"$s\",[\"a.test: one\",null,null]]" ] \
+    || fail "mainred c9 'a.test: one' a.test $s, the case failing on bad's parent too: not an entry with no landing and no links: $got"
+}
+# Bug it catches: mainred() runs the case on bad's parent with the main-red record unlocked, so it must read the record
+# again after: one it read before the run wrote over card c8's entry, made while the run ran (here, by the run itself).
+t_mainredblamedjoin() {
+  local s got
+  blamesetup one ''
+  jq -n --arg s "$s" '{reds: [{sha: $s, cases: [{case: "a.test: one", file: "a.test", by: "c8", files: ["a.test"], last: ""}], card: null}]}' > "$STUB/c8.json" \
+    && { echo 'cp "$STUB/c8.json" "$ST/mainred.json"'; cat "$STUB/mainrun-cmd"; } > "$STUB/cmd.new" && mv "$STUB/cmd.new" "$STUB/mainrun-cmd" || fail "the run on bad's parent could not be made to write c8's entry"
+  eng "mainred c9 'a.test: one' a.test $s" || fail "mainred c9 'a.test: one' a.test $s failed"
+  got=$(jq -c '[.reds[] | .sha, (.cases[] | [.case, .by, .landing])]' "$ST/mainred.json" 2>&1)
+  [ "$got" = "[\"$s\",[\"a.test: one\",\"c8\",null]]" ] \
+    || fail "mainred c9 'a.test: one' a.test $s, with c8's entry of the case written during the run on bad's parent: not c8's entry alone: $got"
+}
