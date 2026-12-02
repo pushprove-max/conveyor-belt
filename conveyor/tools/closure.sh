@@ -29,7 +29,7 @@ ROOT=$(cd "${1:-$(dirname "$0")/../..}" && pwd -P)
 # those parts (a hook's tests are the __tests__ files named after it). Setup, doctor and install do not exist yet
 # (Phase C).
 ENTRY=(
-  conveyor/conveyor.sh conveyor/report.sh conveyor/watch.py conveyor/privacy/check.sh
+  conveyor/conveyor.sh conveyor/report.sh conveyor/pylib/watch.py conveyor/privacy/check.sh
   conveyor/schema/pack.schema.json conveyor/tools/closure.sh
   'conveyor/*.test.sh' 'conveyor/lib/*.test.sh' 'conveyor/tools/*.test.sh'
   '.claude/dashboard/*' .claude/scripts/dashboard.sh .claude/scripts/dashboard_server.py
@@ -282,6 +282,18 @@ def refs(path):
                 p = norm(os.path.join(b, mod + ".py"))
                 if p in files:
                     out.add(p); break
+    # A module run by name from a folder the call puts on PYTHONPATH (PYTHONPATH="$HERE" python3 -S -m pylib.state, or -c "$PYMOD" pylib.state):
+    # its file and the __init__.py of each package above it. A module whose package is in no such folder (the
+    # standard library: python3 -m py_compile) is not of the engine; one whose package is there must be whole.
+    places = re.findall(r"\bPYTHONPATH=\"?" + M, text)
+    for mod in re.findall(r"\bpython3?(?:\s+-[A-Za-z]+)*\s+(?:-m|-c\s+\"\$PYMOD\")\s+([\w.]+)", text) if places else []:
+        parts = mod.split(".")
+        for b in (b for b in places if norm(os.path.join(b, parts[0])) in dirs):
+            need = [os.path.join(b, *parts[:i], "__init__.py") for i in range(1, len(parts))] + [os.path.join(b, *parts) + ".py"]
+            for p in map(norm, need):
+                if p not in files:
+                    sys.exit("closure: %s: python3 -m %s runs %s, but it is missing or untracked" % (path, mod, p))
+                out.add(p)
     return out
 
 seen, todo = set(entries), list(entries)

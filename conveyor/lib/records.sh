@@ -52,7 +52,15 @@ lockedfor() { # <step> <command> [args]
       kill -KILL $(freeze "$p") 2>/dev/null; exit 3 ) & k=$!
     wait "$p"; rc=$?; kill "$k" 2>/dev/null; wait "$k"; [ $? != 3 ] || exit 124; exit "$rc" ) 9>>"$STATE"
 }
-# The state database (state.py): the only reader and writer of the history files (the card records, the retried
+# How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module>
+# <arg>...`, as `python3 -S -m pylib.<module>` runs it (the same sys.argv), but never from the folder the call runs in:
+# -m puts that folder first on the path, ahead of PYTHONPATH, so a pylib/ in a project checkout (the cwd of the watch,
+# a card's worktree) would run in place of the engine's. -c puts it there as '', taken off before anything is imported
+# (sys is built in). Python 3.11's -P does the same, but the engine runs on older Python 3 too. Bug (issue 1756 review).
+PYMOD='import sys
+if sys.path[:1] == [""]: del sys.path[0]
+import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
+# The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
 # records file's own bytes.
@@ -69,7 +77,7 @@ lockedfor() { # <step> <command> [args]
 # look (settle()), so their readers, in subshells, ask the database once between two writes, not once each.
 declare -A ASKED_K=() ASKED_V=()
 stdb() {
-  local q k='' t v rc run=(python3 -S "$HERE/state.py")
+  local q k='' t v rc run=(python3 -S -c "$PYMOD" pylib.state)
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
     case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit) t=$2 ;; *) t=cards ;; esac
@@ -81,7 +89,7 @@ stdb() {
   # Only append and rewrite read stdin. stdb_rpc sends the daemon all the stdin it can read until the answer comes, so
   # each other call gets /dev/null: a caller's stdin (the card list control resume reads line by line) stays unread.
   if [ -z "$k" ]; then
-    case ${1:-} in append|rewrite) "${run[@]}" "${STATE%/*}" "$@" ;; *) "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
+    case ${1:-} in append|rewrite) PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" ;; *) PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
     return
   fi
   printf -v q '%q ' "${@:2}"
@@ -92,7 +100,7 @@ stdb() {
       issue:4|tail:4) [[ $4 =~ ^[0-9]+$ ]] && { unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0; } ;; esac
   fi
   if [ "$k" != "${ASKED_K[$q]:-}" ]; then
-    v=$("${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
+    v=$(PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
     ASKED_K[$q]=$k ASKED_V[$q]=${v%.}
   fi
   # A reader may stop before the end (a jq given a bad --argjson stops before it reads its input). The service runs

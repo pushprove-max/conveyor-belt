@@ -25,7 +25,7 @@ sfcard() {
 sfclaim() {
   eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^bpid() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
   packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
-  eval "$(sed -n '/^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
   # shellcheck disable=SC2034 # read by stdb(): its answers, and the folder state.py is in
   declare -gA ASKED_K=() ASKED_V=() && HERE=$SRC
   ctl() { cat "$ST/control.json"; }

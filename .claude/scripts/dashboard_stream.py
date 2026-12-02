@@ -3,7 +3,7 @@
 """dashboard_stream.py <dashboard folder> <main checkout> -- the dashboard's live Conveyor feed.
 
 dashboard.sh --loop runs it beside the page server. For every record conveyor/host.json names it keeps one
-`conveyor.sh watch` running (conveyor/watch.py says what each line holds): over ssh to the build machine (at host.json's
+`conveyor.sh watch` running (conveyor/pylib/watch.py says what each line holds): over ssh to the build machine (at host.json's
 `ssh` target), or here on one machine (config()). After each line it writes <dashboard folder>/stream.json, the same
 object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}), with ssh (the ssh target its
 snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main

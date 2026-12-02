@@ -16,8 +16,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # shellcheck disable=SC2016 # the script is run by bash -c, with its own args
 STDBD_CALLS='. "$1"; [ "$(type -t stdb_rpc)" = builtin ] || exit 99
   HERE=$2 STATE=$3/cards.jsonl
-  eval "$(sed -n "/^declare -A ASKED_K/p; /^stdb() {/,/^}/p" "$2/lib/records.sh"; sed -n "/^p_filekey() {/p" "$2/lib/portable.sh")"
-  python3() { echo "python3 $*" >> "$3.calls"; command python3 "$@"; }
+  eval "$(sed -n "/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p" "$2/lib/records.sh"; sed -n "/^p_filekey() {/p" "$2/lib/portable.sh")"
+  python3() { echo "python3 $*" >> "${STATE%/*}.calls"; command python3 "$@"; }
   c() { printf "{\"card\":\"%s\",\"issue\":%d,\"step\":\"%s\",\"time\":\"2026-03-01T00:0%d:00Z\"}\n" "$@"; }
   c c3 3 picked 3 | stdb append cards; echo "append=$?"
   stdb append cards < /dev/null; echo "empty append=$?"
@@ -53,7 +53,7 @@ t_stdbdaemon() {
   cp "$d/direct/cards.jsonl" "$d/daemon/cards.jsonl"
   # Over the socket's and the pipe's buffers, so the answer's send waits on its reader.
   awk 'BEGIN { for (i = 1; i <= 20000; i++) printf "{\"card\":\"c%05d\",\"issue\":%d,\"step\":\"picked\",\"time\":\"2026-03-01T00:00:00Z\"}\n", i, i }' > "$d/big/cards.jsonl"
-  python3 -S "$SRC/state.py" --daemon "$d/sock" > "$d/ready" 2> "$d/daemon.err" & pid=$!
+  PYTHONPATH="$SRC" python3 -S -m pylib.state --daemon "$d/sock" > "$d/ready" 2> "$d/daemon.err" & pid=$!
   read -r out < "$d/ready"; [ "$out" = ready ] || { kill "$pid"; fail "the daemon did not start: $(cat "$d/daemon.err")"; }
   # Both with the socket named: CONVEYOR_STDB_DIRECT=1 alone keeps the direct run off the daemon.
   for m in direct daemon; do
@@ -100,7 +100,7 @@ sys.stdout.write(repr(b))' "$d/sock" > "$d/order.out" 2>&1
 # test case), drop the folder used most lately instead of the one used least lately, or drop one a request is using.
 t_stdbdaemonlru() {
   local out
-  out=$(python3 -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import state
+  out=$(python3 -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib import state
 for i in range(33):
     state.memory("/f%d" % i)
 print(len(state.MEMS), "/f0" in state.MEMS, "/f32" in state.MEMS)
@@ -117,7 +117,7 @@ print(len(state.MEMS), "/f1" in state.MEMS, list(state.MEMS)[-1])' "$SRC" 2>&1)
 # every file again, and a commit is lost), or keeps a dropped folder's database open, or hands it out again.
 t_stdbdaemonreuse() {
   local out
-  out=$(CONVEYOR_STDB_MEM=1 python3 -S -c 'import sys; sys.path.insert(0, sys.argv[1]); import state
+  out=$(CONVEYOR_STDB_MEM=1 python3 -S -c 'import sys; sys.path.insert(0, sys.argv[1]); from pylib import state
 db = state.connect("/m")
 db.execute("INSERT INTO files VALUES (?, 1, ?)", ("x", "s"))
 again = state.connect("/m")

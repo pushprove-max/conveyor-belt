@@ -2793,6 +2793,24 @@ default `~/.local/state`). Each Foreman claim writes this file with the folder i
 at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, which starts a waiter when
 `waiter.lock` is free or when the session process of the waiter that holds it has ended.
 
+## Python modules
+
+The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, also its daemon,
+`state.py --daemon`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
+(`cardruns.py`), the fast resolver's conflict text (`fastfit.py`) and the copy of main's test files that follows no
+link (`nofollow.py`). They use the Python 3 standard library only, and need no build step. The engine runs each one by
+its module name, with the engine folder on the path:
+
+```
+PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
+```
+
+`PYMOD` (in `conveyor/lib/records.sh`) runs the module as `python3 -m` does, but it never loads a module from the
+folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
+
+The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
+`unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.
+
 ## Foreman
 
 The Foreman is a Claude Code session in a project's main checkout that watches that project's Conveyor and brings

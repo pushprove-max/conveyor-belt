@@ -37,7 +37,7 @@ EOF
   b=$(loop snapshot | jq -c '.belt[] | select(.card == "c7-7") | [.reading, .atEnd, .usd]')
   [ "$b" = '[false,true,null]' ] || fail "a build whose answers all report usage 0 does not say its cost is shown when the step ends: $b"
   # The live stream (watch.py) lays the live record over the belt the same way.
-  b=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import watch
+  b=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import pylib.watch as watch
 l = watch.Stream.lay(json.load(open(sys.argv[2])), {"tokens": {"claude": 0, "codex": 0}, "usd": 0, "reading": False}, {})
 print(json.dumps([l["reading"], l["atEnd"]]))' "$SRC" "$w.live")
   [ "$b" = '[false, true]' ] || fail "the live stream does not say the cost is shown when the step ends: $b"

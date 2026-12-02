@@ -28,9 +28,9 @@ snapkept_setup() {
 }
 # A new record line, of a card no earlier line names.
 snapkept_new() { snapkept_line c9 3 picked ok 06 '{"title": "three", "repo": "new"}' >> "$ST/cards.jsonl"; }
-# A python3 on PATH that runs <shell> before the real one when it runs cardruns.py (once a build).
+# A python3 on PATH that runs <shell> before the real one when it runs pylib.cardruns (once a build).
 snapkept_py() { # <shell>
-  printf '#!/usr/bin/env bash\n[[ $* != *cardruns.py* ]] || { %s; }\nexec %q "$@"\n' "$1" "$(command -v python3)" > "$T/$CASE/bin/python3" && chmod +x "$T/$CASE/bin/python3"
+  printf '#!/usr/bin/env bash\n[[ $* != *pylib.cardruns* ]] || { %s; }\nexec %q "$@"\n' "$1" "$(command -v python3)" > "$T/$CASE/bin/python3" && chmod +x "$T/$CASE/bin/python3"
 }
 # A jq on PATH that counts the record lines from before the new one (snapkept_old) in each file and pipe it is given
 # and in its stdin when that is a pipe or a file (each read once into a copy it reads instead), and notes each run

@@ -191,7 +191,8 @@ t_mergereadmewait() {
 # (a stub here, its answer <answer>) merges the conflict before any fitting session. Sets w (the worktree), onto (main's
 # commit), mt (the merge with its markers) and rc (fastfit's exit).
 fastcase() { # <answer>, as the judge writes it
-  eval "$(sed -n '/^inconflicts() {/,/^}/p; /^FASTFIT_ASK=/p; /^fastfit() {/,/^}/p' "$SRC/lib/claim.sh")"
+  # PYMOD: how fastfit() runs pylib.fastfit (lib/records.sh, which the engine loads first).
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh"; sed -n '/^inconflicts() {/,/^}/p; /^FASTFIT_ASK=/p; /^fastfit() {/,/^}/p' "$SRC/lib/claim.sh")"
   HERE=$SRC; FASTANSWER=$1; w=$T/$CASE/w
   judgeon() { [ -z "${FASTOFF:-}" ]; }
   judgecall() { : > "$T/$CASE/called"; printf '%s\n' "$3" > "$T/$CASE/asked"; printf '%s\n' "$FASTANSWER" > "$1.judge"; }

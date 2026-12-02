@@ -229,7 +229,7 @@ unionfit() { # <worktree> <files that conflict, one a line> <test files, one a l
 # The fast resolver (the owner, 2026-11-18, #381): a three-way merge of the card's change (<worktree>.patch) onto main
 # that left conflicts is first given to one judge call (judgecall(), lib/review.sh: the judge seat, no tools), with the
 # judge on in the control record: only the conflicts (diff3 style, the base between the two sides) and a few lines
-# around each go to it, numbered by lib/fastfit.py, and it answers with the merged text of each. That text is written in
+# around each go to it, numbered by pylib/fastfit.py, and it answers with the merged text of each. That text is written in
 # their place. It fits when no conflict marker is left, the lines changed are only inside the conflicts (inconflicts())
 # and a change is left. Else, or when the call fails, the worktree is put back on <onto> and the session fits the card,
 # as before. The merged files' parse check and the card's tests run before it lands; it is not reviewed again.
@@ -242,10 +242,10 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
   git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1
   while IFS= read -r f; do mkdir -p "$d/t/$(dirname "$f")" && cp -- "$1/$f" "$d/t/$f" || break; done <<<"$2"
   if [ -z "$f" ] || [ -f "$d/t/$f" ]; then
-    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(python3 "$HERE/lib/fastfit.py" prompt "$d/t" "$d/files" 2>/dev/null) \
+    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.fastfit prompt "$d/t" "$d/files" 2>/dev/null) \
       && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
       && { git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1; :; } \
-      && python3 "$HERE/lib/fastfit.py" apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
+      && PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.fastfit apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
       && git -C "$1" add -A 2>/dev/null \
       && ! git -C "$1" diff --cached -U0 | grep -qE '^\+(<{7}|\|{7}|={7}|>{7})( |$)' \
       && inconflicts "$1" "$4" "$2" && ! git -C "$1" diff --cached --quiet && rc=0

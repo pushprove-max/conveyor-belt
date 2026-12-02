@@ -59,10 +59,10 @@ t_zygoteloop() {
   # One card record: with none, stdb answers the records' lines as none and asks nothing.
   landed 4 >> "$ST/cards.jsonl" || fail "the card record could not be written"
   fx_in 'stdb ask lines cards > /dev/null'
-  grep -q 'state\.py .* ask lines cards' "$d/py.log" 2>/dev/null \
+  grep -q 'pylib\.state .* ask lines cards' "$d/py.log" 2>/dev/null \
     || fail "fx_in 'stdb ask lines cards', with python3 hooked, asked the slot's state daemon, not the hook (exit $RC): $(cat "$d/run.out")"
   : > "$d/py.log"; out=$(loop cards 2>&1) || fail "loop cards, with python3 hooked, failed: $out"
-  grep -q 'state\.py .* ask ' "$d/py.log" || fail "loop cards, with python3 hooked, asked the slot's state daemon, not the hook: $out"
+  grep -q 'pylib\.state .* ask ' "$d/py.log" || fail "loop cards, with python3 hooked, asked the slot's state daemon, not the hook: $out"
   unset -f python3
   : > "$log"
   loop doctor > /dev/null 2>&1

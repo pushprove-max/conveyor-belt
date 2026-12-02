@@ -348,7 +348,7 @@ unstick() { # <issue>
 # ended as any other. Bug: shut ended a card while it filed the
 # slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
 # (freeze()) before its step is read, so a card that runs writes no line between that read and its end; one left is
-# started again (unless a signal had stopped it before). A database call of the card's (state.py) is let finish: it
+# started again (unless a signal had stopped it before). A database call of the card's (pylib.state; state.py on an older engine) is let finish: it
 # starts no other, and stopped, it would hold the database's write transaction, so the reads here would wait for it
 # until they time out. Bug (issue 1385): shut read the step, the card then began filing, and shut ended it with a slice
 # filed. Prints a line for each card it ended; a card left in its land or filing step is said on stderr, as is one whose records cannot be read. Fails (1), the others ended, when endcard() could not end one: gonewt() left it open, saying so on stdout, among the lines of the cards ended.
@@ -360,7 +360,7 @@ shutopen() { # <issue | card id>
   for c in $c; do
     read -r p s how < <(stuckcard "$c" any) || continue
     k=''; [ "$how" = gone ] || k=$(freeze "$p")
-    for q in $k; do [[ $(ps -o args= -p "$q" 2>/dev/null) != *state.py* ]] || kill -CONT "$q" 2>/dev/null; done
+    for q in $k; do case $(ps -o args= -p "$q" 2>/dev/null) in *pylib.state*|*/state.py*) kill -CONT "$q" 2>/dev/null ;; esac; done
     # A card the loop blocked meanwhile has no step now: it is ended as before (endcard() reads it closed), shut's own.
     ! read -r _ t _ < <(stuckcard "$c" any) || s=$t
     n=''; read -r n q w < <(stdb ask card "$c" 2>/dev/null | jq -rs --arg c "$c" 'map(select(.card == $c)) | "\(first | .issue) \(map(select(.step == "start")) | last | .of // "none") \(last | if .step == "start" then .waitFor // "none" else "none" end)"' 2>/dev/null)

@@ -47,16 +47,18 @@ t_snaptestskip() {
 # made, and the new cardruns.py never gets it. With no TERM trap of its own, the shell then runs its EXIT trap at once
 # and removes the scratch folder under cardruns.py, which fails on its first file, as reported. Here two snapshots run
 # at once, each under `timeout` (its own process group, as the ask's); the first whose cardruns.py starts sends that
-# TERM to its own group, from a sitecustomize on PYTHONPATH (a python3 on PATH would not do: on macOS p_path puts
-# Homebrew's first), as from a cardruns.py that never got it. Bug it catches: a stopped snapshot that removes its
-# folder while cardruns.py still reads it, or a stop that ends the snapshot made beside it.
+# TERM to its own group, from a sitecustomize, as from a cardruns.py that never got it. The engine runs it as
+# `python3 -S -c "$PYMOD" pylib.cardruns` on its own PYTHONPATH, which loads no sitecustomize: an exported python3 function (a
+# python3 on PATH would not do: on macOS p_path puts Homebrew's first) runs that one call with the site start-up on and
+# the hook's folder on its path. Bug it catches: a stopped snapshot that removes its folder while cardruns.py still
+# reads it, or a stop that ends the snapshot made beside it.
 t_snapstop() {
   local py=$T/$CASE/py tmp=$T/$CASE/tmp i n=0 stopped='' made=''
   setup "[]"
   mkdir -p "$py" "$tmp"
   cat > "$py/sitecustomize.py" <<'PY'
 import atexit, os, signal, sys, time
-if sys.argv[0].endswith("cardruns.py"):
+if sys.argv[:2] == ["-c", "pylib.cardruns"]:  # python3 -c "$PYMOD" pylib.cardruns, as the site start-up sees it
     try:
         os.close(os.open(os.environ["SNAPSTOP"], os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     except FileExistsError:
@@ -72,7 +74,9 @@ if sys.argv[0].endswith("cardruns.py"):
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
 PY
   for i in 1 2; do
-    ( SNAPSTOP=$T/$CASE/stop PYTHONPATH=$py TMPDIR=$tmp CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards \
+    ( python3() { if [ "${4:-}" = pylib.cardruns ]; then PYTHONPATH=$PYTHONPATH:$SNAPHOOK command python3 "${@:2}"; else command python3 "$@"; fi; }
+      export -f python3
+      SNAPSTOP=$T/$CASE/stop SNAPHOOK=$py TMPDIR=$tmp CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards \
         timeout -k 2 "$(loadlimit 60)" bash "$SRC/conveyor.sh" snapshot > "$T/$CASE/out$i" 2>&1; echo $? > "$T/$CASE/rc$i" ) &
   done 2>/dev/null
   wait
