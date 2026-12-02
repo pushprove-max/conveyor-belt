@@ -318,9 +318,10 @@ sphost() { # <value, JSON>
 # none, or when the records do not read (as testacts() lists none then).
 # SPTIMED, a jq def on the lines of $SUITERUNS (testlist.sh suiterec()): suitetimed, the newest that ran every file and
 # so has a wall (start to end, not its files' seconds summed: files run at once overlap), {time, wall, cpu: its files'
-# CPU seconds summed (null with none), files: how many it timed}, else null.
+# CPU seconds summed (null with none), files: how many it timed, yieldSec: the seconds it waited for the cards' test
+# runs (a Board full run's line; null in any other, or when not a whole number)}, else null.
 SPTIMED='def suitetimed: map(objects | select(.wall | numbers)) | max_by(.time // "") | if . == null then null else {time, wall,
-  cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
+  yieldSec: ((.yieldSec | numbers | select(. >= 0 and . == floor)) // null), cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
 spsnap() {
   local fs=() p l='[]'
   [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
@@ -345,7 +346,7 @@ spsnap() {
 
 # The snapshot's tests.suiteNow (lib/snapshot.sh): what the Suite speed box shows of this machine now, with or before
 # any plan, as tools/suiteaudit.py reads it for one: {run: the newest full-suite run that ran every file ($SUITERUNS,
-# SPTIMED: {time, wall, cpu, files}; null with none), cores: the machine's cores (p_ncpu) less those the host file keeps
+# SPTIMED: {time, wall, yieldSec, cpu, files}; null with none), cores: the machine's cores (p_ncpu) less those the host file keeps
 # for the user (slot_reserved(), lib/slots.sh), the CPU budget of a target; accelerators: {testTmpfs: the host file's
 # value ("auto" when unset), on when testtmpfs() (lib/testtmpfs.sh) gives a test run a folder other than /tmp;
 # test.poolCommand, on when it is a command; test.cache, on when it is manifest}, each {value, on}}. A value that

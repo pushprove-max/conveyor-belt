@@ -73,7 +73,7 @@ t_snapshot() { snapshotstart
   # The time, free disk and GitHub read (ghRead: with no feed, the call's own time) are read again by each call; timesPlan is
   # added by the snapshot only (cputime.test.sh checks it).
   [ "$(q '.health | del(.time, .diskFreeKb, .ghRead, .timesPlan)')" = "$(loop health | jq -c 'del(.time, .diskFreeKb, .ghRead)')" ] || fail "health is not the health record"
-  [ "$(q '.cost | del(.cards)')" = '{"today":31,"todayLeftOut":0,"todayEstimate":0,"week":37,"weekLeftOut":0,"weekEstimate":0,"perLanded":5.25,"perLandedLeftOut":0,"perLandedEstimate":0,"landedAfter":{"1":2,"2":1,"3":1,"more":0},"unpricedSteps":0,"unpriced":[],"picks":[],"trials":{"dropped":[],"flagged":[],"groups":[]},"replay":null}' ] || fail "cost: $(q .cost)"
+  [ "$(q '.cost | del(.cards)')" = '{"today":31,"todayLeftOut":0,"todayEstimate":0,"week":37,"weekLeftOut":0,"weekEstimate":0,"perLanded":5.25,"perLandedLeftOut":0,"perLandedEstimate":0,"landedAfter":{"1":2,"2":1,"3":1,"more":0},"firstGo":0.5,"firstGoOf":4,"unpricedSteps":0,"unpriced":[],"picks":[],"trials":{"dropped":[],"flagged":[],"groups":[]},"replay":null}' ] || fail "cost: $(q .cost)"
   # Per card, the 7 days: a card landed on an earlier day (11) and the blocked ones (7, 8) are rows; one with no step
   # ended (1, 2) or last worked on before the 7 days (12) is not. The rows add up to the totals.
   [ "$(q '.cost.cards | map("\(.issue) \(.state) \(.today) \(.week)") | sort | join(", ")')" \
@@ -104,6 +104,16 @@ t_snapshotdeploy() { snapshotstart
 t_snapshotpushed() { snapshotstart; card 12 "$d" 'pushed:ok:{"sha":"abd","sec":5,"head":"abd"}'
   [ "$(loop snapshot --fresh | jq -c '.pushedCards | map(select(.card == "c12"))')" = "[{\"card\":\"c12\",\"issue\":12,\"sha\":\"abd\",\"time\":\"${d}T00:00:00Z\",\"day\":\"$d\"}]" ] \
     || fail "a card landed 10 days ago and pushed today is not in pushedCards: $(loop snapshot --fresh | jq -c .pushedCards)"
+}
+# cost.firstGo, the measure of how often a card's first review is GO, is over the cards landed in the 7 days that had
+# a review: 9 and 13 (GO first) of 9, 10, 11, 13 and 14. Card 14 landed after one NO-GO (its findings all P2), so a
+# count of landings after one review (landedAfter) says 3 of 5; card 15, closed with no review, would make it 2 of 6;
+# card 12 (GO, landed 10 days ago) 3 of 6.
+t_snapshotfirstgo() { snapshotstart
+  card 14 "$d" picked worktree brief build review:NO-GO test:pass 'landed:ok:{"sha":"abe","product":false}'
+  card 15 "$d" picked worktree brief build 'closed:ok:{"reason":"ALREADY-DONE: b.txt"}'
+  out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
+  [ "$(q '.cost | [.firstGo, .firstGoOf, .landedAfter["1"]]')" = '[0.4,5,3]' ] || fail "firstGo of fixture landings: $(q .cost)"
 }
 # A card's steps keep what the owner reads there: a NO-GO review its findings, and the blocked line its sentence and
 # the end of its output, newlines kept. Without them the steps show only names, and the findings are lost.
@@ -176,7 +186,7 @@ t_snapshotlate() { latestart
   loop retry 8 >/dev/null || fail "retry of the blocked #8 failed"; # what the snapshot had said when health read the free disk (df), in the build: gh is asked before the build begins
   out=$(df() { { grep -c "made anew" "$STUB/err" || :; } >> "$STUB/said"; command df "$@"; }; export -f df; loop snapshot --fresh 2>"$STUB/err") || fail "snapshot after a retry exited non-zero"; [ "$(sort -u "$STUB/said")" = 1 ] || fail "the snapshot after a retry rewrote the card records did not say it is made anew before health's long work, so a reader that stops it waits with no reason (#282): $(tr '\n' ' ' < "$STUB/said"), $(cat "$STUB/err")"
   [ "$(q '[(.cost | del(.cards)), .needsYou.blocked, (.health.blocked | length), ([.belt[], .landed[]] | map(.card) | index("c8")), (.cost.cards[] | select(.card == "c8") | [.state, .today, .week])]')" \
-    = '[{"today":31,"todayLeftOut":0,"todayEstimate":0,"week":37,"weekLeftOut":0,"weekEstimate":0,"perLanded":4.8,"perLandedLeftOut":0,"perLandedEstimate":0,"landedAfter":{"1":3,"2":1,"3":1,"more":0},"unpricedSteps":0,"unpriced":[],"picks":[],"trials":{"dropped":[],"flagged":[],"groups":[]},"replay":null},[],0,null,["retried",2,2]]' ] || fail "a retried card's spend left the totals, or the card is still shown: $out"
+    = '[{"today":31,"todayLeftOut":0,"todayEstimate":0,"week":37,"weekLeftOut":0,"weekEstimate":0,"perLanded":4.8,"perLandedLeftOut":0,"perLandedEstimate":0,"landedAfter":{"1":3,"2":1,"3":1,"more":0},"firstGo":0.6,"firstGoOf":5,"unpricedSteps":0,"unpriced":[],"picks":[],"trials":{"dropped":[],"flagged":[],"groups":[]},"replay":null},[],0,null,["retried",2,2]]' ] || fail "a retried card's spend left the totals, or the card is still shown: $out"
   # The rest of a landed card's track. Cards 10 and 5 landed and are not at origin: both are on the belt, pushing.
   [ "$(after)" = '[["c10","push",14,"pushing","nt","n",null],["c5","push",14,"pushing","nt","n",null]]' ] || fail "two landed cards waiting for their push: $(after)"
 }

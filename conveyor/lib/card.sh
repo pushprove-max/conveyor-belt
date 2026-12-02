@@ -5,17 +5,17 @@
 # and uncommitted, in place of a session's work. Issue 0 is a branch that names no issue: branchissue() stands in.
 # Once the worktree is made and holds no stray staged change (cardtree()), the rule Split large issues checks the card's issue (splitcheck(), lib/slices.sh): an issue it splits ends its card there, closed, its slices filed, its worktree removed.
 # Then the rule Pick settings records the card's group and builder choice on each of its lines from there on, and with the rule On sets a trial card's builder (modelpick(), lib/modelpick.sh).
-. "$HERE/lib/slices.sh" || exit 1
+. "$HERE/lib/slices.sh" && . "$HERE/lib/willcheck.sh" || exit 1 # willcheck(), the section `# What the review will check` of the build's and the fix's prompts
 . "$HERE/lib/modelpick.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
 . "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" && . "$HERE/lib/mutate.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup()); mutate.sh: the Test step's mutation check (mutstep())
 began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON object>]
   local e=''; [ -n "${4:-}" ] || [ "$3" != test ] || [ -z "${tbefore:-}" ] || set -- "$1" "$2" "$3" "$(jq -cn --arg b "$tbefore" '{before: $b}')" # a test step's start line in pretest() (lib/cardland.sh: tbefore), as settle()'s in its fit onto main there, is marked before: "review", so the Board draws no landing (track.jq)
-  switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3" # capmark(): lib/run.sh
+  switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3"; [ "$3" != review ] || reviewclock # capmark(): lib/run.sh; reviewclock(): the review step's clock, for its line's bookSec (lib/records.sh)
   # A card on the code of a commit it switched to: its start line names that commit, so prune() (inflight(),
-  # lib/install.sh) keeps its install while the card runs; its worktree line names the commit it started on.
+  # lib/install.sh) keeps its install while the card runs; its worktree line names the commit it started on. Its reloadSec: the seconds switchcode()'s reload took, loaded or kept off (RELOADSEC); with no reload line() (lib/records.sh) gives every start line its 0.
   [ -z "$RAN" ] || [ "$RAN" != "${CODESEEN:-}" ] || e=",\"engine\":\"$RAN\""
-  e="{\"of\":\"$3\"$e}"; [ -z "${4:-}" ] || e=$(jq -c --argjson m "$4" '. + $m' <<<"$e") || return 1; record "$1" "$2" start ok "$e"
+  e="{\"of\":\"$3\"$e${RELOADSEC:+,\"reloadSec\":$RELOADSEC}}"; [ -z "${4:-}" ] || e=$(jq -c --argjson m "$4" '. + $m' <<<"$e") || return 1; record "$1" "$2" start ok "$e"
 }
 # The form of the files a card saves for its steps (<worktree>.review, .test, .ready, .rerun and the rest): a commit
 # whose code cannot read the files that the code before it saved raises it, and a running card then keeps its old code (switchcode()).
@@ -36,11 +36,11 @@ STEPFILES=1
 # changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings. All this is for a commit that changes an engine file: one that changes none since the card's (noengine(), lib/install.sh) moves the card to it with no reload, and only its rules, header and settings are made again.
 # shellcheck disable=SC2034 # CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
 switchcode() { # <card> <the step it begins>
-  local s p d v old new why='' light='' tmp f i k o=() nv=()
+  local s p d v old new why='' light='' tmp f i k t0 o=() nv=(); RELOADSEC='' # the seconds of this step's reload, to the millisecond, for began()'s start line: none with no reload, or a move with no engine file changed (line() then writes 0)
   s=$(jq -r --argjson p "$$" 'select(.pid == $p) | [.commit // "", .checkout // ""] | @tsv' "$SAYS" 2>/dev/null) || return 0
   IFS=$'\t' read -r p d <<<"$s"
   [ -n "$p" ] && [ -n "$RAN" ] && [ "$p" != "$RAN" ] && [ "$p" != "${CODESEEN:-}" ] && { [ -n "$OWN" ] || [ -z "$d" ] || [ "$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)" = "$p" ]; } || return 0 # a checkout's record is a switch only to the commit the checkout holds, the code loaded below: a stale loop's own older commit is not (a card it started on the checkout's new code, cardload(), lib/install.sh), nor one the checkout has moved on from
-  CODESEEN=$p; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
+  CODESEEN=$p; t0=${EPOCHREALTIME//[.,]/}; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
   ! noengine "${d%/*}" "$RAN" "$p" || { light=1; : > "$tmp/load"; } # a commit that changes no engine file since RAN (noengine(), lib/install.sh, in the plugin folder that holds it): the card's code is already its code, so nothing loads (an empty $tmp/load) and the card moves to it with no archive and no codediff(); its start lines name it (began()) and a restart hands it on (cardcode(), lib/run.sh). Its rules, header and settings are made again below all the same, as they read the project's files too (.conveyor/card-rules.md and the area rule files in cardrules(), .conveyor/hooks.json in cardsettings()). One that changes an engine file, or that git cannot compare, is loaded.
   v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$d/lib/card.sh" 2>/dev/null)
   if [ -n "$light$OWN" ]; then old=$HERE new=$d # the old and new code's files, to compare (none with no engine file changed): each install's own read-only folder, or from a checkout the engine folders of the two commits that all cards share (codecache(), lib/install.sh), the new one loaded to run from the checkout ($d)
@@ -69,7 +69,7 @@ switchcode() { # <card> <the step it begins>
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
     hdr=${nv[0]}; rules=${nv[1]}
-  fi; rm -rf "$tmp"
+  fi; rm -rf "$tmp"; [ -n "$light" ] || { t0=$(((${EPOCHREALTIME//[.,]/} - t0 + 500) / 1000)); printf -v RELOADSEC '%d.%03d' $((t0 / 1000)) $((t0 % 1000)); } # a reload, loaded or kept off (why), took its time all the same: the archive, codediff() and the new code's checks
   if [ -n "$why" ]; then echo "conveyor: card $1: Conveyor took commit $p; the card goes on with its old code, commit $RAN: $why"
   elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
@@ -275,7 +275,7 @@ card() { # <card> <issue> [<branch> <tip>]
   local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt hdr fin='' finrev earlier='' prv='' caught='' owe tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
   local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
-  local sv sc an ex ids fl # sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); review.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
+  local sv sc an ex ids fl # sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); excerpts.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
   local grown='' pretested='' tbefore='' pretfix='' # grown: the judge was asked about the size of its change (growcheck(), lib/slices.sh); pretested: pretest() ran or was skipped, once a card, and is not due again until a test-fix round; tbefore: review while pretest() runs, the before field of its test lines (cardfailed()); pretfix: the test-fix rounds (tfix) given before the first review
   local rline='' ended='{}' stop='' finend='{}' earlyend='' fe # rline, ended, stop: a review's line before it is written, and why the loop ended (loopstop()); finend, earlyend, fe: why the loop of a port's kept review ended, and the stop the filed line carries
   local lfix='' lintfixed='' cfix='' cland='' # lfix: the change the landing gate's lint fix left, its cardpatch() (lintgate(), lib/lint.sh); lintfixed: a lint fix at the review or landing gate (lintgate() returned 2) ran after the last review fix or test fix, which clear it: the review after it gets no P1 fix round (afterreview()); cfix: the BLOCKED lines its persisted-contract fix sessions were given, one a line (contractgate(), lib/contract.sh); cland: those its landings were refused with (cardland(), lib/cardland.sh)
@@ -447,7 +447,7 @@ cardbuild() {
     # whose cases all pass on main, in each of the flaky rule's runs (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
     more+=$(startbrief "$wt" "$issue" 2>/dev/null) || :; began "$c" "$n" build # startbrief() gives its own blank line, or nothing
-    redbrief "$c" "$n" "$br"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh)
+    redbrief "$c" "$n" "$br"; t=$(willcheck "$c" "$issue") || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records or the review prompt's rules could not be read"; return; }; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own section (willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: never sprompt, which the review, the judge and every other session read
     t=$(mutsession "$c" "$n" "$wt" "$sprompt$more" build builder "$t") || { block "$c" "$n" "$wt" "build: $t"; return; }; causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return
     # A bug card (the pack's type label): the tests it adds or changes must fail on main's code without the fix
     # (bugproof.sh bugproof(); a change that selects no test of its own is proved by the test files its issue's Done-when names,
@@ -509,8 +509,8 @@ cardbuild() {
   fi
   go=''
 }
-# A review's lines (<card> <issue> <result> <the review line>): the judge's line (step judge, of review: the judge's model, effort, sec, tokens, usage and stats; unread when its call ran (sec) and gave no usage, as one that timed out, so its tokens are not read as zero, or the judge call's own unread (judgecall(): its usage only part of what it used); result failed with its reason when the judge failed; none when the line has no judge with a model: no finding, or a reused review), then the review line, which stays the newest of the pass. The review line's judge field is unchanged: replay and the snapshot read it.
-reviewlines() { local j; j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "stats", "unread"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$4" 2>/dev/null); [ -z "$j" ] || record "$1" "$2" judge "$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")" "$j"; record "$1" "$2" review "$3" "$4"; }
+# A review's lines (<card> <issue> <result> <the review line>): the judge's line (step judge, of review: the judge's model, effort, sec, tokens, usage and stats; unread when its call ran (sec) and gave no usage, as one that timed out, so its tokens are not read as zero, or the judge call's own unread (judgecall(): its usage only part of what it used); result failed with its reason when the judge failed; none when the line has no judge with a model: no finding, or a reused review), then the review line with its bookSec (bookstamp(), lib/records.sh), which stays the newest of the pass. The review line's judge field is unchanged: replay and the snapshot read it.
+reviewlines() { local j; j=$(jq -c '.judge | objects | select(.model | strings | . != "") | {of: "review"} + with_entries(select(.key | IN("model", "effort", "sec", "tokens", "usage", "stats", "unread"))) + (if has("sec") and (.usage | type) != "object" then {unread: "the judge'"'"'s answer holds no token usage"} else {} end) + (if .failed then {reason: (.failed | tostring)} else {} end)' <<<"$4" 2>/dev/null); [ -z "$j" ] || record "$1" "$2" judge "$(jq -r 'if .reason then "failed" else "ok" end' <<<"$j")" "$j"; record "$1" "$2" review "$3" "$(bookstamp "$4")"; }
 # One pass's review: the review gate and the checks before a review, then a review session and its judge, or the
 # review it reuses or keeps, its verdict in res and its line, still to be written, in rline. go: '', or pretest()'s (next: a test-fix round, no review).
 # shellcheck disable=SC2034 # it declares no variable of its own: docpass, as the rest, is card()'s, read in lib/cardland.sh
@@ -587,7 +587,7 @@ cardreview() {
     an=$(answers "$wt")
     # doneWhenHolds: the D<n> its `DONE-WHEN: D<n> holds` lines name, which the reason leaves out (UNRECORDED); the
     # Board reads them on demand (history donewhen). excerpts: the lines its findings cite, from the tree it read
-    # (excerpts(), lib/review.sh), which the Board reads on demand too (history excerpts); after a fix round, also
+    # (excerpts(), lib/excerpts.sh), which the Board reads on demand too (history excerpts); after a fix round, also
     # from the tree before that fix (fixtree), which holds the lines the fix deleted; a reused review, from the tree the review it reuses read (rtree).
     ex=$(excerpts "$wt" "$fixtree"); rtree=$fixtree; fixtree=''
     # The line is written once the loop's end is known (stop, below); a review with no verdict blocks with it here. Its tail, the review's recorded lines (no USER-VISIBLE or VERDICT line; their last 60, TAIL in records.sh), as the reason is cut at 1500 characters: on a NO-GO, and on a GO with an OUTSIDE line, which the Board lists.
@@ -619,7 +619,7 @@ cardfix() {
     # (a MINOR line, minor()), or a rollout action (a ROLLOUT line, no defect), is not its to fix. Each finding it is told is led by its id (donewhen.sh numbered(), fixlines()).
     # It runs on the fix seat (seat(): the builder's unless the control record sets fix). Its round's number is one no round in the folder has (roundno()), and its entry in the attempts record, which the next fix prompt and a retry's brief show (fixattempt(), lib/attempts.sh), is written when it ends, with its reply: checked() can run a session that replaces that reply, and can block the card.
     ids=$(numbered "$wt") && fl=$(fixlines "$wt" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not give the review's findings their ids"; return; }; bugunlock "$wt" "$ids" # an accepted finding at a proved test unlocks it (bugproof.sh bugunlock())
-    local fp; redbrief "$c" "$n" "$br"; fp=$(fixprompt "$sprompt" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); t=$(session "$wt" "$fp" fix fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    local fp; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records or the review prompt's rules could not be read"; return; }; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); t=$(session "$wt" "$fp" fix fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); local fr; fr=$(roundno "$wt" "$((pass + rounds))"); fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$(lastreply "$wt.out")" "$ids" "$rl" || :
     t=$(mutsession "$c" "$n" "$wt" "$fp" fix fix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; }; checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).

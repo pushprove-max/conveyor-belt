@@ -502,8 +502,8 @@ t_switchcode() {
   grep -qxF "conveyor: card c-5: Conveyor took commit new2; the card goes on with the new code from its land step, and no passed step runs again" <<<"$out" \
     || fail "c-5 did not say it switched at its land step: $out"
   ! grep -qx 'none of the new code loaded' <<<"$out" && grep -qx 'ran new2' <<<"$out" || fail "c-5's land step did not run new2's code: $out"
-  # Its steps: the test step ran once, and the land step, the one start line that names new2, went on to the landing.
-  [ "$(st 'select(.step == "start") | "\(.of) \(.engine // "")"' | paste -sd,)" = 'build ,review ,test ,land new2' ] && [ "$(wc -l < "$STUB/tests")" = 1 ] \
+  # Its steps: the test step ran once, and the land step, the one start line that names new2 and the reload's seconds (reloadSec, 0 on the others: #2530 D4), went on to the landing.
+  [ "$(st 'select(.step == "start") | "\(.of) \(.engine // "") \(if .reloadSec > 0 then "reloaded" else .reloadSec end)"' | paste -sd,)" = 'build  0,review  0,test  0,land new2 reloaded' ] && [ "$(wc -l < "$STUB/tests")" = 1 ] \
     && [ "$(st '.step' | tail -n 1)" = landed ] || fail "c-5's steps after the switch: $(st '"\(.step) \(.of // "") \(.engine // "")"' | paste -sd,) ($(wc -l < "$STUB/tests") test runs)"
   grep -qF "$V/new2" "$STUB/settings" && ! grep -qF "${SRC%/*}" "$STUB/settings" \
     || fail "c-5's settings after the switch do not run new2's hooks: $(cat "$STUB/settings" 2>&1)"

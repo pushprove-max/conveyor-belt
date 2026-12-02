@@ -110,21 +110,34 @@ serenaargs() { # <worktree> <role> <agent>
 # and only while the file agy reads is the same. git's exclude file names /.agents/mcp_config.json once, and the file
 # is written only when git then ignores it, so it never joins a change. Serena follows symbolic links, and the guard
 # cannot see which files a search reads, so the file is written only when no symbolic link git sees in the worktree
-# (tracked, or one in the change) leads out of the worktree and <worktree>.rv: a read-only session cannot make one.
-# Refused, printing why, when the worktree has that file of its own, git does not ignore it (tracked, or a .gitignore
-# line with !), .agents or the file is a symbolic link (the write would leave the worktree), or a link leads out.
+# (tracked, or one in the change) leads out of the worktree and <worktree>.rv, and no such link leads to a folder
+# that holds a link git does not list (an ignored one, which Serena reads through the link): a read-only session
+# cannot make one. Refused, printing why, when the worktree has that file of its own, git does not ignore it (tracked,
+# or a .gitignore line with !), .agents or the file is a symbolic link (the write would leave the worktree), or a
+# link leads out or to such a folder.
 serenaagy() { # <worktree> <serena> <its arguments, a JSON array>
-  local f=$1/.agents/mcp_config.json c l r w v ls=()
+  local f=$1/.agents/mcp_config.json c l q r w v ls=() in=()
+  local -A seen=()
   [ ! -L "$1/.agents" ] && [ ! -L "$f" ] || { echo "$1/.agents or its mcp_config.json is a symbolic link, so Serena's MCP file would be written outside the worktree"; return 1; }
   [ ! -e "$f" ] || { echo "the worktree has its own .agents/mcp_config.json, which Serena's MCP file would replace"; return 1; }
   { excludeadd "$1" /.agents/mcp_config.json; git -C "$1" check-ignore -q -- .agents/mcp_config.json; } 2>/dev/null \
     || { echo "git does not ignore .agents/mcp_config.json (the project tracks it, or its .gitignore names it with !), so Serena's MCP file would join the change"; return 1; }
   w=$(p_realpath "$1") && v=$(p_realpath "$1.rv") && mapfile -d '' ls < <(git -C "$1" ls-files -z -co --exclude-standard) && wait $! \
     || { echo "git could not list the worktree's files, to find a symbolic link Serena would follow"; return 1; }
+  for l in "${ls[@]}"; do seen[x$l]=1; done
   for l in "${ls[@]}"; do
     [ -L "$1/$l" ] || continue
-    r=$(p_realpath "$1/$l") && [[ $r == "$w" || $r == "$w"/* || $r == "$v" || $r == "$v"/* ]] \
+    # The x keeps a newline that ends the target's name, which $( ) would drop.
+    r=$(p_realpath "$1/$l" && echo x) && r=${r%x} && r=${r%$'\n'} && [[ $r == "$w" || $r == "$w"/* || $r == "$v" || $r == "$v"/* ]] \
       || { echo "the worktree's $l is a symbolic link out of the worktree, which Serena would follow"; return 1; }
+    [ -d "$1/$l" ] || continue
+    [ -d "$r" ] || { echo "the worktree's $l is a symbolic link to a folder whose path could not be read, which Serena would follow"; return 1; }
+    # Through the link Serena reads the folder's ignored paths too, so each link in it must be one git lists (checked here).
+    mapfile -d '' in < <(find "$r" -type l -print0) && wait $! || { echo "the folder the worktree's $l links to could not be searched for symbolic links Serena would follow"; return 1; }
+    for q in "${in[@]}"; do
+      [[ $q == "$w"/* && -n ${seen[x${q#"$w"/}]:-} ]] \
+        || { echo "the worktree's $l is a symbolic link to a folder that holds ${q#"$w"/}, a symbolic link git does not list, which Serena would follow"; return 1; }
+    done
   done
   c=$(jq -n --arg p "$2" --argjson a "$3" '{mcpServers: {serena: {command: $p, args: $a, enabledTools: $ARGS.positional}}}' --args "${SERENAREAD[@]}") \
     && { mkdir -p "$1/.agents" && printf '%s\n' "$c" > "$f" && printf '%s\n' "$c" > "$1.mcp.json"; } 2>/dev/null \

@@ -175,3 +175,43 @@ t_fullslotsbad() {
   done
   out=$(CONVEYOR_TEST_BUDGET=bad slot_budget 4 'a/b') && [ "$out" = "3:a_b:$d/slots" ] || fail "slot_budget 4 a/b gave '$out', not 3:a_b:$d/slots"
 }
+
+# Bug caught (#2529): the Board's full run started its next file while a card's test run waited for a slot, so the
+# card waited behind the whole suite. A test run's ask (slot_ask) says whose it is (its budget's tag) and, once the run
+# holds its slot, that it is served (slot_served); slot_askwaits is the full run's check before each file. It waits
+# only for an ask held, not served and not of its own tag; an ask it cannot read is named by its line and waits.
+t_fullasks() {
+  local d=$T/$CASE a fd c want f
+  unset CONVEYOR_TEST_BUDGET CONVEYOR_CARD
+  export XDG_CONFIG_HOME=$d/config
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 2, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the case's host file could not be written"
+  slot_pool || fail "the pool could not be read"
+  ! slot_askwaits full 2> "$d/err" && [ ! -s "$d/err" ] || fail "with no ask, the full run waited: $(cat "$d/err")"
+  # A card's ask (no budget: its tag is empty) waits until it is served.
+  slot_ask && a=$SLOT_ASKF || fail "slot_ask made no ask"
+  [ "$(cat "$a")" = $'tag\t' ] || fail "the card's ask $a holds '$(cat "$a")', not its empty tag"
+  slot_askwaits full || fail "a card's ask with no slot yet did not make the full run (tag full) wait"
+  slot_served
+  [ "$(cat "$a")" = $'tag\t\nserved' ] || fail "the served ask $a holds '$(cat "$a")'"
+  ! slot_askwaits full || fail "a served ask still made the full run wait"
+  slot_unask
+  # The full run's own ask (its tests(), its runs alone) carries its tag and never makes it wait.
+  CONVEYOR_TEST_BUDGET=1:full:$d/slots slot_pool && [ "$SLOT_TAG" = full ] && slot_ask || fail "the full run's ask could not be made (tag '$SLOT_TAG')"
+  [ "$(cat "$SLOT_ASKF")" = $'tag\tfull' ] || fail "the full run's ask holds '$(cat "$SLOT_ASKF")', not its tag"
+  ! slot_askwaits full || fail "the full run waited for its own ask"
+  slot_askwaits other || fail "another budget's run (tag other) did not wait for the full run's ask"
+  slot_unask
+  # An ask no process holds (its run was killed) counts for nothing.
+  f=$d/slots/asks/99999999; printf 'tag\t\n' > "$f"
+  ! slot_askwaits full || fail "an ask no process holds made the full run wait"
+  # Held asks in shapes it cannot read: each named by its line, and each waits.
+  exec {fd}>> "$f"; flock "$fd"
+  for c in '' $'x\n' $'tag\ta/b\n' $'tag\tfull\nlater\n' $'tag\tfull\nserved\nmore\n'; do
+    case $c in '') want="$f is empty" ;; x*) want="$f, line 1, is 'x'" ;; *a/b*) want="$f, line 1, is 'tag"$'\t'"a/b'" ;;
+      *later*) want="$f, line 2, is 'later'" ;; *) want="$f, line 3, is 'more'" ;; esac
+    printf '%s' "$c" > "$f"
+    slot_askwaits full 2> "$d/err" && grep -qF "$want" "$d/err" || fail "the held ask '$c' did not wait, named by its line ($want): $(cat "$d/err")"
+  done
+  exec {fd}>&-
+}

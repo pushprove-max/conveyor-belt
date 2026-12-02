@@ -214,6 +214,20 @@ test('Control: a red run says how many failures were not confirmed as code bugs,
   assert.equal(part(w, 'full-test').querySelector('[data-figure="unconfirmed"]'), null);
 });
 
+// Bug this guards (#2529): a full run that waited for card test runs read as a slow suite: its result did not say how
+// long it waited (its line's yieldSec).
+test('Control: a run that waited for card test runs says for how long; one that did not, or a line with no yieldSec, says nothing', () => {
+  const w = boot({ tab: 'control' });
+  const green = { ...RED, state: 'passed', exit: 0, cases: [], pushed: { ok: true, reason: null } };
+  const note = () => part(w, 'full-test').querySelector('[data-figure="yield"]');
+  deliver(w, data({ fullTest: { command: true, why: null, running: null, last: { ...green, yieldSec: 150 } } }));
+  assert.equal(note().textContent, 'Waited 2 min for card test runs to get a test slot');
+  for (const yieldSec of [0, null, undefined, 'x', -5]) {
+    next(w, data({ fullTest: { command: true, why: null, running: null, last: { ...green, yieldSec } } }));
+    assert.equal(note(), null, `yieldSec ${String(yieldSec)} showed a wait`);
+  }
+});
+
 // Bug this guards (#44): a Push landed or Run full test suite that reused an earlier whole-suite run read as a whole
 // suite run, so the owner could not tell that no test ran, or that only some files reran.
 test('Control: a run that reused an earlier run says "Reused the green run of" its time and commit, or how many files reran', () => {

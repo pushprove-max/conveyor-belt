@@ -2,7 +2,7 @@
 // The Tests panel's Suite speed box (#2067), beside the Test map part. Part of panels/tests.js, which asks for it by
 // name (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 // The box shows the newest full-suite run timed start to end (the snapshot's tests.suiteNow.run: its wall and CPU
-// seconds and its files), the CPU budget of the Target (min) typed (the machine's cores now, tests.suiteNow.cores, x
+// seconds and its files, and how long it waited for card test runs: yieldLine), the CPU budget of the Target (min) typed (the machine's cores now, tests.suiteNow.cores, x
 // the minutes x 60, as conveyor/tools/suiteaudit.py counts it), and the tmpfs, worker pool and manifest cache chips
 // (the accelerators now, tests.suiteNow.accelerators, so a setting applied shows at once). Plan suite speedup sends POST control {action: suite-plan, args:
 // [--target, <min>]} (`conveyor.sh testaction suite-plan`); with no Tests model it is disabled and says so. While a plan
@@ -48,6 +48,13 @@
     const files = num(s.files) === null ? null : plural(s.files, 'file', 'files');
     return h('p', 'tests-fact tests-speed-run', [`Latest full-suite run: ${clockTook(s.wall)} wall`, `${one(s.cpu)} CPU s`, files,
       typeof s.time === 'string' ? S.ctx.when(s.time) : null].filter(Boolean).join(' · '));
+  }
+  // How long that run waited for card test runs (its yieldSec: a Board full run's), as the Board's Control part says it
+  // (DASH_APP.yieldNote, parts/board-push.js). null when it did not wait, or has no such field (a release's run).
+  function yieldLine() {
+    const s = suite(), p = s && window.DASH_APP.yieldNote ? window.DASH_APP.yieldNote(s, S.ctx) : null;
+    if (p) p.classList.add('tests-fact');
+    return p;
   }
   // Target (min), typed and kept here, and the CPU budget it gives with the machine's cores now.
   function targetRow() {
@@ -211,7 +218,10 @@
 
   function suitePart() {
     const h = S.ctx.h, el = h('section', 'tests-speed'), a = running(), p = plan();
-    el.append(h('h3', 'board-head', 'Suite speed'), runLine(), targetRow(), chipsRow());
+    el.append(h('h3', 'board-head', 'Suite speed'), runLine());
+    const waited = yieldLine();
+    if (waited) el.append(waited);
+    el.append(targetRow(), chipsRow());
     el.append(a ? runBox(a) : planRow());
     if (p) el.append(drawer(p));
     return el;

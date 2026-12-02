@@ -77,6 +77,16 @@ t_apiwords() {
   # only, as one without a verdict, and marked nothing.
   [ "$(apiread true 'API Error: 429')" = 429 ] || fail "a Codex refusal in plain words was not read as an API error"
 }
+# Bug: an OpenCode 2.x connection lost while it read a response names that response's status, 200, as OpenCode 2.4.1
+# writes it; the status was read before the type, as "API Error: 200 ...", which no retry pattern names, so the card
+# failed at once with no retry and no APIERR mark (t_opencodeapierror's lost connection names no status).
+t_ocapiwords() {
+  local e='{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response","status":200}}'
+  [ "$(apiread false "$e")" = 'connection reset' ] || fail "the OpenCode error event $e was read as '$(apiread false "$e")', not as a lost connection"
+  # A provider error that is no transport one still names its status (t_opencodeapierror reads its 429, 502 and 400).
+  e='{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway","status":502}}'
+  [ "$(apiread false "$e")" = 502 ] || fail "the OpenCode error event $e was read as '$(apiread false "$e")', not as a 502"
+}
 # One outage must not burn through the queue: a session the API refused marks the error fresh for 5 times apiPause
 # (apitries()), apifresh() says it is fresh until then, and while it is, the loop picks no card.
 t_apifresh() {
@@ -312,6 +322,36 @@ t_apiresumecodex() {
   [ "$RC" = 0 ] && [ "$(sed -n 3p "$STUB/cx-calls")" = kept ] && [[ $(sed -n 2p "$STUB/cx-calls") == *" resume th-1 --json "*" -" ]] \
     && head -n 1 "$STUB/cx-brief" | grep -q '^Your session was cut off' || fail "the refused Codex build was not resumed by its thread: rc $RC, $(cat "$STUB/cx-calls"), $(head -n 1 "$STUB/cx-brief")"
   [ "$(grep -m 1 '^{' "$T/$CASE/run.out" | jq -r .resumed)" = 1 ] || fail "the Codex build's line does not say it was resumed: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a resumed Codex try runs on the earlier try's thread, so its session file is the same one; a resumed
+# try that ends before a new token count or a completed turn read the earlier try's running total as its own usage,
+# and the step added the earlier try's usage again. The first try is refused after 11 tokens; its resume opens the
+# thread and is refused before any count; the fresh try after it ends well after 11 tokens: 22 in all, not 33.
+t_apiresumecodexrun() {
+  cxsetup; export -f cxstart; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  # shellcheck disable=SC2016 # expanded in the codex stub
+  printf '%s\n' 'echo "$*" >> "$STUB/cx-calls"; n=$(wc -l < "$STUB/cx-calls"); r="{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}}"' \
+    'case " $* " in *" resume "*) echo "{\"type\":\"thread.started\",\"thread_id\":\"th-1\"}"; echo "$r"; exit 1 ;; esac' \
+    'cxstart "th-$n" 10 0 1; echo "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"a\"}}"' \
+    '[ "$n" != 1 ] || { echo "$r"; exit 1; }; echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}"' > "$STUB/cx-cmd"
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."'
+  [ "$RC" = 0 ] && [[ $(sed -n 2p "$STUB/cx-calls") == *" resume th-1 "* ]] && [ "$(wc -l < "$STUB/cx-calls")" = 3 ] \
+    || fail "the refused Codex build was not resumed by its thread, then run fresh: rc $RC, $(cat "$STUB/cx-calls") $(cat "$T/$CASE/run.out")"
+  [ "$(grep -m 1 '^{' "$T/$CASE/run.out" | jq -c '[.tokens.codex, .usage.input, .usage.output]')" = '[22,20,2]' ] \
+    || fail "the resumed Codex try that wrote no token count was charged the earlier try's total again: $(cat "$T/$CASE/run.out")"
+}
+# cxsince() on odd totals. Bug it catches: a resumed try's own usage is its thread's running total less the one it
+# began with, nothing when none was read or no count came since, the whole total when the thread had none before.
+t_cxsince() {
+  setup '[]'; fx_in 'for a in "|" "|{\"input_tokens\":3}" "{\"input_tokens\":3}|" "{\"input_tokens\":3}|{\"input_tokens\":3}" \
+      "{\"input_tokens\":3}|{\"input_tokens\":12,\"output_tokens\":2,\"model\":\"x\"}"; do echo "${a}=$(cxsince "${a#*|}" "${a%|*}")"; done'
+  [ "$(cat "$T/$CASE/run.out")" = '|=
+|{"input_tokens":3}={"input_tokens":3}
+{"input_tokens":3}|=
+{"input_tokens":3}|{"input_tokens":3}=
+{"input_tokens":3}|{"input_tokens":12,"output_tokens":2,"model":"x"}={"input_tokens":9,"output_tokens":2,"model":"x"}' ] \
+    || fail "cxsince <now> <before> (each line: before|now=its usage) did not give the try's own usage: $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 1324. Bug it catches: the resumed try emitted its session id but reported no usage, so the transcript of that

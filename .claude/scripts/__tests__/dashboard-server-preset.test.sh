@@ -3,7 +3,8 @@
 # The Rules tab's presets go through POST /control action preset: the server takes the shapes `conveyor.sh preset`
 # takes (list, show, diff, apply with --skip, undo, save, export, import, delete) and runs them on the host; an import
 # sends the text of the file the page read, which the host's command reads from a file of its own, removed after.
-# The rule Test step's teststep=on|solo and the rule Follow-up depth's followupdepth=<1-5> go through action rules.
+# The rule Test step's teststep=on|solo, the rule Follow-up depth's followupdepth=<1-5> and the rule Mutation checks'
+# mutwhen=<off|test|build|both> and mutmin=<1-100> go through action rules.
 # Bug each case catches: a shape that reaches the host's shell unchecked, a preset action the Board sends that the
 # server refuses, or an import whose text the host's command did not get whole, or whose file was left behind.
 set -uo pipefail
@@ -53,6 +54,14 @@ for args in (['followupdepth=1'], ['followupdepth=5'], ['followupdepth=3', 'P0=o
     check('takes rules %s' % args, ok(args, 'rules'), args)
 for args in (['followupdepth=0'], ['followupdepth=6'], ['followupdepth=10'], ['followupdepth=03'], ['followupdepth=x'], ['followupdepth='],
              ['followupdepth=2.5'], ['followupdepth=3;id'], ['followupdepth=3\n']):
+    check('refuses rules %s' % args, not ok(args, 'rules'), args)
+# The rule Mutation checks: bug it catches, the Rules row's mutwhen=test|build|both and mutmin=<1-100> refused by the
+# server before the host saw them (only mutwhen=off got through, read as an area rule), or a value conveyor.sh refuses.
+for args in (['mutwhen=off'], ['mutwhen=test'], ['mutwhen=build'], ['mutwhen=both'], ['mutmin=1'], ['mutmin=50'], ['mutmin=90'],
+             ['mutmin=100'], ['mutwhen=test', 'mutmin=70']):
+    check('takes rules %s' % args, ok(args, 'rules'), args)
+for args in (['mutwhen=always'], ['mutwhen=on'], ['mutwhen='], ['mutmin=0'], ['mutmin=101'], ['mutmin=070'], ['mutmin='],
+             ['mutmin=7.5'], ['mutmin=on'], ['mutmin=70;id'], ['mutwhen=test\n']):
     check('refuses rules %s' % args, not ok(args, 'rules'), args)
 cmd = ds.control_script('preset', ['apply', 'solo', '--skip', 'cap'], '/m', '2026-11-28', '/r', 'u')
 check('runs preset apply', cmd.endswith(" preset apply solo --skip cap") and 'CONVEYOR_MAIN=/r ' in cmd, cmd)

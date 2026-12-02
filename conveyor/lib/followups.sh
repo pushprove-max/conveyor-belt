@@ -11,7 +11,7 @@
 # files nothing and prints []. Each follow-up's body names the finding's kind and the judge's reason ("Kind:"); a finding with no kind is harm.
 # With the control record's rules.followupissues false (the Rules tab's Cards with no GitHub issue: Review follow-ups On)
 # each follow-up is a card with no GitHub issue instead (tcadd(), lib/testaction.sh), its body the issue's, naming its
-# parent, and a `Depends on:` line with the parent card's id, so it is picked only once the parent has landed. A card on a finding that names a pipeline file is held as the issue is (`control release <card id>`). None is
+# parent, and a `Depends on:` line with the parent card's id, so it is picked only once the parent has landed. A held card is held as the issue is (`control release <card id>`). None is
 # an issue, so the array is empty. Each finding's card id, or #<issue>, and the finding go to <worktree>.fucards, one
 # a line, so unfile() can take them back out of the record. When a filing fails it prints the reason instead, and withdraws (closes) the ones
 # it had already filed: the card will not land, and an open follow-up would be built against a main that never got its parent's change.
@@ -23,17 +23,20 @@
 # and P3 findings go on the self-heals list with FUCAP as the reason, and each P0 or P1 gets its own card (capheals(),
 # healscap(); issue 1670); when one cannot be written or filed the card ends blocked, landed, its review kept. Below the cap, a harm P2 or P3 of a card whose issue is at depth 1 or more
 # files none, unless it names a pipeline file: it goes on the self-heals list with FULOW as the reason (healsadd()). A depth followups() cannot read counts as the cap: each finding goes the same way. One not written or filed lands nothing.
-# Each finding parked by FUCAP or FULOW is written with effect harm: it is a finding no judge sorted as a list kind.
+# Each finding parked by FUCAP, FULOW, PIPEHEAL or PIPERES is written with effect harm: it is a finding no judge sorted as a list kind.
 # A finding that names one of the pack's pipelineFiles (how the engine builds, reviews, fixes, tests, lands or
-# pushes), or a file under one (onpipeline()), is filed held: the control record holds its issue, as `control hold` does, before the card lands,
-# so it is never built until the owner releases it. Its body holds one more line, "Cost to every card:", which reads
-# "not assessed": nothing here assesses it. The snapshot lists it in Needs you (pipeline) while it is held.
+# pushes), or a file under one (onpipeline()), files no follow-up: it goes on the self-heals list with PIPEHEAL as the
+# reason and effect harm, a real bug that waits for the owner, who sorts and batches it there (#2542). Two keep a held
+# follow-up instead: one of a release fix card (cardkind() "release", lib/cardlanes.sh) and one of a retry by review-land (below). A follow-up
+# card that names one is filed with one more line in its body, "Cost to every card:", which reads "not assessed": nothing here assesses it.
 # With the pack's standing kind review-followup on (auto.standing, lib/standing.sh), such a finding that names only
-# files of the card's own change (ownonly()) is not held: it only finishes or corrects the change the owner approved.
+# files of the card's own change (ownonly()) is filed and not held: it only finishes or corrects the change the owner approved.
 # Its release is logged in the ruling log, source "standing", kind review-followup; one that cannot be logged is held.
+# One that holds a word of auto.reserved is not let through: it goes on the self-heals list with PIPERES as the reason.
 # Nor is the finding whose fix did not hold on a card the engine lands by the owner's standing order (rlfind, a retry
-# by review-land: lib/needsask.sh needsland()), which logs that landing itself, unless the whole finding holds a word
-# of auto.reserved or an item of the owner's profile: that one is held.
+# by review-land: lib/needsask.sh needsland()) held, which logs that landing itself, unless the whole finding holds a word
+# of auto.reserved or an item of the owner's profile: that one is filed held (the control record holds its issue, as
+# `control hold` does, before the card lands), and the snapshot lists it in Needs you (pipeline) while it is held.
 # The whole test on main (the pack's test.main; a pack that names none has none): a card's test step runs only the
 # tests of what the card touched, so the whole test is run here instead, by `serve` beside its cards and never by a
 # card: no card waits on it. A run is due when main is at another commit than the last run's and the last try began
@@ -173,10 +176,13 @@ fudepth() {
 # FUCAP, the reason of a finding put on the self-heals list at the cap (capheals()), is set with the cap it names (fudepthcap(), lib/paths.sh).
 FUMAX=8 # the most findings one follow-up holds (fufile()): a group of more is filed as cards of FUMAX, in the review's order
 FULOW="its issue is a follow-up, so a P2 or P3 harm finding of it goes on the self-heals list, not to a follow-up of its own" # the reason of such a finding (followups())
+# The reasons of a finding on a pipeline file that nothing lets through (followups()), and of one a word of auto.reserved held back.
+PIPEHEAL="it names a pipeline file, so it waits on the self-heals list as a real bug for the owner, not as a held follow-up card"
+PIPERES="it holds a word of auto.reserved, so it waits on the self-heals list for the owner"
 leftovers() { { grep -Ev "$NOTFINDING" "$1" 2>/dev/null || [ $? = 1 ]; } | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++'; } # <review file>: its finding lines, each once; none (a GO) is no failure, a file not read is
 # <review file>: the findings followups() files, in its order: the review's finding lines (leftovers()), then the
 # findings of <worktree>.outside that are not among them, each once; none the judge last sorted as a kind kept off the
-# belt (healsleft()), which go to their list instead, and none followups() put on the self-heals list with FULOW (<worktree>.fulow), so unfile() pairs each filed one with its own.
+# belt (healsleft()), which go to their list instead, and none followups() put on the self-heals list with FUCAP, FULOW, PIPEHEAL or PIPERES (<worktree>.fulow), so unfile() pairs each filed one with its own.
 tofile() { { leftovers "$1"; jq -r '.finding' "${1%.review}.outside" 2>/dev/null; } | awk 'NF && !seen[$0]++' | grep -vxF -f <(healsleft "$1"; cat "${1%.review}.fulow" 2>/dev/null); }
 # <review file>: the findings the judge of a card that is no follow-up accepted and last sorted as a kind kept off the
 # belt (LISTKINDS; <worktree>.effects, judged()), each once: its fix rounds fixed none of them when the review holds one still.
@@ -311,13 +317,15 @@ rlpick() {
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 followups() { # <card> <issue json> <review file>
-  local f mark where n pn nums=() more=() found=() pipe cost own='' free rl held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
+  local f mark where n pn nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
   local why ofc=${3%.review}.outfiled ek healed=0 lw from lv k kept=() go=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
   packget privacy.mode pm || { echo "cannot read the pack's privacy mode"; return 1; }
   ! standingon review-followup || { packget auto.reserved res || { echo "cannot read the pack's auto.reserved"; return 1; }; own=1; }
   area=$(jq -r --arg p "$AREA" '.labels | map(.name | select(startswith($p))) | .[0] // empty' <<<"$2") || { echo "cannot read the parent issue's labels"; return 1; }
+  # A release fix card (cardkind() "release", lib/cardlanes.sh: a `Release fix: <version>` line in its body) keeps its findings on a pipeline file as held follow-ups, not on the self-heals list (PIPEHEAL, below).
+  rel=$(jq -r --arg fu "${FOLLOWUP:-}" "$CARDKIND"'cardkind($fu)' <<<"$2") || { echo "cannot read the parent issue's kind"; return 1; }
   n=$(jq -r .number <<<"$2") && from=$(fromtext "$n") && mapfile -t more < <(jq -r '.milestone.title // empty | "--milestone", .' <<<"$2") || { echo "cannot read the parent issue's milestone"; return 1; } # its area label is each follow-up's fa (filearea(), below); from names the parent's author (fromtext(), lib/paths.sh)
   # Issue 0's parent is the issue its card follows up, if any (--only takes its follow-ups). pn names it in a follow-up card: #<issue>, else the branch,
   # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form jq/upnext.jq and snapshot.sh read.
@@ -340,7 +348,23 @@ followups() { # <card> <issue json> <review file>
       lw=$(healscap "$1" "$(jq -r .number <<<"$2")" "$area" "$f"); k=$?; [ -z "$lw" ] || printf '%s\t%s\n' "$lw" "$f" >> "$fc"
       [ "$k" != 0 ] || { printf '%s\n' "$f" >> "${3%.review}.fulow"; continue; }; unfile "$n" "$3" "${nums[@]}"; echo "a finding at the follow-up depth cap could not be written to $SELFHEALS, or filed as its own card, so nothing landed (finding: ${f:0:200})"; return 1
     fi
-    lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: a self-heals batch card is never held, so that one is filed held (below)
+    lw=''; [ "$depth" = 0 ] || [[ $mark != [23] ]] || [ -n "$cost" ] || lw=$FULOW; [ -z "$lw" ] || { healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue; unfile "$n" "$3" "${nums[@]}"; echo "a finding of a follow-up could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1; } # below the cap, at depth 1 or more, a P2 or P3 goes on the self-heals list (FULOW), unless it names a pipeline file: that one goes there with PIPEHEAL (below)
+    # A finding that holds a word or phrase of auto.reserved (in any case, as auto decide reads it) is never let
+    # through: it waits for the owner. Bug: a follow-up on the card's own file about security went unheld.
+    free='' rsv=''; if [ -n "$cost" ] && [ -n "$own" ]; then
+      if [ "$(jq --arg f "$f" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$res" 2>/dev/null)" = false ]; then free=$(ownonly "$f" "${3%.review}"); else rsv=1; fi
+    fi
+    rl=$(rlpick "$f" "$held") # the finding of a retry by review-land: it keeps its own path, released or held
+    # A finding on a pipeline file that nothing lets through goes on the self-heals list as a real bug (effect harm),
+    # with PIPEHEAL as its reason (PIPERES when a word of auto.reserved stopped it), and files no card: the owner sorts and
+    # batches it there. One not written lands nothing, so it is not lost. Bug (#2542): each was a held card in Needs you.
+    # A release fix card's finding keeps its held follow-up (rel, above).
+    if [ -n "$cost" ] && [ -z "$free" ] && [ -z "$rl" ] && [ "$rel" != release ]; then
+      lw=$PIPEHEAL; [ -z "$rsv" ] || lw=$PIPERES
+      healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
+      unfile "$n" "$3" "${nums[@]}"; echo "a finding on a pipeline file could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1
+    fi
+    [ "$rl" != hold ] || free=''; [ "$rl" = rl ] || rl=''
     # The finding's level, P0 to P3 (P1 when it names none), is the pack's priority at that place, or its last one.
     # A P3 finding in a pack of fewer than four priorities gets none of them: the engine reads an issue with none as P3
     # (LEVEL), and the pack's last one would file it at a higher level. Bug: P3 follow-ups were filed as P2.
@@ -355,12 +379,6 @@ followups() { # <card> <issue json> <review file>
     fi
     where=$(grep -oE '[^[:space:]]+:[0-9]+' <<<"$g" | head -n 1)
     lv=${mark:-1} # P1 when it names none; its card's level label is that of its group's highest (fufile())
-    # A finding that holds a word or phrase of auto.reserved (in any case, as auto decide reads it) is never let
-    # through: it waits for the owner. Bug: a follow-up on the card's own file about security went unheld.
-    free=''; [ -z "$cost" ] || [ -z "$own" ] \
-      || [ "$(jq --arg f "$f" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$res" 2>/dev/null)" != false ] \
-      || free=$(ownonly "$f" "${3%.review}")
-    rl=$(rlpick "$f" "$held"); [ "$rl" != hold ] || free=''; [ "$rl" = rl ] || rl='' # the finding of a retry by review-land, released or held
     cost=${cost:+$'\nCost to every card: not assessed'}
     # A finding the reviewer marks [cleanup] (REVIEWT: its fix changes no behaviour, as a comment, dead code or a
     # redundant check) needs no type label: a card of such findings alone has none, so it skips the bug-card check
@@ -377,8 +395,8 @@ followups() { # <card> <issue json> <review file>
       || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed: the privacy check could not be made (finding: ${f:0:200})"; return 1; }
     [ "$pm" != public ] || ek=$(privmask "$ek") \
       || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed: the privacy check could not be made (finding: ${f:0:200})"; return 1; }
-    # Its group (fufile() files one card for each, of FUMAX findings at most): held for the owner (it names a pipeline
-    # file and nothing frees it), released (rl), or plain. Its block of the card's ## Findings section, with the judge's why.
+    # Its group (fufile() files one card for each, of FUMAX findings at most): held for the owner (the finding of a retry
+    # by review-land on a pipeline file that rlpick() holds, or a release fix card's on a pipeline file), released (rl), or plain. Its block of the card's ## Findings section, with the judge's why.
     k=plain; [ -z "$cost" ] || [ -n "$free" ] || k=held; [ -z "$rl" ] || k=rl
     fg+=("$k") ff+=("$f") ft+=("$g") fz+=("$fa") fl+=("$lv") fb+=("$kind") fw+=("$why") fr+=("$free") fm+=("$masked")
     fx+=("Finding: $g
@@ -428,7 +446,7 @@ GUARDLESS=' (it names no check found at a file:line of the code that stops the o
 # and one a batch card holds stays as it is. On the self-heals list the same finding of a later card is that entry too,
 # and one found again after it expired takes its line back from HEALSDROPPED; either way the entry is seen now, and
 # the id printed is the entry's own. The finding and the reason are each one line; effect is its kind (self-heals when not given), or harm
-# for a finding parked on the self-heals list by FUCAP or FULOW (capheals(), followups()). Prints the
+# for a finding parked on the self-heals list by FUCAP, FULOW, PIPEHEAL or PIPERES (capheals(), followups()). Prints the
 # entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). Callers: judged() (lib/review.sh, from: review), followups() (a finding left at a first card's last
 # review) and healssort() (lib/heals.sh, from: sort).
 healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind>]
@@ -678,7 +696,8 @@ nochange() { # <card> <issue> <worktree> <brief>
   t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins") \
     || { ncblock "$c" "$n" "$wt" "review of the session's ${said%%:*} line: $t" "$kept"; return; }
   res=$(verdict "$wt.review")
-  record "$c" "$n" review "$res" "$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --argjson k "$(counts "$wt.review")" 'sub("\n+$"; "") as $r | $t + {reason:$r,counts:$k} + (if $res == "NO-GO" then {tail: $r} else {} end)')"
+  # The review line carries its bookSec (bookstamp(), lib/records.sh), as reviewlines() (lib/card.sh) writes it for a change's review.
+  record "$c" "$n" review "$res" "$(bookstamp "$(grep -Ev "$UNRECORDED" "$wt.review" | jq -cRs --arg res "$res" --argjson t "$t" --argjson k "$(counts "$wt.review")" 'sub("\n+$"; "") as $r | $t + {reason:$r,counts:$k} + (if $res == "NO-GO" then {tail: $r} else {} end)')")"
   case $res in
     GO) ;;
     NO-GO) t="main does not do what the issue asks"

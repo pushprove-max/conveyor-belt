@@ -1,0 +1,174 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: the section `# What the review will check` (willcheck(), lib/willcheck.sh) of the build session's
+# prompt (cardbuild(), lib/card.sh) and of the fix session's prompt (cardfix(), lib/card.sh).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/review.sh"
+
+# The clock each case pins (CONVEYOR_NOW): 2026-06-30T00:00:00Z, so a record's age does not hang on the host's clock.
+WCNOW=1782777600
+# wcrecs <file> <spec json>: review lines in $ST/<file>.jsonl, from <spec>, a list of [<card>, <days before WCNOW>,
+# <finding>, <how>]: how is "accepted" (on the judge's accepted list), "declined" (on its declined list), "unjudged" (a
+# [P<n>] line of the line's tail, with no judge record), "unruled" (that tail, with the record of a judge that failed:
+# no accepted list) or "reused" (that tail on a line that reuses an earlier review).
+wcrecs() {
+  jq -cn --argjson s "$2" --argjson now "$WCNOW" '$s[] | {card: .[0], issue: 7, step: "review", time: ($now - .[1] * 86400 | todate), result: "NO-GO"}
+    + ({n: 1, finding: .[2], reason: "real", cost: "none"} as $f
+      | if .[3] == "accepted" then {judge: {accepted: [$f]}} elif .[3] == "declined" then {judge: {accepted: [], declined: [$f]}}
+        elif .[3] == "reused" then {tail: .[2], reused: "2026-01-01T00:00:00Z"}
+        elif .[3] == "unruled" then {tail: .[2], judge: {failed: "no decision line", decided: 0}} else {tail: .[2]} end)' >> "$ST/$1.jsonl" \
+    || fail "the $1 records could not be written"
+}
+# wcarch <name> <spec json>: those review lines in the archive file <name>.jsonl.gz, as an archive run leaves them.
+wcarch() { mkdir -p "$ST/archive" && wcrecs "archive/$1" "$2" && gzip "$ST/archive/$1.jsonl" || fail "the archive file $1 could not be written"; }
+# wcissue <body> [<title>]: issue 7 with <body> (and <title>), as card() holds it.
+wcissue() { issue 7 2026-01-01 | jq -c --arg b "$1" --arg t "${2:-}" '.body = $b | if $t == "" then . else .title = $t end'; }
+# The section of <prompt>: its heading line to the next heading.
+wcsect() { awk '$0 == "# What the review will check" { s = 1; print; next } s && /^# / { exit } s' <<<"$1"; }
+
+# D1 and D2. Bugs: a finding the review accepted on a file the issue names, in the last 30 days, is not in the section:
+# one the judge accepted (cards.jsonl) or one of a review with no judge (retried.jsonl, a card given back by retry);
+# the newest is not first; one given on two review lines of a card is listed twice; one whose file is under a folder
+# the issue's path leaves out (conveyor/lib/a.sh for lib/a.sh, which main does not have) is missed; one on another
+# file whose path ends with the named one (conveyor/README.md for README.md, which main has) is listed; one of a
+# review whose judge failed (no
+# accepted list: the review's findings stand) is left out; one on a file the issue names only in its title (as a flaky
+# test issue does) is missed; one on a file with no extension (conveyor/tests/stubs/codex) is missed; one whose card
+# the archive run took out of the live records (two days after it ended), of the card records or the retried ones, is
+# missed. Or one is that must not be: older than 30 days, on another file, on a path whose last word is only a word
+# of the issue (codex), declined by the judge, or of a reused review (which repeats the review it reuses). An item is
+# not named under its kind (D1 and D4 under one test rule), its text is cut into the section in place of its number,
+# or a kind's rule is not the review prompt's own bullet.
+t_willcheckfiles() {
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$R/conveyor/lib" && echo a > "$R/conveyor/lib/a.sh" && echo r > "$R/README.md" && echo r > "$R/conveyor/README.md" \
+    && git -C "$R" add -f README.md conveyor/lib/a.sh conveyor/README.md && git -C "$R" commit -qm files || fail "main's files could not be committed"
+  wcrecs cards '[["c11", 0.05, "[P2] conveyor/README.md:3 Another README.", "accepted"],
+    ["c1", 4, "[P2] conveyor/lib/a.sh:12 The lock is read twice. Proof: an earlier round.", "accepted"],
+    ["c1", 3, "[P2] conveyor/lib/a.sh:12 The lock is read twice. Proof: run it. At conveyor/lib/a.sh:12: `x`", "accepted"],
+    ["c2", 40, "[P1] lib/a.sh:5 An old finding.", "accepted"], ["c3", 2, "[P2] lib/other.sh:1 Another file.", "accepted"],
+    ["c4", 1, "[P2] lib/a.sh:7 The judge declined it.", "declined"], ["c5", 1, "[P2] lib/a.sh:8 A reused review.", "reused"],
+    ["c8", 0.2, "[P2] lib/t.test.sh:4 Named in the title.", "accepted"], ["c10", 0.1, "[P2] tools/codex:2 A word is no path.", "accepted"]]'
+  wcrecs retried '[["c6", 1, "[P3] lib/a.sh:20 A stale name stays! It reads badly.", "unjudged"]]'
+  wcarch cards-2026-06 '[["c9", 3.5, "[P2] conveyor/tests/stubs/codex:19 The stub drops its exit code.", "accepted"]]'
+  wcarch retried-2026-06 '[["c7", 0.5, "[P1] lib/a.sh:30 A failed judge leaves it.", "unruled"]]'
+  ISSUE=$(wcissue $'Fix `lib/a.sh`, README.md and the codex stub, conveyor/tests/stubs/codex.\n\n## Done when\n- A test shows the lock is read once\n- The docs page says so\n- The lock is taken once\n- A test shows the flake is gone' \
+    'Flaky test: lib/t.test.sh fails at random') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"; printf "%s\n" "@@" "$REVIEWT"'
+  local out rv s
+  out=$(cat "$T/$CASE/run.out"); rv=${out#*$'\n@@\n'}; s=${out%%$'\n@@\n'*}
+  [ "$RC" = 0 ] && [ "$(head -n 2 <<<"$s")" = "# What the review will check
+The review holds each line of the issue's Done when (D1 is its first line) to the reviewer's rule for its kind, as the review prompt words it:" ] \
+    && [ "$(sed -n '3,5s/: .*//p' <<<"$s" | tr '\n' ' ')" = "- D1, D4 (test) - D2 (docs) - D3 (behaviour) " ] && [ "$(tail -n 6 <<<"$s")" = "Review findings accepted in the last 30 days on the files this issue names, newest first:
+- lib/t.test.sh:4 Named in the title.
+- lib/a.sh:30 A failed judge leaves it.
+- lib/a.sh:20 A stale name stays!
+- conveyor/lib/a.sh:12 The lock is read twice.
+- conveyor/tests/stubs/codex:19 The stub drops its exit code." ] \
+    || fail "the section of an issue naming lib/a.sh, README.md and conveyor/tests/stubs/codex, and lib/t.test.sh in its title (exit $RC), has not its 4 items under their 3 kinds and its 5 accepted findings (2 of the archive), newest first: $out"
+  # Each rule line is the review prompt's bullet for that kind, read from REVIEWT as the engine has it.
+  grep -qxF -- "- every test the change adds$(sed -n 's/^- every test the change adds//p' <<<"$rv")" <<<"$(sed -n 's/^- D1, D4 (test): /- /p' <<<"$s")" \
+    && grep -qF "D3 (behaviour): wrong results, edge cases, failure paths and callers the change breaks. Trace each changed branch in the diff" <<<"$s" \
+    && grep -qF "D2 (docs): a changed behaviour with no test, a test that cannot fail, and comments, rule text or docs the change leaves untrue." <<<"$s" \
+    || fail "the rules of the section are not the review prompt's bullets for test, behaviour and docs: $s"
+}
+
+# The archive run (archiverun(), lib/archive.sh), which the loop runs while card workers build, moves a finished card's
+# lines from the live records to the archive. What must stay true: a finding is in one of willcheck()'s reads, before
+# the move or after it. Bug: willcheck() read the archive, the run moved the card, then willcheck() read the live
+# records, and the card's accepted finding was in neither read. The case stops willcheck() after its archive reads,
+# starts the real archive run, and lets willcheck() go on once that run holds the archive's lock, or waits for it.
+t_willcheckmove() {
+  setup "[$(issue 7 2026-01-01)]"
+  jq -cn --arg t "$(jq -rn 'now - 3 * 86400 | todate')" '{card: "c1", issue: 7, time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"} as $b
+    | ($b + {step: "picked"}), ($b + {step: "review", result: "NO-GO", judge: {accepted: [{n: 1, finding: "[P2] lib/a.sh:3 A moved finding.", reason: "real", cost: "none"}]}}),
+      ($b + {step: "closed", reason: "shut by the owner"})' > "$ST/cards.jsonl" || fail "the card records could not be written"
+  ISSUE=$(wcissue 'Fix `lib/a.sh`.') fx_in 'export CONVEYOR_NOW=$EPOCHSECONDS; eval "wcold_$(declare -f archsince)"
+    archsince() { wcold_archsince "$@" || return; [ "$1" != retried ] || { ev_signal read && ev_wait go; }; }
+    willcheck c1-7 "$ISSUE" > "$T/$CASE/wc" & w=$!
+    ev_wait read || exit 3
+    ( flock() { if [ "$1" != 5 ]; then command flock "$@"; elif command flock -n 5; then echo got > "$T/$CASE/lock"; ev_signal lock
+        else echo waits > "$T/$CASE/lock"; ev_signal lock; command flock 5; fi; }; archiverun ) & a=$!
+    ev_wait lock || exit 3; [ "$(cat "$T/$CASE/lock")" != got ] || wait "$a"
+    ev_signal go; wait "$w"; echo "wc $?"; wait "$a"; echo "archive $?"'
+  grep -qx 'wc 0' "$T/$CASE/run.out" && grep -qx 'archive 0' "$T/$CASE/run.out" && grep -qx -- '- lib/a.sh:3 A moved finding.' "$T/$CASE/wc" && ! grep -q '"c1"' "$ST/cards.jsonl" \
+    && [ -n "$(gzip -dc "$ST"/archive/cards-*.jsonl.gz 2>/dev/null | grep '"review"')" ] \
+    || fail "the section willcheck() made while the archive run moved card c1 (lock: $(cat "$T/$CASE/lock" 2>/dev/null)) has not its finding lib/a.sh:3, or the run did not move it: $(cat "$T/$CASE/run.out") @@ $(cat "$T/$CASE/wc" 2>/dev/null) @@ $(cat "$ST/cards.jsonl")"
+}
+
+# D3. Bugs: 20 matching findings make the section 2,000 characters or more, or more than 5 findings are listed, or
+# the ones kept are not the newest. With the 6 items of a split slice and a fix's own 2 long findings, the section
+# passes 2,000, or the own findings are not first: the characters cut first; with no item, the count of 5. A fix
+# whose own review gave 6 findings loses one to the count of 5, which counts the older findings alone.
+t_willcheckcut() {
+  setup "[$(issue 7 2026-01-01)]"
+  local p=lib/a-folder-with-a-long-name-for-the-limit/a-second-folder/a.sh
+  wcrecs cards "$(jq -cn --arg p "$p" '[range(20) as $i | ["c\($i)", ($i + 1), "[P2] \($p):\($i) Finding \($i) \("word " * 60). Proof: x", "accepted"]]')"
+  local long; long=$(for k in item test docs item item item; do printf -- '- %s\n' "$(printf "$k %.0s" $(seq 1 55))"; done)
+  local own; own=$(jq -cn '{line: "[P1] lib/own.sh:3 Own finding one \("word " * 60). Proof: x"}, {line: "[P2] lib/own.sh:9 Own finding two \("word " * 60)."}')
+  local six; six=$(jq -cn 'range(6) as $i | {line: "[P2] lib/own.sh:\($i) Own short finding \($i)."}')
+  ISSUE=$(wcissue "Fix \`$p\`."$'\n\n## Done when\n'"$long") \
+    fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE" '"${own@Q}"'; echo "@@"; I=$(jq -c --arg b "Fix '"$p"'." ".body = \$b" <<<"$ISSUE")
+      willcheck c1-7 "$I"; echo "@@"; willcheck c1-7 "$I" '"${six@Q}"
+  local out a b c k
+  out=$(cat "$T/$CASE/run.out"); a=${out%%$'\n@@\n'*}; b=${out#*$'\n@@\n'}; c=${b#*$'\n@@\n'}; b=${b%%$'\n@@\n'*}; k=$(grep -c "^- $p:" <<<"$a")
+  # The 3 kinds' rules, the 2 own findings and the newest that fit after them: fewer than 5 in all, as the next (a
+  # line as long as the first of them) would take the section past 2,000.
+  [ "$RC" = 0 ] && [ "${#a}" -lt 2000 ] && [ "$(grep -c '^- D' <<<"$a")" = 3 ] && [ "$k" -ge 1 ] && [ "$k" -lt 3 ] \
+    && [ "$(grep -o '^- [^ ]*:[0-9]*' <<<"$a" | tr '\n' ' ')" = "- lib/own.sh:3 - lib/own.sh:9 $(for ((i = 0; i < k; i++)); do printf -- '- %s:%s ' "$p" "$i"; done)" ] \
+    && [ $(( ${#a} + 1 + $(grep -m 1 "^- $p:0 " <<<"$a" | tr -d '\n' | wc -c) )) -ge 2000 ] \
+    || fail "the section of a fix on an issue with 6 items, 2 own findings and 20 findings is ${#a} characters, or does not keep its own and the newest that fit (exit $RC): $a"
+  [ "${#b}" -lt 2000 ] && [ "$(grep -c "^- $p:" <<<"$b")" = 5 ] && [ "$(grep -o '^- [^ ]*:[0-9]*' <<<"$b" | tr '\n' ' ')" = "$(for i in 0 1 2 3 4; do printf -- '- %s:%s ' "$p" "$i"; done)" ] \
+    || fail "the section of an issue with no item and 20 findings is ${#b} characters, or does not list the newest 5: $b"
+  [ "${#c}" -lt 2000 ] && [ "$(grep -o '^- lib/own.sh:[0-9]*' <<<"$c" | tr '\n' ' ')" = "$(for i in 0 1 2 3 4 5; do printf -- '- lib/own.sh:%s ' "$i"; done)" ] \
+    && [ "$(sed -n 2p <<<"$c" | cut -c1-20)" = "This review's findin" ] && [ "$(grep -c "^- $p:" <<<"$c")" -ge 1 ] \
+    || fail "the section of a fix whose review gave 6 short findings does not list all 6 first, then older ones, under 2,000 characters: $c"
+}
+
+# Bug: a card with no Done-when item and no matching finding gets a section (a heading with nothing under it). D2: a
+# finding on lib/a.sh older than 30 days, with no newer one that the count of 5 would keep in its place, is listed.
+t_willchecknone() {
+  setup "[$(issue 7 2026-01-01)]"
+  wcrecs cards '[["c1", 1, "[P2] lib/other.sh:3 Another file.", "accepted"], ["c2", 31, "[P2] lib/a.sh:5 An old finding.", "accepted"]]'
+  ISSUE=$(wcissue 'Fix `lib/a.sh`.') fx_in 'export CONVEYOR_NOW='"$WCNOW"'; willcheck c1-7 "$ISSUE"; echo "rc $?"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "rc 0" ] \
+    || fail "willcheck() on an issue with no Done-when item and no finding of the last 30 days on lib/a.sh (one of 31 days ago) printed more than nothing, or failed (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# The build session's prompt, as cardbuild() gives it, has the section; the card's prompt (sprompt), as brief() makes
+# it, has none. Bug: the section was in the brief, so it was in sprompt, which the review, the judge, the review of a
+# card that changed nothing (nochange(), lib/followups.sh) and the other sessions read too; and a cut that took it out
+# of sprompt for them took the line after it (the approved mockup's) with it.
+t_willcheckbuild() {
+  setup "[$(issue 7 2026-01-01)]"
+  wcrecs cards '[["c1", 1, "[P2] lib/a.sh:3 An earlier finding.", "accepted"]]'
+  ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'
+    c=c1-7 n=7 br="" mode="" from="" fin="" sf="" wt=$FXWT issue=$ISSUE; sprompt=$(brief c1-7 "$ISSUE" header) || exit 3
+    began() { :; }; block() { echo "block: $4"; }; buildsession() { printf "%s\n" "$4" > "$T/$CASE/build.p"; return 1; }
+    cardbuild; printf "%s\n" "$sprompt" > "$T/$CASE/sprompt"'
+  local s; s=$(wcsect "$(cat "$T/$CASE/build.p" 2>/dev/null)")
+  [ "$(grep -c '^# What the review will check$' "$T/$CASE/build.p" 2>/dev/null)" = 1 ] && grep -qx -- '- lib/a.sh:3 An earlier finding.' <<<"$s" \
+    && grep -q '^- D1 (behaviour): ' <<<"$s" && grep -qx '# Card record' "$T/$CASE/sprompt" && ! grep -q 'What the review will check' "$T/$CASE/sprompt" \
+    || fail "the build prompt cardbuild() gave has not one section with D1 and lib/a.sh:3, or the card prompt has it too (exit $RC): $(cat "$T/$CASE/build.p" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
+}
+
+# The fix session's prompt, as cardfix() gives it to session(): its section lists this review's findings first, then
+# the accepted findings of the last 30 days, after the card's prompt. Bugs: the fix gets no section, or this review's
+# findings come after the older ones, or once more among them.
+t_willcheckfix() {
+  ckpt after_nogo
+  # c2's finding is the review's own a.txt:2, on a file the issue names: listed once, first (no copy among the older ones).
+  wcrecs cards '[["c3", 2, "[P2] lib/bb.txt:1 An earlier finding.", "accepted"], ["c2", 1, "[P2] a.txt:2 the second line is not the one the issue asks for", "accepted"]]'
+  afterrun "$(wcissue $'Fix `lib/bb.txt` and `a.txt`.\n\n## Done when\n- The second line is right')" "export CONVEYOR_NOW=$WCNOW" \
+    'c=c7 n=7 rline="" fixed=0 br=""; sprompt=$'"'"'Conveyor card c7.\n\n# Rules\nthe rules'"'"'
+    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; }; checked() { :; }; cardfix'
+  local s; s=$(wcsect "$(cat "$T/$CASE/fix" 2>/dev/null)")
+  [ "$(grep -c '^# What the review will check$' "$T/$CASE/fix" 2>/dev/null)" = 1 ] && grep -q '^the rules$' "$T/$CASE/fix" \
+    && [ "$(tail -n 3 <<<"$s")" = "This review's findings first, then review findings accepted in the last 30 days on the files this issue names, newest first:
+- a.txt:2 the second line is not the one the issue asks for
+- lib/bb.txt:1 An earlier finding." ] \
+    || fail "the fix prompt cardfix() gave after the NO-GO on a.txt:2 has not one section, with that finding first and lib/bb.txt:1 after it: $(cat "$T/$CASE/fix" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}

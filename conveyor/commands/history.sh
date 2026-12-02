@@ -3,7 +3,8 @@
 # lib/snapshot.sh); `conveyor.sh history test <test file>`: the older runs and test edits of one test file, which the
 # snapshot leaves out (testolder(), lib/testfiles.sh); `conveyor.sh history donewhen <card id>`: a card's last
 # Done-when check item by item, which the snapshot leaves out too (dwdetail(), lib/donewhen.sh); `conveyor.sh history
-# excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree (exdetail(), lib/donewhen.sh);
+# excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree, and its step starts with
+# their reloadSec (exdetail(), lib/donewhen.sh);
 # `conveyor.sh history reviews <card id>`: its reviews' findings, as the judge sorted them, and answers (revdetail(), lib/donewhen.sh);
 # `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
 # (tadebugdetail(), lib/testdebug.sh); `conveyor.sh history misses [<card id>]`: the prompt-cache misses of a card's

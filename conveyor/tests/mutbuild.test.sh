@@ -113,6 +113,22 @@ t_mutresumeask() {
     || fail "the build's 2 resumes that each asked the owner, given the tokens of every session so far ($one each; mutsession c7 7 on step build, seat builder; exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# The step's time adds up each session's: a build of 60 seconds that the check resumes twice, for 10 seconds and then
+# for a session that read no time, gives fields of sec 70, which the Board shows as the build's time; a fold of two
+# tries that read no time adds no sec. Bug it catches: the fold (BOTHTRIES, lib/review.sh) kept the last resume's sec
+# alone (10), so the build line dropped the 60 seconds of the build.
+t_mutresumesec() {
+  mbsetup build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && cp "$STUB/weak" "$w/w.test.sh" || exit 3
+    session() { if [ -e "$STUB/resumed" ]; then echo "{\"ok\":true}"; else : > "$STUB/resumed"; echo "{\"ok\":true,\"sec\":10}"; fi; }
+    t=$(mutsession c7 7 "$w" "the brief" build builder "{\"ok\":true,\"sec\":60}") || exit 4
+    echo "R $(jq -c "[.sec, .mutationResumes]" <<<"$t")"
+    echo "R $(jq -c --argjson f "{\"spent\":{}}" "$BOTHTRIES | has(\"sec\")" <<<"{}")"'
+  [ "$RC" = 0 ] && [ "$(sed -n 's/^R //p' "$T/$CASE/run.out")" = $'[70,2]\nfalse' ] \
+    || fail "mutsession c7 7 on step build of a 60-second build {\"ok\":true,\"sec\":60} resumed for 10 seconds, then with no sec, is not sec 70 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Stand-ins around a card's stage, for the t_mutcard* cases: session() keeps its prompt in $STUB/sessprompt and prints
 # fields; mutsession() keeps its prompt in $STUB/mutprompt and its step, seat and fields in $STUB/mutargs, and prints
 # the fields with mutationResumes 2, or fails with "resume broke" once $STUB/mutfail is there; checked() and block()

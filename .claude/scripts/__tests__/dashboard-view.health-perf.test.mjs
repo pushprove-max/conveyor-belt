@@ -68,6 +68,24 @@ test('Health Performance: Status | Performance | Machine tuning; ranges, Pause, 
     [['cpu', true], ['mem', true], ['disk', true], ['ai', true], ['cache', true], ['slots', true]], 'each tile draws a sparkline line, not an empty SVG');
 });
 
+// Bug: on 1 hour, 24 hours and 7 days, which are read once, the AI Provider Speed, Cache & Context and Hooks & Test
+// Slots sparklines drew only the one reading got, so their SVGs stayed blank; they draw the reply's series.
+test('Health Performance: on 1 hour, 24 hours and 7 days the AI, cache and hook sparklines draw the series, read once', async () => {
+  const sp = (t, tok, hit, ms) => ({ t, ai: { claude: { sessions: 1, outputTokPerSec: tok, cacheHitPct: hit } }, pipeline: { hookMs: ms } });
+  const series = { stepSec: 60, points: [sp(60, 40, 80, 20), sp(120, 50, 85, 30), sp(180, 45, 90, 25)] };
+  const w = page(Object.fromEntries(['5m', '1h', '24h', '7d'].map((r) => [`perf?range=${r}`, reply(PERF(r, { series }))])));
+  await click(tab(w, 'Health', 'Performance'));
+  for (const [r, said] of [['1h', '1 hour'], ['24h', '24 hours'], ['7d', '7 days']]) {
+    await click(tab(w, 'Time range', said));
+    assert.equal(asks(w).filter((a) => a === `perf?range=${r}`).length, 1, `${said} is read once`);
+    for (const [key, vals] of [['ai', '40, 50, 45'], ['cache', '80, 85, 90'], ['slots', '20, 30, 25']]) {
+      const svg = tile(w, key).querySelector('svg.spark');
+      assert.ok(svg.querySelector('path.spark-line'), `${said}: the ${key} sparkline draws a line, not an empty SVG`);
+      assert.match(svg.getAttribute('aria-label'), new RegExp(`: ${vals}$`), `${said}: the ${key} sparkline draws the series' readings`);
+    }
+  }
+});
+
 // Bugs: Live read on after the owner left the tab, paused, or hid the page (a read already waiting ran all the same),
 // or did not start again when they came back; Live waited 2.5 s after each reply, so with the 1 s host sample the
 // reads were 3.5 s apart.

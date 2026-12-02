@@ -636,7 +636,7 @@ the Rules tab, with the same name and the rules of that group:
 3. **Models**: Builder, Reviewer, Judge, Account, Review account and Serena.
 4. **Limits**: Cards at once, Lanes, Pause at the weekly Claude limit, Test files at once, Release suite mode, Release
    suite runs on, Stop a card's tests at the first failure, Only the Test step runs tests, Run the Test step (the rule
-   Skip the Test step) and Test step.
+   Skip the Test step), Test step and Mutation checks.
 5. **Done without asking**: the rules of Done without asking, the switches of Cards with no GitHub issue and
    Flaky-test issues start held.
 6. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
@@ -795,6 +795,13 @@ one control, and the value in force is the selected part.
    **Run the Test step** is Off, the **On** button of **Only the Test step runs tests** is off. Hold the pointer on such a
    button to see the reason. A project whose Conveyor does not have the rule shows the row with no choice selected and
    both buttons off, with "needs a newer Conveyor".
+   **Mutation checks** sets the rule Mutation checks
+   ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer** or
+   **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
+   **Off**, the row also shows the minimum score: **50%**, **60%**, **70%**, **80%** or **90%**, and the project's own
+   minimum when it is another. A click sends `conveyor.sh control rules mutwhen=<off|test|build|both>` or
+   `conveyor.sh control rules mutmin=<1-100>`, and Undo puts the last setting back. A project whose Conveyor does not
+   have the rule shows no row.
    **Reserved cores**
    shows the cores that card work does not use. You set them in the host file
    ([Reserved cores](configuration.md#cores-kept-for-you)). The row also links to the Tests page, which holds the test
@@ -970,7 +977,10 @@ changes" beside them. **Save** sends each seat that changed, and no other. **Can
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
-card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
+card shows its seats in one list ([Settings for one card](#settings-for-one-card)). Under its figures, the **Cost** panel shows how
+many cards landed in the last 7 days after 1, 2, 3 or more reviews. Then it shows "First review GO: 50% of 4 reviewed cards that
+landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not
+show. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
@@ -1213,7 +1223,9 @@ comments, and no new issue is filed for that area. A case whose every failed run
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes alone, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full
-test suite** runs the suite and pushes nothing. A project with no `test.full` shows both buttons greyed
+test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
+test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
+its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
@@ -1514,7 +1526,8 @@ a member. When the map is off, when `test.map` names a map that your project kee
 
 The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
 seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
-full-suite run timed yet." Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
+full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited
+<time> for card test runs to get a test slot" below it. Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
 that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.
@@ -2066,8 +2079,10 @@ never $0.
 
 The Self-heals tab shows the Self-heals list ([Harm or self-heals](cards.md#harm-or-self-heals)): real findings
 whose failure heals by itself. A card waits longer, a step runs again, or text is wrong until the next turn. Conveyor
-does not build them one by one. A batch card fixes the entries of an area together. With no entry, the tab says what
-the list is for.
+does not build them one by one. A batch card fixes the entries of an area together. The list also keeps real bugs
+that wait for you, with the kind harm: for example, a review finding that names one of the pack's `pipelineFiles`
+comes here and gets no follow-up card, except a finding of a release fix card or one that review-land files ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
+With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
   days unseen". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of

@@ -13,11 +13,12 @@
 # Bug: a Codex review the model API refused (429 at every try) was run again once only, as one without a verdict is,
 # and marked no API error, so the queue went on into the outage. It runs under apitries() as a Claude review does.
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which judgemarks() and excerpts() read a LIMIT CONFLICT finding through
+. "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # excerpts() and proofline(), which judgefindings() and judgemarks() read
 # A review that ends with no verdict (a non-zero exit, a timeout included, or an answer without one clear verdict) is
 # most often a passing fault of the reviewer's network: the same review runs once more, after REVIEW_PAUSE, before the
 # card blocks. The failed attempt is no review line of its own (the Board counts review lines as review rounds): it is
-# firstTry, {reason, spent}, on the line after it, the review's or the blocked one's spent, whose tokens and usage hold
-# both attempts' (when the usage of one is unknown or only part of it, or the seat's model changed between them, unread
+# firstTry, {reason, spent}, on the line after it, the review's or the blocked one's spent, whose sec, tokens and usage
+# hold both attempts' (when the usage of one is unknown or only part of it, or the seat's model changed between them, unread
 # says so: the step is priced as an estimate, from the tokens counted, never as exact). The usage counted is kept: one
 # attempt's alone when the other's is unknown, and that of an attempt on another model, or one that named other models
 # that ran it, in alsoUsed ([{model, usage, stats}], stats the models that attempt said ran it, when it said: TRYFOLD,
@@ -28,7 +29,7 @@
 # first's is in firstTry. A review that answered, GO or NO-GO, never runs again.
 # A review's record with its failed first attempt $f ({reason, spent}) folded in, as reviewed() and stopped() write it.
 BOTHTRIES="$TRYFOLD"'
-  . + {firstTry: $f} | keepfirst($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
+  . + {firstTry: $f} | (if ($f.spent.sec | type) == "number" then .sec = ((.sec | numbers) // 0) + $f.spent.sec else . end) | keepfirst($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
   | if $f.spent.model != null and $f.spent.model != .model then .unread //= otherwhy($f.spent; "the first attempt")
       | if ($f.spent.usage | type) == "object" then .alsoUsed += [also($f.spent)] else . end
     elif (.usage | type) == "object" and ($f.spent.usage | type) == "object" then fold($f.spent)
@@ -203,7 +204,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 # The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
 # the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
-# itself), opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
+# itself), opened once and read from that open file, whose path must resolve in the worktree and which must itself be a regular file of the worktree (its device and inode, read from the open file itself with `stat -` as macOS's /dev/fd/N gives another device, found there by a walk that follows no link: a compare by path follows links again and can be raced). Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
 noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   local p a='' fd='' k
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
@@ -213,7 +214,7 @@ noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
     || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
-  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && k=$(stat -L -c '%d %i' "/dev/fd/$fd") && [ "${k% *}" = "$(stat -c %d "$1/")" ] && [ -n "$(find "$1/" -xdev -inum "${k#* }" -type f -print -quit 2>/dev/null)" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
+  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && k=$(stat -c '%d %i' - <&"$fd") && [ "${k% *}" = "$(stat -c %d "$1/")" ] && [ -n "$(find "$1/" -xdev -inum "${k#* }" -type f -print -quit 2>/dev/null)" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
@@ -240,6 +241,7 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   sec=$SECONDS
   (ocrun "$1" "$4" "$5" <<<"$p"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  ocidkeep "$1" "$1.events" # its session, kept (--archived) as a build's is, for tidy() to delete (ocpurge(), lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$OCREVIEWREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e objects <<<"$f" >/dev/null 2>&1 || f=$(jq -cn --arg m "$4" --arg e "$5" --argjson s "$sec" '{model: $m, effort: $e, sec: $s, unread: "the review output could not be read"}')
@@ -248,9 +250,10 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
   else
-    # Its error events say why it ended (a provider's refusal, a model it does not know); its stderr, what else it said.
-    kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"$'\n'"$( { jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "error")
-      | .error | (.data.message? // .message? // .name? // tostring) | strings] | .[-5:][]' "$1.events" 2>/dev/null; tail -n 60 "$1.err"; } )"
+    # Its error events and stderr say why it ended (a provider's refusal, a model it does not know), and are kept with
+    # the card (reviewkeep()): the reason names the events file, as a failed Codex review's does, and holds none of
+    # their words, as a provider can echo a credential in them and a blocked card's reason goes to a GitHub comment.
+    kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"
     jq -Rrn "$OPENCODEANSWER" "$1.events" > "$1.review.new" 2>/dev/null
     [ "$(verdict "$1.review.new")" != none ] || no=2; fi
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()).
@@ -474,55 +477,6 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
            kind: ([$always[] | select(. as $k | $l | gsub("\\s*\\[E[0-9]+\\]"; "") | test("^\\[P[0-3]\\]\\[" + ($k | rx) + "\\]"; "i"))] | first)})'
 }
-# The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
-# review read after the card's worktree is gone (history excerpts); a finding the judge declined (a DECLINED: line),
-# found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first file:line or file:a-b,
-# a `LIMIT CONFLICT:` one its first after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
-# of the worktree's HEAD (side "old"); and, for a review that follows a fix round, the tree before that fix (side
-# "fix", the second argument). An older tree's lines are kept when no tree before it kept the cited first line, or
-# when the cited lines, read as that tree's, take in lines the staged tree no longer has (git diff -U0 of that tree and
-# the staged one): a citation of a line the change, or the fix, deleted keeps that line, beside the staged one when
-# the staged file has a line at that number. A path that is not one in the repository (it starts with /, or has a . or
-# .. part) gives nothing, as does a line that no tree has. Bounded: EXCERPTS excerpts, EXCERPTLINES cited lines each (with
-# the fourth argument, that many lines more before and after them, from the first line that exists), each
-# line cut to 300 characters. Prints a JSON array, [{at (the file and line as cited), side, from (the first line),
-# lines}]; which review kept it is its line's (exdetail(), lib/donewhen.sh).
-EXCERPTS=20 EXCERPTLINES=20
-excerpts() { # <worktree> [<the tree before the fix round the review follows> [<the findings file, <worktree>.review when not given> [<lines kept before and after the cited ones, 0 when not given>]]]]
-  local new old fix=${2:-} p a b at side t got del kept ra rb c=${4:-0} out='[]'
-  new=$(git -C "$1" write-tree 2>/dev/null) || { echo '[]'; return 0; }
-  old=$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)
-  while IFS=$'\t' read -r p a b; do
-    [ "$(jq length <<<"$out")" -lt "$EXCERPTS" ] || break
-    [[ $p =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$ ]] && [[ /$p/ != */../* && /$p/ != */./* ]] || continue
-    at=$p:$a; [ -z "$b" ] || at+=-$b
-    a=$((10#$a)); [ -n "$b" ] && b=$((10#$b)) && [ "$b" -ge "$a" ] || b=$a # 10#: a line cited as 08 is not octal
-    [ "$a" -ge 1 ] || continue
-    [ $((b - a)) -lt "$EXCERPTLINES" ] || b=$((a + EXCERPTLINES - 1))
-    kept=0
-    for side in new old fix; do
-      case $side in new) t=$new ;; old) t=$old ;; fix) t=$fix ;; esac
-      [ -n "$t" ] && [ "$(git -C "$1" cat-file -t "$t:$p" 2>/dev/null)" = blob ] || continue
-      if [ "$side" != new ] && [ "$kept" = 1 ]; then
-        # del: the cited lines, read as this tree's, take in a line the staged tree no longer has (a hunk's old side,
-        # -<start>[,<count>]).
-        del=$(git -C "$1" diff --no-ext-diff --no-color --no-renames -U0 "$t" "$new" -- "$p" 2>/dev/null | awk -v a="$a" -v b="$b" '
-          /^@@ -/ { split(substr($2, 2), r, ","); n = (2 in r) ? r[2] + 0 : 1; if (n > 0 && r[1] <= b && r[1] + n - 1 >= a) d = 1 }
-          END { print d + 0 }')
-        [ "$del" = 1 ] || continue
-      fi
-      # awk reads to the end: one that stopped early would end git with SIGPIPE, which pipefail reads as a failure.
-      ra=$((a > c ? a - c : 1)); rb=$((b + c))
-      got=$(git -C "$1" cat-file blob "$t:$p" | awk -v a="$ra" -v b="$rb" 'NR >= a && NR <= b' | jq -Rnc '[inputs | .[0:300]]') || got='[]'
-      # kept only when the lines take in the cited first line: lines near it alone leave an older tree's line to read.
-      [ "$got" = '[]' ] || [ "$(jq length <<<"$out")" -ge "$EXCERPTS" ] \
-        || { [ "$(jq length <<<"$got")" -le $((a - ra)) ] || kept=1; out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); }
-    done
-  done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
-    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
-      | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")] | @tsv' | awk '!seen[$0]++')
-  printf '%s\n' "$out"
-}
 # One judge call, read-only as a review is (claudereview(), codexreview(), opencodereview(), antigravityreview()): its answer in
 # <worktree>.judge. Prints its fields as one JSON object, {model, effort, sec} and, when they can be read, tokens,
 # usage and stats (turns, tool calls by name, models, as the review's line has them), and unread (why) when the usage
@@ -561,6 +515,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     p=$2$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
     (ocrun "$1" "$model" "$effort" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+    ocidkeep "$1" "$1.judge.events" # its session, for tidy() to delete, as the review's (opencodereview())
     [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "$model" '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [$m] else . end | del(.[] | nulls)' 2>/dev/null)
@@ -580,8 +535,10 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
   fi
   [ -n "$f" ] || f=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s}')
   [ $rc = 0 ] && [ -s "$1.judge" ] && { printf '%s\n' "$f"; return 0; }
-  # Its login failed and the proxy is the reviewer's fallback: asked again at once through the proxy.
-  ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" || { PROXY_NOW=1 judgecall "$@"; return; }
+  # Its login failed and the proxy is the reviewer's fallback: asked again at once through the proxy. Its sec counts
+  # the failed call too, so the step's time outside the calls (bookSec) does not hold it.
+  ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" \
+    || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; jq -c --argjson s "$sec" '.sec = ((.sec // 0) + $s)' <<<"$f" 2>/dev/null || printf '%s\n' "$f"; return $rc; }
   jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r}' <<<"$f"; return 1
 }
 # The judge's message from its findings on (judged()): the whole staged change when it is under JUDGEDIFFLINES lines, then

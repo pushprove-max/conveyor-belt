@@ -73,6 +73,7 @@ t_mergeturnrefuse() {
 # Bug (#1148): a card ready to land while another card has the landing turn landed, or waited saying nothing. c8-8 at
 # its land step waits (landwait()) while c7-7 has the turn: its land step's start line is marked waitFor: turn, its
 # live record names c7-7, the Board's step line says it waits on #7, and it is idle; once the turn ends it goes on.
+# Bug it catches too: that start line, written by landwait() and not began() with no reload, carried no reloadSec 0.
 t_mergeturnwait() {
   local s
   setup '[]'; mkdir -p "$T/$CASE/cards"
@@ -87,7 +88,8 @@ t_mergeturnwait() {
     || { rm -f "$T/$CASE/cards/land.turn"; fail "the Board's step line does not say the card waits on #7: $(jq -c '[.belt[] | {issue, step, waitsOn, live}]' <<<"$s")"; }
   rm -f "$T/$CASE/cards/land.turn"; wait "$p"
   grep -qx waited "$T/$CASE/run.out" && [ ! -e "$T/$CASE/cards/c8-8.live" ] && [ ! -e "$T/$CASE/cards/c8-8.idle" ] \
-    && [ "$(st 'select(.card == "c8-8" and .step == "start") | .waitFor')" = turn ] || fail "the wait did not end with the turn, or left its marks: $(cat "$T/$CASE/run.out")"
+    && [ "$(st 'select(.card == "c8-8" and .step == "start") | "\(.waitFor) \(.reloadSec | tojson)"')" = 'turn 0' ] \
+    || fail "the wait did not end with the turn, or left its marks: $(cat "$T/$CASE/run.out")"
   # Bug it catches: stop (halt(), lib/run.sh) left a card in that wait to land after the stop. Nothing of its landing
   # has begun there, as in a wait for a release run, so it is stopped.
   sleep 60 & p=$! # sleep: a stand-in for the card's process, until it is killed

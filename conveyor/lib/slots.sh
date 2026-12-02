@@ -123,16 +123,17 @@ slot_pool() {
 # A run with a slot budget of its own (CONVEYOR_TEST_BUDGET, <permits>:<tag>:<pool folder>; the Board's full test run,
 # fullrun() in lib/fulltest.sh, with the control record's suiteAtOnce less its home slot) takes its permits the same
 # way, from $SLOT_DIR/budget/<tag>, in place of a session's: its files and their case workers then hold at most its home
-# slot and <permits> slots of the pool at once. A run on another pool (a test's own, named by CONVEYOR_TEST_POOL) is
+# slot and <permits> slots of the pool at once. SLOT_TAG is its <tag>, which its asks carry (slot_ask), empty for a run
+# with no budget. A run on another pool (a test's own, named by CONVEYOR_TEST_POOL) is
 # not held to it. Any other value of it is refused, and no test takes a slot.
 SLOT_LIB=.; [[ ${BASH_SOURCE[0]} != */* ]] || SLOT_LIB=${BASH_SOURCE[0]%/*}; [[ $SLOT_LIB == /* ]] || SLOT_LIB=$PWD/$SLOT_LIB
 slot_session() {
   local n i
-  SLOT_CAP=''; SLOT_CAPN=0; SLOT_CAPFD=''
+  SLOT_CAP=''; SLOT_CAPN=0; SLOT_CAPFD=''; SLOT_TAG=''
   if [ -n "${CONVEYOR_TEST_BUDGET+set}" ] && { [[ $CONVEYOR_TEST_BUDGET =~ ^(0|[1-9][0-9]{0,5}):([A-Za-z0-9._-]+):(/.*)$ ]] \
       || { echo "conveyor: CONVEYOR_TEST_BUDGET is '$CONVEYOR_TEST_BUDGET', not <permits>:<tag>:<pool folder> (a whole number, then letters, digits, dots, dashes or underscores, then a full path): no test can take a slot" >&2; return 1; }; } \
     && [ "${BASH_REMATCH[3]}" = "$SLOT_DIR" ]; then
-    n=${BASH_REMATCH[1]} SLOT_CAP=$SLOT_DIR/budget/${BASH_REMATCH[2]}
+    n=${BASH_REMATCH[1]} SLOT_CAP=$SLOT_DIR/budget/${BASH_REMATCH[2]} SLOT_TAG=${BASH_REMATCH[2]}
   elif [ -n "${CONVEYOR_CARD:-}" ]; then
     n=$(bash "$SLOT_LIB/pack.sh" get tunables.sessionTestSlots 2>/dev/null) && [[ $n =~ ^[1-9][0-9]{0,5}$ ]] || n=2
     SLOT_CAP=$SLOT_DIR/session/${CONVEYOR_CARD//[!A-Za-z0-9._-]/_}
@@ -237,16 +238,37 @@ slot_first() {
 # a file of $SLOT_DIR/asks that the run (tests()) holds an flock on from before it waits for its slot until it ends.
 # It is made as a push's claim is (slot_first): under a hidden name, locked, then given its number, so no one sees it
 # unlocked. An ask no process holds (its run was killed) counts for nothing, and the next ask drops it. SLOT_ASK is
-# the descriptor that holds it, empty when none was made.
+# the descriptor that holds it, empty when none was made. Its first line, written before it is given its number, is
+# `tag<TAB><the run's SLOT_TAG>` (slot_session: empty for a run with no budget); a second line `served` follows once
+# the run holds its slot (slot_served). The Board's full run gives way to an ask not served (slot_askwaits).
 slot_ask() {
   local d=$SLOT_DIR/asks f
   SLOT_ASK=''
-  { mkdir -p "$d" && exec {SLOT_ASK}>>"$d/.$BASHPID" && flock "$SLOT_ASK" && mv -f "$d/.$BASHPID" "$d/$BASHPID"; } 2>/dev/null \
+  { mkdir -p "$d" && exec {SLOT_ASK}>"$d/.$BASHPID" && flock "$SLOT_ASK" && printf 'tag\t%s\n' "${SLOT_TAG:-}" >&"$SLOT_ASK" \
+      && mv -f "$d/.$BASHPID" "$d/$BASHPID"; } 2>/dev/null \
     || { [ -z "$SLOT_ASK" ] || exec {SLOT_ASK}>&-; SLOT_ASK=''; rm -f "$d/.$BASHPID"; return 1; }
   SLOT_ASKF=$d/$BASHPID
   for f in "$d"/[0-9]*; do [ "$f" = "$SLOT_ASKF" ] || slot_held "$f" || rm -f "$f"; done
 }
+slot_served() { [ -z "${SLOT_ASK:-}" ] || { echo served >&"$SLOT_ASK"; } 2>/dev/null || :; }
 slot_unask() { [ -z "${SLOT_ASK:-}" ] || { rm -f "$SLOT_ASKF"; exec {SLOT_ASK}>&-; SLOT_ASK=''; }; }
+# True when a test run of the machine asks for a slot and has none yet (an ask held with no `served` line: slot_ask)
+# and its ask's tag is not <tag> (a run's own asks: the Board's full run's tests() and fullalone() carry its SLOT_TAG).
+# Before each file it starts, that run waits while one does (.conveyor/test-full.sh giveway). An ask held in any other
+# shape (no tag line: an engine's from before it) is named on stderr with its line, and counts as one that waits: its
+# run ends in time, and a run that gives way to it costs only that wait.
+slot_askwaits() { # <tag>
+  local f a re=$'^tag\t([A-Za-z0-9._-]*)$' w=1
+  for f in "$SLOT_DIR"/asks/[0-9]*; do
+    slot_held "$f" && { mapfile -t a < "$f"; } 2>/dev/null || continue
+    if [ ${#a[@]} = 0 ]; then echo "conveyor: the test slot ask $f is empty, not tag<TAB><tag>: it counts as an ask that waits" >&2; w=0
+    elif ! [[ ${a[0]} =~ $re ]]; then echo "conveyor: the test slot ask $f, line 1, is '${a[0]}', not tag<TAB><tag>: it counts as an ask that waits" >&2; w=0
+    elif [ "${a[1]-served}" != served ]; then echo "conveyor: the test slot ask $f, line 2, is '${a[1]}', not served: it counts as an ask that waits" >&2; w=0
+    elif [ ${#a[@]} -gt 2 ]; then echo "conveyor: the test slot ask $f, line 3, is '${a[2]}', past its two lines: it counts as an ask that waits" >&2; w=0
+    elif [ ${#a[@]} = 1 ] && [ "${BASH_REMATCH[1]}" != "$1" ]; then w=0; fi
+  done
+  return $w
+}
 # How many test runs of the machine ask now (slot_ask); 1 when none does.
 slot_asked() {
   local f n=0

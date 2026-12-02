@@ -67,6 +67,20 @@ test('Suite speed: the run, the target and its CPU budget, the chips, and Plan d
   assert.deepEqual(chips(w), ['tmpfs: on', 'Worker pool: off', 'Manifest cache: on'], 'the chips are the accelerators now, not the plan\'s at its start');
 });
 
+// Bug this guards (#2529): the Tests page did not say how long the newest full-suite run (a Board full run) waited
+// for card test runs, so a run that gave way read as a slow suite.
+test('Suite speed: a run that waited for card test runs says for how long; one that did not, or a release\'s run, says nothing', () => {
+  const w = boot({ tab: 'tests' });
+  const note = () => box(w).querySelector('[data-figure="yield"]');
+  deliver(w, withSuite({ model: null }, { suite: { ...SUITE, yieldSec: 150 } }));
+  assert.equal(note().textContent, 'Waited 2 min for card test runs to get a test slot');
+  assert.equal(note().previousElementSibling, box(w).querySelector('.tests-speed-run'), 'the wait is under the run it is of');
+  for (const yieldSec of [0, null, undefined, 'x', -5]) {
+    next(w, withSuite({ model: null }, { suite: { ...SUITE, yieldSec } }));
+    assert.equal(note(), null, `yieldSec ${String(yieldSec)} showed a wait`);
+  }
+});
+
 // Bugs it guards: Plan suite speedup sent no target, or the default in place of the one typed; a running plan showed
 // no bar, no text, no Stop or no Copy, or its Stop stopped another action.
 test('Suite speed: Plan sends the target, and a running plan shows its bar, text, Stop and Copy', async () => {

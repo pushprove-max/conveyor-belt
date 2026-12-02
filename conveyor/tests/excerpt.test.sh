@@ -88,30 +88,76 @@ t_excerpts() {
     3: f3' ] || fail "the judge's lines for f.txt:3 leave out the fix tree's line 3 when the staged lines near it are kept: $x"
 }
 
+# #2531 D2. Bug: a judged review built the same lines again for each reader. judgemarks() and cardreview() each read
+# the staged line every finding quotes (proofline()); judgefindings() built each finding's lines apart (two findings
+# citing one line built it twice) and, given the tree of the card's first ruling, built the staged and HEAD sides a
+# second time. Each side of a citation is now built once a (citation, tree, width), kept in <worktree>.excerpts/, and
+# read there; another width or staged tree builds again, and with no folder the lines are built as before. A git
+# wrapper logs each side built (cat-file -t of a tree's file) and each staged line read (cat-file blob :<file>). Five
+# findings cite four lines; the first two quote one line, the fifth quotes none. It calls judgemarks(),
+# judgefindings(), excerpts() and proofline() alone, as judged() and cardreview() call them: no card runs.
+t_excerptsonce() {
+  local w=$T/$CASE/w fx ft x
+  mkdir -p "$w" && git -C "$w" init -q && printf 'l%s\n' 1 2 3 4 5 6 7 8 > "$w/a.txt" && git -C "$w" add -A \
+    && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base || fail "the repository could not be made"
+  stage() { printf '%s\n' l1 "$1" l3 l4 l5 l6 l7 l8 > "$w/a.txt" && git -C "$w" add a.txt && git -C "$w" write-tree; } # <line 2>: the staged tree
+  ft=$(stage R2) && fx=$(stage F2) && stage S2 > /dev/null || fail "the ruling, fix and staged trees could not be made"
+  printf '%s\n' '[P1] a.txt:2 the new line is wrong. Proof: At a.txt:2: `S2`' '[P2] a.txt:2 the same line again. Proof: At a.txt:2: `S2`' \
+    '[P2] a.txt:4 a line kept. Proof: At a.txt:4: `l4`' '[P3] a.txt:6 a line misquoted. Proof: At a.txt:6: `l7`' '[P2] a.txt:8 no quote' 'VERDICT: NO-GO' > "$w.review"
+  # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
+  x=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING|RX)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; . "$SRC/lib/donewhen.sh"
+    git() { case "${3-} ${4-} ${5-}" in 'cat-file -t '* | 'cat-file blob :'*) printf '%s\n' "$4" >> "$w.built" ;; esac; command git "$@"; }
+    built() { printf '%s:%s:%s ' "$1" "$(grep -c '^-t$' "$w.built")" "$(grep -c '^blob$' "$w.built")"; : > "$w.built"; } # <phase>: <phase>:<sides built>:<staged lines read>
+    judge() { judgemarks "$w" '[]' > "$w.judge.marks" && judgefindings "$w" "$fx" "$ft"; } # as judged() calls them
+    : > "$w.built"; judge > "$w.first"; built judge
+    excerpts "$w" "$fx" > /dev/null; proofline "$w" > /dev/null; built card # as cardreview() calls them, width 0
+    judge > "$w.again"; built again
+    stage T2 > /dev/null; judge > "$w.tree"; built tree
+    rm -rf "$w.excerpts"; : > "$w.excerpts"; judge > "$w.nofolder"; built nofolder)
+  # judge: 4 citations x 3 sides (staged, HEAD, fix), then the ruling tree's side of each; 3 quoted lines. card: width
+  # 0 builds the 12 sides again, the quoted lines are read from the folder. tree: a new staged tree builds all again.
+  # nofolder: each finding apart, twice, as before (5 x 3 x 2, and 4 quotes).
+  [ "$x" = 'judge:16:3 card:12:0 again:0:0 tree:16:3 nofolder:30:4 ' ] \
+    || fail "judgemarks $w '[]', judgefindings $w $fx $ft, then excerpts $w $fx and proofline $w, on the review $(cat "$w.review"): the builds per phase (sides:quotes) are $x"
+  cmp -s "$w.first" "$w.again" || fail "the judge's message read from $w.excerpts differs from the one built: $(diff "$w.first" "$w.again")"
+  cmp -s "$w.tree" "$w.nofolder" || fail "the judge's message with no folder to keep the lines in differs from the one with it: $(diff "$w.tree" "$w.nofolder")"
+  grep -qF 'F1 [inside the diff; proof line: match]' "$w.first" && grep -qF 'F4 [outside the diff; proof line: differs]' "$w.first" \
+    && grep -qF '    2: R2' "$w.first" && grep -qF '    2: F2' "$w.first" && grep -qF '    2: l2' "$w.first" && grep -qF '    2: T2' "$w.tree" \
+    || fail "the judge's message for the review $(cat "$w.review") lacks a proof word or the ruling, fix, HEAD or staged lines of a.txt:2: $(cat "$w.first")"
+}
+
 # Bug: the Board reads a card's reviewed lines on demand, as the snapshot leaves them out: history excerpts gives
 # another card's, or leaves out which review kept each (its line's time, the Board's review step's at), so an earlier
 # review shows a later one's lines at the same place. The reader is called on record lines alone.
+# Bug it catches too (#2530 D4): its step list leaves out a step's start or the seconds its code reload took
+# (reloadSec), or gives another card's; a start line written before reloadSec has it null, not 0.
 t_exdetail() {
   setup '[]'
   jq -c . >> "$ST/cards.jsonl" <<'EOF'
+{"card":"c1","issue":5,"step":"start","time":"2026-01-01T00:00:30Z","of":"build"}
 {"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","reason":"","excerpts":[{"at":"a.sh:2","side":"new","from":2,"lines":["x"]}]}
+{"card":"c2","issue":6,"step":"start","time":"2026-01-01T00:01:10Z","of":"build","reloadSec":9}
+{"card":"c1","issue":5,"step":"start","time":"2026-01-01T00:01:20Z","of":"fix","reloadSec":0}
 {"card":"c2","issue":6,"step":"review","time":"2026-01-01T00:01:30Z","reason":"","excerpts":[{"at":"b.sh:1","side":"new","from":1,"lines":["y"]}]}
 {"card":"c1","issue":5,"step":"fix","reason":""}
+{"card":"c1","issue":5,"step":"start","time":"2026-01-01T00:01:50Z","of":"review","reloadSec":12.345}
 {"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:02:00Z","reason":"","excerpts":[{"at":"a.sh:2","side":"new","from":2,"lines":["z"]}]}
 EOF
   [ "$(loop history excerpts c1 | jq -c '[.card, (.excerpts | map([.review, .at, .lines[0]]))]')" = '["c1",[["2026-01-01T00:01:00Z","a.sh:2","x"],["2026-01-01T00:02:00Z","a.sh:2","z"]]]' ] \
     || fail "history excerpts does not give the card's reviewed lines with the review that kept each: $(loop history excerpts c1)"
-  [ "$(loop history excerpts c9)" = '{"card":"c9","excerpts":[]}' ] || fail "a card with no reviewed lines is not an empty list: $(loop history excerpts c9)"
+  [ "$(loop history excerpts c1 | jq -c '.steps')" = '[{"of":"build","time":"2026-01-01T00:00:30Z","reloadSec":null},{"of":"fix","time":"2026-01-01T00:01:20Z","reloadSec":0},{"of":"review","time":"2026-01-01T00:01:50Z","reloadSec":12.345}]' ] \
+    || fail "history excerpts does not list c1's step starts, oldest first, each with its reloadSec: $(loop history excerpts c1)"
+  [ "$(loop history excerpts c9)" = '{"card":"c9","excerpts":[],"steps":[]}' ] || fail "a card with no reviewed lines is not an empty list: $(loop history excerpts c9)"
 }
 
 # #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the
 # judge's sort, effect or reason of a finding (or its order in the review), gives a review the judge did not read no
-# findings (its [P<n>] lines are them), or drops an answer's id or its first round and line. The reader is called on
+# findings (its [P<n>] lines are them), drops an answer's id or its first round and line, or drops bookSec. The reader is called on
 # record lines alone: three reviews of c1, one of another card between them.
 t_revdetail() {
   setup '[]'
   jq -c . >> "$ST/cards.jsonl" <<'EOF'
-{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","result":"NO-GO","reason":"[P1] a.sh:2 x is lost\n[P3] b.sh:1 a name","judge":{"accepted":[{"n":1,"finding":"[P1] a.sh:2 x is lost","reason":"real","cost":"small","effect":"harm"}],"declined":[{"n":2,"finding":"[P3] b.sh:1 a name","reason":"claim wrong: it is used"}]}}
+{"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","result":"NO-GO","bookSec":2.5,"reason":"[P1] a.sh:2 x is lost\n[P3] b.sh:1 a name","judge":{"accepted":[{"n":1,"finding":"[P1] a.sh:2 x is lost","reason":"real","cost":"small","effect":"harm"}],"declined":[{"n":2,"finding":"[P3] b.sh:1 a name","reason":"claim wrong: it is used"}]}}
 {"card":"c2","issue":6,"step":"review","time":"2026-01-01T00:01:30Z","result":"NO-GO","reason":"[P0] z.sh:1 other card"}
 {"card":"c1","issue":5,"step":"fix","reason":""}
 {"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:02:00Z","result":"NO-GO","reason":"[P2] c.sh:4 a leak","tail":"[P2] c.sh:4 a leak\nOUTSIDE: [P2] d.sh:9 old bug (judge: not this change)","judge":{"accepted":[{"n":2,"finding":"[P2] c.sh:4 a leak","reason":"leaks","cost":"small","effect":"cleanup"}],"declined":[],"outside":[{"n":1,"finding":"[P2] d.sh:9 old bug","reason":"not this change","effect":"harm"}],"selfheals":[{"n":3,"finding":"[P3] e.sh:1 a doc","reason":"drift","effect":"docs drift","outside":true}]},"answers":[{"id":"E1","answer":"[P1] a.sh:2 x is lost","first":{"round":1,"at":"a.sh:2","line":"[P1] a.sh:2 x is lost"}}]}
@@ -132,6 +178,9 @@ EOF
     || fail "history reviews c1 does not give each review's answers with their id, answer and first round and line: $r"
   [ "$(jq -c '.reviews | map(.loopEnd)' <<<"$r")" = '[null,null,{"stop":"max-reviews","own":3,"rounds":2}]' ] \
     || fail "history reviews c1 does not give the loop's end on the review that ended it alone: $r"
+  # Bug: history reviews dropped the review line's bookSec (bookstamp(), lib/records.sh), or gave one to a line with none.
+  [ "$(jq -c '.reviews | map(.bookSec)' <<<"$r")" = '[2.5,null,null]' ] \
+    || fail "history reviews c1 does not give review 1's bookSec 2.5, and null on the reviews whose line has none: $r"
   [ "$(loop history reviews c9)" = '{"card":"c9","reviews":[]}' ] || fail "history reviews c9, a card with no review, is not an empty list: $(loop history reviews c9)"
 }
 

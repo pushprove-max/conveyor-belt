@@ -65,7 +65,7 @@ GOOD = [
                                                 "survived": [{"source": "s", "line": 3, "kind": "k", "before": "b", "after": "c"}]}]),
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"]}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
-    line("start", of="land", waitFor="turn"),
+    line("start", of="land", waitFor="turn", reloadSec=1.25),
     line("start", of="test", before="review"),
     line("test", "fail", reused=False, brokeMain="c0", skipped="owner", checks=True, ended="failed", before="review",
          refused="refused full run: x", wait=1, slotWait=None, run=2, slotsFree=0, carried=[], partial=[], ran=["a"],
@@ -78,7 +78,7 @@ GOOD = [
          slow=[{"file": "a", "sec": 1, "budget": 2, "changed": True, "cpu": None, "from": "x"}], timed=[{"file": "a", "sec": 1, "cpu": None}],
          times={"a": 1}, clocks={"a": 2}, why={"a": ["changed"]}, wholeSuite=True, ranCases={"a": ["c"]}, ranWhole=["a"], caseTotal=3,
          verdicts=[{"case": "c", "verdict": "flaky"}], mainRun={"sha": "s", "sec": 1, "exit": 0}),
-    line("review", "nogo", stop="max-reviews", rounds=0, trust=True, proofLines={"match": 1, "differs": 0, "none": 2}, rollout=[],
+    line("review", "nogo", stop="max-reviews", rounds=0, trust=True, proofLines={"match": 1, "differs": 0, "none": 2}, rollout=[], bookSec=4.25,
          reused="2026-02-01T00:00:00Z", survived=[{"id": "f1", "rounds": 2}], sameClass=True, doneLines=["D1 met: x"],
          answers=[{"id": "f1", "answer": "a", "first": {}}], excerpts=[{"at": "a:1", "from": 1, "lines": ["x"], "side": "new"}],
          doneWhen={"items": 2, "met": 1, "failed": ["D2"], "notes": ["n"]}, doneWhenItems=[{"n": 1, "text": "t", "said": None}],
@@ -123,6 +123,8 @@ def fixtures():
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
                     json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
                     json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+                    json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
+                    json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
 
 
@@ -202,6 +204,17 @@ class Check(Folder):
         # agreement alone passes when both checks take them, so each must be refused (bug: a lockSec off a picked line).
         lock = set(range(len(texts) - 2, len(texts) + 1))
         self.assertEqual(lock - refused, set(), f"check.jq took a bad lockSec fixture line: {[texts[i - 1] for i in sorted(lock - refused)]}")
+        # The three before them carry a bookSec of -1 and of "1" on a review line, and one on a picked line (bug: a bookSec
+        # that is no count of seconds, or one off the review line bookstamp() writes it on, taken by either check).
+        book = set(range(len(texts) - 5, len(texts) - 2))
+        self.assertEqual(book - refused, set(), f"check.jq took a bad bookSec fixture line: {[texts[i - 1] for i in sorted(book - refused)]}")
+        # The three before them carry a reloadSec of -1 and of "1" on a start line, and one on a picked line (bug: a
+        # reloadSec that is no count of seconds, or one off the start line began() writes it on, taken by either check).
+        # GOOD's land start line carries one, which neither check may refuse. Each is refused by its field reloadSec, so a
+        # line refused for another field (a start line with no of) cannot stand in for the reloadSec check.
+        reload = set(range(len(texts) - 8, len(texts) - 5))
+        byreload = {int(x.split("\t")[0]) for x in jq if x.split("\t")[1] == "reloadSec"}
+        self.assertEqual(reload - byreload, set(), f"check.jq took a bad reloadSec fixture line: {[texts[i - 1] for i in sorted(reload - byreload)]}")
         self.assertEqual({x.split("\t")[2] for x in jq}, {"unknown", "bad"})
         self.assertEqual(rc, 1)
 

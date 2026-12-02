@@ -158,10 +158,12 @@ t_kepttidy() {
   : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"
   mkdir -p "$FXWT.deps" && echo 'F a.txt' > "$FXWT.deps/a.test.sh" && echo 'F k.txt' > "$FXWT.deps/k.test.sh" || fail "$FXWT.deps could not be made"
   printf '[core]\n\tfsync = none\n' > "$FXWT.gitconfig"; echo 30 > "$FXWT.turnwait"
+  # And tidy() left <worktree>.excerpts/, the review's cited lines and proof lines (lib/excerpts.sh).
+  mkdir -p "$FXWT.excerpts/w0" && echo 'a line' > "$FXWT.excerpts/w0/a" || fail "$FXWT.excerpts/w0 could not be made"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
   [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] && [ ! -e "$FXWT.deps" ] \
-    && [ ! -e "$FXWT.gitconfig" ] && [ ! -e "$FXWT.turnwait" ] \
-    || fail "block c7 (exit $RC) left .trust, .carried, .fastfit, .deps (two manifests), .gitconfig or .turnwait beside its worktree: $(ls "$(dirname "$FXWT")")"
+    && [ ! -e "$FXWT.gitconfig" ] && [ ! -e "$FXWT.turnwait" ] && [ ! -e "$FXWT.excerpts" ] \
+    || fail "block c7 (exit $RC) left .trust, .carried, .fastfit, .deps (two manifests), .gitconfig, .turnwait or .excerpts beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
 # The same bug in block()'s stay branch: the staged change could not be kept (the kept folder's place is taken), so
 # the worktree stays and block() removes the side files itself, not through tidy().
@@ -192,6 +194,8 @@ t_kepttidyhold() {
   # Bug it catches: the hold branch's cleanup removed .assumed (the `Assumed: ` lines) that the evidence loop could not
   # move, while the reason told staff it was still beside the worktree.
   echo 'Assumed: a reading: a cause' > "$FXWT.assumed"
+  # Bug it catches: the hold branch left <worktree>.excerpts/ (lib/excerpts.sh), which tidy() removes.
+  mkdir -p "$FXWT.excerpts/w0" && echo 'a line' > "$FXWT.excerpts/w0/a" || fail "$FXWT.excerpts/w0 could not be made"
   mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
   st 'select(.step == "blocked") | .reason' | grep -qF "it is left at $FXWT.patch]" \
@@ -200,7 +204,8 @@ t_kepttidyhold() {
     || fail "block c7 in the hold branch, with .assumed not moved, removed it or did not name it as left: $(st 'select(.step == "blocked") | .reason')"
   [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] && [ ! -e "$FXWT.deps" ] \
     && [ ! -e "$FXWT.settings" ] && [ ! -e "$FXWT.claudelast" ] && [ ! -e "$FXWT.gitconfig" ] && [ ! -e "$FXWT.turnwait" ] \
-    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit, .deps, .settings, .claudelast, .gitconfig or .turnwait beside its worktree: $(ls "$(dirname "$FXWT")")"
+    && [ ! -e "$FXWT.excerpts" ] \
+    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit, .deps, .settings, .claudelast, .gitconfig, .turnwait or .excerpts beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.

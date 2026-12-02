@@ -13,9 +13,10 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # The owner approves every change to how the engine builds, reviews, fixes, tests, lands or pushes. Bugs: a leftover
-# finding on a file the pack lists as a pipeline file is filed like any other and built with no one asked; it is filed
-# with no "Cost to every card:" line, or not held, or the pick takes it while held; Needs you does not list it; a
-# finding on any other file is held too, or gets the cost line, or is no longer picked; once released it stays held.
+# finding on a pipeline file is filed and built with no one asked, or filed held, not put on the self-heals list (#2542);
+# one still filed held (a retry by review-land's) has no "Cost to every card:" line, or is not held, or the pick takes
+# it while held; Needs you does not list it; a finding on any other file is held too, or gets the cost line, or is no
+# longer picked; once released it stays held.
 # shellcheck disable=SC1090 # sources one function cut from $SRC/lib/followups.sh by sed
 t_pipeline() {
   setup "[$(issue 7 2026-01-01 P1)]"; tune '.pipelineFiles = ["a.txt", "lib/"]'
@@ -32,21 +33,23 @@ t_pipeline() {
   # pipeline file, and the issue could go to a model trial (modelpick.sh).
   [ "$(for f in 'Can we simplify a.txt?' 'Look at lib/b.sh!' 'Why lib/b.sh?!'; do
     echo "[$(onpipeline "$f" <<<'["a.txt", "lib/"]')]"; done | tr -d '\n')" = '[1][1][1]' ] || fail "a pipeline path that ends a question or an exclamation is not held"
-  echo "$NOGO3" > "$STUB/r.review"; echo "$GO" > "$STUB/review.1"
-  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  # The a.txt finding is a retry by review-land's (rlfind) and holds "security" (default auto.reserved), so rlpick()
+  # still files it held; the one on lib/b.sh goes on the self-heals list as harm, with no card (#2542).
+  printf '%s\n' '[P0] a.txt:1 wrong word in the security check' "$(grep -v '^\[P0\]' <<<"$NOGO3" | grep -v VERDICT)" '[P1] lib/b.sh:4 drops a line' 'VERDICT: NO-GO' > "$STUB/r.review"; echo "$GO" > "$STUB/review.1"
+  fx_in 'rlfind="[P0] a.txt:1 wrong word"; followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
   # The held finding is a follow-up of its own; the two on other files share one (#1893).
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] || fail "the last NO-GO's two follow-ups were not filed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -rs 'map(.body | split("\n") | map(select(startswith("Cost to every card: "))) | join(",")) | join("|")' "$STUB/filed")" = 'Cost to every card: not assessed|' ] \
     && jq -rs '.[0].body' "$STUB/filed" | grep -qx 'Follow-up depth: 1' || fail "only the finding on the pipeline file a.txt gets the cost line, and keeps its depth line: $(cat "$STUB/filed")"
   [ "$(jq -c .held "$ST/control.json")" = '[100101]' ] || fail "the control record holds $(jq -c .held "$ST/control.json"), not the follow-up on the pipeline file alone"
+  [ "$(jq -sc 'map([.finding, .effect, (.why | test("names a pipeline file"))])' "$ST/selfheals.jsonl")" = '[["[P1] lib/b.sh:4 drops a line","harm",true]]' ] || fail "the finding on the pipeline file lib/b.sh is not on the self-heals list as harm with PIPEHEAL: $(cat "$ST/selfheals.jsonl" 2>&1)"
   # The pick's order (upnext(), lib/pick.sh) takes a follow-up on other files, as before, and never the held one.
   # #7's landed line, as its card writes it once its follow-ups are filed: a follow-up waits for its parent to land.
-  # Each is opened by the project's owner, as the open issues give the follow-ups Conveyor files (the gh stub's filed
-  # lines name no author).
+  # Each is opened by the project's owner, as the open issues give Conveyor's follow-ups (the gh stub names no author).
   jq -cs 'map(.authorAssociation = "OWNER")' "$STUB/filed" > "$STUB/issues.json"; landed 7 '[100101,100102]' > "$ST/cards.jsonl"
   fx_in 'upnext "$(cat "$STUB/issues.json")" | jq -c "map(.number)"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[100102]' ] || fail "the pick takes the held pipeline follow-up, or not the one on another file: $(cat "$T/$CASE/run.out")"
-  [ "$(loop snapshot --fresh | jq -c '.needsYou.pipeline | map([.issue, .title, .cost, .parent])')" = '[[100101,"[P0] a.txt:1 wrong word","not assessed",7]]' ] \
+  [ "$(loop snapshot --fresh | jq -c '.needsYou.pipeline | map([.issue, .title, .cost, .parent])')" = '[[100101,"[P0] a.txt:1 wrong word in the security check","not assessed",7]]' ] \
     || fail "Needs you does not list the held pipeline follow-up with its cost line: $(loop snapshot --fresh | jq -c .needsYou.pipeline)"
   # The owner releases it: it is held no more, so the pick takes it as it takes the follow-up above, and it leaves Needs you.
   loop control release 100101 >/dev/null || fail "the release exited non-zero"

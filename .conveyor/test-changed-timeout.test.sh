@@ -86,12 +86,13 @@ key=$(git -C "$R" rev-parse HEAD)-$(. "$ROOT/conveyor/lib/donewhen.sh" && treeof
 # got to their case (.git/aone) before the limit: at one run in five, all 60 miss it about one time in 650,000. A test
 # with fewer in MAXR rounds (120 runs, rounded up to whole rounds of N) fails, as its runs could not show the bug. The busy case's low priority
 # keeps the other runs' starts within the limit.
-# N is 8 at most, and no more than the CPUs the test may run on (nproc: a test its slot pins to one core counts one;
-# p_ncpu where nproc is missing), but 4 at least, so the NEED runs fit in the test's time: 24 busy runs at once beside a loaded host's other
-# work took past the 8 s limit before their case, or past the 10 s KILL at the TERM, and the test failed with no bug.
+# N (workers()) is 8 at most, and no more than the CPUs the test may run on (nproc: a test its slot pins to one core
+# counts one; p_ncpu where nproc is missing), but 2 at least, so the NEED runs fit in the test's time (the owner's
+# choice): 24 busy runs at once beside a loaded host's other work took past the 8 s limit before their case, or past
+# the 10 s KILL at the TERM, and the test failed with no bug.
 # Under a tracer (the engine's input trace, strace -f -e trace=%file, follows each process of the test), every file
 # open stops for the one tracer: at the TERM each run's eend() pkill reads /proc whole, thousands of opens, and many of
-# them at once queued past the 10 s KILL, so the runs "did not end on its TERM". Traced, the runs go 4 side by side.
+# them at once queued past the 10 s KILL, so the runs "did not end on its TERM". Traced, the runs go 2 side by side.
 # Each output is cut at 20 MB (ulimit -f): a run that writes the error again and again ends there.
 # runone <k> [<limit>]: one run in the background on the copy k of the scratch repo, its pid added to wk. With
 # <limit>, the copy's a.test.sh has that limit, and the kept checks go under the copy's own tree key.
@@ -110,10 +111,25 @@ runone() {
     echo $? > "$T/rc$1" ) > "$T/out$1" 2>&1 &
   wk+=("$!")
 }
-N=8 NEED=60 began=0 round=0
-c=$(nproc 2>/dev/null || p_ncpu) && [ "$c" -lt $N ] && N=$c
-[ "$(awk '/^TracerPid:/ { print $2 }' /proc/self/status 2>/dev/null)" -gt 0 ] 2>/dev/null && N=4
-[ $N -ge 4 ] || N=4
+# workers <cpus> <traced: 1 or 0>: N, the runs that go side by side; a <cpus> that is no whole number fails.
+workers() {
+  [[ $1 =~ ^[0-9]+$ ]] && [[ $2 =~ ^[01]$ ]] || return 1
+  local n=$((10#$1))
+  [ $n -le 8 ] || n=8
+  [ $n -ge 2 ] || n=2
+  [ "$2" = 0 ] || n=2
+  echo $n
+}
+# Bug it catches: a floor of 4 raised the one CPU of a test its slot pins to one core to 4 busy runs on that core,
+# the same 4 as a traced run, and a 3-CPU host to 4; a traced run on a host of more CPUs went 4 side by side.
+for w in 1:0:2 1:1:2 2:1:2 3:0:3 3:1:2 4:0:4 4:1:2 16:0:8 16:1:2 08:0:8; do
+  IFS=: read -r wc wt ww <<<"$w"; got=$(workers "$wc" "$wt")
+  [ "$got" = "$ww" ] || no "workers $wc $wt (CPUs $wc, traced $wt) gave '$got', $ww wanted"
+done
+for w in '' x 2x -1; do workers "$w" 0 >/dev/null && no "workers '$w' 0 (CPUs '$w', no whole number) did not fail"; done
+NEED=60 began=0 round=0 tr=0
+[ "$(awk '/^TracerPid:/ { print $2 }' /proc/self/status 2>/dev/null)" -gt 0 ] 2>/dev/null && tr=1
+c=$(nproc 2>/dev/null || p_ncpu); N=$(workers "$c" $tr) || { no "the CPU count of the test was '$c', no whole number"; N=2; }
 MAXR=$(((120 + N - 1) / N))
 while [ "$began" -lt $NEED ] && [ $round -lt $MAXR ] && [ $fails = 0 ]; do
   ks=$(seq $((round * N + 1)) $((round * N + N))); round=$((round + 1))

@@ -116,7 +116,7 @@ its own, and the Board's Rules tab sets them in its Judge row.
   alone, and the other servers of the Codex config stay off. An Antigravity review or judge gets it in the file `.agents/mcp_config.json` in the
   worktree, with only its search tools in `enabledTools`. The git exclude file names that file, and the session starts
   without Serena when the worktree has its own file there or a symbolic link, when git does not ignore that file, or
-  when a symbolic link that git sees in the worktree leads out of it. Serena starts as `serena start-mcp-server --context claude-code --project <worktree>
+  when a symbolic link that git sees in the worktree leads out of it, or to a folder that holds a link git ignores. Serena starts as `serena start-mcp-server --context claude-code --project <worktree>
   --agent-interface tools --enable-web-dashboard false --enable-gui-log-window false`, so its web dashboard is off
   and its search tools are there whatever `~/.serena/serena_config.yml` says. A Serena whose `start-mcp-server --help`
   does not list `--agent-interface` (Serena 1.x) starts without that option. The repository's git exclude file
@@ -369,7 +369,10 @@ follow-up of the card, with its level and the card's issue as its parent, as a f
 at the follow-up depth cap files no follow-up: a P0 or P1 gets a card of its own, which the card's filed
 line does not name. That card goes in the queue, or is filed held with its `Cost to every card:` line when the finding
 names a pipeline file. A P2 or P3 goes on the self-heals list. A card whose issue is a follow-up also puts an
-outside finding on the self-heals list when it is of level P2 or P3 and names no pipeline file. For each other
+outside finding on the self-heals list when it is of level P2 or P3. Below the cap, an outside finding that names a
+pipeline file also goes on the self-heals list as a real bug (kind harm), with no follow-up, unless the standing kind
+`review-followup` lets it through, or it is a finding of a release fix card or one that review-land files (docs/cards.md,
+Declined findings and follow-ups). For each other
 outside finding, the card's filed line names its follow-up
 (`outside`), and the Board shows it under the review as "Filed as a follow-up" with that issue. The findings of a
 card are filed together: one follow-up holds each finding that is filed the same way (held, released by the owner's
@@ -772,8 +775,8 @@ date.
 | `tool_use` with `part.state.input.command` | `watch()` | 2.4.1 | 2026-12-02: the `shell` tool gave `command` |
 | `part.state.input` `filePath`, `pattern`, `description`, `url` of a `tool_use` | `watch()` | none | not seen: on 2.4.1 the `read` tool named its file in `path`, which `watch()` does not read, and no other tool was called |
 | `reasoning` events | `watch()` | none | not seen: on 2.4.1, `ocrun()`'s call with `#high` reported reasoning tokens in `step_finish` but gave no `reasoning` event |
-| `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`, `APISAID`; `jq/opencoderead.jq`; `lib/review.sh`: `opencodereview()` | 2.4.1 | 2026-12-02 |
-| `error` events, with `error.data.message` or `error.name` (1.x) | `NOSTARTSAID`, `APISAID`; `opencodereview()` | none | not run: no OpenCode 1.x is on the check machine |
+| `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`, `APISAID`; `jq/opencoderead.jq` | 2.4.1 | 2026-12-02 |
+| `error` events, with `error.data.message` or `error.name` (1.x) | `NOSTARTSAID`, `APISAID` | none | not run: no OpenCode 1.x is on the check machine |
 | `error` events with the provider's HTTP status as a number in `error.status`, with `error.type` and `error.message` (2.x), for a 429 or a 5xx of the model API, and `error.type` `provider.transport` for a lost connection | `APISAID` | 2.4.1 | 2026-12-02: read in the CLI's own code, which writes `status` from the provider's HTTP status; no rate limit or outage was met on the check machine |
 | `error` events with a number `statusCode` in `error.data` (1.x), for a 429 or a 5xx of the model API | `APISAID` | none | not run: no OpenCode 1.x is on the check machine |
 
@@ -830,7 +833,13 @@ the controls and the failing tests use the same core. A test run that a card's b
 holds at most the pack's `tunables.sessionTestSlots` slots at once (default 2), so one session cannot fill the
 machine while other cards build. A full test run (`full-test`, Run full test suite and Push landed) holds at most the
 control record's `suiteAtOnce` slots at once, its own slot included: its test files and the cases of the engine's
-case files share them. The loop's own test step, the check on main and a release run keep their share.
+case files share them. The loop's own test step, the check on main and a release run keep their share. A full test
+run also gives way to the cards: while another test run asks for a slot and has none yet, it starts no new test
+file, and the files that run go on. It tells its suite command so with `CONVEYOR_TEST_YIELD`, a file. The suite
+waits before each file and adds the seconds it waits to that file as they pass, so a run that its time limit stops
+keeps them. While it waits and none of its files runs, it lets the card take its own slot, and takes the slot back
+when no card waits. This project's `.conveyor/test-full.sh` does this, and then runs each test file alone. The
+run's line in `fulltest.jsonl` has the sum as `yieldSec`, and the Tests page shows it.
 
 A card with no slot waits before its tests start, and the Board says "waiting for a test slot (n of N in use)". The
 wait does not count against its test timeout. Builds and reviews take no slot.
@@ -2976,11 +2985,17 @@ commit, and the whole report and diff of each debugger, with each `path:line` of
 `same` (the line has the same text on main now), `changed`, or null (the commit has no such line). The Tests page asks
 the page server for it (`GET /debug`) when it shows that run.
 `conveyor.sh history reviews <card>` prints each review of one card in order: its round, time and verdict, its
-findings, its answers on the findings that fix rounds had to fix, and why the fix loop stopped on it. Each finding has
+findings, its answers on the findings that fix rounds had to fix, and why the fix loop stopped on it. It also prints
+`bookSec`: the seconds of the review step outside the reviewer and judge calls, or null on an older review line. Each finding has
 the judge's sort (`accepted`, `declined`, `outside` or `selfheals`), effect and reason. A review that reuses an
 earlier review of the card gets the findings of that earlier review's judge. When no judge read the review, the
 findings are the review's `[P<n>]` lines, with no sort. The page server gives the same to a logged-in
 page at `GET /reviews`.
+`conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
+the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the
+card used at that start to reload new Conveyor code, also when the new code did not load and the card kept its old
+code. It is 0 when there was no reload: no new commit, or a new commit that changes no engine file. It is null when the
+start record does not have it.
 `conveyor.sh history misses <card>` prints the `misses` field of each Claude step of one card: the requests that wrote
 the prompt to the cache again, by cause (`prefix`, `tool`, `wait`). Each cause has its count (`n`), the tokens written
 again (`tokens`) and their cost in dollars (`usd`). Steps of a card that `retry` gave back are included, and so is

@@ -193,13 +193,16 @@ t_agyserenano() {
     echo "!/.agents/mcp_config.json" > "$w/.gitignore" && one negated && rm "$w/.gitignore"
     one written >/dev/null && git -C "$w" add -f .agents/mcp_config.json && rm "$w/.agents/mcp_config.json" && one tracked && git -C "$w" rm -q --cached .agents/mcp_config.json
     ln -s "$x" "$w/out" && one outlink && git -C "$w" add out && one outtracked && git -C "$w" rm -q --cached out && rm "$w/out"
-    ln -s . "$w/in" && ln -s "$x" "$w/deps" && echo /deps >> "$(git -C "$w" rev-parse --git-path info/exclude)" && one inlink'
-  [ "$(grep '|' "$T/$CASE/run.out" | paste -sd ' ' -)" = 'untracked||theirs ours dirlink||theirs theirs filelink||theirs theirs negated||theirs  tracked||theirs  outlink||theirs  outtracked||theirs  inlink|saidrecord|theirs serena' ] \
+    mkdir "$w/hidden" && ln -s "$x" "$w/hidden/x" && echo /hidden/ >> "$(git -C "$w" rev-parse --git-path info/exclude)" && ln -s hidden "$w/srcalias" && git -C "$w" add srcalias && one hiddenalias
+    git -C "$w" rm -q --cached srcalias && rm "$w/srcalias" && printf -v n "nl\n" && mkdir "$w/$n" && ln -s "$x" "$w/$n/ig" && echo ig >> "$(git -C "$w" rev-parse --git-path info/exclude)" && ln -s "$n" "$w/nlalias" && git -C "$w" add nlalias && one nlalias # a folder name that ends in a newline
+    git -C "$w" rm -q --cached nlalias && rm "$w/nlalias" && mkdir "$w/sub" && ln -s sub "$w/in" && one inlink'
+  [ "$(grep '|' "$T/$CASE/run.out" | paste -sd ' ' -)" = 'untracked||theirs ours dirlink||theirs theirs filelink||theirs theirs negated||theirs  tracked||theirs  outlink||theirs  outtracked||theirs  hiddenalias||theirs  nlalias||theirs  inlink|saidrecord|theirs serena' ] \
     || fail "serenaargs <worktree> review antigravity, with the project's own (untracked, tracked, negated) or a linked .agents/mcp_config.json, or a link out of the worktree: not refused with that file kept, or a link in it refused: $(cat "$T/$CASE/run.out")"
   [ "$(grep -c 'has its own .agents/mcp_config.json.*starts without Serena' "$T/$CASE/run.out")" = 1 ] \
     && [ "$(grep -c 'mcp_config.json is a symbolic link.*starts without Serena' "$T/$CASE/run.out")" = 2 ] \
     && [ "$(grep -c 'git does not ignore .agents/mcp_config.json.*starts without Serena' "$T/$CASE/run.out")" = 2 ] \
     && [ "$(grep -c "the worktree's out is a symbolic link out of the worktree.*starts without Serena" "$T/$CASE/run.out")" = 2 ] \
+    && [ "$(grep -c "the worktree's srcalias is a symbolic link to a folder that holds hidden/x, a symbolic link git does not list.*starts without Serena" "$T/$CASE/run.out")" = 1 ] \
     || fail "serenaargs <worktree> review antigravity, refused: the log does not say why for each: $(cat "$T/$CASE/run.out")"
 }
 
@@ -369,14 +372,17 @@ EOF
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   # sec: the start judgecall() sets before it calls agyjudge().
   fx_in 'j() { cp "$STUB/answer$1" "$STUB/agy-answer" && sec=$SECONDS CALLSTEP=$2 agyjudge "$FXWT" instructions findings gem-1 ""; echo "rc=$rc"; cat "$FXWT.judge"; }
-    j 1 review; j 2 review; j 3 review; j 2 heals'
+    j 1 review; j 2 review; j 3 review; j 2 replay; j 2 sort; j 2 fix; j 2 build'
+  # The steps after review are each caller's CALLSTEP: replay (lib/replay.sh), sort (lib/heals.sh), fix (lib/claim.sh)
+  # and build (lib/speedproof.sh). replay reads the judge's form; sort, fix and build each keep their own answer form.
   want="rc=0"$'\n'"F1 DECLINE: rare case: only on a cold start"$'\n'"F2 ACCEPT: harm: the count is wrong. Cost to every card: none"
-  want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"
+  want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"
+  for _ in replay sort fix build; do want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"; done
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
-    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the step heals: judge files not $want: $(cat "$T/$CASE/run.out")"
+    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the steps replay, sort, fix and build: judge files not $want: $(cat "$T/$CASE/run.out")"
   want=$(tr -d '\n' < "$SRC/schema/judge.schema.json")
-  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'none ] \
-    || fail "agyjudge at the step review three times, then heals: agy not given --json-schema <schema/judge.schema.json> each review time and none at heals: $(cat "$STUB/agy-schema")"
+  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'"$want"$'\n'none$'\n'none$'\n'none ] \
+    || fail "agyjudge at the step review three times, then replay, sort, fix and build: agy not given --json-schema <schema/judge.schema.json> at each review and the replay, or given one at sort, fix or build: $(cat "$STUB/agy-schema")"
 }
 
 # Runs stdin's shell, which prints agy's events (`agy -p --output-format stream-json`), under the engine's watch() as

@@ -200,7 +200,7 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "landed": [{"card": "c'"$TODAY"'T080000-7", "issue": 7, "title": "Landed one", "step": "landed", "time": "'"$TODAY_ISO"'T08:30:00Z", "usd": 2.5, "reviews": 2, "followups": [31], "sha": "abc", "pushed": true, "start": "'"$TODAY_ISO"'T07:00:00Z", "totalSec": 2400}],
   "pushedCards": [{"card": "c0-6", "issue": 6, "time": "'"$(date -u -d yesterday +%F)"'T23:00:00Z", "day": "'"$(date +%F)"'"},
     {"card": "c0-5", "issue": 5, "time": "'"$TODAY_ISO"'T00:30:00Z", "day": "'"$(date -d yesterday +%F)"'"}],
-  "cost": {"today": 3.75, "week": 10, "perLanded": 2.5, "landedAfter": {"1": 0, "2": 1, "3": 0, "more": 0}, "unpricedSteps": 0,
+  "cost": {"today": 3.75, "week": 10, "perLanded": 2.5, "landedAfter": {"1": 0, "2": 1, "3": 0, "more": 0}, "firstGo": 0, "firstGoOf": 1, "unpricedSteps": 0,
     "cards": [{"card": "c3-801", "issue": 801, "title": "Rebuild the dashboard", "state": "on the belt", "today": 1.25, "week": 1.25},
       {"card": "c0-6", "issue": 6, "title": "Landed days ago", "state": "landed", "today": 0, "week": 6.25},
       {"card": "c2-13", "issue": 13, "title": "Broken", "state": "blocked", "today": 2.5, "week": null}],
@@ -215,7 +215,7 @@ C=$(snap '{"belt": [{"card": "c4-5", "issue": 5, "title": "Plugin thing", "step"
   "landed": [{"card": "c'"$TODAY"'T090000-4", "issue": 4, "title": "CD fixed already", "step": "closed", "time": "'"$TODAY_ISO"'T09:10:00Z", "usd": 0.5, "reviews": 1, "followups": [], "sha": "", "pushed": null}],
   "health": {"loop": false, "builderCap": 2, "unpushed": [{"card": "c9-2", "issue": 2, "sha": "def", "since": "'"$(ago 3600)"'"}],
     "unknownRecords": {"count": 2, "newest": "2026-11-01T06:00:00Z", "line": "2 card records of a newer engine"}},
-  "cost": {"today": 0.5, "week": 4, "perLanded": 0.5, "landedAfter": {"1": 3, "2": 0, "3": 0, "more": 0}, "unpricedSteps": 1,
+  "cost": {"today": 0.5, "week": 4, "perLanded": 0.5, "landedAfter": {"1": 3, "2": 0, "3": 0, "more": 0}, "firstGo": 0.667, "firstGoOf": 3, "unpricedSteps": 1,
     "cards": [{"card": "c8-4", "issue": 4, "title": "CD fixed already", "state": "retried", "today": 0.5, "week": 0.5}],
     "picks": [{"group": "small code", "model": "claude-x", "effort": "medium", "cards": 1, "landed": 1, "usd": null, "firstTry": 1, "reviews": 1, "open": 0}]},
   "release": {"tag": "v1.0.0", "count": 2, "commits": [], "next": "1.1.0", "notes": true, "head": "abc"},
@@ -614,9 +614,9 @@ q '.panels.metrics.data.compare | (.projects | map(.usdLeftOut)) == [3, 1] and .
 q '.panels.machine.data.projects | map(.todayLeftOut) == [2, 0]' "a project section's cost today names the steps it leaves out"
 # Bug: Cost filtered to one project had nothing but the sums of every project to show: each project's own figures
 # come beside them.
-q '.panels.cost.data.cards.byRepo == {sample: {todayUsd: 3.75, weekUsd: 10, perLandedUsd: 2.5, landedAfter: {"1": 0, "2": 1, "3": 0, more: 0}, unpricedSteps: 0, todayLeftOut: 2, weekLeftOut: 3, perLandedLeftOut: 0,
+q '.panels.cost.data.cards.byRepo == {sample: {todayUsd: 3.75, weekUsd: 10, perLandedUsd: 2.5, landedAfter: {"1": 0, "2": 1, "3": 0, more: 0}, firstGo: 0, firstGoOf: 1, unpricedSteps: 0, todayLeftOut: 2, weekLeftOut: 3, perLandedLeftOut: 0,
     todayEstimate: 0, weekEstimate: 0, perLandedEstimate: 0},
-  widgetshop: {todayUsd: 0.5, weekUsd: 4, perLandedUsd: 0.5, landedAfter: {"1": 3, "2": 0, "3": 0, more: 0}, unpricedSteps: 1, todayLeftOut: 0, weekLeftOut: 1, perLandedLeftOut: 0,
+  widgetshop: {todayUsd: 0.5, weekUsd: 4, perLandedUsd: 0.5, landedAfter: {"1": 3, "2": 0, "3": 0, more: 0}, firstGo: 0.667, firstGoOf: 3, unpricedSteps: 1, todayLeftOut: 0, weekLeftOut: 1, perLandedLeftOut: 0,
     todayEstimate: 0, weekEstimate: 0, perLandedEstimate: 0}}' \
   "cost carries each project's own figures beside the sums, for the page filtered to one project"
 # Bug: a project's section counted only its blocked and waiting cards as Needs you: an issue waiting for the owner's
@@ -928,6 +928,8 @@ answer "$(jq -c '.checkRun = {error: "check run: progress unreadable: jq: parse 
 run
 q '.panels.board.data | .checkRuns == [{error: "check run: progress unreadable: jq: parse error", repo: "sample"}] and .repo == "sample" and (.review | length) == 1' "an unreadable check run is said, and the rest of the Board is still there"
 q '.panels.cost.data.cards | .todayUsd == 4.25 and .weekUsd == 14 and .perLandedUsd == 1 and .landedAfter == {"1": 3, "2": 1, "3": 0, more: 0} and .unpricedSteps == 1' "cost sums both records; the average per landed card weighs each record by the cards it landed"
+# Bug: a mean of the two shares (0 and 0.667) says 0.334; the first-review GO share weighs each record by its reviewed landings (1 and 3).
+q '.panels.cost.data.cards | [.firstGo, .firstGoOf] == [0.5, 4]' "cost's firstGo weighs each record by its reviewed landings"
 q '.panels.cost.data.cards.perCard | map([.repo, .issue, .state, .todayUsd, .weekUsd]) == [["sample", 801, "on the belt", 1.25, 1.25], ["sample", 6, "landed", 0, 6.25], ["sample", 13, "blocked", 2.5, null], ["widgetshop", 4, "retried", 0.5, 0.5]]' "per card, the 7 days: a card landed on an earlier day and a blocked one are rows too, and an unpriced sum stays null"
 q '.panels.cost.data.cards.perCard | (.[1] | .url == "'"$PU"'/6" and .title == "Landed days ago") and (.[3].url == "'"$CU"'/4") and (.[0] | keys) == ["card", "issue", "repo", "runs", "state", "title", "todayEstimate", "todayUsd", "url", "weekEstimate", "weekUsd"]' "a per-card cost row names its repo and links to that repo's issue"
 # Bug: the rule Pick settings' rows of each record did not reach the Cost panel, or lost which project they are of.

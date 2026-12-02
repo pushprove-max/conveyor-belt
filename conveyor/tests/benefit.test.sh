@@ -238,10 +238,18 @@ benefitquotecases() {
     100 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says `Write failed.\nRetry: log the error.`'
     101 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed.\nRetry: log the error."'
     102 held $'Speed up the cache.\n\nNo live case known. The log says "No data loss".'
-    # Bug: a quote (144) or code span (145) whose risk is said to be unchanged kept only its risk word, so the
+    # Bug: a quote (159) or code span (160) whose risk is said to be unchanged kept only its risk word, so the
     # `is unchanged` denial was lost and the issue was released.
-    144 held $'Speed up the cache.\n\nNo live case known. The audit says "Security is unchanged".'
-    145 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
+    159 held $'Speed up the cache.\n\nNo live case known. The audit says "Security is unchanged".'
+    160 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
+    # Bug: a risk said to be unchanged with a modal verb (`will be`, `would be`, `should stay`) was not read as unchanged,
+    # so the risk word released the issue: in plain text (154), a quote (155), a code span (156) and with `would be`
+    # (157); `should stay` (158) already held, as its modal counts as a word of the subject before `stay`.
+    154 held $'Speed up the cache.\n\nNo live case known. Security checks will be unchanged.'
+    155 held $'Speed up the cache.\n\nNo live case known. The audit says "Security checks will be unchanged".'
+    156 held $'Speed up the cache.\n\nNo live case known. The audit says `Security checks will be unchanged`.'
+    157 held $'Speed up the cache.\n\nNo live case known. Security checks would be unchanged.'
+    158 held $'Speed up the cache.\n\nNo live case known. Security checks should stay unchanged.'
     # Bug: an `unchanged` said of something else in a quote (146) or code span (147) dropped the risk the pair names,
     # so an issue that guards data loss was held.
     146 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
@@ -304,11 +312,11 @@ benefitlinecases() {
     140 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- Example:\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~'
     141 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n\t## This change does not affect\n\tsecurity.\n  ~~~'
     # Bug (review proof inputs): a blank line inside a fence did not end the part, so `are unchanged` joined the
-    # part whose denial ends at `use` and hid it, and the risk released the issue (142); a blank line of spaces and a
-    # tab (143); ending the part there instead cut `security` from the `not` before the blank line, so only a risk
+    # part whose denial ends at `use` and hid it, and the risk released the issue (161); a blank line of spaces and a
+    # tab (162); ending the part there instead cut `security` from the `not` before the blank line, so only a risk
     # that both readings name may release the issue (152); a guard both readings name still releases it (153).
-    142 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~'
-    143 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```\nSecurity checks that the worker does not use\n  \t\nare unchanged.\n```'
+    161 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~'
+    162 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```\nSecurity checks that the worker does not use\n  \t\nare unchanged.\n```'
     152 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not affect\n\nsecurity.\n~~~'
     153 free $'Sync the file.\n\nBenefit: Not measured\n\n~~~\nNotes:\n\nThis fix prevents data loss.\n~~~'
   )

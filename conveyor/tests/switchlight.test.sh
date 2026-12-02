@@ -5,7 +5,7 @@
 # lib/card.sh), and the engine folders of commits that cards share when they load code (codecache(), lib/install.sh)
 # and that a loop start sweeps (codesweep()). Its cases call serveeng(), from helpers/serve.sh, and coderepo(), from
 # helpers/install.sh. A card that meets a commit which changes an engine file, and loads it: t_switchcode,
-# t_switchstale and t_switchback (adopt.test.sh).
+# t_switchstale and t_switchback (adopt.test.sh). The time a reload takes on the start line (reloadSec): t_reloadsec.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -40,8 +40,32 @@ t_switchlight() {
   grep -qxF "conveyor: card c-5: Conveyor took commit $l, which changes no engine file; the card goes on from its build step with no reload" <<<"$out" \
     && grep -qxF "seen $l ran $l" <<<"$out" || fail "c-5 on $B did not move to $l, a commit with no engine file, at its build step: $out"
   [ ! -e "$STUB/calls" ] || fail "c-5's move to $l, a commit with no engine file, reloaded the engine: $(cat "$STUB/calls") $out"
-  [ "$(st 'select(.step == "start" and .of == "build") | .engine // ""')" = "$l" ] \
-    || fail "c-5's build start line does not name $l, the commit it moved to: $(st 'select(.step == "start")' 2>&1) $out"
+  # Bug it catches too: the move with no reload gave its start line no reloadSec, or a time of its own (#2530 D4).
+  [ "$(st 'select(.step == "start" and .of == "build") | "\(.engine // "") \(.reloadSec | tojson)"')" = "$l 0" ] \
+    || fail "c-5's build start line does not name $l, the commit it moved to, with reloadSec 0: $(st 'select(.step == "start")' 2>&1) $out"
+}
+
+# Bug it catches: a start line's reloadSec (began(), lib/card.sh) timed only a part of switchcode()'s reload, or more
+# than the reload: here each card's reloadSec must be no shorter than its codediff() call and no longer than its whole
+# began() call, both for c-5, which loads $B, and for c-6, whose codediff() fails, so it keeps $A. The times are in
+# microseconds; reloadSec is rounded to the millisecond, so the bounds are the codediff() time's floor and began()'s ceiling.
+t_reloadsec() {
+  local out k d b r
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule=""; sayself "$B" "$D/conveyor" || exit 9
+    eval "$(declare -f codediff | sed "1s/^codediff /realdiff /")"
+    codediff() { local t=${EPOCHREALTIME//[.,]/} r=0; realdiff "$@" || r=$?; echo "$K ${EPOCHREALTIME//[.,]/} $t" >> "$STUB/diff"; [ "$K" = c-5 ] || r=1; return "$r"; }
+    for K in c-5 c-6; do ( t=${EPOCHREALTIME//[.,]/}; began "$K" 5 build; echo "$K ${EPOCHREALTIME//[.,]/} $t" >> "$STUB/began" ); done' 2>&1)
+  grep -qxF "conveyor: card c-5: Conveyor took commit $B; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
+    && grep -qxF "conveyor: card c-6: Conveyor took commit $B; the card goes on with its old code, commit $A: the new code's engine files did not load" <<<"$out" \
+    || fail "c-5 did not load $B, or c-6 did not keep $A: $out"
+  for k in c-5 c-6; do
+    d=$(awk -v k="$k" '$1 == k { print int(($2 - $3) / 1000) }' "$STUB/diff" 2>/dev/null)
+    b=$(awk -v k="$k" '$1 == k { print int(($2 - $3 + 999) / 1000) }' "$STUB/began" 2>/dev/null)
+    r=$(st "select(.card == \"$k\" and .step == \"start\") | .reloadSec | select(type == \"number\") | (. * 1000 | round)")
+    [ -n "$d" ] && [ -n "$b" ] && [ -n "$r" ] && [ "$d" -le "$r" ] && [ "$r" -le "$b" ] \
+      || fail "$k's reloadSec, $r ms, is not from its codediff() time, ${d:-none} ms, to its began() time, ${b:-none} ms: $(st "select(.card == \"$k\")" 2>&1) $out"
+  done
 }
 
 # Bug it catches: each card that meets a new commit between two steps (switchcode()) made its own git archive of the

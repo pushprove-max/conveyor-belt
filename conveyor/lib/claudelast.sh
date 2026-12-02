@@ -59,6 +59,15 @@ cxthread() { # <events file>
 }
 # The session file Codex keeps for thread <id> under its home; nothing when there is none.
 cxroll() { [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] && find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit 2>/dev/null; } # <thread id>
+# The running total of the last token count in Codex session file <file> (its total_token_usage, one JSON object);
+# nothing when it has none.
+cxtotal() { grep '"token_count"' "$1" 2>/dev/null | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null; } # <file>
+# The usage of a resumed Codex try from its session file's running total <now>, less <before>, the total its thread
+# held as the try began: nothing when no count came since (the earlier try's own total is not this try's).
+cxsince() { # <now> <before>
+  [ -n "$1" ] || return 0; [ -n "$2" ] || { printf '%s\n' "$1"; return 0; }
+  jq -cn --argjson r "$1" --argjson b "$2" 'if $r == $b then empty else $r | with_entries(if (.value | type) == "number" then .value -= (($b[.key] | numbers) // 0) else . end) end' 2>/dev/null
+}
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>
@@ -111,8 +120,9 @@ idkeep() { # <ids file> <filter> <output>
   id=$(jq -rRn "$2" "$3" 2>/dev/null) && [ -n "$id" ] || return 0
   grep -qxF -- "$id" "$1" 2>/dev/null || printf '%s\n' "$id" >> "$1" 2>/dev/null || :
 }
-# Adds the session id an OpenCode try's output names (OCSESSID) to <worktree>.ocids, for ocpurge(). Never fails.
-ocidkeep() { idkeep "$1.ocids" "$OCSESSID" "$1.out"; } # <worktree>
+# Adds the session id an OpenCode try's output names (OCSESSID) to <worktree>.ocids, for ocpurge(): a build or fix
+# try's <worktree>.out, else the [events] file a review or judge run (ocrun(), lib/review.sh) wrote. Never fails.
+ocidkeep() { idkeep "$1.ocids" "$OCSESSID" "${2:-$1.out}"; } # <worktree> [events]
 # AGYCONVID: the first conversation id of OCIDRE's form an agy run's events name (the conversation_id of its init,
 # step_update or result event).
 AGYCONVID='first(inputs | fromjson? | objects | (.conversation_id, .step_update.conversation_id?, .result.conversation_id?) | strings | select(test("'"$OCIDRE"'")))'
@@ -138,11 +148,12 @@ agypurge() { # <worktree>
 # Deletes the card's OpenCode sessions that <worktree>.ocids names (ocidkeep()), as claudepurge() removes its Claude
 # transcripts, so that they do not pile up on the host: `opencode session delete <id>` for each line of OCIDRE's form
 # (any other is skipped), in the worktree (where the engine runs when it is gone), with no project config, no input
-# and under 30 seconds each; one that fails is left. The id <worktree>.out names is added first: a try the loop
-# stopped (stopped() and clean(), lib/run.sh) ended before session1() could keep it. The file is then removed. Never fails.
+# and under 30 seconds each; one that fails is left. The ids <worktree>.out, .events and .judge.events name are added
+# first: a build try, review or judge the loop stopped (stopped() and clean(), lib/run.sh) ended before session1(),
+# opencodereview() or judgecall() could keep its id. The file is then removed. Never fails.
 ocpurge() { # <worktree>
   local id
-  ocidkeep "$1"; [ -s "$1.ocids" ] && command -v opencode >/dev/null && while IFS= read -r id; do
+  ocidkeep "$1"; ocidkeep "$1" "$1.events"; ocidkeep "$1" "$1.judge.events"; [ -s "$1.ocids" ] && command -v opencode >/dev/null && while IFS= read -r id; do
     [[ $id =~ $OCIDRE ]] || continue
     ( cd "$1" 2>/dev/null; OPENCODE_DISABLE_PROJECT_CONFIG=1 exec timeout --kill-after=5 30 opencode session delete "$id" </dev/null >/dev/null 2>&1 ) || :
   done < "$1.ocids"

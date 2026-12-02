@@ -67,6 +67,16 @@
     p.dataset.figure = 'unconfirmed';
     return p;
   }
+  // How long run x waited for the cards' test runs (its line's yieldSec): it starts no new test file while a card's
+  // test run waits for a test slot. null for a run that did not wait, or a line from before the field. The Tests page's
+  // Suite speed box (parts/tests-suite.js) draws it too, for its run, through DASH_APP.yieldNote, with its own ctx.
+  function yieldNote(x, ctx = S.ctx) {
+    const s = num(x.yieldSec);
+    if (!s || s < 0) return null;
+    const p = ctx.h('p', 'board-from', `Waited ${ctx.dur(s)} for card test runs to get a test slot`);
+    p.dataset.figure = 'yield';
+    return p;
+  }
   // The last run (or push over a red suite) and its outcome; beside a red run with landed commits to push, Push anyway.
   function lastResult(x) {
     const h = S.ctx.h, box = h('div', 'board-push-last'), cases = issues(x.cases), at = short(x.sha), p = x.pushed && typeof x.pushed === 'object' ? x.pushed : null;
@@ -77,6 +87,8 @@
     if (scope) box.append(scope);
     const unconfirmed = x.kind === 'run' ? unconfirmedNote(x) : null;
     if (unconfirmed) box.append(unconfirmed);
+    const gave = x.kind === 'run' ? yieldNote(x) : null;
+    if (gave) box.append(gave);
     if (cases.length) { const ul = h('ul', 'board-push-cases'); cases.forEach((c) => ul.append(caseItem(c))); box.append(ul); }
     const anyway = anywayButton(x, cases);
     if (anyway) box.append(anyway);
@@ -405,6 +417,7 @@
     ({ STEP, S, num, waitsOn, issues, notPushed, waitsOnly, PART, elOf, send, button, arm, filtering,
       clearFilters, unshaped } = shared);
     window.DASH_APP.pushPair = healthPair;
+    window.DASH_APP.yieldNote = yieldNote;
     return { pushTest, armRedraw, guarded, split, slicesOf, sliceState, parents };
   });
 })();

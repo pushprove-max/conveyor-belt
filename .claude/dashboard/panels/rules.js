@@ -14,7 +14,7 @@
 // machine, a Namespace Devbox or a Linux box over ssh, with Check the box; parts/rules-suite.js), Stop a card's tests at
 // the first failure (the record's rules.failfast: On or Off; parts/rules-suite.js), Only the Test step runs tests (the
 // record's rules.teststeponly: On or Off; parts/rules-suite.js), Run the Test step (the rule Skip the Test step, the record's
-// rules.testskip: On is testskip off, Off is testskip on; parts/rules-suite.js), Reserved cores (shown, not
+// rules.testskip: On is testskip off, Off is testskip on; parts/rules-suite.js), Mutation checks (the record's rules.mutwhen and, when not Off, rules.mutmin; no row for a record without them; parts/rules-suite.js), Reserved cores (shown, not
 // set here: the machine's reserveCores, the cores it keeps and the test slots left, or why the machine cannot keep
 // cores; with "Test limits are on the Tests page.", #520). Which issues to build: Build issues (P0, P1, P2, P3, Follow-ups), Never
 // build (the labels, each removable, and a field to add one, with the area labels of the open issues to pick from), Your
@@ -99,7 +99,7 @@
   // rule) or a group of rows (NOISSUE) each.
   const SETS = [
     ['models', 'Models', 'Three roles work on each card: Builder, Reviewer and Judge.', ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena']],
-    ['capacity', 'Limits', 'How many cards and tests run at the same time.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores']],
+    ['capacity', 'Limits', 'How many cards and tests run at the same time.', ['cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'mutation', 'cores']],
     ['picking', 'Which issues to build', 'Choose which issues enter the belt.', ['build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'split-donewhen', 'split-files', 'split-areas', 'split-chars', 'pick', 'healsdays', 'docsweeps', 'harmbatch', 'cardusd', 'issueusd', 'dayusd']],
     ['landing', 'Landing and push', 'Decide how finished cards reach the repository.', ['push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible']],
     ['standing', 'Done without asking', 'Choose when the Foreman can act on your behalf.', STANDING.map(([k]) => `standing-${k}`).concat([NOISSUE])],

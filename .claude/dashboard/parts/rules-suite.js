@@ -226,6 +226,23 @@
     el.append(row('teststep', name, "the step that runs a card's test files before it lands",
       seg(name, tOn, tSolo), note));
   }
+  // Mutation checks: the record's rules.mutwhen (`control rules mutwhen=<off|test|build|both>`), the steps that add a
+  // mutation check of a card's changed test files: the Test step, the builder's and fixer's sessions, or both. Not Off,
+  // the row also shows the minimum score, rules.mutmin (`control rules mutmin=<1-100>`), as presets, with the record's
+  // own value added when it is another. A record without both fields, or with a value the host would refuse, gets no row.
+  const MUT_WHEN = [['off', 'Off'], ['test', 'Test step'], ['build', 'Builder and fixer'], ['both', 'Both']];
+  const MUT_MIN = [50, 60, 70, 80, 90];
+  function rulesMutation(el, r) {
+    const when = r.mutwhen, min = r.mutmin, name = 'Mutation checks';
+    if (!MUT_WHEN.some(([k]) => k === when) || !Number.isInteger(min) || min < 1 || min > 100) return;
+    const whens = MUT_WHEN.map(([k, label]) => choice(label, `mutwhen-${k}`, `${name}: ${label}`, when === k,
+      () => { if (when !== k) send('rules', [`mutwhen=${k}`], null, ['rules', [`mutwhen=${when}`]]); }));
+    const ns = MUT_MIN.concat(MUT_MIN.includes(min) ? [] : [min]).sort((a, b) => a - b);
+    const mins = when === 'off' ? null : seg(`${name}: minimum score`, ...ns.map((n) => choice(`${n}%`, `mutmin-${n}`,
+      `${name}: minimum score ${n}%`, min === n, () => { if (min !== n) send('rules', [`mutmin=${n}`], null, ['rules', [`mutmin=${min}`]]); })));
+    el.append(row('mutation', name, "each choice adds mutation runs of a card's changed test files to those steps; each file must score at least the minimum",
+      seg(name, ...whens), mins));
+  }
   // Serena (Models): the record's rules.serena (`control rules serena=<role,...|off>`), the card sessions that start
   // with Serena, one checkbox a role; under them the snapshot's serena, what the build machine found. With serena not
   // installed there, a box that is off is disabled (a box that is on can still turn its role off), and a rule that names
@@ -350,6 +367,6 @@
   }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, num, send, button, post, row, draw, choice, seg } = shared);
-    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
+    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
   });
 })();

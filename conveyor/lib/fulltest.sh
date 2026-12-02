@@ -51,13 +51,13 @@
 # nothing was to be pushed), by (who pushed anyway), reused (a run's: null for a whole suite, else {sha, time, ran,
 # kept, machine}: the run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's
 # machine: ssh or devbox when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else
-# local) and unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue).
+# local), unconfirmed (a run's: each case neither flaky nor fix, {case, line, why}; none filed an issue) and yieldSec (a run's: the seconds its suite gave way to the cards' test runs, fullyield()).
 # $FULLTEST.running holds {since, sha, how, pid: the run's process} while the lock is held, and, once a red
 # run's failed cases are run alone, counts: the whole run's suiteprog(). Each run's files, with their results and
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
-. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached()
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield()
 FULLTEST=${STATE%/*}/fulltest.jsonl
 FULL_ALONE=3 FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
@@ -310,7 +310,7 @@ fullpush() { # <commit> <card> <issue>
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
 }
 fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push under> <who> <the red run's line (anyway)>
-  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu
+  local how=$1 sha=$2 wt=$CARDS/fulltest/wt rc f out cases='[]' pushed=null state=passed c n l reused=null cm='' t0 wall='' un nu ys
   read -r c n <<<"$4"
   if [ "$how" = anyway ]; then
     pushed=$(fullpush "$sha" "$c" "$n")
@@ -319,7 +319,7 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     return
   fi
   out=$({ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
-    git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null) && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out; } && out=$(slot_pool 2>&1) || {
+    git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null) && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out CONVEYOR_TEST_YIELD=$wt.yield; } && out=$(slot_pool 2>&1) || {
     git worktree remove --force "$wt" 2>/dev/null
     fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg r "nothing was tested: ${out:0:600}" \
       '{kind: "run", push: $p, sha: $s, state: "error", reason: $r, exit: null, cases: [], pushed: null}')"
@@ -341,7 +341,7 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
       CONVEYOR_SUITE_FILES=$wt.files fullcached "$wt" "$sha"; rc=$?
     # Only a run of every file is timed whole: the Suite speed box's full-suite wall time (suiterec()).
     else l=''; t0=$EPOCHSECONDS; fullcached "$wt" "$sha"; rc=$?; wall=$((EPOCHSECONDS - t0)); fi
-    suiterec "$wt" full "$sha" "$wall"
+    suiterec "$wt" full "$sha" "$wall" "$(fullyield "$wt.yield")" # its yieldSec so far, which the Tests page shows
     reused=$(suitekeep "$wt" "$sha" "$rc" "$([ "$how" = push ] && echo 'push landed' || echo 'full test')" "$l") && [ -n "$reused" ] || reused=null
     # A run of some files only whose results could not be kept proves nothing of the others: it is no pass.
     [ -z "$l" ] || [ "$reused" != null ] || [ $rc != 0 ] || { rc=1; echo "conveyor: full-test: the rerun's results could not be read, so the passes of $(jq -r '.sha[0:12]' <<<"$l") are not reused"; }
@@ -361,13 +361,13 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
       state=flaky; pushed=$(fullpush "$sha" "$c" "$n")
     fi
   fi
-  git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*
+  ys=$(fullyield "$wt.yield"); git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt".*
   # Each failed case neither flaky nor confirmed as a code bug (fulljudge()) filed no issue: the line lists it.
   un=$(jq -c '[.[] | select(.verdict != "flaky" and .verdict != "fix") | {case, line, why}]' <<<"$cases") || un='[]'
   nu=$(jq length <<<"$un")
   [ "$nu" = 0 ] || echo "conveyor: full-test: $nu $([ "$nu" = 1 ] && echo 'failure not confirmed as a code bug' || echo 'failures not confirmed as code bugs'): no issue filed"
-  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" \
-    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un}')"
+  fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg st "$state" --argjson rc "$rc" --slurpfile c <(printf '%s' "$cases") --argjson pu "$pushed" --slurpfile u <(printf '%s' "$reused") --argjson un "$un" --argjson ys "$ys" \
+    '$c[0] as $c | $u[0] as $u | {kind: "run", push: $p, sha: $s, state: $st, exit: $rc, cases: $c, pushed: $pu, reused: $u, unconfirmed: $un, yieldSec: $ys}')"
 }
 # The 1-minute load and the CPU count of the machine the tests run on, "<load> <cpus>": this one's, or the box's of a
 # release suite on a box over ssh or a devbox (lib/suitehost.sh hostssh()). Fails when either cannot be read.

@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: a Claude or OpenCode review that failed or reported no token usage, and a review that `control stop`
 # ended with no price to read, keep their events and err in the card's kept folder (reviewkeep()), as a failed Codex
-# review does (fail.test.sh).
+# review does (fail.test.sh); an OpenCode review and judge keep their session ids for tidy() to delete.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -53,6 +53,35 @@ t_reviewkeptopencodenouse() {
   chmod +x "$STUB/opencode"
   fx_in 'w=$CARDS/c7-7 && mkdir -p "$CARDS" && git -C "$MAIN" worktree add -q --detach "$w" && opencodereview "$w" brief instructions prov/m low'
   rkcheck "opencodereview <worktree> brief instructions prov/m low (exit 0, answer, no usage)"
+}
+# Bug: an OpenCode review (opencodereview()) and an OpenCode judge (judgecall()) run --archived, which keeps their
+# sessions as a build's are, but neither added its session id to <worktree>.ocids: tidy() (ocpurge(),
+# lib/claudelast.sh) never asked OpenCode to delete them, and they piled up on the host. The shared stub's session is s1.
+t_reviewocids() {
+  setup '[]'; echo 'VERDICT: GO' > "$STUB/opencode-answer"
+  fx_in 'w=$CARDS/c7-7 && mkdir -p "$CARDS" && git -C "$MAIN" worktree add -q --detach "$w" || exit 1
+    opencodereview "$w" brief instructions prov/m low >/dev/null; echo "review $(paste -sd, "$w.ocids" 2>&1)"; rm -f "$w.ocids"
+    CALLSEAT="{\"agent\":\"opencode\",\"model\":\"opencode:prov/m\",\"effort\":\"low\"}" judgecall "$w" instructions findings >/dev/null
+    echo "judge $(paste -sd, "$w.ocids" 2>&1)"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'review s1' 'judge s1')" ] \
+    || fail "opencodereview <worktree> brief instructions prov/m low, then judgecall <worktree> instructions findings on opencode:prov/m: <worktree>.ocids did not name each one's session s1 once: $(cat "$T/$CASE/run.out")"
+}
+# Bug: `control stop` ended an OpenCode review and its judge after each wrote its session to <worktree>.events and
+# .judge.events but before opencodereview() or judgecall() kept the id in .ocids: clean() (ocpurge()) read only .out, so
+# neither session was deleted. stopped() and clean() are called as the loop calls them (run.sh).
+t_reviewocidsstop() {
+  setup '[]'
+  for l in '{"step":"worktree","result":"ok"}' '{"step":"start","result":"","of":"review"}'; do
+    jq -c '{card: "c7-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: ""} + .' <<<"$l" >> "$ST/cards.jsonl"
+  done
+  # stub: an OpenCode that records each session it is asked to delete (the shared stub records no delete)
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1 $2" != "session delete" ] || echo "$3" >> "$STUB/oc-deleted"' > "$STUB/opencode"
+  chmod +x "$STUB/opencode"
+  fx_in 'w=$CARDS/c7-7 && mkdir -p "$CARDS" && echo "{\"model\":\"opencode:prov/m\"}" > "$w.live" \
+    && echo "{\"type\":\"step_start\",\"sessionID\":\"ses_r\"}" > "$w.events" && echo "{\"type\":\"step_start\",\"sessionID\":\"ses_j\"}" > "$w.judge.events" \
+    && stopped c7-7 7 && clean "$w"'
+  [ "$(cat "$STUB/oc-deleted" 2>&1)" = "$(printf '%s\n' ses_r ses_j)" ] \
+    || fail "stopped c7-7 7 then clean, with .events naming session ses_r and .judge.events ses_j and no .ocids: OpenCode was not asked to delete each once: $(cat "$STUB/oc-deleted" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 # Bug: as t_reviewkeptopencodenouse, for a Claude review that answered with no token usage.
 t_reviewkeptclaudenouse() {

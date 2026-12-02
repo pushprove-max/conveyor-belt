@@ -57,10 +57,24 @@ lockedfor() { # <step> <command> [args]
 # taken as its last write before the lock is free (pickedput(), lib/control.sh; testpick(), lib/testaction.sh; the red
 # pick, lib/mainred.sh), so the seconds run to the release. With no lock clock (land-branch's pick takes the lock with
 # locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
-lockstamp() { # <line>
+lockstamp() { clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)' "$1"; } # <line>
+# The review step's clock, in microseconds (REVIEWAT): began() (lib/card.sh) starts it as the review step begins.
+reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
+# <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
+# reviewer's calls (its sec, and its failed first attempt's, firstTry.spent.sec: reviewed(), lib/review.sh) and its
+# judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# line that reviewlines() (lib/card.sh) and nochange() (lib/followups.sh) write, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
+# number or one later than now, or a line that is not one JSON object, <review line> as it is.
+bookstamp() { # <review line>
+  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.firstTry | objects | .spent | objects | .sec), (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
+}
+# <line> with what <jq program> sets from $us, the microseconds since <clock> (an EPOCHREALTIME without its point):
+# lockstamp() and bookstamp(). With an empty clock, one that is not a number or one later than now, or a line that is
+# not one JSON object, <line> as it is.
+clockstamp() { # <clock> <jq program> <line>
   local us
-  [[ ${LOCKAT:-} =~ ^[0-9]+$ ]] && us=$((${EPOCHREALTIME//[!0-9]/} - 10#$LOCKAT)) && [ "$us" -ge 0 ] \
-    && jq -ces --argjson us "$us" 'select(length == 1) | .[0] | objects | .lockSec = (($us / 1000 | round) / 1000)' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
+  [[ $1 =~ ^[0-9]+$ ]] && us=$((${EPOCHREALTIME//[!0-9]/} - 10#$1)) && [ "$us" -ge 0 ] \
+    && jq -ces --argjson us "$us" "select(length == 1) | .[0] | objects | $2" <<<"$3" 2>/dev/null || printf '%s\n' "$3"
 }
 # How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.<module>
 # <arg>...`, as `python3 -S -m pylib.<module>` runs it (the same sys.argv), but never from the folder the call runs in:
@@ -164,8 +178,9 @@ olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
 # prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
 # history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
-# lib/pitfalls.sh) read allrecs, never a step under the card records' lock: every other reader
-# reads the live records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock; the section of past review findings
+# (willcheck(), lib/willcheck.sh) reads its window's months alone (archsince()): every other reader reads the live
+# records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
 # under the lock an archive run writes them under (snapcopy(), lib/snapshot.sh), it prints those files to those sizes
 # only: a gzip member appended after the copy holds lines the copy holds too.
 ARCHIVE=${STATE%/*}/archive
@@ -178,6 +193,16 @@ archrecs() { # [<the archive files' keys>]
   for f in "$ARCHIVE"/cards-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || return 1; done
 }
 allrecs() { archrecs && recs; }
+# The archive's lines of <kind> (cards: the card records', or retried) in its files of month <YYYY-MM> and later,
+# oldest month first. A card's lines go to the month of its last line, so a line of that month or later is in one of
+# them: a reader of the last days (willcheck(), lib/willcheck.sh) reads no older file.
+archsince() { # <cards|retried> <YYYY-MM>
+  local f m
+  for f in "$ARCHIVE/$1"-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do
+    m=${f##*/"$1"-}; m=${m%.jsonl.gz}
+    [ ! -e "$f" ] || [[ $m < $2 ]] || gzip -dc -- "$f" || return 1
+  done
+}
 # The landed list: one line a landed card, `<card> TAB <issue> TAB <sha> TAB <time>`, kept live when the card's lines
 # go to the archive. landedall prints it (nothing when there is none). The pick (upnext(), lib/pick.sh) and adopted()
 # (landedissues(), lib/control.sh) read it beside the live records' landed lines, so an archived issue stays landed.
@@ -343,12 +368,13 @@ line() { # <card> <issue> <step> <result> [extra json]
     | termmask "$tf" doneLines doneWhenItems reason result 2>/dev/null) || [ -z "$m" ] || x=$m
   [ -z "${PICK:-}" ] || [ "${PICKCARD:-}" != "$1" ] || p=$PICK
   # The waits waitnote noted since the card's last line; a start line holds none, so they wait for the next line.
+  # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
   [ "$3" = start ] || [ ! -s "$CARDS/$1.waits" ] \
     || w=$(jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number"))]' "$CARDS/$1.waits" 2>/dev/null) || w='[]'
   printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" \
     '. as $x | {card:$c,issue:$i,step:$s,time:(now|todate),tokens:{claude:0,codex:0},result:$r,sha:"",reason:"",repo:$repo} * $x | .reason |= .[0:1500]
      | if $p != null then .pick = $p else . end
-     | if $s == "start" then . else
+     | if $s == "start" then .reloadSec //= 0 else
          ($w + (if $s == "test" and (.wait | type == "number") then [{name: "slot", sec: .wait}] else [] end)
           + (if $s == "review" and (.judge | type == "object") and (.judge.sec | type == "number") then [{name: "judge", sec: .judge.sec}] else [] end)
           | map(select(.sec > 0)) | group_by(.name) | map({name: .[0].name, sec: (map(.sec) | add)})) as $ws

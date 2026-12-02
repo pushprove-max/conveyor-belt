@@ -62,7 +62,7 @@ t_minoroff() {
 # card costs a fix round, a follow-up, or is missing from the landed card's review line. A whole card run, because
 # t_minoroff calls those functions in its own order: only card() shows the order they run in on a card. Bug (#1741): the
 # card's own review step left the judge no line (reviewlines(), lib/card.sh): the judge of the landed card's review has its line
-# before the review's, with its model, seconds and usage.
+# before the review's, with its model, seconds and usage; the review line has its bookSec.
 t_minoroffrun() {
   judging "[$(issue 7 2026-01-01 P1)]"
   loop control rules P3=off >/dev/null || fail "control rules P3=off was refused"
@@ -76,6 +76,8 @@ t_minoroffrun() {
   [ "$(st 'select(.issue == 7 and (.step == "judge" or .step == "review")) | .step' | tr '\n' ' ')" = 'judge review ' ] && [ -n "$(rev 7 '.judge.model // empty')" ] \
     && [ "$(st 'select(.issue == 7 and .step == "judge") | [.result, .of, .model, .sec, .usage] | tojson')" = "$(rev 7 '.judge | ["ok", "review", .model, .sec, .usage] | tojson')" ] \
     || fail "the card run left no judge line before its review line, with the judge's model, seconds and usage: $(st 'select(.issue == 7) | [.step, .result, .model, .sec, .usage, .judge] | tojson')"
+  # Bug: began() set no review clock in a card run, so the landed card's review line had no bookSec.
+  [ "$(rev 7 '.bookSec | type == "number" and . >= 0')" = true ] || fail "the card run's review line has no bookSec of 0 s or more: $(rev 7 'tojson')"
 }
 
 # Bug: a line the reviewer itself starts with `MINOR:` is taken as a P3 listed only, so a P1 written so counts for
@@ -335,6 +337,32 @@ t_judgelinepart() {
   judgeone 7 "$STUB/review"; jwrite NO-GO
   [ "$(st 'select(.step == "judge") | [(.usage | type), .unread] | tojson')" = '["object","1 of 2 results hold no readable token usage, so the usage recorded is only part of it"]' ] \
     || fail "a judge whose events (judge-pre: a result with no usage before the last) hold only part of its usage has no unread on its judge line: judgecall() gave $(jf 7 '.judge | tojson'), the line $(st 'select(.step == "judge")' | tr -d '\n')"
+}
+# Bug it catches: the review line had no bookSec, the seconds of its step outside the reviewer's and the judge's calls
+# (bookstamp(), lib/records.sh), or counted one of those calls in it. reviewlines() is called as cardfix() calls it, its
+# review clock (REVIEWAT, began()) 12 s old and its line's calls 4 s (sec), 2 s (a stalled first attempt, firstTry.spent.sec)
+# and 3 s (judge.sec): bookSec is about 3 s, and 5 s or more when one call is not taken off; the check takes the line. bookstamp() leaves a line it cannot time as it was: no clock, one that is not a number or one
+# later than now, two objects on one line; a line with no sec and no judge counts its whole step; calls longer than the
+# step give 0, never less.
+t_bookstamp() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'now=${EPOCHREALTIME//[!0-9]/}; l="{\"card\":\"c1\",\"step\":\"review\"}"
+    REVIEWAT=$((now - 12000000)) reviewlines c7 7 GO "{\"sec\":4,\"firstTry\":{\"reason\":\"stalled\",\"spent\":{\"sec\":2}},\"judge\":{\"model\":\"m\",\"sec\":3}}"
+    echo "none: $(REVIEWAT= bookstamp "$l")"; echo "word: $(REVIEWAT=x bookstamp "$l")"
+    echo "later: $(REVIEWAT=$((now + 60000000)) bookstamp "$l")"; echo "two: $(REVIEWAT=$now bookstamp "$l$l")"
+    echo "whole: $(REVIEWAT=$((${EPOCHREALTIME//[!0-9]/} - 2000000)) bookstamp "$l" | jq -c "[.bookSec >= 2 and .bookSec < 9, .card]")"
+    echo "over: $(REVIEWAT=$((${EPOCHREALTIME//[!0-9]/} - 1000000)) bookstamp "{\"sec\":100,\"judge\":\"x\"}")"'
+  [ "$RC" = 0 ] || fail "the bookstamp() calls exited $RC: $(cat "$T/$CASE/run.out")"
+  local out l='{"card":"c1","step":"review"}'; out=$(cat "$T/$CASE/run.out")
+  [ "$(rev 7 '.bookSec >= 3 and .bookSec < 5')" = true ] \
+    || fail "reviewlines c7 7 GO {sec: 4, firstTry: {spent: {sec: 2}}, judge: {sec: 3}} 12 s after its review began wrote no bookSec of 3 s to under 5 s: $(rev 7 'tojson')"
+  recok "$ST/cards.jsonl" "reviewlines() with a bookSec"
+  grep -qxF "none: $l" <<<"$out" || fail "bookstamp of $l with REVIEWAT empty did not leave it as it was: $out"
+  grep -qxF "word: $l" <<<"$out" || fail "bookstamp of $l with REVIEWAT=x did not leave it as it was: $out"
+  grep -qxF "later: $l" <<<"$out" || fail "bookstamp of $l with REVIEWAT 60 s later than now did not leave it as it was: $out"
+  grep -qxF "two: $l$l" <<<"$out" || fail "bookstamp of two objects on one line ($l$l) did not leave the line as it was: $out"
+  grep -qxF 'whole: [true,"c1"]' <<<"$out" || fail "bookstamp of $l (no sec, no judge) 2 s after its review began has no bookSec of 2 s or more: $out"
+  grep -qxF 'over: {"sec":100,"judge":"x","bookSec":0}' <<<"$out" || fail "bookstamp of {sec: 100} 1 s after its review began has no bookSec of 0: $out"
 }
 # Bug (#1741): a review with no finding has no judge, and a judge line was written for it.
 t_judgelineno() {

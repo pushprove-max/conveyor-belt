@@ -292,7 +292,8 @@ t_reopenonly() {
 # reviewed or closed instead of blocked; the report lists a closed card as open, or the dashboard does not count it;
 # the reviewer reads the main the session started from, not today's; a GO closes the issue although main moved
 # during that review (another card may have removed the fix); the closed line has no waitSec, so the drift watch
-# (bench/drift.sh) leaves the closed card out of its mean wait.
+# (bench/drift.sh) leaves the closed card out of its mean wait; the review line of an ALREADY-DONE line has no bookSec
+# (nochange() did not pass it through bookstamp()), so `conveyor.sh history reviews` cannot time that review's step.
 # The cards' steps after a session that changed nothing are called as card() calls them: nochange() (the reply's last
 # line, the review of an ALREADY-DONE line, the block), and closed() under the lock (main moved during the review).
 # donewt <issue> <reply>...: a fresh main with those issues, a picked line of card c0-<issue> of each and its worktree on
@@ -326,6 +327,7 @@ t_done() {
   [ "$(st '.step' | tr '\n' ' ')" = "picked start review closed " ] || fail "steps of a card whose issue is already fixed: $(st '.step' | tr '\n' ' ')"
   [ "$(st 'select(.step == "closed") | [.result, .sha, .reason] | join("|")')" = "ok||$DONE" ] || fail "closed line: $(st 'select(.step == "closed")')"
   [ "$(st 'select(.step == "closed") | .waitSec')" = 4 ] || fail "the closed line does not carry the card's wait: $(st 'select(.step == "closed")')"
+  [ "$(st 'select(.step == "review") | .bookSec | numbers | . >= 0')" = true ] || fail "the review line of an ALREADY-DONE card carries no bookSec of 0 or more: $(st 'select(.step == "review")')"
   [ "$(cat "$STUB/closed")" = 7 ] && grep -qF "$DONE" "$STUB/close-comments" || fail "issue #7 was not closed with the ALREADY-DONE line: $(cat "$STUB/close-comments" 2>&1)"
   [ "$(git -C "$R" rev-parse HEAD)" = "$head" ] && [ -z "$(git -C "$R" status --porcelain)" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "something was committed, or main is dirty, or the worktree is left: $(ls "$T/$CASE/cards")"
   loop check || fail "the record check refuses a closed line"

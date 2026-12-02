@@ -1,7 +1,7 @@
 # CODEXREAD in session.sh: the fields of a Codex build, fix or rebase session's line, from its output (`codex exec
 # --json`: one event a line, thread.started, turn.*, item.* and error), as SESSIONREAD gives a Claude session's.
-# Arguments: $m, $e, $s, and $run: the running total the session file Codex keeps held (rollout()), null when none
-# was read. A turn.completed event holds the turn's usage, {input_tokens (cache reads among them),
+# Arguments: $m, $e, $s, and $run: the running total the session file Codex keeps held (rollout()), a resumed try's
+# less the total its thread held before it (cxsince()), null when none was read. A turn.completed event holds the turn's usage, {input_tokens (cache reads among them),
 # cached_input_tokens, output_tokens (reasoning among them)}; a session cut off before its turn completed has none,
 # and $run is taken instead. tokens is the fresh ones (input and output) under codex, as a Codex review's. usage is the
 # split as a Claude session's: Codex reports no cache writes (write and write1h 0). turns are the items it completed
