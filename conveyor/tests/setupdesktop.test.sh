@@ -65,11 +65,15 @@ print(m.read_limit(sys.argv[2]))' "$x/server.py" "$R" 2>&1)
   [ "$got" = "{'pct': 42.6, 'resetsAt': datetime.datetime(2999, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)}" ] \
     || fail "the server extracted from the bundle at $x did not read the weekly limit in $board/limit.json for the checkout $R: read_limit gave $got"
   # Bug: the bundle held no metrics-read.js, and the extracted server looked for it only in the plugin's .claude/, so
-  # resources/read failed (-32603) and Desktop drew no view.
-  got=$(cd "$x" && python3 -I -c 'import importlib.util, sys
+  # resources/read failed (-32603) and Desktop drew no view. Bug: the check found only the name DASH_METRICS_READ,
+  # which view.html holds itself, so a view given back without the read put in also passed. The view must hold the
+  # bundled metrics-read.js whole, in place of the empty marker script.
+  got=$(cd "$x" && python3 -I -c 'import importlib.util, pathlib, sys
 s = importlib.util.spec_from_file_location("server", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 r = m.answer({"method": "resources/read", "params": {"uri": m.URI}}, sys.argv[2])
-print("DASH_METRICS_READ" in r["contents"][0]["text"] if isinstance(r, dict) else r)' "$x/server.py" "$R" 2>&1)
+part = pathlib.Path(sys.argv[1]).with_name("metrics-read.js").read_text(encoding="utf-8")
+t = r["contents"][0]["text"] if isinstance(r, dict) else None
+print(r if t is None else (bool(part.strip()) and part in t and m.VIEW_PART not in t))' "$x/server.py" "$R" 2>&1)
   [ "$got" = True ] || fail "the server extracted from the bundle at $x did not give its view with the metrics read on resources/read of ui://conveyor/units for the checkout $R: it gave $got"
 }
 
