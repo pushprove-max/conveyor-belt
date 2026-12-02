@@ -3,7 +3,7 @@
 // each rule's choices one segmented control. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, STORE, expand } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, record, css, cssRule, cases, STORE, expand, iso, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
@@ -29,7 +29,7 @@ const spansAll = (w, cols, layout) => {
 // draws the save line first, so a user read the two lines in the wrong order. The page's Rules section must name its
 // two top lines in the order they are drawn.
 // The 1440 px default layout of #1038 (below) and the docs check read this same first draw, so they share its page.
-test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists seven groups and no Issue order; Queue & intake shows only its rules, under its three part headings; "push" shows only the matching rules of Landing & push', () => {
+test('Rules: at 3 grid columns the default layout spans every column; docs/board.md names the two top lines in drawn order; the index lists seven groups and no Issue order; Queue & intake shows only its rules, under its three part headings; "push" shows only the matching rules', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
   spansAll(w, 3, 'the default layout at 1440 px');
@@ -47,6 +47,8 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
       ['Spend & limits', 'false'], ['Automation & Foreman', 'false']]);
   assert.equal(rulesP(w).querySelector('[data-rule="held"], [data-rule="order"]'), null, 'no row Held issues or Pinned issues');
   assert.deepEqual(shownSets(w), ['models'], 'no search text: the group picked alone');
+  // #2537: with no preset in force no rule differs from one, so Modified from preset has nothing to show.
+  assert.deepEqual([act(rulesP(w), 'rules-modified').textContent, act(rulesP(w), 'rules-modified').disabled], ['Modified from preset (0)', true]);
   act(rulesP(w), 'rules-set-queue').click();
   assert.equal(act(rulesP(w), 'rules-set-queue').getAttribute('aria-pressed'), 'true');
   // Each part of the group: its heading and its rows, in the order drawn.
@@ -55,7 +57,9 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
     ['Where new issues start', ['start', 'start-collaborator', 'start-outside', 'flakyheld']], ['Large issue splitting', ['split']]]);
   assert.deepEqual(shownRules(w), ['build', 'never', 'dep-guard', 'followupdepth', 'start', 'start-collaborator', 'start-outside', 'flakyheld', 'split']);
   typeFind(w, 'push');
-  assert.deepEqual(shownSets(w), ['landing'], 'a group with no match hides');
+  // #2537: the search reads a rule's help too, and the help of Cards at once (Belt & lanes) says "pushes".
+  assert.deepEqual(shownSets(w), ['belt', 'landing'], 'a group with no match hides');
+  assert.deepEqual(shownRules(w).filter((k) => !['push', 'push-check', 'pushbatch', 'land-as', 'pr-merge', 'visible'].includes(k)), ['cap'], shownRules(w).join());
   assert.ok(['push', 'push-check'].every((k) => shownRules(w).includes(k)), shownRules(w).join());
   assert.deepEqual(Array.from(rulesP(w).querySelectorAll('[data-rule="push"] .board-label, [data-rule="push-check"] .board-label'), (x) => x.textContent),
     ['Auto-push landed cards', 'Test before a push']);
@@ -66,6 +70,56 @@ test('Rules: at 3 grid columns the default layout spans every column; docs/board
   assert.deepEqual(shownSets(w), []);
   assert.equal(rulesP(w).querySelector('.rules-none').textContent, 'No rule matches "nothing-like-this".');
   assert.equal(shown(rulesP(w).querySelector('.rules-none')), true);
+});
+
+// Bug (#2537): the search read only a rule's group, part heading, name and key, so a rule could not be found by the
+// words under its name, by a choice it offers, or by a word such as budget or PR; and no filter showed only the rules
+// that differ from the preset in force. Fails while the search misses any of these, or the filter shows another row.
+test('Rules: a search finds a rule by its help, a choice or a keyword, across groups; Modified from preset shows only the rules changed since the preset', () => {
+  const w = boot({ tab: 'rules' });
+  const d = full(), r = d.panels.rules.data, SOLO = { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true, set: { cap: 1, rules: { teststep: 'solo' } } };
+  r.control = { ...r.control, cap: 3, landAs: 'pr', rules: { ...r.control.rules, teststep: 'on', cardusd: 20, issueusd: 50, dayusd: 100 },
+    preset: { id: 'solo', version: 1, at: iso(T0), set: SOLO.set, was: null } };
+  r.presets = { file: 'presets.json', unread: null, presets: [SOLO], skipped: [], here: null };
+  deliver(w, d);
+  typeFind(w, "a release's full suite");
+  assert.deepEqual(shownRules(w), ['suite'], 'by the words under its name');
+  typeFind(w, 'in parallel');
+  assert.deepEqual(shownRules(w), ['suite-mode'], 'by the name of a choice');
+  typeFind(w, 'budget');
+  assert.deepEqual(shownRules(w), ['guard', 'cardusd', 'issueusd', 'dayusd'], 'by its search words: guard says no budget in its name or help');
+  // `PR` is in these rows' keys and in Approvals & publishing too, so it cannot show their search words work; `github`
+  // is in their search words alone (data-find), and in the issue rows of Automation & Foreman by their own words.
+  typeFind(w, 'github');
+  assert.ok(['push', 'land-as', 'pr-merge', 'pushbatch'].every((k) => shownRules(w).includes(k)) && shownSets(w).length > 1, `github, across groups: ${shownRules(w)} in ${shownSets(w)}`);
+  // Bug (review): a suggestion list's choice is its value, with no text, so the search missed it: with no kind picked,
+  // Findings the Judge always accepts offers security only in its suggestion list.
+  typeFind(w, 'security');
+  assert.ok(shownRules(w).includes('judge-always'), `security: ${shownRules(w)}`);
+  typeFind(w, '');
+  const mod = act(rulesP(w), 'rules-modified');
+  assert.deepEqual([mod.textContent, mod.disabled, mod.getAttribute('aria-pressed')], ['Modified from preset (2)', false, 'false']);
+  mod.click();
+  assert.deepEqual(shownRules(w), ['cap', 'teststep'], 'only the rows changed since Solo, in every group');
+  assert.deepEqual([act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), rulesP(w).querySelectorAll('.rules-index [aria-pressed="true"]').length], ['true', 0]);
+  typeFind(w, 'lands or pushes');
+  assert.deepEqual(shownRules(w), ['cap'], 'with a search: the changed rows that match it');
+  typeFind(w, 'lint');
+  assert.equal(rulesP(w).querySelector('.rules-none').textContent, 'No rule that differs from the preset in force matches "lint".');
+  act(rulesP(w), 'rules-set-landing').click();
+  assert.deepEqual(shownSets(w), ['landing'], 'a group picked turns the filter off');
+  assert.equal(act(rulesP(w), 'rules-modified').getAttribute('aria-pressed'), 'false');
+  // Bug (review): with the filter on and no rule left that differs (as after Put back), turning it off left the button
+  // on at zero, so it could open an empty filter again.
+  act(rulesP(w), 'rules-modified').click();
+  const same = full();
+  same.panels.rules.data.control = { ...r.control, cap: 1, rules: { ...r.control.rules, teststep: 'solo' } };
+  same.panels.rules.data.presets = r.presets;
+  next(w, same);
+  const zero = act(rulesP(w), 'rules-modified');
+  assert.deepEqual([zero.textContent, zero.disabled, zero.getAttribute('aria-pressed')], ['Modified from preset (0)', false, 'true'], 'on, so it can be turned off');
+  zero.click();
+  assert.deepEqual([act(rulesP(w), 'rules-modified').disabled, act(rulesP(w), 'rules-modified').getAttribute('aria-pressed')], [true, 'false'], 'off at zero');
 });
 
 // Bug: the redraw dropped a rule, moved one out of every group, showed another value than the record's, or changed

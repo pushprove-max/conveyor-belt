@@ -727,8 +727,19 @@ last change you made here, with **Undo**.
 
 On the left are a search box and an index of seven groups. Click a group to show its rules on the right. In a group,
 each part of its rules has a heading of its own. You change each rule there, in its row. Type in the search box to
-find a rule in all the groups. The search reads the group name, the part heading, the rule name and the rule key. Only the rules that match show, and a group with no match hides. When no rule
-matches, a line says so. The group you chose and the search text stay only while the page is open.
+find a rule in all the groups. The search reads the group name, the part heading, the rule name, the words under it,
+the names of its choices, the rule key and some more words for the rule, such as `budget`, `PR`, `github`, `claude` or
+`flaky`. Only the rules that match show, and a group with no match hides. When no rule matches, a line says so. Click
+**Modified from preset** beside the search box to show only the rules that differ from the preset in force, in all
+the groups. The button shows how many there are. Click it again to turn the filter off: the search, or the group you chose,
+shows again. The group you chose, the
+search text and this filter stay only while the page is open.
+
+Some rules have an effect only through the rule above them. Such a rule shows indented under that rule. While that
+rule is off, the rule under it is dimmed, and a line says why. You can still change it. These are the four limits of
+**Split large issues** (in a grid), **Findings the Judge always accepts** under **Judge**, **Merge pull request** under
+**Send landed cards to**, **Test files at once** under **Release suite mode**, **Skip Test step at 1 card at once**
+under **Run the Test step**, and when and which tests of **Batch pushes after combined tests**.
 
 Each row shows the rule name, one short line on what it does, and its control. A choice of two or more values is
 one control, and the value in force is the selected part.
@@ -793,9 +804,11 @@ one control, and the value in force is the selected part.
      On the belt, a card whose Test step ran no test (either of these rules) shows the
      Test step as skipped and "waiting to land" in Test and Landing, until a new Test run starts. The build and fix
      sessions still run their own tests. Conveyor refuses **Run the Test step** Off while Run tests in the Test step only is
-     on. So while **Run tests in the Test step only** is On, the **Off** button of **Run the Test step** is off, and
-     while **Run the Test step** is Off, the **On** button of **Run tests in the Test step only** is off. Hold the
-     pointer on such a button to see the reason. A project whose Conveyor does not have the rule shows the row with no
+     on, and it refuses **Skip Test step at 1 card at once** On while Run tests in the Test step only is on. So
+     while **Run tests in the Test step only** is On, the **Off** button of **Run the Test step** and the **On**
+     button of **Skip Test step at 1 card at once** are off. While **Run the Test step** is Off, or **Skip Test step
+     at 1 card at once** is On, the **On** button of **Run tests in the Test step only** is off. The row of such a
+     button says which rule stops it, and the pointer on the button shows Conveyor's reason. A project whose Conveyor does not have the rule shows the row with no
      choice selected and both buttons off, with "needs a newer Conveyor". **Mutation checks** sets the rule Mutation
      checks ([Mutation checks](../conveyor/README.md#mutation-checks)): **Off**, **Test step**, **Builder and fixer**
      or **Both**. Each choice adds mutation runs of a card's changed test files to those steps. When the choice is not
@@ -982,7 +995,7 @@ the issue's grown change that you opened is still open or when it cannot read th
 
 Under **Split large issues** are four rows, one for each limit: **Split an issue at this many Done-when items**, **Files
 named**, **Areas named** and **Characters**. They show for each setting of the rule. With the rule On or Shadow, an
-issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect. Each row shows the limit in force as the pressed choice, and says "set in the project files (.conveyor)" or "default". A limit that
+issue that reaches one limit goes to the Judge. With the rule Off, the limits have no effect, and they show dimmed. Each row shows the limit in force as the pressed choice, and says "set in the project files (.conveyor)" or "default". A limit that
 you set with the command, and that the row does not list, shows as one more choice. Click a number to set the limit in
 `.conveyor/project.json`. **Use default** removes the limit from the pack, and the default counts again. Each click
 does the same as `conveyor.sh split-limits`. With an older Conveyor on the build machine, the tab shows no limit rows.

@@ -226,8 +226,35 @@
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     rulesBuild(el, r); rulesFollowupDepth(el, r); rulesNever(el, d, r); rulesCap(el, d, c); rulesGuard(el, d, c); rulesAtOnce(el, c); rulesMode(el, c); rulesSuite(el, c); rulesFailFast(el, r); rulesTestStepOnly(el, r); rulesTestSkip(el, r); rulesTestStep(el, c, r); rulesMutation(el, r); rulesSeats(el, d); rulesJudge(el, c, d);
     rulesAccounts(el, c); rulesSerena(el, r); rulesGates(el, c, r); rulesLand(el, c); rulesCheck(el, c, r); rulesPushBatch(el, r); rulesLint(el, r); rulesSplit(el, r); rulesSplitLimits(el); rulesHeals(el, r); rulesDollars(el, r); rulesTestIssues(el, r);
-    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); presetMarks(el); rulesIndexed(el);
+    rulesPick(el, d, r); rulesCores(el); rulesStanding(el); nested(el, c, r); presetMarks(el); rulesIndexed(el);
     return el;
+  }
+  // The rows that act only through the rule of another row: [that row (by its rule), its rows, whether that rule is
+  // off now (c: the control record; r: its rules), the note the rows show while it is].
+  const DEPS = [
+    ['split', ['split-donewhen', 'split-files', 'split-areas', 'split-chars'], (c, r) => r.split === 'off', 'Split large issues is Off: these limits apply once it is Shadow or On.'],
+    ['judge', ['judge-always'], (c) => c.judgeOn !== true, 'The Judge is Off: these kinds apply once it is On.'],
+    ['land-as', ['pr-merge'], (c) => landNow(c) !== 'pr', 'Send landed cards to is Main: there is no pull request to merge.'],
+    ['suite-mode', ['atonce'], (c) => c.suiteMode === 'serial', 'Release suite mode is One by one: a release runs one test file at a time. A Full suite run from the Tests page still uses this.'],
+    ['testskip', ['teststep'], (c, r) => r.testskip === true, 'Run the Test step is Off: there is no Test step to skip.'],
+  ];
+  // Each such row sits under its rule's row (data-parent), dimmed while that rule is off (data-dim), with the note; its
+  // controls stay on. The Split large issues limits are one grid (.rules-split-grid) with one note; another row shows
+  // its note in its controls. Every row keeps its own rule (data-rule), so the index and the setup still find it.
+  function nested(el, c, r) {
+    const h = S.ctx.h;
+    DEPS.forEach(([parent, keys, isOff, text]) => {
+      const rows = keys.map((k) => el.querySelector(`:scope > .rules-row[data-rule="${k}"]`)).filter(Boolean), off = isOff(c, r);
+      if (!rows.length) return;
+      rows.forEach((x) => { x.dataset.parent = parent; if (off && keys.length === 1) x.dataset.dim = 'true'; });
+      const note = off ? h('p', 'rules-dep-note', text) : null;
+      if (keys.length === 1) { if (note) rows[0].querySelector('.rules-ctl').prepend(note); return; }
+      const grid = h('div', 'rules-split-grid');
+      grid.dataset.parent = parent;
+      if (off) grid.dataset.dim = 'true';
+      rows[0].before(grid);
+      grid.append(...[note, ...rows].filter(Boolean));
+    });
   }
   // The rows of the Rules panel (rules), a function each, in the panel's order: each appends its rows to el. d: the
   // snapshot's part; c: the control record; r: its rules.
@@ -657,12 +684,13 @@
     const h = S.ctx.h;
     // The seven groups (SETS), each with its parts, a part's rows under its own heading (a .rules-group); the index and the
     // search pick which show (index()). The setup takes the rows by their rule from here, so a row stays a .rules-row
-    // of its own.
-    const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row'), (x) => [x.dataset.rule, x]));
-    const rowsOf = (keys) => keys.filter((x) => byRule.has(x)).map((x) => byRule.get(x));
+    // of its own. A row in the Split large issues grid (nested()) goes with its grid, once.
+    const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row, :scope > .rules-split-grid > .rules-row'), (x) => [x.dataset.rule, x]));
+    const rowsOf = (keys) => Array.from(new Set(keys.filter((x) => byRule.has(x)).map((x) => byRule.get(x))
+      .map((x) => (x.parentNode.matches('.rules-split-grid') ? x.parentNode : x))));
     // The address's rule (?rule=, as Needs you's View in Lanes gives it), read once: the group that holds its row is picked.
     const want = S.ctx.param('rule'), at = byRule.has(want) ? SETS.find((s) => s[3].some((x) => (Array.isArray(x) ? x.slice(2) : [x]).includes(want))) : null;
-    if (want !== null) { S.ctx.params({ rule: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; } }
+    if (want !== null) { S.ctx.params({ rule: null }); if (at) { S.ruleSet = at[0]; S.ruleFind = ''; S.ruleModified = false; } }
     const sets = h('div', 'rules-sets');
     SETS.forEach(([k, name, what, keys]) => {
       const set = h('section', 'rules-set');
@@ -683,45 +711,69 @@
     sets.append(none);
     const find = h('input', 'field rules-field rules-find');
     find.type = 'search'; find.placeholder = 'Search rules'; find.value = S.ruleFind; find.dataset.act = 'rules-find';
-    find.setAttribute('aria-label', 'Search the rules by group, name or key');
+    find.setAttribute('aria-label', 'Search the rules by group, name, description, choice or key');
     // The panel on the page, not el: el is this draw's copy, which a later draw puts in place and leaves off the page.
     const shown = () => find.closest('.rules-side') || el;
     find.addEventListener('input', () => { S.ruleFind = find.value; index(shown()); relength(); });
+    const mod = modifiedToggle(Array.from(byRule.values()), shown);
     const nav = h('nav', 'rules-index');
     nav.setAttribute('aria-label', 'Rule groups');
     nav.append(...SETS.map(([k, name]) => button(name, 'btn-quiet rules-index-item', `rules-set-${k}`, `Show the ${name} rules`, () => {
-      S.ruleSet = k; S.ruleFind = ''; find.value = ''; index(shown()); relength();
+      S.ruleSet = k; S.ruleFind = ''; S.ruleModified = false; find.value = ''; index(shown()); relength();
     })));
     const pick = h('div', 'rules-pick');
-    pick.append(find, nav);
+    pick.append(find, mod, nav);
     const both = h('div', 'rules-indexed');
     both.append(pick, sets);
     el.append(h('p', 'rules-hint', 'Choose a group or search for a rule to edit it in place.'), both);
   }
-  // The Rules panel shows the group picked, or, with search text, each rule whose group's name (or the name of the
-  // group of rows it is in), own name or key holds it (any case), and each group with such a rule; with none, a line
-  // that says so. A group of rows with no rule shown is hidden too. The index marks the group picked while no search
-  // is typed.
+  // Modified from preset: only the rows that differ from the preset in force (presetMarks marks them data-drift), in
+  // every group; the count is of those rows. index() sets its pressed state, and turns it off while there is none, but
+  // when it is on, so it can be turned off. shown() gives the panel on the page (rulesIndexed).
+  function modifiedToggle(rows, shown) {
+    const drifted = rows.filter((x) => x.dataset.drift === 'true').length;
+    const mod = button(`Modified from preset (${drifted})`, 'btn-quiet rules-modified', 'rules-modified', `Show only the ${drifted} rules that differ from the preset in force`, () => {
+      S.ruleModified = !S.ruleModified; index(shown()); relength();
+    });
+    return mod;
+  }
+  // The words of row r that a search reads: its group's name, the heading of its part, its key, its name and help
+  // (.rules-what), its choices (a segmented part, a menu item or a suggestion list's value, a box's label) and its own search words (data-find:
+  // ROWFIND, rules-moves.js, and the Split large issues limits).
+  function findText(r, name) {
+    const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent : '';
+    const choices = Array.from(r.querySelectorAll('.rules-ctl .rules-tog, .rules-ctl option, .rules-ctl label'), (x) => x.textContent || x.value || '');
+    const what = r.querySelector('.rules-key > .rules-what');
+    return [name, gname, r.dataset.rule, r.querySelector('.board-label').textContent, what ? what.textContent : '',
+      ...choices, r.dataset.find || ''].join('\n').toLowerCase();
+  }
+  // The Rules panel shows the group picked, or, with search text, each rule whose words (findText) hold it (any case),
+  // and each group with such a rule; with Modified from preset on (S.ruleModified), only the rules that differ from the
+  // preset in force (data-drift), in every group; with none, a line that says so. A group of rows, and the Split large
+  // issues grid, with no rule shown is hidden too. The index marks the group picked while neither is in use.
   function index(el) {
-    const q = S.ruleFind.trim().toLowerCase();
+    const q = S.ruleFind.trim().toLowerCase(), mod = !!S.ruleModified;
     let any = false;
     el.querySelectorAll('.rules-set').forEach((set) => {
-      const name = set.querySelector('.rules-set-name').textContent.toLowerCase();
+      const name = set.querySelector('.rules-set-name').textContent;
       let hits = 0;
       set.querySelectorAll('.rules-row').forEach((r) => {
-        const g = r.closest('.rules-group'), gname = g ? g.querySelector('.rules-group-name').textContent.toLowerCase() : '';
-        const hit = !q || name.includes(q) || (g && gname.includes(q)) || r.dataset.rule.includes(q) || r.querySelector('.board-label').textContent.toLowerCase().includes(q)
-          || (r.dataset.find || '').toLowerCase().includes(q);  // a row's own search words (the Split large issues limits)
+        const hit = (!q || findText(r, name).includes(q)) && (!mod || r.dataset.drift === 'true');
         r.hidden = !hit;
         if (hit) hits += 1;
       });
-      set.querySelectorAll('.rules-group').forEach((g) => { g.hidden = !Array.from(g.querySelectorAll('.rules-row')).some((r) => !r.hidden); });
-      set.hidden = q ? !hits : set.dataset.set !== S.ruleSet;
+      set.querySelectorAll('.rules-split-grid, .rules-group').forEach((g) => { g.hidden = !Array.from(g.querySelectorAll('.rules-row')).some((r) => !r.hidden); });
+      set.hidden = q || mod ? !hits : set.dataset.set !== S.ruleSet;
       if (!set.hidden) any = true;
     });
-    SETS.forEach(([k]) => { const b = el.querySelector(`[data-act="rules-set-${k}"]`); if (b) b.setAttribute('aria-pressed', String(!q && k === S.ruleSet)); });
-    const none = el.querySelector('.rules-none');
-    if (none) { none.hidden = any; none.textContent = any ? '' : `No rule matches "${S.ruleFind.trim()}".`; }
+    SETS.forEach(([k]) => { const b = el.querySelector(`[data-act="rules-set-${k}"]`); if (b) b.setAttribute('aria-pressed', String(!q && !mod && k === S.ruleSet)); });
+    const m = el.querySelector('[data-act="rules-modified"]');
+    if (m) { m.setAttribute('aria-pressed', String(mod)); m.disabled = !mod && !el.querySelector('.rules-row[data-drift="true"]'); }
+    const none = el.querySelector('.rules-none'), typed = S.ruleFind.trim();
+    if (none) {
+      none.hidden = any;
+      none.textContent = any ? '' : !mod ? `No rule matches "${typed}".` : typed ? `No rule that differs from the preset in force matches "${typed}".` : 'No rule differs from the preset in force.';
+    }
     return el;
   }
   window.DASH_APP.part('rules-rows', function (shared) {

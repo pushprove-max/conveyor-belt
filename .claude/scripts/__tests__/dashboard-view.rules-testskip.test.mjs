@@ -72,6 +72,31 @@ test('Rules: Run the Test step Off and Only the Test step runs tests On are disa
   assert.ok(!act(rulesP(w), 'testskip-step-off').disabled && act(rulesP(w), 'testskip-step-off').title === '', 'teststeponly off leaves Run the Test step Off free');
 });
 
+// Bug this guards (#2537): a choice that the other test rule makes the host refuse said why only in its hover title,
+// and Skip Test step at 1 card at once On (teststep=solo) with Run tests in the Test step only On was offered, then
+// refused after it was sent. Each such choice is off, with a line in its row that names the rule that stops it.
+test('Rules: a test-rule choice the other rule stops is off, and its row says which rule stops it', () => {
+  const w = boot({ tab: 'rules' });
+  const conflict = (k) => Array.from(ruled(w).querySelectorAll(`[data-rule="${k}"] .rules-conflict`), (p) => p.textContent);
+  const SOLOBAD = 'teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two back';
+  const d = data(false, true);
+  d.panels.rules.data.control.rules.teststep = 'on';
+  deliver(w, d);
+  assert.deepEqual(conflict('testskip'), ['Off is not available while Run tests in the Test step only is On: with no Test step, the sessions must run the tests.']);
+  assert.deepEqual(conflict('teststep'), ['On is not available while Run tests in the Test step only is On: with no Test step, the sessions must run the tests.']);
+  const solo = act(rulesP(w), 'teststep-solo');
+  assert.deepEqual([solo.disabled, solo.title], [true, SOLOBAD], 'teststep=solo is off with the reason');
+  assert.deepEqual(conflict('teststeponly'), [], 'nothing stops teststeponly');
+  const e = data(true, false);
+  e.panels.rules.data.control.rules.teststep = 'solo';
+  next(w, e);
+  assert.deepEqual(conflict('teststeponly'), ['On is not available while Run the Test step is Off: with no Test step, the sessions must run the tests.',
+    'On is not available while Skip Test step at 1 card at once is On: with no Test step, the sessions must run the tests.']);
+  const only = act(rulesP(w), 'teststeponly-on');
+  assert.deepEqual([only.disabled, only.title], [true, `${REFUSED}. ${SOLOBAD}`], 'both reasons in the title');
+  assert.deepEqual([conflict('testskip'), conflict('teststep'), act(rulesP(w), 'teststep-solo').disabled], [[], [], false], 'teststeponly off stops nothing');
+});
+
 // Bug this guards: a record from an engine before the rule was sent a rule its engine refuses.
 test('Rules: the Run the Test step row, with testskip unknown to the record, is not sent', () => {
   const w = boot({ tab: 'rules' });

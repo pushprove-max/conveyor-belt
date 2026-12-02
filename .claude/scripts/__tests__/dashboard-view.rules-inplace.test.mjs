@@ -402,3 +402,46 @@ test('Presets: the pick button with the focus keeps it through a refresh', () =>
   next(w, e);
   assert.equal(w.document.activeElement, act(pp, 'preset-pick-b'), 'the pick button of Late has the focus');
 });
+
+// Bug it catches (#2537): a rule that acts only through another rule showed at full weight, apart from that rule,
+// while that rule was off (the four Split large issues limits with Split Off, Findings the Judge always accepts with the
+// Judge Off, and the others of nested()); and the limits' grid, a box of rows that NEST did not name, was put in as a new
+// copy at each refresh, which drops the nodes and moves the focus out of a limit's row.
+test('Rules: rules under an Off rule show nested and dimmed with a note, and a refresh that turns it On keeps their nodes and the focus', () => {
+  const w = boot({ tab: 'rules' }), d = full(), r = d.panels.rules.data;
+  r.packSplit = { doneWhen: { n: 4, from: 'default', default: 4 }, files: { n: 6, from: 'default', default: 6 }, areas: { n: 3, from: 'default', default: 3 },
+    chars: { n: 3000, from: 'default', default: 3000 } };
+  r.control = { ...r.control, judgeOn: false, landAs: 'main', suiteMode: 'serial', suiteAtOnce: 4,
+    rules: { ...r.control.rules, split: 'off', testskip: true, teststep: 'on', teststeponly: false, pushbatch: false, pushbatchwhen: 3, pushbatchtests: 'linked' } };
+  deliver(w, d);
+  const KIDS = [['judge-always', 'judge'], ['pr-merge', 'land-as'], ['atonce', 'suite-mode'], ['teststep', 'testskip']];
+  const row = (k) => ruled(w).querySelector(`.rules-row[data-rule="${k}"]`), grid = ruled(w).querySelector('.rules-split-grid');
+  const rows = KIDS.map(([k]) => row(k)), limits = Array.from(grid.querySelectorAll('.rules-row'));
+  assert.deepEqual(limits.map((x) => [x.dataset.rule, x.dataset.parent]), ['donewhen', 'files', 'areas', 'chars'].map((k) => [`split-${k}`, 'split']), 'the four limits are in one grid under Split');
+  assert.equal(grid.previousElementSibling, row('split'), 'the grid comes right after the Split row');
+  assert.deepEqual([grid.dataset.dim, grid.querySelector('.rules-dep-note').textContent], ['true', 'Split large issues is Off: these limits apply once it is Shadow or On.']);
+  for (const [k, parent] of KIDS) {
+    const x = row(k), note = x.querySelector('.rules-dep-note');
+    assert.deepEqual([x.dataset.parent, x.dataset.dim, !!note && note.textContent.length > 0], [parent, 'true', true], `${k} under ${parent}, Off`);
+  }
+  const sub = row('pushbatch').querySelector('.rules-sub');
+  assert.deepEqual([sub.dataset.dim, sub.querySelector('.rules-dep-note').textContent], ['true', 'Batch pushes after combined tests is Off: these choices apply once it is On.']);
+  assert.equal(act(sub, 'pushbatchtests-all').disabled, false, 'a dimmed choice stays on');
+  const limit = act(grid, 'split-files-10');
+  assert.equal(limit.disabled, false, 'a dimmed limit stays on');
+  act(ruled(w), 'rules-set-queue').click();  // jsdom gives no focus to a node in a hidden group
+  limit.focus();
+  assert.equal(w.document.activeElement, limit, 'the limit has the focus before the refresh');
+  const e = clone(d);
+  Object.assign(e.panels.rules.data.control, { judgeOn: true, landAs: 'pr', suiteMode: 'parallel' });
+  Object.assign(e.panels.rules.data.control.rules, { split: 'on', testskip: false, pushbatch: true });
+  next(w, e);
+  assert.equal(ruled(w).querySelector('.rules-split-grid'), grid, 'the grid is the node it was');
+  assert.deepEqual(Array.from(grid.querySelectorAll('.rules-row')), limits, 'each limit row is the node it was');
+  assert.deepEqual([grid.dataset.dim, grid.querySelector('.rules-dep-note')], [undefined, null], 'Split On: not dimmed, no note');
+  assert.equal(w.document.activeElement.dataset.act, 'split-files-10', 'the focus stays on the limit');
+  assert.ok(grid.contains(w.document.activeElement), 'in the grid on the page');
+  assert.deepEqual(KIDS.map(([k]) => row(k)), rows, 'each nested row is the node it was');
+  for (const [k, parent] of KIDS) assert.deepEqual([row(k).dataset.parent, row(k).dataset.dim, row(k).querySelector('.rules-dep-note')], [parent, undefined, null], `${k}, ${parent} On`);
+  assert.deepEqual([row('pushbatch').querySelector('.rules-sub').dataset.dim, row('pushbatch').querySelector('.rules-sub .rules-dep-note')], [undefined, null]);
+});

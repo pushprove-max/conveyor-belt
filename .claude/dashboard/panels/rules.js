@@ -122,7 +122,7 @@
     open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', choosing: null, probe: false };
+    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
@@ -143,7 +143,7 @@
   // settings and its limits of Split large issues, as a change saved here left them, until a snapshot read after it (savedShown);
   // pickDraft, each project's seat's models checked and ranges picked, not yet saved ("<repo> <seat>": {<model>: {min, max}}).
   // The Rules panel's index (index()), kept for this page only: ruleSet, the group picked (SETS); ruleFind, the search
-  // typed.
+  // typed; ruleModified, the filter Modified from preset on.
 
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const list = (v) => (Array.isArray(v) ? v : []);
@@ -569,7 +569,7 @@
 
   // Controls that change nothing (the searches, the grouping, the rules' index, the issue filters and picks, and showing
   // more) stay on while a change is out.
-  const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find']
+  const STILL = new Set(['list-more', 'list-all', 'pick', 'pick-all', 'rules-find', 'rules-modified']
     .concat(IFILTERS, SETS.map(([k]) => `rules-set-${k}`)));
   // Ends each draw of a Rules panel and the setup: its long texts as parts (ctx.textParts); while a change is out, controls off.
   const lock = (root) => { S.ctx.textParts(root); if (S.busy) root.querySelectorAll('button, input, select').forEach((b) => { if (!STILL.has(b.dataset.act)) b.disabled = true; }); };

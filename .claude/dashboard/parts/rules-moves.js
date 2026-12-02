@@ -321,11 +321,20 @@
     testissues: R('testissues'), foremanissues: R('foremanissues'), followupissues: R('followupissues'),
     releaseissues: R('releaseissues'), splitissues: R('splitissues'), flakyheld: R('flakyheld'),
   };
+  // The search words of a row (by its rule) that its name, help and choices do not say: row() puts them on the row it
+  // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
+  const ROWFIND = {
+    cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude',
+    'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', pushbatch: 'github tests',
+    builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
+    cap: 'parallel concurrency', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',
+  };
   // One rule: its name and what it does, then its control.
   function row(key, name, what, ...kids) {
     const h = S.ctx.h, el = h('div', 'rules-row'), head = h('div', 'rules-key'), ctlBox = h('div', 'rules-ctl');
     el.dataset.rule = key;
     if (ROWKEYS[key] && ROWKEYS[key].length) el.dataset.keys = ROWKEYS[key].join(' ');
+    if (ROWFIND[key]) el.dataset.find = ROWFIND[key];
     head.append(h('span', 'board-label', name), h('span', 'rules-what', what));
     ctlBox.append(...kids.filter(Boolean));
     if (S.refused && S.refused.row === key) {

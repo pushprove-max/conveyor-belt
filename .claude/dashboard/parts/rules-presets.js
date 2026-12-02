@@ -274,13 +274,15 @@
   }
 
   // ---- the marks on the rows ----
-  // The mark on each row whose value differs from the preset in force: what the preset has, and Put back.
+  // The mark on each row whose value differs from the preset in force: what the preset has, and Put back. The row is
+  // marked data-drift, which the filter Modified from preset reads (rules-rows.js).
   function presetMarks(el) {
     const f = inForce(ctlNow());
     if (!f || !f.changed.length) return;
     el.querySelectorAll('.rules-row[data-rule]').forEach((r) => {
       const keys = (ROWS[r.dataset.rule] || []).filter((k) => f.changed.includes(k)), box = r.querySelector('.rules-ctl');
       if (!keys.length || !box) return;
+      r.dataset.drift = 'true';
       const got = Object.fromEntries(flat(f.set));
       box.append(S.ctx.h('span', 'chip chip-warn', `${named(f)} has ${keys.map((k) => (keys.length > 1 ? `${nameOf(k)} ${fmt(k, got[k])}` : fmt(k, got[k]))).join(', ')}`),
         button('Put back', 'btn-undo', `preset-putback-${r.dataset.rule}`, `Put ${keys.map(nameOf).join(', ')} back to ${named(f)}`, () => putBack(f, keys)));
