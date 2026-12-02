@@ -116,7 +116,7 @@ its own, and the Board's Rules tab sets them in its Judge row.
   alone, and the other servers of the Codex config stay off. An Antigravity review or judge gets it in the file `.agents/mcp_config.json` in the
   worktree, with only its search tools in `enabledTools`. The git exclude file names that file, and the session starts
   without Serena when the worktree has its own file there or a symbolic link, when git does not ignore that file, or
-  when a symbolic link that git sees in the worktree leads out of it. Serena starts as `serena start-mcp-server --context claude-code --project <worktree>
+  when a symbolic link that git sees in the worktree leads out of it, or to a folder that holds a link git ignores. Serena starts as `serena start-mcp-server --context claude-code --project <worktree>
   --agent-interface tools --enable-web-dashboard false --enable-gui-log-window false`, so its web dashboard is off
   and its search tools are there whatever `~/.serena/serena_config.yml` says. A Serena whose `start-mcp-server --help`
   does not list `--agent-interface` (Serena 1.x) starts without that option. The repository's git exclude file
