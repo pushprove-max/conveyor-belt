@@ -306,7 +306,7 @@ ENDWAIT=30
 endcard() { # <card> <issue> <pid, or "" when its process is gone> <its step> <reason>
   local k p s d=$((EPOCHSECONDS + ENDWAIT))
   k=$(if [ -n "$3" ]; then freeze "$3"; else for p in $(leftin "$1"); do freeze "$p"; done; fi)
-  [ -z "$k" ] || kill -KILL $k 2>/dev/null
+  [ -z "$3" ] || waitend "$1" cap || :; [ -z "$k" ] || kill -KILL $k 2>/dev/null # a wait for room (caphold()) ends at the kill, not when block() writes the line
   for p in $k; do while s=$(ps -o stat= -p "$p" 2>/dev/null) && [ -n "$s" ] && [[ $s != *Z* ]]; do
     [ "$EPOCHSECONDS" -lt "$d" ] || { echo "conveyor: card $1: process $p was still there $ENDWAIT s after it was killed; the card is ended all the same" >&2; break; }
     sleep 0.1; done; done

@@ -80,6 +80,23 @@ t_redcycletests() {
   fixround 'the Tests page card cT about a.test, failing a.test: one (on main too)'
 }
 
+# Bug it catches (a self-heals finding): redelse() read only the first verdict. Card cT, the Tests page card about
+# b.test, fails a.test: one and b.test: two, both on main too, a.test's verdict first: read so, it waited for main on
+# its own repair.
+t_redcycletestssecond() {
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  redcycle 'a.test: one|b.test: two' '' 'c=cT; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"file\": \"b.test\", \"card\": \"cT\"}]}" > "$TACARDS"'
+  fixround 'the Tests page card cT about b.test, failing a.test: one, then b.test: two (both on main too)'
+}
+
+# Bug it catches (a self-heals finding): redelse() read only the first verdict. Fix card cA fails b.test: two (entry
+# B's case), then a.test: one (its own entry's case), both on main too: read so, it went on as passed and landed with
+# its own case not fixed.
+t_redcycleownsecond() {
+  redcycle 'b.test: two|a.test: one'
+  fixround 'failing b.test: two (entry B'"'"'s case), then a.test: one (its own entry'"'"'s case), both on main too'
+}
+
 # Bug it catches: the exemption of t_redcycletests taken too wide. Card cT, a Tests page card about z.test, failing
 # only a.test: one (on main too), is not the fix for that case: it waits for main to change on it, with no fix round.
 t_redcycletestsother() {

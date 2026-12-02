@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers from redcycle.test.sh that other case files use too: each file that uses one sources this file.
 
-# cardfailed() for main-red fix card cA (issue 0, no branch), its run failing only <case>, which fails on main too
-# (verdicts() stubbed to say so), its run's testfails() {files: []} with the fields of <testfails json> (default
+# cardfailed() for main-red fix card cA (issue 0, no branch), its run failing only <case> (or the cases of
+# "<case>|<case>...", a verdict each in that order), which fails on main too (verdicts() stubbed to say so), its run's testfails() {files: []} with the fields of <testfails json> (default
 # none) added. <commands> (default none) run in the engine before cardfailed(). The main-red record
 # holds entry A (case a.test: one, and b.test: two and c.test: three, which cA's own run found on entry A's commit:
 # by cA; no other entry holds c.test: three) and entry B
@@ -12,16 +12,16 @@
 # waits on, and settle() after it says main changed; the fix session only says it ran. The card is fitted onto main
 # already (tmain), so a failure of its own goes to a fix round (testroute()). Prints go, rc and repaired, through fx_in's
 # run.out.
-redcycle() { # <case> [<testfails json>] [<commands>]
+redcycle() { # <case>[|<case>...] [<testfails json>] [<commands>]
   # shellcheck disable=SC2034 # FXWT is read by fx_in, a fix card's worktree; this case has none
   local FXWT=$T/$CASE/none
   setup '[]'
   printf '%s' "${2:-"{}"}" > "$T/$CASE/tf"
   # shellcheck disable=SC2016 # expanded by fx_in's eval
-  fx_in 'c=cA n=0 br="" wt=$T/$CASE/cA rc=1 own="" sec=1 mainsec=0 sprompt="" issue="" tmain=1 repaired="" go="" fixed=0
+  fx_in 'c=cA n=0 br="" wt=$T/$CASE/cA rc=1 own="" sec=1 mainsec=0 sprompt="" issue="" tmain=1 repaired="" go="" fixed=0 MUTWHY="" # MUTWHY: no mutation check ran (cardfailed() reads it)
     jq -cn "{reds: [{sha: \"1111\", cases: [{case: \"a.test: one\", by: \"c1\"}, {case: \"b.test: two\", by: \"cA\"}, {case: \"c.test: three\", by: \"cA\"}], card: \"cA\"}, {sha: \"2222\", cases: [{case: \"b.test: two\", by: \"c2\"}, {case: \"d.test\", by: \"c2\"}, {case: \"a.test: one\", by: \"cB\"}], card: \"cB\"}]}" > "$MAINRED"
     depsmissing() { :; }; voidrun() { return 1; }; testfails() { jq -c "{files: []} + ." "$T/$CASE/tf"; }; record() { :; }; failline() { :; }; testrulespass() { :; }
-    verdicts() { jq -cn --arg c "'"$1"'" "{mainRun: {sha: \"2222\"}, verdicts: [{case: \$c, verdict: \"main\"}]}"; }
+    verdicts() { jq -cn --arg c "'"$1"'" "{mainRun: {sha: \"2222\"}, verdicts: [\$c | split(\"|\")[] | {case: ., verdict: \"main\"}]}"; }
     locked() { :; }; began() { :; }; unmate() { :; }; redbrief() { :; }; settle() { return 0; }; mainwaited() { echo "waited for main on ${*:3}"; }
     testfixprompt() { :; }; session() { echo "a fix session ran" >&2; }; checked() { :; }
     '"${3:-}"'

@@ -82,8 +82,10 @@ t_branchmark() {
 t_branchareas() {
   local tip
   branchsetup; tune '.labels.areaPaths = {"paths": {"lib/": "area:engine", "docs/": "area:docs"}, "other": "area:plugin"}'
-  lane mapped docs/a.md ay 'docs: mapped first'; git -C "$T/$CASE/lane-mapped" checkout -q -b side && git -C "$R" merge -q --ff-only side \
-    && git -C "$T/$CASE/lane-mapped" checkout -q mapped || fail "main could not take the first commit of mapped"
+  # main takes mapped's first commit as a squash commit, as land-branch lands one: a fast-forward made it an ancestor of
+  # mapped, so a lookup from the merge base (git diff main...mapped) also left docs/a.md out (a self-heals finding).
+  lane mapped docs/a.md ay 'docs: mapped first'; git -C "$R" merge -q --squash mapped >/dev/null && git -C "$R" commit -qm 'docs: mapped first, squashed' \
+    || fail "main could not take the first commit of mapped"
   mkdir -p "$T/$CASE/lane-mapped/lib" && echo ex > "$T/$CASE/lane-mapped/lib/x.sh" && git -C "$T/$CASE/lane-mapped" add lib/x.sh \
     && git -C "$T/$CASE/lane-mapped" commit -qm 'fix(tooling): mapped, see docs/a.md' || fail "mapped's second commit"
   lane plain p.txt pee; lane kept docs/b.md bee; tip=$(git -C "$R" rev-parse mapped)
@@ -396,14 +398,24 @@ t_branchslice() {
 # Bug it catches: with privacy.mode public, a branch landed as a slice of no GitHub issue took its commit message from
 # the slice's title (card() put it in place of cardsubject()'s masked message), so a private term in the title landed
 # and the push sent it with no privacy check. cardsubject() now makes the branch's message and masks it.
+# The case lands, through land-branch and the real card(), the branch of a registered slice (an entry splitcards()
+# made, which landbranch() takes as that slice) whose title holds a private term and a home path, and reads the
+# commit on main: a check of cardsubject() alone, or a land of a plain branch, passed with card()'s own override of a
+# slice's message put back (self-heals findings).
 t_branchprivmsg() {
   H=/home; export XDG_CONFIG_HOME=$T/$CASE/config # the home path is put together here, so this file holds none itself
-  setup '[]'; mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"
+  branchsetup; mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"
   jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"; tune '.privacy.mode = "public"'
-  local issue; issue=$(jq -cn --arg h "$H/x" '{number: 0, title: "Slice for Zed in \($h)", body: "the slice", labels: []}')
-  fx_in "cardsubject c0-0 '$issue' slice-b"
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'Slice for <private term> in <home path>\n\nConveyor card c0-0, branch slice-b' ] \
-    || fail "cardsubject c0-0 '$issue' slice-b with privacy.mode public did not mask the slice's title in the branch's message (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'splitcards c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$(jq -cn --arg t "Slice for Zed in '"$H"'/x" "[{title: \$t, doneWhen: [\"a\"], covers: [1], dependsOn: []}]")" 1'
+  local out a c; a=$(jq -r '.cards[0].id' "$(nicards)")
+  [ "$RC" = 0 ] && [ -n "$a" ] && [ "$a" != null ] || fail "splitcards could not register the slice (exit $RC): $(cat "$T/$CASE/run.out")"
+  lane "$a" b.txt bee 'fix(tooling): the slice'; echo "$GO" > "$STUB/review.1"
+  out=$(loop land-branch "$a") || fail "land-branch $a (a registered slice) with privacy.mode public did not land: $out"
+  c=$(newest)
+  [ "$(jq -c --arg a "$a" '.cards[] | select(.id == $a) | .card' "$(nicards)")" = "\"$c\"" ] \
+    || fail "land-branch $a did not land as the registered slice $a (its entry's card is not the new card $c): $(cat "$(nicards)")"
+  [ "$(git -C "$R" log -1 --format=%B main)" = "Slice for <private term> in <home path>"$'\n\n'"Conveyor card $c, branch $a" ] \
+    || fail "land-branch $a (slice title 'Slice for Zed in <home>/x') with privacy.mode public landed a commit message that is not the masked one: $(git -C "$R" log -1 --format=%B main)"
 }
 
 # Push off: slice cOff landed a commit of the branch side, which main does not hold (as after the pack's defaultBranch

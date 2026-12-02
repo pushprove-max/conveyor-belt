@@ -213,15 +213,17 @@ t_mutbuildnone() {
 # Done-when 4: with mutwhen=both, on c7's staged weak test file, the build's check and the Test step's check both run,
 # and the Test step (cardtest(), its gates and its own run stubbed as passed) fails under the minimum with its reason
 # in the test output. Bugs it catches: either check skipped at both; cardtest() going on as passed after its check failed.
+# The build's check goes through mutsession(), as a build session's does, with no resume (MUTRESUMES=0): a direct call
+# of mutgate() passed with mutsession() taking the rule at build alone (a self-heals finding).
 t_mutboth() {
   mbsetup both
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && cp "$STUB/weak" "$w/w.test.sh" && git -C "$w" add -A || exit 3
-    mutgate "$w" build; echo "build $?"; : > "$w.test"
+    t=$(MUTRESUMES=0 mutsession c7 7 "$w" "the brief" build builder "{\"ok\":true}"); echo "build $? $(jq -c "[(.mutation | length > 0), .mutationResumes]" <<<"$t")"; : > "$w.test"
     mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; began() { :; }; locked() { :; }; treecheck() { :; }
     ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; stepwait() { :; }; testedhere() { :; } # testedhere: its own run passed already
     c=c7 n=7 wt=$w issue="" sprompt="" br="" parsecheck="" tmain="" away="" me="" mates=() back="" go=end; cardtest; echo "test $rc"'
-  [ "$(cat "$T/$CASE/run.out")" = $'build 1\ntest 1' ] && [ "$(grep -c . "$STUB/mut-runs")" = 8 ] \
+  [ "$(cat "$T/$CASE/run.out")" = $'build 0 [true,0]\ntest 1' ] && [ "$(grep -c . "$STUB/mut-runs")" = 8 ] \
     && grep -q '^conveyor: the mutation check (rule Mutation checks, minimum score 70%) failed: w.test.sh scored 66%' "$T/$CASE/cards/c7.test" \
     || fail "the build and Test step checks at both: $(cat "$T/$CASE/run.out" "$STUB/mut-runs" "$T/$CASE/cards/c7.test" 2>&1)"
 }

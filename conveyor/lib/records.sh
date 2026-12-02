@@ -262,6 +262,7 @@ cardsseen() {
 . "$HERE/lib/partwait.sh" || exit 1
 # The count of the cards blocked in a row, which append() keeps, and the pause of the loop's picks it makes.
 . "$HERE/lib/blockrun.sh" || exit 1
+. "$HERE/lib/waits.sh" || exit 1 # a wait of a card that a kill can cut short (waitopen(), waitend()), which line() reads
 # The findings the judge ruled OUTSIDE on the cards of an issue (and on a card), from their review lines: the
 # judge.outside ones, and the judge.selfheals ones marked outside (an OUTSIDE ruling whose effect sends it to the
 # self-heals list), the last 50, each with its effect and reason, as the judge is given them (judged(): a repeat of one
@@ -324,7 +325,7 @@ linesum() { # <records file> <kept> <to> <filter>
 append() { # <line>
   printf '%s\n' "$1" | stdb append cards ${RECSYNC:+sync} || return
   [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":(-?[0-9]+),\"step\":\"([^\"]+)\" ]] || return 0
-  [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
+  [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits" "$CARDS/${BASH_REMATCH[1]}.waits.cap"
   # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh), and removes the
   # card's copy of its commit (codeoff()). A count that cannot be written is said; the line stays written.
   case ${BASH_REMATCH[3]} in landed | closed | blocked) codeoff "${BASH_REMATCH[1]}"
@@ -395,10 +396,9 @@ line() { # <card> <issue> <step> <result> [extra json]
   [ -z "$tf" ] || ! m=$(printf '%s' "$x" | jq -c --arg r "$4" '{result: $r} * .' 2>/dev/null \
     | termmask "$tf" doneLines doneWhenItems reason result 2>/dev/null) || [ -z "$m" ] || x=$m
   [ -z "${PICK:-}" ] || [ "${PICKCARD:-}" != "$1" ] || p=$PICK
-  # The waits waitnote noted since the card's last line; a start line holds none, so they wait for the next line.
+  # The waits noted since the card's last line (lib/waits.sh: of a wait open, its ended seconds); a start line holds none, so they wait for the next line.
   # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
-  [ "$3" = start ] || [ ! -s "$CARDS/$1.waits" ] \
-    || w=$(jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number"))]' "$CARDS/$1.waits" 2>/dev/null) || w='[]'
+  [ "$3" = start ] || { [ ! -s "$CARDS/$1.waits" ] && [ ! -s "$CARDS/$1.waits.cap" ]; } || w=$({ cat "$CARDS/$1.waits" "$CARDS/$1.waits.cap" 2>/dev/null || :; } | jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number")) | {name, sec}]' 2>/dev/null) || w='[]'
   printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" \
     '. as $x | {card:$c,issue:$i,step:$s,time:(now|todate),tokens:{claude:0,codex:0},result:$r,sha:"",reason:"",repo:$repo} * $x | .reason |= .[0:1500]
      | if $p != null then .pick = $p else . end

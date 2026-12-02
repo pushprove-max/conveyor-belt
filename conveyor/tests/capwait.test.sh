@@ -447,3 +447,45 @@ t_runcards() {
   [ "$got" = '2 of 3 held (1 taken over): c1-1 c3-3' ] \
     || fail "for a card that builds (c1-1), one whose job ended (c2-2) and one taken over (c3-3), running and the cards named are '$got', not '2 of 3 held (1 taken over): c1-1 c3-3'"
 }
+
+# Bug it catches (a self-heals finding): `shut` ends a card that waits for room under the cap through endcard()
+# (lib/run.sh), at any point of caphold()'s wait, and the card's blocked line must hold the wait up to the kill, no
+# more. The wait was lost when the kill came just after the start line marked waitFor: cap (before the wait's start
+# was kept), in the first sleep, or after the loop ended but before its seconds were noted; and the time block() takes
+# before its line (a GitHub comment) was counted as wait. caphold() is held at <point> on a FIFO (an event barrier),
+# the clock stand-in (date +%s, from a file) moves 5 s, endcard() kills the card there, and its block() stand-in moves
+# the clock 10 s more before it writes the line: the cap wait must be 5 s, not 0 and not 15, beside a note made before.
+capkilled() { # <the point caphold() is held at: wakeloop (just after the start line), sleep (in the wait), rm (after the loop)>
+  setup '[]'; mkdir -p "$T/$CASE/cards"
+  # The engine's commands are a here-document, as in t_capholdnoloop.
+  fx_in "P=$1; $(cat <<'EOF'
+LOOPCARD=1 LIVE=10 K=$CARDS/clock; echo 1000 > "$K"; mkfifo "$K.in" "$K.go"
+date() { if [ "$*" = +%s ]; then cat "$K"; else command date "$@"; fi; } # date: the clock the test moves
+hold() { [ "${FUNCNAME[2]}" = caphold ] && [ "${FUNCNAME[1]}" = "$P" ] && { echo in > "$K.in"; read -r _ < "$K.go"; }; } # held till the kill
+wakeloop() { hold; }
+sleep() { [ "${FUNCNAME[1]}" = caphold ] || { command sleep "$@"; return; }; hold; command rm -f "$CARDS/c1-1.capheld"; } # sleep: let go after one look
+rm() { hold; command rm "$@"; }
+gonewt() { GONEHUNG=''; }; block() { echo 1015 > "$K"; record "$1" "$2" blocked fail '{"reason":"shut"}'; } # block: its GitHub comment takes 10 s
+waitnote c1-1 main 2; ( caphold c1-1 1 "$CARDS/c1-1" land ) & p=$!
+read -r _ < "$K.in"; echo 1005 > "$K"; endcard c1-1 1 "$p" land shut; echo "endcard $?"; wait "$p"; echo "ended $?"
+EOF
+)"
+  grep -qx 'ended 137' "$T/$CASE/run.out" \
+    || fail "caphold c1-1 1 <worktree> land, held at $1 and ended there by endcard c1-1 1 <pid> land shut: it was not killed there (rc $RC): $(cat "$T/$CASE/run.out")"
+  local got
+  got=$(st 'select(.card == "c1-1" and .step == "blocked") | [(.waits // [] | map(select(.name == "main") | .sec) | add), (.waits // [] | map(select(.name == "cap") | .sec) | add)] | tojson')
+  [ "$got" = '[2,5]' ] \
+    || fail "card c1-1 killed by endcard() at $1 in caphold() 5 s into its wait for room, its line written 10 s later: [main wait, cap wait] is ${got:-no line}, not [2,5]: $(cat "$T/$CASE/run.out")"
+}
+t_capkilledopen() { capkilled wakeloop; }
+t_capnotekilled() { capkilled sleep; }
+t_capkilledend() { capkilled rm; }
+
+# Bug it catches (a self-heals finding): `control stop` ends a card that waits for room with no line of its land step
+# (stopped(), lib/session.sh), then clean() takes the card away; it left <card>.waits.cap (and <card>.waits) behind.
+t_capnotestopped() {
+  setup '[]'; mkdir -p "$T/$CASE/cards"
+  fx_in 'waitopen c1-1 cap; waitnote c1-1 main 2; ls "$CARDS" | grep -c waits; clean "$CARDS/c1-1"; ls "$CARDS" | grep waits; echo end'
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = '2 end ' ] \
+    || fail "waitopen c1-1 cap, waitnote c1-1 main 2, then clean <worktree of c1-1>: the notes were not both there before or not both gone after: $(cat "$T/$CASE/run.out")"
+}

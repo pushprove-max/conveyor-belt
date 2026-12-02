@@ -543,12 +543,12 @@ cardfailed() {
 # wait: the cards that fill the cap may wait for main (mainwait(), lib/mainred.sh), so for its fix, and the loop picks
 # no other fix card while it is open and does not itself wait for main (redfix()). As it waits, its live record says so and is brought up to date (as in
 # releasewait(), lib/push.sh), so `health` and the loop's stuck check (turnended(), lib/run.sh) see a card that waits.
-# The seconds of the wait are noted as the card's wait cap (waitnote(), lib/records.sh), from every caller.
+# The wait is the card's wait cap, from every caller: opened (waitopen(), lib/waits.sh) before the start line marked waitFor: cap is written, and ended (waitend()) in one write once the wait ends, or by endcard() (lib/run.sh) when `shut` kills the card in it. So a card that `shut` ends at any point of the wait has the wait on its blocked line, up to the kill (bug: shut could kill it in a gap where the wait was not kept).
 caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it waits, after "card <card>"]
-  local at cw=$SECONDS
+  local at
   [ -n "${LOOPCARD:-}" ] && { [ "$2" != 0 ] || [ -n "${br:-}" ]; } || { rm -f "$3.capheld"; return 0; }
   : > "$3.capheld" || return 0
-  locked turnfree "$1"
+  locked turnfree "$1"; waitopen "$1" cap || :
   record "$1" "$2" start ok "$(jq -cn --arg s "$4" --arg b "$([ "$4" != test ] || echo "${tbefore:-}")" '{of: $s, waitFor: "cap"} + (if $b == "" then {} else {before: $b} end)')" # before: in pretest()'s fit onto main (tstep())
   echo "conveyor: card $1 ${5:-did not land}; it waits for room under the card cap before it works again"; wakeloop
   at=$(date -u +%FT%TZ)
@@ -558,7 +558,7 @@ caphold() { # <card> <issue> <worktree> <the step it waits to work in> [why it w
     : > "$3.idle"; sleep "$LIVE"
   done
   rm -f "$3.live" "$3.idle"
-  [ $((SECONDS - cw)) = 0 ] || waitnote "$1" cap "$((SECONDS - cw))" || :
+  waitend "$1" cap || :
 }
 # A card that slept out a wait at its claim (settle(), lib/claim.sh), before it works again: while it slept, capfree()
 # left it out of its count and may have let a held card go in its slot. Then its <worktree>.capheld holds "owed", and

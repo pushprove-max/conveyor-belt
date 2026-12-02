@@ -84,6 +84,14 @@ t_visyesgate() {
     }
     gate "section after a lint yes (F2, F5)" "{\"body\": \"body of 7\", \"policy\": \"abc {}\", \"visibleyes\": 0}" "$(printf "body of 7%s\n%s" "$sect" "$l")" matches
     gate "section approved before the lint stop" "$(jq -cn --arg v "$v" "{body: (\"body of 7\n\" + \$v), policy: \"abc {}\", visibleyes: 1}")" "$(printf "body of 7%s\n%s\n%s" "$sect" "$v" "$l")" matches
+    # Bug it catches (a self-heals finding): a card held to the approved section that stops (its review says the
+    # change differs) saved the count of every approval line (2, the lint line too) in .approvals, not its visible
+    # yeses (1), so a visible yes added after the stop did not rise above it. Each case starts with no saved count, so
+    # each reads its own write, not the case before it.
+    rm -f "$FXWT.approvals"; gate "section approved before the lint stop, differs" "$(jq -cn --arg v "$v" "{body: (\"body of 7\n\" + \$v), policy: \"abc {}\", visibleyes: 1}")" "$(printf "body of 7%s\n%s\n%s" "$sect" "$v" "$l")" "differs: guests see a Refund button"
+    echo "held count: $(cat "$FXWT.approvals" 2>/dev/null || echo none)"
+    rm -f "$FXWT.approvals"; gate "section approved before the lint stop, no answer" "$(jq -cn --arg v "$v" "{body: (\"body of 7\n\" + \$v), policy: \"abc {}\", visibleyes: 1}")" "$(printf "body of 7%s\n%s\n%s" "$sect" "$v" "$l")" "yes: guests see a new Pay button"
+    echo "held count: $(cat "$FXWT.approvals" 2>/dev/null || echo none)"
     gate "swapped line (F1)" "$(jq -cn --arg v "$v" "{body: (\"body of 7\n\" + \$v), policy: \"abc {}\", visibleyes: 1}")" "$(printf "body of 7\nKeep a.txt short.\n%s" "$l")" "yes: guests see a new Pay button"
     gate "legacy policy body (F3, F4)" "{\"body\": \"body of 7\", \"policy\": \"abc {}\"}" "$(printf "body of 7\n%s" "$l")" "yes: guests see a new Pay button"
     gate "yes after a visible stop" "{\"body\": \"body of 7\", \"policy\": \"abc {}\", \"visible\": true}" "$(printf "body of 7\n%s" "$v")" "yes: guests see a new Pay button"
@@ -105,7 +113,8 @@ t_visyesgate() {
     gate "its retry, lint note edited (E2)" "$(cat "$FXWT.body")" "$i, if red" "yes: guests see a new Pay button"; cp "$FXWT.approvals" "$ST/kept/c6/c6.approvals"
     gate "its retry, a yes added (E3)" "$(cat "$FXWT.body")" "$(printf "%s, if red\n%s" "$i" "$v")" "yes: guests see a new Pay button"'
   local want; want=$(printf '%s\n' 'section after a lint yes (F2, F5): held [] vy [0] gate 1' 'section approved before the lint stop: held [1] vy [1] gate 0' \
-    'swapped line (F1): held [] vy [0] gate 1' 'legacy policy body (F3, F4): held [] vy [0] gate 1' 'yes after a visible stop: held [] vy [] gate 0' \
+    'section approved before the lint stop, differs: held [1] vy [1] gate 1' 'held count: 1' \
+    'section approved before the lint stop, no answer: held [1] vy [1] gate 1' 'held count: 1' 'swapped line (F1): held [] vy [0] gate 1' 'legacy policy body (F3, F4): held [] vy [0] gate 1' 'yes after a visible stop: held [] vy [] gate 0' \
     'rebuild with no policy edit (E1): held [] vy [0] gate 1' 'its retry, no new yes (E1): held [] vy [0] gate 1' 'its retry, a yes added: held [1] vy [1] gate 0' \
     'nothing visible, rebuild (E3): held [] vy [0] gate 1' 'kept count: 0' 'its retry, lint note edited (E2): held [] vy [0] gate 1' 'its retry, a yes added (E3): held [] vy [1] gate 0')
   [ "$RC" = 0 ] && [ "$(grep -v '^conveyor: ' "$T/$CASE/run.out")" = "$want" ] \

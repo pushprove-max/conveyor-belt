@@ -195,6 +195,18 @@ t_testreccasesnoneran() {
   got=$(cased '== a.test.js\nTESTRUN cases=1\n' '' 'mkdir -p "$CONVEYOR_TEST_LOG/cases"')
   [ "$got" = '[null,"none",null]' ] || fail "a collected count of 1 beside an empty cases folder: [selected, total, bar] is $got, not [null,\"none\",null]"
 }
+# Bug it catches (a self-heals finding): a one-file run's reporter total (3) with no count in the log was dropped, as
+# when testrec() keeps caseTotal only beside a source count; t_testreccasessum gives both, so it could not tell.
+t_testreccasesown() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\nTESTRUN cases=3\n'); [ "$got" = '[null,3,3]' ] || fail "an output that says cases=3 beside a log with no case count: [selected, total, bar] is $got, not [null,3,3]"
+}
+# Bug it catches (a self-heals finding): a log's source count (8) with no reporter total in the output was given as the
+# total, as when testrec() falls back to the source count; t_testreccasessum gives both, so it could not tell.
+t_testreccasessrc() {
+  local got; mkdir -p "$T/$CASE"
+  got=$(cased '== a.test.js\n' 8); [ "$got" = '[8,"none",null]' ] || fail "an output with no cases= line beside a log that selected 8: [selected, total, bar] is $got, not [8,\"none\",null]"
+}
 # Bug it catches: an output whose counts sum to 0 (a runner that ran whole files, #385) gave a "0 tests" total.
 t_testreccaseszero() {
   local got; mkdir -p "$T/$CASE"
@@ -254,6 +266,26 @@ t_testrecreusedwait() {
   jq -e '.reused == true and .slotWait == 15 and .sec >= 17' <<<"$l" > /dev/null \
     || fail "a reused pass whose step waited 3 seconds and whose mutation check waited 12 more for a slot: its line does not say slotWait 15 within its sec: $l ($(cat "$T/$CASE/run.out"))"
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+}
+
+# The test line of a batch's lead that ran no case, through its real Test step (cardtest(), lib/cardland.sh: stepwait
+# start, its own run, whose wait for a slot grows TEST_SLOTS by 7 as tests() does, then its batch, whose norun() clears
+# TEST_WAIT, then stepwait end); its gates and runs are stubbed, and gather() gives it a mate.
+# Bug it catches (self-heals findings): t_batchreusenone checks only that slotWait is a number, so a stepwait() whose
+# end always gave 0, or a cardtest() that started the step's wait count after its own run, dropped the 7 seconds the lead waited unseen.
+t_testrecbatchwait() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 3
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; began() { :; }; treecheck() { :; }
+    ownland() { return 1; }; testskip() { return 1; }; mainredhold() { return 9; }; testedhere() { return 1; }; slowtests() { :; }; tested() { :; }; mutstep() { :; }
+    locked() { [ "$1" != gather ] || echo c8; }
+    tests() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 7)) TEST_WAIT=7; } # its own run: 7 s waited for a slot
+    batch() { norun "$2" "its batch runs no case"; }
+    TEST_SLOTS=3; c=c7 n=7 wt=$w issue="" sprompt="" br="" parsecheck="" tmain="" away="" me="" mates=() back="" go=end; cardtest; echo "test $rc"
+    testrec "$w" 0 9'
+  [ "$RC" = 0 ] && grep -qx 'test 0' "$T/$CASE/run.out" && [ "$(sed -n '$p' "$T/$CASE/run.out" | jq -c '[.slotWait, .wait]')" = '[7,null]' ] \
+    || fail "cardtest() of a batch lead whose own run waited 7 s for a slot (TEST_SLOTS 3 to 10), then its batch's norun(): its test line's [slotWait, wait] is not [7,null] (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # What a reused pass names of a file passed before the run that passed last (keptadd(), through the real tests()):
