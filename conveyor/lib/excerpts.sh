@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: Apache-2.0
+# The lines a review's findings cite (excerpts()) and whether the line each finding quotes is the staged one
+# (proofline()), each built once and kept in <worktree>.excerpts/. Sourced by lib/review.sh (judgemarks(),
+# judgefindings()) and lib/donewhen.sh, which card.sh (cardreview()) and replay.sh read them through.
+
+# The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
+# review read after the card's worktree is gone (history excerpts); a finding the judge declined (a DECLINED: line),
+# found outside the change (an OUTSIDE: line) or wrote to the self-heals list (a SELFHEALS: line) keeps its lines too, as the Board lists it. A finding cites its first file:line or file:a-b,
+# a `LIMIT CONFLICT:` one its first after the listed line it quotes (LIMITCUT, lib/limitcut.sh), read as judgemarks() reads it (a path under the worktree read as one in it). The lines are read from git's trees only, never from the disk: the staged tree the review read (side "new") when it has the file and the first line; the tree
+# of the worktree's HEAD (side "old"); and, for a review that follows a fix round, the tree before that fix (side
+# "fix", the second argument). An older tree's lines are kept when no tree before it kept the cited first line, or
+# when the cited lines, read as that tree's, take in lines the staged tree no longer has (git diff -U0 of that tree and
+# the staged one): a citation of a line the change, or the fix, deleted keeps that line, beside the staged one when
+# the staged file has a line at that number. A path that is not one in the repository (it starts with /, or has a . or
+# .. part) gives nothing, as does a line that no tree has. Bounded: EXCERPTS excerpts, EXCERPTLINES cited lines each (with
+# the fourth argument, that many lines more before and after them, from the first line that exists), each
+# line cut to 300 characters. Prints a JSON array, [{at (the file and line as cited), side, from (the first line),
+# lines}]; which review kept it is its line's (exdetail(), lib/donewhen.sh).
+# Each side's lines are built once: kept in <worktree>.excerpts/w<width>/<staged tree>/<HEAD tree>/<fix tree> (- for
+# none), the new side's in the first tree's folder, the old side's in the second's and the fix side's in the third's
+# (what a side keeps depends on the sides before it), one file a cited file and lines, named <file, its / as
+# @>:<first>-<last>; judgefindings() and cardreview() (lib/card.sh) read them there. Trees never change, so a file
+# there is never stale; the folder lies beside the worktree, as <worktree>.review does. With no folder that can be
+# made, each side is built as before.
+EXCERPTS=20 EXCERPTLINES=20
+excerpts() { # <worktree> [<the tree before the fix round the review follows> [<the findings file, <worktree>.review when not given> [<lines kept before and after the cited ones, 0 when not given>]]]]
+  local new old fix=${2:-} p a b at side t got del kept ra rb c=${4:-0} out='[]' k=0 kd cf f
+  new=$(git -C "$1" write-tree 2>/dev/null) || { echo '[]'; return 0; }
+  old=$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null)
+  kd=$1.excerpts/w$c/$new; mkdir -p "$kd/${old:--}/${fix:--}" 2>/dev/null || kd='' # k: the excerpts in out
+  while IFS=$'\t' read -r p a b; do
+    [ "$k" -lt "$EXCERPTS" ] || break
+    [[ $p =~ ^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+$ ]] && [[ /$p/ != */../* && /$p/ != */./* ]] || continue
+    at=$p:$a; [ -z "$b" ] || at+=-$b
+    a=$((10#$a)); [ -n "$b" ] && b=$((10#$b)) && [ "$b" -ge "$a" ] || b=$a # 10#: a line cited as 08 is not octal
+    [ "$a" -ge 1 ] || continue
+    [ $((b - a)) -lt "$EXCERPTLINES" ] || b=$((a + EXCERPTLINES - 1))
+    ra=$((a > c ? a - c : 1)); rb=$((b + c)); kept=0; cf=$kd
+    for side in new old fix; do
+      [ "$k" -lt "$EXCERPTS" ] || break
+      case $side in new) t=$new ;; old) t=$old; cf+=/${old:--} ;; fix) t=$fix; cf+=/${fix:--} ;; esac
+      f=$cf/${p//\//@}:$a-$b
+      if [ -n "$kd" ] && [ -e "$f" ]; then got=$(<"$f") # '' when this side gave no lines
+      else
+        got=''
+        if [ -n "$t" ] && [ "$(git -C "$1" cat-file -t "$t:$p" 2>/dev/null)" = blob ]; then
+          del=1
+          if [ "$side" != new ] && [ "$kept" = 1 ]; then
+            # del: the cited lines, read as this tree's, take in a line the staged tree no longer has (a hunk's old side,
+            # -<start>[,<count>]).
+            del=$(git -C "$1" diff --no-ext-diff --no-color --no-renames -U0 "$t" "$new" -- "$p" 2>/dev/null | awk -v a="$a" -v b="$b" '
+              /^@@ -/ { split(substr($2, 2), r, ","); n = (2 in r) ? r[2] + 0 : 1; if (n > 0 && r[1] <= b && r[1] + n - 1 >= a) d = 1 }
+              END { print d + 0 }')
+          fi
+          # awk reads to the end: one that stopped early would end git with SIGPIPE, which pipefail reads as a failure.
+          [ "$del" != 1 ] || got=$(git -C "$1" cat-file blob "$t:$p" | awk -v a="$ra" -v b="$rb" 'NR >= a && NR <= b' | jq -Rnc '[inputs | .[0:300]]') || got='[]'
+        fi
+        # Written whole or not at all: a file cut short would be read as this side's lines.
+        [ -z "$kd" ] || { printf '%s' "$got" > "$f.new" && mv -f "$f.new" "$f"; } 2>/dev/null || rm -f "$f.new"
+      fi
+      [ -n "$got" ] && [ "$got" != '[]' ] || continue
+      # kept only when the lines take in the cited first line: lines near it alone leave an older tree's line to read.
+      [ "$(jq length <<<"$got")" -le $((a - ra)) ] || kept=1
+      out=$(jq -c --arg at "$at" --arg s "$side" --argjson a "$ra" --argjson l "$got" '. + [{at: $at, side: $s, from: $a, lines: $l}]' <<<"$out"); k=$((k + 1))
+    done
+  done < <(sed -E 's/^(DECLINED|OUTSIDE|SELFHEALS):[[:space:]]*//' "${3:-$1.review}" 2>/dev/null | grep -Ev "$NOTFINDING" | jq -Rr --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
+    "$LIMITCUT"'split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]{1,9})(?:[-–]([0-9]{1,9}))?")] | first // empty
+      | [(.[0] | ltrimstr("./")), .[1], (.[2] // "")] | @tsv' | awk '!seen[$0]++')
+  printf '%s\n' "$out"
+}
+# Whether the code line a finding quotes is the line the staged tree has. A finding ends its proof with
+# "At <file:line>: `<the text of that line>`" (REVIEWT). For each finding of <worktree>.review, in the order
+# judgemarks() lists them, it prints one word: match (the last such part quotes the text that the staged file has at
+# that line, each run of white space made one space and the ends trimmed), differs (other text, a file the staged tree
+# lacks or a line past its end) or none (no such part). It drops no finding: the judge reads the word. A finding the
+# judge declined, ruled outside or sent to a list, and a MINOR one, counts too (its prefix and the judge's reason are left out).
+# A quoted path that starts with the worktree's path is read inside it. A replay (lib/replay.sh) checks the findings in
+# a worktree of its own, so it names the card's own worktree as <was>, whose path the findings quote: that prefix is
+# taken away too, with the real path of its folder (the worktree itself is gone).
+# The staged line each finding quotes is read once a staged tree: kept in <worktree>.excerpts/proof/<staged tree>, one
+# file a quoted file and line, named <file, its / as @>:<line> (as excerpts() keeps its lines, above), which
+# judgemarks() and cardreview() (lib/card.sh) read there; with no folder that can be made, each line is read as before.
+proofline() { # <worktree> [<was>]
+  local f p n want got re='^.*At ([A-Za-z0-9_./-]+):([0-9]+): `(.+)`' real was=${2:-} wreal='' kd k
+  real=$(cd "$1" && pwd -P) || return 1
+  [ -z "$was" ] || wreal=$(cd "${was%/*}" 2>/dev/null && pwd -P)/${was##*/} || wreal=''
+  kd=$(git -C "$1" write-tree 2>/dev/null) && kd=$1.excerpts/proof/$kd && mkdir -p "$kd" 2>/dev/null || kd=''
+  sed -E 's/^[[:space:]]*((DECLINED|MINOR|OUTSIDE|SELFHEALS):[[:space:]]*)+//; s/ \(judge: .*\)$//' "$1.review" | grep -Ev "$NOTFINDING" \
+    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | while IFS= read -r f; do
+    [[ $f =~ $re ]] || { echo none; continue; }
+    p=${BASH_REMATCH[1]}; n=$((10#${BASH_REMATCH[2]})); want=$(proofnorm "${BASH_REMATCH[3]}")
+    p=${p#"$1"/}; p=${p#"$real"/}; [ -z "$was" ] || p=${p#"$was"/}; [ -z "$wreal" ] || p=${p#"$wreal"/}; p=${p#./}
+    k=$kd/${p//\//@}:$n
+    if [ -n "$kd" ] && [ -e "$k" ]; then got=$(<"$k")
+    else
+      got=$(git -C "$1" cat-file blob ":$p" 2>/dev/null | awk -v n="$n" 'NR == n') || got=''
+      got=$(proofnorm "$got")
+      # Written whole or not at all: a file cut short would be read as the staged line.
+      [ -z "$kd" ] || { printf '%s' "$got" > "$k.new" && mv -f "$k.new" "$k"; } 2>/dev/null || rm -f "$k.new"
+    fi
+    if [ -n "$got" ] && [ "$got" = "$want" ]; then echo match; else echo differs; fi
+  done
+}
+# shellcheck disable=SC2086 # the unquoted $1 is split on white space on purpose, with globbing off
+proofnorm() { local IFS=$' \t\r\n'; set -f; set -- $1; printf '%s' "$*"; } # <text>: its white-space runs made one space, its ends trimmed

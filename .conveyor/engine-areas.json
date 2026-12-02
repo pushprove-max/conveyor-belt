@@ -486,6 +486,7 @@
 {"area": "review", "test": "reviewacctown.test.sh"}
 {"area": "review", "test": "reviewast.test.sh"}
 {"area": "review", "file": "conveyor/lib/review.sh"}
+{"area": "review", "file": "conveyor/lib/excerpts.sh"}
 {"area": "review", "file": "conveyor/jq/judgelines.jq"}
 {"area": "review", "file": "conveyor/schema/judge.schema.json"}
 {"area": "review", "file": "conveyor/lib/trust.sh"}

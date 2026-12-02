@@ -121,6 +121,7 @@ trailerview() { # <worktree>
 # said: the reply's D<n> line, null with none}, each cut to 500 characters)}.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which findings() reads a LIMIT CONFLICT finding through
+. "${BASH_SOURCE[0]%/*}/excerpts.sh" || return 1 # proofline() and excerpts(), which card.sh (cardreview()) and replay.sh read through this file
 . "${BASH_SOURCE[0]%/*}/dwwhy.sh" || return 1 # dwkeep() and dwwhy(), the block reason of a Done-when check that could not run (dwchecked())
 . "${BASH_SOURCE[0]%/*}/setgone.sh" || return 1 # setgone() and setnamed(), the pack settings docdrift() finds removed and the page lines naming one
 DONEWHEN="$DWINLINE"'def sect($t; $atend): [$t | splits("\r?\n")] as $l
@@ -353,7 +354,7 @@ dwdetail() { # <card>
             | select(test("\\bD\($n)\\b"))] | if . == [] then null else join("\n") end end)}]}'
 }
 # A card's excerpts, which the snapshot leaves out: the lines each of its reviews' findings cites, as its review lines
-# keep them (excerpts(), lib/review.sh), oldest review first, each with the time of the review line that kept it (the
+# keep them (excerpts(), lib/excerpts.sh), oldest review first, each with the time of the review line that kept it (the
 # time the Board's review step has, at), so a review shows its own lines and not a later one's at the same place:
 # {card, excerpts: [{review, at, side, from, lines}]}. The Board reads it when a finding's place is opened (history excerpts).
 exdetail() { # <card>
@@ -509,31 +510,6 @@ dwchecked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <s
     || { block "$1" "$2" "$3" "the Done-when check failed again after its one fix session: $(jq -r '.failed | join("; ")' <<<"$k")"; return 1; }
 }
 
-# Whether the code line a finding quotes is the line the staged tree has. A finding ends its proof with
-# "At <file:line>: `<the text of that line>`" (REVIEWT). For each finding of <worktree>.review, in the order
-# judgemarks() lists them, it prints one word: match (the last such part quotes the text that the staged file has at
-# that line, each run of white space made one space and the ends trimmed), differs (other text, a file the staged tree
-# lacks or a line past its end) or none (no such part). It drops no finding: the judge reads the word. A finding the
-# judge declined, ruled outside or sent to a list, and a MINOR one, counts too (its prefix and the judge's reason are left out).
-# A quoted path that starts with the worktree's path is read inside it. A replay (lib/replay.sh) checks the findings in
-# a worktree of its own, so it names the card's own worktree as <was>, whose path the findings quote: that prefix is
-# taken away too, with the real path of its folder (the worktree itself is gone).
-proofline() { # <worktree> [<was>]
-  local f p n want got re='^.*At ([A-Za-z0-9_./-]+):([0-9]+): `(.+)`' real was=${2:-} wreal=''
-  real=$(cd "$1" && pwd -P) || return 1
-  [ -z "$was" ] || wreal=$(cd "${was%/*}" 2>/dev/null && pwd -P)/${was##*/} || wreal=''
-  sed -E 's/^[[:space:]]*((DECLINED|MINOR|OUTSIDE|SELFHEALS):[[:space:]]*)+//; s/ \(judge: .*\)$//' "$1.review" | grep -Ev "$NOTFINDING" \
-    | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' | while IFS= read -r f; do
-    [[ $f =~ $re ]] || { echo none; continue; }
-    p=${BASH_REMATCH[1]}; n=$((10#${BASH_REMATCH[2]})); want=$(proofnorm "${BASH_REMATCH[3]}")
-    p=${p#"$1"/}; p=${p#"$real"/}; [ -z "$was" ] || p=${p#"$was"/}; [ -z "$wreal" ] || p=${p#"$wreal"/}; p=${p#./}
-    got=$(git -C "$1" cat-file blob ":$p" 2>/dev/null | awk -v n="$n" 'NR == n') || got=''
-    got=$(proofnorm "$got")
-    if [ -n "$got" ] && [ "$got" = "$want" ]; then echo match; else echo differs; fi
-  done
-}
-# shellcheck disable=SC2086 # the unquoted $1 is split on white space on purpose, with globbing off
-proofnorm() { local IFS=$' \t\r\n'; set -f; set -- $1; printf '%s' "$*"; } # <text>: its white-space runs made one space, its ends trimmed
 # The findings of a review at each level, as its record line holds them: counted over the whole review, of which
 # the line keeps only the first 1500 characters. A finding is any line followups() would file, and one with no
 # [P0] to [P3] mark counts as P1, the level it is filed at. An accepted P3 listed only (a MINOR line, minor()) counts

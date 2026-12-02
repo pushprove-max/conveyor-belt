@@ -19,7 +19,7 @@
 # judge` would set it; the record is not written), called as the review calls the judge (judgecall()), with the issue's
 # title and body as the brief, the findings the fix round before the review was told to fix and the findings already
 # declined on the issue's cards before that judge ran, as judged() gives them. The judge is given each finding's proof line
-# mark as a review's judge is (proofline(), lib/donewhen.sh), which this file loads: the libraries `conveyor.sh pick replay`
+# mark as a review's judge is (proofline(), lib/excerpts.sh, by lib/donewhen.sh), which this file loads: the libraries `conveyor.sh pick replay`
 # loads (commands/pick.sh) are not the run command's, and none of them loads it.
 . "${BASH_SOURCE[0]%/*}/donewhen.sh" || return 1
 REPLAY_LAST=20
