@@ -155,7 +155,7 @@
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
 #   "owner/repo#N" and card ids (a review follow-up's include those its parent issue's `Depends on:` lines name, and
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
-#   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, else null; release: as
+#   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
 #   part of an issue not the owner's}. null when their record is missing or cannot be
 #   read. Given with or without the open issues.
@@ -1006,7 +1006,8 @@ TCQUEUE='def tcqueue($e; $c; $iss; $cf; $cp; $shuts; $fu; $rules; $prio):
            + [.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
               | select(ended(.) | not) | (capture("-(?<n>[1-9][0-9]*)$").n | tonumber) // .] + $pw + (if $pu then [.parent] else [] end) | unique),
          rule: (([$l[] | select(IN(($rules.never // [])[]))] | sort | .[0])
-           // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end))}
+           // (if $rules.followups == false and ($l | index($fu)) != null then "follow-ups" else null end)
+           // (cardbaddeps | badrule))}
         + (fromline | if . == null then {} else {from: .} end)
         + (if $pu then {fromParent: {parent, waitsFor: [], unread: true}} elif $pw == [] then {} else {fromParent: {parent, waitsFor: ($pw | unique)}} end)]
   end;'

@@ -89,7 +89,9 @@ Each card builds, reviews, tests and lands as any card does. No size check split
   releases it, and the loop picks it in its turn.
 - **Depends on**: a line `Depends on: <card id>` in the text of the card holds it until the card of that id lands or is
   already done on main. A line `Depends on: #<issue>` holds it as it holds an issue: until that issue is closed or its
-  card has landed.
+  card has landed. A `Depends on:` line that is not one card id and not a list of issues in the form #N
+  (`Depends on: repo #12oops`) holds the card until you correct it. The card is not shown as ready, and its rule names
+  the line.
 - **Never build**: a card with a label that the Rules tab sets to Never build (an area) is not started, as an issue with that
   label is not.
 - **On a block**: Conveyor tries the card again one time, with its work kept. If it blocks again, it stays in Needs
