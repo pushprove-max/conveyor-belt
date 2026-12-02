@@ -810,6 +810,15 @@ machine, and the card worktrees and card records of every project in the host fi
 
 Both take `--json`.
 
+`conveyor.sh perf --json` gives the machine's load over one second as one JSON object. It has the CPU time in user,
+system and iowait (%), the processes started each second, the RAM, swap and `/tmp` tmpfs in GB, the disk reads and
+writes in MB each second, the free space of the card folder's disk (%), and the CPU temperature and throttle state.
+Under `top` it has the busy processes, in the groups that `conveyor.sh work` shows. On Linux, the CPU of each process
+is of the same second. On macOS, it is the recent average that `ps` gives. The command
+reads only the system's own counters. It asks no model and reads no database. When the machine does not give a
+reading, the key is not in the object. For example, a virtual machine often has no temperature sensor. macOS gives
+no iowait, no count of new processes and no tmpfs. It gives the CPU temperature only to root.
+
 ## The test step
 
 The engine runs the test step from `lib/testrun.sh`. These files hold its parts:

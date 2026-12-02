@@ -210,10 +210,9 @@ guardtell() {
     rm -f "$GUARDTOLD"; echo "conveyor: the usage guard no longer holds back the picks${pct:+: the weekly reading is $pct%${guard:+ of $guard%}}"
   fi
 }
-# The free space of the card folder ($CARDS), in KB, as df -Pk reads it; fails when df gives no number.
+# The free space of the card folder ($CARDS), in KB, as df -Pk reads it (p_dfk); fails when df gives no number.
 diskfree() {
-  local f=''; { read -r _ && read -r _ _ _ f _; } 2>/dev/null < <(df -Pk "$CARDS" 2>/dev/null) || :
-  [[ $f =~ ^[0-9]+$ ]] && echo "$f"
+  local d; d=$(p_dfk "$CARDS") && echo "${d##* }"
 }
 # The model and effort a seat runs on now, as {model, effort, agent}: the control record's over the seed's. agent is
 # the CLI that runs the model: the one the record names with it (cli), whatever the pack lists; for a record that
