@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: Apache-2.0
+"""ctlcheck(), lib/control.sh, in Python, past the types: whether a control record, the defaults' keys under the
+file's, is whole, once each of its fields is of its type (load_control(), pylib/controlrecord.py, which core.read()
+calls first). Each test here is what ctlcheck() tests of a key that its type does not hold: a range, a whole number
+(jq's `. == floor`: jsontype.whole()), a pattern, a length, and what joins two fields. A pattern is matched as jq's
+test() matches it (re.search: ^ at the start, $ at the end or before a last newline). The first key that fails is
+named (unwhole()).
+
+facts: the engine's own (lib/control.sh, given by the caller): lanekinds (LANEKINDS), lanesmax (LANESMAX), nowmax
+(NOWMAX) and cardidre (CARDIDRE).
+"""
+import re
+
+from ..jsontype import whole
+
+ISSUEKEY = r"^[1-9][0-9]{0,8}$"
+NAME = r"^[A-Za-z0-9][A-Za-z0-9._-]*$"
+UTC = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+
+
+def isnum(v):
+    """A number of the record (true and false are not)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def within(v, lo, hi=None, step=False):
+    """A number from lo (to hi); a whole one too with step."""
+    return isnum(v) and v >= lo and (hi is None or v <= hi) and (not step or whole(v))
+
+
+def test(p, v):
+    return isinstance(v, str) and re.search(p, v) is not None
+
+
+def nullor(v, f):
+    return v is None or f(v)
+
+
+def lanes(v, f):
+    return v is None or (len(v) <= f["lanesmax"] and all(all(k in f["lanekinds"] for k in lane) and len(lane) == len(set(lane)) for lane in v))
+
+
+def counts(v, lo, hi=None):
+    """An object of issue numbers' counts: each key an issue number, each value a whole number from lo (to hi)."""
+    return all(test(ISSUEKEY, k) and within(x, lo, hi, True) for k, x in v.items())
+
+
+def now(v, f):
+    return len(v) <= f["nowmax"] and all(within(x, 1, step=True) for x in v) and len(v) == len(set(v))
+
+
+def startheld(c):
+    s = c["startHeld"]
+    return (c["start"] == "held") == (len(s) > 0 and s[-1]["to"] is None)
+
+
+def rulesok(r):
+    """The rules: each range and pattern of ctlcheck()'s .rules, in its order; the name of the first that fails, else
+    None."""
+    tests = (("healsdays", lambda: within(r.get("healsdays"), 1, 3650, True)),
+             ("followupdepth", lambda: within(r.get("followupdepth"), 1, 5, True)),
+             ("blockrun", lambda: within(r.get("blockrun"), 0, 100, True)),
+             ("cardusd, issueusd or dayusd", lambda: all(within(r.get(k), 0, 100000, True) for k in ("cardusd", "issueusd", "dayusd"))),
+             ("pushbatchwhen", lambda: within(r.get("pushbatchwhen"), 1, 100, True) or test("^([01][0-9]|2[0-3]):[0-5][0-9]$", r.get("pushbatchwhen"))))
+    return next((name for name, t in tests if not t()), None)
+
+
+def picks(v):
+    """Each entry of picks under its key: the reviewer's or the judge's a seat promoted (with its choice), any other a
+    group's trial decision (with none)."""
+    return all("choice" in x if k in ("reviewer", "judge") else test("^(small|medium) (docs|code)$", k) and "choice" not in x for k, x in v.items())
+
+
+def utc(v):
+    """A UTC time jq's fromdate reads: its month, day, hour, minute and second in range (a second up to 61)."""
+    if not test(UTC, v):
+        return False
+    _, mo, d, h, mi, s = (int(x) for x in re.findall("[0-9]+", v)[:6])
+    return 1 <= mo <= 12 and 1 <= d <= 31 and h <= 23 and mi <= 59 and s <= 61
+
+
+def machine(v):
+    """suiteMachine: a devbox or an ssh target, each with the patterns ctlcheck() takes."""
+    if v["kind"] == "devbox":
+        return (nullor(v.get("box"), lambda x: test(NAME, x)) and nullor(v.get("setupAt"), lambda x: test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$", x))
+                and test(NAME, v["size"]) and test("^conveyor-suite-[A-Za-z0-9._-]+$", v["tag"]) and test("^[1-9][0-9]*[smh]$", v["idleStop"]))
+    return v["kind"] == "local" or (test("^[A-Za-z0-9._][A-Za-z0-9._@-]*$", v["target"]) and test("^(~$|~/|/)", v["dir"]) and "\n" not in v["dir"])
+
+
+def tests(f):
+    """ctlcheck()'s tests of the record c past its types, in its order: (the key named when it fails, the test of c)."""
+    acct = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    return (
+        ("cap", lambda c: nullor(c.get("cap"), lambda v: within(v, 1, 100, True))),
+        ("lanes", lambda c: lanes(c.get("lanes"), f)),
+        ("usdraise", lambda c: nullor(c.get("usdraise"), lambda v: counts(v, 1, 100000))),
+        ("guard", lambda c: nullor(c.get("guard"), lambda v: within(v, 1, 100))),
+        ("now", lambda c: now(c["now"], f)),
+        ("nowAsked", lambda c: nullor(c.get("nowAsked"), lambda v: within(v, 1, step=True))),
+        ("nowAt", lambda c: nullor(c.get("nowAt"), lambda v: counts(v, 1))),
+        ("order", lambda c: all(isnum(x) or test(f["cardidre"], x) for x in c["order"])),
+        ("startHeld", startheld),
+        ("rules", lambda c: rulesok(c["rules"]) is None),
+        ("tests", lambda c: c.get("tests") is None or c["tests"].get("cli") is not None),
+        ("cards", lambda c: all(test(ISSUEKEY, k) and len(x) > 0 for k, x in c["cards"].items())),
+        ("released", lambda c: all(test(ISSUEKEY, k) and (isinstance(x, str) or test("^[0-9a-f]{64}$", x["sum"])) for k, x in c["released"].items())),
+        ("picks", lambda c: picks(c["picks"])),
+        ("suiteAtOnce", lambda c: within(c["suiteAtOnce"], 1, step=True)),
+        ("testsFrom", lambda c: nullor(c.get("testsFrom"), utc)),
+        ("suiteMachine", lambda c: machine(c["suiteMachine"])),
+        ("account", lambda c: all(nullor(c.get(k), lambda v: test(acct, v)) for k in ("account", "reviewAccount"))),
+    )
+
+
+# The keys ctlcheck() needs, of any value: a record that leaves one out (with defaults that do not have it) fails.
+NEEDED = ("mode", "held", "now", "order", "start", "startCollaborator", "startSeen", "startHeld", "rules", "cards", "judgeOn",
+          "judgeAlways", "judgeRare", "depGuard", "forced", "released", "picks", "suiteAtOnce", "suiteMode", "suiteMachine")
+# The rules ctlcheck() needs, each of its type (a field of Rules, which may leave one out).
+RULES = ("never", "P0", "P1", "P2", "P3", "followups", "push", "visible", "lint", "failfast", "teststeponly", "testskip",
+         "pushbatch", "flakyheld", "docsweeps", "harmbatch", "testissues", "foremanissues", "followupissues", "releaseissues",
+         "splitissues", "split", "pick", "pushbatchtests", "teststep", "serena")
+
+
+def unwhole(c, f):
+    """None when the record c, each field of its type (load_control()), is whole as ctlcheck() tests it; else why not,
+    naming the first key that fails, and for the rules the rule."""
+    gone = next((k for k in NEEDED if k not in c), None) or next((f"rules.{k}" for k in RULES if k not in c["rules"]), None)
+    if gone:
+        return f"it has no {gone}"
+    for name, t in tests(f):
+        if not t(c):
+            why = rulesok(c["rules"]) if name == "rules" else None
+            return f"its {name}{f' ({why})' if why else ''} is not as this engine reads it"
+    return None

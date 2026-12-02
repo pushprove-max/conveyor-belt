@@ -485,6 +485,28 @@ t_batchbigsettle() {
     ( settle c7-7 7 "$W" prompt land "{}" > /dev/null ); jq -c ".waits.paths | length" "$W.live"'
   [ "$(cat "$T/$CASE/run.out")" = 2000 ] || fail "settle() wrote no live record for a wait on 2,000 long paths: $RC $(cut -c1-300 "$T/$CASE/run.out")"
 }
+# Bug it catches: claim() passed its wait to pylib/claim/state.py as an argument, so a card whose change conflicts
+# with a held card's on 2,000 long paths (a wait over 128 KiB) failed its claim, and settle() blocked it in place of
+# a wait. #8 changes a.txt's first line as #7 does, and stages the 2,000 files #7's claim holds.
+t_batchbigclaim() {
+  bmain; border '[7]'
+  bwt 7 'sed -i 1s/.*/seven/ a.txt' 300 true
+  bwt 8 'sed -i 1s/.*/eight/ a.txt; mkdir big; x=$(printf "%070d" 0 | tr 0 x); for i in $(seq 100000 101999); do : > "big/$i$x"; done'
+  bigclaim 7
+  bfx 'w=$(claim c8-8 "$CARDS/c8-8" $$); echo "claim: $? ${#w} $(jq -c "[.on, (.paths | length)]" <<<"$w")"'
+  grep -qE '^claim: 0 [0-9]{6,} \["c7-7",2001\]$' "$T/$CASE/run.out" \
+    && [ "$(jq -c '[.held, .on, (.paths | length)]' "$CARDS/c8-8.claim")" = '[false,"c7-7",2001]' ] \
+    || fail "#8 did not wait on #7 for 2,001 shared paths: $(cut -c1-300 "$T/$CASE/run.out") $(jq -c '{held, on}' "$CARDS/c8-8.claim" 2>&1)"
+}
+# Bug it catches: gather() piped the card records into pylib/claim/state.py, so a read of them that failed read as
+# none, and #8 was marked taken (<worktree>.batch) for a batch whose list gather() then failed to give.
+t_batchrecfail() {
+  bmain; border '[7]'
+  bwt 7 'sed -i 1s/.*/seven/ a.txt' 300 true; bwt 8 'echo eight >> a.txt' 100
+  bfx 'stdb() { return 1; }; gather c7-7 "$W" $$; echo "gather: $?"'
+  bout 'gather: 1' && [ ! -e "$CARDS/c8-8.batch" ] \
+    || fail "gather() with a failed read of the card records did not fail before it marked #8 taken: $(cat "$T/$CASE/run.out") $(cat "$CARDS/c8-8.batch" 2>&1)"
+}
 # Bug it catches: the record check (jq/check.jq) refused a fix line with resumedFix or resumeLost (a warm fix's line,
 # session.sh), so `loop check` set it aside; or it took either field with a type other than boolean. This case is here,
 # not beside the warm fix cases in stall.test.sh, as engine-areas.json maps check.jq to this file alone.
@@ -505,7 +527,7 @@ t_checkjqkind() {
   local b='{"card":"c7","issue":7,"reason":"","result":"ok","sha":"","step":"picked","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0}' f got
   f=${b/picked/future}
   got=$(printf '%s\n' "$b,\"zzzNew\":1,\"yyyNew\":[]}" "$f}" "$f,\"zzzNew\":1}" "$b,\"zzzNew\":1,\"lane\":\"x\"}" "${b/\"sha\":\"\"/\"sha\":5},\"zzzNew\":1}" \
-    "${f/\"sha\":\"\"/\"sha\":5}}" '{"step":"future"}' junk '[1]' | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1,3 | tr '\t\n' ': ')
-  [ "$got" = '1:unknown 2:unknown 3:unknown 4:bad 5:bad 6:bad 7:bad 8:bad 9:bad ' ] \
-    || fail "the record check, given 1 two new keys, 2 step future, 3 both, 4 a new key and lane \"x\", 5 a new key and sha 5, 6 step future and sha 5, 7 step future alone, 8 junk and 9 [1], gave the kinds: $got"
+    "${f/\"sha\":\"\"/\"sha\":5}}" '{"step":"future"}' junk '[1]' "$f,\"sec\":\"9\"}" | jq -Rrn -f "$SRC/jq/check.jq" | cut -f1,3 | tr '\t\n' ': ')
+  [ "$got" = '1:unknown 2:unknown 3:unknown 4:bad 5:bad 6:bad 7:bad 8:bad 9:bad 10:bad ' ] \
+    || fail "the record check, given 1 two new keys, 2 step future, 3 both, 4 a new key and lane \"x\", 5 a new key and sha 5, 6 step future and sha 5, 7 step future alone, 8 junk, 9 [1] and 10 step future and sec \"9\" (a known field of the wrong type: bad, so it is set aside), gave the kinds: $got"
 }

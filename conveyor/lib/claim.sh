@@ -51,7 +51,7 @@
 claim() { # <card> <worktree> <the card's pid>; under the lock
   local mine others raw o c w ord cl away af for='[]' apart='[]' notready=0 unready='' stk t ms=null rdy='' kh kn mr r
   { cl=$(<"$2.claim"); } 2>/dev/null || cl=''; ord=$(ctl 2>/dev/null) || ord='{"order": []}' # the control record whole: the jq below reads its order (#595)
-  # From one jq (#595): its change's files, its claim's give-way (away; none when it did not give way), what claimline() keeps of it (kh held, kn not) and af.
+  # From one jq (#595): its change's files, its claim's give-way (away; none when it did not give way), what the new claim keeps of it (kh held, kn not; record() in pylib/claim/state.py) and af.
   t=$(git -C "$2" diff --cached --name-only --no-renames -z | jq -rRsc --rawfile cl <(printf '%s' "$cl") '(split("\u0000") | map(select(. != "" and (endswith(".md") | not)))),
     (([$cl | try fromjson catch null | objects] | first // {}) as $c | ($c.passed == true) as $was | ($was and $c.fit == true) as $f | ([$c.gave // 0 | numbers] | first // 0) as $g
       | ({gave: $g, was: ($was and ($f | not))} | tojson | .[1:-1]), ({gave: $g, passed: $was} + (if $f then {fit: true} else {} end) | tojson | .[1:-1]), ([$c | select(.away == true) | {away, for: (.for // [] | arrays), to: (.to // null), toCard: (.toCard // null), fixing: (.fixing == true)}] | first // ""), ([$c | select(.held != true) | .after | strings | select(test("^[A-Za-z0-9._-]+$"))] | first // ""))') || return 1
@@ -60,16 +60,11 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # waits for no card it gave way to (for), and with no other card's live claim nothing below changes what it waits on.
   [ "$away" = '{"for": []}' ] \
     || for=$(for o in $(jq -r '.for[]' <<<"$away"); do [ ! -d "$CARDS/$o" ] || ! ready "$CARDS/$o" || printf '%s\n' "$o"; done | jq -Rsc 'split("\n") | map(select(. != ""))')
-  # Each live claim, the card's own pid read with it: "<pid> <claim>". Not of a card stacked on this one (its worktree on
-  # the stack's base, stackto()): it lands after this one, so this one never waits on it.
-  others=$(for o in "$CARDS"/*.claim; do
-      [ -e "$o" ] && [ "$o" != "$2.claim" ] || continue
-      c=${o##*/}
-      [ ! -e "${o%.claim}.stack" ] || ! jq -e --arg me "$1" --arg h "$(git -C "${o%.claim}" rev-parse HEAD 2>/dev/null)" '.on == $me and .base == $h' "${o%.claim}.stack" >/dev/null 2>&1 || continue
-      o=$(jq -r --arg c "${c%.claim}" 'select((.pid | type) == "number" and (.paths | type) == "array") | "\(.pid) \(. + {card: $c} | tojson)"' "$o" 2>/dev/null) || continue
-      [ -z "$o" ] || ! kill -0 "${o%% *}" 2>/dev/null || printf '%s\n' "${o#* }"
-    done) || return 1
-  others="[${others//$'\n'/,}]"; raw=$others # one claim a line, each one line of JSON (tojson): no jq makes the list (#1542); raw: away ones too, for af
+  # Each other live claim, each with the files of this change it holds (shared), in pylib/claim/state.py (live): not
+  # of a card stacked on this one (its worktree on the stack's base, stackto()): it lands after this one, so this one
+  # never waits on it. Its files on stdin (one argument over 128 KiB fails to start a program). raw: away ones too, for af.
+  others=$(printf '%s' "$mine" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state live "$CARDS" "$1") || return 1
+  raw=$others
   # Cards whose change applies together with this one are no overlap: left out here, as if they shared no file.
   git -C "$2" diff --cached --binary --no-renames > "$2.cpatch.new" || return 1
   if [ "$others" != '[]' ]; then
@@ -94,19 +89,21 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
     { IFS= read -r others && IFS= read -r mr && while IFS=$'\x1f' read -r t o r; do
         [ $notready = 1 ] || [ "$t" = true ] || [ ! -d "$CARDS/$o" ] || ready "$CARDS/$o" || unready+=$o$'\n'
         ! t=$(readysince "$CARDS/$o" "$r") || rdy+=$o$'\t'$t$'\n'
-      done; } < <(jq -rc --argjson a "$apart" --slurpfile m <(printf '%s' "$mine") --argjson n "$notready" --rawfile rd <(readyrows "$2") '$m[0] as $m
-      | ($rd | split("\n") | map(select(. != "") | index("\t") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries) as $rd
+      done; } < <(jq -rc --argjson a "$apart" --argjson n "$notready" --rawfile rd <(readyrows "$2") '
+      ($rd | split("\n") | map(select(. != "") | index("\t") as $i | {key: .[:$i], value: .[$i + 1:]}) | from_entries) as $rd
       | def rs($c): [$rd[$c] // "" | try fromjson catch null | objects | select(.tested == true and (.since | type) == "number") | "\(.patch | strings // "")\t\(.since)"] | first // "";
       map(select(.card | IN($a[]) | not))
-      | if $n == 1 and any(.[]; .away == true and .back != true and .red != true and (.paths - (.paths - $m)) != []) then map(if .away != true then . elif .back != true and .red != true then .held = true else empty end)
+      | if $n == 1 and any(.[]; .away == true and .back != true and .red != true and .shared != []) then map(if .away != true then . elif .back != true and .red != true then .held = true else empty end)
         else map(select(.away != true)) end
-      | ., rs(""), (.[] | select((.paths - (.paths - $m)) != []) | "\(.held == true)\u001f\(.card)\u001f\(rs(.card))")' <<<"$others")
+      | ., rs(""), (.[] | select(.shared != []) | "\(.held == true)\u001f\(.card)\u001f\(rs(.card))")' <<<"$others")
     [ -n "$others" ] || return 1
     # When its own tests passed (ms, readysince(); null when they have not or its change no longer fits main).
     [ $notready = 1 ] || ms=$(readysince "$2" "$mr") || ms=null
   fi
-  w=$(stdb ask lines cards | jq -cn --slurpfile mine <(printf '%s' "$mine") --slurpfile o <(printf '%s' "$others") --arg me "$1" --argjson ord "$ord" --argjson for "$for" --arg un "$unready" --argjson ms "$ms" --arg rdy "$rdy" --arg bt "$(cat "$2.batch" 2>/dev/null)" --arg af "$af" --slurpfile raw <(printf '%s' "$raw") --argjson ap "$apart" \
-      '$mine[0] as $mine | $o[0] as $o | $raw[0] as $raw | ($un | split("\n") | map(select(. != ""))) as $un
+  # The card records read first: a read that fails stops the claim, never reads as no card picked (none to wait on).
+  t=$(stdb ask lines cards) || return 1
+  w=$(printf '%s\n' "$t" | jq -cn --slurpfile o <(printf '%s' "$others") --arg me "$1" --argjson ord "$ord" --argjson for "$for" --arg un "$unready" --argjson ms "$ms" --arg rdy "$rdy" --arg bt "$(cat "$2.batch" 2>/dev/null)" --arg af "$af" --slurpfile raw <(printf '%s' "$raw") --argjson ap "$apart" \
+      '$o[0] as $o | $raw[0] as $raw | ($un | split("\n") | map(select(. != ""))) as $un
       | ([$bt | try fromjson catch null | objects | .by // empty | if type == "string" then . else tojson end] | first // "") as $by | ($rdy | split("\n") | map(select(. != "") | split("\t") | {(.[0]): (.[1] | tonumber)}) | add // {}) as $rdy
       | $ord.order as $ord | [inputs] as $all | [$all[] | select(.step == "picked")] as $p | ($p | map(.card)) as $order | ($ord | length) as $n
       | [$all[] | select(.step | IN("landed", "closed", "blocked")) | .card] as $ended
@@ -118,8 +115,8 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
       # A holder it goes past as a ready card (fit): of its rank, its tests not passed, or passed after its own.
       | def fit($c): $ms != null and rank($c) == $r and key($c) > key($me);
         def leads($c; $k): ([$raw[] | select(.card == $c) | .after | strings] | first) as $a | $a != null and $k < 100 and ($a == $me or leads($a; $k + 1));
-      ([$raw[] | select($af != "" and .card == $af and (.away != true or .back == true) and at(.card) >= 0 and (.card | IN($ended[]) | not) and (.card | IN($ap[]) | not) and (fit(.card) | not)) | . + {shared: (.paths - (.paths - $mine))} | select(.shared != [])] | first) as $aw
-      | [$o[] | select(at(.card) >= 0 and (.card | IN($ended[]) | not) and (leads(.card; 0) | not)) | . + {shared: (.paths - (.paths - $mine))} | select(.shared != [])] as $s
+      ([$raw[] | select($af != "" and .card == $af and (.away != true or .back == true) and at(.card) >= 0 and (.card | IN($ended[]) | not) and (.card | IN($ap[]) | not) and (fit(.card) | not) and .shared != [])] | first) as $aw
+      | [$o[] | select(at(.card) >= 0 and (.card | IN($ended[]) | not) and (leads(.card; 0) | not) and .shared != [])] as $s
       | ([$s[] | select(.card == $by or if .held == true then ($r == $n or rank(.card) < $n) and (fit(.card) | not) else key(.card) < key($me) and (rank(.card) < $r or (.card | IN($un[]) | not)) or (.card | IN($for[])) and rank(.card) <= $r end)]
         | min_by(key(.card))) as $w
       | if $by == "" and $aw then {on: $aw.card, paths: $aw.shared, after: $aw.card} elif $w then {on: $w.card, paths: $w.shared} + (if $w.card == $af then {after: $af} else {} end) else {past: [$s[] | select(.held == true and (fit(.card) | not)) | .card], fit: [$s[] | select(.held == true and fit(.card)) | .card]} end') || return 1
@@ -127,26 +124,11 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   # a ready one), as jq -c prints them. One an ordered card went past is reviewed again (was, settle()); one only ready
   # cards went past is marked fit, and is not. A ready card let go on has the landing turn, or waits on it (turnq()).
   case $w in '{"on":'*) ;; *) t=$(turnq "$1" "$2" "$3") || return 1; [ -z "$t" ] || w=$t ;; esac
-  case $w in
-    '{"on":'*) ;;
-    *) [ "$w" = '{"past":[],"fit":[]}' ] || for o in $(jq -r '.past[]?' <<<"$w"); do
-         { jq -c '. + {passed: true} | del(.fit)' "$CARDS/$o.claim" > "$CARDS/$o.claim.new" && mv -f "$CARDS/$o.claim.new" "$CARDS/$o.claim"; } 2>/dev/null || :
-       done
-       [ "$w" = '{"past":[],"fit":[]}' ] || for o in $(jq -r '.fit[]?' <<<"$w"); do
-         { jq -c '.fit = (.passed != true or .fit == true) | .passed = true' "$CARDS/$o.claim" > "$CARDS/$o.claim.new" && mv -f "$CARDS/$o.claim.new" "$CARDS/$o.claim"; } 2>/dev/null || :
-       done
-       w='' ;;
-  esac
-  claimline "$3" "$mine" "$w" "$kh" "$kn" "$away" > "$2.claim.new" && mv -f "$2.cpatch.new" "$2.cpatch" && mv -f "$2.claim.new" "$2.claim" || return 1
-  if [ -z "$w" ] && [[ ${1##*-} =~ ^[0-9]+$ ]]; then
-    for o in "$CARDS"/*.claim; do
-      c=${o##*/}
-      [ -e "$o" ] && [ "$o" != "$2.claim" ] && { [ "$apart" = '[]' ] || ! jq -e --arg c "${c%.claim}" 'index($c)' <<<"$apart" >/dev/null; } || continue
-      { jq -e --slurpfile m <(printf '%s' "$mine") '$m[0] as $m | .away == true and .to == null and (.paths | type) == "array" and (.paths - (.paths - $m)) != []' "$o" >/dev/null \
-        && jq -c --argjson to $((10#${1##*-})) --arg c "$1" '.to = $to | .toCard = $c' "$o" > "$o.new" && mv -f "$o.new" "$o"; } 2>/dev/null || :
-    done
-  fi
-  printf '%s' "$w"
+  # The claims it went past marked, its own written and each claim away whose files it claims named on it, in
+  # pylib/claim/state.py (claim): its files and its wait on stdin, a line each, as one argument over 128 KiB fails to
+  # start a program on Linux (a wait on 2,000 long paths).
+  printf '%s\n%s\n' "$mine" "$w" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state claim "$CARDS" "$1" "$2" "$3" "{$kh}" "{$kn}" "$away" "$apart" || return 1
+  case $w in '{"on":'*) printf '%s' "$w" ;; esac
 }
 # claim()'s lines of the <worktree>.ready files, for its jq (rs()), with no jq (#595: claim() runs each turn of a wait):
 # "<card>\t<the file, its line ends as spaces>", the one at <worktree> with no card. JSON has no raw tab or line end in
@@ -157,21 +139,6 @@ readyrows() { # <worktree>
     r=''; { IFS= read -r -d '' r < "$o"; } 2>/dev/null || [ -n "$r" ] || continue
     c=${o##*/}; [ "$o" != "$1.ready" ] || c=''; printf '%s\t%s\n' "${c%.ready}" "${r//$'\n'/ }"
   done
-}
-# claim()'s claim, one line of JSON as jq -c writes it, with no jq (#595: claim() runs each turn of a wait): its pid,
-# files and held, then what it keeps of the claim before it (claim()'s kh when held, kn when not: whether it was
-# passed, as a ready card only, and its gave). Not held: the card it waits on (on, for orderfix()), turn when it waits on
-# the card with the landing turn, the card it lands after when orderfix() fixed its turn (after), and its give-way
-# (claim()'s away), back. The wait's card ids are read from where jq -c puts them: on first, after last.
-claimline() { # <pid> <paths json> <claim()'s wait: empty when held> <kh> <kn> <away>
-  local t
-  [[ $1 =~ ^[1-9][0-9]*$ ]] || return 1
-  if [ -z "$3" ]; then printf '{"pid":%s,"paths":%s,"held":true,%s}\n' "$1" "$2" "$4"; return; fi
-  t="{\"pid\":$1,\"paths\":$2,\"held\":false,$5"; [[ $3 != *'"turn":true'* ]] || t+=',"turn":true'
-  [[ ! $3 =~ ^\{\"on\":\"([A-Za-z0-9._-]+)\" ]] || t+=",\"on\":\"${BASH_REMATCH[1]}\""
-  [[ ! $3 =~ ,\"after\":\"([A-Za-z0-9._-]+)\"\}$ ]] || t+=",\"after\":\"${BASH_REMATCH[1]}\""
-  [ "$6" = '{"for": []}' ] || t+=",${6:1:-1},\"back\":true"
-  printf '%s}\n' "$t"
 }
 
 # Whether <patch> fits onto the index GIT_INDEX_FILE names, and puts it there: applied as it is, or, where that fails, a
@@ -340,31 +307,13 @@ docsonly() { # <patch of its change, by its absolute path> <id>
 # main changes and the main-red fix card may need its files: a claim kept then has both wait for good. Its claim is
 # marked red until it is back, so a card that is not ready does not wait for it either (claim()).
 GIVEWAY=3
+# Gone back for a fit, a review, a fix or a run again, it lands next no more: its landing turn ends (turnon()). A claim
+# already away (given way to be fitted, reviewed or fixed: no settle() since) is marked red for the wait too. A card
+# stacked on this one (stackto()) goes on once this one gives way for a fix round (claim()): that give-way is not
+# capped, and a claim already away (given way to be fitted, reviewed or tested again) is marked for that round. Each
+# step is in pylib/claim/state.py (giveway).
 giveway() { # <card> <worktree> [fixing|fix|red]; under the lock
-  local o f='[]' s=false
-  [ "${3:-}" != red ] || s=true
-  # Gone back for a fit, a review, a fix or a run again, it lands next no more: its landing turn ends (turnon()).
-  turnfree "$1"
-  # A claim already away (given way to be fitted, reviewed or fixed: no settle() since) is marked red for the wait too.
-  if [ "$s" = true ] && jq -e '.away == true' "$2.claim" >/dev/null 2>&1; then
-    jq -c '.red = true' "$2.claim" > "$2.claim.new" && mv -f "$2.claim.new" "$2.claim"; return 1
-  fi
-  # A card stacked on this one (stackto()) goes on once this one gives way for a fix round (claim()): that give-way is
-  # not capped, and a claim already away (given way to be fitted, reviewed or tested again) is marked for that round.
-  if [ "${3:-red}" != red ] && jq -e --arg c "$1" 'select(.on == $c)' "$CARDS"/*.stack >/dev/null 2>&1; then
-    s=true
-    if jq -e '.away == true' "$2.claim" >/dev/null 2>&1; then
-      jq -c --arg x "$3" '.[$x] = true' "$2.claim" > "$2.claim.new" && mv -f "$2.claim.new" "$2.claim"; return 1
-    fi
-  fi
-  jq -e --argjson n "$GIVEWAY" --argjson s "$s" '.held == true and ((.gave // 0) < $n or $s)' "$2.claim" >/dev/null 2>&1 || return 1
-  for o in "$CARDS"/*.claim; do
-    [ -e "$o" ] && [ "$o" != "$2.claim" ] || continue
-    jq -e --slurpfile me "$2.claim" '(.pid | type) == "number" and .held != true and .away != true and (.paths | type) == "array"
-      and (.paths - (.paths - $me[0].paths)) != []' "$o" >/dev/null 2>&1 && kill -0 "$(jq -r .pid "$o")" 2>/dev/null || continue
-    f=$(jq -c --arg c "$(basename "$o" .claim)" '. + [$c]' <<<"$f")
-  done
-  jq -c --argjson f "$f" --arg x "${3:-}" '{pid, paths, held: false, away: true, gave: ((.gave // 0) + 1), for: $f, to: null, fixing: ($x == "fixing"), fix: ($x == "fix"), red: ($x == "red")}' "$2.claim" > "$2.claim.new" && mv -f "$2.claim.new" "$2.claim"
+  PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state giveway "$CARDS" "$1" "$2" "${3:-}" "$GIVEWAY"
 }
 
 # Stacking (the owner, 2026-11-17: a card waited 4 hours on a holder that looped through its fixes). With batches on
@@ -789,51 +738,29 @@ readysince() { # <worktree> [<that read, made by the caller: "<patch>\t<since>",
   { [ ! -e "$1.stack" ] || ! jq -e --arg h "$h" '.base == $h' "$1.stack" >/dev/null 2>&1; } && printf '%s\n' "$s"
 }
 gather() { # <card> <worktree> <the card's pid>; under the lock: prints the batch's cards in order, one a line (nothing when it takes none), each other one marked taken (<worktree>.batch); 2 when another card has the landing turn
-  local max ord o r x s m all d bc=()
+  local max ord ok=1 m all d bc=()
   packget landBatch max && [ "$max" -gt 1 ] && jq -e '.tested == true and .alone != true' "$2.ready" >/dev/null 2>&1 || return 0
   turntake "$1" "$3" || return 2
-  ord=$(ctl 2>/dev/null) && ord=$(jq -c .order <<<"$ord") || ord='[]'
-  o=$(for r in "$CARDS"/*.claim; do
-      [ -e "$r" ] && [ "$r" != "$2.claim" ] || continue
-      # One jq a card (#595): its claim, with its <worktree>.ready (null when it is not one JSON object) and the card its
-      # <worktree>.stack is on ("" when none), as "<pid> <claim>".
-      r=${r%.claim}; { x=$(<"$r.ready"); } 2>/dev/null || x=''; { s=$(<"$r.stack"); } 2>/dev/null || s=''
-      r=$(jq -r --arg c "${r##*/}" --arg x "$x" --argjson t "$([ -e "$r.batch" ] && echo true || echo false)" --arg s "$s" \
-        '([$x | try fromjson catch null | objects] | first) as $x | ([$s | try fromjson catch null | .on? // empty | if type == "string" then . else tojson end] | first // "") as $s
-        | select((.pid | type) == "number" and (.paths | type) == "array") | "\(.pid) \(. + {card: $c, ready: $x, taken: $t, stack: $s} | tojson)"' "$r.claim" 2>/dev/null) || continue
-      [ -z "$r" ] || ! kill -0 "${r%% *}" 2>/dev/null || printf '%s\n' "${r#* }"
-    done | jq -sc .) && x=$(jq -c --arg c "$1" --slurpfile r "$2.ready" '{card: $c, paths, ready: $r[0]}' "$2.claim") || return 1
-  all=$(stdb ask lines cards | jq -cn --slurpfile os <(printf '%s' "$o") --slurpfile mes <(printf '%s' "$x") --argjson ord "$ord" --argjson max "$max" '
-      $os[0] as $o | $mes[0] as $me | def meets($a; $b): ($a - ($a - $b)) != [];
-      def rank: .ready.issue as $i | ($ord | index($i)) // ($ord | length);
-      [inputs | select(.step | IN("landed", "closed", "blocked")) | .card] as $ended
-      | [$o[] | select(.card | IN($ended[]) | not)] as $o | [$o[] | select(.held == true) | .paths[]] as $held
-      | [$o[] | select(.held != true and .passed != true and (.away != true or .back == true) and (.taken | not) and (.ready | type) == "object" and .ready.tested == true and .ready.alone != true
-          and (meets(.paths; $held) | not))] | sort_by([rank, .ready.since])
-      | {p: $me.paths, b: [], c: .}
-      | def joins($p): .turn == true or meets(.paths; $p);
-        until((.b | length) >= $max - 1 or (. as $s | [.c[] | joins($s.p)] | any | not);
-          . as $s | ([.c[] | joins($s.p)] | index(true)) as $i | {p: (.p + .c[$i].paths), b: (.b + [.c[$i]]), c: (.c[:$i] + .c[$i + 1:])})
-      | select(.b != []) | ([$me] + .b) as $in
-      | {paths: (.p | unique), cards: ($in | sort_by([(.stack as $s | $in | any(.card == $s)), rank, .ready.since]) | map(.card))}') || return 1
+  ord=$(ctl 2>/dev/null) && ord=$(jq -c '.order // [] | arrays' <<<"$ord") && [ -n "$ord" ] || ord='[]'
+  # The batch's cards and its files, its claim on them and each other card marked taken: pylib/claim/state.py (gather),
+  # given the card records once they are read: a read that failed would read as no card ended, and mark cards taken.
+  all=$(stdb ask lines cards) || return 1
+  all=$(printf '%s\n' "$all" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state gather "$CARDS" "$1" "$2" "$3" "$max" "$ord") || return 1
   [ -n "$all" ] || return 0
-  jq -c --slurpfile a <(printf '%s' "$all") '.paths = $a[0].paths' "$2.claim" > "$2.claim.new" && mv -f "$2.claim.new" "$2.claim" && mapfile -t bc < <(jq -r '.cards[]' <<<"$all") || return 1
+  mapfile -t bc <<<"$all"
   # The change that claim keeps is now the batch's: each card's staged change on main, in the batch's order, so a card
   # whose change applies with the whole batch does not wait on it (together()). A card whose change does not apply on
   # those before it is left out, as the batch's test run leaves it out (batch()).
   d=$(mktemp -d) || return 1
-  GIT_INDEX_FILE=$d/index git read-tree "refs/heads/$BRANCH" 2>/dev/null || x=''
+  GIT_INDEX_FILE=$d/index git read-tree "refs/heads/$BRANCH" 2>/dev/null || ok=''
   for m in "${bc[@]}"; do
-    [ -n "$x" ] && git -C "$CARDS/$m" diff --cached --binary --no-renames > "$d/patch" 2>/dev/null || { x=''; break; }
+    [ -n "$ok" ] && git -C "$CARDS/$m" diff --cached --binary --no-renames > "$d/patch" 2>/dev/null || { ok=''; break; }
     GIT_INDEX_FILE=$d/index git apply --cached "$d/patch" 2>/dev/null || :
   done
-  [ -n "$x" ] && GIT_INDEX_FILE=$d/index git diff --cached --binary --no-renames "refs/heads/$BRANCH" > "$2.cpatch.new" 2>/dev/null && mv -f "$2.cpatch.new" "$2.cpatch" \
+  [ -n "$ok" ] && GIT_INDEX_FILE=$d/index git diff --cached --binary --no-renames "refs/heads/$BRANCH" > "$2.cpatch.new" 2>/dev/null && mv -f "$2.cpatch.new" "$2.cpatch" \
     || rm -f "$2.cpatch" "$2.cpatch.new"
   rm -rf "$d"
-  for m in "${bc[@]}"; do
-    [ "$m" = "$1" ] || jq -cn --arg b "$1" --argjson p "$3" '{by: $b, pid: $p}' > "$CARDS/$m.batch" || continue
-    echo "$m"
-  done
+  printf '%s\n' "${bc[@]}"
 }
 unbatch() { local m; for m in "$@"; do rm -f "$CARDS/$m.batch"; done; } # <card>...: out of the batch; each waits on at its claim, as before
 # card()'s batch, its cards out of it (the card itself has no mark). The change the card's claim keeps is its own again,
@@ -1184,20 +1111,14 @@ turnq() { # <card> <worktree> <the card's pid>
 # The cards of a batch that passed land without the card whose turn it is (card(): it broke the batch, or its change
 # did not apply on theirs): its turn ends first, under the same lock, else land() would refuse them (TURNHELD).
 landmates() { turnfree "$1" && land "${@:2}"; } # <card> <land()'s arguments>; under the lock
-turnon() { # prints the card that has the landing turn; fails when none has it
-  local c p
-  IFS=$'\t' read -r c p < <(jq -r 'objects | "\(.card)\t\(.pid)"' "$CARDS/land.turn" 2>/dev/null) || return 1
-  [ -n "$c" ] && [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null && [ -e "$CARDS/$c.claim" ] && printf '%s\n' "$c"
-}
-turntake() { # <card> <the card's pid>; under the lock: fails when another card has the turn
-  local o
-  ! o=$(turnon) || [ "$o" = "$1" ] || return 1
-  jq -cn --arg c "$1" --argjson p "$2" '{card: $c, pid: $p}' > "$CARDS/land.turn.new" && mv -f "$CARDS/land.turn.new" "$CARDS/land.turn"
-}
-turnfree() { [ "$(jq -r '.card' "$CARDS/land.turn" 2>/dev/null)" != "$1" ] || rm -f "$CARDS/land.turn"; } # <card>; under the lock
+# The landing turn (land.turn: {card, pid}) is read and written in pylib/claim/state.py: a turn counts while its card's
+# process runs and its claim is there.
+turnon() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turnon "$CARDS"; } # prints the card that has the landing turn; fails when none has it
+turntake() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turntake "$CARDS" "$1" "$2"; } # <card> <the card's pid>; under the lock: fails when another card has the turn
+turnfree() { PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state turnfree "$CARDS" "$1"; } # <card>; under the lock
 # The order of the cards that wait on the files of <card>, fixed as <card> starts its Test step (cardtest(),
 # lib/cardland.sh; the owner, 2026-11-25: cards that depend on each other wait their turn). Each live claim that waits on
-# <card> (claimline(): on) for its files (not turn), with no place in the order yet (after), joins the order: of those,
+# <card> (on, claim()) for its files (not turn), with no place in the order yet (after), joins the order: of those,
 # the earlier in the control record's order first, then the older pick. Each lands after the last card before it in
 # the order that shares a file with it, else after <card>. Its claim then names the card it lands after (after), and
 # claim() keeps it waiting on that card while that card has a live claim on one of its files. A card that starts its
@@ -1205,37 +1126,19 @@ turnfree() { [ "$(jq -r '.card' "$CARDS/land.turn" 2>/dev/null)" != "$1" ] || rm
 # no place in the order (the owner, 2026-11-27: a ready card lands first): its tests passed on the change it holds and
 # that change fits main (readysince(), ready()), it is of <card>'s rank in the control record's order, and the tests
 # of <card> have not passed on its change, or passed later. At its next claim it goes past <card> (claim(): fit()).
-# Under the lock.
+# Under the lock. The cards that wait on <card> and the order are read and written in pylib/claim/state.py (waiting,
+# orderfix); here, when the tests of <card> and of each waiting card that is ready passed (readysince()): rdy
+# "<card>\t<since>" lines.
 orderfix() { # <card>
-  local o r c ord t x a s ms rdy
-  o=$(for r in "$CARDS"/*.claim; do
-      [ -e "$r" ] && [ "$r" != "$CARDS/$1.claim" ] || continue
-      c=${r##*/}
-      r=$(jq -r --arg c "${c%.claim}" 'select(.held != true and (.pid | type) == "number" and (.paths | type) == "array") | "\(.pid) \({card: $c, paths, on, after, turn} | tojson)"' "$r" 2>/dev/null) || continue
-      [ -z "$r" ] || ! kill -0 "${r%% *}" 2>/dev/null || printf '%s\n' "${r#* }"
-    done | jq -sc .) || return 1
-  [ "$o" != '[]' ] || return 0
+  local w c ord s ms rdy
+  w=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state waiting "$CARDS" "$1") || return 1
+  [ -n "$w" ] || return 0
   ord=$(ctl 2>/dev/null) && ord=$(jq -c '.order // [] | arrays' <<<"$ord") && [ -n "$ord" ] || ord='[]'
-  # When the tests of <card> and of each waiting card that is ready passed (readysince()): rdy "<card>\t<since>" lines.
   ms=$(readysince "$CARDS/$1") || ms=''
-  rdy=$(jq -r --arg me "$1" '.[] | select(.on == $me and .after == null and .turn != true) | .card' <<<"$o" | while read -r c; do
-      s=$(readysince "$CARDS/$c") && ready "$CARDS/$c" && printf '%s\t%s\n' "$c" "$s"; done)
-  # The claims go to jq by file: one argument over 128 KiB fails to start jq on Linux (claim()).
-  t=$(stdb ask lines cards | jq -rn --arg me "$1" --slurpfile o <(printf '%s' "$o") --argjson ord "$ord" --arg ms "$ms" --arg rdy "$rdy" '
-      $o[0] as $o | [inputs | select(.step == "picked")] as $p | ($p | map(.card)) as $at | ($ord | length) as $n
-      | ($rdy | split("\n") | map(select(. != "") | split("\t") | {(.[0]): (.[1] | tonumber)}) | add // {}) as $rdy
-      | def rank($c): ($p | map(select(.card == $c)) | first | .issue) as $i | ($ord | index($i)) // $n;
-        def fit($c): $rdy[$c] != null and rank($c) == rank($me) and ($ms == "" or ($ms | tonumber) > $rdy[$c]);
-        def chain($t; $k): ([$o[] | select(.after == $t)] | first) as $x | if $x == null or $k >= 100 then [] else [$x] + chain($x.card; $k + 1) end;
-      [$o[] | select(.on == $me and .after == null and .turn != true and (fit(.card) | not))] | sort_by(.card as $c | [rank($c), ($at | index($c) // 1e9)])
-      | reduce .[] as $c ({l: chain($me; 0), out: []};
-          ([.l[] | select((.paths - (.paths - $c.paths)) != []) | .card] | last // $me) as $a | .l += [$c] | .out += ["\($c.card) \($a)"])
-      | .out[]') || return 1
-  while read -r x a; do
-    [[ $x =~ ^[A-Za-z0-9._-]+$ && $a =~ ^[A-Za-z0-9._-]+$ ]] || continue
-    jq -c --arg a "$a" '.after = $a' "$CARDS/$x.claim" > "$CARDS/$x.claim.new" && mv -f "$CARDS/$x.claim.new" "$CARDS/$x.claim" || return 1
-    echo "conveyor: card $x lands after card $a: the order of the cards that wait on card $1 is fixed as it starts its Test step"
-  done <<<"$t"
+  rdy=$(while read -r c; do s=$(readysince "$CARDS/$c") && ready "$CARDS/$c" && printf '%s\t%s\n' "$c" "$s"; done <<<"$w")
+  # The card records read first: a read that failed would read as no card picked, and fix a wrong order.
+  w=$(stdb ask lines cards) || return 1
+  printf '%s\n' "$w" | PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.claim.state orderfix "$CARDS" "$1" "$ord" "$ms" "$rdy"
 }
 # A card at its land step waits while another card has the landing turn, as for a release run (releasewait(),
 # lib/push.sh): a start line of its land step marked waitFor: turn, its live record naming that card (waits.on: the

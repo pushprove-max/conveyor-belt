@@ -372,10 +372,11 @@ class Cli(unittest.TestCase):
                                                           [{"file": "t/c.test.sh", "case": "history"}]))
 
     def test_the_cards_own_files_run_first_with_their_changed_cases(self):
-        # Catches E2: the card's own test file, given by the map too, was left off the list.
-        got = self.select(changes=[["A", "t/own.test.sh"], ["M", "s.txt"]], own=["t/own.test.sh"],
+        # Catches E2: the card's own test file, given by the map too, was left off the list. Catches E4: the list of a
+        # card with own files said testsel()'s by: "map" and its map age, where listcmd() says by: "own" with no age.
+        got = self.select(changes=[["A", "t/own.test.sh"], ["M", "s.txt"]], own=["t/own.test.sh"], by={"by": "map", "age": 3},
                           owncases={"t/own.test.sh": ["one"]}, testPaths=["t/own.test.sh"], fs=["t/own.test.sh", "t/m1.test.sh"])
-        self.assertEqual(got, {"mode": "changed", "files": 2, "by": "map",
+        self.assertEqual(got, {"mode": "changed", "files": 2, "by": "own",
                                "reasons": {"t/own.test.sh": "own", "t/m1.test.sh": "cov:s.txt"},
                                "cases": [{"file": "t/own.test.sh", "case": "one"}],
                                "why": "the card ran 1 changed case of 1 test file, and 1 more test file for the other"

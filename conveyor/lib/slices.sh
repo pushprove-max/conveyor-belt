@@ -242,7 +242,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     "$(jq -c --arg m "$model" '{split: .} + (if $m != "" and .verdict != "under" then {model: $m} else {} end)' <<<"$split")"
   jq -e '.filed' <<<"$split" >/dev/null || return 0
   # The umbrella: held, told which slice covers each Done-when item, and its card closed; the issue stays open. Its slices become its parts (GitHub sub-issues): umbrellas() closes it once each is closed or landed.
-  # On disk too (CTLSYNC, ctlput(), lib/control.sh): a power cut keeps the synced split line, and the hold with it.
+  # On disk too (CTLSYNC, control() and ctlsync(), lib/control.sh): a power cut keeps the synced split line, and the hold with it.
   x=$(CTLSYNC=1 locked control hold "$2" 2>&1 >/dev/null) || echo "conveyor: card $1: #$2 was split, and could not be held: ${x:0:300}" >&2
   # shellcheck disable=SC2046 # one issue number a word
   if jq -e '.cards' <<<"$split" >/dev/null; then x='are cards with no GitHub issue and build it, and this issue is not built itself. It stays open and held until each of them lands, is already done on main or has its current card shut by you (a slice cut from a grown slice must land)'

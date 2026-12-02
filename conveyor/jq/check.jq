@@ -292,6 +292,121 @@ def ok: . as $r | (keys - known) == need
           and (.slices // [] | type == "array" and all(type == "object" and keys == ["dependsOn", "doneWhen", "files", "title"] and (.title | type == "string")
             and (.dependsOn | type == "array" and all(type == "number")) and ([.doneWhen, .files] | all(type == "array" and all(type == "string")))))
           and ([.filed, .withdrawn] | all(. // [] | type == "array" and all(type == "number"))))));
+# Each known field's own type, whatever the step (the types pylib/schema.py's CardRecord gives them): ok tests each
+# with the rules of its step; kind tests these alone on a line of a step this check does not know (a newer engine's),
+# so that such a line with a known field of the wrong type is bad, and set aside, not unknown.
+def typed:
+  def alt(f): . == null or . == false or f;
+  def strs: type == "array" and all(.[]; type == "string");
+  def nums: type == "array" and all(.[]; type == "number");
+  def date: type == "string" and (try (fromdate | type == "number") catch false);
+  all(.sec, .cost, .limit, .depth, .yesFrom, .stalls, .resumed, .speedcheck, .waitSec, .pr, .pid; alt(type == "number"))
+  and all(.visible, .branch, .base, .created, .model, .effort, .unread, .head, .started, .tail, .repo, .account, .reviewAccount,
+    .engine, .patch, .main, .seen, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
+  and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))
+  and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumeLost; alt(type == "boolean"))
+  and all(.testFile, .noIssue, .brokeMain, .class, .waitsOn; . == null or type == "string")
+  and all(.wait, .slotWait, .run, .slotsFree; . == null or type == "number")
+  and (.stop | . == null or IN("go", "max-reviews", "rebased", "test-fix", "lint-fix", "land", "repeat", "new-p2"))
+  and (.waitFor | . == null or IN("release", "turn", "cap")) and (.before | . == null or . == "review") and (.done | . == null or . == "main")
+  and (.skipped | . == null or . == "owner") and (.port | . == null or . == true)
+  and (.ended | alt(IN("passed", "failed", "killed", "timed out", "nothing selected"))) and (.kind | alt(IN("check", "transport")))
+  and (.beyond | alt(IN("main is red", "control now"))) and (.cardKind | alt(IN("issue", "followup", "test", "red", "release", "hand", "heal")))
+  and (.route | alt(IN("proxy", "subscription"))) and all(.wholeSuite, .checks; alt(. == true))
+  and ((has("sameClass") | not) or .sameClass == true) and ((has("trust") | not) or .trust == true)
+  and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
+  and (.retriedAt | alt(date)) and (.reused | alt(type == "boolean" or date))
+  and (.refused | alt(type == "string" and startswith("refused full run: "))) and (.lane | alt(type == "number" and . >= 1 and . == floor))
+  and (.counts | alt(type == "object" and keys == ["P0", "P1", "P2", "P3"] and all(type == "number")))
+  and (.tests | alt(type == "object" and all(. == null or type == "number")))
+  and (.diff | alt(type == "object" and keys == ["added", "files", "removed"] and all(type == "number")))
+  and (.spent | alt(type == "object" and (.step | IN("build", "fix", "rebase", "review"))))
+  and (.doneWhen | alt(type == "object" and (keys - ["notes"]) == ["failed", "items", "met"] and ([.items, .met] | all(type == "number"))
+    and (.failed | strs) and ((has("notes") | not) or (.notes | strs))))
+  and (.doneWhenItems | alt(type == "array" and all(type == "object" and keys == ["n", "said", "text"] and (.n | type == "number")
+    and (.text | type == "string") and (.said | . == null or type == "string"))))
+  and (.excerpts | alt(type == "array" and all(type == "object" and keys == ["at", "from", "lines", "side"] and (.at | type == "string")
+    and (.from | type == "number") and (.side | IN("new", "old", "fix")) and (.lines | strs))))
+  and (.failures | alt(fails))
+  and (.rerun | alt(type == "object" and (keys - ["tail"]) == ["exit", "failures"] and (.exit | type == "number") and (.failures | fails)
+    and (.tail | alt(type == "string"))))
+  and (.survived | alt(type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.rounds | type == "number"))))
+  and (.answers | alt(type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.answer | type == "string") and (.first | type == "object"))))
+  and (.selected | alt(type == "object" and keys - ["kept"] == ["cases", "casesOf", "files", "filesOf"] and all(. == null or type == "number")))
+  and (.list | alt(type == "object" and ((.mode == "whole" and (.why | type == "string"))
+    or (.mode == "changed" and (.files | type == "number") and (.by | type == "string") and (.age | alt(type == "number"))))))
+  and (.coverage | alt(type == "object" and (if has("unknown") then keys == ["unknown"] and (.unknown | type == "string")
+    else keys == ["checked", "count", "uncovered"] and ([.count, .checked] | all(type == "number"))
+      and (.uncovered | type == "array" and all(type == "object" and keys == ["file", "lines"] and ([.file, .lines] | all(type == "string")))) end)))
+  and (.slow | alt(type == "array" and all(type == "object" and (.file | type == "string") and ([.sec, .budget, .cpu // 0] | all(type == "number"))
+    and (.changed | type == "boolean") and (.before // 0 | type == "number") and (.finding // false | type == "boolean")
+    and (.from // "" | type == "string") and (keys - ["before", "finding", "cpu", "from"] == ["budget", "changed", "file", "sec"]))))
+  and (.timed | alt(type == "array" and all(type == "object" and keys == ["cpu", "file", "sec"] and (.file | type == "string")
+    and (.sec | type == "number") and (.cpu | . == null or type == "number"))))
+  and all(.times, .clocks; alt(type == "object" and all(type == "number"))) and all(.why, .ranCases; alt(type == "object" and all(strs)))
+  and (.verdicts | alt(type == "array" and all(type == "object" and keys == ["case", "verdict"] and (.case | type == "string")
+    and (.verdict | IN("card", "main", "machine", "flaky")))))
+  and (.mainRun | alt(type == "object" and keys == ["exit", "sec", "sha"] and (.sha | type == "string") and ([.sec, .exit] | all(type == "number"))))
+  and (.testedits | alt(type == "array" and all(type == "object" and keys == ["casesDeleted", "changedExpected", "file", "read", "removedAsserts", "skipsAdded", "timeoutsRaised"]
+    and (.file | type == "string") and (.read | type == "boolean") and (.read as $read
+    | [.removedAsserts, .changedExpected, .skipsAdded, .timeoutsRaised, .casesDeleted] | all(if $read then type == "number" else . == null end)))))
+  and (.alsoUsed | alt(type == "array" and all(type == "object" and (.model | type == "string") and (.usage | type == "object") and (.stats | alt(type == "object")))))
+  and (.cacheFirst | alt(type == "object" and keys == ["read", "write"] and all(type == "number")))
+  and (.misses | . == null or (type == "object" and keys == ["prefix", "tool", "wait"] and all(type == "object" and keys == ["n", "tokens"] and all(type == "number"))))
+  and (.proofLines | . == null or (type == "object" and keys == ["differs", "match", "none"] and all(type == "number")))
+  and (.outside | . == null or (type == "array" and length > 0
+    and all(type == "object" and keys == ["finding", "issue"] and (.finding | type == "string") and (.issue | type | IN("number", "string")))))
+  and (.rollout | . == null or (type == "array" and all(type == "object" and keys == ["action", "fails", "place"] and all(type == "string"))))
+  and (.tip | . == null or (type == "string" and test("^([0-9a-f]{40}|[0-9a-f]{64})$")))
+  and ((has("waits") | not) or (.waits | type == "array" and length > 0 and all(.[]; type == "object" and keys == ["name", "sec"] and (.name | type == "string") and (.sec | type == "number"))))
+  and (.flaky | . == null or (type == "object" and keys == ["files", "issues"] and (.files | strs and length > 0) and (.issues | nums)))
+  and (.speed | . == null or (type == "object" and (.file | type == "string") and ([.before, .after] | all(. == null or type == "number"))
+    and (keys == ["after", "before", "file"] or (keys == ["after", "before", "file", "fix", "into"] and (.fix | IN("sped up", "split", "merged", "deleted")) and (.into | strs)))))
+  and (.wide | . == null or (type == "object" and keys == ["command", "given", "ran"] and (.command | type == "string") and ([.given, .ran] | all(type == "number"))))
+  and (.amend | . == null or (type == "object" and keys == ["card", "entry", "new", "old"] and (.entry | type == "string")
+    and (.card == null or (.card | type == "string")) and ([.old, .new] | all(strs)) and .new != []))
+  and (.decision | . == null or (type == "object" and keys == ["options", "question"] and (.question | type == "string")
+    and (.options | strs and length >= 2 and length <= 4)))
+  and (.plan | . == null or (type == "object" and keys == ["cards", "split"] and (.cards | type == "boolean")
+    and (.split | type == "object" and .verdict == "split" and (.slices | type == "array"))))
+  and (.replaces | . == null or (type == "array" and all(type == "object" and (keys == ["files", "n"] or (keys == ["files", "n", "open"] and .open == true))
+    and (.n | type == "number") and (.files | strs))))
+  and (.slices | . == null or (type == "array" and length > 0 and all(type == "object" and keys == ["files"] and (.files | strs and length > 0))))
+  and (.handed | . == null or (type == "array" and length > 0 and all(type == "object" and (keys - ["to"]) == ["files", "n"] and (.n | type == "number")
+    and (.files | strs and length > 0) and ((has("to") | not) or (.to | nums and length > 0)))))
+  and (.split | . == null or (type == "object" and (keys - ["slices", "filed", "cards", "held", "resumed", "answer", "forced", "labels"]) == ["hash", "mode", "size", "verdict", "why"]
+    and ((has("labels") | not) or (.labels | type == "object" and all(strs))) and (.resumed | alt(type == "string"))
+    and ((has("forced") | not) or .forced == true) and (.held | alt(type == "boolean")) and (.mode | IN("shadow", "on"))
+    and ([.hash, .why, .answer // ""] | all(type == "string")) and (.verdict | IN("under", "keep", "split", "invalid", "failed"))
+    and (.size | type == "object" and keys == ["areas", "chars", "doneWhen", "files"] and all(type == "number"))
+    and (.slices | alt(type == "array" and all(type == "object" and keys == ["covers", "dependsOn", "doneWhen", "title"] and (.title | type == "string")
+      and ([.covers, .dependsOn] | all(nums)) and (.doneWhen | strs))))
+    and (.filed | alt(nums)) and (.cards | alt(strs))))
+  and (.lint | . == null or (type == "object" and (keys - ["gate"]) == ["asInstalled", "commands"] and (.gate | . == null or IN("review", "land", "wait"))
+    and (.asInstalled | type == "boolean") and (.commands | type == "array" and all(type == "object" and (keys - ["reported", "why"]) == ["findings", "n", "result", "run", "sec"]
+      and ([.findings, .n, .sec] | all(type == "number")) and ([.result, .run] | all(type == "string")) and (.why | . == null or type == "string")
+      and (.reported | . == null or (type == "array" and all(type == "object" and keys == ["file", "line", "text"] and (.line | type == "number") and ([.file, .text] | all(type == "string")))))))))
+  and (.grown | . == null or (type == "object" and (keys - ["core", "slices", "filed", "cards", "withdrawn", "after", "answer"]) == ["files", "limit", "mode", "verdict", "why"]
+    and (.cards | alt(strs)) and (.mode | IN("shadow", "on")) and ([.why, .answer // ""] | all(type == "string")) and ([.files, .limit, .after // 0] | all(type == "number"))
+    and (.verdict | IN("keep", "split", "invalid", "failed")) and (.core | alt(strs))
+    and (.slices | alt(type == "array" and all(type == "object" and keys == ["dependsOn", "doneWhen", "files", "title"] and (.title | type == "string")
+      and (.dependsOn | nums) and ([.doneWhen, .files] | all(strs)))))
+    and ([.filed, .withdrawn] | all(alt(nums)))))
+  and (.pick | . == null or (type == "object" and (keys - ["pipeline", "promoted", "seats", "asked", "trialEffort", "judged"]) == ["by", "choice", "group", "mode", "trial"] and (.group | type == "string")
+    and ((has("asked") | not) or (.asked | type == "object" and (if has("failed") then keys == ["failed"] and (.failed | type == "string")
+      else (keys - ["guard"]) == ["builder", "judge", "model", "reviewer"] and (.model | type == "string") and (.guard == null or (.guard | type == "string"))
+        and all(.builder, .reviewer, .judge; type == "object"
+        and (if has("model") then (keys - ["clamp"]) == ["asked", "effort", "model", "why"] and (.model | type == "string") and (.effort == null or (.effort | type == "string"))
+          and (.why == null or (.why | type == "string")) and (.asked | type == "object" and keys == ["effort", "model"])
+          and (.clamp == null or (.clamp | type == "string")) else keys == ["asked", "clamp", "why"] and (.clamp | type == "string") end)) end)))
+    and ((has("trialEffort") | not) or (.trial == true and (.trialEffort | type == "string")))
+    and (.pipeline == null or (.trial and (.pipeline | strs and length > 0)))
+    and ((has("promoted") | not) or (.promoted == true and .trial == false))
+    and ((has("judged") | not) or (.judged == true and .trial == false and .mode == "on" and .by == "auto"))
+    and ((has("seats") | not) or (.trial == false and .mode == "on" and (.seats | type == "object" and length > 0 and all(keys[]; IN("reviewer", "judge"))
+      and all(.[]; type == "object" and keys == ["effort", "model"] and all(.[]; type == "string")))))
+    and (.choice | type == "object" and keys == ["effort", "model"] and (.model | type == "string") and (.effort == null or (.effort | type == "string")))
+    and (.by | IN("owner", "auto")) and (.trial | type == "boolean") and (.mode | IN("shadow", "on"))));
 def good: try ok catch false;
 # The field refused: one the list does not know, then a required one missing, then the first other field whose removal
 # makes the record pass, then the first required one whose own test fails; else the step, whose fields together fail.
@@ -299,10 +414,11 @@ def why: if type != "object" then "(not an object)" else . as $r
   | first((keys - known - need)[], (need - keys)[], ((keys - need)[] | select(. as $k | $r | del(.[$k]) | good)),
       (need[] | select(. as $k | $r | needok($k) | not)), "step") end;
 # The kind of a refusal: unknown when only a name this check does not know refuses the record (a newer engine wrote it):
-# without its keys not in the lists it passes, or its step is a text not in steps and its other required fields pass.
-# bad for every other refusal.
+# without its keys not in the lists it passes, or its step is a text not in steps, its other required fields pass and
+# each known field is of its type (typed). bad for every other refusal.
 def kind: if type != "object" then "bad" else . as $r | ($r | delpaths([(keys - known - need)[] | [.]])) as $k
-  | if ($k | good) or (($k.step | type == "string" and (IN(steps[]) | not)) and all(need[] | select(. != "step"); . as $f | $k | needok($f)))
+  | if ($k | good) or (($k.step | type == "string" and (IN(steps[]) | not)) and all(need[] | select(. != "step"); . as $f | $k | needok($f))
+      and ($k | try typed catch false))
     then "unknown" else "bad" end end;
 [inputs] | to_entries[] | (.key + 1) as $n | (try (.value | fromjson | {r: .}) catch null)
   | if . == null then "\($n)\t(not JSON)\tbad" elif .r | good then empty else "\($n)\t\(.r | why)\t\(.r | kind)" end

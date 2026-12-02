@@ -110,6 +110,9 @@ def fixtures():
                 out += [{**g, k: i if isinstance(v, dict) else [i] + v[1:]} for i in inner]
     for k in schema.FIELDS:
         out += [{**GOOD[0], k: x} for x in (None, False, ODD)]
+    # Each of them again on a step only a newer engine knows: check.jq's typed, its own copy of each field's type, is
+    # all that tells such a line's kind, so each field of a wrong type here must be bad in both.
+    out += [{**o, "step": "future"} for o in out if isinstance(o.get("step"), str)]
     texts = [json.dumps(o) for o in out]
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
                     json.dumps(line("picked", newField=1)), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
@@ -202,6 +205,17 @@ class Check(Folder):
         self.assertEqual(rc, 2)
         self.assertIn("check reads the card lines (cards, retried) alone: samples", err)
 
+    def test_refuses_a_newer_engines_line_with_a_known_field_of_the_wrong_type(self):
+        """Bug: a line of a step only a newer engine knows was unknown whatever its known fields held, so sec "9" was
+        kept unread and state.py check exited 0. Such a line is bad (the quarantine sets it aside) in check.jq too."""
+        texts = [json.dumps(line("future", sec="9")), json.dumps(line("future", sec=9))]
+        with open(os.path.join(self.folder, "cards.jsonl"), "w", encoding="utf-8") as f:
+            f.write("".join(t + "\n" for t in texts))
+        self.assertEqual(self.call("check", "cards"), (1, "1\tstep\tbad\n2\tstep\tunknown\n", ""), f"state.py check of {texts}")
+        jq = subprocess.run(["jq", "-Rrn", "-f", os.path.join(CONVEYOR, "jq", "check.jq")], input="".join(t + "\n" for t in texts),
+                            capture_output=True, text=True, check=True).stdout
+        self.assertEqual(jq, "1\tstep\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
+
 
 def frames(*fs):
     """The stdb_rpc frames (type, payload) as the client sends them: type byte, 4-byte big-endian length, payload."""
@@ -263,10 +277,10 @@ class Daemon(Folder):
         it serves, and writes nothing. Only the 'M' frame is sent: a socket closed with frames left unread is reset,
         and its answer lost."""
         daemon.start()
-        for name in (b"control", b""):
+        for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: state", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: control state", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):
