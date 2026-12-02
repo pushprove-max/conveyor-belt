@@ -30,9 +30,8 @@ DECIDE="${BASH_SOURCE[0]%/*}/../scripts/decision.sh"
 ROWS=$(jq -c -L "${BASH_SOURCE[0]%/*}/lib" --arg day "$(date +%Y-%m-%d)" 'include "decision-id"; .tool_input.questions[]? | [
   decision_id($day),
   (.question // ""),
-  ([.options[]?.label // "" | select(test("\\(Recommended\\)\\s*$"))] | first
-    | if . == null then "none" else sub("\\s*\\(Recommended\\)\\s*$"; "") end),
-  ([.options[]?.label // ""] | map(sub("\\s*\\(Recommended\\)\\s*$"; ""))
+  ([.options[]?.label // ""] | recommended),
+  ([.options[]?.label // ""] | unmarked
     | if length >= 2 and length <= 4 and all(.[]; length >= 1 and length <= 500 and test("^(?:[^\\p{C}\\p{Z}]| )+$")) then . else null end)]' <<<"$INPUT" 2>/dev/null)
 
 # note <decision.sh's refusal>: logged beside the decision log; the picker still goes out.

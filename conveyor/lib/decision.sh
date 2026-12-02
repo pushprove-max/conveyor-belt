@@ -9,7 +9,9 @@
 # `conveyor.sh shut`, which ends its process. The answer resumes the same Claude session (the id of its
 # <worktree>.claudelast) with the chosen option as its next message. A card asks ASKMAX times at most: one more request
 # blocks it. Sourced by lib/card.sh.
-ASKMAX=2 ASKQMAX=2000 ASKOMAX=500
+# ASKOMAX: the ledger's 500 characters an option (decision.sh add --options) less the "4. " its number takes there
+# (askcards(), lib/needsask.sh), so every option askread() takes shows whole in the ledger.
+ASKMAX=2 ASKQMAX=2000 ASKOMAX=497
 # The decision file of <worktree> as one compact {question, options}: one JSON object of those two keys alone, the
 # question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank. Any
 # other shape prints why and fails.
@@ -97,9 +99,9 @@ decideanswer() { # <card> <option number> [--asked <time>]
   local wt=$CARDS/${1:-} q o d at='' # ${1:-}: with no card, the usage of carddecide() is printed (exit 3), not an unset-variable error
   if [ $# = 4 ] && [ "$3" = --asked ]; then
     at=$4
-    [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
+    [[ $1 =~ $CARDIDRE ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
   else
-    [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 3
+    [ $# = 2 ] && [[ $1 =~ $CARDIDRE ]] || return 3 # CARDIDRE: lib/control.sh, which testaction.sh sources
   fi
   q=$(stdb ask card "$1" 2>/dev/null | jq -cs --arg c "$1" 'map(select(.card == $c)) | last | select(.step == "decision" and (.decision | type) == "object") | {at: .time, d: .decision}' 2>/dev/null)
   if [ -n "$at" ]; then

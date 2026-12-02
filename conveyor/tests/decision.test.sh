@@ -307,9 +307,11 @@ t_decisionfix() {
 # takes one object of a question and 2 to 4 options alone, each a text that is not blank nor over its limit.
 t_decisionread() {
   setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards/c7/.conveyor"
-  local long; long=$(printf 'x%.0s' $(seq 501))
+  # 498: one over ASKOMAX, the ledger's 500 less the "4. " of an option's number there (askcards(), lib/needsask.sh),
+  # so an option askread() takes is never cut in the ledger; 497 ($l[1:]) is taken.
+  local long; long=$(printf 'x%.0s' $(seq 498))
   jq -cn --arg l "$long" '
-    {q: "Which?", o: ["a", "b"], ok: true}, {q: "Which?", o: ["a", "b", "c", "d"], ok: true},
+    {q: "Which?", o: ["a", "b"], ok: true}, {q: "Which?", o: ["a", "b", "c", "d"], ok: true}, {q: "Which?", o: ["a", $l[1:]], ok: true},
     {q: "Which?", o: ["a"], ok: false}, {q: "Which?", o: ["a", "b", "c", "d", "e"], ok: false}, {q: "Which?", o: [], ok: false},
     {q: " ", o: ["a", "b"], ok: false}, {q: "Which?", o: ["a", " "], ok: false}, {q: "Which?", o: ["a", 2], ok: false},
     {q: "Which?", o: ["a", $l], ok: false}, {q: 7, o: ["a", "b"], ok: false}' > "$T/$CASE/shapes"
@@ -332,7 +334,7 @@ t_decisionread() {
       true*|false*) [ "${l%% *}" = "$(jq -r .ok <<<"${l#* }")" ] || fail "askread answered ${l%% *} for $(jq -c '{q, o: (.o | map(tostring | .[0:8]))}' <<<"${l#* }")" ;;
     esac
   done < "$T/$CASE/run.out"
-  [ "$(grep -c '^false odd' "$T/$CASE/run.out")" = 5 ] && [ "$(grep -c '^true {' "$T/$CASE/run.out")" = 2 ] \
+  [ "$(grep -c '^false odd' "$T/$CASE/run.out")" = 5 ] && [ "$(grep -c '^true {' "$T/$CASE/run.out")" = 3 ] \
     || fail "askread did not read each shape: $(cat "$T/$CASE/run.out")"
 }
 
