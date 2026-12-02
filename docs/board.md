@@ -1178,6 +1178,14 @@ longer in the list, the line names it by its id and says **no longer in the list
 works. The buttons **Save its
 rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
+**Overwrite** saves the rules of this project over one of your presets. Choose the preset in the menu beside **Save its
+rules as a preset**. The menu shows only your presets. A built-in preset is not in it. Until you choose a preset,
+**Overwrite** is off. The first click asks again and names the preset. The second click saves the rules as the next
+version of the preset. The preset keeps its 20 newest versions, and a save after the 20th removes the oldest. The line above the list then says "saved <repo>'s
+rules over <name> as version <n>". When another save made a newer version of the preset since the page showed it, the
+Board shows the reason that the host gives and changes nothing. When you have no preset of your own, **Overwrite** is
+not shown. On a phone, the menu and **Overwrite** are on a line of their own.
+
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
 A card shows the name, a **Built-in** or **Saved** chip, an **Active** chip when this project uses the preset, all of

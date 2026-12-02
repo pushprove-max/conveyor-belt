@@ -1181,7 +1181,7 @@ strong.text-pill { font-weight: 700; }
 /* Rules presets: the one Presets panel (parts/rules-presets.js, redesign B the owner approved): the line Preset in
    use, the list and the preset picked side by side (1.25 to 1), its diff, and the editor. Each value is a Board token. */
 .pre-area { display: grid; gap: var(--sp-3); }
-.pre-bar, .pre-tools, .pre-dhead, .pre-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.pre-bar, .pre-tools, .pre-dhead, .pre-acts, .pre-over { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
 .pre-grow { flex: 1 1 24ch; }
 .pre-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--sp-4); align-items: start; }
 .pre-listbox { display: grid; gap: var(--sp-2); min-width: 0; }
@@ -1235,6 +1235,7 @@ strong.text-pill { font-weight: 700; }
 @media (max-width: 700px) {
   .pre-bar .btn, .pre-acts .btn, .pre-tools .rules-seg, .pre-tools .pre-find { flex: 1 1 auto; }
   .pre-tools .pre-find { max-width: none; flex-basis: 100%; }
+  .pre-over .board-select { flex: 1 1 auto; min-height: 44px; }
   .pre-tscroll { max-height: 420px; }
   .pre-diff thead { display: none; }
   .btn.pre-pick, .pre-also, .pre-find { min-height: 44px; }
@@ -1246,6 +1247,8 @@ strong.text-pill { font-weight: 700; }
   .pre-diff .pre-hit { min-width: 44px; min-height: 44px; height: 100%; }
   .pre-diff .pre-rule { grid-column: 2 / -1; }
 }
+/* Phone (under 600px): Overwrite's menu and button take a line of their own, under the other buttons. */
+@media (max-width: 599px) { .pre-bar .pre-over { flex-basis: 100%; order: 1; } }
 .rules-refused { flex-basis: 100%; font-size: var(--fs-sm); color: var(--bad); }
 .rules-suite, .rules-suite-kinds { flex-basis: 100%; display: grid; gap: var(--sp-1); }
 .rules-suite-kinds { grid-template-columns: repeat(auto-fit, minmax(18ch, 1fr)); }
