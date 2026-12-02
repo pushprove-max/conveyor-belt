@@ -125,6 +125,17 @@ class Users(unittest.TestCase):
         self.assertEqual((r.status, j['user'], j['role'], [d['label'] for d in j['devices']]), (200, 'ana', 'member', ['ana-phone']), 'member_sees_their_own_record')
         self.assertRegex(j['devices'][0]['used'], STAMP)
         self.assertNotRegex(r.text, 'sha|hash|salt', 'member_sees_their_own_record')
+        # Of a user's trusted devices, only the one a request comes from is marked current, by its session alone or by its
+        # device cookie alone; on another browser (the admin's) none is. Bug: every device read alike, so a user could
+        # revoke the one in use.
+        tablet = dh.login(trust=True, label='ana-tablet', password=PW2, user='ana')[1]
+        for jar, here in ((ana, 'ana-phone'), (tablet, 'ana-tablet')):
+            for c in ('pp_session', 'pp_device'):
+                marks = {d['label']: d['current'] for d in dh.get('/me', jar.only(c)).json()['devices']}
+                self.assertEqual(marks, {'ana-phone': here == 'ana-phone', 'ana-tablet': here == 'ana-tablet'},
+                                 f'own_device_is_marked_current: GET /me from {here} with {c} alone')
+        seen = next(u for u in dh.get('/users', self.adm).json()['users'] if u['user'] == 'ana')
+        self.assertEqual([d['current'] for d in seen['devices']], [False, False], 'own_device_is_marked_current: GET /users from the admin browser')
         before = dh.read(AUTH)
         self.assertEqual(dh.get('/users', ana).status, 403, 'member_refused_the_users_list')
         for b in ('add zed role admin', 'role ana role admin', 'role max role member', 'reset max', 'mfa-off max', 'revoke max device all', 'remove max', 'remove bo'):

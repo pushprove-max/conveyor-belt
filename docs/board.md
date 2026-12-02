@@ -28,7 +28,10 @@ conveyor.sh board
 
 It installs the Board from the release of Conveyor that setup installed, with the virtualenv that setup filled. It
 asks for no password, because **No login on this device** (below) lets you in from this machine. To log in from other
-devices, add an admin on the Board's account page. The new user sets their password from a one-time link. The Board
+devices, add an admin on the Board's account page. The new user sets their password from a one-time link. The
+account page lists your trusted devices. Each device shows its name and its id, so two devices with
+the same name do not look the same. A device with no name shows only its id. The device you use now has the
+**This device** mark, so you do not revoke it by mistake. The Board
 runs as a user service and prints the address to open. `conveyor.sh doctor` also names the address, or says that the
 Board is not running. When the project takes a new release, setup, `conveyor.sh install-service` and the engine's
 own update start a Board on an older release again on the new one. If the Board still runs older code than the

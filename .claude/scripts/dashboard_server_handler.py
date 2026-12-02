@@ -226,7 +226,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
     def users_get(self, path):
         """GET /me: the logged-in user's own record. GET /users: every user's (admin only, 403 for a member). Never a
         hash, a salt, a device's token hash or a setup token. LOCAL's own record is its name and role alone, with
-        local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting."""
+        local: true (it has no password, MFA or devices); /users carries the "No login on this device" setting. The
+        device this request logged in by (authed()'s login_device) has current: true."""
         store = read_store()
         user = self.authed(store)
         if not user:
@@ -234,11 +235,13 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         users = users_of(store)
         if path == '/users' and role_of(store, user) != 'admin':
             return self.reply(403, 'only an admin manages users')
+        here = self.login_device
 
         def shown(name, u):
             return {'user': name, 'role': u.get('role'), 'created': u.get('created'), 'lastLogin': u.get('lastLogin'),
                     'mfa': bool(u.get('mfa')), 'password': bool(u.get('hash')),
-                    'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used')}
+                    'devices': sorted(({'id': i, 'label': d.get('label'), 'created': d.get('created'), 'used': d.get('used'),
+                                        'current': name == user and i == here}
                                        for i, d in devices_of(u).items() if isinstance(d, dict)), key=lambda d: str(d['created']))}
         if path == '/me':
             try:  # the host main /control steers, so a test can see the running server's is its own before a POST

@@ -237,12 +237,15 @@ class Pages:
         (read_store parses it again once its file changed), so a revoke, a new password, a role change, a removed user
         or the setting turned off takes effect on the next
         one; store, as change_store holds it, checks again under its lock. Only a call that reads the store itself
-        records a trusted device's use (device_used takes that lock, so a store passed in may be held under it)."""
+        records a trusted device's use (device_used takes that lock, so a store passed in may be held under it).
+        self.login_device is then the id of the trusted device it let in by, or None (GET /me and /users mark it)."""
         touch = store is None
         store = read_store() if store is None else store
         users, now = users_of(store), time.time()
+        self.login_device = None
 
         def used(name, device):
+            self.login_device = device
             if touch and now - (stamp_time(devices_of(users[name])[device].get('used')) or 0) >= DEVICE_USED_EVERY:
                 device_used(name, device, now)
             return name

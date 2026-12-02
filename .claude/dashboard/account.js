@@ -54,15 +54,23 @@
       .then((r) => (/json/.test(r.headers.get('Content-Type') || '') ? r.json().then((d) => ({ ok: r.ok, data: d, text: '' })) : r.text().then((t) => ({ ok: r.ok, data: null, text: t.trim() }))))
       .catch(() => ({ ok: false, data: null, text: 'the server did not answer' }));
   }
-  // Trusted devices, one a line: its name, when it was trusted and last used, and its own Revoke. With ask (another
-  // user's device), Revoke acts on a second click whose words are ask(device).
+  // A device's name in a sentence: "<label> (<id>)", or its id alone when it was given no label (the server then labels
+  // it "device"). Every name ends in the device's own id, which no other device of the user has and which is hex (so
+  // never holds a parenthesis): no label, typed or made at login ("Chrome on Windows"), makes two devices read alike,
+  // and a Revoke does not say "the device device".
+  const unnamed = (d) => !d.label || d.label.toLowerCase() === 'device';
+  const deviceName = (d) => (unnamed(d) ? d.id : `${d.label} (${d.id})`);
+  // Trusted devices, one a line: its name (the device in use marked "This device"), when it was trusted and last used,
+  // and its own Revoke. With ask (another user's device), Revoke acts on a second click whose words are ask(device).
   function devices(list, revoke, ask) {
     if (!list.length) return h('p', 'foot', 'No trusted device.');
     const ul = h('ul', 'rows compact devices');
     list.forEach((d) => {
-      const li = h('li', 'row'), main = h('div', 'row-main');
-      main.append(h('span', 'title', d.label || 'device'), h('span', 'foot', `trusted ${when(d.created)}, last used ${d.used ? when(d.used) : 'not recorded'}`),
-        ask ? final('Revoke', `Revoke the device ${d.label || d.id}`, ask(d), () => revoke(d)) : button('Revoke', `Revoke the device ${d.label || d.id}`, () => revoke(d)));
+      const li = h('li', 'row'), main = h('div', 'row-main'), name = deviceName(d), label = `Revoke the device ${name}`;
+      main.append(h('span', 'title', unnamed(d) ? `device ${name}` : name));
+      if (d.current) main.append(chip('This device', 'info'));
+      main.append(h('span', 'foot', `trusted ${when(d.created)}, last used ${d.used ? when(d.used) : 'not recorded'}`),
+        ask ? final('Revoke', label, ask(d), () => revoke(d)) : button('Revoke', label, () => revoke(d)));
       li.append(main);
       ul.append(li);
     });
@@ -219,8 +227,8 @@
       if (u.mfa) tools.append(final('Turn off authenticator codes', `Turn off the authenticator codes of ${u.user}`, `Click again: turn off the authenticator codes of ${u.user}`, () => act({ action: 'mfa-off', user: u.user }, () => `Authenticator codes are off for ${u.user}.`)));
       if (u.devices.length) tools.append(final('Revoke devices', `Revoke every device of ${u.user}`, `Click again: revoke every trusted device of ${u.user}`, () => act({ action: 'revoke', user: u.user, device: 'all' }, () => `Every device of ${u.user} is revoked.`)));
       if (!guarded) tools.append(final('Remove', `Remove ${u.user}`, `Click again: remove ${u.user}; their sessions and devices end at once`, () => act({ action: 'remove', user: u.user }, () => `${u.user} is removed.`)));
-      const devs = devices(u.devices, (x) => act({ action: 'revoke', user: u.user, device: x.id }, () => `The device ${x.label || x.id} of ${u.user} is revoked.`),
-        (x) => `Click again: revoke the device ${x.label || x.id} of ${u.user}`);
+      const devs = devices(u.devices, (x) => act({ action: 'revoke', user: u.user, device: x.id }, () => `The device ${deviceName(x)} of ${u.user} is revoked.`),
+        (x) => `Click again: revoke the device ${deviceName(x)} of ${u.user}`);
       li.append(main, facts(u), devs, tools);
       if (links[u.user]) li.append(linkBox(u.user));
       ul.append(li);
@@ -247,7 +255,9 @@
       : /Mac/.test((window.navigator && window.navigator.platform) || '') ? 'this Mac' : 'this machine';
     warn.hidden = true;
     sw.type = 'checkbox'; sw.setAttribute('role', 'switch'); sw.checked = on; sw.dataset.guard = 'final';
-    label.append(sw, ' No login on this device');
+    // The panel's heading names the switch: the same words again beside it read twice.
+    sw.setAttribute('aria-labelledby', 'panel-here-title');
+    label.append(sw);
     sw.addEventListener('change', () => {
       if (!sw.checked && !armed) {
         armed = true; sw.checked = true; sw.dataset.armed = '';

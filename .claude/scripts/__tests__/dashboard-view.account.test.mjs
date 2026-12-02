@@ -61,7 +61,9 @@ test('"No login on this device": its own panel, on when no value is stored, a se
   assert.equal(d.getElementById('panel-here-title').textContent, 'No login on this device');
   assert.equal(d.querySelector('#users-body input[role="switch"]'), null, 'not in the Users panel');
   assert.equal(s.type, 'checkbox');
-  assert.equal(s.closest('label').textContent.trim(), 'No login on this device');
+  // Bug: the panel's body said its heading again, beside the switch. The heading names the switch instead.
+  assert.doesNotMatch(d.getElementById('here-body').textContent, /No login on this device/, 'the body does not repeat the heading');
+  assert.equal(s.getAttribute('aria-labelledby'), 'panel-here-title');
   assert.ok(s.closest('.row').textContent.includes(LINE), 'its line is under it');
   assert.equal(s.checked, true, 'no value stored reads as on');
   // Issue 407: it cannot be undone from here (this device is then logged out), so it is marked as a final control and
@@ -236,19 +238,56 @@ test('Users panel: one line per trusted device, with its last use and its own Re
   const lines = Array.from(rowOf(w, 'ana').querySelectorAll('ul.devices > li'));
   const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
   assert.deepEqual(lines.map((li) => [li.querySelector('.title').textContent, li.querySelector('.foot').textContent, buttons(li)]), [
-    ['Safari on iPhone', `trusted ${time(devs[0].created)}, last used ${time(devs[0].used)}`, ['Revoke']],
-    ['Chrome on Mac', `trusted ${time(devs[1].created)}, last used not recorded`, ['Revoke']]]);
+    ['Safari on iPhone (d1)', `trusted ${time(devs[0].created)}, last used ${time(devs[0].used)}`, ['Revoke']],
+    ['Chrome on Mac (d2)', `trusted ${time(devs[1].created)}, last used not recorded`, ['Revoke']]]);
   // Revoke acts on a second click that names the device and its user (issue 407: no browser dialog).
   const revoke = lines[1].querySelector('button');
   assert.equal(revoke.dataset.guard, 'final');
   revoke.click();
   await settle();
   assert.deepEqual(w.posts, [], 'the first click sends nothing');
-  assert.equal(revoke.textContent, 'Click again: revoke the device Chrome on Mac of ana');
+  assert.equal(revoke.textContent, 'Click again: revoke the device Chrome on Mac (d2) of ana');
   revoke.click();
   await settle();
   assert.deepEqual(w.posts, [['users', { action: 'revoke', user: 'ana', device: 'd2' }]], 'that device alone');
   assert.ok(buttons(rowOf(w, 'ana')).includes('Revoke devices'), 'Revoke for all of them stays');
+});
+
+// Every device reads with its own id: a device given no name at login (the server labels it "device") as its id, any
+// other as "<label> (<id>)", so no label makes two devices read alike: not two that login.js named "Chrome on Windows",
+// and not a label typed as a copy of another device's shown name. The one in use is marked "This device", and no Revoke
+// says "the device device". Bugs: such devices read alike, so the one in use could not be told apart before a Revoke,
+// and each unnamed device's Revoke was named "Revoke the device device".
+test('Every device reads apart by its id, the one in use is marked, no Revoke says "device device"', async () => {
+  const dev = (id, label, current) => ({ id, label, created: null, used: null, current });
+  const devs = [dev('a1b2c3', 'device', true), dev('d4e5f6', 'Chrome on Windows', false), dev('g7h8i9', 'Chrome on Windows', false),
+    dev('j1k2l3', 'Chrome on Windows (d4e5f6)', false)];
+  const mine = { ...admin, devices: devs };
+  const w = await page(() => json(mine), () => ({ me: 'max', users: [mine] }));
+  const shown = ['a1b2c3', 'Chrome on Windows (d4e5f6)', 'Chrome on Windows (g7h8i9)', 'Chrome on Windows (d4e5f6) (j1k2l3)'];
+  const names = shown.map((n) => `Revoke the device ${n}`);
+  const labels = Array.from(w.document.querySelectorAll('button[aria-label^="Revoke the device"]'), (b) => b.getAttribute('aria-label'));
+  assert.deepEqual(labels, [...names, ...names], 'Your account, then the Users panel');
+  const lines = Array.from(w.document.querySelectorAll('#me-body ul.devices > li'), (li) => [li.querySelector('.title').textContent, Array.from(li.querySelectorAll('.chip'), (c) => c.textContent)]);
+  assert.deepEqual(lines, [['device a1b2c3', ['This device']], ...shown.slice(1).map((n) => [n, []])]);
+  assert.equal(new Set(lines.map(([t]) => t)).size, devs.length, 'no two devices read alike');
+  const other = rowOf(w, 'max').querySelectorAll('ul.devices button')[2];
+  other.click();
+  await settle();
+  assert.equal(other.textContent, 'Click again: revoke the device Chrome on Windows (g7h8i9) of max');
+  // The armed Revoke forgets its first click after a while: its timer ends with the page.
+  w.close();
+});
+
+// The account page's head is the Board's: the User Guide link as on the Board, and Account marked as the page shown.
+// Bug: the account page's menu had no User Guide.
+test('Account page head: Account is the current page, and User Guide is there', async () => {
+  const w = await page(() => json(admin), () => ({ me: 'max', users: [admin] }));
+  const head = w.document.querySelector('header.top');
+  assert.equal(head.querySelector('a[href="account.html"]').getAttribute('aria-current'), 'page');
+  const guide = Array.from(head.querySelectorAll('a')).find((a) => a.textContent === 'User Guide');
+  assert.ok(guide, 'User Guide is in the head');
+  assert.equal(guide.getAttribute('href'), 'guide.html');
 });
 
 // Bug (issue 407): every Users action asked in a browser dialog, which looks like nothing else on the Board and blocks
