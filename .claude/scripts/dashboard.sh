@@ -671,7 +671,7 @@ shot() {
 # --bench <repo> [<run>]: the Benchmarks tab's history (every run with each arm's figures, and the arms) or, with a
 # run's id, that run's tasks by arm, which the snapshot leaves out: the record's `conveyor.sh bench swe history` or
 # `bench swe show <run>`, in one command to the host (hostof, onhost). The page server gives it at GET /bench, which
-# the tab asks for when it is shown and when a run is opened; never kept.
+# the tab asks for when it is shown and when a run is opened; it keeps a good reply for one bench state (bench_tag()).
 bench() {
   local host main engine target recs why remote cmd
   hostof || { echo "dashboard: no benchmarks: $why" >&2; return 1; }

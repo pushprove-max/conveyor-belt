@@ -41,6 +41,19 @@ t_swerunsarchive() {
     || fail "restore did not take the mark off that run alone: $(cat "$B/runs.jsonl")"
 }
 
+# Bug (#2627): the Board keeps the runs it read for one state of the snapshot's bench part, and a run archived by hand
+# changed runs.jsonl but not that part, so the Board went on counting the archived run. The part's runsKey changes
+# with the runs file.
+t_swerunskey() {
+  swe; swerunsfx; local k1 k2
+  echo '{"live":null}' > "$B/board.json" || fail "board.json could not be written"
+  k1=$(loop snapshot --fresh | jq -r '.bench.runsKey // empty')
+  loop bench swe runs archive "$R1" > /dev/null 2>&1 || fail "archive $R1 failed"
+  k2=$(loop snapshot --fresh | jq -r '.bench.runsKey // empty')
+  [ -n "$k1" ] && [ -n "$k2" ] && [ "$k1" != "$k2" ] && [[ $k1 != */* ]] \
+    || fail "loop snapshot --fresh before and after bench swe runs archive $R1: the bench part's runsKey did not change, or names a path: '$k1' then '$k2'"
+}
+
 # Bug (#1053): a run could not be deleted. Delete of two runs at once removes both lines, their tails and the
 # results they made, but not R1's result that R2 reused: R2 still shows it, history tells the Board's confirm so
 # before (shared), and delete says it stays. live.json of a deleted run goes, so Stop no longer names it.

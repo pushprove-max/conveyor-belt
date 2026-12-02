@@ -107,8 +107,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             if run.returncode != 0:
                 return (409, (run.stderr.strip().splitlines() or ['%s refused it (exit %d)' % (host, run.returncode)])[-1]), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
-            # GET /history builds it again.
+            # GET /history builds it again. Each kept GET /perf and /bench copy goes too (kept_read()): a tuning, a run
+            # or a deleted run is seen at once.
             drop_history_key(self.directory)
+            globals()['drop_reads']()  # the pages part's, run in this namespace
             return None, run
         results = None
         if files:
@@ -430,7 +432,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
     def perf(self):
         """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
         JSON of that range (5m when none), of the Conveyor host, or with target=local of the Board's own machine
-        (--perf --range <range> --local), read afresh on each ask and only then: no cycle or live feed runs it. 400 for
+        (--perf --range <range> --local), read only when asked: no cycle or live feed runs it. Its copy kept for that
+        range and target is the reply as kept_read() says (PERF_LIVE_KEEP for 5m, else PERF_KEEP), so a slow Live read
+        holds up no ask while a copy is kept, and two pages share one read. 400 for
         any other target, or more than one range or target, and for a range that is not one of PERF_RANGES
         (lib/perf.sh): dashboard.sh refuses it by perf_range, before it reads anything, and the reply is its reason.
         502 with the reason when it gives none."""
@@ -443,23 +447,39 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(400, 'give one range')
         if targets not in (['host'], ['local']):
             return self.reply(400, 'target is host or local')
+        g = globals()  # PERF_LIMIT and the kept times: the base and pages parts', run in this namespace
         self.health_read(['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
-                         globals()['PERF_LIMIT'], 'performance', refused=True)
+                         g['PERF_LIMIT'], 'performance', refused=True,
+                         keep=(('perf', ranges[0], targets[0]), g['PERF_LIVE_KEEP'] if ranges[0] == '5m' else g['PERF_KEEP']))
 
-    def health_read(self, args, limit, what, refused=False):
-        """The reply of one of the Health panel's reads, dashboard.sh <args>: its JSON, or 502 with the reason (the
-        last line it wrote, or the time limit it did not answer in). With refused, dashboard.sh's exit 2 (it refused
-        the arguments) is a 400 with that reason."""
+    def health_read(self, args, limit, what, refused=False, keep=None):
+        """The reply of one of the Health panel's reads, dashboard.sh <args> (dash_read()). With keep, (its key, [fresh,
+        stale] seconds), its kept copy is the reply as kept_read() says."""
+        g = globals()  # functools and kept_read: the server's and the pages part's, run in this namespace
+        fetch = g['functools'].partial(self.dash_read, args, limit, f'the {what} reading did not come in {limit} s', refused)
+        self.send_read(fetch() if keep is None else g['kept_read'](keep[0], None, keep[1], fetch))
+
+    def dash_read(self, args, limit, late, refused=False):
+        """dashboard.sh <args>'s JSON as (200, its bytes), or (502, the reason): the last line it wrote, or late when it
+        did not answer in limit seconds. With refused, its exit 2 (it refused the arguments) is a 400 with that reason.
+        It writes nothing to the page: kept_read() runs it in the background too."""
         try:
             g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
             run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit)
         except subprocess.TimeoutExpired:
-            return self.reply(502, f'the {what} reading did not come in {limit} s')
+            return 502, late
         except OSError as e:
-            return self.reply(502, 'could not start dashboard.sh: %s' % e)
+            return 502, f'could not start dashboard.sh: {e}'
         if run.returncode != 0:
-            return self.reply(400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
+            return 400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1]
+        return 200, run.stdout.encode()
+
+    def send_read(self, got):
+        """The reply of dash_read()'s (code, body): the JSON of a 200, with no copy kept by the browser; else the reason."""
+        code, body = got
+        if code != 200:
+            return self.reply(code, body)
+        Handler.send_json(self, 200, body, {'Cache-Control': 'no-store'})
 
     def older(self):
         """GET /older?repo=<repo>&file=<test file>: the older runs and test edits of one test file, which data.js does
@@ -559,24 +579,20 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
 
     def bench(self):
         """GET /bench?repo=<repo>[&run=<run id>]: the Benchmarks tab's history (every run with each arm's figures, and
-        the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON, read afresh on
-        each ask (the tab asks when it is shown, and when a run is opened). 400 for a repo or run of another shape, 502
-        with the reason when it gives none."""
+        the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON (the tab asks when
+        it is shown, and when a run is opened). Its copy kept for the live feed's bench part as it is now (bench_tag())
+        is the reply while under BENCH_KEEP seconds old (kept_read()); with no feed read, it is read afresh. 400 for a
+        repo or run of another shape, 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the benchmarks')
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, run_id = (q.get('repo') or [''])[0], (q.get('run') or [''])[0]
         if not REPO.fullmatch(repo) or not (run_id == '' or BENCH_RUN.fullmatch(run_id)):
             return self.reply(400, 'no repo or run of the shape the Board names')
-        try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--bench', repo] + ([run_id] if run_id else []), BENCH_LIMIT)
-        except subprocess.TimeoutExpired:
-            return self.reply(502, 'the benchmarks did not come in %d s' % BENCH_LIMIT)
-        except OSError as e:
-            return self.reply(502, 'could not start dashboard.sh: %s' % e)
-        if run.returncode != 0:
-            return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
+        g = globals()  # the base and pages parts' names, run in this namespace
+        args, tag, limit = ['--bench', repo] + ([run_id] if run_id else []), g['bench_tag'](), g['BENCH_LIMIT']
+        fetch = g['functools'].partial(self.dash_read, args, limit, f'the benchmarks did not come in {limit} s')
+        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch))
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one

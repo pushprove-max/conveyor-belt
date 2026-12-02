@@ -1992,13 +1992,17 @@ snapshot() (
   # versions is the list now (swe_versionsnow(): a source on this machine is read from its local refs on each snapshot,
   # with no network call; a source named by URL is read again only when the source or the hour changes), with no run
   # needed: before the first run, the part holds the versions alone. It is put in by the jq that adds the part.
+  # runsKey is the runs file's key (p_filekey: size, times and inode, with no path), so a run archived, restored or
+  # deleted by hand changes the part: the Board keeps its runs read for one state of it.
   echo null > "$d/bench"
   bv=$(. "$HERE/bench/swe.sh" && swe_versionsnow 2>/dev/null) && [ -n "$bv" ] || bv=null
   if [ -s "$ST/bench/swe/board.json" ]; then
     bp=$(jq -r 'objects | .live | objects | select(.state == "running") | .pid | numbers' "$ST/bench/swe/board.json" 2>/dev/null) || bp=''
     bf=objects; [ -z "$bp" ] || kill -0 "$bp" 2>/dev/null || bf='.live.state = "stopped" | .live.current = null | .live.active = null'
     bk=$(. "$HERE/bench/swe.sh" && swe_solokey "$(swe_solomodel)") || bk=''
-    jq -c --arg bk "$bk" "$bf"' | if $bk == "" then . else .soloKey = $bk end' "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
+    rk=$(p_filekey "$ST/bench/swe/runs.jsonl" | cut -d' ' -f1-4) || rk=''
+    jq -c --arg bk "$bk" --arg rk "$rk" "$bf"' | if $bk == "" then . else .soloKey = $bk end | if $rk == "" then . else .runsKey = $rk end' \
+      "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
   jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
     --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]

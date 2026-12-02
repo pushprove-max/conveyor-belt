@@ -208,9 +208,73 @@ ANSWER[0] = subprocess.TimeoutExpired('dashboard.sh', ds.PERF_LIMIT)
 got = get('/perf?range=7d')
 check('timeout_502', got[0] == 502 and got[2] == 'the performance reading did not come in %d s' % ds.PERF_LIMIT, 'GET /perf?range=7d timing out: %s' % (got,))
 ANSWER[0] = (1, '', 'dashboard: devbox gave no perf reading: one\ndashboard: devbox gave no perf reading\n')
+ds.drop_reads()  # 1 hour was read above: with its copy kept, the ask would not run
 got = get('/perf?range=1h')
 check('error_502', got[0] == 502 and got[2] == 'dashboard: devbox gave no perf reading', 'GET /perf?range=1h failing: %s' % (got,))
 ran()
+
+# Bug (#2627): each GET /perf ran dashboard.sh --perf (7 to 9 s on the host), so Live and each range waited that long
+# on each ask. A copy under its fresh time is the reply with no run; a failed read keeps none.
+ANSWER[0] = (0, READING, '')
+got = [get('/perf?range=24h'), get('/perf?range=24h')]
+check('perf_kept_while_fresh', got == [(200, 'application/json', READING)] * 2 and ran() == [(['--perf', '--range', '24h'], ds.PERF_LIMIT)],
+      'GET /perf?range=24h twice: %s' % (got,))
+ANSWER[0] = (1, '', 'dashboard: devbox gave no perf reading\n')
+got = [get('/perf?range=1h')[0], get('/perf?range=1h')[0]]
+check('perf_keeps_no_failure', got == [502, 502] and len(ran()) == 2, 'GET /perf?range=1h failing twice: %s' % (got,))
+# Bug (#2627 review): each key asked kept its lock for good, even when the host refused the read, so asks of many
+# ranges the host refuses grew the server's memory with no end. No ask runs now: no hold is left.
+check('perf_keeps_no_hold', ds.READ_HOLDS == {}, 'GET /perf?range=24h twice and /perf?range=1h failing twice: holds left %s' % (ds.READ_HOLDS,))
+# Bug (#2627 review): a range other than Live is read once when picked, so a stale copy given while a read in the
+# background made the next stayed on the page. A 24 hours copy past its fresh time is read again before the reply.
+AGAIN = READING.replace('devbox', 'devbox3')
+ANSWER[0] = (0, AGAIN, '')
+with ds.READS_LOCK:
+    k = ('perf', '24h', 'host')
+    ds.READS[k] = (ds.READS[k][0] - ds.PERF_KEEP[0] - 1,) + ds.READS[k][1:]
+got = get('/perf?range=24h')
+check('perf_range_gets_no_stale_copy', got == (200, 'application/json', AGAIN) and len(ran()) == 1,
+      'GET /perf?range=24h with its copy past PERF_KEEP\'s fresh time: %s' % (got,))
+# A stale copy is the reply at once while one read in the background makes the next: the read here waits on gate, so
+# a reply that waited for it would not come before gate is set. kept is set when that read's copy is kept or refused.
+gate, kept, NEW = threading.Event(), threading.Event(), READING.replace('devbox', 'devbox2')
+plain_run, plain_keep, plain_perf_keep = ds.run_script, ds.keep_read, ds.PERF_KEEP
+
+
+def held_run(args, timeout, env=None):
+    gate.wait(30)
+    return plain_run(args, timeout, env)
+
+
+def told_keep(*a):
+    try:
+        return plain_keep(*a)
+    finally:
+        kept.set()
+
+
+ds.run_script, ds.keep_read, ds.PERF_KEEP = held_run, told_keep, (0, 600)
+ANSWER[0] = (0, NEW, '')
+got = get('/perf?range=24h')
+check('perf_stale_copy_at_once', got == (200, 'application/json', AGAIN) and not gate.is_set(), 'GET /perf?range=24h with a stale copy: %s' % (got,))
+gate.set()
+kept.wait(30)
+kept.clear()
+got = get('/perf?range=24h')
+kept.wait(30)  # the read this ask started in the background
+kept.clear()
+check('perf_background_read_kept', got == (200, 'application/json', NEW) and len(ran()) == 2, 'GET /perf?range=24h after its background read: %s' % (got,))
+# A drop (a POST /control action, drop_reads()) while a read runs: that read's copy, from before the action, is not kept.
+gate.clear()
+ANSWER[0] = (0, READING, '')
+got = get('/perf?range=24h')
+ds.drop_reads()
+gate.set()
+kept.wait(30)
+ds.run_script, ds.keep_read, ds.PERF_KEEP = plain_run, plain_keep, plain_perf_keep
+got = (got, get('/perf?range=24h'))
+check('perf_drop_wins_over_a_read_in_flight', got == ((200, 'application/json', NEW), (200, 'application/json', READING)) and len(ran()) == 2,
+      'GET /perf?range=24h, a drop while its background read ran, then GET again: %s' % (got,))
 srv.shutdown()
 print('PASS: dashboard-server-perf (%d checks)' % passed[0])
 EOF

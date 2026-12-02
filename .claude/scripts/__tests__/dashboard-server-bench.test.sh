@@ -251,6 +251,39 @@ check('bench_gives_the_history_and_a_run', got == ((200, '{"runs":[]}\n'),) * 2 
       and all(a[1].endswith('/dashboard.sh') for a in started), (got, started))
 for path in ('/bench?repo=proj&run=../x', '/bench?repo=proj&run=-x', '/bench?repo=a%20b', '/bench'):
     check('bench_refuses_%s' % path, get(path)[0] == 400 and len(started) == 2, path)
+
+
+# Bug (#2627): each GET /bench ran dashboard.sh --bench (some 20 s on the host), so the tab said Reading the runs… that
+# long each time it was shown. Its copy is kept for one state of the live feed's bench part: the same state is
+# answered from the copy, with no run; a new state (a run moved on), or an action taken, reads it again.
+class BenchFeed:
+    bench = {'error': None, 'data': {'live': {'id': 'r1', 'done': 1}}}
+
+    def wait(self, version, timeout):
+        # the feed's read: each panel's text as data.js has it (Feed.look()), which bench_tag() takes as it is
+        return 1, {'panels': {'bench': BenchFeed.bench}}, {}, {}, {'bench': json.dumps(BenchFeed.bench, sort_keys=True)}
+
+
+def bench_reads(args, timeout, env=None):
+    if args[0] == 'bash' and args[1].endswith('/dashboard.sh'):  # GET /bench's read; else the action's ssh
+        started.append(args)
+        return subprocess.CompletedProcess(args, 0, '{"runs":[%d]}\n' % len(started), '')
+    return subprocess.CompletedProcess(args, 0, 'stopping\n', '')
+
+
+del started[:]
+ds.run_script, ds.FEED[0] = bench_reads, BenchFeed()
+got = [get('/bench?repo=proj'), get('/bench?repo=proj'), get('/bench?repo=proj&run=r20261117T090000-12')]
+check('bench_kept_for_one_state', got[:2] == [(200, '{"runs":[1]}\n')] * 2 and got[2] == (200, '{"runs":[2]}\n') and len(started) == 2,
+      'GET /bench?repo=proj twice and once with &run= in one bench state: %s, ran %s' % (got, started))
+BenchFeed.bench = {'error': None, 'data': {'live': {'id': 'r1', 'done': 2}}}
+got = get('/bench?repo=proj')
+check('bench_read_again_on_a_new_state', got == (200, '{"runs":[3]}\n') and len(started) == 3, 'GET /bench?repo=proj after the run moved on: %s' % (got,))
+stopped = post(['stop', 'r20261119T130010-1234'])
+got = get('/bench?repo=proj')
+check('bench_read_again_after_an_action', stopped[0] == 200 and got == (200, '{"runs":[4]}\n') and len(started) == 4,
+      'GET /bench?repo=proj after POST /control bench stop (%s): %s' % (stopped, got))
+ds.FEED[0] = None
 srv.shutdown()
 check('compare_answers_the_whole_comparison', said == (200, DIFF.strip()), said)
 print('PASS: dashboard-server-bench (%d checks)' % passed[0])

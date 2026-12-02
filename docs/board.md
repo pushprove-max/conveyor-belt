@@ -631,7 +631,9 @@ is.
   **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
   **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
   and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
-  reads the other time ranges one time, when you pick one. When the host file names a build machine, pick
+  reads the other time ranges one time, when you pick one. When you pick a time range or leave the tab, the Board
+  cancels the read that has not come back. The Board keeps the last reading of each time range for a short time. If you
+  pick that range again in that time, the reading shows at once. When the host file names a build machine, pick
   **Build machine** or **This machine** to read that machine. If a reading then says that the host file names no build
   machine, the switcher goes and the tab reads the build machine. Under the tiles, callouts show a problem in the
   reading. **AI provider: not this machine** shows retries after a 429 (rate limit) or 529 (overload) reply and a slow
@@ -642,8 +644,8 @@ is.
   and **Slot/lock wait**, each with its time and share. Eight charts follow. Pick a lens to see only some of them:
   **All**, **AI & CLI**, **Conveyor Pipeline** or **Machine OS**. Put the pointer on a point of a chart to see its
   time and value. A dashed line marks a change of the machine's tuning, with the words **Tuning applied**. The
-  machine charts show the machine's samples. On **Live (5m)**, the AI and pipeline charts show the readings the tab
-  got since you picked the time range or the machine. On the other time ranges, they show one point for each step
+  machine charts show the machine's samples. On **Live (5m)**, the machine charts also show the readings the tab got,
+  and the AI and pipeline charts show the readings the tab got since you picked the time range or the machine. On the other time ranges, they show one point for each step
   of the range. **Top consumers now** lists the busy work: a row for each card and step, then a row for each process
   that no card owns. Each row shows its CPU, RAM and disk I/O. A card's row also shows the context of its session's
   last request and the share of it read from the cache. A dash shows a reading that the machine does not give.
@@ -2092,7 +2094,8 @@ The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the pro
 at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions**, **Compare**, **Live run**, **Task**, **Task map** and
 **Plan a run**. Each page starts with the question that it answers, then a verdict: one sentence that answers the
 question from the figures, and the reason. The tab reads the runs from the build machine when you open it, and again
-when a run moves on. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
+when a run moves on. The Board keeps the runs that it read for some minutes: until a run moves on, a run is archived, restored or
+deleted, or a button of the Board changes something, it shows them again at once. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
 a member. The answer to **Archive**, **Restore** and **Delete** shows in the run history, and stays there until you
 click again. A refusal of **Start the run** or **Check the arms first** shows under the two buttons. **Stop the run**
 shows no answer when it works, and shows a refusal beside the button.

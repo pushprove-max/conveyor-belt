@@ -55,14 +55,18 @@ test('Health Performance: Status | Performance | Machine tuning; ranges, Pause, 
   assert.equal(tile(w, 'cpu').querySelector('.num').textContent, '35%');
   assert.deepEqual(lines(tile(w, 'cpu')), ['120 forks/s', '2% I/O wait']);
   assert.ok(tile(w, 'cpu').querySelector('svg.spark path.spark-line'), 'the CPU sparkline draws the trend points');
-  assert.equal(tile(w, 'cpu').querySelector('svg.spark').getAttribute('aria-label'), 'CPU & forks/s: 12, 22, 17');
+  // On Live the trend's points and then the reading got (35%): #2627, the host's lines drew the trend alone.
+  assert.equal(tile(w, 'cpu').querySelector('svg.spark').getAttribute('aria-label'), 'CPU & forks/s: 12, 22, 17, 35');
   assert.deepEqual(lines(tile(w, 'mem')), ['Swap 0 / 8 GB'], 'with no tmpfs /tmp the tile shows swap');
   assert.deepEqual(lines(tile(w, 'disk')), ['3 MB/s read, — write', '— free'], 'a disk reading the reply leaves out shows as —, with no unit');
   assert.equal(tile(w, 'ai').querySelector('.num').textContent, '55.5 tok/s');
   assert.deepEqual(lines(tile(w, 'ai')), ['Claude: 55.5 tok/s, TTFT 1.3 s, retries 429: 2, 529: 0']);
   assert.deepEqual(lines(tile(w, 'cache')), ['Claude: 91.2% hit, peak 120000 tokens, 1 compactions']);
   assert.deepEqual(lines(tile(w, 'slots')), ['median hook time', 'Test slots 1 / 3', 'Slot wait 4 s']);
-  await due(w); // a second Live reading: the AI, cache and hook tiles draw the readings got, now two
+  // A second Live reading, of a new time (one of the same time is the server's kept copy again, not got twice): the
+  // AI, cache and hook tiles draw the readings got, now two.
+  w.perfReplies['perf?range=5m'] = reply(PERF('5m', { time: '2026-12-02T06:00:03Z', tmpfsGB: undefined, disk: { readMBps: 3 } }));
+  await due(w);
   assert.equal(asks(w).length, 2);
   assert.deepEqual(Array.from(el(w).querySelectorAll('.perf-tile')).map((t) => [t.dataset.tile, Boolean(t.querySelector('svg.spark path.spark-line'))]),
     [['cpu', true], ['mem', true], ['disk', true], ['ai', true], ['cache', true], ['slots', true]], 'each tile draws a sparkline line, not an empty SVG');
@@ -225,7 +229,8 @@ test('Health Performance: the wall-clock bar, eight charts under a lens with hov
   const wallSec = { aiWait: 600, tests: 300, hooksTools: 60, gitWorktree: 40, slotLockWait: 0 };
   const base = PERF('5m');
   const at = (time, hookMs) => PERF('5m', { time, top, pipeline: { ...base.pipeline, hookMs, wallSec },
-    trend: { ...base.trend, tuning: [{ t: 120, tuning: '1' }, { t: 9999, tuning: '2' }, 'not a mark'] } });
+    // The second mark is after the Live reading (2026), the newest point of the host's charts on Live.
+    trend: { ...base.trend, tuning: [{ t: 120, tuning: '1' }, { t: 4102444800, tuning: '2' }, 'not a mark'] } });
   const w = page({ 'perf?range=5m': reply(at('2026-12-02T06:00:00Z', 35.5)) });
   await click(tab(w, 'Health', 'Performance'));
   assert.equal(el(w).querySelectorAll('.perf-wall .segbar > span').length, 4, 'a part of no time draws no segment');
@@ -233,7 +238,7 @@ test('Health Performance: the wall-clock bar, eight charts under a lens with hov
   assert.deepEqual(tabs(w, 'Lens').map((b) => b.textContent), ['All', 'AI & CLI', 'Conveyor Pipeline', 'Machine OS']);
   assert.deepEqual(charts(w), ['cpu', 'mem', 'disk', 'tok', 'ttft', 'hit', 'hook', 'slotwait']);
   assert.ok(chart(w, 'cpu').querySelector('svg.chart-svg path.perf-line'), 'the CPU chart is an inline SVG line');
-  assert.deepEqual(hovers(chart(w, 'cpu')).map((t) => t.replace(/^.*: /, '')), ['12%', '22%', '17%'], 'each point has its reading as hover text');
+  assert.deepEqual(hovers(chart(w, 'cpu')).map((t) => t.replace(/^.*: /, '')), ['12%', '22%', '17%', '35%'], 'each point has its reading as hover text: the trend\'s, then the Live reading');
   assert.deepEqual(Array.from(chart(w, 'cpu').querySelectorAll('.perf-tuning > title')).map((t) => t.textContent.split(',')[0]), ['Tuning applied'],
     'the tuning change in the chart\'s time is marked; the one after it and one that is no mark are not');
   assert.deepEqual(texts(w, '.perf-lens > .legend li'), ['Tuning applied']);
@@ -282,7 +287,9 @@ test('Health Performance: on a range read once, the AI and pipeline charts draw 
 
 // Bugs: a reading with no card time, no process list or no samples drew an empty bar, table or chart, or broke the tab.
 test('Health Performance: a reading with no card time, no processes and no samples says so', async () => {
-  const w = page({ 'perf?range=5m': reply(PERF('5m', { trend: { stepSec: 60, points: [], tuning: [] } })) });
+  // No samples: no trend point, and a Live reading with no CPU, memory or disk figure (a reading that has them draws
+  // them: the Live charts case below).
+  const w = page({ 'perf?range=5m': reply(PERF('5m', { trend: { stepSec: 60, points: [], tuning: [] }, cpu: undefined, ramGB: undefined, disk: undefined })) });
   await click(tab(w, 'Health', 'Performance'));
   assert.equal(el(w).querySelector('.perf-wall .unknown').textContent, 'No card step ran in this time range (Live (5m)).');
   assert.equal(el(w).querySelector('.perf-wall .segbar'), null);
@@ -294,6 +301,48 @@ test('Health Performance: a reading with no card time, no processes and no sampl
   await due(w);
   assert.equal(el(w).querySelector('.perf-wall .unknown').textContent, 'No card step ran in this time range (Live (5m)).', 'all parts at 0 s draw no bar');
   assert.equal(el(w).querySelector('.perf-top .unknown').textContent, 'Nothing is busy.');
+});
+
+// Bug (#2627): on Live the CPU, Memory used and Disk I/O charts drew the ring's trend alone, so with no sample in it yet
+// they said No readings yet under tiles that showed the Live CPU, memory and disk figures.
+test('Health Performance: Live draws the CPU, Memory used and Disk I/O charts from its readings when the trend has none', async () => {
+  const live = (time, user, used, readMBps) => reply(PERF('5m', { time, cpu: { user, sys: 5 }, ramGB: { used, total: 32 }, disk: { readMBps, writeMBps: 1 }, trend: { stepSec: 60, points: [], tuning: [] } }));
+  const w = page({ 'perf?range=5m': live('2026-12-02T06:00:00Z', 10, 12, 2) });
+  await click(tab(w, 'Health', 'Performance'));
+  w.perfReplies['perf?range=5m'] = live('2026-12-02T06:00:03Z', 20, 13, 4);
+  await due(w);
+  for (const [key, vals] of [['cpu', ['15%', '25%']], ['mem', ['12 GB', '13 GB']], ['disk', ['3 MB/s', '5 MB/s']]]) {
+    assert.equal(chart(w, key).querySelector('.unknown'), null, `the ${key} chart says no No readings yet with two Live readings`);
+    assert.deepEqual(hovers(chart(w, key)).map((t) => t.replace(/^.*: /, '')), vals, `the ${key} chart draws each Live reading`);
+  }
+  // Bug (#2627 review): a reading got more than Live's 5 minutes before the one drawn (the tab left and opened again
+  // later) stayed on the machine charts and sparklines, so they spanned more than Live. 06:05:02 drops 06:00:00.
+  w.perfReplies['perf?range=5m'] = live('2026-12-02T06:05:02Z', 30, 14, 6);
+  await due(w);
+  for (const [key, vals] of [['cpu', ['25%', '35%']], ['mem', ['13 GB', '14 GB']], ['disk', ['5 MB/s', '7 MB/s']]]) {
+    assert.deepEqual(hovers(chart(w, key)).map((t) => t.replace(/^.*: /, '')), vals, `the ${key} chart keeps only the Live readings of the last 5 minutes`);
+  }
+  assert.equal(tile(w, 'cpu').querySelector('svg.spark').getAttribute('aria-label'), 'CPU & forks/s: 25, 35', 'the CPU sparkline keeps only the last 5 minutes');
+});
+
+// Bug (#2627): a range picked while Live's read was in flight left that read running; it held up the new range's
+// read until it came back (the server took seconds a read). The read left is cancelled, and its late reply not drawn.
+test('Health Performance: a range picked cancels the read in flight and reads the new range at once', async () => {
+  const w = page({ 'perf?range=1h': reply(PERF('1h', { cpu: { user: 50, sys: 1 } })) });
+  const plain = w.fetch, held = [];
+  // The Live read never answers on its own: it ends only when its signal is aborted.
+  w.fetch = (url, opt) => (url !== 'perf?range=5m' ? plain(url, opt) : (plain(url, opt), new Promise((ok, no) => {
+    held.push(opt.signal);
+    opt.signal.addEventListener('abort', () => no(new w.DOMException('aborted', 'AbortError')));
+  })));
+  await click(tab(w, 'Health', 'Performance'));
+  assert.equal(held.length, 1, 'Live is read once');
+  assert.equal(held[0].aborted, false);
+  await click(tab(w, 'Time range', '1 hour'));
+  assert.equal(held[0].aborted, true, 'picking 1 hour cancels the Live read in flight');
+  assert.deepEqual(asks(w), ['perf?range=5m', 'perf?range=1h'], '1 hour is read with no wait for the Live reply');
+  assert.equal(tile(w, 'cpu').querySelector('.num').textContent, '51%', 'the 1 hour reading is drawn');
+  assert.equal(el(w).querySelector('.perf .work-state'), null, 'the cancelled read shows no error');
 });
 
 // Bugs: the machine switcher showed with no build machine named, or did not change the machine read: Live and another

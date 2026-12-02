@@ -36,6 +36,100 @@ def note_hold(path, line):
     return NOTE_HOLDS.setdefault((path, line), globals()['threading'].Lock())
 
 
+# GET /perf and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
+# stale] in seconds. A copy under fresh seconds old is the reply; one under stale seconds old is the reply too, and a
+# read in the background makes the next copy. Live (5m) is read again every 2.5 s, so its next ask gets that copy;
+# another range is read once when picked, so it is given no stale copy (the page would keep it).
+PERF_LIVE_KEEP = (2, 30)
+PERF_KEEP = (30, 0)
+BENCH_KEEP = (300, 0)  # the copy is of one state of the live feed's bench part (bench_tag()): no stale copy is given
+READS = {}  # a read's key, and its last good reply: (its monotonic time, its tag, (200, body), the time it goes)
+READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]
+READ_GEN = [0]  # drop_reads() counts it up: a run that started before a drop keeps nothing
+READS_LOCK = globals()['threading'].Lock()
+
+
+def drop_reads():
+    """Drops each kept reply (kept_read()): a POST /control or /machine action may have changed what they read."""
+    with READS_LOCK:
+        READS.clear()
+        READ_GEN[0] += 1
+
+
+def keep_read(key, tag, gen, got, keep):
+    """got, a read's (code, body), kept for key and tag when it is a 200 and no drop_reads() came since gen, until
+    keep's fresh or stale seconds, the later, are gone. Each copy whose time is gone goes then too: a key asked once
+    is not kept for good."""
+    now = globals()['time'].monotonic()
+    with READS_LOCK:
+        for k in [k for k, v in READS.items() if v[3] <= now]:
+            del READS[k]
+        if got[0] == 200 and READ_GEN[0] == gen:
+            READS[key] = (now, tag, got, now + max(keep))
+    return got
+
+
+def take_hold(key):
+    """The hold of key's one run at a time ([its lock, its users]), with one more user: free_hold() gives it back."""
+    with READS_LOCK:
+        hold = READ_HOLDS.setdefault(key, [globals()['threading'].Lock(), 0])
+        hold[1] += 1
+    return hold
+
+
+def free_hold(key, hold):
+    """One user of take_hold()'s hold of key less; the hold goes with its last user, so a key asked once (a range or a
+    run the host refuses) keeps no lock."""
+    with READS_LOCK:
+        hold[1] -= 1
+        if hold[1] == 0 and READ_HOLDS.get(key) is hold:
+            del READ_HOLDS[key]
+
+
+def kept_read(key, tag, keep, fetch):
+    """The reply (code, body) of the read key: its copy kept for the same tag, when it is under keep's fresh seconds
+    old; or under its stale seconds old, while one read of fetch() in the background keeps the next copy; else
+    fetch()'s own, with one run of a key at a time (a second ask waits, and gets the copy the first kept)."""
+    clock, threading = globals()['time'].monotonic, globals()['threading']
+    fresh, stale = keep
+    with READS_LOCK:
+        kept, gen = READS.get(key), READ_GEN[0]
+    age = clock() - kept[0] if kept and kept[1] == tag else None
+    if age is not None and age < fresh:
+        return kept[2]
+    hold = take_hold(key)
+    try:
+        if age is not None and age < stale:
+            if hold[0].acquire(blocking=False):
+                take_hold(key)  # the background run's own use: it gives it back when it ends
+
+                def again():
+                    try:
+                        keep_read(key, tag, gen, fetch(), keep)
+                    finally:
+                        hold[0].release()
+                        free_hold(key, hold)
+                threading.Thread(target=again, daemon=True).start()
+            return kept[2]
+        with hold[0]:
+            with READS_LOCK:
+                kept, gen = READS.get(key), READ_GEN[0]
+            if kept and kept[1] == tag and clock() - kept[0] < fresh:
+                return kept[2]
+            return keep_read(key, tag, gen, fetch(), keep)
+    finally:
+        free_hold(key, hold)
+
+
+def bench_tag():
+    """The state of the live feed's bench part (data.js's: the run in progress, its guard and the runs file's key,
+    runsKey), which GET /bench's kept copy is of: its text as the feed last read it (Feed.wait()'s read); None when the
+    feed has read none, and then no copy is kept or given."""
+    feed = globals()['FEED'][0]
+    read = feed.wait(None, 0)[4] if feed is not None else None
+    return read.get('bench') if isinstance(read, dict) else None
+
+
 def host_argv(target, script):
     """The command that runs script on the Conveyor host: by bash here on one machine (no target), else over ssh to
     target (conveyor_host())."""

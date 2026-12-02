@@ -416,9 +416,9 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       return Promise.resolve((w.tuningReplies && w.tuningReplies[url]) || { ok: false, status: 404, text: () => Promise.resolve('no tuning reading') });
     }
     // The Health panel's Performance tab (GET perf?range=…): w.perfReplies[url] is the server's answer; w.perfAsks lists
-    // the addresses asked.
+    // the addresses asked. The GET carries its AbortController's signal alone (health-perf.js stop() cancels it).
     if (/^perf(\?|$)/.test(url)) {
-      assert.equal(opt, undefined, 'the performance is read with a plain GET');
+      assert.ok(opt && Object.keys(opt).join() === 'signal' && opt.signal instanceof w.AbortSignal, `${url} is read with a plain GET and its abort signal`);
       (w.perfAsks = w.perfAsks || []).push(url);
       return Promise.resolve((w.perfReplies && w.perfReplies[url]) || { ok: false, status: 502, text: () => Promise.resolve('no perf reading') });
     }
