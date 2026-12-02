@@ -91,7 +91,8 @@ askspent() { # <worktree> <the asking session's fields> [reason] [step: build (t
 # to that name, which fails when an answer is there already. Exit 3
 # and no line when the card waits on no decision: testaction.sh then reads the call as a decision kept on a card with
 # no GitHub issue (carddecide(), lib/testcardact.sh), which refuses any other card. Exit 2 and a line when the number
-# is no option, or the card was answered already. With --asked <time> (the Board's option buttons: the time of the
+# is no option, or the card was answered already, or when the card waits on no decision and the decision is only
+# digits: a bare option number is no decision in words, and carddecide() would keep it as the decision text. With --asked <time> (the Board's option buttons: the time of the
 # decision line whose question the button shows), exit 2 and a line, never 3, unless the card waits on that very
 # decision: a button of a question the card no longer asks (it asks another, or it was answered, shut or blocked) never
 # answers another question, nor keeps its number as a blocked card's decision.
@@ -108,7 +109,9 @@ decideanswer() { # <card> <option number> [--asked <time>]
     [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] && [ "$(jq -r .at <<<"$q")" = "$at" ] \
       || { echo "conveyor: card $1 waits on no decision asked at $(printf '%q' "$at") now: it asks another, or it was answered, shut or blocked; nothing changed" >&2; return 2; }
   else
-    [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] || return 3
+    # A bare number names an option of an asked decision: with none waiting, carddecide() would keep the number itself.
+    [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] || { [[ $2 =~ ^[0-9]+$ ]] || return 3
+      echo "conveyor: card $1 waits on no decision its build session asked, so $2 names no option: give the decision in words; nothing changed" >&2; return 2; }
   fi
   q=$(jq -c .d <<<"$q")
   o=$(jq -r --arg a "$2" 'select($a | test("^[1-9]$")) | .options[($a | tonumber) - 1] | strings' <<<"$q")

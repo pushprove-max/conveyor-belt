@@ -134,7 +134,9 @@
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
   The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
   that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
-  too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
+  too, and prints only its usage line: edit the text of that issue instead. It refuses a decision that is only a number
+  when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
+  it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
 - `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
   build session asked a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
