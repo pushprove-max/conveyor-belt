@@ -90,8 +90,8 @@ class Pages:
 
     def file_head(self):
         """A file of the served folder, as SimpleHTTPRequestHandler serves it, with its ETag; a request whose
-        If-None-Match names it is a 304. A script or the stylesheet goes gzip-compressed to a browser that accepts it
-        (gzipped: its compressed copy, made when the file changed)."""
+        If-None-Match names it is a 304. A script, the stylesheet or a page goes gzip-compressed to a browser that
+        accepts it (gzipped: its compressed copy, made when the file changed)."""
         path = self.translate_path(self.path)
         if os.path.isdir(path) and urllib.parse.urlsplit(self.path).path.endswith('/'):
             # The folder's index page, as SimpleHTTPRequestHandler picks it (`/` is the Board's index.html): its tag.
@@ -121,7 +121,7 @@ class Pages:
                         return None
                 except (TypeError, ValueError, IndexError, OverflowError):
                     pass  # a date that does not parse: the whole file, as SimpleHTTPRequestHandler does
-            body = gzipped(path, st)
+            body = globals()['gzipped'](path, (st.st_mtime_ns, st.st_size, st.st_ino))  # the base part's
         except OSError:
             self.tag = None
             return super().send_head()  # gone, or unreadable: its 404 or 403
@@ -190,11 +190,16 @@ class Pages:
     def send_head(self):
         path = urllib.parse.urlsplit(self.path).path
         if self.public() and path == '/setup':
+            g = globals()  # SETUP_PAGE, accepts_gzip, gzipped and io: the base part's and the server's
+            body = g['SETUP_PAGE']
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.send_header('Content-Length', str(len(SETUP_PAGE)))
+            if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
+                body = g['gzipped']('/setup', 0, body)  # one text, compressed once: not a path of the served folder
+                self.send_header('Content-Encoding', 'gzip')
+            self.send_header('Content-Length', str(len(body)))
             self.end_headers()
-            return io.BytesIO(SETUP_PAGE)
+            return g['io'].BytesIO(body)
         if path == '/login' and self.authed() not in (None, LOCAL):
             # A trusted device or a live session needs no login: the login page sends it on to the Board.
             self.send_response(302)

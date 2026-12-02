@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # How the page server (dashboard_server.py) sends the Board's files: the page's first load is about 20 files and a
-# 1 MB data.js, over TLS. Bug each case catches: data.js, a script or the stylesheet sent uncompressed to a browser
-# that takes gzip (or compressed to one that does not, which cannot read it); a kept copy that is not made again when
+# 1 MB data.js, over TLS. Bug each case catches: data.js, a script, the stylesheet, a page or a JSON reply sent
+# uncompressed to a browser that takes gzip (or compressed to one that does not, which cannot read it); a 304 for
+# GET /history that reads its whole kept copy; a kept copy that is not made again when
 # the file changes; a connection closed after each reply, so each file of a first load costs a TLS handshake; and,
 # with connections kept, a reply with no end (the /events stream) or a POST body left unread on a kept connection.
 # The server runs in this process, over plain HTTP: what is checked is the handler, not TLS. Its requests come from
@@ -17,12 +18,13 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/out" "$T/auth"
 CONVEYOR_DASHBOARD_AUTH=$T/auth/dashboard-auth.json CONVEYOR_RULING_LOG=$T/rulings.jsonl XDG_CONFIG_HOME=$T/config \
   HOME=$T CONVEYOR_MAIN=$T "$PY" -I - "$HERE/.." "$T/out" <<'EOF'
-import functools, gzip, http.client, os, sys, threading
+import builtins, functools, gzip, http.client, json, os, sys, threading
 sys.path.insert(0, sys.argv[1])
 import dashboard_server as ds
 
 OUT = sys.argv[2]
-FILES = {'data.js': b'window.DASH = {"panels": {}, "pad": "%s"};\n' % (b'x' * 4000), 'app.js': b'(function () { "use strict"; }());\n' * 200}
+FILES = {'data.js': b'window.DASH = {"panels": {}, "pad": "%s"};\n' % (b'x' * 4000), 'app.js': b'(function () { "use strict"; }());\n' * 200,
+         'app.css': b'.card { color: var(--ink); }\n' * 200}
 for name, body in FILES.items():
     with open(os.path.join(OUT, name), 'wb') as f:
         f.write(body)
@@ -97,6 +99,69 @@ for route, name in (('/', 'index.html'), ('/login', 'login.html')):
     for match in (h.get('etag'), '*'):
         s, h2, got = get(c, route, {'If-None-Match': match})
         check('etag_304_%s_%s' % (name, match), s == 304 and got == b'' and h2.get('etag') == h['etag'], (s, h2))
+    # Issue 2625: the Board's HTML went plain to a browser that takes gzip.
+    s, h, got = get(c, route, {'Accept-Encoding': 'gzip'})
+    check('html_gzip_%s' % name, s == 200 and h.get('content-encoding') == 'gzip' and gzip.decompress(got) == body
+          and h.get('content-length') == str(len(got)), (s, h))
+# Issue 2625: GET /history (the kept copy, here a young one with no live feed) was about 39 MB of plain JSON each
+# load. Bugs: the JSON sent plain to a browser that takes gzip, or compressed to one that does not; a JSON reply with
+# no Content-Length or with Connection: close, so the next request needs a new TLS connection.
+os.makedirs(os.path.join(OUT, 'cache'))
+HIST = os.path.join(OUT, 'cache', 'history.json')
+hist = json.dumps({'updatedAt': 1, 'panels': {'landed': {'data': {'cards': [{'card': 'c%d' % i, 'title': 'a landed card'}
+                                                                         for i in range(400)]}}}}).encode()
+with open(HIST, 'wb') as f:
+    f.write(hist)
+sock = c.sock
+s, h, got = get(c, '/history', {'Accept-Encoding': 'gzip'})
+check('history_gzip', s == 200 and h.get('content-encoding') == 'gzip' and gzip.decompress(got) == hist
+      and len(got) * 4 < len(hist) and h.get('content-length') == str(len(got)), (s, h, len(got), len(hist)))
+check('history_kept_alive', 'connection' not in h and c.sock is sock and get(c, '/app.js')[0] == 200 and c.sock is sock, h)
+s, h2, got = get(c, '/history')
+check('history_plain', s == 200 and 'content-encoding' not in h2 and got == hist and h2.get('content-length') == str(len(hist))
+      and h2.get('etag') != h.get('etag') and c.sock is sock, (s, h2))
+# Issue 2625: a 304 for /history took ~520 ms, as the whole copy was read (and hashed) to make its ETag. The server's
+# open() of the copy is watched (ds.open, the name its parts look up first): a read of it, or a compress, fails this.
+class Watched:
+    def __init__(self, f):
+        self.f = f
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        self.f.close()
+    def fileno(self):
+        return self.f.fileno()
+    def read(self, *a):
+        reads.append(1)
+        return self.f.read(*a)
+compress, zips, reads = gzip.compress, [], []
+gzip.compress = lambda *a, **k: zips.append(1) or compress(*a, **k)
+ds.open = lambda p, *a, **k: Watched(builtins.open(p, *a, **k)) if p == HIST else builtins.open(p, *a, **k)
+try:
+    s, h3, got = get(c, '/history', {'Accept-Encoding': 'gzip', 'If-None-Match': h['etag']})
+    read304, zip304 = len(reads), len(zips)
+    s4, _, got4 = get(c, '/history', {'Accept-Encoding': 'gzip', 'If-None-Match': '"stale"'})
+finally:
+    gzip.compress = compress
+    del ds.open
+check('history_304_no_read', s == 304 and got == b'' and h3.get('etag') == h['etag'] and not zip304 and not read304,
+      (s, h3, zip304, read304))
+# The watch sees a read: a stale tag gets the whole copy, read through it.
+check('history_stale_tag_read', s4 == 200 and gzip.decompress(got4) == hist and reads, (s4, len(reads)))
+# Issue 2625: a JSON reply with no kept copy (GET /me, as json_reply sends it) went plain to a browser that takes gzip.
+s, h5, got = get(c, '/me', {'Accept-Encoding': 'gzip'})
+check('json_reply_gzip', s == 200 and h5.get('content-encoding') == 'gzip' and 'user' in json.loads(gzip.decompress(got))
+      and h5.get('content-length') == str(len(got)), (s, h5))
+# Issue 2625: a .json file of the served folder (open.json) and the one-time /setup page went plain too.
+with open(os.path.join(OUT, 'open.json'), 'wb') as f:
+    f.write(hist)
+s, h6, got = get(c, '/open.json', {'Accept-Encoding': 'gzip'})
+check('static_json_gzip', s == 200 and h6.get('content-encoding') == 'gzip' and gzip.decompress(got) == hist, (s, h6))
+s, h7, got = get(c, '/setup', {'Accept-Encoding': 'gzip'})
+check('setup_gzip', s == 200 and h7.get('content-encoding') == 'gzip' and gzip.decompress(got) == ds.SETUP_PAGE
+      and h7.get('content-length') == str(len(got)), (s, h7))
+s, h7, got = get(c, '/setup')
+check('setup_plain', s == 200 and 'content-encoding' not in h7 and got == ds.SETUP_PAGE, (s, h7))
 # D3: two requests on one connection are both answered: the server speaks HTTP/1.1 and keeps it open.
 sock = c.sock
 s1 = get(c, '/app.js')[0]

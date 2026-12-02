@@ -188,7 +188,16 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def json_reply(self, code, data, headers=None):
-        body = json.dumps(data).encode()
+        Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
+
+    def send_json(self, code, body, headers=None, kept=None):
+        """A reply of the JSON bytes body with its Content-Length, so the connection is kept for the next request;
+        gzip-compressed for a client that accepts it. kept, a (path, version) pair, keeps the compressed copy for the
+        next reply of that version (gzipped)."""
+        g = globals()  # accepts_gzip and gzipped: the server's, as this part runs in its namespace
+        if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
+            body = g['gzipped'](*(kept or (None, None)), body)
+            headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -361,16 +370,18 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         newest the snapshot keeps: dashboard.sh --history's JSON, which reads the host again only when the ledger
         changed. Its kept copy, while that script would print it, is served from the file with no process
         (kept_history). One build at a time per served folder: a second ask waits for it and gets the copy it kept.
-        The ETag is that of the key and the copy, and an If-None-Match that names it is a 304; one that names a copy
-        sent lately gets only the patch from it (history_reply). The page asks for it while one of those panels is
-        shown. 502 with the reason when it gives none."""
+        The ETag is that of the key and the copy, and an If-None-Match that names it is a 304, with no read of the copy;
+        one that names a copy sent lately gets only the patch from it (history_reply). The page asks for it while one of
+        those panels is shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
-        kept = kept_history(self.directory)
+        g = globals()  # accepts_gzip, kept_history and os: the server's, as this part runs in its namespace
+        inm, zipped = self.headers.get('If-None-Match'), g['accepts_gzip'](self.headers.get('Accept-Encoding'))
+        kept = g['kept_history'](self.directory, inm, zipped)
         if kept is None:
             lock, drops = history_lock(self.directory)
             with lock:
-                kept = kept_history(self.directory)  # one built while this ask waited
+                kept = g['kept_history'](self.directory, inm, zipped)  # one built while this ask waited
                 if kept is None:
                     drops = history_lock(self.directory)[1]
                     try:
@@ -384,18 +395,16 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
                     if history_lock(self.directory)[1] != drops:  # an action taken while it ran: its copy may be from before
                         drop_history_key(self.directory)
                     # The copy as kept, with its ETag; its own output, with none, when it was dropped or the feed moved.
-                    kept = kept_history(self.directory) or (run.stdout.encode(), None)
+                    kept = g['kept_history'](self.directory, inm, zipped) or (run.stdout.encode(), None)
         body, self.tag = kept  # end_headers sends the tag, with Cache-Control no-cache
-        if self.tag and etag_matches(self.headers.get('If-None-Match'), self.tag):
+        if body is None:  # the If-None-Match named it
             self.send_response(304)
             self.end_headers()
             return
-        body = globals()['history_reply'](self.directory, body, self.tag, self.headers.get('If-None-Match'))  # the history part's, run in this namespace
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        reply = globals()['history_reply'](self.directory, body, self.tag, self.headers.get('If-None-Match'))  # the history part's, run in this namespace
+        # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
+        # A patch is not the copy, so it is not kept under the copy's tag.
+        Handler.send_json(self, 200, reply, kept=(g['os'].path.join(self.directory, 'cache', 'history.json'), self.tag) if self.tag and reply is body else None)
 
     def work(self):
         """GET /work: the Health panel's Work now, what keeps the Conveyor host busy now: dashboard.sh --work's JSON,
@@ -450,13 +459,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
             return self.reply(400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
 
     def older(self):
         """GET /older?repo=<repo>&file=<test file>: the older runs and test edits of one test file, which data.js does
@@ -476,13 +479,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
 
     def donewhen(self):
         """GET /donewhen?repo=<repo>&card=<card id>: a card's last Done-when check item by item, which data.js does not
@@ -526,13 +523,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
 
     def shot(self):
         """GET /shot?repo=<repo>&card=<card>&file=<file>: one screenshot a card waiting for the owner's yes kept (the
@@ -585,13 +576,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
             return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
-        body = run.stdout.encode()
-        self.send_response(200)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        Handler.send_json(self, 200, run.stdout.encode(), {'Cache-Control': 'no-store'})
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one

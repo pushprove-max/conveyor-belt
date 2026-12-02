@@ -4,8 +4,9 @@
 
 It serves the folder dashboard.sh --loop writes (the page and its data.js), every file `no-cache`, so a browser
 revalidates the page's code instead of guessing it is fresh: each file has an ETag from its stat, and a request that
-names it in If-None-Match is a 304, so the page polls data.js and alive.js at the same address. Scripts and the
-stylesheet go gzip-compressed to a browser that accepts it, and a connection is kept (HTTP/1.1) for the next file. Everything is served over HTTPS
+names it in If-None-Match is a 304, so the page polls data.js and alive.js at the same address. Scripts, the
+stylesheet, the pages (/setup too), the JSON files and the JSON replies go gzip-compressed to a browser that accepts it, and a connection is kept
+(HTTP/1.1) for the next file. Everything is served over HTTPS
 behind a login (the owner's ruling): the only public routes are PUBLIC below.
 The page keeps its layout in the browser. A logged-in caller can do these things and nothing else: send the Board's
 Time setting through `POST /time` (time.json in the served folder, for the /units pane) and its Open at start choice
