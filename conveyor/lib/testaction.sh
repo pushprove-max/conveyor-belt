@@ -119,16 +119,22 @@ ghunfiled() {
     *) echo "conveyor: $1 could not be filed: $3" >&2 ;;
   esac
 }
+# Whether an issue filed by hand (testissue(); spfile(), lib/suiteplan.sh) starts held, in the caller's fm and why from <control record> ("" unread): fm=1 and a why for a Foreman session; a why alone while new issues start held or the record cannot be read. With rules.testissues false only fm holds its card.
+taheld() { local s=''; fm='' why=''; read -r s _ 2>/dev/null < "$ST/foreman/session" # <control record json>
+  if [ "${CONVEYOR_FOREMAN:-}" = 1 ] || { [ -n "$s" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$s" ]; }; then why='it was filed for a Foreman session' fm=1
+  else case $(jq -r '.start // empty' <<<"$1" 2>/dev/null) in queue) ;; held) why='new issues start held' ;; *) why='the control record cannot be read' ;; esac; fi; }
+# Holds issue <n>, made with the built label as taheld() gave a why (testissue(), cardnew(); spfile()), then takes the label off; says which on stderr.
+tahold() { # <issue number> <why>
+  if ! locked control hold "$1" > /dev/null 2>&1; then echo "conveyor: #$1 is filed, but could not be held ($2): hold it (conveyor.sh control hold $1) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
+  elif gh_write issue edit "$1" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$1 is held, as $2: release it (conveyor.sh control release $1) once the owner says yes" >&2
+  else echo "conveyor: #$1 is held, as $2, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $1), as the belt skips an issue with it" >&2; fi; }
 testissue() { # <test file> <title> <body>
-  local out n s='' why='' c fm='' rc a
+  local out n why='' c fm='' rc a
   [ $# = 3 ] && [[ -n ${2//[[:space:]]/} && $2 != *$'\n'* && -n ${3//[[:space:]]/} ]] || { echo "usage: conveyor.sh testissue <test file> <title> <body>" >&2; return 2; }
   [[ -n $1 && $1 != /* && /$1/ != */../* && /$1/ != */./* && $1 != *$'\n'* ]] && [ "$(git -C "$MAIN" cat-file -t "refs/heads/$BRANCH:$1" 2>/dev/null)" = blob ] \
     || { echo "conveyor: $1 is not a file of $BRANCH; nothing filed" >&2; return 2; }
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; nothing filed" >&2; return 1; }
-  read -r s _ 2>/dev/null < "$ST/foreman/session"
-  c=$(ctl 2>/dev/null) || c=''; a=$(filearea "" "$1") || a='' # the area label of its test file (lib/areas.sh)
-  if [ "${CONVEYOR_FOREMAN:-}" = 1 ] || { [ -n "$s" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$s" ]; }; then why='it was filed for a Foreman session' fm=1
-  else case $(jq -r '.start // empty' <<<"$c" 2>/dev/null) in queue) ;; held) why='new issues start held' ;; *) why='the control record cannot be read' ;; esac; fi
+  c=$(ctl 2>/dev/null) || c=''; taheld "$c"; a=$(filearea "" "$1") || a='' # the area label of its test file (lib/areas.sh)
   if [ "$(jq -r '.rules.testissues' <<<"$c" 2>/dev/null)" = false ]; then testcard "$@" "${fm:+held}"; return; fi
   # An issue to be held is made with the built label, which the pick skips, until the hold is in the control record.
   out=$(gh_write issue create --title "${2:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} ${why:+--label "$BUILT"} --body "$3" 2>&1); rc=$?; n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
@@ -136,11 +142,7 @@ testissue() { # <test file> <title> <body>
   grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1 # at once, as cardnew() prints it
   jq -cn --arg t "$(clock)" --arg f "$1" --argjson n "$n" '{time: $t, event: "filed", file: $f, issue: $n}' >> "$TAFILED" \
     || echo "conveyor: #$n is filed, but its record could not be written: the row of $1 does not show it" >&2
-  if [ -n "$why" ]; then
-    if ! locked control hold "$n" > /dev/null 2>&1; then echo "conveyor: #$n is filed, but could not be held ($why): hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
-    elif gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, as $why: release it (conveyor.sh control release $n) once the owner says yes" >&2
-    else echo "conveyor: #$n is held, as $why, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $n), as the belt skips an issue with it" >&2; fi
-  fi
+  [ -z "$why" ] || tahold "$n" "$why"
 }
 # A card with no GitHub issue (testissue() with rules.testissues false, #1330; a Foreman order, a review follow-up, a release
 # fix card or a split part with its rule false: cardnew(), followups(), splitcards()), a card of issue 0 as a main-red fix
@@ -220,9 +222,7 @@ cardnew() { # [--release <version>] <title> <body>
   out=$(gh_write issue create --title "${1:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?; u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
   [ -n "$n" ] || { ghunfiled "the issue" "$rc" "$out"; return 1; }
   echo "$u" # at once: an ask stopped at its limit while the hold waits still has the link (askfiling(), foreman/lib.sh)
-  if ! locked control hold "$n" > /dev/null 2>&1; then echo "conveyor: #$n is filed, but could not be held: hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
-  elif gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, as it was filed for a Foreman session: release it (conveyor.sh control release $n) once the owner says yes" >&2
-  else echo "conveyor: #$n is held, as it was filed for a Foreman session, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $n), as the belt skips an issue with it" >&2; fi
+  tahold "$n" 'it was filed for a Foreman session'
 }
 # Takes the entry of <card id> out of the record while no card has picked it (a follow-up withdrawn: unfile()). A picked
 # one stays: its card is on the belt. One writer at a time, as tcadd() is.

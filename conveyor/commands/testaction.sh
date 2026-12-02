@@ -3,7 +3,8 @@
 # one test file, a run of one test file, or the stop of one (testaction(), lib/testaction.sh); `conveyor.sh testaction
 # debug <test file> <case> <cli>:<model>:<effort>...`, 1 to 3 root-cause debuggers of one case (tadebug(),
 # lib/testdebug.sh); `conveyor.sh testaction suite-plan [--target <min>]`, a session that plans the whole suite
-# (suiteplan(), lib/suiteplan.sh); and `conveyor.sh
+# (suiteplan(), lib/suiteplan.sh); `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]`, the filing of that
+# plan's cards in wave order (spfile(), the same file); and `conveyor.sh
 # testissue <test file> <title> <body>`, an issue about one test file filed from the Board's Tests page (testissue(),
 # the same file); `conveyor.sh cardissue <card id>`, the Board's File on GitHub on a landed card with no GitHub issue
 # (cardissue(), the same file); `conveyor.sh cardyes <card id> <line>`, the Board's Approve or Decline of a card with no
@@ -38,4 +39,4 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac
+case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; suite-plan) shift; spfile "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac

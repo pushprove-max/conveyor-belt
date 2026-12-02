@@ -147,6 +147,7 @@ cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --se
 cmd suite-machine suite-machine.sh 'suite-machine check [--json]'
 cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction stop <id>'
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
+cmd suite-plan testaction.sh 'suite-plan file <id> [--cards <n>[,<n>...]]'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'
 cmd decide testaction.sh 'decide <card id> <decision | option number [--asked <time>]>'

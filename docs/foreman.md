@@ -415,7 +415,8 @@ files when the project's Your issues start in is Held. When the Rules tab's **Te
 no GitHub issue**) is On, the command files no issue. For a Foreman session, it starts a held card with no GitHub
 issue and says so: `conveyor.sh control release <card id>` releases the card after your yes. The Foreman runs the
 command with `foreman.sh ask <project> testissue`, so the issue or the card is held also when the project is on a
-host, or is another project of the Foreman's group.
+host, or is another project of the Foreman's group. The same is true for the cards of a suite plan that the Foreman
+files with `foreman.sh ask <project> suite-plan file <id>`.
 
 When the Rules tab's **Foreman orders** (under **Cards with no GitHub issue**) is On, the Foreman starts a change that
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with

@@ -2363,8 +2363,23 @@ When the session ends, its record (`action` suite-plan, `file` null) holds `targ
 in the facts, on or off, as they were at its start), `toggles` (`[{setting, value, reason}]`), `cards`
 (`[{n, title, wave, depends, saves, body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read
 goes in `skipped`, with its line in the text and the reason. A block that has no `END CARD`, a bad field or no text
-is not kept as a card. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
+is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
 not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null.
+
+`conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of the plan `<id>`: all of them, or the
+card numbers you give. It files them in wave order, so a card is filed after each card that it needs, and the body of
+each card gets a `Depends on:` line for each of those cards. When the rule **Tests page actions** under **Cards with
+no GitHub issue** is Off (`rules.testissues`), each card is a GitHub issue, and the lines are `Depends on: #<n>`. The
+issue is held as an issue from `testissue` is held: for a Foreman session, or when new issues start held. When the
+rule is On, each card is a card with no GitHub issue, shown as Suite plan. Its lines name the card ids, or the
+issues of the cards filed as issues before. The record keeps each card that was filed in `filed`
+(`{"<n>": "#<issue>" or "<card id>"}`). A card is not filed twice, and a later run links its cards to the cards filed
+before. While one run files the cards of a plan, a second run of the same plan refuses (exit 1). The command refuses
+(exit 2) and files nothing when the plan did not end done or has no cards, or when a number is not a card of the plan.
+It also refuses when a card needs a card that you did not choose and that was not filed before. With the rule Off, it
+also refuses when a card has no `## Done when` section with a `- <item>` line, or needs a card that was filed with no
+GitHub issue: an issue waits only on issues. When a card cannot be filed, the command stops at that card (exit 1).
+The cards before it stay filed.
 
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's

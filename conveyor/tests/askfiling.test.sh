@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue` or `parts <parent> --new`: ask()
+# Engine cases: the Foreman's filing ask (`foreman.sh ask <project> card`, `testissue`, `suite-plan file` or `parts <parent> --new`: ask()
 # and askfiling(), foreman/lib.sh) on the real engine's cardnew() and testissue() (lib/testaction.sh) and newparts()
 # (commands/parts.sh). Its fixture is
 # testaction.test.sh's tasetup.
@@ -130,6 +130,20 @@ t_askbenefit() {
       || fail "ask alpha ${a[*]} with no benefit line did not end 2 saying the line is missing (exit $rc): $out $(cat "$STUB/ask.err")"
     [ ! -s "$STUB/filed" ] || fail "ask alpha ${a[*]} with no benefit line filed an issue: $(cat "$STUB/filed")"
   done
+}
+# Bug this catches (an ssh record): `ask <project> suite-plan file <id>` ran on the host with no Foreman mark, and the
+# host cannot see this machine's mark file, so with new issues in the queue the issue it filed was not held.
+t_askspfile() {
+  local s=$T/$CASE/stub
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$s" && echo '{"ssh": "box.example.com"}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && printf '#!/usr/bin/env bash\nbash -c "${!#}"\n' > "$s/ssh" && chmod +x "$s/ssh" || fail "the host file or the ssh stand-in could not be written"
+  tasetup
+  mkdir -p "$ST/testactions" && jq -cn '{id: "0000000000c1", action: "suite-plan", file: null, state: "done", start: "2026-11-03T00:00:00Z", target: 5,
+    cards: [{n: 1, title: "Share one fixture", wave: 1, depends: [], saves: 30, body: "Make it once.\n\n## Done when\n- once"}]}' > "$ST/testactions/0000000000c1.json" \
+    || fail "the plan could not be written"
+  taask 20 0 - suite-plan file 0000000000c1
+  [ "$rc" = 0 ] && [ "$(loop control | jq -c .held)" = '[100101]' ] && grep -qF 'filed for a Foreman session' "$STUB/ask.err" \
+    || fail "ask alpha suite-plan file 0000000000c1 over ssh did not hold the issue it filed for a Foreman session (exit $rc): $out $(cat "$STUB/ask.err") $(loop control | jq -c .held)"
 }
 # Bug this catches (an ssh record): the connection lost before a link came ended the ask 255 with no word that GitHub
 # may have made the issue.
