@@ -5,8 +5,8 @@
 # Then it stops the release run of <version> under way, or the one that waits, as `release-run stop <version>` does
 # (releasestop(), lib/fulltest.sh), and runs release (commands/release-prep.sh) here, which the caller has given
 # RELSKIP=1 and RELBY=<who>: no suite runs, and every other check of release, its lock, hold and pause (rellock(),
-# relhold()), stays as it is. The GitHub release's body gets a "Released without the test suite" section, and the
-# run's record skipped: {by, at}.
+# relhold()), stays as it is. The GitHub release's body is the notes alone, and the run's record gets
+# skipped: {by, at}.
 # Sourced by commands/release-prep.sh.
 # Two of release's refusals, which release() reads, and relskip() too before it stops a run: each prints its reason and
 # succeeds when it refuses.

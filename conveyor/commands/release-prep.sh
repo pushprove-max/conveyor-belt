@@ -665,10 +665,10 @@ release() { # <version>
         || why+=("--anyway: the Known test failures section could not be made from release-prep's record")
     fi
   fi
-  [ -z "$RELSKIP" ] || { skipat=$(clock) && known=$(printf '\n## Released without the test suite\n\n%s was released without the test suite by %s at %s.\n' "$v" "$RELBY" "$skipat"); } || why+=("release-run skip: the time of the release could not be read")
+  [ -z "$RELSKIP" ] || skipat=$(clock) || why+=("release-run skip: the time of the release could not be read")
   if [ -n "$known" ] && ! { [ -z "$terms" ] && termsnamed; }; then
     out=$(printf '%s\n' "$known" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) \
-      || why+=("${RELANY:+--anyway}${RELSKIP:+release-run skip}: the privacy check finds something in --by${RELANY:+ or the failed files and cases}, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
+      || why+=("--anyway: the privacy check finds something in --by or the failed files and cases, which the release notes would publish: $(head -n 5 <<<"$out" | paste -sd ';' -)")
   fi
   if [ ${#why[@]} != 0 ]; then printf 'conveyor: release: refused, nothing tagged or released: %s\n' "${why[@]}" >&2; return 1; fi
   [ ${#passed[@]} = 0 ] || echo "conveyor: release: the privacy check passes over its hits in ${passed[*]}, on $REMOTE/$BRANCH, by $RELBY"
@@ -716,15 +716,12 @@ release() { # <version>
     || { relundo; echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; return 1; }
   # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so. Then the pack's release.after runs, once (lib/relafter.sh).
   [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$(if [ -n "$RELSKIP" ]; then echo skipped; elif [ -z "$red" ]; then echo success; else echo failure; fi)"
-  # Its GitHub release's body is the notes, then the known failures or the Released without the test suite section
-  # (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
+  # Its GitHub release's body is the notes, then with --anyway the Known test failures section (known), in a scratch file outside the cards folder (gh_write writes that folder's path as <cards>).
   [ -z "$red" ] || relrec --arg by "$RELBY" '.anyway = (.red + {by: $by})'
   # No suite ran: the record drops an earlier suite relstart() kept, which the Foreman would show against this commit.
   [ -z "$RELSKIP" ] || relrec --arg by "$RELBY" --arg at "$skipat" --arg s "${ran:-$sha}" '. + {skipped: {by: $by, at: $at}, sha: $s, mode: null, atOnce: null, machine: null, done: 0, failed: 0, cases: [], alone: [], rerun: null, moved: false, reused: null, red: null} | del(.suiteResult, .files, .timedout, .counts)'
-  if [ -n "$known" ]; then
-    body=$(mktemp) && { cat "$notes" && printf '%s\n' "$known"; } > "$body" \
-      || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a $(sed -n '2s/^## //p' <<<"$known") section as its body" >&2; return 1; }
-  fi
+  [ -z "$known" ] || { body=$(mktemp) && { cat "$notes" && printf '%s\n' "$known"; } > "$body"; } \
+    || { rm -f "$body"; echo "conveyor: release: v$v is pushed, but its GitHub release's body could not be written: make it from the tag with $notes and a $(sed -n '2s/^## //p' <<<"$known") section as its body" >&2; return 1; }
   gh_write release create "v$v" --verify-tag --title "$v" --notes-file "${body:-$notes}" < /dev/null; rc=$?
   [ -z "$body" ] || rm -f "$body"
   [ $rc = 0 ] || { echo "conveyor: release: v$v is pushed, but its GitHub release could not be made: make it from the tag with $notes$([ -z "$known" ] || echo " and a $(sed -n '2s/^## //p' <<<"$known") section") as its body" >&2; return 1; }
