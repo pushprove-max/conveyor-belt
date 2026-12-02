@@ -354,3 +354,27 @@ t_judgestep() {
   [ "$out" = '[["judge","claude-haiku-5-5",12,900,{"input":800,"output":100}],["review","claude-sonnet-5-5",30,5000,{"input":4000,"output":1000}]]' ] \
     || fail "a card with a judge line (claude-haiku-5-5, 12 s, 900 tokens) before its review has not a judge step with the judge's model, seconds, tokens and usage: $out"
 }
+
+# Issue 2210: a card whose last line is a build session's question to the owner (a decision line, askowner(),
+# lib/decision.sh) was drawn as "writing the brief", with Build and the brief running, so it read as a stuck session.
+# It waits for the owner in its build (c1): its label says so, no step is now, and it waits on Build (six steps, at 0)
+# and on "building" (detail, 5), not on the brief (4), both to come. A second build that asks (c3: its first build's
+# line is done, as when the bug proof sends the card back to its builder) waits on Build too, never drawn done. A start
+# line after the answer (c2) makes it build again. Each card's lines go through the snapshot's rows (jq/rows.jq)
+# before the track reads them. Each row: label, at, detailAt, Build's state, building's state, the names now.
+t_trackdecision() {
+  local out
+  jq -nc 'def g($c; $s; $t; $x): {card: $c, issue: 7, step: $s, time: "2026-12-02T07:00:\($t)Z", result: "ok", created: "2026-12-02T06:00:00Z"} + $x;
+    def pre($c): g($c; "picked"; "00"; {}), g($c; "worktree"; "01"; {}), g($c; "deps"; "02"; {}), g($c; "brief"; "03"; {});
+    def ask($c): g($c; "start"; "04"; {of: "build"}), g($c; "decision"; "40"; {decision: {question: "Which file?", options: ["a", "b"]}});
+    pre("c1"), ask("c1"), pre("c2"), ask("c2"), g("c2"; "start"; "50"; {of: "build"}), pre("c3"), g("c3"; "build"; "03"; {}), ask("c3")' \
+    > "$T/$CASE/rec" || fail "the fixture could not be written"
+  out=$(jq -cs --argjson max 3 --arg nodeps "" --arg yes "" --arg lintyes "" --arg shut "" --arg ownshut "" --arg engshut "" -f "$SRC/jq/rows.jq" "$T/$CASE/rec" \
+    | jq -c "$(<"$SRC/jq/track.jq")"' sort_by(.card)[] | track(null; null)
+        | [.label, .at, .detailAt, .steps[0].state, .detail[5].state, ([.steps[], .detail[], .records[]] | map(select(.state == "now") | .name))]') \
+    || fail "the track of the fixture could not be made: $out"
+  [ "$out" = '["waiting for your decision",0,5,"todo","todo",[]]
+["building",0,5,"now","now",["Build","building","building"]]
+["waiting for your decision",0,5,"todo","todo",[]]' ] \
+    || fail "a card whose lines end in a decision (c1, c3 after a first build) does not wait to come on Build and building with no step now, or one with a build start after it (c2) is not building again: $out"
+}

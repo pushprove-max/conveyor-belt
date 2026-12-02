@@ -376,7 +376,8 @@ is.
   that closed part, not next to the one-sentence reason.
 - **A card that asks you.** When a card's build session asks you a decision
   ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)), the card shows under **Cards that ask
-  you** with its question and one button for each option, in order. A click on an option runs `conveyor.sh decide
+  you** with its question and one button for each option, in order. Until you answer, its track on the belt reads
+  `waiting for your decision`, and no step shows as running. A click on an option runs `conveyor.sh decide
   <card id> <option number> --asked <time>`, with the time of the question that the row shows: the build session goes
   on with that option. The row then goes grey, and the card leaves Needs you when the Board reads Conveyor again. When
   the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the

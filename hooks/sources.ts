@@ -924,6 +924,8 @@ const doingText = (t: Track | null, since: number | null, now: number): string =
   if (at === 5 && t!.steps[5].state === 'failed') return `push failed${s ? ` ${s}` : ''}`
   // The follow-ups are filed before the landing, as part of Land, so the track never steps back.
   if (at === 4 && t!.label === 'filing follow-ups') return `filing follow-ups${s ? ` ${s}` : ''}`
+  // A session asked the owner a decision (track.jq): no step runs, so the step's verb would read as a stuck session.
+  if (at !== null && t!.label === 'waiting for your decision') return `waiting for your decision${s ? ` ${s}` : ''}`
   // A Test step on its second run or later: s is this run's time, and the time of all its runs (the earlier ones', the
   // step's sec, and this one's) is said apart: "testing 11m · 3rd run, 2h 6m in all" (#433).
   const n = at === 3 ? t!.steps[3].n : null

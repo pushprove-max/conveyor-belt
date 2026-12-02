@@ -641,6 +641,11 @@ test('the track has its five states: a skipped step has a dash, a failed one its
   const filing = beltCard({ track: track('++++>.', 'filing follow-ups') })
   expect(filing[1]).toBe(' ✓ Build 30s━✓ Review 31s━✓ Fix 32s━✓ Test 33s━▶ Land─Push')
   expect(filing[2]).toMatch(/filing follow-ups 3m$/)
+  // Issue 2210: a card waiting for the owner's decision (track.jq: at its Build, no step now) read "building 3m", a
+  // session that seemed stuck; it says it waits.
+  const asks = beltCard({ track: track('......', 'waiting for your decision', { at: 0 }) })
+  expect(asks[1]).not.toMatch(/▶/)
+  expect(asks[2]).toMatch(/waiting for your decision 3m$/)
   // The order is Build, Review, Fix, Test, Land, Push at every step.
   for (const m of ['>.....', '+>....', '++>...', '++->..', '++-+>.', '++-++>']) {
     expect(beltCard({ track: track(m, '') })[1].split(/[━─]+/).map(s => /[A-Z][a-z]+/.exec(s)?.[0])).toEqual(NAMES)
