@@ -97,3 +97,66 @@ t_judgesnapfixes() {
   [ "$(jq -c '[.landed[] | [.issue, .fixes]]' <<<"$out")" = '[[9,1]]' ] \
     || fail "a fix before any review is not counted as a fix round of the landed card: $(jq -c '[.landed[] | [.issue, .fixes, (.rounds | map(.fixed))]]' <<<"$out")"
 }
+
+# Bug: a Claude judge answers in free text, and a line that does not hold the exact `F<n> ACCEPT|DECLINE|OUTSIDE:` form
+# leaves its finding undecided, so it is accepted unread. A claude that takes --json-schema (CONVEYOR_CLAUDESCHEMA=1,
+# claudedyn()) must be given the judge's schema, and its structured_output must become the lines judged() reads: each
+# kind and cost kept, a reason on two lines made one, a decision with no whole-number n dropped (its finding undecided).
+# The result's text here is no decision line, so a judge that reads it in place of structured_output decides nothing.
+t_judgeschema() {
+  judging "[$(issue 7 2026-01-01)]"
+  printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' '[P2] a.txt:2 a second claim. Proof: a.txt:2' '[P2] b.txt:1 an old bug. Proof: b.txt:1' \
+    '[P2] a.txt:2 a fourth claim. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'I judged the findings.' > "$STUB/judge.1"
+  jq -cn '{structured_output: {decisions: [
+    {n: 1, decision: "ACCEPT", effect: "harm", reason: "the word\n is wrong", cost: "none"},
+    {n: 2, decision: "DECLINE", decline_kind: "claim wrong", reason: "the line says otherwise"},
+    {n: 3, decision: "OUTSIDE", effect: "harm", reason: "harm: b.txt is older than the change"},
+    {n: 4.5, decision: "DECLINE", decline_kind: "other", reason: "no such finding"}]}}' > "$STUB/judge-extra"
+  CONVEYOR_CLAUDESCHEMA=1 judgeone 7 "$STUB/review"
+  # The schema the claude was given (its last argument) must allow each decision judged() reads and refuse an ACCEPT
+  # with no cost, which judged() cannot read. No JSON Schema validator is on the host: the jq below checks the parts
+  # of an anyOf of object shapes that this schema uses (required, the allowed keys, enums).
+  local sch; sch=$(sed -n 's/.* --json-schema //p' "$STUB/judges")
+  [ "$(jq -c --argjson x "[$(jq -c '.structured_output.decisions[:3][]' "$STUB/judge-extra" | paste -sd ,),"'{"n":1,"decision":"ACCEPT","effect":"cleanup","reason":"the name misleads"}]' \
+    '[$x[] as $d | any(.properties.decisions.items.anyOf[]?; (.required | all(. as $k | $d | has($k))) and (.properties as $p | $d | keys | all(. as $k | $p | has($k) and (($p[$k].enum // [$d[$k]]) | index([$d[$k]]) != null))))]' <<<"$sch" 2>&1)" = '[true,true,true,false]' ] \
+    || fail "the schema a Claude judge whose claude takes --json-schema was given ($sch) does not allow the three readable decisions of judge-extra and refuse an ACCEPT with no cost: $(cat "$STUB/judges")"
+  [ "$(jf 7 '.judge | [(.accepted | map([.n, .reason, .cost, .effect])), (.declined | map([.n, .reason, .kind])), (.outside | map([.n, .reason, .effect]))] | tojson')" \
+    = '[[[1,"the word is wrong","none","harm"],[4,"the judge gave no line for this finding that could be read",null,null]],[[2,"claim wrong: the line says otherwise","claim wrong"]],[[3,"b.txt is older than the change","harm"]]]' ] \
+    || fail "the judge's structured_output (judge-extra: $(cat "$STUB/judge-extra")) was not read as its decision lines: $(jf 7 '.judge | tojson')"
+}
+
+# Bug: the judge's schema (F<n> decisions) goes to each judgecall() step, so the fast resolver (fix), the self-heals
+# sort (sort) and the hollow-case check (build), which ask for answers of their own, are made to answer in decisions.
+# Only the review's judge and its replay get it. The steps are called in one engine shell, as `conveyor.sh run` loads it.
+t_judgeschemasteps() {
+  setup "[$(issue 7 2026-01-01)]"
+  # stub: one line per call, 1 when it was given --json-schema, else 0; any call answers one result line.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null; case " $* " in *" --json-schema "*) echo 1 ;; *) echo 0 ;; esac >> "$STUB/calls"
+echo '{"type":"result","is_error":false,"result":"done","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
+EOF
+  chmod +x "$STUB/claude"; mkdir -p "$T/$CASE/cards"
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards CONVEYOR_CLAUDESCHEMA=1; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || exit 1
+    for k in review replay fix sort build; do CALLSTEP=$k CALLSEAT='{"agent":"claude","model":"m","effort":"low"}' judgecall "$w" judge "F1 a finding" > /dev/null || exit 1; done ) \
+    || fail "a judgecall() step failed: $(cat "$STUB/calls" 2>&1)"
+  [ "$(paste -sd ' ' "$STUB/calls")" = '1 1 0 0 0' ] \
+    || fail "the judge steps review, replay, fix, sort and build were not given --json-schema as 1 1 0 0 0: $(paste -sd ' ' "$STUB/calls" 2>&1)"
+}
+
+# Bug: the judge reads only structured_output, so a claude with no --json-schema (one that would refuse the flag) or a
+# result with no structured_output decides nothing. c7's claude lists no --json-schema: it is not given the flag, and
+# its text is read. c8's takes it, but its result holds no structured_output: its text is read.
+t_judgeschematext() {
+  judging "[$(issue 7 2026-01-01), $(issue 8 2026-01-01)]"; printf '%s\n' '[P1] a.txt:2 wrong word. Proof: a.txt:2' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  echo 'F1 ACCEPT: harm: the word is wrong. Cost to every card: none' > "$STUB/judge.1"; cp "$STUB/judge.1" "$STUB/judge.2"
+  CONVEYOR_CLAUDESCHEMA=0 judgeone 7 "$STUB/review"; CONVEYOR_CLAUDESCHEMA=1 judgeone 8 "$STUB/review"
+  [ "$(grep -c -- '--json-schema' "$STUB/judges")" = 1 ] && sed -n 2p "$STUB/judges" | grep -q -- '--json-schema' \
+    || fail "the judge of a claude with no --json-schema (c7) was given it, or one that takes it (c8) was not: $(cat "$STUB/judges")"
+  for n in 7 8; do
+    [ "$(jf "$n" '.judge.accepted | map([.n, .reason, .cost, .effect]) | tojson')" = '[[1,"the word is wrong","none","harm"]]' ] \
+      || fail "c$n: the judge's text answer ($(cat "$STUB/judge.1")) was not read: $(jf "$n" '.judge | tojson')"
+  done
+}

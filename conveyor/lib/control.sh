@@ -711,13 +711,16 @@ cacheenv() {
 # worktree as one of that kind in another. A claude that does not list it (an older one would refuse a flag it does not
 # know), or gives no help, gets an empty array. The help is read once, in an empty scratch folder (a claude stand-in
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
-# CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after.
+# CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
+# help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
+# CONVEYOR_CLAUDESCHEMA (1 or 0), kept and exported as CONVEYOR_CLAUDEDYN is; either one not 1 or 0 reads the help again.
 claudedyn() {
   local h='' d
-  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] ]]; then
+  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] ]]; then
     if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
     grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
-    export CONVEYOR_CLAUDEDYN
+    grep -qE -- '(^|[[:space:],])--json-schema([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDESCHEMA=1 || CONVEYOR_CLAUDESCHEMA=0
+    export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA
   fi
   # shellcheck disable=SC2034 # CLAUDE_DYN is read by lib/session.sh, lib/review.sh and lib/testaction.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi

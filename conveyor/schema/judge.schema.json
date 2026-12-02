@@ -1,0 +1,19 @@
+{"type":"object","additionalProperties":false,"required":["decisions"],"properties":{"decisions":{"type":"array","description":"One decision for each finding, in order.","items":{"anyOf":[
+{"type":"object","additionalProperties":false,"required":["n","decision","effect","reason","cost"],"properties":{
+"n":{"type":"integer","minimum":1,"description":"The finding number: 1 for F1."},
+"decision":{"type":"string","enum":["ACCEPT"]},
+"effect":{"type":"string","enum":["harm","self-heals","cleanup","already guarded","docs drift"]},
+"reason":{"type":"string","pattern":"\\S","description":"The one-line reason, without its kind."},
+"cost":{"type":"string","pattern":"\\S","description":"Cost to every card: any run, wait, retry or gate the fix would add to every card, or none."}}},
+{"type":"object","additionalProperties":false,"required":["n","decision","decline_kind","reason"],"properties":{
+"n":{"type":"integer","minimum":1,"description":"The finding number: 1 for F1."},
+"decision":{"type":"string","enum":["DECLINE"]},
+"decline_kind":{"type":"string","enum":["claim wrong","cannot happen","fixed","rare case","not this change","other"]},
+"reason":{"type":"string","pattern":"\\S","description":"The one-line reason, without its kind."},
+"cost":{"type":"string","pattern":"\\S","description":"Cost to every card, for a finding marked always accepted only."}}},
+{"type":"object","additionalProperties":false,"required":["n","decision","effect","reason"],"properties":{
+"n":{"type":"integer","minimum":1,"description":"The finding number: 1 for F1."},
+"decision":{"type":"string","enum":["OUTSIDE"]},
+"effect":{"type":"string","enum":["harm","self-heals","cleanup","already guarded","docs drift"]},
+"reason":{"type":"string","pattern":"\\S","description":"The one-line reason, without its kind: why it is real, and why this change did not cause it."},
+"cost":{"type":"string","pattern":"\\S","description":"Cost to every card, for a finding marked always accepted only."}}}]}}}}
