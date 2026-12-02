@@ -2261,6 +2261,7 @@
 {"area": "helper-serena", "file": "conveyor/tests/helpers/serena.sh"}
 {"area": "helper-serena", "test": "serena.test.sh"}
 {"area": "helper-serena", "test": "antigravity-opt.test.sh"}
+{"area": "helper-serena", "test": "warmping.test.sh"}
 {"area": "helper-doctor", "file": "conveyor/tests/helpers/doctor.sh"}
 {"area": "helper-doctor", "test": "antigravity-doctor.test.sh"}
 {"area": "helper-doctor", "test": "antigravity.test.sh"}

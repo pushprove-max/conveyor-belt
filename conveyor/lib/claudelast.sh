@@ -12,7 +12,9 @@
 # next try replaces it, or a compacted line in a Codex thread's session file; null when that cannot be read, and for
 # OpenCode and agy; true for good once a turn of that session showed one), model, account (the account folder it ran on, "" for the default
 # login and for OpenCode, Codex and agy), step and told (the prompts that session was told, each turn's after the
-# one before, for fixwarm()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
+# one before, for fixwarm()), and for a Claude session disallowed, mcp and proxyNow (the --disallowedTools builder()
+# gave it, BUILDNOTOOLS with SERENA_NO; the MCP config of its --mcp-config, null for none; and whether it ran through
+# the fallback proxy, PROXY_NOW, lib/control.sh; for warmping()). It is written when a Claude, OpenCode, Codex or agy build, fix (on either seat)
 # or rebase session ends, and removed when a session on another agent ends, or when the output names no id (a Claude,
 # OpenCode or agy session's, no context either). It goes with the card's other worktree files (tidy(), lib/push.sh). A Codex
 # session's file is kept while the record names it, for `codex exec resume`, and removed when the record goes or names
@@ -33,9 +35,13 @@ CPBOUND='any(inputs | fromjson? | objects; .type == "system" and .subtype == "co
 CLCTX='[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
   | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add'
 claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>]
-  local id='' ctx='' roll='' cp='' old oc told=''
+  local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mc=null
   case $2 in
-    claude) id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
+    # A Claude session's tools: its --disallowedTools and its MCP config (the Serena serenaargs() gave builder(), else
+    # none), and its route (the fallback proxy when PROXY_NOW is set), for warmping(); none when that config cannot be read.
+    claude) { [ -z "${SERENA_A[*]-}" ] || mc=$(jq -ce 'objects' "$1.mcp.json" 2>/dev/null); } \
+        && tl=$(jq -cn --arg d "$BUILDNOTOOLS${SERENA_NO-}" --argjson mc "$mc" --arg pn "${PROXY_NOW:-}" '{disallowed: $d, mcp: $mc, proxyNow: ($pn != "")}') || tl='{}'
+      id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null)
       cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
@@ -66,8 +72,8 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
   # The session file of the session the record named before, unless it is this one's.
   [ -n "$old" ] || cxlastpurge "$1"
   [ -n "$id" ] \
-    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" \
-      '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .}' > "$1.claudelast.new" 2>/dev/null \
+    && printf '%s' "$told" | jq -cRs --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --argjson cp "$cp" --arg m "$3" --arg a "$4" --arg st "${5:-build}" --argjson tl "$tl" \
+      '{id: $id, agent: $ag, end: $end, ctx: $ctx, compacted: $cp, model: $m, account: $a, step: $st, told: .} + $tl' >"$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast" "$1.claudelast.new" "$roll"; }
 }
 # The thread a Codex stream opens with (the thread_id of its first thread.started event): letters, digits and dashes,
@@ -144,29 +150,43 @@ fixwarm() { # <worktree> <card prompt>
 WARMPROMPT='Reply with the one word OK.' WARMWAIT=120
 # The seconds until the session <worktree>.claudelast names is due a ping (0: now): a Claude session (a record with no
 # agent is one) of the shape fixresume() resumes (an id of letters, digits and dashes, a model, an account folder, a
-# context under FIXRESUMECTX), still warm (it ended FIXRESUMEAGE seconds ago or less), is due FIXWARMPING seconds after
-# it ended. Fails for any other record (an OpenCode, Codex or agy one, a context at or over FIXRESUMECTX, a cold one), a
-# missing file or one that is not one JSON object, and a FIXWARMPING of 0 or not a whole number.
+# context under FIXRESUMECTX), still warm (it ended FIXRESUMEAGE seconds ago or less), whose tools are on record (a
+# disallowed that is not empty, an mcp that is an object or null) with its route (a proxyNow true or false), is due
+# FIXWARMPING seconds after it ended. Fails for any other record (an OpenCode, Codex or agy one, a context at or over
+# FIXRESUMECTX, a cold one, one with no tools or route on record: a ping with other tools misses the session's cache),
+# a missing file or one that is not one JSON object, and a
+# FIXWARMPING of 0 or not a whole number.
 warmdue() { # <worktree>
   [[ ${FIXWARMPING:-} =~ ^[0-9]+$ ]] && [ "$FIXWARMPING" -gt 0 ] || return 1
   jq -es --argjson now "$EPOCHSECONDS" --argjson p "$FIXWARMPING" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == "claude" and (.id | type) == "string" and (.id | test("^[0-9A-Za-z-]+$")) and (.model | type) == "string"
-        and (.account // "" | type) == "string" and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx)
+        and (.account // "" | type) == "string" and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx
+        and (.disallowed | type) == "string" and .disallowed != "" and (.mcp | type | IN("object", "null")) and (.proxyNow | type) == "boolean")
       | [.end + $p - $now, 0] | max | floor' "$1.claudelast" 2>/dev/null
 }
-# One ping of the session <worktree>.claudelast names: `claude -p --resume <id> --max-turns 1 --tools ""`, on its model
-# and account folder, the builder's route and the card's settings with every hook off (disableAllHooks: no tool runs,
-# so no guard is needed, and the Stop hook would run the card's lint again), told WARMPROMPT, under WARMWAIT seconds. Its fields
+# One ping of the session <worktree>.claudelast names: `claude -p --resume <id> --max-turns 1`, on its model and
+# account folder, with the tools that session had (its record's disallowed as --disallowedTools, and its mcp, when not
+# null, as --mcp-config): the tools are part of the prompt cache's key, so a ping with other tools would not keep the
+# session's cache warm. It runs on the builder's route (PROXY_ROLE builder, and the fallback proxy, PROXY_NOW, when its
+# record's proxyNow is true) and the card's settings with every hook off (disableAllHooks: the Stop hook would run the
+# card's lint again), in --permission-mode default, with the card's restrictions (permissions deny and ask) and none of
+# its grants (allow, defaultMode, additionalDirectories): the ping may grant nothing the card's settings do not, and
+# lose no rule they refuse with. With the card's guards off, no tool that asks for a permission (Bash, Edit, Write, an
+# MCP tool) may run, as a headless session refuses each one, and a read the card denies stays denied. Told
+# WARMPROMPT, under WARMWAIT seconds. Its fields
 # (SESSIONREAD: model, sec, tokens, usage, stats), with ok, go as one line to <worktree>.warm, for warmstop() to record.
 # When it answered (a result that is no error, of that same session), the record's end is now and its ctx that
 # answer's context (CLCTX), so a fix after the review resumes it (fixresume()). Fails when it did not.
 warmping() { # <worktree>
-  local id m a b f ok=false ctx o=$1.warm.out
-  id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) || return 1
+  local id m a b f ok=false ctx o=$1.warm.out d mc pn
+  id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
+    && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
+    && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
   b=$EPOCHSECONDS
-  ( cd "$1" && proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true' "$1.settings" 2>/dev/null) || s=(--settings "$j")
-    exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --tools "" --model "$m" --setting-sources "" --strict-mcp-config "${s[@]}" \
+  ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
+    sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
+    exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --model "$m" --permission-mode default --disallowedTools "$d" --setting-sources "" --strict-mcp-config "${sa[@]}" "${s[@]}" \
       --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- )
   ! jq -Rne --arg id "$id" 'any(inputs | fromjson? | objects; .type == "result" and .is_error == false and .session_id == $id)' "$o" >/dev/null 2>&1 || ok=true
   f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "$((EPOCHSECONDS - b))" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1)

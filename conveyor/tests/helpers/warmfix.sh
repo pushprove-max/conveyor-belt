@@ -13,11 +13,7 @@
 # build's stream has two answers, the first of context 500000: a .claudelast that took its context from the first
 # answer, not the last, fails each case.
 warmfix() { # <ctx> <change> [<exit>] [<seat>]
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"
-  jq -cn --argjson c "$1" '{type: "system", subtype: "init", session_id: "b1-2"},
-    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: 498990, cache_creation_input_tokens: 1000, output_tokens: 5}}},
-    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: ($c - 1010), cache_creation_input_tokens: 1000, output_tokens: 5}}},
-    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; buildstream "$1"
   fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
     cl() { jq -c "$1" "$w.claudelast" > "$w.cl.new" && mv "$w.cl.new" "$w.claudelast"; }
     resumed() { { printf "case \" \$* \" in *\" --resume \"*) %s ;; esac\n" "$1"; cat "$STUB/build"; } > "$STUB/build.new" && mv "$STUB/build.new" "$STUB/build"; }
@@ -28,6 +24,14 @@ warmfix() { # <ctx> <change> [<exit>] [<seat>]
     fixrun "$w" "the fix brief" fix '"${4:-fix}"' > "$T/$CASE/fix" || exit 6
     '"${WARMREC:+checked c7 7 \"\$w\" \"\$(issue 7 2026-01-01)\" \"the fix brief\" fix \"\$(cat \"\$T/\$CASE/fix\")\" || exit 7}"
   [ "$RC" = "${3:-0}" ] || fail "warmfix $1 '$2' (seat ${4:-fix}): the build or the fix exited $RC, not ${3:-0}: $(cat "$T/$CASE/run.out")"
+}
+# The stream the shared claude stub gives each session ($STUB/claude-usage), as session b1-2: two answers, the first of
+# context 500000 and the last of context <ctx>, then its result.
+buildstream() { # <ctx>
+  jq -cn --argjson c "$1" '{type: "system", subtype: "init", session_id: "b1-2"},
+    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: 498990, cache_creation_input_tokens: 1000, output_tokens: 5}}},
+    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: ($c - 1010), cache_creation_input_tokens: 1000, output_tokens: 5}}},
+    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
 }
 # What the fix's claude call (line <n> of $STUB/sessions, 2 by default) was given: resumed, or fresh.
 warmcall() { sed -n "${1:-2}p" "$STUB/sessions"; }
