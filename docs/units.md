@@ -480,7 +480,9 @@ Homebrew folders of the GNU tools to that `PATH` when they are not on it. Run th
 these variables.
 
 The Code tab of Claude Desktop runs the plugin itself, with `/units` and the pane, the same as Claude Code. It does
-not need this file.
+not need this file. A session keeps the plugin version it started with. After a plugin update, run `/reload-plugins`,
+then `/clear`, to get the `/units` and the pane of the new version. When a newer version is installed than the one
+the session runs, the session start tells you to do this.
 
 ## Settings
 
