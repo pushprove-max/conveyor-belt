@@ -169,8 +169,18 @@ t_spfile() {
   # Bug caught: a kept card with two Done-when headings was refused as having no Done-when section.
   jq -c '.cards[3].body = "Drop it.\n\n## Done when\n- a\n\n## Done when\n- b"' "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
   out=$(loop suite-plan file $id --cards 2,4 2>&1); [ $? = 2 ] && grep -qF 'the text of card 4 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 3, 6 of its body' <<<"$out" \
-    && grep -qxF 'nothing filed' <<<"$out" && ! grep -qF 'has no ## Done when section' <<<"$out" \
+    && ! grep -qF 'has no ## Done when section' <<<"$out" \
     || fail "suite-plan file $id --cards 2,4, whose card 4 has two Done when headings, was not refused with issueform()'s reason: $out"
+  # Bug caught: the reasons went on lines of their own before a last line "nothing filed", and the Board, which shows
+  # only a refusal's last line (dashboard_server_handler.py), lost them. Two headings with no blank line, a second
+  # card refused with two headings and a third with no item: every reason is on the last line, with "nothing filed".
+  jq -c '.cards[1].body = "Drop it.\n## Done when\n- a\n## Done when\n- b" | .cards[3].body = "Twice.\n## Done when\n- a\n## Done when\n- b" | .cards[2].body = "None."' \
+    "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
+  out=$(loop suite-plan file $id 2>&1); [ $? = 2 ] && [ "$(grep -c . <<<"$out")" = 1 ] \
+    && grep -qF 'the text of card 3 of the suite plan 0000000000c1 has no ## Done when section with an item, which an issue needs; the text of card 2 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 2, 4 of its body' <<<"$out" \
+    && grep -qF 'the text of card 4 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 2, 4 of its body' <<<"$out" \
+    && grep -qE '[^.]; nothing filed$' <<<"$out" \
+    || fail "suite-plan file $id, whose cards 2 and 4 have two Done when headings and card 3 none, did not give every reason on one last line with nothing filed: $out"
   # An issue cannot wait on a card filed with no GitHub issue.
   spplan '{"2": "c20261103T000000-alpha-1"}'
   out=$(loop suite-plan file $id --cards 1 2>&1); [ $? = 2 ] && grep -qF 'card 1 depends on card 2, filed as c20261103T000000-alpha-1 with no GitHub issue: an issue waits only on issues' <<<"$out" \
@@ -255,6 +265,15 @@ t_spfileedit() {
   out=$(loop suite-plan file $id --cards 2 --edit 2 'Share it' 'Once.' 2>&1); [ $? = 2 ] \
     && grep -qF 'the text of card 2 of the suite plan 0000000000c1 has no ## Done when section with an item, which an issue needs; nothing filed' <<<"$out" \
     || fail "suite-plan file $id --cards 2 --edit 2 with a text with no Done when item was not refused: $out"
+  # Bug caught: the Board's edit of a text with two Done-when headings and no blank lines was refused with the line
+  # numbers on lines of their own and a last line "nothing filed", and the Board, which shows only a refusal's last
+  # line (dashboard_server_handler.py), lost them. Two edited cards: both reasons are on the one line it shows.
+  out=$(loop suite-plan file $id --cards 2,4 --edit 2 'Share it' $'Once.\n## Done when\n- a\n## Done when\n- b' --edit 4 'Drop it' $'Drop.\n- x\n## Done when\n- a\n## Done when\n- b' 2>&1); [ $? = 2 ] \
+    && [ "$(grep -c . <<<"$out")" = 1 ] \
+    && grep -qF 'the text of card 2 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 2, 4 of its body' <<<"$out" \
+    && grep -qF 'the text of card 4 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 3, 5 of its body' <<<"$out" \
+    && grep -qE '[^.]; nothing filed$' <<<"$out" \
+    || fail "suite-plan file $id --cards 2,4 with edits of cards 2 and 4 that have two Done when headings did not give both reasons on one last line with nothing filed: $out"
   [ ! -s "$STUB/filed" ] || fail "a refused suite-plan file --edit filed an issue: $(cat "$STUB/filed")"
   out=$(loop suite-plan file $id --cards 2,1 --edit 2 'Share it once' $'Make it once, edited.\n\n## Done when\n- once') || fail "suite-plan file $id --cards 2,1 --edit 2 failed: $out"
   [ "$(jq -sc 'map([.title, .body])' "$STUB/filed")" = '[["Share it once","Make it once, edited.\n\n## Done when\n- once"],["Pool the runner","Pool it.\n\nDepends on: #100101\n\n## Done when\n- pooled"]]' ] \

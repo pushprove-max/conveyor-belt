@@ -95,9 +95,10 @@ test('Presets: picking a preset draws one diff row a rule that differs, with now
   assert.equal(pp(w).querySelector('tr[data-preset="saved-3"]').dataset.on, 'true', 'the row picked is marked');
 });
 
-// Bug this guards (#2046 D4, on the owner's choice to keep redesign B's words): a preset that changes the weekly pause
-// must show that row in the preset view by its redesign B name, "Pause at the weekly Claude limit", not "Weekly pause",
-// with the value now and the preset's value. The owner chose to leave out an Issue order row: a preset holds no order.
+// Bug this guards (#2046 D4 as the owner decided on its second follow-up card: keep redesign B, and drop D4's names
+// "Weekly pause" and "Issue order"): a preset that changes the weekly pause must show that row in the preset view by
+// its redesign B name, "Pause at the weekly Claude limit", with the value now and the preset's value, and no other row.
+// No Issue order row is drawn: a preset holds no order (lib/preset.sh PRESETTOP), and the order is set on Overview.
 test('Presets: a preset that changes the weekly pause shows the row "Pause at the weekly Claude limit", 90% → 95%', () => {
   const w = open();
   deliver(w, data({ mine: [{ ...SAVED[0], set: { guard: 95 } }] }));
