@@ -606,30 +606,30 @@ drypick() { # <open issues file> <state folder>
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'
 }
 
-# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the
-# belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
+# The picks of the loop's turn (run(), lib/run.sh), in run()'s own variables: a card in every free slot, while the belt stays below the cap and each pick starts a card (the first pick that starts none ends the turn). Each pick after a start counts the card on the belt, reads the cap again from the control
 # record (a `control cap` set since the turn began holds the next pick), stops while a session's API-side error is
 # fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), stops when a wake came since the turn's issue read (ISSUESWOKE), then runs every check
 # the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again, but only when no other such card comes first: OVLTURN again, turnpick(); so does the start of the last issue it judged). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it. The picks share one plan (PICKTURN, pick(), lib/pickplan.sh), but in a turn that began while a release run was under way (relunder()), where each plans its own and the check runs again after each card with no GitHub issue.
-# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no more picks this turn; the next one picks on while the loop may pick on its stale code, and restarts once its restart is due: due and new, turnopen() and turncount(), lib/run.sh).
+# Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale and the loop may not pick on it (no more picks this turn; the loop restarts once its restart is due: due and new, turnopen() and turncount(), lib/run.sh). A pick that finds it stale while due is empty (engine code landed after the turn began) works out due as the next turn would (turnpicked(), turndue()): set (the next turn would pick on the same stale code), it picks again at once and the turn goes on (#2565); still empty (not a `serve`, a release run under way, the pinned install not there), the turn ends.
 # No pick after the first is made once a wake came after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read; checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads the issues again
 turnpicks() {
   # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh, PICKTURN by pick() in lib/pickplan.sh
   local r s k OVLTURN=open OVLN='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
-  turnpick; r=$?; s=$r
+  turnpicked; r=$?; s=$r
   while [ "$r" = 0 ]; do
     building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
     k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] && ! apifresh || break
     stdbkeeps; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || break
-    turnpick; r=$?; [ "$r" != 2 ] || s=2
+    turnpicked; r=$?; [ "$r" != 2 ] || s=2
   done
   [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
 }
+turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; turnpick; } # one pick of turnpicks(), above
 
 # The same-file check before a pick (docs/commands.md, Issues), run by the loop outside the records' lock, as a model
 # call takes seconds and every card's line waits on that lock. Cards on the belt that change the same lines of a file

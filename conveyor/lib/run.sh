@@ -398,6 +398,19 @@ turnwait() {
 runends() {
   [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$serve" ] && [ -z "$pusher" ] && [ -z "$waits" ] && { [ -z "$prober" ] || ! jobs -rp | grep -qx "$prober"; }
 }
+# Sets due, in run()'s own variables: the script a `serve` restarts on once its code is stale (the pinned commit's
+# install, or the checkout's own), so the loop goes on picking on its stale code until it restarts (fresh(),
+# turnask(); the restart itself waits for new, turnopen()). Empty when not a `serve`, not stale, while a release run is
+# under way (relwait(), lib/pick.sh), or while the pinned commit's install is not there. Set at the turn's start
+# (turnopen()), and again by a pick of the turn that finds the code stale (turnpicks(), lib/pick.sh): that turn then
+# picks on, as the next one would (#2565).
+turndue() {
+  local p
+  due=''; if [ -n "$serve" ] && stale && ! relunder; then
+    if [ -n "$FOLLOW" ]; then due=$HERE/conveyor.sh
+    elif enginepin p 2>/dev/null && installed "$p" ro && machined "$VERSIONS/$p/conveyor/conveyor.sh"; then due=$VERSIONS/$p/conveyor/conveyor.sh; fi
+  fi; return 0
+}
 # The parts of a turn of the loop, called in order by run(), in run()'s own variables (the only locals of their own are
 # turnended()'s frozen and turnrestart()'s on): turnopen(), turnended(), turnside(), turncount(), turnrestart(),
 # turnask() and turnpick(). The turn's start, in run()'s own variables: the push that ended, the script a `serve`
@@ -407,11 +420,8 @@ turnopen() {
   stdbkeeps # the turn's readers, and the cards it starts, find the records kept until they change (lib/records.sh)
   pushended
   # The script a `serve` restarts on, once no push runs: the pinned commit's install, or the checkout's own (its
-  # new code); no push starts then, as the restart would wait for it (the new loop makes the push). None while a release run is under way (relwait(), lib/pick.sh). due: that script while a push still runs too, so the loop goes on picking until it restarts (fresh(), turnask()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
-  new='' due=''; if [ -n "$serve" ] && stale && ! relunder; then
-    if [ -n "$FOLLOW" ]; then due=$HERE/conveyor.sh
-    elif enginepin p 2>/dev/null && installed "$p" ro && machined "$VERSIONS/$p/conveyor/conveyor.sh"; then due=$VERSIONS/$p/conveyor/conveyor.sh; fi
-  fi; [ -n "$pusher" ] || { [ -n "$FOLLOW" ] && [ "$SECONDS" -lt "$RESTARTGAP" ]; } || new=$due
+  # new code); no push starts then, as the restart would wait for it (the new loop makes the push). due: that script while a push still runs too (turndue()). A loop from its checkout restarts only once this process has run RESTARTGAP seconds (lib/paths.sh; SECONDS starts again at each exec): till then it picks on, each card on the checkout's new code (cardon()), and pushes, so landings of engine code a few minutes apart make one restart, not one each.
+  new=''; turndue; [ -n "$pusher" ] || { [ -n "$FOLLOW" ] && [ "$SECONDS" -lt "$RESTARTGAP" ]; } || new=$due
   packturn
   [ -n "$nopack" ] || fullreap || : # a full test run's marker whose process is gone (fullreap(), lib/fulltest.sh)
   # The machine hold (mainred.sh machinehold(), issue 221), at every turn: while it stands, this turn picks no card. Said when it
@@ -687,7 +697,7 @@ turnpick() {
   [ -n "$picked" ] || [ "$nx" = none ] || [ "$building" -ge "$cap" ] || [ "$asking" != 1 ] || [ "${OVLTURN:-}" = 'done' ] || { turnmark overlap; LANESHELD=${lh#-} overlap "${issues:-}" "$([ "$left" != 0 ] || echo retried)" "$ctl" "$((cap - building))"; turnmark picks; issues=$OVL; [ -z "${OVLTURN+x}" ] || OVLTURN='done'; }
   [ -n "$picked" ] || [ "$nx" = none ] || [ "$building" -ge "$cap" ] || [ "${OVLN:-1}" -le 0 ] || { picked=$([ "$asking" = 1 ] && [ "$lh" != - ] && LANESHELD=$lh RELSEEN=${OVLREL--} LANESEEN=$(lanekey "${ctl:-null}") NOWSEEN=$(nowof "${ctl:-null}") fresh pick "$([ "$left" != 0 ] || echo retried)" "$pct" "${issues:-}" "${ctl:-null}") || { [ "$running" != 0 ] || [ -n "${!mine[*]}" ] || [ -n "$serve" ] || [ -n "$pusher" ] || { turnlog; exit 1; }; picked=''; }; [ -z "$picked" ] || ovl=1; }
   [ -n "$picked" ] || [ -z "$urgent" ] || [ -z "$lh" ] || [ "$lh" = - ] || { picked=$(ONLY=$urgent fresh pick retried "$pct" "${issues:-}" "${ctl:-null}") && [ "$picked" != wait ]; } || picked=''
-  [ "$picked" != stale ] || return 2 # the next turn says so, and picks again only while due is set (it may pick on its stale code: turnopen(), turncount())
+  [ "$picked" != stale ] || return 2 # the turn works out due and picks again when it is set (turnpicked(), lib/pick.sh); else the next turn says so, and picks again only while due is set (it may pick on its stale code: turnopen(), turncount())
   [ "$picked" != wait ] || { waits=1; picked=''; }
   [ -n "$picked" ] || return 1
   read -r c n again <<<"$picked"; [ -z "$ovl" ] || { [ "$n" = 0 ] || [ -z "${OVLN:-}" ] || OVLN=$((OVLN - 1)); { [ "$n" != 0 ] && [ "${OVLN:-1}" -gt 0 ]; } || [ "${OVLTURN:-}" != 'done' ] || { OVLTURN=${PICKTURN:+again}; OVLTURN=${OVLTURN:-open}; }; }
