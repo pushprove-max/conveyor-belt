@@ -365,6 +365,21 @@ t_sameorderfix() {
   w=$(cl 8) && [ -z "$w" ] && [ "$(jq .held "$CARDS/c8-8.claim")" = true ] || fail "#8 did not take a.txt once #7 landed, #9 waiting on it: $w"
 }
 
+# Bug it catches: claim() and orderfix() piped the card records into their readers, so a read of them that failed
+# read as no card picked: #8 then held a.txt that #7 holds (claim()), or joined an order fixed with no record of who
+# went first (orderfix()). Each fails with nothing written. #8 waits on #7 for a.txt.
+t_samerecfail() {
+  setup '[]'; sfclaim; sfcard 7 'echo seven >> a.txt'; sfcard 8 'echo eight >> a.txt'
+  [ -z "$(cl 7)" ] || fail "#7 waited with no other claim"
+  ( stdb() { return 1; }; cl 8 > /dev/null ) && fail "#8's claim did not fail with a failed read of the card records"
+  [ ! -e "$CARDS/c8-8.claim" ] || fail "#8's claim was written with a failed read of the card records: $(cat "$CARDS/c8-8.claim")"
+  w=$(cl 8) && [ "$(jq -r .on <<<"$w")" = c7-7 ] || fail "#8 did not wait on #7 for a.txt: $w"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  fx_in 'cd "$R" || exit 9; stdb() { return 1; }; orderfix c7-7; echo "orderfix: $?"'
+  grep -qx 'orderfix: 1' "$T/$CASE/run.out" && [ "$(jq -r .after "$CARDS/c8-8.claim")" = null ] \
+    || fail "orderfix() with a failed read of the card records did not fail before it wrote #8's place: $(cat "$T/$CASE/run.out") $(jq -c . "$CARDS/c8-8.claim")"
+}
+
 # Bug (the owner, 2026-11-27: a ready card lands first): #7's Test step gave #8 a place in the order after #7, though
 # #8's tests had passed on its change and #7's had not, so #8 waited on #7 through #7's tests. #8 and #9 wait on #7
 # for a.txt; #8's tests pass in its wait. #7's Test step (the real cardtest()) gives #9 its place after #7 and none to
