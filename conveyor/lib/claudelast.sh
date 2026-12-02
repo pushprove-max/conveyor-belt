@@ -59,6 +59,15 @@ cxthread() { # <events file>
 }
 # The session file Codex keeps for thread <id> under its home; nothing when there is none.
 cxroll() { [[ ${1:-} =~ ^[0-9A-Za-z-]+$ ]] && find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$1.jsonl" -print -quit 2>/dev/null; } # <thread id>
+# The running total of the last token count in Codex session file <file> (its total_token_usage, one JSON object);
+# nothing when it has none.
+cxtotal() { grep '"token_count"' "$1" 2>/dev/null | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null; } # <file>
+# The usage of a resumed Codex try from its session file's running total <now>, less <before>, the total its thread
+# held as the try began: nothing when no count came since (the earlier try's own total is not this try's).
+cxsince() { # <now> <before>
+  [ -n "$1" ] || return 0; [ -n "$2" ] || { printf '%s\n' "$1"; return 0; }
+  jq -cn --argjson r "$1" --argjson b "$2" 'if $r == $b then empty else $r | with_entries(if (.value | type) == "number" then .value -= (($b[.key] | numbers) // 0) else . end) end' 2>/dev/null
+}
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>
