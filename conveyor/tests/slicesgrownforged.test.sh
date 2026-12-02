@@ -198,7 +198,7 @@ t_slicesgrownnoplanrenamed() {
 # its slices was recorded (replaces with no slices). Bug caught (review): with no plan, c8 named each file c7 named,
 # src/s2.sh too, as handed to #100102, so c9 filed the slice for src/s2.sh (#100104) with no hold. c8 holds #100102 and
 # hands only the src/s1.sh it lists; c9 holds #100104, and #100103, filed in place of the held #100102.
-t_slicesgrownnoplanpart() {
+noplanpart() {
   grownagain "$(jq -c '.slices = [.slices[0] + {files: ["src/s1.sh"]}, .slices[0] + {title: "two", files: ["src/s2.sh"]}]' <<<"$GROWN")" \
     'locked control hold 100101 > /dev/null || exit 8; killatfile 2; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh","src/s2.sh"]'
   [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102]' ] \
@@ -210,7 +210,22 @@ t_slicesgrownnoplanpart() {
   [ "$RC" = 0 ] && [ "$(st 'select(.card == "c8" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100102]}]' ] \
     && [ "$(jq -c '.held | index(100102) != null' "$ST/control.json")" = true ] && grep -qF 'held #100102: the records cannot show' "$T/$CASE/run.out" \
     || fail "splitcheck c8 7, c7's start line holding no plan and only #100102 (src/s1.sh) filed, did not hold #100102 and hand it src/s1.sh alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+t_slicesgrownnoplanpart() {
+  noplanpart
   fx_in 'session() { echo "{}"; }; checked() { :; }; growcheck c9 7 "$FXWT" "$(big 7)" brief'
   [ "$RC" = 2 ] && [ "$(grownwhy)" = '["split",[100103,100104],[100102],"the tests apart"]' ] && [ "$(jq -c '.held | [index(100103) != null, index(100104) != null]' "$ST/control.json")" = '[true,true]' ] \
     || fail "growcheck c9 7 did not hold #100104, filed for src/s2.sh of the held #100101, and #100103, in place of the held #100102 (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# As in t_slicesgrownnoplanpart, c8 holds #100102 and hands it src/s1.sh; the owner releases #100102, and c8 stops
+# before it files the slice for src/s2.sh. Bug caught (review): c9 found c7 through src/s2.sh, still to be handed, and
+# held #100102 again, though the owner released it and it lists only the src/s1.sh already handed. c9 leaves it released.
+t_slicesgrownnoplanrelease() {
+  noplanpart
+  loop control release 100102 >/dev/null 2>&1 && [ "$(jq -c '.held | index(100102)' "$ST/control.json")" = null ] || fail "control release 100102 was refused"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100102)' "$ST/control.json")" = null ] && [ "$(st 'select(.card == "c9" and .handed) | .card')" = '' ] \
+    && ! grep -qF 'held #100102' "$T/$CASE/run.out" \
+    || fail "splitcheck c9 7, after the owner released #100102 (src/s1.sh, handed by c8), held it again (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
