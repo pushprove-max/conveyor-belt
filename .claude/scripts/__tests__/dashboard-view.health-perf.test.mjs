@@ -86,6 +86,23 @@ test('Health Performance: on 1 hour, 24 hours and 7 days the AI, cache and hook 
   }
 });
 
+// Bug: the series sends a step for any reading, so with AI and cache readings in steps 1 and 3 and hook timings in
+// steps 2 and 4, each sparkline got two numbers with a gap between them, lifted the pen at the gap and drew two moves
+// and no line. A step with no reading of a tile's metric is left out of that tile's sparkline.
+test('Health Performance: on 1 hour, sparklines whose readings fall in alternating steps still draw a line', async () => {
+  const ai = (t, tok, hit) => ({ t, ai: { claude: { sessions: 1, outputTokPerSec: tok, cacheHitPct: hit } }, pipeline: {} });
+  const hook = (t, ms) => ({ t, ai: {}, pipeline: { hookMs: ms } });
+  const series = { stepSec: 60, points: [ai(60, 40, 80), hook(120, 20), ai(180, 45, 90), hook(240, 30)] };
+  const w = page({ 'perf?range=5m': reply(PERF('5m')), 'perf?range=1h': reply(PERF('1h', { series })) });
+  await click(tab(w, 'Health', 'Performance'));
+  await click(tab(w, 'Time range', '1 hour'));
+  for (const [key, vals] of [['ai', '40, 45'], ['cache', '80, 90'], ['slots', '20, 30']]) {
+    const svg = tile(w, key).querySelector('svg.spark'), d = svg.querySelector('path.spark-line')?.getAttribute('d') || '';
+    assert.match(d, /^M[\d.]+ [\d.]+L[\d.]+ [\d.]+$/, `the ${key} sparkline of readings ${vals} draws one segment, not two moves: d="${d}"`);
+    assert.match(svg.getAttribute('aria-label'), new RegExp(`: ${vals}$`), `the ${key} sparkline names its readings ${vals}`);
+  }
+});
+
 // Bugs: Live read on after the owner left the tab, paused, or hid the page (a read already waiting ran all the same),
 // or did not start again when they came back; Live waited 2.5 s after each reply, so with the 1 s host sample the
 // reads were 3.5 s apart.
