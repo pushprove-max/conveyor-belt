@@ -517,3 +517,38 @@ t_codexjudgeold() {
   schemacheck 'askmodel <folder> 60 low "" question <a schema>, on a Codex with no --output-schema' '' no
   grep -qF '"decisions"' "$T/$CASE/run.out" || fail "askmodel with a schema on a Codex with no --output-schema gave no answer: $(cat "$T/$CASE/run.out")"
 }
+
+# The Codex outputs a cacheHit case reads, in folder <dir>: two, two completed turns (3000 input, 2000 of them cache
+# reads); nocache, a turn with no cache reads; zero, a turn with no input; none, no event. CXRUN: a running total of
+# the session file, taken when no turn completed (stopped() and codexreview() pass it as $run).
+CXRUN='{"input_tokens":400,"cached_input_tokens":100,"output_tokens":3}'
+cxhitfiles() { # <dir>
+  local u='{"type":"turn.completed","usage":{"input_tokens":%s,"cached_input_tokens":%s,"output_tokens":5}}\n'
+  # shellcheck disable=SC2059 # $u is the format, one usage line
+  mkdir -p "$1" && printf "$u$u" 1000 600 2000 1400 > "$1/two" && printf "$u" 500 0 > "$1/nocache" \
+    && printf "$u" 0 0 > "$1/zero" && : > "$1/none" || fail "the Codex outputs could not be written in $1"
+}
+# Bug (#2164): a Codex build's record held no stats.cacheHit (codexread.jq), so the Board and metrics showed its
+# prompt-cache share as unknown. It is the cache reads over all input, to 3 places, summed over the turns, read from
+# the running total when no turn completed, and null with no input or no usage; tokens and usage stay as they were.
+t_codexcachehit() {
+  local d=$T/$CASE/out f got=''; cxhitfiles "$d"
+  for f in two nocache zero none; do
+    got+="$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null -f "$SRC/jq/codexread.jq" "$d/$f" | jq -c .stats.cacheHit) "
+  done
+  got+=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$CXRUN" -f "$SRC/jq/codexread.jq" "$d/none" | jq -c .stats.cacheHit)
+  [ "$got" = '0.667 0 null null 0.25' ] \
+    || fail "codexread.jq on two, nocache, zero and none (\$run null), then none with \$run $CXRUN: stats.cacheHit $got, not 0.667 0 null null 0.25"
+  got=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null -f "$SRC/jq/codexread.jq" "$d/two" | jq -c '[.tokens, .usage]')
+  [ "$got" = '[{"codex":1010},{"input":1000,"write":0,"write1h":0,"read":2000,"output":10}]' ] \
+    || fail "codexread.jq on two: its tokens and usage changed: $got"
+}
+# Bug (#2164): a Codex review's record held no stats.cacheHit (REVIEWREAD, lib/session.sh), as a Codex build's did not.
+# The same share as codexread.jq's; a review with no usage still gives no record (none).
+t_codexcachehitreview() {
+  setup '[]'; cxhitfiles "$T/$CASE/out"
+  fx_in 'cxhit() { jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$1" "$REVIEWREAD" "$2" | jq -c .stats.cacheHit; }
+    for f in two nocache zero none; do x=$(cxhit null "$T/$CASE/out/$f"); printf "%s " "${x:-none}"; done; cxhit "$CXRUN" "$T/$CASE/out/none"'
+  [ "$(cat "$T/$CASE/run.out")" = '0.667 0 null none 0.25' ] \
+    || fail "REVIEWREAD on two, nocache, zero and none (\$run null), then none with \$run $CXRUN: stats.cacheHit $(cat "$T/$CASE/run.out"), not 0.667 0 null none 0.25"
+}

@@ -292,14 +292,14 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 OPENCODEREAD=$(<"$HERE/jq/opencoderead.jq")
 CODEXREAD=$(<"$HERE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
-# total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning). Nothing when no usage is there.
+# total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning), and cacheHit, the share of input read from the cache (null when no input). Nothing when no usage is there.
 REVIEWREAD='[inputs | fromjson? // empty] as $all
   | ([$all[] | select(.type == "item.completed") | .item.type // "item"]) as $it
   | ($all | map(select(.type == "turn.completed") | .usage | objects)) as $t
   | (if ($t | length) > 0 then $t elif $run != null then [$run] else [] end)
   | {input: (map((.input_tokens // 0) - (.cached_input_tokens // 0)) | add), read: (map(.cached_input_tokens // 0) | add), output: (map(.output_tokens // 0) | add)}
-  | select(.input != null) | {tokens: {codex: (.input + .output)}, usage: ., model: $m, effort: $e, sec: $s,
-    stats: {turns: ($t | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}}'
+  | select(.input != null) | {tokens: {codex: (.input + .output)}, usage: ., model: $m, effort: $e, sec: $s, stats: {cacheHit: (if (.input + .read) > 0 then .read / (.input + .read) * 1000 | round / 1000 else null end),
+    turns: ($t | length), tools: ($it | map(select(IN("agent_message", "reasoning", "item") | not)) | group_by(.) | map({key: .[0], value: length}) | from_entries)}}'
 # What an OpenCode run's events (opencode run --format json) say of it, always one object: the usage each step reports
 # when it ends (step_finish: input, output, reasoning, cache read and write, each apart from the others, and cost, the
 # dollars OpenCode prices them at), summed. usage is {input, write, read, output, cost}, reasoning counted as output, as
