@@ -582,15 +582,15 @@ recmain() {
 }
 # blocked_now: the blocked cards of each record named on stdin (a repo a line), as `conveyor.sh health` reads them now,
 # as one JSON object, {<repo>: [{ref, card, since, why}]}, the $now that FRESH reads. A record whose health does
-# not read, or gives no blocked list, is not in it. With the argument "both" it gives {blocked: <that object>, waiting:
-# <the same for the cards health holds waiting for the owner's yes>} from the one health read of each record.
+# not read, or gives no blocked list, is not in it. Its blocked cards are followed by health's asks (the cards that wait on the decision their build
+# session asked; none from an older engine's health), why "asks: <the question, its first 200 characters>". With the argument "both" it gives {blocked: <that object>, waiting: <the same for the cards health holds waiting for the owner's yes>} from the one health read of each record.
 blocked_now() {
   local repo main now='{}' wnow='{}' h n
   while IFS= read -r repo; do
     [ -n "$repo" ] || continue
     main=$(recmain "$repo") && h=$(ASK_LIMIT=10 ask "$repo" "$main" health 2>/dev/null) || continue
-    n=$(jq -ce --arg r "$repo" --argjson h "$h" '($h | objects | .blocked | arrays) as $b
-        | .[$r] = [$b[] | objects | {ref: ((.name | strings) // "#\(.issue)"), card, since, why: (.reason | tostring | gsub("\\s+"; " ") | .[0:240])}]' <<<"$now" 2>/dev/null) \
+    n=$(jq -ce --arg r "$repo" --argjson h "$h" 'def ref: (.name | strings) // "#\(.issue)"; ($h | objects | .blocked | arrays) as $b
+        | .[$r] = [($b[] | objects | {ref: ref, card, since, why: (.reason | tostring | gsub("\\s+"; " ") | .[0:240])}), (($h.asks | arrays) // [] | .[] | objects | {ref: ref, card, since, why: ("asks: " + (.question | strings | gsub("\\s+"; " ") | .[0:200]))})]' <<<"$now" 2>/dev/null) \
       && now=$n
     n=$(jq -ce --arg r "$repo" --argjson h "$h" '($h | objects | .waiting | arrays) as $b
         | .[$r] = [$b[] | objects | {ref: ((.name | strings) // "#\(.issue)"), card, since, why: (.reason | tostring | gsub("\\s+"; " ") | .[0:240])}]' <<<"$wnow" 2>/dev/null) \
@@ -652,7 +652,7 @@ pending_fresh() {
   done
 }
 # The wake (raw text) without the blocked cards $now (each repo's blocked cards, of the repos read: ref, since and the
-# reason as the watcher's line gives it) no longer holds, and without the cards named as needing the owner's yes that
+# reason as the watcher's line gives it; an asks entry of blocked_now is no blocked card) no longer holds, and without the cards named as needing the owner's yes that
 # $wnow (the same of the cards health holds waiting) no longer holds. A blocked line's reason is health's whole, but for the time of an
 # older snapshot the watcher may put after it (watch-conveyor.sh $asof) and the note of a review-retry that failed
 # after that (reviewretry), or of one that left the card for the owner (rrheld): an old reason with a note that the new one has not is another block. A needs-the-yes line's
@@ -672,7 +672,7 @@ FRESH='def yes: "needs the owner'\''s yes";
   def card: line
   | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
   | (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
-  | select($cur[$c.r] != null and (any($cur[$c.r][]; . as $i | $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
+  | select($cur[$c.r] != null and (any($cur[$c.r][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
       and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\\s\\S]*$"; "")
         | sub(" \\(as of [0-9]{2}:[0-9]{2}Z\\)$"; "") end) == $i.why)) | not));
   split("\n") | (if .[-1] == "" then .[:-1] else . end) as $l

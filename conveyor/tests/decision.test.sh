@@ -131,6 +131,22 @@ t_decisionsnap() {
     || fail "the steps of the cards the kept snapshot adds to its belt: #1 that waits on its decision, #2 answered: $s"
 }
 
+# Bug it catches (#2541): health listed no card that waits on its decision, so the Foreman's turn-end check, which
+# reads health (foreman/lib.sh blocked_now), never named one. #1 waits on its decision; #2 was answered (a build start
+# line after its decision line); #3 was shut while it waited. health's asks lists #1 alone, with its question and the
+# time it asked.
+t_decisionhealth() {
+  local h
+  setup "$(jq -cs . <(issue 1 2026-11-01) <(issue 2 2026-11-01) <(issue 3 2026-11-01))"
+  jq -cn --argjson q "$ASKJSON" '({issue: 1, card: "c20261117T100000-r-1", step: "decision", decision: $q, time: "2026-11-17T10:01:00Z"},
+      {issue: 2, card: "c20261117T100000-r-2", step: "decision", decision: $q}, {issue: 2, card: "c20261117T100000-r-2", step: "start", of: "build"},
+      {issue: 3, card: "c20261117T100000-r-3", step: "decision", decision: $q}, {issue: 3, card: "c20261117T100000-r-3", step: "closed", reason: "shut by the owner"})
+    | {card} + {time: "2026-11-17T10:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r", title: "t"} + .' >> "$ST/cards.jsonl"
+  h=$(loop health | jq -c .asks)
+  [ "$h" = '[{"card":"c20261117T100000-r-1","issue":1,"question":"Which line goes in a.txt?","since":"2026-11-17T10:01:00Z"}]' ] \
+    || fail "health's asks of #1 waiting on its decision, #2 answered and #3 shut while it waited: $h"
+}
+
 # Bug it catches: a session could ask without end, holding its slot. Each answer resumes the session, which asks
 # again: the first two are asked, and the third request blocks the card with the reason "asked more than 2 decisions".
 t_decisionthird() {

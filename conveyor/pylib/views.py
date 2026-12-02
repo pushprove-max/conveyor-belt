@@ -241,6 +241,9 @@ def healthmore(rec):
         return {"replaces": rec.replaces}
     if step == "start" and got(rec.plan) is not None:
         return {"plan": True}
+    if step == "decision":
+        d = got(rec.decision)
+        return {"decision": {"question": d.get("question")} if isinstance(d, dict) else None}
     if step == "lint":
         cs = rowsview.each(g(got(rec.lint), "commands"), optional=True)
         return {"skipped": any(isinstance(r, str) and r.startswith("skipped") for r in (g(c, "result") for c in cs))}

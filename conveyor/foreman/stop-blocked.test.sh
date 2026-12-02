@@ -445,7 +445,53 @@ out=$(stop "$(say "$l")")
 { refused "$out" && grep -qF "plugin's own repository" <<<"$out"; } || fail "reply [$l] in the plugin's own repository: the stop was not refused as unfiled: $out"
 }
 
-cases=(idle act fake ask first fork same solo paste unrep unrepdown unrep70 other down prev moved recmain pushline picked filedwords)
+# A card that waits on the decision its build session asked the owner (health's asks): alpha's #7 (card a7) asked at
+# $SINCE, #8 (card a8) 119 s and #9 (card a9) 120 s before the clock each stop reads (CONVEYOR_NOW, pinned, so the cards
+# do not age while the case runs). The wake names #7 "not yet reported: blocked" with no card id, as before a7 was the
+# card of #7. Idle is refused naming a7 and a9 as asking, not a8 (under 2 minutes) and not #7 as blocked; a question
+# naming a7 and a9 lets the stop pass. On the next turn neither a standing act whose text names a7 (an act on another
+# card) nor the owner's ruling on a question naming a7 and a9 that the owner voided clears it, while that ruling not
+# voided does; once the cards leave their decision step (health lists no asks), Idle passes with no act. Bugs caught
+# (#2541): the check named only blocked cards, so a card that asked the owner waited unseen for an hour while the
+# Foreman replied Idle; the 2-minute cutoff, to the second (a8 and a9 bracket it); a standing act that only mentions
+# the card cleared it while the owner's answer did not; a voided ruling still answered the card; and an asks entry of
+# #7 must not keep a blocked line of #7 that health no longer holds blocked.
+t_asks() {
+local WAKE=$'Conveyor: alpha: blocked: #7\nalpha: not yet reported: blocked #7'
+fixture asks '{}'
+local now y z u out r q='Cards a7 and a9 ask: which line goes in a.txt?'
+now=$(date +%s)
+y=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((now - 119)))
+z=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' $((now - 120)))
+u=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$now")
+jq -cn --arg s "$SINCE" --arg y "$y" --arg z "$z" '{blocked: [], asks: [{card: "a7", issue: 7, question: "Which line\n goes in a.txt?", since: $s},
+  {card: "a8", issue: 8, question: "Which one?", since: $y}, {card: "a9", issue: 9, question: "Which two?", since: $z}]}' > "$T/health-alpha" || exit 1
+export CONVEYOR_NOW=$now
+out=$(stop "$(say Idle)")
+{ refused "$out" && grep -qF 'alpha: not yet reported: asks #7 (card a7)' <<<"$out" && grep -qF 'alpha: not yet reported: asks #9 (card a9)' <<<"$out" \
+  && ! grep -qF '(card a8)' <<<"$out" && ! grep -qF 'not yet reported: blocked' <<<"$out"; } \
+  || fail "wake [$WAKE], health asks a7 (since $SINCE), a8 (since $y) and a9 (since $z), reply Idle: the stop was not refused naming a7 and a9 alone as asking: $out"
+out=$(again "$out" "$(ask "$q")"$'\n'"$(say Idle)")
+[ -z "$out" ] || fail "wake [$WAKE], refused once, then question [$q], reply Idle: the stop was refused: $out"
+jq -cn --arg u "$u" '{id: "r-a", utc: $u, source: "standing", kind: "fixed-block", question: null, answer: "retried a5, which a7 waits on", pick: "standing"}' \
+  > "$FD/rulings.jsonl" || exit 1
+out=$(stop "$(say Idle)")
+{ refused "$out" && grep -qF '(card a7)' <<<"$out"; } \
+  || fail "wake [$WAKE], only a standing act [retried a5, which a7 waits on] logged since a7 asked, reply Idle: the stop was not refused naming a7: $out"
+r=$(jq -cn --arg u "$u" --arg q "$q" '{id: "r-b", utc: $u, source: "ask", header: "a.txt", question: $q, answer: "Option 2", pick: "option"}') || exit 1
+jq -c '. + {void: true}' <<<"$r" >> "$FD/rulings.jsonl" || exit 1
+out=$(stop "$(say Idle)")
+{ refused "$out" && grep -qF '(card a7)' <<<"$out" && grep -qF '(card a9)' <<<"$out"; } \
+  || fail "wake [$WAKE], the owner's ruling [Option 2] on question [$q] logged since a7 and a9 asked but voided, reply Idle: the stop was not refused naming a7 and a9: $out"
+printf '%s\n' "$r" >> "$FD/rulings.jsonl" || exit 1
+out=$(stop "$(say Idle)")
+[ -z "$out" ] || fail "wake [$WAKE], the owner's ruling [Option 2] on question [$q] logged since a7 and a9 asked, reply Idle: the stop was refused: $out"
+: > "$FD/rulings.jsonl" && echo '{"blocked": [], "asks": []}' > "$T/health-alpha" || exit 1
+out=$(stop "$(say Idle)")
+[ -z "$out" ] || fail "wake [$WAKE], a7 and a9 out of their decision step (health asks []), reply Idle: the stop was refused: $out"
+}
+
+cases=(idle act fake ask first fork same solo paste unrep unrepdown unrep70 other down prev moved recmain pushline picked filedwords asks)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

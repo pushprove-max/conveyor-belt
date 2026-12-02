@@ -35,7 +35,10 @@
 #   unreported) is refused at every stop until, for each such card, an act naming it was logged since it blocked (`auto act`, read back from the ruling
 #   log), the turn asked the owner about it (AskUserQuestion), or its record no longer holds it blocked (retried, shut,
 #   landed): a reply ("Idle", or a plan to act later) alone is not that. So is any turn, whatever opened it, while
-#   `foreman status` names a card of this Foreman's projects "not yet reported: blocked".
+#   `foreman status` names a card of this Foreman's projects "not yet reported: blocked", and while a card of them has
+#   waited 2 minutes or more on the decision its build session asked the owner ("not yet reported: asks"), until it
+#   leaves that step, the turn asks the owner about it, or the owner's live answer (a ruling not void) to a question naming
+#   it was logged since it asked (a standing act does not count).
 # Each refused stop is noted in $FD/refused-stops (lib.sh refused_put), which waiter.sh reads.
 set -uo pipefail
 INPUT=$(cat)
@@ -410,6 +413,11 @@ fi
 # turn: one health lists blocked for two of the watcher's polls (2 x 60 s) or more that no wake was put for (its key is
 # not in conveyor-reported.txt), or that a wake still pending, or one relayed at a stop a hook refused, names. Bug (issue
 # 1657): the status named such a card while the Foreman replied "Idle", so the owner was never asked.
+# So is a card health lists in its asks (blocked_now's entries whose why starts "asks: ") for 2 minutes or more, named
+# "not yet reported: asks <ref> (card <id>)" whatever the watcher reported: no wake names such a card, so it waited
+# unseen until the owner looked at the Board. Only the owner's answer clears it: this turn's AskUserQuestion that names
+# it, or an owner's ruling (source "ask", not void: OWN below) since it asked whose question names it; a standing act does not.
+# Its age is read on the clock filing_now gives (CONVEYOR_NOW when set).
 # A record whose health does not read (its build host down) gives the blocked cards of the watcher's kept snapshot, as
 # `foreman status` then lists them (lib.sh keptblocked). Only health read now (NOWH) tells FRESH below that a card is no
 # longer blocked: a kept snapshot is older than the wake, and a card blocked after it is not in it. A pending line names
@@ -421,14 +429,15 @@ if MINE_R=$(mine 2>/dev/null | cut -f1) && [ -n "$MINE_R" ]; then
   NOWALL=$(keptblocked "$NOWH" <<<"$MINE_R" | jq -c --argjson b "$NOWH" '. + $b' 2>/dev/null) || NOWALL=$NOWH
   { read -r k < "$FD/sent-stop"; } 2>/dev/null
   [ -z "$k" ] || ! grep -qxF -- "$k" "$REFUSED" 2>/dev/null || PEND+=$'\n'$(cat "$PENDING"/*.wake.sent-* 2>/dev/null)
-  t=$(jq -rn --argjson b "$NOWALL" --argjson now "$(date +%s)" --arg seen "$(cat "$FD/conveyor-reported.txt" 2>/dev/null)" --arg pend "$PEND" --arg left "$LEFT" '
+  t=$(jq -rn --argjson b "$NOWALL" --argjson now "$(filing_now)" --arg seen "$(cat "$FD/conveyor-reported.txt" 2>/dev/null)" --arg pend "$PEND" --arg left "$LEFT" '
     ($seen | split("\n")) as $seen | ($left | split("\n") | map(select(. != ""))) as $l | ($pend | split("\n")) as $pend
     | $l[], ([$b | to_entries[] | .key as $r | .value[] | objects | select($now - (.since | strings | fromdate? // $now) >= 120) | . as $i
-      | "\($r): not yet reported: blocked \($i.ref)" as $nr
+      | if (($i.why | strings) // "" | startswith("asks: ")) then "\($r): not yet reported: asks \($i.ref) (card \($i.card))" else
+      "\($r): not yet reported: blocked \($i.ref)" as $nr
       | ($i.ref | test("^#[0-9]+$")) as $byissue
       | select(("\($r)/blocked:\($i.card)" | IN($seen[]) | not) or any($pend[]; ($byissue and (startswith("\($r): \($i.ref) is blocked since \($i.since):") or . == $nr))
         or startswith("\($r): \($i.ref) (card \($i.card)) is blocked since \($i.since):") or . == "\($nr) (card \($i.card))"))
-      | "\($r): not yet reported: blocked \($i.ref) (card \($i.card))" | select(IN($l[]) | not)] | unique[])' 2>/dev/null) && LEFT=$t
+      | "\($r): not yet reported: blocked \($i.ref) (card \($i.card))" end | select(IN($l[]) | not)] | unique[])' 2>/dev/null) && LEFT=$t
 fi
 if [ -n "$LEFT" ]; then
   now=${NOWH:-$(cut -d: -f1 <<<"$LEFT" | sort -u | blocked_now)}
@@ -447,13 +456,20 @@ if [ -n "$LEFT" ]; then
         or ($g != "" and test("(?:^|[^A-Za-z0-9._/-]|://[A-Za-z0-9.-]+/)" + ($g | esc) + "(?:#|/issues/)" + $n + "(?![0-9])"; "i")))))'
   # This Foreman's own ruling log, read once: rows of an act (lib.sh ACTROW), {utc, answer}.
   MINE=$(jq -cRs '[split("\n")[] | fromjson? | objects | '"$ACTROW"' | {utc, answer}]' "$FD/rulings.jsonl" 2>/dev/null) || MINE='[]'
+  # And its owner's live rulings, {utc, answer: the question}: the only rows that answer a card that asks the owner.
+  # A row of the owner's answer to a picker (.claude/hooks/ruling-log.sh, source "ask") with an answer given, a question
+  # as text, and no void mark of any value (as ruling-cite-gate.sh ruling_id_ok reads one): a ruling the owner withdrew
+  # answers nothing. A standing act is the Foreman's own step, not the owner's answer, and its text can name any card.
+  OWN=$(jq -cRs '[split("\n")[] | fromjson? | objects
+    | select(.source == "ask" and (.void | not) and (.answer | type == "string" and . != "") and (.question | type == "string"))
+    | {utc, answer: .question}]' "$FD/rulings.jsonl" 2>/dev/null) || OWN='[]'
   declare -A ACTS=() SLUG=()
   # The wake's time, as a ruling row's utc: the time an act counts from when health gives no block time.
   WT=$(p_mtimes "$FD/last-wake.txt" | jq -Rr 'split(" ")[0] | tonumber | todate' 2>/dev/null) || WT=''
   KEEP=''
   while IFS= read -r l; do
-    [[ $l =~ ^([A-Za-z0-9._-]+):\ not\ yet\ reported:\ blocked\ (.+)$ ]] || continue
-    r=${BASH_REMATCH[1]} ref=${BASH_REMATCH[2]} c='' n='' since='' hc=''
+    [[ $l =~ ^([A-Za-z0-9._-]+):\ not\ yet\ reported:\ (blocked|asks)\ (.+)$ ]] || continue
+    r=${BASH_REMATCH[1]} kind=${BASH_REMATCH[2]} ref=${BASH_REMATCH[3]} c='' n='' since='' hc=''
     [[ $ref =~ ^(.+)\ \(card\ ([A-Za-z0-9._-]+)\)$ ]] && ref=${BASH_REMATCH[1]} c=${BASH_REMATCH[2]}
     # Only a line that names the card by its issue gives one: a named card's issue (a follow-up's) is its parent's.
     [[ $ref =~ ^#([0-9]+)$ ]] && n=${BASH_REMATCH[1]}
@@ -474,14 +490,18 @@ if [ -n "$LEFT" ]; then
     c=${c:-${hc:-}}
     a=(--arg c "$c" --arg r "$r" --arg n "$n" --arg g "${SLUG[$r]:-}")
     jq -e "${a[@]}" "$NAMES" <<<"$ASKS" > /dev/null 2>&1 && continue
-    if [ -n "${since:-}" ]; then
+    if [ "$kind" = asks ]; then
+      [ -z "${since:-}" ] || ! jq -e "${a[@]}" --arg s "$since" "[.[] | select((.utc | strings) >= \$s) | .answer] | $NAMES" <<<"$OWN" > /dev/null 2>&1 || continue
+    elif [ -n "${since:-}" ]; then
       [ -n "${ACTS[$r]+x}" ] || { m=$(recmain "$r") && ACTS[$r]=$(hostacts "$m" 2>/dev/null | jq -cs .); } || ACTS[$r]='[]'
       jq -e "${a[@]}" --arg s "$since" -s "[add[] | select((.utc | strings) >= \$s) | .answer] | $NAMES" <<<"$MINE${ACTS[$r]}" > /dev/null 2>&1 && continue
     fi
     KEEP+=$l$'\n'
   done <<<"$LEFT"
-  KEEP=${KEEP%$'\n'}
-  [ -z "$KEEP" ] || block "A blocked card is not yet reported: ${KEEP//$'\n'/; }. Before the turn ends, take a step on each one: retry or shut it, or take a standing kind and log it with \`auto act <kind> \"<what you did>\"\`, or ask the owner with AskUserQuestion. Name the card in the act or the question by its card id, or, for a card named here by its issue, by its project with its issue written together, as \`<project> #<n>\`. A plan to do it later is not a step."
+  KEEP=${KEEP%$'\n'} KB=$(grep -F ': not yet reported: blocked ' <<<"$KEEP") KA=$(grep -F ': not yet reported: asks ' <<<"$KEEP") t=''
+  [ -z "$KB" ] || t="A blocked card is not yet reported: ${KB//$'\n'/; }. Before the turn ends, take a step on each one: retry or shut it, or take a standing kind and log it with \`auto act <kind> \"<what you did>\"\`, or ask the owner with AskUserQuestion. Name the card in the act or the question by its card id, or, for a card named here by its issue, by its project with its issue written together, as \`<project> #<n>\`. A plan to do it later is not a step."
+  [ -z "$KA" ] || t+="${t:+ }A card that asks the owner a decision is not yet reported: ${KA//$'\n'/; }. Before the turn ends, ask the owner its question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card in the question by its card id."
+  [ -z "$t" ] || block "$t"
 fi
 MARK=$FD/reply-mark
 [ "$(cat "$MARK" 2>/dev/null)" != "$U" ] || exit 0
