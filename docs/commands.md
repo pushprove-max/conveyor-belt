@@ -369,7 +369,12 @@ Tests:
   refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
   takes the commit messages of the branch's tip now. When the branch is gone, the card's text takes no commit messages.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
-  stops that build ([The test map](configuration.md#the-test-map)).
+  stops that build. `testmap update` brings the map to the head of main. It maps again only the test files that
+  changed, or that cover a file that changed, since the commit of the map. For Python, the whole suite runs once. For
+  Go, all the test files of each package that holds one of these files run. When no test file must run again, it
+  writes the map at once and takes no test slot. It builds the whole map in place of an update, and tells you why,
+  when there is no map, when the map was made with another test command, when the commit of the map is not in the
+  history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up
   to 20 times, and records which changes the file caught. `serve` runs these checks by itself when no card is in
   its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).

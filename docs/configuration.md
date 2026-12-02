@@ -1290,6 +1290,34 @@ The files of that run stay in the folder `test-map.failed` in the state folder u
 run setup with `--test-map yes`, or run `conveyor.sh testmap build` again. When your language has no tool in the
 table, or the tool is not installed, the command tells you why. When `test.map` names a map that your project keeps itself, the command tells you that Conveyor does not make that map.
 
+To bring the map to the head of main without a whole build, run `conveyor.sh testmap update`. The update reads
+`git diff --name-status -M` from the `commit` of the map to `HEAD`. It runs again these test files: each test file
+that the diff adds, changes or renames to, and each test file that the map gives for a file that the diff changes,
+deletes or renames from. A change to `package.json`, a lockfile, `go.mod` or another manifest goes through the same
+diff. For Python, the suite runs once, and the update reads the coverage of only these test files. For Go, coverage
+is for each package, so the update runs again all the test files of each package that holds one of these files, or
+that holds a test file that the diff deletes. A test file that
+runs again gets its new rows. All other rows stay as they are. A file that the diff deletes or renames from leaves
+the map. The update sets `commit` to the head of main when the update started, and `made` to now. A change that
+lands on main while the update runs goes into the next update. The update keeps `built` and `seconds`, and it adds
+`updated`: `at` (when), `seconds` (how long the update took) and `ran` (how many test files ran again). A Node test
+file that imports `claude-code/testing` does not run, so `ran` does not count it. When no test
+file must run again, the update writes the map at once with `ran` 0, and takes no test slot. Otherwise the update
+runs as a build by hand does, and `.conveyor/test-map.build.json` gives `kind` as `update` (a build gives `build`).
+When an update fails, the map stays as it was, and the files of the run stay in `test-map.failed`. A test that reads
+a file that coverage does not see (a data file, a fixture or a script that it starts) does not run again when only
+that file changes. Its rows stay until the next whole build.
+
+The update builds the whole map in place of an update, and tells you why, in these cases:
+
+- There is no map.
+- The map was made with another test command than `test.command`.
+- The `commit` of the map is not in the history of main.
+- The language of your project is not the language of the map.
+
+When `test.map` is `off`, or names a map that your project keeps itself, the command does not update the map and
+tells you why.
+
 The map stays current in these ways:
 
 - The whole test on main (`test.main`) and the release check (`release-prep`) make the map again when the map is due.
