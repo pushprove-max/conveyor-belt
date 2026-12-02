@@ -23,15 +23,15 @@
   // A finding's level as a chip: P0 and P1 warn, P2 and P3 quiet.
   const levelChip = (p) => chip(p, p === 'P0' || p === 'P1' ? 'warn' : 'quiet');
   // The tags fill draws as chips (tagged): a session's [likely] or [uncertain] (conveyor/rules/card-core.md), in any
-  // case and at any place in a text, and a review finding's [P0] to [P3] and [E1] to [E9] marks in the run of marks
-  // that leads a sentence or a line (MARKS), after a label in capitals ("OUTSIDE: [P3]") too, other marks between
-  // them ("[P3][cleanup] [E3]"). A "[P1]" a proof quotes inside a sentence stays text, and so does other bracketed text.
-  const TAG = /\[(likely|uncertain)\]/gi, MARK = /\[(P[0-3]|E[1-9])\]/g;
+  // case and at any place in a text, and a review finding's [P0] to [P3] level and [E<n>] ID (E1, E2 and on, E10 too:
+  // donewhen.sh numbered()) in the run of marks that leads a sentence or a line (MARKS), after a label in capitals
+  // ("OUTSIDE: [P3]") too, other marks between them ("[P3][cleanup] [E3]"). A "[P1]" a proof quotes inside a sentence stays text, and so does other bracketed text.
+  const TAG = /\[(likely|uncertain)\]/gi, MARK = /\[(P[0-3]|E[1-9]\d*)\]/g;
   const MARKS = /(?:^|(?<=\n))[ \t]*(?:[A-Z]+:[ \t]*)?(?:\[[A-Za-z]+[0-9]*\][ \t]*)+/g;
   // A tag's chip, its word with no brackets. data-tag is the tag as written, which findingTitle reads back.
   function tagChip(t) {
     const w = t.toLowerCase(), c = t[0] === 'P' ? levelChip(t) : t[0] === 'E' ? chip(t, 'quiet') : chip(w[0].toUpperCase() + w.slice(1), w === 'likely' ? 'info' : 'warn');
-    if (t[0] !== 'P') c.title = t[0] === 'E' ? `Evidence level ${t.slice(1)}` : `Not verified by the session: ${w}`;
+    if (t[0] !== 'P') c.title = t[0] === 'E' ? `ID of the finding ${t}, kept from one review to the next` : `Not verified by the session: ${w}`;
     c.dataset.tag = t;
     return c;
   }

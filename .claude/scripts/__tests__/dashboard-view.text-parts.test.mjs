@@ -173,6 +173,18 @@ test('a card title that is a finding is its level chip, its sentence and its pla
   assert.ok(plain && plain.children.length === 0, `a title that is no finding stays text: ${plain && plain.textContent}`);
 });
 
+// Bug it catches: a card title with the tenth finding's ID ([E10], donewhen.sh numbered()) lost that ID, as MARK read
+// E1 to E9 only, and an ID chip's tooltip called the ID an evidence level.
+test('a card title with a finding ID of two digits keeps that ID as a chip that names it as an ID', () => {
+  const data = full(), cards = data.panels.belt.data.cards, title = '[P2] [E10] conveyor/lib/snapshot.sh:716 Claim. Proof: x';
+  cards[0].title = title;
+  const w = boot({ list: ['belt'] });
+  deliver(w, data);
+  const t = panel(w, 'belt').querySelector(`li[data-key="sample:${cards[0].card}"] .row-main > .title`);
+  assert.deepEqual(Array.from(t.querySelectorAll('.chip'), (c) => [c.textContent, c.title]),
+    [['P2', ''], ['E10', 'ID of the finding E10, kept from one review to the next']], `the chips of the title ${title}`);
+});
+
 // Bug it catches: a code span of more than 56 characters ran on inside its line and pushed the row wide; it is its
 // own code block (.finding-code), and one of 56 characters or fewer stays in the line.
 test('a code span of more than 56 characters in these parts is its own code block', () => {
@@ -198,12 +210,14 @@ test('fill draws [likely], [uncertain] and a leading [P<n>] and [E<n>] as chips,
     ['[uncertain] I did not run it.', [[['chip chip-warn', 'Uncertain', 'Not verified by the session: uncertain'], ' I did not run it.']]],
     ['[likely] I did not run it.', [[['chip chip-info', 'Likely', 'Not verified by the session: likely'], ' I did not run it.']]],
     ['It reads [Likely] the file, see lib/a.sh:3 [UNCERTAIN]', [['It reads ', ['chip chip-info', 'Likely', 'Not verified by the session: likely'], ' the file, see ', ['CODE', 'lib/a.sh:3'], ' ', ['chip chip-warn', 'Uncertain', 'Not verified by the session: uncertain']]]],
-    ['[P1] [E3] text', [[['chip chip-warn', 'P1'], ' ', ['chip chip-quiet', 'E3', 'Evidence level 3'], ' text']]],
-    ['[P2][E1] a. [P0] b', [[['chip chip-quiet', 'P2'], ['chip chip-quiet', 'E1', 'Evidence level 1'], ' a. '], [['chip chip-warn', 'P0'], ' b']]],
+    ['[P1] [E3] text', [[['chip chip-warn', 'P1'], ' ', ['chip chip-quiet', 'E3', 'ID of the finding E3, kept from one review to the next'], ' text']]],
+    ['[P2][E1] a. [P0] b', [[['chip chip-quiet', 'P2'], ['chip chip-quiet', 'E1', 'ID of the finding E1, kept from one review to the next'], ' a. '], [['chip chip-warn', 'P0'], ' b']]],
+    // Bug it catches: MARK read E1 to E9 only, so the tenth finding's [E10] (donewhen.sh numbered()) stayed bracketed text.
+    ['[P2] [E10] conveyor/lib/snapshot.sh:716 Claim. Proof: x', [[['chip chip-quiet', 'P2'], ' ', ['chip chip-quiet', 'E10', 'ID of the finding E10, kept from one review to the next'], ' ', ['CODE', 'conveyor/lib/snapshot.sh:716'], ' Claim. '], ['Proof: x']]],
     // A judge's OUTSIDE line, then a finding on its next line (the reviewer text conveyor/tests/donewhen.test.sh reads).
     ['OUTSIDE: [P3] lib/r.sh:4 the words\n[P1] no case', [['OUTSIDE: ', ['chip chip-quiet', 'P3'], ' ', ['CODE', 'lib/r.sh:4'], ' the words\n', ['chip chip-warn', 'P1'], ' no case']]],
     // A re-review's form: a kind mark between the level and the id (prompts.sh REREVIEW).
-    ['[P3][cleanup] [E3] text', [[['chip chip-quiet', 'P3'], '[cleanup] ', ['chip chip-quiet', 'E3', 'Evidence level 3'], ' text']]],
+    ['[P3][cleanup] [E3] text', [[['chip chip-quiet', 'P3'], '[cleanup] ', ['chip chip-quiet', 'E3', 'ID of the finding E3, kept from one review to the next'], ' text']]],
     ['[note] text', [['[note] text']]],
     ['[P4] [E0] [p1] text', [['[P4] [E0] [p1] text']]],
     ['it prints "a; [P1] b"', [['it prints "a; [P1] b"']]],
