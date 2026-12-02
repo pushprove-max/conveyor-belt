@@ -3,19 +3,19 @@
 // nodes and froze the page for over a second. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part's
 // three files).
 import assert from 'node:assert/strict';
-import { boot, deliver, act, cases, TA } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, act, cases, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp, rowOf } = TA;
 const N = 250, PAGE = 100, FAR = 't/f200.test.sh';
 const nameOf = (i) => `t/f${String(i).padStart(3, '0')}.test.sh`;
 // TA.snap()'s three timed files, then N files never run, which come after them in the snapshot's order: FAR, past the
-// first page, is the only one with an issue.
-function show() {
+// first page, is the only one with an issue. Given a page (was), the files come to it as its next snapshot.
+function show(was) {
   const d = snap(), files = d.panels.tests.data.tests.files, before = files.length;
   for (let i = 0; i < N; i += 1) files.push({ file: nameOf(i), runs: [], issue: nameOf(i) === FAR ? 7 : null, flaky: 0, slower: false });
-  const w = boot({ tab: 'tests' });
-  deliver(w, d);
+  const w = was || boot({ tab: 'tests' });
+  (was ? next : deliver)(w, d);
   return { w, all: before + N };
 }
 const names = (w) => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
@@ -46,12 +46,26 @@ test('Tests pages: a page of rows at first; search, filter, sort, Show more and 
   byFile(); byFile();  // Z to A
   assert.equal(names(w)[0], nameOf(N - 1), 'the sort puts the last file, past the page before, first');
   // Bug it guards: the Show more clicked left the page, and the focus with it; it goes to the first row added.
-  for (const k of [2, 3]) {
-    act(box(w), 'list-more').click();
-    assert.equal(names(w).length, Math.min(all, k * PAGE), 'Show more draws one page more');
-    assert.equal(w.document.activeElement.closest('.tests-row')?.dataset.file, names(w)[(k - 1) * PAGE], `the focus is on the first row added: ${w.document.activeElement.outerHTML.slice(0, 120)}`);
-  }
+  act(box(w), 'list-more').click();
+  assert.equal(names(w).length, 2 * PAGE, 'Show more draws one page more');
+  assert.equal(w.document.activeElement.closest('.tests-row')?.dataset.file, names(w)[PAGE], `the focus is on the first row added: ${w.document.activeElement.outerHTML.slice(0, 120)}`);
+  // Bug it guards: two Show more clicks drew every file first, so a Show all that did nothing still passed.
+  assert.ok(names(w).length < all && box(w).hidden === false, `rows are left for Show all: ${names(w).length} of ${all}`);
   act(box(w), 'list-all').click();
   assert.equal(names(w).length, all, 'Show all draws every row');
   assert.equal(box(w).hidden, true);
+});
+
+// Bug it guards: the table is drawn in place, which kept the first draw's Show more box, and its buttons acted on that
+// draw's files. With 3 files first and 253 after a refresh, Show more drew 103 rows, put the focus on row 4 and hid the box.
+test('Tests pages: Show more after a refresh adds a page of the new files', () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, snap());
+  assert.equal(box(w).hidden, true, 'three files: no Show more');
+  const { all } = show(w);
+  assert.equal(names(w).length, PAGE, 'the refresh draws the first page of the new files');
+  act(box(w), 'list-more').click();
+  assert.equal(names(w).length, 2 * PAGE, 'Show more draws one page more of the new files');
+  assert.equal(w.document.activeElement.closest('.tests-row')?.dataset.file, names(w)[PAGE], `the focus is on the first row added: ${w.document.activeElement.outerHTML.slice(0, 120)}`);
+  assert.equal(box(w).hidden, false, `Show more stays while files are left: ${names(w).length} of ${all}`);
 });
