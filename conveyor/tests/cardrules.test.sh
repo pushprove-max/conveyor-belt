@@ -165,6 +165,7 @@ SELFCHECK='- Before you end, read your staged change once as the reviewer will, 
 ODDDATA='- Paged, background or timed work gets timing cases; text the change cuts or converts gets limit and odd-data cases.'
 GATEREADER='- A fix to a reader that guards a gate or a check is an allowlist. It accepts only the shapes it fully understands and refuses every other one with an error that names the line. Never fix it by adding support for one more shape.'
 TESTKEPT='- Change an existing test only when the issue changes the behaviour it protects, or asks for that test to change or go. Never delete, skip or weaken one so that it passes.'
+MEMORYRULE='- Change `CLAUDE.md` or `AGENTS.md`, or a file they link, only to correct text that your change made wrong, or where the issue asks for that change. Never add to them for any other cause: each later session in the project reads them again.'
 DOCSRULE='- A change to what a user sees changes its page under `docs/`, or `README.md` or `conveyor/README.md`, in the same
   change.'
 # The build prompt cardopen() makes (cardprompt() with the rules of cardrules()), for a card of issue 7, to $T/$CASE/prompt.
@@ -238,6 +239,10 @@ t_selfchecknopack() {
   [ "$(promptholds "$SELFCHECK")" = 1 ] && [ "$(promptholds "$ODDDATA")" = 1 ] && [ "$(promptholds "$GATEREADER")" = 1 ] && [ "$(promptholds "$TESTKEPT")" = 1 ] \
     || fail "a pack with no card rules of its own does not get the self-check, the two review rules and the keep-existing-tests rule: $(cat "$T/$CASE/prompt")"
   ! grep -qF 'A change to what a user sees' "$T/$CASE/prompt" || fail "a pack with no card rules of its own gets this project's docs rule: $(grep -n 'what a user sees' "$T/$CASE/prompt")"
+  # Bug (#1981): no card rule named a project's memory files, so a card added lines to CLAUDE.md or AGENTS.md that
+  # every later session in that project read again. The core rules, which reach every project, limit such edits, and
+  # still let a card make any change to them that its issue asks for (a removal too, not only an addition).
+  [ "$(promptholds "$MEMORYRULE")" = 1 ] || fail "a pack with no card rules of its own does not get the memory-file rule once: $(grep -n 'AGENTS.md' "$T/$CASE/prompt")"
 }
 
 # Bug: a card session waited on one command for longer than its saved context lasts (five minutes of silence), so the
