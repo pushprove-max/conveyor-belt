@@ -396,6 +396,59 @@ EOF
   grep -qF '"decision":"deny"' <<<"$out" || fail "guard $T/$CASE/none.json (no such file) $w, given read_file {Path: a.txt}: not refused: $out"
 }
 
+# Bug: the builder guard checked a file tool's path for .agents/ as given, not where its links lead, so read_file of a
+# link to .agents/hooks.json was auto_approve, and a write through one reached the card's hooks as a write to another
+# file. A path that leads into .agents (a link to the file, to the folder, a dangling link, or a new file in a linked
+# folder) is refused; a link to another file in the worktree is not.
+# Bug: a `..` after a link (in the path, or in a link's target) was taken off as text before the link was followed
+# (resolve(), realpathSync), where the file system applies it to the link's target: d/../../.agents/hooks.json, with d
+# a link to sub/deep, is the hooks file, but was checked as a file beside the worktree. The same let a --readonly read
+# of e/../a.txt, with e a link to a folder outside, through as the worktree's a.txt.
+t_agyhookslink() {
+  local w=$T/$CASE/wt s=$T/$CASE/settings.json o=$T/$CASE/out c want out mode
+  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
+  mkdir -p "$w/.agents" "$w/sub/deep" "$o/deep" && echo '{}' > "$w/.agents/hooks.json" && echo a > "$w/a.txt" && echo '{}' > "$s" \
+    && ln -s .agents/hooks.json "$w/h.json" && ln -s "$w/.agents" "$w/ag" && ln -s ../.agents/new.json "$w/sub/new.json" \
+    && ln -s a.txt "$w/b.txt" && ln -s "$w/sub/deep" "$w/d" && ln -s d/../../.agents/hooks.json "$w/h2.json" \
+    && echo outside > "$o/a.txt" && ln -s "$o/deep" "$w/e" && ln -s e/../a.txt "$w/f.txt" \
+    && ln "$w/.agents/hooks.json" "$w/hl.json" && ln -s .AGENTS/hooks.json "$w/H.json" \
+    || fail "the worktree with its links was not made"
+  # Bug: the check compared names, so a hard link to the hooks file, or (on a volume that ignores case, as macOS's
+  # does) a link to .AGENTS/hooks.json, was not the hooks file to it. On a volume that keeps case, .AGENTS is another
+  # folder that does not exist, and the call is not one on the hooks file.
+  local upper='{"decision":"auto_approve"}'
+  [ -e "$w/.AGENTS" ] && upper='{"decision":"deny","reason":"conveyor: this call names .agents/'
+  while IFS=$'\t' read -r mode c want; do
+    [ "$mode" = builder ] && mode=$s
+    out=$(node "$SRC/agy/guard.mjs" "$mode" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
+    [[ $out == "$want"* ]] || fail "guard $mode $w, given {toolCall: $c}: answered $out, not $want"
+  done <<EOF
+builder	{"name": "read_file", "args": {"Path": "h2.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "read_file", "args": {"Path": "hl.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "edit_file", "args": {"Path": "hl.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "read_file", "args": {"Path": "H.json"}}	$upper
+builder	{"name": "read_file", "args": {"Path": "d/../../.agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+builder	{"name": "write_file", "args": {"Path": "d/../../.agents/hooks.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+--readonly	{"name": "read_file", "args": {"Path": "e/../a.txt"}}	{"decision":"deny","reason":"conveyor: this session reads only in
+--readonly	{"name": "read_file", "args": {"Path": "f.txt"}}	{"decision":"deny","reason":"conveyor: this session reads only in
+--readonly	{"name": "read_file", "args": {"Path": "b.txt"}}	{"decision":"auto_approve"}
+EOF
+  while IFS=$'\t' read -r c want; do
+    out=$(node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
+    [[ $out == "$want"* ]] || fail "guard $s $w, given {toolCall: $c}: answered $out, not $want"
+  done <<EOF
+{"name": "read_file", "args": {"Path": "h.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "view_file", "args": {"AbsolutePath": "$w/h.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "edit_file", "args": {"Path": "h.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "write_file", "args": {"Path": "ag/hooks.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "write_file", "args": {"Path": "ag/new/x.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "write_file", "args": {"Path": "sub/new.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "list_dir", "args": {"DirectoryPath": "ag"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "read_file", "args": {"Path": "b.txt"}}	{"decision":"auto_approve"}
+{"name": "write_file", "args": {"Path": "sub/c.txt", "Content": "x"}}	{"decision":"auto_approve"}
+EOF
+}
+
 # Bugs: an Antigravity judge with no effort ran at medium, where agy takes its own default for the model: the judge
 # the pack's models give (judgenow()), a per-card one with no effort to take (cardfit()), and the one Pick for me
 # (pickcall()) and the split check (splitcall()) ask.
