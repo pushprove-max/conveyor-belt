@@ -199,3 +199,25 @@ t_progressnone() {
   grep -qxF "conveyor: the pack's test.fileCommand runs no runner Conveyor has a reporter for (node:test, pytest, vitest, jest): cards show file or step progress only" <<<"$out" \
     || fail "setup did not say cards show file or step progress only: $out"
 }
+# Bug caught: cmdbare() cut an environment value at a quote inside its $(...), as in the NODE_OPTIONS prefix that
+# setup writes, or at a space in single quotes, so the runner after it was not read; and it must still keep a value
+# that does not close, an assignment with no command and an empty command as they are.
+t_progressbare() {
+  local c got want k
+  local -a in=(
+    'NODE_OPTIONS="${NODE_OPTIONS:-}$([[ ${NODE_OPTIONS:-} == *--test-reporter=* ]] || echo " --test-reporter=spec --test-reporter-destination=stdout") --test-reporter=\"$PWD/.conveyor/reporters/node-test.mjs\" --test-reporter-destination=stdout" npm test'
+    "  A=1 B='x y' C=\$(echo \"a b\") D=\"\$(f \")\" (g))\" E=a\\ b node --test"
+    'X="a\"b"   pytest -q'
+    'X="open node --test'
+    "X='open node --test"
+    'X=$(open node --test'
+    'X=1'
+    ''
+  )
+  local -a out=('npm test' 'node --test' 'pytest -q' 'X="open node --test' "X='open node --test" 'X=$(open node --test' 'X=1' '')
+  for k in "${!in[@]}"; do
+    c=${in[k]}; want=${out[k]}
+    got=$(. "$SRC/lib/setup.sh" || exit 9; cmdbare "$c") || fail "cmdbare on [$c] exited non-zero"
+    [ "$got" = "$want" ] || fail "cmdbare on [$c] gave [$got], not [$want]"
+  done
+}

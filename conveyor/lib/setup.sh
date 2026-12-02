@@ -695,11 +695,36 @@ timingscripts() {
   done
 }
 # A command, or a part of one, without the spaces and the `NAME=value` words at its start (an environment prefix,
-# such as progresswire() writes), so the runner and the package.json script it runs are read as without them.
+# such as progresswire() writes), so the runner and the package.json script it runs are read as without them. A value
+# is read as the shell reads a word (cmdword()), so quotes inside its $(...) do not end it; one that does not close,
+# or a word with no command after it, is kept.
 cmdbare() { # <command>
-  local s=${1#"${1%%[![:space:]]*}"} e='^[A-Za-z_][A-Za-z0-9_]*=("([^"\\]|\\.)*"|[^[:space:]"\\])*[[:space:]]+'
-  while [[ $s =~ $e ]]; do s=${s:${#BASH_REMATCH[0]}}; done
+  local s=${1#"${1%%[![:space:]]*}"} e
+  while [[ $s =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && e=$(cmdword "$s" "${#BASH_REMATCH[0]}") && [[ ${s:e:1} == [[:space:]] ]]; do
+    s=${s:e}; s=${s#"${s%%[![:space:]]*}"}
+  done
   printf '%s' "$s"
+}
+# cmdword <text> <start>: the index in <text> where the shell word that goes on at <start> ends (its length, or the
+# space after it), past single and double quotes, backslashes and $(...) at any depth, with the quotes inside each.
+# Fails when a quote or a $( does not close.
+cmdword() {
+  local s=$1 i=$2 r st=(w)
+  while [ "$i" -lt "${#s}" ]; do
+    if [ "${s:i:2}" = '$(' ]; then st+=(p); i=$((i + 2)); continue; fi
+    case ${st[-1]}${s:i:1} in
+      w[[:space:]]) break ;;
+      ?\\) i=$((i + 1)) ;;
+      d\") unset 'st[-1]' ;;
+      [wp]\") st+=(d) ;;
+      [wp]\') r=${s:i+1}; [[ $r == *\'* ]] || return 1; r=${r%%\'*}; i=$((i + ${#r} + 1)) ;;
+      p\() st+=(p) ;;
+      p\)) unset 'st[-1]' ;;
+    esac
+    i=$((i + 1))
+  done
+  [ "${#st[@]}" -eq 1 ] && [ "$i" -le "${#s}" ] || return 1
+  printf '%s' "$i"
 }
 # Case progress (docs/configuration.md, Test progress), on --test-progress yes (the default; no wires nothing): each
 # runner the pack's test.fileCommand runs that Conveyor has a reporter for (tools/reporters/) is given it, so a card's
