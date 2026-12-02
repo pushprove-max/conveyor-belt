@@ -392,7 +392,8 @@
     let redo = false;
     try {
       const cols = columns(), gap = app.prefs.density === 'compact' ? 12 : 16;
-      const vis = shown().map((id) => panels.get(id));
+      // A panel the tab's view leaves out (data-view-off: the Rules tab's views, parts/rules-studio.js) takes no rows.
+      const vis = shown().map((id) => panels.get(id)).filter((p) => !p.el.hasAttribute('data-view-off'));
       const key = JSON.stringify([app.loaded, app.tab, cols, app.prefs.density, lay(), vis.map((p) => p.mod.id)]);
       const same = Boolean(app.placed && app.placed.key === key), at = same ? app.placed.cols : new Map();
       // One pass reads every panel it measures (each cut, then each height), and only then one pass writes: a read

@@ -123,7 +123,7 @@ test('Needs you: the models with no price show as one line that counts them and 
   assert.equal(group.querySelectorAll('li').length, 1, 'one line, not one a model');
   const row = group.querySelector('li[data-key="prices:widgetshop:claude-new-9,m"]');
   assert.equal(row.querySelector('.row-main').textContent, '2 models have no price, so the Board cannot show what they cost.');
-  assert.match(row.querySelector('a[data-act="prices-see"]').getAttribute('href'), /\?tab=rules&project=widgetshop&repo=widgetshop#panel-rules-prices$/);
+  assert.match(row.querySelector('a[data-act="prices-see"]').getAttribute('href'), /\?tab=rules&project=widgetshop&repo=widgetshop&view=prices#panel-rules-prices$/);
   data.panels.needs.data.prices = [{ repo: 'widgetshop', models: [] }];
   next(w, data);
   assert.equal(count(), with1 - 1, 'it is counted with the rest until the prices are added');
@@ -138,6 +138,9 @@ test('Needs you: the models with no price show as one line that counts them and 
   await settle();
   assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
   assert.equal(w.document.activeElement, panel(w, 'rules-prices'), 'on Model prices');
+  // Bug (#2538): the Rules tab shows one view at a time; a link that left ?view= out landed on the Rules view, with
+  // Model prices hidden.
+  assert.equal(w.document.getElementById('grid').dataset.rulesView, 'prices', 'in the Model prices view');
   assert.equal(w.document.querySelector('#machine-head [data-act="project"]').value, 'widgetshop', 'of the row\'s project, as Show names it');
   assert.equal(new URL(w.location.href).searchParams.get('repo'), 'widgetshop');
 });
@@ -159,12 +162,11 @@ test('Needs you: a queued kind no lane takes shows as one No lane item that open
   assert.equal(row.querySelector('.row-main .title').textContent, 'No lane takes test cards: 2 queued.');
   assert.equal(row.querySelector('.row-main .chip').textContent, 'No lane');
   const a = row.querySelector('a[data-act="lanes-see"]');
-  assert.match(a.getAttribute('href'), /\?tab=rules&project=sample&repo=sample&rule=lanes#panel-rules$/);
+  assert.match(a.getAttribute('href'), /\?tab=rules&project=sample&repo=sample&view=rules&rule=lanes#panel-rules$/);
   a.click();
   await settle();
   assert.equal(tabBtn(w, 'rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
-  assert.equal(w.document.activeElement, panel(w, 'rules'), 'on the Rules panel');
-  const lanes = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
+  assert.equal(w.document.activeElement, panel(w, 'rules'), 'on the Rules panel');  const lanes = panel(w, 'rules').querySelector('.rules-row[data-rule="lanes"]');
   assert.equal(lanes.closest('.rules-set').hidden, false, 'the group that holds Lanes is the one shown');
   assert.equal(lanes.hidden, false, 'with the Lanes row in it');
   assert.equal(new URL(w.location.href).searchParams.get('rule'), null, 'the rule is read once, so a later pick of a group stays');

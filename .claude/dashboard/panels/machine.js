@@ -48,7 +48,8 @@
     const open = (label, act, tab) => {
       const b = h('button', 'btn btn-quiet', label);
       b.type = 'button'; b.dataset.act = act;
-      b.addEventListener('click', () => { ctx.pickRepo(p.repo); ctx.setTab(tab, true); });
+      // Its rules: the Rules tab's Rules view (?view=, parts/rules-studio.js), not the view picked before (Projects hides them).
+      b.addEventListener('click', () => { if (tab === 'rules') ctx.params({ view: 'rules' }); ctx.pickRepo(p.repo); ctx.setTab(tab, true); });
       return b;
     };
     acts.append(open('Open its Board', 'open-board', 'overview'), open('Open its rules', 'open-rules', 'rules'));

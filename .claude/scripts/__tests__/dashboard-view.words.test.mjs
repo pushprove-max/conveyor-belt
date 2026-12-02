@@ -44,6 +44,7 @@ test('the Board: a rule-skipped card links to Rules, which opens the Rules tab; 
   assert.equal(link.closest('.board-why').textContent, 'Skipped by a rule: change it in Rules to queue it.');
   link.click();
   assert.equal(w.document.getElementById('tab-rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
+  assert.equal(new URL(w.location.href).searchParams.get('view'), 'rules', 'at its Rules view, whichever view was picked before (parts/rules-studio.js)');
 });
 
 // UX21. Bug: the Board's Queue column said a bare "Nothing is queued." with issues held, not saying whether issues are

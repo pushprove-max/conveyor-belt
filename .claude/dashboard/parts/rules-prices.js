@@ -584,6 +584,6 @@
   }
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
-    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, pricesSection };
+    return { savedShown, standingShown, pickShown, splitShown, pricesShown, applied, priceWords, pricesSection, priceFacts };
   });
 })();

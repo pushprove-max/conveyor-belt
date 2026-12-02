@@ -272,6 +272,15 @@ export function cssRule(sel) {
   assert.ok(block, `app.css has a rule for ${sel}`);
   return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
 }
+// The text of app.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
+// { name: value }; and the WCAG contrast ratio of two #rrggbb colours, for the cases that check text against its ground.
+export const cssBlock = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
+export const cssVars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
 const PAGE_LISTS = (() => { const window = {}; new Function('window', read('panels/index.js'))(window); return window; })();
 export const LIST = PAGE_LISTS.DASH_PANELS;
 export const PARTS = PAGE_LISTS.DASH_PARTS;

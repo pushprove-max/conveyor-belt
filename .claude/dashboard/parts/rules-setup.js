@@ -6,6 +6,7 @@
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
     lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES;
+  let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
   // It asks every row the Rules tab draws (rules()) but those NOT_ASKED names. Its steps are the Rules groups (SETS of
@@ -637,9 +638,11 @@
     if (again && !again.disabled) again.focus({ preventScroll: true });
     else if (mine && !dlg.contains(at)) dlg.querySelector('.onboard-title').focus({ preventScroll: true });
   }
-  // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later).
+  // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later): the Setup view
+  // gives way to Rules first (leaveSetup), as the view shows no panel; a panel the view leaves out is passed over.
   function onbToPanels() {
-    const head = document.querySelector('#grid .panel:not([hidden]) .panel-title');
+    if (shared0.leaveSetup) shared0.leaveSetup();
+    const head = document.querySelector('#grid .panel:not([hidden]):not([data-view-off]) .panel-title');
     if (!head) return;
     if (!head.hasAttribute('tabindex')) head.tabIndex = -1;
     head.focus({ preventScroll: true });
@@ -690,7 +693,8 @@
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
       lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, pickModels, ROLES } = shared);
+    shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows.
-    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED };
+    return { onbSet, onbConfirm, onbClose, onbFocusStep, onbNext, onbDraw, drawOnboard, onbLead, NOT_ASKED, onbTodo, onbSetUp };
   });
 })();

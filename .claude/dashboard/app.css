@@ -256,6 +256,19 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .onboard { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-5);
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); }
 .onboard[hidden] { display: none; }
+/* The Rules tab's views (parts/rules-studio.js): a bar above the setup and the panels, the view buttons on the left, the
+   search and the preset in force on the right. With #grid's data-rules-view set, only the panel of the view picked
+   shows (the others have data-view-off), and the setup's box only for Setup; the setup's line shows in every view. */
+.rules-subnav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-2) var(--sp-3);
+  background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.rules-subnav[hidden] { display: none; }
+.rules-subnav-views, .rules-subnav-side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.rules-subnav-side { margin-left: auto; }
+.rules-subnav-item[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
+.rules-subnav-note { flex-basis: 100%; margin: 0; }
+.rules-subnav-find::placeholder { color: var(--muted); opacity: 1; }
+#grid[data-rules-view] > .panel[data-view-off],
+#onboard:has(~ #grid[data-rules-view]:not([data-rules-view="setup"])) { display: none; }
 .onboard-title { font-size: var(--fs-lg); }
 .onboard-steps { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); list-style: none; padding: 0; margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .onboard-step[aria-current="step"] { color: var(--text); font-weight: 700; }

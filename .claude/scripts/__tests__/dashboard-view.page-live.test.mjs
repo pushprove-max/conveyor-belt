@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle } from './dashboard-view.helpers.mjs';
+import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssVars, contrast } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A case loads only the panels it reads (`list`): a tab's panels are on the page only while that tab is open, and
@@ -83,13 +83,7 @@ test('a time keeps counting between refreshes without a re-render: the time in t
 });
 
 // ---- one look: variables, contrast, focus, skeletons ----
-const block = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
-const vars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));
-function luminance(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+const block = cssBlock, vars = cssVars;
 
 test('text meets AA contrast on every surface it is used on, in both themes', () => {
   const light = vars(block(':root {')), dark = vars(block(':root[data-theme="dark"] {'));

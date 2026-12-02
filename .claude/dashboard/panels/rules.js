@@ -632,7 +632,7 @@
       tops.forEach(([sel, top]) => { const out = el.querySelector(sel); if (out) out.scrollTop = top; });
       S.shown.set(id, filtersOf(S.ctx));
     });
-    refocus(at, keep, from);
+    refocus(at, keep, from); if (shared.paintViews) shared.paintViews();  // then the tab's views, counts and preset (parts/rules-studio.js)
   }
   // The control that had the focus (keep) has it again, if it is still in a panel drawn now (at); one in a panel
   // not drawn now (from is empty) is kept for later.
@@ -655,7 +655,7 @@
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
-    draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength };
+    draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared));
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));
   const suite = window.DASH_APP.use('rules-suite', shared);
@@ -783,8 +783,7 @@
       if ((S.ctl || S.turned || S.moved.size) && read !== S.read) render(id)(el, d, ctx);
     },
   }));
-  // The setup, drawn on each draw of the head whichever tab is shown (drawOnboard shows it on the Rules tab only): the
-  // part the Rules tab drew already, or a copy of it (same read, same content), is not taken again. A part not read hides it.
+  // The setup, drawn on each draw of the head whichever tab is shown (drawOnboard shows it on the Rules tab only): the part the Rules tab drew already, or a copy of it (same read, same content), is not taken again. A part not read hides it.
   window.DASH_APP.overlay({
     part: PART,
     draw(d, ctx) {
@@ -797,4 +796,5 @@
       take(d, ctx, null, true);
     },
   });
+  window.DASH_APP.use('rules-studio', shared);  // the tab's views, an overlay after the setup's: each draw reads the project it took (parts/rules-studio.js)
 }());

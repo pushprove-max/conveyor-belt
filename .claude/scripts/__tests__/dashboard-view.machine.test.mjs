@@ -124,7 +124,8 @@ test('the machine: two projects are two sections, each its own state line, rules
   }
   // Its Board and its rules open for that project.
   act(section(w, 'widgetshop'), 'open-rules').click();
-  assert.deepEqual([new URL(w.location.href).searchParams.get('tab'), new URL(w.location.href).searchParams.get('repo')], ['rules', 'widgetshop']);
+  // view: the Rules view (parts/rules-studio.js), not Projects, which hides the rules it opened.
+  assert.deepEqual(['tab', 'repo', 'view'].map((k) => new URL(w.location.href).searchParams.get(k)), ['rules', 'widgetshop', 'rules']);
   assert.deepEqual(w.posts, [], 'nothing is sent');
 });
 

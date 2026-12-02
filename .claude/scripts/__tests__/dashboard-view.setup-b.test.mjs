@@ -12,7 +12,8 @@ const box = (w) => w.document.getElementById('onboard');
 const shown = (w) => !!box(w) && !box(w).hidden;
 const line = (w) => w.document.getElementById('onboard-line');
 const mark = (w) => tabBtn(w, 'rules').querySelector('.tab-count').textContent;
-const firstHead = (w) => w.document.querySelector('#grid .panel:not([hidden]) .panel-title');
+// A panel the Rules tab's view leaves out (data-view-off: parts/rules-studio.js) is not on the page.
+const firstHead = (w) => w.document.querySelector('#grid .panel:not([hidden]):not([data-view-off]) .panel-title');
 // One project whose record has onboarded (null: not set up), with the repository's address for the setup's title.
 function snap(onboarded = null) {
   const d = full();
@@ -94,7 +95,7 @@ test('Setup B: Later hides the setup for this visit, keeps the line and moves th
   assert.ok(!shown(w), 'Later hides the setup');
   assert.equal(line(w).hidden, false, 'Later keeps the line');
   assert.equal(w.document.activeElement, firstHead(w), 'the focus is on the first panel\'s heading');
-  assert.equal(firstHead(w).textContent, 'Presets');
+  assert.equal(firstHead(w).textContent, 'Rules', 'Later shows the Rules view (parts/rules-studio.js)');
   next(w, snap(null));
   assert.ok(!shown(w), 'a new snapshot in the same visit keeps it hidden');
 });

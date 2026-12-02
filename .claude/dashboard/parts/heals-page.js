@@ -207,9 +207,10 @@
     title.append(aboutEl());
     const pill = h('span', 'sh-pill');
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
-    link.href = ctx.panelHref('rules');
+    link.href = ctx.panelHref('rules').replace('#', '&view=rules#');  // opened in a new tab, the Rules view too
     link.addEventListener('click', (ev) => {
       ev.preventDefault();
+      ctx.params({ view: 'rules' });  // the Rules tab's view that shows the Rules panel (parts/rules-studio.js)
       ctx.goTo('rules');
       // Rules shows one group at a time (Models first): the group that holds the setting is opened, its search cleared.
       const row = document.querySelector('.rules-row[data-rule="healsdays"]'), set = row && row.closest('.rules-set');

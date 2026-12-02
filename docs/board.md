@@ -224,7 +224,7 @@ the note under **Pause all projects** say what the button does, at each width.
     can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
 - **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
-  **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
+  **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
@@ -622,7 +622,9 @@ is.
 
 ## Set up a new repository
 
-Until you set up a repository, the **Rules** tab shows its setup above the panels, and the tab's mark shows 1. No other
+Until you set up a repository, the **Rules** tab opens on its **Setup** view, which shows the setup, and the tab's mark
+shows 1. In the other views of the tab, the line above the panels says that the project is not set up: click **Set up**
+on it to go back to the setup. No other
 tab shows the setup, and the Board does not open the Rules tab by itself. With **All projects** under **Show**, the
 Rules tab shows no setup: pick a project first. The setup asks every project rule that the Rules tab shows for the
 project. Its title is **Set up Conveyor for <owner/repo>**. A bar at the top names each step. Each step is a group of
@@ -719,8 +721,19 @@ command, the product paths and the owner stay with `/conveyor-belt:setup`.
 
 ## Rules
 
-Until you set up the project, the setup is part of the Rules tab, above its panels
+Until you set up the project, the Rules tab opens on its **Setup** view
 ([Set up a new repository](#set-up-a-new-repository)).
+
+A bar at the top of the Rules tab shows one view at a time: **Rules**, **Presets**, **Setup**, **Model prices** and
+**Projects**. Each button shows a count: the rules that differ from the preset in force, the presets, the rules to
+review in the setup, the models with no price, and the projects. The view you choose stays in the address (`?view=`),
+so a reload or a link opens it again. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
+opens the Rules panel if it is closed. **Setup** opens the setup, also when the project has new rules to review.
+**Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. On the right of the
+bar, type in **Search any rule** to go to the Rules view and show only the rules that match, from all the rules, also
+when **Modified from preset** was on. This box and the search box in the Rules panel show the same text. The chip
+beside the search box shows the preset in force. The counts and the chip change when you make a change. When you show all
+projects, the bar is not shown, and the tab shows all its panels with the project choice.
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**.
