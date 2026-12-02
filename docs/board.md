@@ -118,7 +118,8 @@ the note under **Pause all projects** say what the button does, at each width.
     When GitHub refuses to give a card its issue because the GitHub limit of the account is used up, the card goes back
     to the queue. It is not blocked, so you do not retry it. The state stays **Running**, with the reason beside it:
     "GitHub's limit for this account is used up; picking again at <time>". Conveyor starts no new card before that
-    time, which is when GitHub resets the limit. The card's brief uses the issue text that the pick read, so a card asks
+    time, which is when GitHub resets the limit. Until then, Conveyor does not ask GitHub for the open issues, and a
+    `conveyor.sh run` waits for that time. It does not stop. The card's brief uses the issue text that the pick read, so a card asks
     GitHub for its issue only when that text is not there.
   - **Metrics** shows **Passed first review**: the share of cards whose first review passed. A first review counts as
     a pass when its verdict is `GO`. A `NO-GO` counts as a pass too when the judge accepted none of its findings: it

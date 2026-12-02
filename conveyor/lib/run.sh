@@ -628,10 +628,10 @@ turnask() {
   # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
-  # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()).
+  # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()), nor in a running loop before GitHub's limit for the account resets (ghwait(), lib/ghlimit.sh): the issues are not asked for then, as a refused ask would end a `run` before the reset.
   asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     # shellcheck disable=SC2034 # ISSUESWOKE (the wakes before the issues' read began) is read by turnpicks() in lib/pick.sh
-    if apifresh || ! healsonce; then waits=1; else asking=1; [ "$now" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
+    if apifresh || ! healsonce || { [ "$now" = running ] && ghwait > /dev/null; }; then waits=1; else asking=1; [ "$now" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
     [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t; fi; [ "$asking" = 1 ] || [ "$now" != running ] || [ -n "$nopack" ] || nowclosed "${ctl:-}" # --only's closed parts, read again as they close or move; a turn with no pick drops the closed issues of now (nowclosed(), lib/control.sh)
   # The accounts of the seats the record keeps for an open issue (`control card`) are asked for too, outside the lock:
   # pick holds that issue's card alone while one is at the guard (cardheld(), lib/pick.sh); the queue goes on.
