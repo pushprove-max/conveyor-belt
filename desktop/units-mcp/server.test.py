@@ -196,6 +196,14 @@ class FollowupsHead(unittest.TestCase):
         # and in the queue twice, or reads an empty rule object as no rule, so its figures differ from /units'.
         self.assertEqual(server.followups_of(FU), (2, 2, 1, 1), f'followups_of on {FU!r}')
 
+    def test_counts_the_whole_pick_order_once_and_skips_a_card_that_waits_for_a_release(self):
+        # Bug it catches: the port reads only queue.next (the first ten issues) and drops queue.order, counts an issue
+        # that is in both lists twice, or counts a follow-up card that waits for a release (pick passes it over).
+        first = [{'issue': n, 'followup': n == 3} for n in range(1, 11)]
+        rec = {**NONE, 'queue': {'next': first, 'order': [*first, {'issue': 30, 'followup': True}, {'issue': 31, 'followup': False}],
+                                 'cards': [fu('c9-x'), fu('c9-v', release='1.4.0')]}}
+        self.assertEqual(server.followups_of(rec), (0, 1, 0, 2), f'followups_of on {rec!r}')
+
     def test_two_records_add_up_and_none_gives_no_line(self):
         # Bug it catches: a second record's follow-ups are dropped, or a board with none (no cards, no control record)
         # still shows a follow-ups line or fails to read.
