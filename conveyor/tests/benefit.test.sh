@@ -241,6 +241,10 @@ benefitlinecases() {
     118 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
     119 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
     120 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
+    # Bug (121, a review's proof input; 122 the same gap): emphasis marks after `even` or `not` hid the word from the
+    # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
+    121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
+    122 held $'Rename the option.\n\nNo live case known. This change renames the option **not** because security checks run.'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
