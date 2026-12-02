@@ -1692,6 +1692,15 @@ When the jq builtin of `tools/sh-accel/load.sh` is already built in the cache, t
 starts run jq in the shell, with no jq process. A hook call never compiles the builtin. With no build in the cache, or a
 build that does not load, each jq call runs the jq on `PATH`. The missing build does not itself record a hook failure.
 
+`card-settings.json` sets `BASH_MAX_TIMEOUT_MS` in its `env` next to `CLAUDE_CODE_PROMPT_CACHE_TTL`. This is the
+longest time a Claude card session's Bash tool waits for a command in the foreground. With the `5m` cache time, a
+session uses this value, `240000` (4 minutes, as the brief's `timeout 240`). With the `1h` cache time, the engine uses
+`3300000` (55 minutes). A wait then never outlasts the prompt cache. A command that reaches the cap does not stop:
+Claude Code moves it to the background. A command that starts with `sleep` is the exception: Claude Code stops it.
+A Claude review, a judge and the short checks get the same value in their environment. With another cache time, or
+none, the engine does not change the cap: a build or fix session keeps the value in `card-settings.json`, and the
+other sessions keep the value in their environment.
+
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook
 names that line and runs no lint. When the lint fails the check (exit 1), the hook exits 2 with the command's

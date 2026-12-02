@@ -437,6 +437,13 @@ datarule() {
 # `run --only 3838,3840` limits a run to the listed issue numbers: the set of issues it builds (at run below).
 ONLY=''                                   # that list as JSON, '' for a run with no --only
 CARD_SETTINGS=${CONVEYOR_CARD_SETTINGS:-$HERE/card-settings.json}
+# The prompt cache lifetime the card settings give a Claude session (env.CLAUDE_CODE_PROMPT_CACHE_TTL), or nothing.
+cardttl() { jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 2>/dev/null; }
+# The Bash tool's longest foreground wait (Claude Code's BASH_MAX_TIMEOUT_MS) for a Claude session with prompt cache
+# lifetime <ttl>, so that a wait never outlasts the cache: for 5m the card settings' own env.BASH_MAX_TIMEOUT_MS (the
+# brief's `timeout 240`, lib/waittext.sh), for 1h 3300000 (55 minutes). Prints nothing for another lifetime or none, or
+# for 5m when the card settings set no cap, and the session keeps the cap it has.
+bashcap() { case $1 in 5m) jq -r '.env.BASH_MAX_TIMEOUT_MS // empty' "$CARD_SETTINGS" 2>/dev/null ;; 1h) echo 3300000 ;; esac; }
 # The guard plugin every OpenCode 1.x session loads (ocready(), README.md OpenCode builder), with guard.sh beside it;
 # a 2.x session loads the plugin folder v2/ beside it.
 OC_GUARD=${CONVEYOR_OPENCODE_GUARD:-$HERE/opencode/guard.mjs}

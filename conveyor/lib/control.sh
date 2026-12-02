@@ -700,10 +700,12 @@ clis() {
 # The prompt cache lifetime of a Claude call that runs without the card settings (--setting-sources "" and no
 # --settings): the judges, a Claude review, the short checks. Without it such a call writes its cache at the 1-hour
 # price. The value is the one the card settings give a build or fix session (env.CLAUDE_CODE_PROMPT_CACHE_TTL); a
-# call with no such value in them keeps the environment it has.
+# call with no such value in them keeps the environment it has. With it goes the Bash tool's wait cap for that
+# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session.
 cacheenv() {
-  local t; t=$(jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // empty' "$CARD_SETTINGS" 2>/dev/null)
+  local t c; t=$(cardttl); c=$(bashcap "$t")
   [ -z "$t" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=$t
+  [ -z "$c" ] || export BASH_MAX_TIMEOUT_MS=$c
 }
 # Claude Code's --exclude-dynamic-system-prompt-sections, as the array CLAUDE_DYN, when the claude on PATH lists it in
 # its --help: the flag keeps the worktree's path and git status out of the system prompt, so a session of one kind (a
