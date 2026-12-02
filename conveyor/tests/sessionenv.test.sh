@@ -133,27 +133,30 @@ t_sessionast() {
 # text given makes the claude stub's --help; the four Claude launchers (a Claude review, a Claude judge, a Claude test
 # action, then a build in a shell of its own, as session1() starts it) run in one engine shell, as `conveyor.sh run`
 # loads it. The stub keeps a line per call: "help", or the session's arguments; like an older Claude Code, it refuses
-# the flag when its help does not list it.
-dynlaunch() { # <the help text> [the CONVEYOR_CLAUDEDYN the engine shell starts with]
+# a flag its help does not list. With a third argument, askmodel() (lib/pick.sh) runs too, after the test action.
+dynlaunch() { # <the help text> [the CONVEYOR_CLAUDEDYN the engine shell starts with] [the CONVEYOR_CLAUDEHEADLESS it starts with]
   setup "[$(issue 7 2026-01-01)]"
   printf '%s\n' "$1" > "$STUB/help"
-  # stub: --help prints $STUB/help; a session refuses the flag when that help does not list it, as Claude Code does.
+  # stub: --help prints $STUB/help; a session refuses each flag that help does not list, as Claude Code does.
   cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
 cat > /dev/null
 [ "$1" != --help ] || { echo help >> "$STUB/calls"; cat "$STUB/help"; exit 0; }
 echo "$*" >> "$STUB/calls"
-[[ " $* " != *" --exclude-dynamic-system-prompt-sections "* ]] || grep -q -- '--exclude-dynamic-system-prompt-sections ' "$STUB/help" \
-  || { echo "error: unknown option '--exclude-dynamic-system-prompt-sections'" >&2; exit 1; }
+for f in --exclude-dynamic-system-prompt-sections --disable-slash-commands --no-chrome --permission-prompts; do
+  [[ " $* " != *" $f "* ]] || grep -q -- "$f " "$STUB/help" || { echo "error: unknown option '$f'" >&2; exit 1; }
+done
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
   chmod +x "$STUB/claude"; mkdir -p "$T/$CASE/cards"
-  ( unset CONVEYOR_CLAUDEDYN; [ -z "${2:-}" ] || export CONVEYOR_CLAUDEDYN=$2; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+  ( unset CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDEHEADLESS; [ -z "${2:-}" ] || export CONVEYOR_CLAUDEDYN=$2; [ -z "${3:-}" ] || export CONVEYOR_CLAUDEHEADLESS=$3
+    export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
     w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || exit 1
     claudereview "$w" brief instructions m medium
     CALLSEAT='{"agent":"claude","model":"m","effort":"low"}' judgecall "$w" judge "F1 a finding"
     mkdir -p "$CARDS/ta" "$TESTACTS" && tarun '{"id": "ta1", "cli": "claude", "model": "m", "effort": "low", "action": "explain"}' "$CARDS/ta" question
+    [ $# -lt 3 ] || { mkdir -p "$CARDS/ask" && askmodel "$CARDS/ask" 60 low "" question; }
     ( builder "$w" brief m medium "" claude ) ) > "$T/$CASE/out" 2>&1
 }
 
@@ -178,6 +181,31 @@ t_sessiondynold() {
     || fail "with a claude whose --help lacks the flag, the help was not read once or the 4 sessions did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
   ! grep -q -- '--exclude-dynamic-system-prompt-sections\( \|$\)' "$STUB/calls" && ! grep -q 'unknown option' "$T/$CASE/out" \
     || fail "with a claude whose --help lacks the flag, a session was given it: $(cat "$STUB/calls") $(cat "$T/$CASE/out")"
+}
+
+# Bugs it catches: a build, Claude review, Claude judge, Claude test action or askmodel() ran headless without
+# --disable-slash-commands and --no-chrome on a Claude Code that lists them; a Claude review or judge got no
+# --permission-prompts none beside --permission-mode default, or another session got it; or a stale kept answer (here
+# a CONVEYOR_CLAUDEHEADLESS of two digits, with CONVEYOR_CLAUDEDYN kept) did not read the help again.
+t_sessionheadless() {
+  dynlaunch $'Options:\n  --disable-slash-commands  Disable all skills\n  --no-chrome  Disable Chrome\n  --permission-prompts <mode>  How to ask' 0 11
+  [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 5 ] \
+    || fail "dynlaunch with CONVEYOR_CLAUDEHEADLESS=11: the help was not read once or the 5 sessions (review, judge, test action, askmodel, build) did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
+  [ "$(grep -c -- ' --disable-slash-commands\( \|$\)' "$STUB/calls")" = 5 ] && [ "$(grep -c -- ' --no-chrome\( \|$\)' "$STUB/calls")" = 5 ] \
+    || fail "with a claude whose --help lists --disable-slash-commands and --no-chrome, not each of the 5 sessions was given both: $(cat "$STUB/calls")"
+  [ "$(grep -c -- '--permission-prompts' "$STUB/calls")" = 2 ] && [ "$(grep -c -- '--permission-mode default --permission-prompts none ' "$STUB/calls")" = 2 ] \
+    && sed -n 2,3p "$STUB/calls" | grep -q -- '--permission-prompts none' \
+    || fail "with a claude whose --help lists --permission-prompts, the review and the judge (sessions 1 and 2) alone were not given --permission-prompts none after --permission-mode default: $(cat "$STUB/calls")"
+}
+
+# Bug it catches: an older Claude Code, whose --help lists only longer flags that start with these names, was given
+# --disable-slash-commands, --no-chrome or --permission-prompts, and each session failed on an unknown option.
+t_sessionheadlessold() {
+  dynlaunch $'Options:\n  --disable-slash-commands-all  Another\n  --no-chromes  Another\n  --permission-prompts-all  Another' 0 ''
+  [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 5 ] \
+    || fail "with a claude whose --help lacks the flags, the help was not read once or the 5 sessions did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
+  ! grep -q -- '--disable-slash-commands \|--no-chrome \|--permission-prompts ' "$STUB/calls" && ! grep -q 'unknown option' "$T/$CASE/out" \
+    || fail "with a claude whose --help lacks the flags, a session was given one: $(cat "$STUB/calls") $(cat "$T/$CASE/out")"
 }
 
 # Bug it catches: a build step whose first try the model API refused read claude --help again for its second try, as

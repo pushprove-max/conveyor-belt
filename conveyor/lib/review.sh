@@ -260,18 +260,16 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
   echo "$s"; return "${no:-1}"
 }
-# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in
-# REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers (Serena's search tools are added by serenaargs(), lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what
-# its rules do not allow). With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review),
-# also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude
-# Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
+# What a Claude review or judge (claudereview(), judgecall()) may run, in REVIEW_TOOLS, and is told of its shell, in REVIEW_SAY: Read, Grep and Glob, no settings or MCP servers (Serena's search tools are added by serenaargs(),
+# lib/serena.sh, when the rule Serena names the session), permission mode default (a headless session is refused what its rules do not allow), with --permission-prompts none when the claude takes it (CLAUDE_PP, claudedyn(), lib/control.sh).
+# With ast-grep installed (bin/ast-grep runs) and no noshell (a judge call outside the review), also Bash, whose one allowed command is cb-ast, with bin/ on its PATH (reviewpath(), in the session's subshell): Claude Code's own read-only commands (ls, git status) run too; a write, a cb-ast write option, a chain, a redirect or an env prefix is refused.
 reviewtools() { # [noshell]
-  local t=Read,Grep,Glob a=()
+  local t=Read,Grep,Glob a=(); claudedyn # CLAUDE_PP (lib/control.sh)
   REVIEW_BIN=${HERE%/*}/bin REVIEW_SAY='You have no shell'
   if [ "${1:-}" != noshell ] && "$REVIEW_BIN/ast-grep" --version >/dev/null 2>&1; then t+=,Bash a=(--allowedTools 'Bash(cb-ast:*)')
     REVIEW_SAY="Your shell runs one command, cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every command that writes"
   else REVIEW_BIN=''; fi
-  REVIEW_TOOLS=(--permission-mode default --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
+  REVIEW_TOOLS=(--permission-mode default "${CLAUDE_PP[@]}" --tools "$t" "${a[@]}" --setting-sources "" --strict-mcp-config)
 }
 reviewpath() { [ -z "$REVIEW_BIN" ] || export PATH="$REVIEW_BIN:$PATH"; }
 # One Claude review (a backup when Codex usage runs out), called by review() and ending as it does: the same
@@ -288,7 +286,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   reviewtools; p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }; serenaargs "$1" review claude # Serena by the rule Serena (lib/serena.sh)
   claudedyn; sec=$SECONDS # CLAUDE_DYN (lib/control.sh)
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
-    --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" \
+    --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
     <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
@@ -551,7 +549,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
     p=$2$SERENA_SAY$'\n\n'"$REVIEW_SAY: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
     (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
-      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${js[@]}" \
+      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${js[@]}" \
       <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
     [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \

@@ -713,17 +713,31 @@ cacheenv() {
 # that does work on any call does it there, not in a checkout), or not at all when no folder can be made:
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
 # help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
-# CONVEYOR_CLAUDESCHEMA (1 or 0), kept and exported as CONVEYOR_CLAUDEDYN is; either one not 1 or 0 reads the help again.
+# CONVEYOR_CLAUDESCHEMA (1 or 0), kept and exported as CONVEYOR_CLAUDEDYN is. It also says, in CONVEYOR_CLAUDEHEADLESS
+# (three digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
+# --no-chrome and --permission-prompts: the array CLAUDE_HL holds each of the first two it takes (a build, a Claude
+# review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash command and
+# no Chrome), and CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh).
+# Any one of the three answers not of its form reads the help again.
 claudedyn() {
-  local h='' d
-  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] ]]; then
+  local h='' d f hl=''
+  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01] ]]; then
     if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
     grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
     grep -qE -- '(^|[[:space:],])--json-schema([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDESCHEMA=1 || CONVEYOR_CLAUDESCHEMA=0
-    export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA
+    for f in --disable-slash-commands --no-chrome --permission-prompts; do
+      grep -qE -- "(^|[[:space:],])$f([[:space:],=]|\$)" <<<"$h" && hl+='1' || hl+='0'
+    done
+    CONVEYOR_CLAUDEHEADLESS=$hl
+    export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN is read by lib/session.sh, lib/review.sh and lib/testaction.sh
+  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
+  CLAUDE_HL=() CLAUDE_PP=()
+  [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
+  [ "${CONVEYOR_CLAUDEHEADLESS:1:1}" != 1 ] || CLAUDE_HL+=(--no-chrome)
+  # shellcheck disable=SC2034
+  [ "${CONVEYOR_CLAUDEHEADLESS:2:1}" != 1 ] || CLAUDE_PP=(--permission-prompts none)
 }
 # Models through an API proxy. Claude's: card sessions run with --setting-sources "", so a base URL in the user's
 # settings.json never reaches them; the host file's claudeProxy, else the pack's models.claudeProxy, names it and the

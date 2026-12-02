@@ -522,7 +522,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
     antigravity) agyrun "$1" "$2" "$3" "$4" ;;
     *) proxyenv && acctrun "$5" || exit 1; claudedyn; [ -z "${7:-}" ] || a=(--resume "$7") # the session it resumes (session1()); CLAUDE_DYN: claudedyn(), lib/control.sh
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
-        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose "${CLAUDE_DYN[@]}" <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
+        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
   esac
 }
 # An OpenCode session starts only with every guard in place, else it prints why and fails: OpenCode 1.x, or 2.x with

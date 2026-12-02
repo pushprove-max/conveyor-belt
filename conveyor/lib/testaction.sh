@@ -634,7 +634,7 @@ tarun() { # <the record> <worktree> <prompt>
     case $cli in
       claude) d=$(acctenv "$acct") || { echo "$d" >&2; exit 1; }
         cd "$wt" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$lim" claude -p --model "$model" --effort "$effort" --permission-mode "$pm" \
-          --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" ;;
+          --tools "$tools" --setting-sources "" "${box[@]}" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
       codex) cd "$wt" && codexargs && exec timeout --kill-after=30 "$lim" codex exec --json -s "$sb" "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' - ;;
       opencode) REVIEW_TIMEOUT=$TESTACTION_TIMEOUT ocrun "$wt" "$model" "$effort" ;;
       antigravity) cd "$wt" && agyexec "$lim" "$model" "$effort" ;; # its read-only hooks file written before the worktree was made read-only (tastart())
