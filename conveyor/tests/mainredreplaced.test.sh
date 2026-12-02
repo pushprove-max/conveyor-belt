@@ -203,6 +203,34 @@ t_mainredstale() {
     || fail "redstale on cfix (blocked with no change, its cases held by cnew1 on the belt) did not close it naming cnew1: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
   recok "$ST/cards.jsonl" "the turn check of blocked fix cards"
 }
+# The case above retries before the first read, so it passes whether or not the last read is under the lock. Here the
+# retry acts at the weak point: just after the read that decides the close (the first cardall() after redtakers() is
+# done), taking the records' lock without waiting (a wait there would never end, as the closer holds it). Bug it
+# catches: that read moved out of the records' lock, so the retry got in between it and the close, and cfix was both
+# given back and closed. Under the lock the retry is refused and cfix closes, given back by no one.
+t_mainredstaleretrylock() {
+  replblocked
+  local out
+  out=$(eng 'eval "real$(declare -f redtakers)"; eval "real$(declare -f cardall)"
+    redtakers() { local rc=0; realredtakers "$@" || rc=$?; : > "$STUB/took"; return $rc; }
+    cardall() { realcardall "$@"; [ -e "$STUB/took" ] && [ ! -e "$STUB/retried" ] || return 0
+      : > "$STUB/retried"; (flock() { command flock -n "$@"; }; locked retry cfix) >&2 || echo "retry refused" >&2; }
+    redstale' 2>&1)
+  [ -e "$STUB/retried" ] && [[ $out == *"retry refused"* ]] && [[ $(st 'select(.card == "cfix" and .step == "closed") | .reason') == 'Replaced: '* ]] \
+    && ! jq -e 'select(.card == "cfix")' "$ST/retried.jsonl" >/dev/null 2>&1 \
+    || fail "redstale on cfix (blocked, its cases held by cnew1; retry cfix tried just after the last read of its lines) let the retry in, or did not close cfix: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# Bug it catches: the loop's turn (run.sh turnask()) no longer called redstale(), so cfix stayed under Needs you; the
+# case above calls redstale() itself and cannot see that. turnask() runs with run()'s variables as a turn sets them, at
+# cap 0, so the turn picks nothing.
+t_mainredstaleturn() {
+  replblocked
+  local out
+  out=$(eng 'declare -A shuts=() mine=() took=(); cap=0 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= due= nopack= nocli= mhold= bhold= guard= waits= issues= ctl= left=5 pct= serve=1 pusher= started=0
+    turnask > /dev/null 2>&1; redopen cfix && echo STILLOPEN' 2>&1)
+  [[ $(st 'select(.card == "cfix" and .step == "closed") | .reason') == 'Replaced: '*': cnew1. '* ]] && [[ $out != *STILLOPEN* ]] \
+    || fail "a turn of the loop (turnask) with cfix blocked with no change and its cases held by cnew1 on the belt did not close it naming cnew1: $out: $(st 'select(.card == "cfix") | "\(.step) \(.reason)"' | tr '\n' ,)"
+}
 
 # Bug it catches: the turn check closed a blocked card that keeps a patch (a rebuild's reviewed change, kept by
 # block()), which is the owner's to land or drop, as nochange() leaves it blocked too. It stays blocked.
