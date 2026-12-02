@@ -60,7 +60,8 @@ Some pack settings that this site names:
   from it: its Python, jq, JSON, schema and tools files and its guard hooks. A later commit of the checkout does not
   change them, even when it moves or removes one. The copy goes when the card ends or takes newer code. Cards that
   load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` in the state
-  folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. While a release run is in progress, the loop does not restart:
+  folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. When a card reads these
+  copies at that time, or a running card started to load its code less than 10 minutes before, the loop start removes none, and the next loop start removes them. While a release run is in progress, the loop does not restart:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,

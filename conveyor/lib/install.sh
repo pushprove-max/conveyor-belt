@@ -134,41 +134,41 @@ copyon() { [ -n "$OWN" ] || [ -z "$RAN" ] || ! noengine "${HERE%/*}" "$RAN" || e
 # The copy goes when the card takes the checkout's code (switchcode(), lib/card.sh) or ends (record(), lib/records.sh),
 # and at a loop start when its card is not in flight (codesweep(), below). <worktree>.code.pid names the card's process
 # (its pid and p_started), made before the copy's folder is, so the sweep knows a copy whose card died before its worktree line.
-# shellcheck disable=SC2034 # CONVEYOR_MAIN, NAMED and CODESEEN: read by paths.sh, names() and began() (lib/card.sh)
+# shellcheck disable=SC2034 # NAMED and CODESEEN: read by names() and began() (lib/card.sh)
 cardload() { # <commit> <card>: the engine of RAN and of <commit> from the cache (codecache()); the card's copy is its own, as a sweep of the cache may remove it while the card runs
-  local tmp old new code=$CARDS/$2.code py me=$BASHPID s
+  local tmp code=$CARDS/$2.code py me=$BASHPID s
   tmp=$(mktemp -d) || return 1; rm -rf "$code" "$code.pid"
   mapfile -t py < <(git -C "${HERE%/*}" ls-tree -r --name-only "$1" -- .claude/scripts .claude/hooks 2>/dev/null \
     | grep -E '^\.claude/(scripts/(dashboard_limit[^/]*\.py|decision\.sh|approval\.sh)|hooks/(lib/)?[^/]+)$')
-  if s=$(p_started "$me") && ln -s "$me"$'\t'"$s" "$code.pid" && mkdir "$code" && old=$(codecache "$RAN") && new=$(codecache "$1") && cp -R "$new" "$code/conveyor" \
+  if s=$(p_started "$me") && ln -s "$me"$'\t'"$s" "$code.pid" && mkdir "$code" && codeuse s cardcache "$1" "$code" "$tmp/load" \
     && { [ "${#py[@]}" = 0 ] || { git -C "${HERE%/*}" archive -o "$tmp/code.tar" "$1" -- "${py[@]}" && tar -xf "$tmp/code.tar" -C "$code"; }; } \
-    && ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$new" "$code/conveyor" "$HERE" ) > "$tmp/load" 2>/dev/null && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
+    && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
     rm -rf "$tmp"; RAN=$1; CODESEEN=$1; CODE=$code/conveyor
   else rm -rf "$tmp" "$code" "$code.pid"; return 1; fi
 }
-# <commit> [<the plugin's folder that holds it>, HERE's by default]: prints $ST/codecache/<commit>, the engine folder of that commit but its tests, made once for every card
-# (switchcode(), lib/card.sh, and cardload() read it; its code runs from its commit's own folder) and only read after. It is made under $ST/codecache/.lock in a
-# temp folder, then renamed, so a reader sees all of it or none; a part a killed maker left goes at the next make. Its
-# time is the commit's (git archive's, which tar keeps): codesweep() keeps the 20 newest. Fails on a name that is no commit id.
+# In cardload(), under codeuse(): the shared copies of RAN and <commit> (codecache()), <commit>'s copied to the card's <copy folder>/conveyor, and the declarations of its load (codediff(), run from the checkout) to <load file>.
+cardcache() { local old new; old=$(codecache "$RAN") && new=$(codecache "$1") && cp -R "$new" "$2/conveyor" && CONVEYOR_MAIN=$MAIN codediff "$old" "$new" "$2/conveyor" "$HERE" > "$3" 2>/dev/null; } # <commit> <copy folder> <load file>
+# <s or x> <command> [<argument>...]: the command in a subshell that holds $ST/codecache/.use. A card that reads the shared copies (s: cardload() and switchcode() in lib/card.sh) holds it shared, and waits up to 300 s for a sweep; a sweep (x: codesweep()) holds it alone, and runs only while no card reads, so no copy goes between a card's codecache() and its last read of the path. Fails when the lock is not had, or the command fails.
+codeuse() { local m=$1; shift; mkdir -p "$ST/codecache" && ( if [ "$m" = s ]; then flock -s -w 300 9; else flock -n 9; fi || exit 1; "$@" ) 9>>"$ST/codecache/.use"; }
+# <commit> [<the plugin's folder that holds it>, HERE's by default]: prints $ST/codecache/<commit>, the engine folder of that commit but its tests, made once for every card (switchcode(), lib/card.sh, and cardload() read it, under codeuse(); its code runs from its commit's own folder) and only read after.
+# It is made under $ST/codecache/.lock in a temp folder, then renamed, so a reader sees all of it or none; a part a killed maker left goes at the next make. Its time is the commit's (git archive's, which tar keeps): codesweep() keeps the 20 newest. Fails on a name that is no commit id.
 codecache() { # <commit> [<plugin folder>]
   local c=$ST/codecache p from=${2:-${HERE%/*}}; [[ $1 =~ ^[0-9a-f]{7,64}$ ]] || return 1
   [ -d "$c/$1" ] || { mkdir -p "$c" && ( flock -w 300 9 || exit 1; [ ! -d "$c/$1" ] || exit 0; rm -rf "$c"/.part.*; p=$(mktemp -d "$c/.part.XXXXXX") || exit 1
     git -C "$from" archive -o "$p/a.tar" "$1" -- conveyor ':(exclude)conveyor/tests' && tar -xf "$p/a.tar" -C "$p" && mv "$p/conveyor" "$c/$1"; s=$?; rm -rf "$p"; exit "$s" ) 9>>"$c/.lock"; } && echo "$c/$1"
 }
-# At a loop start: each card's copy of its commit (cardload()) and each <worktree>.code.pid whose card is not in
-# flight: the process its .code.pid names is gone (a card killed at any point, before its worktree line too, left it),
-# it has none, or its card has a closing line. A copy whose live card's lines cannot be read stays. The .code.pid is a
-# symbolic link made in one step before the copy's folder, and removed after it: a sweep that runs while a card loads
-# (a loop restarted after a push, beside a card a serve picked) sees no folder without it, nor a part-written one.
-# Then the cache of engine commits (codecache()) keeps its 20 newest commits, by their folder's time, the commit's.
+# At a loop start: each card's copy of its commit (cardload()) and each <worktree>.code.pid whose card is not in flight: the process its .code.pid names is gone (a card killed at any point, before its worktree line too, left it),
+# it has none, or its card has a closing line. A copy whose live card's lines cannot be read stays. The .code.pid is a symbolic link made in one step before the copy's folder, and removed after it: a sweep that runs while a card loads
+# (a loop restarted after a push, beside a card a serve picked) sees no folder without it, nor a part-written one. Then the cache of engine commits (codecache()) keeps its 20 newest commits, by their folder's time, the commit's,
+# when no card reads it (codeuse()); while one does, the next loop start sweeps it. A card in flight whose .code.pid is under 10 minutes old may still be loading, with code from before codeuse() that takes no lock (a card the loop started just before it restarted onto newer code): the cache then stays whole, for the next loop start.
 codesweep() {
-  local f d c p t
+  local f d c p t old=() busy=''
   for f in "$CARDS"/*.code "$CARDS"/*.code.pid; do
     [ -e "$f" ] || [ -L "$f" ] || continue; d=${f%.pid}; c=${d##*/}; c=${c%.code}
-    { t=$(readlink "$d.pid") && p=${t%%$'\t'*} && p_alive "$p" "${t#*$'\t'}" && [ "$(stdb ask ended "$c")" != true ]; } 2>/dev/null && continue
+    { t=$(readlink "$d.pid") && p=${t%%$'\t'*} && p_alive "$p" "${t#*$'\t'}" && [ "$(stdb ask ended "$c")" != true ]; } 2>/dev/null && { ! p_newer "$d.pid" 600 || busy=1; continue; }
     rm -rf "$d" "$d.pid"
   done
-  local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || ls -dt "${cc[@]}" | tail -n +21 | while IFS= read -r d; do rm -rf "${d%/}"; done
+  [ -z "$busy" ] || return 0; local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || mapfile -t old < <(ls -dt "${cc[@]}" | tail -n +21); [ "${#old[@]}" = 0 ] || codeuse x rm -rf -- "${old[@]%/}" || :
 }
 # <the plugin's folder> <commit> [<commit>, the folder's files by default]: true when no engine file differs between the two; false when one does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
 # folder it runs from: every file under conveyor/ but its tests and state folders, its *.test.sh files, its README.md
