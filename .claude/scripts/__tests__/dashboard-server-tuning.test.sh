@@ -33,8 +33,10 @@ printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\ncat %q 2>/dev/null\ncat
 # The usage limit read (dashboard_limit.py) of the collect case fails at once, so it reads no account of this machine.
 printf '#!/usr/bin/env bash\ncase "${1-}" in */dashboard_limit.py) exit 1 ;; esac\nexec %q "$@"\n' "$REALPY" > "$BIN/python3"
 chmod +x "$BIN/ssh" "$BIN/python3" || exit 1
-remote() { jq -cn '{host: "devbox", ssh: "user@devbox", main: "/srv/main", records: [{repo: "sample", main: "/srv/main"}, {repo: "other", main: "/srv/other"}]}' > "$MAIN/conveyor/host.json"; }
-onemachine() { jq -cn '{host: "devbox", main: "/srv/main", records: [{repo: "sample", main: "/srv/main"}]}' > "$MAIN/conveyor/host.json"; }
+# The engine checkout (the file's main) and the first record's checkout differ, so a command that puts one in the other's
+# place fails the checks below.
+remote() { jq -cn '{host: "devbox", ssh: "user@devbox", main: "/srv/engine", records: [{repo: "sample", main: "/srv/main"}, {repo: "other", main: "/srv/other"}]}' > "$MAIN/conveyor/host.json"; }
+onemachine() { jq -cn '{host: "devbox", main: "/srv/engine", records: [{repo: "sample", main: "/srv/main"}]}' > "$MAIN/conveyor/host.json"; }
 reading() { # <host> <os>: a tuning reading with one field more than the reply keeps
   jq -cn --arg h "$1" --arg o "$2" '{host: $h, os: $o, summary: {items: 1}, scannedMs: 812, items: [{id: "swap"}], fine: [{id: "dns"}, {id: "git"}], extra: 1}'; }
 dash() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" XDG_CONFIG_HOME="$T/config" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux \
@@ -47,10 +49,10 @@ KEEP='[.target, .localAvailable, .host, .os, .summary.items, .scannedMs, (.items
 remote; clear; reading devbox linux > "$T/ssh-out"; reading laptop macos > "$T/local-out"
 got=$(dash --tuning) || fail "--tuning with a build machine exited non-zero"
 [ "$(jq -c "$KEEP" <<<"$got")" = '["host",true,"devbox","linux",1,812,1,2,false]' ] || fail "--tuning gave the wrong host reading: $got"
-[ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/main' bash '/srv/main/conveyor/conveyor.sh' tuning --json" "$T/ssh-calls" \
+[ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -qF "CONVEYOR_MAIN='/srv/main' bash '/srv/engine/conveyor/conveyor.sh' tuning --json" "$T/ssh-calls" \
   && [ ! -e "$T/local-calls" ] || fail "--tuning did not ask the build machine once, for the first record: $(cat "$T/ssh-calls" 2>&1)"
 # Bug: the agent prompt's before and after scan, with no CONVEYOR_MAIN, read the engine checkout, not the one scanned.
-[ "$(jq -r .command <<<"$got")" = "CONVEYOR_MAIN='/srv/main' bash '/srv/main/conveyor/conveyor.sh' tuning --json" ] \
+[ "$(jq -r .command <<<"$got")" = "CONVEYOR_MAIN='/srv/main' bash '/srv/engine/conveyor/conveyor.sh' tuning --json" ] \
   || fail "--tuning did not give the command it ran on the build machine: $got"
 clear
 got=$(dash --tuning --local) || fail "--tuning --local exited non-zero"

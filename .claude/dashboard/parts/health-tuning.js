@@ -34,6 +34,12 @@
     }).map((it) => ({ ...it, badges: Array.isArray(it.badges) ? it.badges.filter((b) => typeof b === 'string' && b) : [] }));
     return { ...x, items, fine: x.fine.filter((f) => f && typeof f === 'object' && text(f.title)) };
   }
+  // Keeps only the owner's checks of the items in reading d: a check the Board dropped for a changed item stays dropped
+  // when a later reading has the old steps again.
+  const prune = (r, d) => {
+    const now = new Set(d.items.map(key));
+    Array.from(r.sel.keys()).forEach((k) => { if (!now.has(k)) r.sel.delete(k); });
+  };
   // Reads target's tuning; the caller draws the panel again.
   function read(target, ctx) {
     const r = R[target];
@@ -41,7 +47,7 @@
     r.busy = true; r.error = null;
     window.fetch(target === 'local' ? 'tuning?target=local' : 'tuning')
       .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
-      .then((x) => { r.data = reading(x); r.error = r.data ? null : 'the reply is not a machine tuning reading'; },
+      .then((x) => { r.data = reading(x); r.error = r.data ? null : 'the reply is not a machine tuning reading'; if (r.data) prune(r, r.data); },
         (e) => { r.error = e && e.message ? e.message : 'no answer'; r.data = null; })
       .then(() => { r.busy = false; ctx.redraw(); });
   }

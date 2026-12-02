@@ -626,8 +626,8 @@ on the selected choice keeps the same value. Then it shows the next step. On the
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
-The Lanes row has the heading "What each card on the belt may run". When Cards at once is 1, the row shows **Cards at
-once set to 1** and one lane that runs every kind.
+The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
+row shows a chip that says so and one lane that runs every kind.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. A preset has no
 lanes, so with a preset Lanes shows the lanes for the value in force. If the value copied from a project would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value

@@ -65,17 +65,25 @@ test('Health: Status and Machine tuning tabs; the tab reads GET tuning only when
 });
 
 // Bug: the owner's check was kept by id alone, so a new reading of an opt-in item with the same id and other steps (a
-// services item that now names CUPS too) went to the agent under Apply with no new check.
-test('Health: Check again clears the owner check of an item whose steps changed', async () => {
+// services item that now names CUPS too) went to the agent under Apply with no new check. Bug: the dropped check stayed
+// in the selection map, so a third reading with the old steps again (CUPS stopped) put it back under Apply unchecked by
+// the owner.
+test('Health: Check again clears the owner check of an item whose steps changed, and a later reading with the old steps does not bring it back', async () => {
   const w = page({ tuning: reply(TUNING) });
   await opened(w);
   check(w, 'mitigations', true);
+  const again = async (body) => {
+    w.tuningReplies = { tuning: reply(body) };
+    Array.from(el(w).querySelectorAll('.tuning-head button.btn')).find((b) => b.textContent === 'Check again').click();
+    await settled();
+  };
   const items = TUNING.items.map((it) => (it.id === 'mitigations' ? { ...it, promptStep: 'Run `fix mitigations` and `fix cups`.' } : it));
-  w.tuningReplies = { tuning: reply({ ...TUNING, items }) };
-  Array.from(el(w).querySelectorAll('.tuning-head button.btn')).find((b) => b.textContent === 'Check again').click();
-  await settled();
+  await again({ ...TUNING, items });
   assert.equal(rowOf(w, 'mitigations').querySelector('input').checked, false, 'a changed opt-in item is unchecked again');
   assert.ok(preview(w).split(SKIP)[1].includes('CPU mitigations are on (mitigations)'), `the changed item is do-not-apply: ${preview(w)}`);
+  await again(TUNING);
+  assert.equal(rowOf(w, 'mitigations').querySelector('input').checked, false, 'the old steps again do not restore the dropped check');
+  assert.ok(preview(w).split(SKIP)[1].includes('CPU mitigations are on (mitigations)'), `the item stays do-not-apply: ${preview(w)}`);
 });
 
 // Bugs: an item with no Benefit or Risk let the owner pick a change blind; an opt-in trade-off (one that turns off a
