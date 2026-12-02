@@ -304,6 +304,9 @@ benefitlinecases() {
     130 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss can occur. This fix adds the lock.'
     131 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security is being checked.'
     132 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during concurrent writes is possible. This fix adds the lock.'
+    # Bug (165, a review's proof input): the phrase after the risk word was capped at five words, so a six-word
+    # phrase (`during a retry of a failed write`) failed the harm shape, the denial carried on and the issue was held.
+    165 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during a retry of a failed write is possible. This fix adds the lock.'
     # Bug (review proof inputs 133, 134): a fence after a list marker opened no fence, so a fenced heading (133) or
     # bold label (134) was cut from the denial above it and its risk released the issue; 135 fails when a line
     # indented less than the item's text does not end that fence, so its denial reaches the label after it.
