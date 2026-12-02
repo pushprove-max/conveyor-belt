@@ -229,6 +229,11 @@ benefitlinecases() {
     115 held $'Write the file first.\n\nNo live case known. It is unclear whether this fix prevents data loss during a retry of a failed write without adding a new security risk.'
     116 free $'Write the file first.\n\nNo live case known.\nGuards: data loss on a worker\'s restart without adding a new security risk.'
     117 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a worker\'s crash without adding a new security risk.'
+    # Bug (review proof inputs): a wrapped line that starts with bold italic (118, 119) was read as a rule line, and one
+    # that reads like a label (120) as a new field, so the line break dropped the `not` and the risk released the issue.
+    118 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
+    119 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
+    120 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
