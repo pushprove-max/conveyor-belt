@@ -2,8 +2,8 @@
 """The snapshot's tests, testMap and testActions made in Python (pylib/snapshot/tests.py, testhist.py, testscan.py,
 testproxy.py, testmap.py), against the shell's (testspart(), lib/testfiles.sh; mapboard(), lib/testmap.sh; testacts(),
 lib/testaction.sh, with the jq of lib/snapshot.sh that makes the three fields from them) on the same state folder and
-main checkout: each field the same JSON text, number for number and key for key, less the keys of tests that part 3
-of the port makes (LATER). Run by conveyor/unit/unit.sh when a module named
+main checkout: each field the same JSON text, number for number and key for key (the keys of tests that suite.py
+makes too: test_snapshot_suite.py tests them on records of their own). Run by conveyor/unit/unit.sh when a module named
 below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_tests.py."""
 # unit: conveyor/pylib/snapshot/tests.py
 # unit: conveyor/pylib/snapshot/testhist.py
@@ -62,9 +62,6 @@ FILES = {
 
 
 KEPT = "maps/map.json"
-# The keys of tests that lib/snapshot.sh adds after testspart() and part 3 of the port (#2588) makes: the comparison
-# finds each in the shell's tests and leaves it out, so this part is held to the rest of the field.
-LATER = (("settings", "survey"), ("suitePlan",), ("suiteNow",))
 
 
 def write(path, text):
@@ -194,7 +191,9 @@ class Same(unittest.TestCase):
             main, st = fixture(d, full, kept)
             with assemble.zone("UTC"):
                 since = parts.days(NOW)[1]
-            env = {"CONVEYOR_NOW": str(NOW), "TZ": "UTC", "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
+            # The test-slot pool the Python snapshot is given (testpool), so testtmpfs() of suiteNow counts the same slots.
+            env = {"CONVEYOR_NOW": str(NOW), "TZ": "UTC", "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS"),
+                   "CONVEYOR_TEST_POOL": f"2:{d}/slots"}
             r = subprocess.run(["bash", "-c", SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, since],
                                env={**os.environ, **env}, capture_output=True, text=True, timeout=200, check=False)
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
@@ -204,16 +203,9 @@ class Same(unittest.TestCase):
             shutil.rmtree(os.path.join(st, "testactions", "neverloads"), ignore_errors=True)
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(os.path.join(st, "testactions", "neverloads"))
-            args = [f"main={main}", f"cards={d}/cards", "repo=example/ex", f"host={d}/cfg/conveyor/host.json", f"home={d}", f"now={NOW}", "tz=UTC",
-                    f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner", "engshut=shut by the engine",
-                    "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3", 'efforts={"claude":["low","high"]}', "snapkeep=20",
-                    "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
-                    f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
-                    "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",
-                    "clittl=600", "limitcmd=false"]
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                rc = assemble.run(st, args)
+                rc = assemble.run(st, snapfix.snapargs(main, d, sh))
             self.assertEqual(rc, 0, err.getvalue()[-2000:])
             # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
             py = jqv.loads(out.getvalue())
@@ -228,13 +220,6 @@ class Same(unittest.TestCase):
                                  input=enc({"control": py["control"], "modelSettings": py["modelSettings"]}),
                                  capture_output=True, text=True, check=True).stdout
             want = dict(zip(("tests", "testMap", "testActions"), jqv.loads(got)))
-            if isinstance(want["tests"], dict):
-                for path in LATER:
-                    o = want["tests"]
-                    for k in path[:-1]:
-                        o = o[k]
-                    self.assertIn(path[-1], o, f"the shell's tests has no {'.'.join(path)}: LATER is out of date")
-                    del o[path[-1]]
             for k, v in want.items():
                 self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the shell's the second")
             return py, want

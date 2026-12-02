@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
-test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py): the run of a jq program or a shell function of the engine on a
-fixture, the text of one, and card rows; no cases of its own. A test file
+test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py): the run of a jq program or a shell
+function of the engine on a fixture, the text of one, the Python snapshot's args for a fixture, and card rows; no cases
+of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
 import json
@@ -47,6 +48,19 @@ def shfn(name, file):
     if m is None:
         raise AssertionError(f"{name} of {file} has no end")
     return m[0]
+
+
+def snapargs(main, d, sh):
+    """The <key>=<value> args the Python snapshot is asked with for a fixture of main's checkout in d (cards in
+    d/cards, the host file in d/cfg), at NOW in UTC; sh holds the limits the shell's names() loaded (fd, tam, tdx,
+    tdl)."""
+    return [f"main={main}", f"cards={d}/cards", "repo=example/ex", f"host={d}/cfg/conveyor/host.json", f"home={d}", f"now={NOW}", "tz=UTC",
+            f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner", "engshut=shut by the engine",
+            "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3", 'efforts={"claude":["low","high"]}', "snapkeep=20",
+            "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
+            f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
+            "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",
+            "clittl=600", "limitcmd=false"]
 
 
 def bash(script, *args, **env):

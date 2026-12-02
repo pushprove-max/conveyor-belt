@@ -12,8 +12,7 @@ when the card records cannot be copied or checked, 2 for a call refused (a key n
 The files it reads and writes are the shell's, with the names it gives them (the copy is kept in memory: records.py).
 It calls git and gh only where the shell does. Some parts are made by later parts of the port, and are left out
 until then: with no GitHub folder, cf and cp (queuedfar(), queuedparents(): the far issues of the cards with no
-GitHub issue and their parents' lines) are given as null, and tests.settings.survey, tests.suitePlan,
-tests.suiteNow, serena and bench are not in the record."""
+GitHub issue and their parents' lines) are given as null."""
 import contextlib
 import os
 import re
@@ -23,6 +22,7 @@ import time
 
 from . import (
     acts,
+    bench,
     cards,
     healthin,
     healthrun,
@@ -37,6 +37,7 @@ from . import (
     rowsio,
     snapmain,
     snaptail,
+    suite,
     tests,
 )
 from . import control as readcontrol
@@ -104,9 +105,9 @@ def build(f, err):
     got = inputs(f, err)
     if got is None:
         return None
-    i, k, pr, aj, tp = got
+    i, k, pr, aj, tp, sp = got
     try:
-        return snaptail.tail(f, snapmain.out(i), k, saw, pr, aj, err, tp)
+        return snaptail.tail(f, snapmain.out(i), k, saw, pr, aj, err, tp, sp)
     except JqError as e:
         print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
         return None
@@ -265,7 +266,8 @@ def copied(f, err):
 
 def inputs(f, err):
     """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines, the Tests
-    page's parts: tests.parts()), read now; None when the card records cannot be copied or checked."""
+    page's parts: tests.parts(), the suite's, Serena's and the benchmarks' parts: suite.parts() and bench.parts()),
+    read now; None when the card records cannot be copied or checked."""
     got = copied(f, err)
     if got is None:
         return None
@@ -320,4 +322,5 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "shots": parts.yesshots(f, k.yes), "onm": onm}, k, pr, ajudged, tests.parts(f, k, c, since, defs, refs))
+            "shots": parts.yesshots(f, k.yes), "onm": onm}, k, pr, ajudged, tests.parts(f, k, c, since, defs, refs),
+            {**suite.parts(f, k, c, pool), **bench.parts(f, host)})
