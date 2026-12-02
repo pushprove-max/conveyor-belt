@@ -109,8 +109,9 @@ grep -qxF '== conveyor/tests/a.test.sh (cases: aone atwo)' "$T/out" && grep -qxF
   || no "a step told to end lost what its case files printed: exit $rc: $(cat "$T/out"): $(cat "$T/term/test-changed.log")"
 [ ! -e "$ft" ] || no "a case file's temp folder $ft is left once the step was told to end: $(ls -A "$T")"
 # Bug it catches: the log did not say whether the case file's command had started or still waited for its temp
-# space, so a run's time-out could name a file whose tests never started (testfails()). The step's share_run logs both.
-grep -qxF $'TESTRUN wait\tconveyor/tests/a.test.sh' "$T/term/test-changed.log" && grep -qxF $'TESTRUN start\tconveyor/tests/a.test.sh' "$T/term/test-changed.log" \
-  || no "a step told to end while conveyor/tests/a.test.sh ran did not log its wait and start lines: $(cat "$T/term/test-changed.log")"
+# space, so a run's time-out could name a file whose tests never started (testfails()). The step's share_run logs the
+# start, and a wait only when the file waited for room (none here: it had room at once).
+! grep -qxF $'TESTRUN wait\tconveyor/tests/a.test.sh' "$T/term/test-changed.log" && grep -qxF $'TESTRUN start\tconveyor/tests/a.test.sh' "$T/term/test-changed.log" \
+  || no "a step told to end while conveyor/tests/a.test.sh ran, which had room at once, did not log its start line, or logged a wait: $(cat "$T/term/test-changed.log")"
 
 [ $fails = 0 ] && echo "ok - test-changed runs each engine case file on its own" || exit 1

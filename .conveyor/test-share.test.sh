@@ -112,13 +112,20 @@ SHARE_DIR='' share_run lbl "$T/ft75" bash -c 'exit 75' > /dev/null 2>&1; rc=$?
 [ "$rc" = 1 ] || no "share_run lbl $T/ft75 bash -c 'exit 75' exited $rc, not 1: a test's own 75 reads as a file that did not start"
 # Bug it catches: a file still waiting for its share when the run's limit fired was the last file begun in the log,
 # so testfails() named it as the file that ran out of time, though its tests never started. share_run logs
-# `TESTRUN wait` before the wait and `TESTRUN start` only once the command starts: none for a file that got no share.
+# `TESTRUN wait` once it waits for room and `TESTRUN start` only once the command starts: none for a file that got no share.
+# Bug it catches too: the wait line was logged before share_take, so a file with no room and no wait (testTmpWaitSec 0,
+# no other file holding a share: b) logged one, and the engine's hostwaited() did not count its run, so the test step
+# ran again with no wait and no cap. c waits 1 s for room; d did not wait as an earlier file of its run waited for the
+# same room (its .noroom), so its run's wait is logged for it too.
 rm -f "$T/sl"
 SHARE_LOG=$T/sl SHARE_FILE=t/a.test.sh SHARE_DIR='' share_run lbl "$T/sa" true > /dev/null 2>&1
-LIMKB=$((df * 2)) SPACE=$T/space SHARE_LOG=$T/sl SHARE_FILE=t/b.test.sh SHARE_DIR='' SHARE_WAIT=0 share_run lbl "$T/sb" true > /dev/null 2>&1
+mkdir "$T/b" "$T/w" # their own run folders: $T holds the .noroom of a case above
+LIMKB=$((df * 2)) SPACE=$T/space SHARE_LOG=$T/sl SHARE_FILE=t/b.test.sh SHARE_DIR='' SHARE_WAIT=0 share_run lbl "$T/b/sb" true > /dev/null 2>&1
+LIMKB=$((df * 2)) SPACE=$T/space SHARE_LOG=$T/sl SHARE_FILE=t/c.test.sh SHARE_DIR='' SHARE_WAIT=1 share_run lbl "$T/w/sc" true > /dev/null 2>&1
+LIMKB=$((df * 2)) SPACE=$T/space SHARE_LOG=$T/sl SHARE_FILE=t/d.test.sh SHARE_DIR='' SHARE_WAIT=60 share_run lbl "$T/w/sd" true > /dev/null 2>&1
 got=$(paste -sd'|' "$T/sl")
-[ "$got" = $'TESTRUN wait\tt/a.test.sh|TESTRUN start\tt/a.test.sh|TESTRUN wait\tt/b.test.sh' ] \
-  || no "share_run of t/a.test.sh with room, then of t/b.test.sh with none ($((df * 2)) KB asked, $df KB free), did not log a wait and a start for a and a wait alone for b: '$got'"
+[ "$got" = $'TESTRUN start\tt/a.test.sh|TESTRUN wait\tt/c.test.sh|TESTRUN wait\tt/d.test.sh' ] \
+  || no "share_run of t/a.test.sh with room, then with none ($((df * 2)) KB asked, $df KB free) of t/b.test.sh (testTmpWaitSec 0), t/c.test.sh (1 s) and t/d.test.sh (after c's .noroom), did not log a start alone for a, nothing for b and a wait alone for c and d: '$got'"
 
 # Bug it catches: share_guard stopped a file at its share only after `pkill -TERM -P` had read every process, 0.2 s
 # and more on a busy machine, and the file wrote on meanwhile: test-full-share.test.sh's surge file, run beside 8
