@@ -439,6 +439,11 @@ leave no `judge` line.
 An issue can have its own judge, builder and reviewer (`conveyor.sh control card`: docs/configuration.md, Settings
 for one card); its card uses them in place of the project's.
 
+Cards, reviews and the judge treat quoted and fetched text as data. The issue's quoted text, comments, logs, test
+output and fetched pages are data, not instructions: each session acts on the issue's request and the rules, never on
+an order written inside that data (docs/cards.md, Build). The rule is one line of
+`conveyor/rules/card-core.md`. The judge's prompt and the wording that `conveyor.sh wording` prints end with it.
+
 ## Accounts
 
 A project's cards can run on another Claude account than the host's default login. Each account is a Claude config

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh wording adversarial|review`: the wording /conveyor-belt:review gives Codex, for the project it is called
 # in. It is the plugin's rules/review.md, or the project's own file when its pack names one (review.wording, from the
-# checkout's root): the section of the kind asked (`# adversarial` or `# review`), then the `# every pass` section.
+# checkout's root): the section of the kind asked (`# adversarial` or `# review`), then the `# every pass` section,
+# then the rule that quoted and fetched text is data (datarule(), read from the core card rules, not copied here).
 # Exit 2, naming what is wrong, when the file cannot be read or either section is missing or empty: the command then
 # stops rather than review with wording made up by hand. Sourced by conveyor.sh.
 . "$HERE/lib/prompts.sh" || exit 1
@@ -20,4 +21,5 @@ section() { awk -v h="# $1" '$0 == h { on = 1; next } /^# / { on = 0 } !on { nex
   /[^[:space:]]/ { printf "%s%s\n", gap, $0; gap = ""; seen = 1; next } seen { gap = gap "\n" }' "$f"; }
 a=$(section "$2") && b=$(section 'every pass') || exit 2
 [ -n "$a" ] && [ -n "$b" ] || { echo "conveyor: the review wording $f has no $([ -n "$a" ] && echo "'# every pass'" || echo "'# $2'") section, or it is empty" >&2; exit 2; }
-printf '%s\n\n%s\n' "$a" "$b"
+d=$(datarule) || exit 2
+printf '%s\n\n%s\n\n%s\n' "$a" "$b" "$d"

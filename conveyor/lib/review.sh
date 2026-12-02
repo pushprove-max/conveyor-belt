@@ -438,9 +438,10 @@ praise and no hedging. Keep the form that these instructions give each line. Do 
 commands, settings and functions.'
 # JUDGE as the judge is given it: <rare> is its decline rule, by the control record's judgeRare (`control judge rare
 # <level>...`, `control judge rare none`): with no level (the default, or a record that cannot be read), "rare case" is
-# no reason to decline at any level; else it is one at the levels named, and at those only. <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh).
+# no reason to decline at any level; else it is one at the levels named, and at those only. <reuse> is the reviewer's reuse check (REUSECHECK, lib/prompts.sh). The rule that
+# quoted and fetched text is data (datarule(), lib/paths.sh) ends it; with that rule unread, it prints why and fails.
 judgeprompt() {
-  local l r
+  local l r d
   l=$(ctl 2>/dev/null | jq -r '.judgeRare // [] | if length < 2 then join("") else "\(.[:-1] | join(", ")) and \(last)" end' 2>/dev/null) || l=''
   if [ -z "$l" ]; then
     r='Decline a finding at any level only when its claim is wrong about the code, its proof cannot happen with what the
@@ -454,7 +455,8 @@ only rarely. The reason says which of these, and why; a rare-case reason starts 
 \"rare case\" is no reason to decline: an unusual input, timing or setup that the project really runs is not one. A P3
 is minor by its level: do not decline it because it causes no wrong result."
   fi
-  r=${JUDGE/<rare>/"$r"}; printf '%s' "${r/<reuse>/"$REUSECHECK"}"
+  d=$(datarule) || return 1
+  r=${JUDGE/<rare>/"$r"}; printf '%s\n\n%s' "${r/<reuse>/"$REUSECHECK"}" "$d"
 }
 # What the reviewer is told, after REVIEW, when the judge is on and always accepts some kinds.
 KINDS='The project always accepts a finding of one of these kinds: <kinds>. A finding of one of them names its kind in
