@@ -442,8 +442,11 @@ leftkeep() { # <worktree>
   done
 }
 unpricedleft() { # <worktree>: an earlier try with no price left its output (outfirst()); a try refused on stderr alone leaves an empty one
+  # A Codex try's empty output counts with its stderr kept beside it (<worktree>.outerr.first, -2 and on), as outkeep()
+  # keeps the two. Bug: with every Codex try refused on stderr alone, a stop in a retry's wait wrote no line, and clean()
+  # removed that stderr.
   local x
-  for x in "$1".out.first "$1".out.first-*; do [ ! -s "$x" ] || return 0; done
+  for x in "$1".out.first "$1".out.first-*; do [ ! -s "$x" ] && { [ ! -e "$x" ] || [ ! -s "$1.outerr${x#"$1.out"}" ]; } || return 0; done
   return 1
 }
 outkeep() { # <card> <step> <the line>
