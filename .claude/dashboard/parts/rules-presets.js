@@ -589,9 +589,9 @@
     return eff;
   }
   function editRow(k) {
-    const h = S.ctx.h, e = P.edit, [, name, , , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), key = h('div', 'rules-key'), box = h('div', 'rules-ctl');
+    const h = S.ctx.h, e = P.edit, [, name, what, , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), key = h('div', 'rules-key'), box = h('div', 'rules-ctl');
     r.dataset.rule = k;
-    key.append(h('span', 'board-label', name), h('code', 'rules-what', k));
+    key.append(h('span', 'board-label', name), h('span', 'rules-what', what));
     const lab = h('label', 'pre-inset'), cb = h('input');
     cb.type = 'checkbox'; cb.checked = inP; cb.dataset.act = `preset-in-${k}`; cb.setAttribute('aria-label', `${name} in the preset`);
     cb.addEventListener('change', () => { if (cb.checked) { e.on.add(k); if (!(k in e.set)) e.set[k] = at(ctlNow(), k); } else e.on.delete(k); draw(); });

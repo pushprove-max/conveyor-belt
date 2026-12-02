@@ -1099,7 +1099,7 @@ the projects that use the preset.
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies all of that preset to that project, as **Apply** does, with its own **Undo**.
 
-In the editor, each rule has its own control and an **In preset** box. A line under the name shows the preset that it is
+In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.

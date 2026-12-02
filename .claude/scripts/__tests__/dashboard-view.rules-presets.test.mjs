@@ -178,6 +178,15 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
     ['models', 'Models & AI', ['Card seats', 'Automatic model routing']], ['belt', 'Belt & lanes', ['Belt concurrency']],
     ['testing', 'Testing & checks', ['Card checks', 'Release test suite']], ['landing', 'Landing & push', ['Approvals & publishing', 'Pre-push verification']],
     ['spend', 'Spend & limits', ['Usage guardrails', 'Dollar budgets']], ['automation', 'Automation & Foreman', ['Skip GitHub issues for', 'Self-heals & maintenance']]]);
+  // Bug (#2536 follow-up): each row showed its rule key (`pick` under Auto-pick models by card group) in place of what
+  // the rule does; a row from the Rules tab's ROWCOPY and a row with its own words both show the description, no key.
+  const key = (k) => ed().querySelector(`.rules-row[data-rule="${k}"] .rules-key`);
+  for (const [k, title, what] of [['pick', 'Auto-pick models by card group', /Let the Judge choose Builder, Reviewer and Judge models/],
+    ['cap', 'Cards at once', /The most cards on the belt at one time/]]) {
+    assert.equal(key(k).querySelector('.board-label').textContent, title, `the ${k} row's title`);
+    assert.match(key(k).querySelector('.rules-what').textContent, what, `the ${k} row says what it does: ${key(k).textContent}`);
+    assert.equal(key(k).querySelector('code'), null, `the ${k} row shows no rule key: ${key(k).innerHTML.slice(0, 200)}`);
+  }
   act(ed(), 'Cards at once-up').click();
   act(ed(), 'Cards at once-down').click();
   act(ed(), 'Cards at once-down').click();
