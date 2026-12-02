@@ -6,12 +6,14 @@
 # other command; agyro() (lib/agy.sh) runs agy in its sandbox, with the plugin's bin/ on PATH when ast-grep is installed.
 # An agy review or judge gets Serena (serenaargs(), lib/serena.sh) in the worktree's .agents/mcp_config.json, and the
 # guard (agy/mcp.mjs) lets through only the search tools (SERENAREAD) of the server serena Conveyor wrote there.
+# An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/lintgate.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -291,4 +293,40 @@ EOF
   want=$(. "$SRC/lib/serena.sh"; jq -cn '$ARGS.positional' --args "${SERENAREAD[@]}")
   [ "$(cat "$STUB/agy-serena" 2>&1)" = "review|$want|1|auto_approve deny deny"$'\n'"judge|$want|1|auto_approve deny deny" ] \
     || fail "the agy review and judge, with the rule Serena on review and judge: not each started with .agents/mcp_config.json naming $want, Serena's prompt line, and a guard hook that lets through Serena's find_symbol alone (want auto_approve deny deny for find_symbol, execute_shell_command, list_resources): $(cat "$STUB/agy-serena" 2>&1)"
+}
+
+# Bugs: an agy build ended with lint findings on its own lines (agy runs no lintstop.sh: its hooks file had no Stop
+# hook), which the review gate then sends to one more fix session; or its Stop hook ran the lint again after it kept the
+# session going once (continuationActive), so a finding the session cannot fix never lets it end; or a read-only
+# session, which changes nothing, ran the lint. agyready() writes the Stop hook into a builder's .agents/hooks.json
+# alone; the command it names, run as agy runs it, keeps the session going with the finding ({"decision": "continue"})
+# on continuationActive false or missing, and lets it end ({}) with no lint run on continuationActive true, on an input
+# it does not know, or once the lint passes.
+t_agystop() {
+  local cmd out i
+  gatesetup '[]'
+  fx_wt 'echo BAD >> a.txt' a.txt good
+  # stub: agyready() needs agy on PATH, and a real one would call Google's API
+  printf '#!/bin/sh\nexit 0\n' > "$STUB/agy"; chmod +x "$STUB/agy"; echo '{}' > "$FXWT.settings"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'lintbrief "$FXWT" > /dev/null && agyready "$FXWT" readonly && jq -c ".[\"conveyor-card-guard\"] | keys" "$FXWT/.agents/hooks.json" && agyready "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(head -n 1 "$T/$CASE/run.out")" = '["PreToolUse"]' ] \
+    || fail "agyready <worktree> readonly: not a hooks file with PreToolUse alone (exit $RC): $(cat "$T/$CASE/run.out")"
+  # agy's Stop event takes its handlers directly, with no matcher and no hooks list (a PreToolUse entry has both): an
+  # entry in any other shape is one agy cannot run, so the case reads the handler only where agy reads it.
+  cmd=$(jq -r '.["conveyor-card-guard"].Stop | if length == 1 and (.[0] | keys) == ["command", "timeout", "type"] and .[0].type == "command" then .[0].command else empty end' "$FXWT/.agents/hooks.json")
+  [ "$cmd" = "bash '$SRC/agy/stop.sh' '$FXWT'" ] || fail "agyready <worktree> (a builder) wrote no Stop handler of agy/stop.sh directly under Stop, as agy reads one: $(cat "$FXWT/.agents/hooks.json")"
+  for i in '{"continuationActive":false}' '{}'; do
+    out=$(cd "$FXWT" && bash -c "$cmd" <<<"$i" 2>/dev/null)
+    [ "$(jq -r '.decision' <<<"$out")" = continue ] && grep -qF 'a.txt:2: E1 a bad word' <<<"$(jq -r '.reason' <<<"$out")" \
+      || fail "the Stop hook $cmd on input $i, with a finding on the change's line a.txt:2, did not keep the session going with it: $out"
+  done
+  rm -f "$STUB/lint-args"
+  for i in '{"continuationActive":true}' '{"continuationActive":"yes"}' '[]' 'not json' ''; do
+    out=$(cd "$FXWT" && bash -c "$cmd" <<<"$i" 2>/dev/null)
+    [ "$out" = '{}' ] && [ ! -e "$STUB/lint-args" ] || fail "the Stop hook $cmd on input '$i' ran the lint or kept the session going: $out $(cat "$STUB/lint-args" 2>&1)"
+  done
+  printf 'good\nfine\n' > "$FXWT/a.txt" && git -C "$FXWT" add a.txt || fail "the fixed change"
+  out=$(cd "$FXWT" && bash -c "$cmd" <<<'{"continuationActive":false}' 2>/dev/null)
+  [ "$out" = '{}' ] && [ -s "$STUB/lint-args" ] || fail "the Stop hook $cmd on input {continuationActive: false}, the lint passing, did not run it and let the session end: $out"
 }

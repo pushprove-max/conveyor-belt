@@ -48,22 +48,25 @@ agyro() { # <folder> <model> <effort> [flag ...]
   cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
 }
 # An agy session starts only with every guard in place, else it prints why and fails: agy on PATH, node for the guard
-# hook, the guard hook and what it runs (AGY_GUARD, agy/mcp.mjs, ../opencode/screen.mjs and guard.sh) and the card's settings file.
+# hook, the guard hook and what it runs (AGY_GUARD, agy/mcp.mjs, ../opencode/screen.mjs and guard.sh) and, for a
+# builder, the card's settings file and the Stop hook agy/stop.sh.
 # It then writes the worktree's .agents/hooks.json, the workspace hooks file agy reads: one PreToolUse hook on every
-# tool, the guard hook on the card's settings (agy/guard.mjs). git's exclude file for the repository (read by every
+# tool, the guard hook on the card's settings (agy/guard.mjs), and one Stop hook, the lint check before the session
+# ends (agy/stop.sh, which runs lintstop.sh). git's exclude file for the repository (read by every
 # worktree of it, as deps() in lib/push.sh uses it) names that file once, so it is never part of the change; a project
 # that tracks its own .agents/hooks.json starts no agy session, as the guard's file would replace it.
 # With readonly (a review, a judge call, a test action or an ask: agyro()), the hook is the guard's read-only one,
-# which needs no settings file, and a folder that is no git worktree (an ask's scratch folder) has no exclude file.
+# which needs no settings file, with no Stop hook (it changes nothing to lint), and a folder that is no git worktree (an ask's scratch folder) has no exclude file.
 agyready() { # <worktree> [readonly]
-  local g=${AGY_GUARD%/*}/../opencode x c ro=${2:-}
+  local g=${AGY_GUARD%/*}/../opencode x c s='' ro=${2:-}
   command -v agy >/dev/null || { echo "agy is not on PATH, for the Antigravity model"; return 1; }
   command -v node >/dev/null || { echo "node is not on PATH, for the agy guard hook: an agy session would run without the command guards, so it does not start"; return 1; }
   [ -f "$AGY_GUARD" ] && [ -f "${AGY_GUARD%/*}/mcp.mjs" ] && [ -f "$g/screen.mjs" ] && [ -x "$g/guard.sh" ] \
     || { echo "the agy guard hook $AGY_GUARD (or mcp.mjs, opencode/screen.mjs or opencode/guard.sh beside it) is missing: an agy session would run without the command guards, so it does not start"; return 1; }
   if [ "$ro" = readonly ]; then c="node $(sq "$AGY_GUARD") --readonly $(sq "$1")"
   else [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an agy session would run without the command guards, so it does not start"; return 1; }
-    c="node $(sq "$AGY_GUARD") $(sq "$1.settings") $(sq "$1")"; fi
+    [ -f "${AGY_GUARD%/*}/stop.sh" ] || { echo "the agy Stop hook ${AGY_GUARD%/*}/stop.sh is missing: an agy session would end without its lint check, so it does not start"; return 1; }
+    c="node $(sq "$AGY_GUARD") $(sq "$1.settings") $(sq "$1")" s="bash $(sq "${AGY_GUARD%/*}/stop.sh") $(sq "$1")"; fi
   ! git -C "$1" ls-files --error-unmatch -- .agents/hooks.json >/dev/null 2>&1 \
     || { echo "the project tracks its own .agents/hooks.json, which the agy guard hook's file would replace: an agy session would run without the command guards, so it does not start"; return 1; }
   if [ "$ro" != readonly ] || git -C "$1" rev-parse --git-dir >/dev/null 2>&1; then
@@ -74,8 +77,9 @@ agyready() { # <worktree> [readonly]
   # A symlinked .agents folder or hooks file would send the write out of the worktree: refused, never followed.
   [ ! -L "$1/.agents" ] && [ ! -L "$1/.agents/hooks.json" ] \
     || { echo "$1/.agents or its hooks.json is a symbolic link, so the agy hooks file would be written outside the worktree: an agy session would run without the command guards, so it does not start"; return 1; }
-  mkdir -p "$1/.agents" && jq -n --arg c "$c" \
-      '{"conveyor-card-guard": {PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]}}' > "$1/.agents/hooks.json" \
+  mkdir -p "$1/.agents" && jq -n --arg c "$c" --arg s "$s" \
+      '{"conveyor-card-guard": ({PreToolUse: [{matcher: "*", hooks: [{type: "command", command: $c, timeout: 600}]}]}
+        + if $s == "" then {} else {Stop: [{type: "command", command: $s, timeout: 180}]} end)}' > "$1/.agents/hooks.json" \
     || { echo "the agy hooks file $1/.agents/hooks.json could not be written: an agy session would run without the command guards, so it does not start"; return 1; }
 }
 # One agy review, called by review() (lib/review.sh) and ending as it does, run as opencodereview() runs an OpenCode

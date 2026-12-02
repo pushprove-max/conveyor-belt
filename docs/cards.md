@@ -411,7 +411,7 @@ after a fix of lint findings at the landing gate, the review of the change that 
 because the landing gate checks that change. When another session changes it again, the next review has its lint gate.
 The gate runs the pack's lint commands on the staged change. The brief of the build and fix sessions has a
 `# Lint` section. It names the commands and tells the session to run `conveyor.sh lint` before it finishes.
-In a Claude session, a `Stop` hook runs that same lint command when the session tries to end. When the command fails
+In a Claude session or an `agy` build, fix or rebase session, a `Stop` hook runs that same lint command when the session tries to end. When the command fails
 the check, the session gets its findings and goes on to fix them. The hook does this one time only. The hook runs
 only the engine's own `conveyor.sh lint`. When the command passes, cannot run, or the brief has no `# Lint` section,
 the session ends. The gate then runs as usual.

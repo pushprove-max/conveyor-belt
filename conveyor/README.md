@@ -1935,6 +1935,11 @@ passes, and when the command ends in an execution error or does not end in time.
 runs as its own rules say. OpenCode and Codex sessions run only the PreToolUse hooks, so this hook does not run
 for them.
 
+An `agy` build, fix or rebase session runs the same hook through `agy/stop.sh`, the `Stop` hook in the worktree's
+`.agents/hooks.json`. It gives `continuationActive` to `lintstop.sh` as `stop_hook_active`. When `lintstop.sh` exits
+2, it prints `{"decision": "continue", "reason": <the findings>}` and the session goes on. Otherwise it prints `{}`
+and the session ends. An `agy` review, judge call, test action or ask has no `Stop` hook.
+
 ## Flaky tests
 
 The flaky-test record (`flaky.json` in the state folder, `lib/flaky.sh`) keeps each time a test case failed and then

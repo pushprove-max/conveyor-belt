@@ -1033,7 +1033,8 @@ findings at the landing gate left: while no other session changes it, no lint co
 the landing gate checks it. Without a `lint` field, or with the rule off, no lint command runs in a card.
 
 With the rule on and a `lint` field, a Claude card session also runs `conveyor.sh lint` before it ends, from a `Stop`
-hook in `card-settings.json`. Findings that fail the check keep the session going one time, so that it can fix
+hook in `card-settings.json`. An `agy` build, fix or rebase session does the same, from the `Stop` hook in its
+`.agents/hooks.json`. Findings that fail the check keep the session going one time, so that it can fix
 them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
 
 `lint.commands` is a list. Each entry has these keys:
