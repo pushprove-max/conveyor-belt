@@ -21,6 +21,7 @@ dwerrcall() { # <stubs>
   # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" && . "$SRC/lib/issues.sh" || exit 1
     STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"
+    eval "$(sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh")" # donewhen() reads the reply as the loop loads it
     record() { :; }; ownerwait() { :; }; began() { :; }
     block() { echo "$4" > "$STUB/blocked"; }
     eval "$1"

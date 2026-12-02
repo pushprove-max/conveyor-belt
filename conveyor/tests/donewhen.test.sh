@@ -440,9 +440,9 @@ t_movedmarker() {
     git -C "$R" worktree add -q --detach "$w" && (cd "$w" && eval "$2") || { echo "the worktree of #$1 could not be made"; return; }
     jq -cn '{type: "result", is_error: false, result: "Done.\n\n## Done when\nD1 met: the change holds it"}' > "$w.out"
     # shellcheck disable=SC2034 # STATE is read by the sourced lib/testrun.sh (SUITERUNS=${STATE%/*}/...)
-    # testpaths() (lib/issues.sh, with names() of lib/prompts.sh), which donewhen() asks, is loaded as the loop (commands/run.sh) loads it.
+    # testpaths() (lib/issues.sh, with names() of lib/prompts.sh) and lastreply() (lib/followups.sh), which donewhen() asks, are loaded as the loop (commands/run.sh) loads them.
     ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" && . "$SRC/lib/issues.sh" || exit 1
-      STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"; donewhen "$w" "$(issue "$1" 2026-01-01 | jq -c '.body = "## Done when\n- the thing"')" | jq -c 'del(.detail)' ) || echo "the check of #$1 failed to run"
+      STATE=$ST/cards.jsonl; . "$SRC/lib/testrun.sh"; eval "$(sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh")"; donewhen "$w" "$(issue "$1" 2026-01-01 | jq -c '.body = "## Done when\n- the thing"')" | jq -c 'del(.detail)' ) || echo "the check of #$1 failed to run"
   }
   k=$(marked 7 "rm t.txt; echo 'TODO later' > t2.txt"); [ "$k" = '{"items":1,"met":1,"failed":[]}' ] || fail "a TODO line moved to another file failed the reply check: $k"
   k=$(marked 8 ": > v.txt; echo '[VERIFY] the limit' > v2.txt"); [ "$k" = '{"items":1,"met":1,"failed":[]}' ] || fail "a [VERIFY] line moved to another file failed the reply check: $k"
@@ -558,10 +558,11 @@ t_dwnotest() {
   git -C "$R" worktree add -q --detach "$w" || fail "the worktree of #9 could not be made"
   said() { # <the reply's Done-when lines>: the check's {items, met, failed} and the notes the review is given
     jq -cn --arg r "Done."$'\n\n## Done when\n'"$1" '{type: "result", is_error: false, result: $r}' > "$w.out"
-    # testpaths() (lib/issues.sh, with names() of lib/prompts.sh) tells the test files, as the loop (commands/run.sh) has it.
+    # testpaths() (lib/issues.sh, with names() of lib/prompts.sh) tells the test files, and lastreply() (lib/followups.sh)
+    # reads the reply, as the loop (commands/run.sh) has them.
     ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" \
         && . "$SRC/lib/issues.sh" && . "$SRC/lib/testrun.sh" || exit 1
-      donewhen "$w" "$i" | jq -c '{items, met, failed}' ) || echo "the check of #9 failed to run"
+      eval "$(sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh")"; donewhen "$w" "$i" | jq -c '{items, met, failed}' ) || echo "the check of #9 failed to run"
     grep '^Note: ' "$w.donewhen" 2>/dev/null
   }
   mkdir -p "$w/docs"; echo page > "$w/docs/x.txt"; echo page > "$w/notes.md"

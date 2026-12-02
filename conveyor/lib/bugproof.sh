@@ -395,7 +395,7 @@ bugfirst() { # <issue json>
 causekept() { # <worktree> <issue json>
   rm -f "$1.briefs/cause"
   bugfirst "$2" >/dev/null || return 0
-  mkdir -p "$1.briefs" && jq -Rrjn '[inputs | fromjson? // empty | objects | if .type == "result" then .result elif .event == "result" then .result.response? else empty end | strings] | last // ""' "$1.out" 2>/dev/null \
+  mkdir -p "$1.briefs" && lastreply "$1.out" whole \
     | awk '/^Cause: / && n++ < 5 { print substr($0, 1, 300) }' > "$1.briefs/cause" || :
 }
 # The part of bugproof() that runs the change's test files (its fs, tf and ins) on main's code in its worktree (its
