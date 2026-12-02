@@ -13,7 +13,6 @@ import io
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -28,6 +27,7 @@ jqv = importlib.import_module("pylib.snapshot.jqv")
 queued = importlib.import_module("pylib.snapshot.queued")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc = jqv.enc
+write, gitdo = snapfix.write, snapfix.gitdo
 
 PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
         "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
@@ -61,12 +61,6 @@ esac
 """
 
 
-def write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-
-
 def entry(i, **kw):
     return {"id": f"e{i}", "title": f"t{i}", "time": "2026-11-10T00:00:00Z", **kw}
 
@@ -80,10 +74,6 @@ def follow(i, parent, **kw):
 # card landed (stale: its parent is not asked); a held one (its parent is not asked, its body still read).
 CARDS = [follow(1, 12, body="Depends on: c20261110T000000-ex-0"), follow(2, 13), follow(3, 14),
          entry(4, body="Depends on: tools #7\nDepends on: gone/y#9"), follow(5, 15, card=LANDED), follow(6, 16, held=True)]
-
-
-def gitdo(repo, *a):
-    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
 
 
 def fixture(d):

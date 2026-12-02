@@ -22,7 +22,11 @@ The keys, each <key>=<value>, as the shell has them:
   claudesettings, codexhome   CLAUDE_SETTINGS and CODEX_HOME (empty: ~/.codex)
   cache                       XDG_CACHE_HOME (empty: ~/.cache)
   testpool                    CONVEYOR_TEST_POOL (slot_pool())
-  benchsource                 CONVEYOR_BENCH_SOURCE (swe_src(), bench/swe.sh), empty for this checkout's origin"""
+  benchsource                 CONVEYOR_BENCH_SOURCE (swe_src(), bench/swe.sh), empty for this checkout's origin
+  presets0, presets, presettop, presetrules, suitetag
+                              PRESETS0, PRESETS, PRESETTOP and PRESETRULES (lib/preset.sh) and this project's devbox
+                              tag (suitetag(), lib/control.sh) for the Rules presets (presetlist(), parts.py); presets0
+                              empty: no presets (null); presets0 given: each of the others needed"""
 import json
 import os
 import re
@@ -35,7 +39,10 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
-        "claudesettings", "codexhome", "cache", "testpool", "benchsource")
+        "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
+        "suitetag")
+# What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
+PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
            "tadebuglimit", "nowmax", "clittl")
 JSONS = ("efforts", "lanekinds", "clibin")
@@ -76,6 +83,9 @@ def parse(args):
     miss = [k for k in NEEDED if k not in o]
     if miss:
         raise Refused(f"pylib.snapshot: needed: {', '.join(miss)}")
+    miss = [k for k in PRESETKEYS if o.get("presets0") and not o.get(k)]
+    if miss:
+        raise Refused(f"pylib.snapshot: presets0 is given, so each of these is needed too: {', '.join(miss)}")
     return o
 
 
