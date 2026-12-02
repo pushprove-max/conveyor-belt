@@ -97,9 +97,11 @@ t_tajudge() {
   # The Board shows the action's text from the snapshot (#521): there, whole, and its end alone when it is too long.
   # Bug it catches (#594): the Tests model offered no model for Claude Code, which lists none on the host; the
   # snapshot gives the pack's models by CLI (the builder's, as modelSettings has them) for the Board to offer.
+  # Bug it catches (#2043): the Board's Debug a case box said limits of its own; the snapshot gives the engine's
+  # (TADEBUGMAX, TADEBUGLIMIT, lib/testdebug.sh, and TAMAX), as the start command reads them.
   out=$(loop snapshot --fresh | jq -c '.modelSettings.builder.allowed as $b | .testActions | [.seat, .limit, [.actions[] | [.id, .state, .verdict, (.text | test("^first words\n(.|\n)*VERDICT: split\n$")), .textCut]],
-    (.allowed == $b and (.allowed.claude | index("m") != null))]')
-  [ "$out" = "[{\"cli\":\"claude\",\"model\":\"m-tests\",\"effort\":\"high\"},900,[[\"$id\",\"done\",\"split\",true,false]],true]" ] || fail "the snapshot does not list the seat, the action with its state and text, and the pack's models by CLI: $out"
+    (.allowed == $b and (.allowed.claude | index("m") != null)), .debug]')
+  [ "$out" = "[{\"cli\":\"claude\",\"model\":\"m-tests\",\"effort\":\"high\"},900,[[\"$id\",\"done\",\"split\",true,false]],true,{\"max\":3,\"limit\":2700,\"places\":3}]" ] || fail "the snapshot does not list the seat, the action with its state and text, the pack's models by CLI and the debug run's limits: $out"
   # shellcheck source=/dev/null # the snapshot's libraries, by the list snapshot.sh names (SNAPLIBS)
   out=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^SNAPLIBS=' "$SRC/commands/snapshot.sh")" && for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done && TATEXT_MAX=7 testacts | jq -c '.[0] | [.text, .textCut]')
   [ "$out" = '["split\n\n",true]' ] || fail "a text over TATEXT_MAX is not its end alone, marked cut: $out"

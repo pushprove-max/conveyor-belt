@@ -1665,9 +1665,13 @@ issue, which shows the verdict, and the cursor is in its text.
 Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
 Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
 codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
-of these CLIs. Click Start to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
+of these CLIs. Under the rows, the box says how many debuggers you can start and how long each can run. Click
+"Start <n> debuggers" to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
 nothing. The Debug run box of the file then shows the report of each debugger side by side (on a phone, one under
-the other): its CLI, model, effort and state, the Fault and Runs of its report, its Cause, and its Evidence lines.
+the other): its CLI, model, effort and state, the Fault and Runs of its report as chips ("fault in the test",
+"fix: 10 of 10 pass", "before: 9 of 20 failed"), its Cause, and its Evidence lines. A running debugger shows
+"running <mm:ss> of <limit>" with a bar, and "No report yet" until the first part of its report shows. "▸ Show the fix (<n> lines, <k> file)"
+opens the diff of the fix in place.
 The build machine compares each Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"
 before its text. The box compares again each minute while it shows.
 When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does

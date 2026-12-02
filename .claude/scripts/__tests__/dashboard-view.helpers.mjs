@@ -1012,7 +1012,8 @@ export const panelState = {
 // The Tests page's actions (#521; dashboard-view.tests-actions and tests-autofile): TA.snap() is full() with the Tests
 // model in force (claude-sonnet-5-5, medium), the host's CLIs, a flaky case of merge.test.sh as the runner names it (issue #490), the test
 // rules (one rule, off by the switch; the last run matched merge.test.sh, stopped by the switch, and x.test.mjs; two
-// log lines) and the actions given (TA.rec(): a judge of merge.test.sh, running for 100 s, with its text so far).
+// log lines), the actions given (TA.rec(): a judge of merge.test.sh, running for 100 s, with its text so far) and the
+// engine's limits of a debug run (3 debuggers of 2700 s each, 3 test actions at once).
 export const TA = (() => {
   const MERGE = 'conveyor/tests/merge.test.sh', X = '.claude/scripts/__tests__/x.test.mjs', ID1 = '0123456789ab', ID2 = 'abcdef012345';
   const MODEL = { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' };
@@ -1029,7 +1030,7 @@ export const TA = (() => {
   function snap({ model = MODEL, acts = [], rules = RULES, at = T0 } = {}) {
     const d = full(at), t = d.panels.tests.data;
     t.tests.rules = clone(rules);
-    t.testActions = { limit: 900, actions: clone(acts) };
+    t.testActions = { limit: 900, actions: clone(acts), debug: { max: 3, limit: 2700, places: 3 } };
     t.control = model ? { tests: model } : {};
     t.clis = { claude: { models: ['claude-sonnet-5-5', 'claude-opus-5-5'], efforts: ['low', 'medium', 'high'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['high'] } };
     // The engine's runner names the case as its own; the snapshot's files name merge.test.sh, which defines it, too.

@@ -30,7 +30,7 @@
 KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
 # The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
 NOTES=$ST/foreman-notes NOTELEASE=300
-SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest testaction testfiles testrules lane run machine install setup'
+SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest testaction testdebug testfiles testrules lane run machine install setup'
 case ${2-} in
   '') fresh='' ;;
   --fresh) fresh=1 ;;

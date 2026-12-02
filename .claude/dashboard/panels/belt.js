@@ -18,7 +18,6 @@
   // The kinds of card a lane runs, by the id its picked line names (cardKind), as the Rules tab's lanes name them
   // (parts/rules-lanes.js).
   const LANE_KINDS = { issue: 'GitHub issues', followup: 'Review follow-ups', test: 'Test fixes', red: 'Main-red fixes', release: 'Release fixes', hand: 'Hand branches', heal: 'Self-heals' };
-  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   // A count of tokens: 950, 412k, 1.3M.
   const count = (n) => (n < 1000 ? `${n}` : n < 999500 ? `${Math.round(n / 1000)}k` : `${(n / 1e6).toFixed(1)}M`);
@@ -30,7 +29,7 @@
     }
     // A fix is named by what started it (ctx.fixNow), never by the review it follows; its reason is the pill's hover.
     if (c.track && typeof c.track.label === 'string' && /^fix\b/.test(c.track.label)) { const f = ctx.fixNow(c.track); return f ? [f.name, f.why] : 'Fix'; }
-    if (c.track && typeof c.track.label === 'string' && c.track.label) return cap(c.track.label);
+    if (c.track && typeof c.track.label === 'string' && c.track.label) return ctx.cap(c.track.label);
     if (c.step === 'review') return `Review ${typeof c.review === 'number' ? c.review : ''}${c.of ? ` of ${c.of}` : ''}`.replace(/\s+/g, ' ').trim();
     return { push: 'Pushing', issue: 'Waiting for the issue to close', brief: 'Writing the brief', build: 'Building', fix: 'Fixing', tests: 'Running the changed tests', landing: 'Landing' }[c.step] || `Step: ${c.step}`;
   }

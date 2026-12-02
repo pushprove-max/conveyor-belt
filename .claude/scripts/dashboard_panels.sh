@@ -163,7 +163,7 @@
 #           snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
 #           filed for it ($TAFILED) with its url, state (closed for an open one the snapshot's open issues lack), landed commit, fix and the proof's before and after CPU s, the pack's test
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
-#           actions, each with its text, and allowed, the pack's models by CLI), control (the snapshot's control record: its tests is the Tests model), clis
+#           actions, each with its text, allowed, the pack's models by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
 #           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases) and
 #           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()); each null from a snapshot
 #           without it.
@@ -589,7 +589,7 @@ PANELS_JQ='
         elif (.files | type) == "array" then .files |= map(if type == "object" then (.runs |= runsOf($r))
           | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
-        testActions: ((.snap.testActions | objects | {limit, actions, allowed}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
+        testActions: ((.snap.testActions | objects | {limit, actions, allowed, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
         flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null)};
       {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else testsOf end)
           + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: testsOf}] | from_entries)})} end),

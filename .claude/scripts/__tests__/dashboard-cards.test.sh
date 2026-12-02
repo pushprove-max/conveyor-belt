@@ -480,7 +480,7 @@ answer "$(with_machine "$ML" "$(jq -c --argjson l "$PUSHING" '.belt += $l | .hea
     failures: [{card: "c6-13", issue: 13, verdict: "card", cases: ["one"]}],
     optimize: [{issue: 70, time: "2026-11-01T00:00:00Z", state: "landed", sha: "abc1234", fix: "sped up", into: [], before: 10, after: 4, since: 3.5, sinceRuns: 2},
       {issue: 71, state: "open"}, {issue: 72, state: "open"}]}]} | .open.issues = [{issue: 71}]
-  | .testActions = {limit: 900, actions: [{id: "0123456789ab", action: "judge", file: "a.test.sh", state: "running", text: "first words"}], allowed: {claude: ["m1", "m2"]}}
+  | .testActions = {limit: 900, actions: [{id: "0123456789ab", action: "judge", file: "a.test.sh", state: "running", text: "first words"}], allowed: {claude: ["m1", "m2"]}, debug: {max: 3, limit: 2700, places: 3}}
   | .control.tests = {cli: "claude", model: "m1", effort: "high"} | .testMap = {state: "none", tool: "V8 coverage", build: null} | .drift = {before: {cards: 5}, after: {cards: 2}, small: ["after"]}
   | .bench = {presets: [1, 5, 20, 50], live: null}
   | .modelSettings = {judge: {clis: {claude: {models: ["m1"], efforts: ["high"]}}}}' <<<"$P")")" "$P_URL" 1794000000 "$(with_machine "$ML" "$C3")" "$C_URL" 0
@@ -510,8 +510,9 @@ q '.panels.tests.data.tests.files[0].failures | map([.card, .verdict, .url]) == 
   "the Tests part gives each failure of a file its issue's link"
 # Bug (#521): the Tests page's actions had no action, text, Tests model, CLI or flaky case to show. Each project's own reach it.
 # Bug (#594): nor the pack's models by CLI, so a CLI that lists none (Claude Code) offered no model.
+# Bug (#2043): nor the engine's limits of a debug run, so Debug a case could not say them.
 q '.panels.tests.data | (.testActions.actions | map([.id, .text])) == [["0123456789ab", "first words"]] and .testActions.limit == 900
-  and .testActions.allowed == {claude: ["m1", "m2"]}
+  and .testActions.allowed == {claude: ["m1", "m2"]} and .testActions.debug == {max: 3, limit: 2700, places: 3}
   and .control.tests == {cli: "claude", model: "m1", effort: "high"} and .clis == {claude: {models: ["m1"], efforts: ["high"]}}
   and (.flaky | map(.case)) == ["b.test: flaky", "c.test: other"] and .others.widgetshop.testActions == null and .others.widgetshop.clis == null' \
   "the Tests part holds its project's test actions with their text, the host's CLIs and the flaky cases"

@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, debugBtn, debugBox, debugRun, draw, placed;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, draw, placed;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -62,7 +62,6 @@
     if (k === 'timeline' && (S.older.get(dk(file)) || {}).error) S.older.delete(dk(file));  // a failed read is tried again
     S.tabs.set(dk(file), k); S.keep = { act: `tab-${k}`, file }; draw();
   };
-  const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
   // Its landed Optimize issues whose numbers are on record, oldest first, each with what it did.
   const gains = (f) => optsOf(f).filter((o) => o.state === 'landed').reverse().map((o) => ({ o, g: gainOf(o) })).filter((x) => x.g);
   // Its state in one paragraph: its CPU s now, after which Optimize cards, and its trend.
@@ -791,7 +790,7 @@
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl,
-      debugBtn, debugBox, debugRun, draw } = shared);
+      COUNT, debugBtn, debugBox, debugRun, draw } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });
