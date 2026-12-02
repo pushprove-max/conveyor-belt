@@ -35,6 +35,43 @@ t_mergetests() {
   [ "$(cat "$STUB/parsed" 2>/dev/null)" = 'case1 case7 case8 ' ] || fail "the union-merged test file was not checked to parse: $(cat "$STUB/parsed" 2>/dev/null)"
 }
 
+# Bug: the union merge at the landing claim (the real settle(), its move's exit 4) kept the test pass that tested()
+# wrote on <worktree>.ready, so the merged change landed untested (testedhere()), or took it off with no lock, or under
+# another lock than <worktree>.ready.lock, which tested() takes: a tested() at that time was lost, or its pass kept.
+# c7's tests pass (tested()) and main gets case7 meanwhile. Events, with no sleep: the move's FIFOs (settle_moved,
+# tests/wait.sh) show that settle()'s own reads of <worktree>.ready have ended; <worktree>.ready is then a FIFO, so the
+# merge is held inside its read of the pass. The lock that tested() takes must be held there. A real tested() of the
+# merged change then comes to that lock (its flock tells the case, atlock) and waits for the merge: under the lock it
+# reads the record without the old pass (seen), and its own pass of the merged tree is the one kept.
+# Background jobs: only a second process at the merge's weak point shows that it holds the lock.
+t_mergetestsready() {
+  local s t fd rd f
+  setup '[]'; fx_wt 'echo case8 >> a.test.sh' a.test.sh case1
+  echo '{"issue":7}' > "$FXWT.ready"; fx_in 'tested "$FXWT"'; rd=$(cat "$FXWT.ready")
+  [ "$(jq -r .tested <<<"$rd")" = true ] || fail "tested() did not write c7's pass: $rd $(cat "$T/$CASE/run.out")"
+  echo case7 >> "$R/a.test.sh"; git -C "$R" commit -qam "case7 lands" && mkfifo "$FXWT.patch" "$FXWT.base" "$STUB/atlock" || fail "main did not move"
+  # Once settle() ends, each FIFO left is opened read and write: a settle() that never opened one lets the case go on.
+  ( ( fx_load 'cd "$R" && caught="" && settle c7 7 "$FXWT" "" land "{}"' ) > "$STUB/settle.out" 2>&1; echo $? > "$STUB/settle.rc"
+    for f in "$FXWT.patch" "$FXWT.base" "$FXWT.ready"; do [ ! -p "$f" ] || exec {t}<>"$f"; done ) & s=$!
+  settle_moved "$FXWT" "$STUB/settle.rc" "$FXWT.ready" || { wait "$s"; fail "settle() did not move c7 onto main: $(cat "$STUB/settle.out")"; }
+  exec {fd}>"$FXWT.ready"
+  [ ! -e "$STUB/settle.rc" ] || { exec {fd}>&-; wait "$s"; fail "the union merge did not take c7's test pass off: $(cat "$STUB/settle.out")"; }
+  ! flock -n "$FXWT.ready.lock" true || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "the union merge took c7's test pass off with no lock on <worktree>.ready.lock, which tested() takes"; }
+  # The FIFO's write end shut there. readyput()'s flock tells the case that tested() is at the lock, then takes it and
+  # keeps the record it reads there. atlock is opened read and write once tested() ends, as above.
+  ( exec {fd}>&-; fx_load 'flock() { unset -f flock; echo > "$STUB/atlock"; command flock "$@" && cp "$FXWT.ready" "$STUB/seen"; }; tested "$FXWT"' > "$STUB/tested.out" 2>&1
+    echo $? > "$STUB/tested.rc"; [ ! -p "$STUB/atlock" ] || exec {f}<>"$STUB/atlock" ) & t=$!
+  read -r _ < "$STUB/atlock"
+  [ ! -e "$STUB/tested.rc" ] || { printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; fail "tested() ended before it came to <worktree>.ready.lock: $(cat "$STUB/tested.out")"; }
+  printf '%s' "$rd" >&"$fd"; exec {fd}>&-; wait "$s"; wait "$t"
+  [ "$(cat "$STUB/settle.rc")" = 0 ] && [ "$(git -C "$FXWT" show :a.test.sh | tr '\n' ' ')" = "case1 case7 case8 " ] \
+    || fail "settle() did not union-merge c7's case onto main's: $(cat "$STUB/settle.rc" "$STUB/settle.out")"
+  [ "$(jq -cS . "$STUB/seen" 2>/dev/null)" = "$(jq -cS 'del(.tested)' <<<"$rd")" ] \
+    || fail "tested(), waiting at the lock, did not read c7's ready record with only the test pass taken off by the merge: $(cat "$STUB/seen" "$STUB/tested.out" 2>&1)"
+  [ "$(cat "$STUB/tested.rc")" = 0 ] && [ "$(jq -c '[.tested, .tree, .head]' "$FXWT.ready")" = "$(jq -cn --arg t "$(git -C "$FXWT" write-tree)" --arg h "$(git -C "$R" rev-parse main)" '[true, $t, $h]')" ] \
+    || fail "tested()'s pass of the merged change, written once the merge let the lock go, was lost: $(cat "$FXWT.ready" "$STUB/tested.out")"
+}
+
 # The merged test file is run before the card lands, though the card's own lines are the ones that passed: two cases
 # kept side by side may not work together. #7 adds a case; during its tests main adds one too. The merged file holds
 # both and its run fails: #7 goes to its fix, and lands after it with both cases.

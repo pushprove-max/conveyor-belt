@@ -75,3 +75,16 @@ cases_side() {
   for p in "${pids[@]}"; do wait "$p" || rc=1; done
   return "$rc"
 }
+# settle_moved <worktree> <rc file> <FIFO>: an event barrier at the move of settle() (lib/claim.sh) onto main, for a
+# case that runs settle() in the background with <worktree>.patch and .base made FIFOs. The move writes them after the
+# card's claim and after settle()'s reads of <worktree>.ready. Each is read whole and put back as a plain file (git
+# applies the patch after them). <FIFO> is made between the two, in place of a file at that path, while the move waits
+# at .base: no claim() or read of settle() before the move opens it. Returns 1 when settle() ended first (it wrote
+# <rc file>).
+settle_moved() {
+  local f
+  for f in "$1.patch" "$1.base"; do
+    cat "$f" > "$f.got"; [ ! -e "$2" ] || return 1
+    mv -f "$f.got" "$f" && { [ "$f" != "$1.patch" ] || { rm -f "$3" && mkfifo "$3"; }; } || return 1
+  done
+}
