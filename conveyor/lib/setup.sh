@@ -1731,14 +1731,16 @@ doctor() {
   # agy on PATH: every seat can run on antigravity (control model, reviewer, judge or tests), so its sign-in is checked
   # (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on antigravity (the
   # builder's, a fix's, the reviewer's, the judge's or the Tests seat, the control record's tests): else a warning, so
-  # setup still offers to start the service on a project whose seats need no agy.
+  # setup still offers to start the service on a project whose seats need no agy. While a seat runs on antigravity,
+  # agy's global MCP servers, hooks and plugins are warnings (agyglobal(), lib/agy.sh), with agy on PATH or not.
+  s=''; for t in builder fix testFix reviewer judge; do c=$(seat "$t" 2>/dev/null) && [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1; done
+  c=$(ctl 2>/dev/null) && [ "$(jq -r '.tests.cli? // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1
   if command -v agy >/dev/null; then
-    s=''; for t in builder fix testFix reviewer judge; do c=$(seat "$t" 2>/dev/null) && [ "$(jq -r '.agent // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1; done
-    c=$(ctl 2>/dev/null) && [ "$(jq -r '.tests.cli? // empty' <<<"$c" 2>/dev/null)" = antigravity ] && s=1
     if e=$(agysignin); then echo "$e"
     elif [ -n "$s" ]; then echo "$e"; bad=1
     else echo "warning: no seat runs on antigravity now, so agy needs no sign-in yet: ${e#missing: }"; fi
   fi
+  [ -z "$s" ] || agyglobal
   modelswarn
   # The builder and the reviewer in force (the control record's, its defaults' or the seed's): one whose CLI is not
   # installed here does not start (seatready), and the loop starts no card, so doctor names that seat.

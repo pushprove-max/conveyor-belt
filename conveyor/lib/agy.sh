@@ -190,3 +190,20 @@ agysignin() {
     echo "missing: a sign-in for antigravity (agy): it has no cached credentials and no Gemini API key; fix: run agy in a terminal and sign in, or set modelProvider gemini in $s and GEMINI_API_KEY"; return 1
   else echo "warning: antigravity (agy) did not answer a call to check its sign-in ($(exitsaid "$rc" 60)): $(cliwords "$o" | tail -n 1)"; fi
 }
+# doctor's warnings, while a seat runs on antigravity, about agy's global config in ~/.gemini/config: its MCP servers
+# (mcp_config.json, each one not set disabled), hooks (hooks.json) and plugins (plugins/) load into every agy session
+# Conveyor starts, beside the guard hooks and the MCP file Conveyor writes for that session. One warning line each.
+# mcp_config.json is read only in the shape {"mcpServers": {<name>: {..., "disabled": <true or false>}}}: a file of
+# any other shape is a warning that says its servers were not read.
+agyglobal() {
+  local d=$HOME/.gemini/config n
+  if [ -e "$d/mcp_config.json" ]; then
+    if n=$(jq -er '(.mcpServers // {}) as $s | if ($s | type) == "object" and all($s[]; type == "object" and ((.disabled // false) | type) == "boolean")
+        then [$s | to_entries[] | select(.value.disabled != true) | .key] | join(", ") else error("shape") end' "$d/mcp_config.json" 2>/dev/null); then
+      [ -z "$n" ] || echo "warning: antigravity (agy) loads the MCP servers $n of $d/mcp_config.json into every session Conveyor starts; fix: set \"disabled\": true for each one, or move the file away"
+    else echo "warning: antigravity (agy) reads $d/mcp_config.json, which is not JSON in the shape {\"mcpServers\": {<name>: {...}}}, so its MCP servers were not checked; fix: correct the file, or move it away"; fi
+  fi
+  [ ! -e "$d/hooks.json" ] || echo "warning: antigravity (agy) runs the hooks of $d/hooks.json in every session Conveyor starts, beside the card guards; fix: move the file away"
+  [ ! -e "$d/plugins" ] || echo "warning: antigravity (agy) loads the plugins of $d/plugins/ into every session Conveyor starts; fix: move the folder away"
+  return 0
+}

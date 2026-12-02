@@ -47,7 +47,9 @@ found and where.
   Setup does not install it. Sign in once: run `agy` in a terminal. To use a Gemini API key, set `modelProvider` to
   `gemini` in `~/.gemini/antigravity-cli/settings.json` and set `GEMINI_API_KEY`. When `agy` is installed, setup and
   `conveyor.sh doctor` check its sign-in and show the command to run when it has none. A missing sign-in is a
-  warning until a seat runs on antigravity. An `agy` session needs `node`: the card guards run before each of its tool
+  warning until a seat runs on antigravity. While a seat runs on antigravity, `conveyor.sh doctor` also warns about
+  the global MCP servers in `~/.gemini/config/mcp_config.json` that are not disabled, `~/.gemini/config/hooks.json`
+  and `~/.gemini/config/plugins/`: `agy` loads them into each session that Conveyor starts. An `agy` session needs `node`: the card guards run before each of its tool
   calls, from the file `.agents/hooks.json` that Conveyor writes in the folder where the session runs: the card's
   worktree, a copy of main for a test action or a scratch folder for a judge call. A project that tracks its own
   `.agents/hooks.json` cannot run an `agy` session. Neither can a folder whose `.agents` or `.agents/hooks.json` is a
