@@ -7,6 +7,8 @@
 # into cards with no GitHub issue gives back each of its slices that is blocked, shut or gone from the queue
 # (umbrellaback(), lib/partwait.sh).
 . "$HERE/lib/prompts.sh" || exit 1
+# What health() reads (the test-slot pool), for the stuck cards whose own process is alive (stuckalive(), below).
+. "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/views.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1
 . "$HERE/lib/pick.sh" || exit 1
@@ -178,6 +180,26 @@ again() { # <issue | card id> [fresh]
 # An issue's card stuck in flight (its process gone or stopped, or no process of its step for the pack's stuck) is ended first,
 # blocked with its work kept, outside the lock (unstick(), lib/run.sh): retry then takes it as a blocked card.
 [[ ! $2 =~ ^[0-9]+$ ]] || unstick "$2"
+# The open cards of <issue | card id> that health lists as stuck while their own process is alive (its stuck entry's
+# alive, with shut true), "<card> TAB <pid>" a line: retry() refuses such a card naming `conveyor.sh shut <card>`, the
+# step that ends it, after which retry takes it. A card shut leaves open (alive.shut false: aliveshut(), lib/views.sh),
+# or one health does not list, is refused as before. Read before the lock, and only when one of them has its own process
+# running (stuckcard()). Health reads every record and nothing of GitHub: no issue (ISSUESJSON) and a feed folder that
+# says signed out (GITHUB, as `watch` gives one), so it neither waits on GitHub (ghreach()) nor writes the landing pull
+# request's record (prsync()) before a refusal that changes nothing.
+stuckalive() { # <issue | card id>
+  local c k='' how f
+  [ -n "${NAMED:-}" ] || names || return 0
+  if [[ $1 =~ ^[0-9]+$ ]]; then c=$(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); else c=$1; fi
+  for c in $c; do read -r _ _ how < <(stuckcard "$c" any) && [ "$how" = running ] && k+=$c$'\n'; done
+  [ -n "$k" ] || return 0
+  f=$(mktemp -d) && echo false > "$f/gh" && echo 'retry reads health with no GitHub' > "$f/ghwhy" || { rm -rf "${f:-}"; return 0; }
+  ( whole && GITHUB=$f ISSUESJSON=null health ) 2>/dev/null | jq -r --arg k "$k" '($k | split("\n") | map(select(. != ""))) as $k
+    | .stuck[]? | objects | select((.card | IN($k[])) and (.alive.pid | type) == "number" and .alive.shut == true) | "\(.card)\t\(.alive.pid)"' 2>/dev/null
+  rm -rf "$f"; return 0
+}
+# shellcheck disable=SC2034 # read by retry() in lib/issues.sh
+STUCKALIVE=$(stuckalive "$2")
 # Who runs this retry, kept as the blocked line's retriedBy (retry(), lib/issues.sh): review-retry for the standing
 # review-retry's (CONVEYOR_REVIEWRETRY, the card id it gives back: the watcher's, over ssh too, and needsretry()'s); review-land for needsland()'s
 # (CONVEYOR_REVIEWLAND); CONVEYOR_RETRYBY when set

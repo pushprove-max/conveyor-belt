@@ -161,9 +161,6 @@ t_gonealive() {
   [ -n "$c" ] && [ "$(st "select(.card == \"$c\" and .step == \"worktree\") | .reason")" = "" ] || fail "#8 was not built again from the start: $(st 'select(.issue == 8)') $out"
 }
 
-# wtchange <card>: a worktree for the card, with a change (a tracked edit, not staged): the work a block must keep.
-wtchange() { git -C "$R" worktree add -q --detach "$T/$CASE/cards/$1" && echo two >> "$T/$CASE/cards/$1/a.txt" || fail "no worktree for $1"; }
-
 # Bug (#466): a card whose process is gone, with no loop running to block it, was open for good: `retry` refused it
 # ("still open") and nothing on the owner's side freed it. retry ends it as a block does, its change kept, then gives
 # the issue back, and the next card of #7 is built from that kept work.
@@ -188,7 +185,8 @@ t_retrygone() {
 # build line with no live record and nothing written for longer than stuck and reviewPause, and #9 too, its issue
 # closed. retry 7 still refuses #7 and leaves it as it is; retry 8 ends #8 and everything under it, blocks it naming
 # its review step, with its work kept, and gives #8 back; shut 9 ends #9 too, its work kept, and closes the card as
-# shut by the owner. retry 7 names shut, which stops a card whose process runs (#1030).
+# shut by the owner. retry 7 names shut, which stops a card whose process runs (#1030): `conveyor.sh shut <card>`, as
+# health lists #7 as stuck, its own process alive (issue 2585).
 t_retrystuck() {
   local p7 p8 p9 out c7=c20260101T000000-t-7 c8=c20260101T000000-t-8 c9=c20260101T000000-t-9 why
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; tune '.tunables.stuck = 1 | .tunables.reviewPause = 0'
@@ -198,7 +196,7 @@ t_retrystuck() {
   wtchange $c7; wtchange $c8; wtchange $c9; echo '{"step":"build","at":"2026-01-01T00:00:00Z","last":null,"turns":0}' > "$T/$CASE/cards/$c7.live"
   touch -t 202601010000 "$T/$CASE/cards/$c8" "$T/$CASE/cards/$c9"
   out=$(loop retry 7 2>&1) && fail "retry took #7, whose session runs: $out"
-  grep -qF 'issue #7 has a card that is still open, its process running; nothing changed. To stop it, run `conveyor.sh shut 7` first' <<<"$out" && kill -0 $p7 && [ "$(st "select(.card == \"$c7\") | .step" | tr '\n' ' ')" = "picked worktree start " ] \
+  grep -qF "issue #7 has a card that health lists as stuck, card $c7, its own process $p7 alive; nothing changed. To end it, run \`conveyor.sh shut $c7\`, then retry" <<<"$out" && kill -0 $p7 && [ "$(st "select(.card == \"$c7\") | .step" | tr '\n' ' ')" = "picked worktree start " ] \
     && [ -d "$T/$CASE/cards/$c7" ] || fail "retry touched #7, whose session runs: $out $(st "select(.card == \"$c7\")")"
   out=$(loop retry 8 2>&1) || fail "retry of #8 exited non-zero: $out"
   why="review: no process of this step ran for 1s (the pack's stuck and reviewPause), so the engine stopped the card"
@@ -229,7 +227,7 @@ t_retryopenprocs() {
     | (. + {step:"picked"}), (. + {step:"start",of:"split",pid:$p,started:$s})' >> "$ST/cards.jsonl"
   out=$(loop retry 7 --fresh 2>&1); rc=$?; out8=$(loop retry 8 --fresh 2>&1); rc8=$?
   kill $g $k $p $p8 2>/dev/null; wait $p $p8 2>/dev/null
-  [ $rc != 0 ] && tail -n 1 <<<"$out" | grep -qF 'issue #7 has a card that is still open, its process running' || fail "retry --fresh of the open #7 was not refused with its reason last: $out"
+  [ $rc != 0 ] && tail -n 1 <<<"$out" | grep -qF 'issue #7 has a card that health lists as stuck' || fail "retry --fresh of the open #7 was not refused with its reason last: $out"
   [ ${#a} -gt 120 ] || fail "the child's command line is not over 120 characters, so the cut is not tested: $a"
   local want="  pid $g: sleep 600" # sleep: the grandchild's command line the refusal must name, no wait
   grep -qxF "card $c: pid $p" <<<"$out" && grep -qxF "  pid $k: ${a:0:120}" <<<"$out" && grep -qxF "$want" <<<"$out" \

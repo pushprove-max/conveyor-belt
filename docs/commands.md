@@ -81,7 +81,9 @@
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
-  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. The refusal names the
+  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
+  card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
+  the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the
   card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
   `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
   held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
@@ -523,7 +525,11 @@ Reading the belt:
   a session runs, but uses no CPU. `busy` means that no session runs, but a program under the card used CPU at `cpuAt`.
   Only a card on the list for a stopped process can show `busy`, for example while it waits to try a session again
   after the model API refused it. `none` means that no session runs and that nothing
-  under the card used CPU in that time.
+  under the card used CPU in that time. When the card's own process is still alive, each of its entries on the list has
+  `alive`, with that process's `pid` and `shut`. When `shut` is true, run `conveyor.sh shut <card>` to end the card and
+  keep its work, then `conveyor.sh retry <issue>` gives it back (`retry <card id>` for a card with no issue). The
+  Foreman's watcher line and `foreman status` for the card name these two commands. When `shut` is false, the card is
+  in its land step or files its follow-ups, and `shut` leaves it open to finish that step. The watcher line says so.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the

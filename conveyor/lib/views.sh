@@ -292,7 +292,7 @@ cards() {
 # stopped by a stop signal (state T), as nothing of it moves (stopped: {pid, of: "engine" or "card", since: when health
 # first read it stopped, own: {pid, since, pids} when of is "engine" and the card's own process is stopped too, pids
 # when of is "card": that process and each stopped one under it, which a SIGCONT must each reach}, on every
-# stuck entry of such a card) (step
+# stuck entry of such a card; alive: {pid, shut} on every stuck entry of a card whose own process, as its worktree line names it (pid and start, p_alive()), is alive, shut true when `conveyor.sh shut <card>` ends it, then `retry` takes it, false when shut leaves it (aliveshut())) (step
 # waiting and waitsOn for a card waiting on a same-file card, never the landing it waits to begin; late: true on one
 # whose process is gone or that is past its limit, so stuck whatever a stop says), and
 # every open card that has waited STUCK seconds on a same-file card that is not alive (not on the belt, or its process
@@ -505,7 +505,7 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
 # as it reads them again for each blocked card.
 # shellcheck disable=SC2034 # REVIEWBLOCK is read by needsretry() and needsask() in lib/needsask.sh
 REVIEWBLOCK='\Athe fix for \[P[0-3]\][\s\S]* did not hold after [0-9]+ rounds?( \[[\s\S]*\])?\z'
-. "$HERE/lib/standing.sh" || return 1
+. "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" || return 1 # aliveshut(): health()'s alive.shut
 REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("blocked", "landed", "pushed"))];
   def reviewretried($n; $l): ([$l[] | select(.issue == $n and (.step | IN("landed", "pushed"))) | .time] | max // "") as $land
   | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land)] as $r
@@ -556,10 +556,10 @@ health() {
   hd=$(mktemp -d) || return 1
   rp=${REDPUSH:-$hd/redpush}; [ -n "${REDPUSH:-}" ] || redheld "$rp" :
   linesum "$READ" "$STATE.health" "$hd/rec" "$HEALTHLINE" && linesum "$READ_OLD" "$RETRIED.health" "$hd/old" "$HEALTHLINE" || { rm -rf "$hd"; return 1; }
-  # Each open card's process, as its last worktree line names it: "<card> TAB <pid> TAB <started>".
+  # Each open card's process, as its last worktree line names it: "<card> TAB <pid> TAB <started>"; then each card whose process is gone (["<card>"]), and each whose process is alive with its pid ({"<card>": pid}: own).
   wt=$(jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
       | map(select(.step == "worktree" and (.pid | type) == "number")) | last | select(.) | "\(.card)\t\(.pid)\t\(.started // "")"] | .[]' "$hd/rec") || { rm -rf "$hd"; return 1; }
-  gone=$(while IFS=$'\t' read -r k p t; do [ -z "$k" ] || p_alive "$p" "$t" || printf '%s\n' "$k"; done <<<"$wt" | jq -Rcs 'split("\n") | map(select(. != ""))') || { rm -rf "$hd"; return 1; }
+  { IFS= read -r gone && IFS= read -r own; } < <(while IFS=$'\t' read -r k p t; do [ -z "$k" ] || { p_alive "$p" "$t" && printf '%s\t%s\n' "$k" "$p"; } || printf '%s\n' "$k"; done <<<"$wt" | jq -Rcs 'split("\n") | map(select(. != "") | split("\t")) | (map(select(length == 1) | .[0]), (map(select(length == 2) | {key: .[0], value: (.[1] | tonumber)}) | from_entries))') || { rm -rf "$hd"; return 1; }
   c=$(ctl 2>/dev/null) || { c=null; why=$(notwhole); }
   if a=${ISSUESJSON:-$(openissues number,title,body,labels,createdAt 2>/dev/null)} && [ "$a" != null ]; then
     cyc=$(jq -c --slurpfile cards "$hd/rec" "$DEPS"' cycles($cards)' <<<"$a" 2>/dev/null) && [ -n "$cyc" ] || cyc=null
@@ -675,7 +675,7 @@ health() {
   # snapshot with no feed, snapask() asks (commands/snapshot.sh).
   [ -n "$GITHUB" ] || prsync
   # The records read beside it (pw, mh, rd, lp, lm, qt): one that is missing or empty starts no jq.
-  jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson stopped "$stopped" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
+  jq -cs --argjson loop "$loop" --argjson gh "$gh" --argjson ghr "$ghr" --arg ghwhy "$ghwhy" --arg ghread "$GHREAD" --argjson free "$free" --argjson stuck "$STUCK" --argjson sstuck "$SESSION_STUCK" --argjson casestuck "$CASE_STUCK" --argjson waitlimit "$WAIT_LIMIT" --argjson gone "$gone" --argjson own "$own" --argjson stopped "$stopped" --slurpfile livef <(printf '%s' "${lv:-{\}}") --argjson proof "$(proofs)" --argjson testout "$(testouts)" \
     --arg state "$st" --arg why "$why" --arg gsaid "$gs" --argjson commit "$cm" --argjson ctl "$c" --argjson r "$r" --arg yes "$YES" --arg lintyes "$LINTYES" \
     --slurpfile pw <([ ! -s "$PUSHWAIT" ] || jq -c 'objects | select(.at | strings | fromdate?)' "$PUSHWAIT" 2>/dev/null) --argjson turn "$((POLL > IDLE ? POLL : IDLE))" \
     --argjson cap "$cap" --argjson bw "$bw" --arg bpause "$bp" --arg repo "$REPO" --argjson room "$rm" --argjson machine "$mc" --argjson cores "$co" --argjson force "$(inforce "$c")" --argjson cycles "$cyc" --slurpfile before <(printf '%s\n' "$bf") --argjson pushing "$pu" --argjson pushlast "$pl" --argjson homes "$(homes "$c")" --argjson routes "$(routesnow)" --argjson report "$tr" --argjson serviceold "$so" \
@@ -773,8 +773,8 @@ health() {
          | also([$c[] | select(.end == null and .last.step == "start" and .last.of == "test") | $live[.card] as $v
              | [select($v.step == "test") | $v.cases | arrays | .[] | objects | select((.name | type) == "string" and (.since | type) == "string" and $now - (.since | fromdate) >= $casestuck)] as $k
              | select($k != []) | {card, issue, step: "test", since: ($k | map(.since) | min), cases: ($k | map(.name))}])
-         # A card whose process or engine is stopped says which, on each of its entries.
-         | map(. + ($stopped.cards[.card] // null | if . then {stopped: .} else {} end))), engineStopped: $stopped.engine,
+         # A card whose process or engine is stopped says which, on each of its entries; one whose own process is alive names it (alive).
+         | map(. + ($stopped.cards[.card] // null | if . then {stopped: .} else {} end) + ($own[.card] // null | if . then {alive: {pid: .}} else {} end))), engineStopped: $stopped.engine,
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
        unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (.kind // null), check: (.check // null), card, issue} + (if .log then {log} else {} end)
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
@@ -795,6 +795,6 @@ health() {
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
        landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?)))) | .issue | numbers] as $mi
          | $lm[0] // null | if . == null then null else del(.carried) + {issues: ($mi | unique)} end)}
-    | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec"
+    | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec" > "$hd/out" && aliveshut "$hd/out"
   rc=$?; rm -rf "$hd"; return $rc
 }
