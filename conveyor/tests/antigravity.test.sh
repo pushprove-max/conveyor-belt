@@ -236,9 +236,10 @@ EOF
   [ "$(wc -l < "$STUB/agy-calls")" = 2 ] && [ "$(sort -u "$STUB/agy-dirs")" = "$wt" ] \
     || fail "the review and the judge did not both run agy in the worktree: $(cat "$STUB/agy-calls" "$STUB/agy-dirs")"
   # Bug guarded: --mode auto in place of agy's slash commands off and settings that ask nothing, and a review or judge
-  # whose staged change in <worktree>.rv was not among agy's folders (no --add-dir). Each line its time limit cut out.
+  # whose staged change in <worktree>.rv was not among agy's folders (no --add-dir). Each line its time limit cut out;
+  # the judge's answer form (--json-schema) is t_agyjudgeschema's (antigravity-opt.test.sh).
   a="-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout Ns --model"
-  [ "$(sed 's/--print-timeout [0-9]*s/--print-timeout Ns/' "$STUB/agy-calls")" = "$a gem-1 --effort high --sandbox --add-dir $wt.rv"$'\n'"$a gem-2 --sandbox --add-dir $wt.rv" ] \
+  [ "$(sed 's/--print-timeout [0-9]*s/--print-timeout Ns/; 2s/ --json-schema {.*}$//' "$STUB/agy-calls")" = "$a gem-1 --effort high --sandbox --add-dir $wt.rv"$'\n'"$a gem-2 --sandbox --add-dir $wt.rv" ] \
     || fail "the review (gem-1 high) and the judge (gem-2, no effort) did not run agy headless with slash commands off, its settings, --sandbox and --add-dir $wt.rv: $(cat "$STUB/agy-calls")"
   # Bug guarded: the agy review was given AGENTS.md in its prompt too, though agy reads the worktree's by itself.
   p=$(jq -r .message.content "$STUB/agy-review-in")

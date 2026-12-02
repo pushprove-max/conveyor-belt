@@ -7,6 +7,7 @@
 # An agy review or judge gets Serena (serenaargs(), lib/serena.sh) in the worktree's .agents/mcp_config.json, and the
 # guard (agy/mcp.mjs) lets through only the search tools (SERENAREAD) of the server serena Conveyor wrote there.
 # An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
+# The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -329,4 +330,42 @@ t_agystop() {
   printf 'good\nfine\n' > "$FXWT/a.txt" && git -C "$FXWT" add a.txt || fail "the fixed change"
   out=$(cd "$FXWT" && bash -c "$cmd" <<<'{"continuationActive":false}' 2>/dev/null)
   [ "$out" = '{}' ] && [ -s "$STUB/lint-args" ] || fail "the Stop hook $cmd on input {continuationActive: false}, the lint passing, did not run it and let the session end: $out"
+}
+
+# Bug: agyjudge() gave agy no --json-schema and read only the result's response, so an agy judge answered in free text
+# and a decision it wrote in another form was never read by judged(). The review's judge must get
+# schema/judge.schema.json, and the structured_output of the last result must become the F<n> lines judged() reads
+# (with no response beside it too); a result with no structured_output, or one with no decision, falls back to the
+# response, its white space at the end cut; a judge of another step (heals, its own answer form) gets no schema.
+t_agyjudgeschema() {
+  local so want
+  command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
+  setup '[]'; fx_wt 'echo three >> a.txt' a.txt two
+  # stub: agy is not installed where the tests run, and a real one would call Google's API; it keeps each call's
+  # --json-schema value (none without one) and answers with $STUB/agy-answer.
+  cat > "$STUB/agy" <<'EOF'
+#!/usr/bin/env bash
+s=none; while [ $# -gt 0 ]; do [ "$1" != --json-schema ] || s=$2; shift; done
+printf '%s\n' "$s" >> "$STUB/agy-schema"; cat "$STUB/agy-answer"
+EOF
+  chmod +x "$STUB/agy"
+  r() { jq -cn --argjson so "$1" --argjson r "$2" '{event: "result", result: ({status: "SUCCESS", num_turns: 1, usage: {input_tokens: 10, output_tokens: 2}}
+    + if $so == null then {} else {structured_output: $so} end + if $r == null then {} else {response: $r} end)}'; }
+  so='{"decisions": [{"n": 1, "decision": "DECLINE", "decline_kind": "rare case", "reason": "only on a cold start"},
+    {"n": 2, "decision": "ACCEPT", "effect": "harm", "reason": "the count\nis wrong", "cost": "none"}, {"n": 1.5, "decision": "ACCEPT"}]}'
+  { r '{"decisions": [{"n": 9, "decision": "ACCEPT", "effect": "harm", "reason": "an earlier result", "cost": "none"}]}' '"F9 ACCEPT: harm: old"'
+    r "$so" null; } > "$STUB/answer1"
+  r null '"F1 DECLINE: rare case: x\n\n"' > "$STUB/answer2"
+  r '{"decisions": []}' '"F1 OUTSIDE: harm: y "' > "$STUB/answer3"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  # sec: the start judgecall() sets before it calls agyjudge().
+  fx_in 'j() { cp "$STUB/answer$1" "$STUB/agy-answer" && sec=$SECONDS CALLSTEP=$2 agyjudge "$FXWT" instructions findings gem-1 ""; echo "rc=$rc"; cat "$FXWT.judge"; }
+    j 1 review; j 2 review; j 3 review; j 2 heals'
+  want="rc=0"$'\n'"F1 DECLINE: rare case: only on a cold start"$'\n'"F2 ACCEPT: harm: the count is wrong. Cost to every card: none"
+  want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the step heals: judge files not $want: $(cat "$T/$CASE/run.out")"
+  want=$(tr -d '\n' < "$SRC/schema/judge.schema.json")
+  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'none ] \
+    || fail "agyjudge at the step review three times, then heals: agy not given --json-schema <schema/judge.schema.json> each review time and none at heals: $(cat "$STUB/agy-schema")"
 }

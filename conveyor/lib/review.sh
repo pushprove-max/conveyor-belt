@@ -529,7 +529,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
 # read is missing or only part of what it used (an OpenCode judge's holding its cost, usage.cost, when it reports one); one that fails prints them with failed (why) and fails.
 # The check of a Fix hollow cases card (hollowproof(), lib/speedproof.sh) runs it on another seat: CALLSEAT, a seat as
 # seat() prints it, with CALLSTEP and CALLACT the step and action its live record shows.
-# The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq; on a codex that takes --output-schema (codexcaps() schema), that schema made strict (CXSTRICT) as a file in <worktree>.rv for the call alone, its JSON answer read by jq/judgelines.jq too and an answer that is not such JSON kept as it is.
+# The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq; on a codex that takes --output-schema (codexcaps() schema), that schema made strict (CXSTRICT) as a file in <worktree>.rv for the call alone, its JSON answer read by jq/judgelines.jq too and an answer that is not such JSON kept as it is; on agy, the schema by --json-schema (agyjudge(), lib/agy.sh).
 judgecall() { # <worktree> <instructions> <the brief and the findings>
   # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
   local s=${CALLSEAT:-} model effort agent d p rc sec f='' roll run='' t='' js=() sc PROXY_ROLE=reviewer # the review's route (proxyroute())

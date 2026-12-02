@@ -116,16 +116,24 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
 }
 # One agy judge call, judgecall()'s (lib/review.sh), run as an agy review is (agyro(), with --add-dir), with the staged change a file
 # given to it alone: its answer in <worktree>.judge, and judgecall()'s rc, sec and f set (its fields, as judgecall()
-# prints them). One that cannot start prints judgecall()'s failed line and fails.
+# prints them). One that cannot start prints judgecall()'s failed line and fails. The review's judge and its replay
+# get schema/judge.schema.json (--json-schema), as a Claude judge does: the structured_output of the last result
+# becomes the lines judged() reads (jq/judgelines.jq), and with none, or no decision line from it, the answer is the
+# result's response, its white space at the end cut, as AGYANSWER gives it.
 agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <effort>
-  local p
+  local p js=()
   p=$(agyready "$1" readonly) || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
+  [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$HERE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
+    || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   p=$2$SERENA_SAY$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
-  (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
-  [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] && jq -Rrn "$AGYANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
+  [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
+    && jq -Rrn '[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
+      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$(<"$HERE/jq/judgelines.jq")"' | select(. != "")' \
+      "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
   f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)
   return 0
