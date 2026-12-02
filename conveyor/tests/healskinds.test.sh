@@ -553,3 +553,19 @@ t_kindsgolistedlater() {
   [ "$(jf 0 .verdict)" = GO ] && [ "$(heals .finding)" = "$KCLEAN" ] \
     || fail "after round 1 replaced a.txt:2, a later review listed $KCLEAN, round 2 changed only b.txt and the GO review, the entry left the list: $(jf 0 .) $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
+
+# Bug (issue 2583): the Board read an entry's way of healing from its reason with a copy of the words of its own, so an
+# entry's named way (heal) was not shown. The snapshot gives each entry heal (healof, lib/heals.sh): its named way (h-3
+# docs, though its reason says it waits), else the first way whose words its reason holds (h-1 wait, before again's
+# "next turn"; h-5 again, with a heal that is no way), else null (h-2, h-4 whose reason is no text); a docs list entry too.
+t_healssnapheal() {
+  local got
+  setup '[]'
+  jq -cn '{id: "h-1", why: "it waits for the next turn"}, {id: "h-2", why: "it frees itself"}, {id: "h-3", why: "it waits", heal: "docs"},
+    {id: "h-4", why: 5}, {id: "h-5", why: "a retry clears it", heal: "soon"} | . + {time: "2026-11-0\(.id[2:])T00:00:00Z", finding: "[P2] a.txt:1 \(.id)", effect: "self-heals"}' >> "$ST/selfheals.jsonl"
+  jq -cn '{id: "d-1", time: "2026-11-01T00:00:00Z", finding: "[P3] a.txt:2 a stale guide", why: "only the comment is wrong", effect: "docs drift"}' >> "$ST/docsdrift.jsonl"
+  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  got=$(jq -c '[.entries[] | [.id, .heal]], [.docs.entries[] | [.id, .heal]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$got" = $'[["h-5","again"],["h-4",null],["h-3","docs"],["h-2",null],["h-1","wait"]]\n[["d-1","docs"]]' ] \
+    || fail "healssnap of h-1 'waits for the next turn', h-2 'frees itself', h-3 heal docs, h-4 a number as why, h-5 heal soon 'a retry', d-1 'the comment' gave (exit $RC): $got"
+}

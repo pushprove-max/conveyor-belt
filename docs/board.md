@@ -2324,8 +2324,10 @@ keep. An entry whose card has not landed or closed is not in that number. Each c
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
-The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the Board reads the kind from
-the judge's reason. A reason that names no kind, or an entry with no date, shows "not read".
+The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the kind comes from the entry's
+way of healing: Waits longer, Runs again, Text fixes itself, Extra work only or Docs or comment. When the entry names no way,
+Conveyor finds the way from the words of the judge's reason. The kind shows "not read" only when the entry names no way and no
+words of its reason match. An entry with no date shows "not read" for its days left and its age.
 
 ## Accounts
 

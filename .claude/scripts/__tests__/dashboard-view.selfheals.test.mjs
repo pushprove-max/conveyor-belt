@@ -13,14 +13,14 @@ const entry = (id, over) => ({ repo: 'sample', repoUrl: REPO, id, card: `c3-${id
 // (one an audit's, its place in backticks and its proof under "- How:"), one of a card with no GitHub issue (issue 0),
 // no area, no date and a reason that names no way of healing; one docs entry; one entry expired and one moved up to harm.
 const ENTRIES = [
-  entry('h0000000000a1', { time: iso(T0 - 2 * DAY), seen: iso(T0 - DAY), sightings: 2, area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up',
+  entry('h0000000000a1', { time: iso(T0 - 2 * DAY), seen: iso(T0 - DAY), sightings: 2, area: 'area:engine/review', effect: 'self-heals', why: 'the next turn picks it up', heal: 'again',
     expired: { time: iso(T0 - 5 * DAY), why: 'harm', filed: 811 },
     finding: '[P1] lib/a.sh:3 the poll misses a card for one turn. Proof: lib/a.sh:3 reads the list before the write lands' }),
   entry('h0000000000a2', { time: iso(T0 - 25 * DAY), issue: 64, url: `${P}/64`, area: 'area:engine/review', effect: 'cleanup', why: 'the branch is never taken',
     finding: '[P3] lib/b.sh:9 a dead branch. Proof: lib/b.sh:9' }),
   entry('h0000000000a3', { time: iso(T0 - 12 * DAY), issue: 65, url: `${P}/65`, area: 'area:board', effect: 'already guarded', why: 'the check at lib/guard.sh:12 refuses it first',
     finding: '[P2] web/board.js:7 a second click sends twice. Proof: web/board.js:7' }),
-  entry('h0000000000a4', { time: iso(T0 - 3 * DAY), issue: 66, url: `${P}/66`, area: 'area:board', effect: 'self-heals', why: 'a slower redraw, no wrong result',
+  entry('h0000000000a4', { time: iso(T0 - 3 * DAY), issue: 66, url: `${P}/66`, area: 'area:board', effect: 'self-heals', why: 'a slower redraw, no wrong result', heal: 'wait',
     finding: 'R1 [P2] `board.js:40`: the list redraws late - How: the poll reads the list before the write lands - Fix: read it after - Raised on #12' }),
   entry('h0000000000a5', { time: null, issue: 0, url: null, area: null, effect: null, why: 'it is fine in the end', finding: '[P2] x.sh:1 something odd' }),
 ];

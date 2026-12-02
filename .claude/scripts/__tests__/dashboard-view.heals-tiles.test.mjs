@@ -13,13 +13,13 @@ const entry = (id, over) => ({ repo: 'sample', repoUrl: REPO, id, card: `c3-${id
 // listed it again); s4 has sightings but no sighting date (stale data) and 4 days left; l1 5 days left; n1 no date.
 // Kinds: s1 and s4 wait, s2 and l1 run again.
 const ENTRIES = [
-  entry('h00000000000s1', { time: iso(T0 - 20 * DAY), seen: iso(T0 - 2 * DAY), sightings: 1, effect: 'self-heals', why: 'a slower redraw', finding: '[P2] a.js:1 the badge is late' }),
-  entry('h00000000000s2', { time: iso(T0 - 15 * DAY), seen: iso(T0 - 3 * DAY), sightings: 3, effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] b.js:1 the poll skips one turn' }),
-  entry('h00000000000s3', { time: iso(T0 - 25 * DAY), seen: iso(T0 - 10 * DAY), sightings: 2, effect: 'self-heals', why: 'a slower redraw', finding: '[P3] c.js:1 an old sighting',
+  entry('h00000000000s1', { time: iso(T0 - 20 * DAY), seen: iso(T0 - 2 * DAY), sightings: 1, effect: 'self-heals', why: 'a slower redraw', heal: 'wait', finding: '[P2] a.js:1 the badge is late' }),
+  entry('h00000000000s2', { time: iso(T0 - 15 * DAY), seen: iso(T0 - 3 * DAY), sightings: 3, effect: 'self-heals', why: 'the next turn picks it up', heal: 'again', finding: '[P2] b.js:1 the poll skips one turn' }),
+  entry('h00000000000s3', { time: iso(T0 - 25 * DAY), seen: iso(T0 - 10 * DAY), sightings: 2, effect: 'self-heals', why: 'a slower redraw', heal: 'wait', finding: '[P3] c.js:1 an old sighting',
     expired: { time: iso(T0 - 10 * DAY), why: 'harm', filed: 811 } }),
-  entry('h00000000000s4', { time: iso(T0 - 26 * DAY), seen: null, sightings: 1, effect: 'self-heals', why: 'a slower redraw', finding: '[P3] d.js:1 no sighting date' }),
-  entry('h00000000000l1', { time: iso(T0 - 25 * DAY), effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] e.js:1 leaves soon' }),
-  entry('h00000000000n1', { time: null, effect: 'self-heals', why: 'a slower redraw', finding: '[P2] f.js:1 no date' }),
+  entry('h00000000000s4', { time: iso(T0 - 26 * DAY), seen: null, sightings: 1, effect: 'self-heals', why: 'a slower redraw', heal: 'wait', finding: '[P3] d.js:1 no sighting date' }),
+  entry('h00000000000l1', { time: iso(T0 - 25 * DAY), effect: 'self-heals', why: 'the next turn picks it up', heal: 'again', finding: '[P2] e.js:1 leaves soon' }),
+  entry('h00000000000n1', { time: null, effect: 'self-heals', why: 'a slower redraw', heal: 'wait', finding: '[P2] f.js:1 no date' }),
 ];
 // Dropped: one moved up to harm 3 days ago, one moved up 40 days ago (out of the 30 days), one expired.
 const DROPPED = [
@@ -66,8 +66,8 @@ test('Self-heals tiles: Seen again shows the entries it counts, pressed and name
   // New data, so the page is drawn again (the same data is not): x1 is seen again and runs again, x2 runs again only.
   const d = data();
   d.panels.declined.data.heals[0].entries = ENTRIES.concat(
-    entry('h00000000000x1', { time: iso(T0 - 5 * DAY), seen: iso(T0 - 1 * DAY), sightings: 1, effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] x.js:1 new' }),
-    entry('h00000000000x2', { time: iso(T0 - 5 * DAY), effect: 'self-heals', why: 'the next turn picks it up', finding: '[P2] y.js:1 new' }));
+    entry('h00000000000x1', { time: iso(T0 - 5 * DAY), seen: iso(T0 - 1 * DAY), sightings: 1, effect: 'self-heals', why: 'the next turn picks it up', heal: 'again', finding: '[P2] x.js:1 new' }),
+    entry('h00000000000x2', { time: iso(T0 - 5 * DAY), effect: 'self-heals', why: 'the next turn picks it up', heal: 'again', finding: '[P2] y.js:1 new' }));
   const before = tile(w, 'seen');
   assert.equal(w.document.activeElement, before, 'the tile has the focus before the redraw');
   next(w, d);
