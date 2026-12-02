@@ -42,10 +42,10 @@ halt() { # <pid> <card> lines
   done
 }
 onlyreport() { # what a run limited by --only will not build by itself, said at its start
-  local issues q
+  local issues q # q goes to jq as a file: as an argument it is over the kernel limit with a few hundred open issues
   issues=$(openissues "$FIELDS") && q=$(upnext "$issues" '' all) \
     || { echo "conveyor: the open issues could not be read: the dependencies of the listed issues are not checked" >&2; return 0; }
-  jq -r --argjson only "$ONLY" --argjson q "$q" --slurpfile cards <(recs) "$DEPS"'
+  jq -r --argjson only "$ONLY" --slurpfile qs <(printf '%s\n' "$q") --slurpfile cards <(recs) "$DEPS"'$qs[0] as $q |
     map(.number) as $open | (cycles($cards) | add // []) as $cyc | ($q | INDEX(.number)) as $in | ($cards | map(.issue)) as $taken
     | ($only[] | select(IN($open[]) | not) | "conveyor: #\(.) is not open: nothing to build"),
       (.[] | select(.number | IN($only[])) | .number as $n | $in[$n | tostring] as $e

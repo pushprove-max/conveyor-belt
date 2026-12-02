@@ -2195,7 +2195,9 @@ nowrefuse() { # <control record> <issue>
   splitrefuse "$1" "$2" || return
   q=$(upnext "$o" '' all "$(jq -c --argjson n "$2" '.held -= [$n] | .startSeen = (.startSeen + [$n] | unique)' <<<"$1")") \
     || { echo "conveyor: control now: cannot read the queue, so whether #$2 is ready is not known; nothing changed" >&2; return 1; }
-  x=$(jq -r --argjson n "$2" --argjson q "$q" 'first(.[] | select(.number == $n)) // null | . as $i | (first($q[] | select(.number == $n)) // null)
+  # The queue goes in as a file, not an argument: with a few hundred open issues it is over the kernel's limit for one
+  # argument ("Argument list too long"), and control now failed.
+  x=$(jq -r --argjson n "$2" --slurpfile qs <(printf '%s\n' "$q") '$qs[0] as $q | first(.[] | select(.number == $n)) // null | . as $i | (first($q[] | select(.number == $n)) // null)
     | if $i == null then "is not an open issue"
       elif ($i.parts // []) != [] then "is the parent of GitHub sub-issues (\($i.parts | map(.ref) | join(", "))), which are built in its place"
       elif . == null then "-"
