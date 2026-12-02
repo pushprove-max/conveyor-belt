@@ -430,7 +430,8 @@ steps it passed. No passed step runs again, and the card is not stopped or retri
 with no uncommitted engine changes gives each card it starts a copy of the engine files of its commit. A commit that
 lands in the checkout during a step does not change the files that the step reads. The card's log says when it
 changed: "Conveyor took commit <sha>; the card goes on with the new code from its <step> step, and no passed step runs
-again". From that step, the card's sessions use the new engine's hooks and rules. When the new commit changes no
+again". From that step, the card's sessions use the new engine's hooks and rules. From a checkout, the card gets a
+copy of the new commit's engine files, so a commit that lands later does not change them. When the new commit changes no
 engine code, the card does not load the engine again, and its log says: "Conveyor took commit <sha>, which changes no
 engine file; the card goes on from its <step> step with no reload". From that step, the card's sessions still use the
 project's current `.conveyor/card-rules.md` and `.conveyor/hooks.json`. The card ends on the old engine,

@@ -390,7 +390,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # selfheals. On a card that is no follow-up, so are the accepted findings of a review whose accepted findings are each
 # of such a kind, at any review (HEALSEVERY); with a harm finding, or one with no kind, beside them, each accepted
 # finding of a kind kept off the belt is fixed in the card's fix rounds as before; its effect goes to
-# <worktree>.effects ({finding, effect, reason} a line, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
+# <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
 # does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
@@ -445,6 +445,8 @@ whatever you answer, so its line always ends with its `Cost to every card:`.
 '"$HARMRULE"'
 The reason of an ACCEPT or an OUTSIDE starts with that kind, `harm`, `self-heals`, `cleanup`, `already guarded` or
 `docs drift`, then a colon.
+After `self-heals`, name how the failure heals, then a colon: `wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that
+the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment). The reason then reads `self-heals: <heal>: <reason>`.
 Answer with exactly one line for each finding, in order, and no other line:
 `F<n> ACCEPT: <harm | self-heals | cleanup | already guarded | docs drift>: <one-line reason>. Cost to every card: <any run, wait, retry or gate the fix would add to every card, or none>`
 `F<n> DECLINE: <kind>: <one-line reason>`
@@ -610,13 +612,13 @@ guardsaid() { # <worktree>
     && mv -f "$1.judge.said.new" "$1.judge.said"
 }
 # Each finding of the judge's decisions (<the decisions file>, judged()) marked heals is written to the list of its kind
-# (healsadd(), lib/followups.sh), as a finding of <card> and <issue> in the area of the file it names, else <area>. One whose entry cannot be written loses
+# (healsadd(), lib/followups.sh), with the heal the judge named for it, as a finding of <card> and <issue> in the area of the file it names, else <area>. One whose entry cannot be written loses
 # its mark and its kind, so it stays a finding with no kind (fixed or filed as harm is) and is not lost. Each one written is noted with the tree this review read (healstree(), lib/donewhen.sh). Fails only when a file cannot be written.
 healsput() { # <card> <issue> <area> <the decisions file> <worktree>
-  local n e why f keep=()
-  while IFS=$'\t' read -r n e why f; do
-    if healsadd "$1" "$2" "$3" "$why" "$f" review "$e" >/dev/null; then healstree "$5" "$f" || return 1; else keep+=("$n"); echo "conveyor: card $1: a $e finding could not be written to its list, so it stays a finding: ${f:0:200}" >&2; fi
-  done < <(jq -r '.d[] | select(.heals) | [.n, .effect, .reason, .finding] | map(tostring | gsub("[[:space:]]+"; " ")) | join("\t")' "$4")
+  local n e why f h keep=() # heal is the last field: read drops an empty one, so before the finding it would take its place
+  while IFS=$'\t' read -r n e why f h; do
+    if healsadd "$1" "$2" "$3" "$why" "$f" review "$e" "$h" >/dev/null; then healstree "$5" "$f" || return 1; else keep+=("$n"); echo "conveyor: card $1: a $e finding could not be written to its list, so it stays a finding: ${f:0:200}" >&2; fi
+  done < <(jq -r '.d[] | select(.heals) | [.n, .effect, .reason, .finding, (.heal | strings // "")] | map(tostring | gsub("[[:space:]]+"; " ")) | join("\t")' "$4")
   [ ${#keep[@]} = 0 ] || { jq -c '($ARGS.positional | map(tonumber)) as $k | .d |= map(if .n | IN($k[]) then del(.heals, .effect) else . end) | '"$HEALSEVERY" "$4" --args "${keep[@]}" > "$4.new" && mv -f "$4.new" "$4"; }
 }
 # Each finding of the judge's decisions (<the decisions file>) that goes to no list but is accepted, or found outside the
@@ -705,8 +707,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
   # review is dropped. A line's bullet or list number (`- `, `1. `, `1) `) is not read. None read at all fails the answer. An always-accepted kind beats a decline and an OUTSIDE.
   # An ACCEPT or OUTSIDE reason's leading kind (`harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`)
-  # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY).
-  elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --arg seen "$SEENRX" --arg fu "$fu" --argjson k "$LISTKINDS" 'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
+  # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY). After `self-heals:`, a word of healways() and a colon is its heal, taken off too (any other word stays in the reason).
+  elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --arg seen "$SEENRX" --arg fu "$fu" --argjson k "$LISTKINDS" --argjson hw "$(healways || echo '[]')" 'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
       ($a | split("\n") | map(gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*]+$"; "") | select(test("^F[0-9]+")))) as $said
       | ($said | map(capture(rx))) as $all
       | ($m[0] | map(. as $x | [$all[] | select((.n | tonumber) == $x.n)] as $d
@@ -714,7 +716,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
           | ($d.r | capture("^(?<r>.*?)[[:space:].;|,-]*Cost to every card:[[:space:]]*(?<c>.*[^[:space:]].*)$") // {r: $d.r, c: null}) as $rc
           | (if $d.d == "ACCEPT" then $rc.r elif $d.d == "OUTSIDE" then $d.r else "" end
             | capture("^(?<e>harm|self-heals|cleanup|already[ -]guarded|docs[ -]drift)[[:space:]]*:[[:space:]]*(?<r>.*[^[:space:]].*)$"; "i") // null
-            | if . == null then null else .e |= (ascii_downcase | sub("^already-"; "already ") | sub("^docs-"; "docs ")) end) as $ek
+            | if . == null then null else .e |= (ascii_downcase | sub("^already-"; "already ") | sub("^docs-"; "docs ")) end
+            | if . != null and .e == "self-heals" then ((.r | capture("^(?<h>[A-Za-z]+)[[:space:]]*:[[:space:]]*(?<r>.*[^[:space:]].*)$")) // null) as $hr | if $hr != null and ($hr.h | ascii_downcase | IN($hw[])) then .h = ($hr.h | ascii_downcase) | .r = $hr.r else . end else . end) as $ek
           | ($ek != null and $ek.e != "harm" and ($x.finding | test($seen; "i"))) as $seenit
           | ($ek != null and $ek.e != "harm" and $x.kind != null) as $always
           | (if $ek == null then null elif $seenit or $always then "harm" else $ek.e end) as $e
@@ -726,7 +729,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
                  elif $x.kind != null then {accept: true, reason: "always accepted: a \($x.kind) finding (the judge \(if $d.d == "OUTSIDE" then "found it outside the change" else "declined it" end): \($rc.r))", cost: $rc.c}
                  elif $d.d == "OUTSIDE" then {accept: false, outside: true, reason: ($er // $d.r)}
                  else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end) end)
-              + (if $e == null then {} else {effect: $e} end)
+              + (if $e == null then {} else {effect: $e} end) + (if $e == "self-heals" and $ek.h != null then {heal: $ek.h} else {} end)
               + (if $e != null and $e != "harm" and $x.kind == null and ($d.d == "OUTSIDE" or $fu != "") then {heals: true} else {} end) end
           else null end)
           // {n: $x.n, finding: $x.finding, place: $x.place, accept: true, undecided: true, reason: "the judge gave no line for this finding that could be read", cost: null}))) as $s
@@ -764,7 +767,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     # Each accepted finding's effect, the last ruling of a finding kept, for followups(); each self-heals one for the list, to the list.
     # A later ruling with no kind (or no longer accepted) removes the earlier one's effect: with no kind it is harm.
     { [ ! -s "$wt.effects" ] && ! jq -e 'any(.d[]; .accept and .effect and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
-      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason}' "$wt.judge.said"; } \
+      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason} + (if .heal then {heal} else {} end)' "$wt.judge.said"; } \
         | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.effect)' > "$wt.effects.new" && mv -f "$wt.effects.new" "$wt.effects"; } \
       || echo "conveyor: cannot write the kinds of the findings of $1 to $wt.effects; a finding with no kind is filed as harm" >&2
     j=$(jq -c --slurpfile d "$wt.judge.said" --rawfile r "$wt.judge" '$d[0] as $s | $s.d as $d | . + {accepted: ($d | map(select(.accept and (.heals | not)) | del(.accept, .outside, .undecided))), declined: ($d | map(select((.accept or .outside) | not) | del(.accept, .outside))),

@@ -320,7 +320,7 @@ Tests:
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
   one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. For a field of a list
   item, such as the `on` of each rule (`test.rules.list.on`), it also lists the lines that name the field as code
-  (`` `on` `` or `"on"`) in a section that names its parent setting (`test.rules`). It lists a command or pack setting that the change adds
+  (`on` in backticks, or `"on"`) in a section that names its parent setting (`test.rules`). It lists a command or pack setting that the change adds
   and that no page names as `<name>: no page names it`. A reply line `Docs kept: <page>:<line> <why>` (or
   `Docs kept: <name> <why>`) keeps that hit off the list. It prints each failure and exits 1; with none it prints `precheck: passed`. It exits 2
   when a check cannot run. A session runs it before it ends, so a failure is mended in that session.
@@ -369,7 +369,12 @@ Tests:
   refuses too. Decline still works: the kept patch moves to a dated folder under `kept-dropped`, and the card's text
   takes the commit messages of the branch's tip now. When the branch is gone, the card's text takes no commit messages.
 - `testmap` prints the state of the test map. `testmap build` makes the map now, on a test slot, and `testmap stop`
-  stops that build ([The test map](configuration.md#the-test-map)).
+  stops that build. `testmap update` brings the map to the head of main. It maps again only the test files that
+  changed, or that cover a file that changed, since the commit of the map. For Python, the whole suite runs once. For
+  Go, all the test files of each package that holds one of these files run. When no test file must run again, it
+  writes the map at once and takes no test slot. It builds the whole map in place of an update, and tells you why,
+  when there is no map, when the map was made with another test command, when the commit of the map is not in the
+  history, or when the language of your project changed ([The test map](configuration.md#the-test-map)).
 - `mutate <test file>` runs a mutation check of one test file now: it changes a line of the code the file tests, up
   to 20 times, and records which changes the file caught. `serve` runs these checks by itself when no card is in
   its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
@@ -505,14 +510,22 @@ Setup and the engine:
 Reading the belt:
 
 - `check` checks the pack and the card records.
-- `cards` and `health` print the cards and the health record. The record's stuck list names a card that writes no new
-  line and no output for the pack's `tunables.stuck`, or `tunables.sessionStuck` in a build, fix or rebase session.
-  The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder, count as its output in
-  each step.
+- `cards` and `health` print the cards and the health record. The `stuck` list of the health record names an open card
+  with no new step and no output for longer than the pack's `tunables.stuck`, or `tunables.sessionStuck` for a build,
+  fix or rebase session. The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder,
+  count as its output in each step. CPU use by a program under the card's process stops the card from going on the list
+  for this reason: the card's live record keeps the time of that use as `treeCpuAt`. A process stopped by a signal does
+  not count. A card can still go on the list for other reasons, for example a stopped process or a test case that runs
+  too long. A listed session says what runs in `process`. `gone` means that the card's process ended. `idle` means that
+  a session runs, but uses no CPU. `busy` means that no session runs, but a program under the card used CPU at `cpuAt`.
+  Only a card on the list for a stopped process can show `busy`, for example while it waits to try a session again
+  after the model API refused it. `none` means that no session runs and that nothing
+  under the card used CPU in that time.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
-  declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins` (see the Metrics
-  panel in [The Board](board.md)). `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
+  declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the
+  blocked cards by why they blocked, as `metrics.blockedSpend`, and the spend of the kept and split issues, as
+  `metrics.splitOutcome` (see the Metrics panel in [The Board](board.md)). `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
   and each Evidence line of a report compared at the commit of the run and on main now. `history excerpts <card id>`
   prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there

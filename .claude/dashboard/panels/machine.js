@@ -10,10 +10,16 @@
 // A Foreman is {projects, group, held, since, lastWakeAt, waiting}: a project's own, or one of a group with its
 // projects named; whether a session holds the role and since when, when it was last woken, and the wakes waiting on
 // it. A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
+// A project, and a Foreman of one, that the all-projects daily dollar limit paused (LIMIT) has that limit's chip.
+// The same part draws All projects, first on the Rules tab (<PART>-all, below).
 (function () {
-  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', 'paused by daily limit': 'warn', 'control record unreadable': 'bad' };
-  // A state is said in the Board's words: its record's name for an unread record is not one of them.
-  const cap1 = (s) => (s === 'control record unreadable' ? 'Settings not read' : s.charAt(0).toUpperCase() + s.slice(1));
+  const PART = 'machine';
+  const LIMIT = 'paused by all-projects daily limit';
+  const STATE = { running: 'ok', paused: 'warn', stopped: 'bad', 'paused by guard': 'warn', 'paused by daily limit': 'warn', [LIMIT]: 'warn', 'control record unreadable': 'bad' };
+  // A state is said in the Board's words: its record's name for an unread record is not one of them, and the
+  // all-projects limit's chip is the machine head's (head.js).
+  const WORDS = new Map([['control record unreadable', 'Settings not read'], [LIMIT, 'Paused by the all-projects daily limit']]);
+  const cap1 = (s) => WORDS.get(s) || s.charAt(0).toUpperCase() + s.slice(1);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
 
   function rulesSaid(r) {
@@ -57,12 +63,14 @@
     return li;
   }
 
-  function foreman(f, ctx) {
+  function foreman(f, ctx, limited) {
     const h = ctx.h, li = h('li', 'foreman row'), names = (Array.isArray(f.projects) ? f.projects : []).map(String);
     li.dataset.projects = names.join(' '); li.dataset.held = String(f.held === true); li.dataset.key = `foreman:${names.join(' ')}`;
     const head = h('div', 'row-main');
     head.append(h('span', 'title', f.group ? `Foreman of the group ${names.join(', ')}` : `Foreman of ${names[0]}`));
     names.forEach((r) => head.append(ctx.tag(r)));
+    // Its project (one of its group) the all-projects limit paused: the limit's chip, as on the project's section.
+    if (names.some((r) => limited.has(r))) head.append(ctx.chip(cap1(LIMIT), STATE[LIMIT]));
     const meta = h('p', 'row-meta');
     if (f.held) {
       head.append(ctx.chip('A session holds the role', 'ok'));
@@ -102,8 +110,8 @@
       // Filtered to one project, its Foreman only (its own, or its group's).
       const only = ctx.param('project'), repos = Array.isArray(d.repos) ? d.repos : [];
       const mine = only && repos.includes(only) ? d.foremen.filter((f) => Array.isArray(f.projects) && f.projects.includes(only)) : d.foremen;
-      const ul = h('ul', 'rows foremen');
-      mine.forEach((f) => ul.append(foreman(f, ctx)));
+      const ul = h('ul', 'rows foremen'), limited = new Set((d.projects || []).filter((p) => p && p.state === LIMIT).map((p) => p.repo));
+      mine.forEach((f) => ul.append(foreman(f, ctx, limited)));
       if (mine.length) fhead.dataset.shown = '';
       out.push(mine.length ? ul : h('p', 'foot',`Nobody set up a project on ${ctx.machine}, so there is no Foreman to show.`));
     }
@@ -114,7 +122,7 @@
   }
 
   window.DASH_APP.panel({
-    id: 'machine',
+    id: PART,
     title: 'Projects and Foremen',
     size: 'full',
     tab: 'rules',
@@ -129,5 +137,138 @@
     empty(el, ctx) { el.append(ctx.state('empty', `No project on ${ctx.machine}`, `Nobody set up Conveyor for a project there yet: add one on ${ctx.machine}, and it shows here.`)); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the projects', message)); },
     render,
+  });
+
+  // ---- All projects: the all-projects daily dollar limit, first on the Rules tab ----
+  // Drawn from the same part: dayUsd (whole dollars, 0 for off), todayUsd, todayEstimate, used and each project's
+  // todayUsd and rules.dayusd. Its rows: the limit (Off or On, a $ field and Save, which posts machine {action:
+  // daylimit, usd: <1 to 100000 | off>}: `conveyor.sh machine daylimit`, in the host file), a bar of today's spend with
+  // the mark where no project starts a new card (PAUSE_AT of the limit: machinedaywhy(), conveyor/lib/records.sh);
+  // each project's own limit; and where the limit is kept. AP.draft: the choice not saved yet, kept over each draw;
+  // AP.sent: the limit saved, shown until a part reads another limit than the one it was saved over (was); AP.read:
+  // the limit the last part read (0 for off).
+  const PAUSE_AT = 0.9;
+  const AP = { draft: null, sent: null, note: '', read: 0 };
+  const projectsOf = (d) => (Array.isArray(d.projects) ? d.projects.filter((p) => p && typeof p === 'object') : []);
+  const usdOf = (dr) => (dr.on ? window.DASH_APP.usd.whole(dr.value) : 'off');  // the Rules part's check (parts/rules-moves.js)
+  function apRow(ctx, label, what, ...ctl) {
+    const h = ctx.h, r = h('div', 'rules-row'), key = h('div', 'rules-key'), c = h('div', 'rules-ctl allp-ctl');
+    key.append(label, h('span', 'rules-what', what));
+    c.append(...ctl.filter(Boolean));
+    r.append(key, c);
+    return r;
+  }
+  // Today's spend of every project against the limit in force (set, null for off).
+  function apSpend(d, set, ctx) {
+    const h = ctx.h, spent = num(d.todayUsd) ? d.todayUsd : null, est = num(d.todayEstimate) && d.todayEstimate > 0;
+    const said = spent === null ? 'not priced' : ctx.money(spent, est);
+    if (set === null) return [h('span', 'board-from num', `Off: no project waits for an all-projects limit. Today ${said}, every project.`)];
+    const at = set * PAUSE_AT, pct = spent === null ? null : (spent / set) * 100;
+    const meter = h('span', 'board-meter allp-meter'), track = h('span', 'meter'), fill = h('span', 'meter-fill'), mark = h('span', 'board-guard');
+    fill.style.transform = `scaleX(${pct === null ? 0 : Math.min(100, pct) / 100})`;
+    mark.style.left = `${PAUSE_AT * 100}%`;
+    track.append(fill);
+    meter.append(track, mark);
+    // The warning colour once the engine paused the picks (the machine's state): the pause counts only the steps priced
+    // exactly (dayspent(), conveyor/lib/records.sh), while today's figure here holds the ones priced as an estimate too.
+    if (d.state === LIMIT) meter.classList.add('over');
+    meter.setAttribute('role', 'img');
+    meter.setAttribute('aria-label', `Today ${said} of ${ctx.money(set)}, the pause at ${ctx.money(at)}`);
+    return [meter, h('span', 'board-from num', `Today ${said} of ${ctx.money(set)}${pct === null ? '' : ` (${Math.round(pct)}%)`}. The pause comes at ${ctx.money(at)}.`)];
+  }
+  // Save sends the choice shown (cur: {on, value}), changed or not.
+  function apSave(ctx, again, cur) {
+    const usd = usdOf(cur);
+    if (usd === null) { AP.note = `Not saved: the limit is ${window.DASH_APP.usd.range}.`; again(); return; }
+    const was = AP.read, mine = AP.draft;  // the choice sent: one typed or picked while it is out stays shown after
+    const same = () => AP.draft === null || (mine !== null && AP.draft.on === mine.on && AP.draft.value === mine.value);
+    if (mine) AP.draft = { ...mine };
+    ctx.post('machine', { action: 'daylimit', usd }).then((r) => r.text().then((t) => (r.ok
+      ? [`Saved: ${usd === 'off' ? 'the all-projects daily limit is off' : `the all-projects daily limit is ${ctx.money(usd)}`}. The head shows it in about a minute.`, true]
+      : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, false])),
+    () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, false]).then(([text, ok]) => {
+      AP.note = text;
+      if (ok) { AP.sent = { usd: usd === 'off' ? 0 : usd, was }; if (same()) AP.draft = null; }
+      again();
+    });
+  }
+  function apLimit(d, ctx, again) {
+    const h = ctx.h;
+    const set = AP.sent ? AP.sent.usd || null : num(d.dayUsd) && d.dayUsd > 0 ? d.dayUsd : null;
+    const on = AP.draft ? AP.draft.on : set !== null, value = AP.draft ? AP.draft.value : set !== null ? String(set) : '';
+    const draft = () => { AP.draft = AP.draft || { on, value }; return AP.draft; };
+    const seg = h('div', 'rules-seg');
+    seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'All-projects daily dollar limit');
+    [['Off', false], ['On', true]].forEach(([word, to]) => {
+      const b = h('button', 'btn rules-tog', word);
+      b.type = 'button'; b.dataset.act = `allp-${word.toLowerCase()}`; b.setAttribute('aria-pressed', String(on === to));
+      b.addEventListener('click', () => { draft().on = to; again(); });
+      seg.append(b);
+    });
+    const field = h('input', 'field rules-field allp-usd'), save = h('button', 'btn btn-primary', 'Save'), money = h('span', 'allp-money');
+    field.id = 'allp-usd'; field.type = 'text'; field.inputMode = 'decimal'; field.value = value; field.disabled = !on; field.dataset.act = 'allp-usd';
+    field.addEventListener('input', () => { draft().value = field.value; });
+    field.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); apSave(ctx, again, AP.draft || { on, value }); } });
+    money.append(h('span', 'board-from', '$'), field);
+    save.type = 'button'; save.dataset.act = 'allp-save';
+    save.addEventListener('click', () => { save.disabled = true; apSave(ctx, again, AP.draft || { on, value }); });
+    const line = h('div', 'allp-line'), label = h('label', 'board-label', 'All-projects daily dollar limit'), note = h('span', 'board-note', AP.note);
+    line.append(seg, money, save);
+    label.htmlFor = field.id; note.setAttribute('role', 'status');
+    return apRow(ctx, label, 'Today\'s spend of every project on this machine, together. At 90% no project starts a new card; cards running finish. Picking starts again at midnight or when you raise the limit.',
+      line, ...apSpend(d, set, ctx), note);
+  }
+  function apOwn(d, ctx) {
+    const h = ctx.h, table = h('table', 'metrics-table allp-own'), thead = h('thead'), head = h('tr'), body = h('tbody');
+    ['Project', 'Spent today', 'Its own limit'].forEach((t) => head.append(h('th', null, t)));
+    thead.append(head);
+    projectsOf(d).forEach((p) => {
+      const tr = h('tr'), name = h('td'), r = p.rules && typeof p.rules === 'object' ? p.rules : null;
+      name.append(ctx.tag(p.repo));
+      tr.append(name, h('td', 'num', num(p.todayUsd) ? ctx.money(p.todayUsd, num(p.todayEstimate) && p.todayEstimate > 0) : 'not priced'),
+        h('td', 'num', r === null ? 'not read' : num(r.dayusd) && r.dayusd > 0 ? ctx.money(r.dayusd) : 'Off'));
+      body.append(tr);
+    });
+    table.append(thead, body);
+    return apRow(ctx, h('span', 'board-label', 'Each project\'s own limit'), 'Set on each project\'s Rules panel. Whichever limit is reached first pauses.',
+      body.firstChild ? table : h('span', 'board-from', `No project on ${ctx.machine} yet.`));
+  }
+  // Drawn again only when what it shows changed (each refresh draws every panel), so a limit being typed keeps its
+  // field; a change made here (again) draws it at once.
+  function allProjects(el, d, ctx, force) {
+    const h = ctx.h, doc = el.ownerDocument, at = doc.activeElement, held = at && el.contains(at) ? at.dataset.act : null;
+    // The limit saved stays shown until a part reads another limit than the one it was saved over.
+    AP.read = num(d.dayUsd) ? d.dayUsd : 0;
+    if (AP.sent && AP.read !== AP.sent.was) AP.sent = null;
+    const key = JSON.stringify([d.dayUsd, d.state, d.todayUsd, d.todayEstimate, projectsOf(d).map((p) => [p.repo, p.todayUsd, p.todayEstimate, p.rules && p.rules.dayusd]),
+      ctx.machine, AP.draft && AP.draft.on, AP.sent, AP.note]);
+    if (!force && el.dataset.key === key && el.querySelector('.allp')) return;  // drawn, and not replaced since by an error or empty state
+    el.dataset.key = key;
+    const again = () => allProjects(el, d, ctx, true);
+    const top = h('p', 'allp-top'), box = h('div', 'allp');
+    top.append(ctx.chip('This machine', 'info'), h('span', 'board-from', 'Settings for every project this machine runs'));
+    box.append(apLimit(d, ctx, again), apOwn(d, ctx),
+      apRow(ctx, h('span', 'board-label', 'Where it is kept'), 'So every project\'s loop on this machine reads the same limit.',
+        h('span', 'board-from', `The host file of ${ctx.machine}. Another machine keeps its own limit.`)));
+    el.replaceChildren(top, box);
+    ctx.textParts(el);  // the build machine's answer in the note: a `name` in it as a code span
+    if (held) { const back = el.querySelector(`[data-act="${held}"]`); if (back) back.focus({ preventScroll: true }); }
+  }
+
+  window.DASH_APP.panel({
+    id: `${PART}-all`,
+    title: 'All projects',
+    size: 'full',
+    widths: ['full'],
+    tab: 'rules',
+    order: -1,  // first on the Rules tab, above Presets
+    part: PART,
+    projects: 'each',  // a row of each project, which the machine head's filter does not cut: the limit is every project's
+    rows: 'all',
+    rowSelector: '.allp > .rules-row',
+    isEmpty: () => false,
+    empty(el, ctx) { el.append(ctx.state('empty', 'No machine settings', `Conveyor did not run on ${ctx.machine} yet.`)); },
+    error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the machine', message)); },
+    render: allProjects,
   });
 }());

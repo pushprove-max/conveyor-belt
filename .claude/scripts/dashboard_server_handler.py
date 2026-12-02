@@ -17,8 +17,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
 
     def control(self, machine=False):
         """POST /control: one checked action, run on the Conveyor host over ssh; the reply is the host's answer.
-        Same checks and order as /answer. POST /machine (machine): the pause or resume of the whole machine, the same
-        way, as `conveyor.sh machine pause|resume` on the host's main; it names no project
+        Same checks and order as /answer. POST /machine (machine): the pause or resume of the whole machine, or its
+        all-projects daily dollar limit, the same way, as `conveyor.sh machine pause|resume|daylimit <usd>` on the
+        host's main; it names no project
         and changes no project's record."""
         if not self.own_page():
             return self.send_error(403)
@@ -68,9 +69,9 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         except ValueError as e:
             return self.reply(503, str(e))
         if machine:
-            action, args = 'machine', [body['action']]
+            action, args = 'machine', [body['action']] + ([str(body['usd'])] if 'usd' in body else [])
             try:
-                script = globals()['machine_script'](body['action'], main, target)  # the control part's, run in this namespace
+                script = globals()['machine_script'](body['action'], main, target, body.get('usd'))  # the control part's, run in this namespace
             except ValueError as e:
                 return self.reply(503, str(e))
         else:

@@ -16,7 +16,7 @@
 #     card records, only a card health still lists blocked (recheck()), its line ending "(as of <the snapshot's time>)"
 #   a card stuck (health's stuck: no new step and no output, its process gone, a wait on other cards past the
 #     limit, with the cards it waited on, or a test case that hangs, by name; a session says whether any live output
-#     was recorded and whether its process is gone, uses no CPU or runs no session now); one whose step the engine ended
+#     was recorded and whether its process is gone, uses no CPU, runs no session now or has a program under it that used CPU, and when); one whose step the engine ended
 #     for no progress and runs once more (did) is a new problem, and says so ("ended and retried"); a second stall
 #     blocks the card, and its blocked alert says so; one whose process is stopped by a stop signal (health's
 #     stopped) names the stopped process, since when health first read it so, and the command that resumes it, in
@@ -141,7 +141,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
         + (if $held == [] then "" else " (it holds \($held | join(", ")))" end) + ($own | join(""))]),
     (.stuck[] | if .stopped.of? == "engine" then empty
       elif ((.stopped | objects | .pid) // null | type) == "number" then ["stopped:\(.card):\(.stopped.pid)", "stopped", ref,
-        "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it"]
+        "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
       elif .did then ["stuck:\(.card):\(.did)", "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it"]
       else ["stuck:\(.card)", "stuck", ref, "\(who) is stuck: " + (
       if (.waitedOn | type) == "array" then "it has waited on other cards for \(.waitedMin) minutes in all (\([.waitedOn[] | objects | ref] | join(", ")))"

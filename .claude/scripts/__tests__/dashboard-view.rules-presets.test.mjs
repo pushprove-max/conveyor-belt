@@ -48,7 +48,8 @@ test('Presets: the preset picked lists the changes, a cleared box is skipped, an
   // the Rules tab's group and the heading of its part.
   assert.deepEqual(Array.from(det().querySelectorAll('tbody tr.pre-group'), (tr) => [tr.textContent, tr.classList.contains('pre-part')]),
     [['Belt & lanes', false], ['Belt concurrency', true], ['Testing & checks', false], ['Card checks', true], ['Landing & push', false], ['Pre-push verification', true]]);
-  assert.match(det().textContent, new RegExp(`1 rule of the preset already has its value\\. ${41 - 5} rules not in the preset stay as they are\\.`), 'same, and not in it');
+  // 59 rules a preset can hold (#2553 added 18), 5 of them in Solo.
+  assert.match(det().textContent, new RegExp(`1 rule of the preset already has its value\\. ${59 - 5} rules not in the preset stay as they are\\.`), 'same, and not in it');
   const would = () => det().querySelector('.rules-would').textContent;
   assert.match(would(), /the fix card of a red main keeps its own.*linked test files run on main before a push/);
   tick(w, 'preset-row-pushCheck', false);
@@ -174,15 +175,20 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
   // Bug (#2535): the editor's groups were its own five, with no part headings: each is a group of the Rules tab, in its
   // order, each rule under the heading of its part (the Tests seat, with no Rules row, under its group's first part).
   // Bug (#2535 review): the check read the headings only, so a rule drawn under another part's heading passed; it reads
-  // the rules under each heading.
+  // the rules under each heading. #2553: the 18 settings a preset holds since are each under their Rules tab row's part;
+  // the fix seats and Blocked cards in a row, with no row, under their group's first part.
   assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, rulesByPart(g, 'h6')]), [
-    ['queue', 'Queue & intake', [['Issue filtering', ['P0', 'P1', 'P2', 'P3', 'followups', 'depGuard']], ['Where new issues start', ['start']], ['Large issue splitting', ['split']]]],
-    ['models', 'Models & AI', [['Card seats', ['model', 'tests', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways']], ['Automatic model routing', ['pick']]]],
-    ['belt', 'Belt & lanes', [['Belt concurrency', ['cap']]]],
-    ['testing', 'Testing & checks', [['Card checks', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast']], ['Release test suite', ['suiteMode', 'suiteAtOnce']]]],
+    ['queue', 'Queue & intake', [['Issue filtering', ['P0', 'P1', 'P2', 'P3', 'followups', 'blockrun', 'never', 'depGuard', 'followupdepth']],
+      ['Where new issues start', ['start', 'startCollaborator', 'flakyheld']], ['Large issue splitting', ['split']]]],
+    ['models', 'Models & AI', [['Card seats', ['model', 'tests', 'fix', 'testFix', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways']], ['Automatic model routing', ['pick']],
+      ['Accounts & code search', ['account', 'reviewAccount', 'serena']]]],
+    ['belt', 'Belt & lanes', [['Belt concurrency', ['cap', 'lanes', 'laneLend']]]],
+    ['testing', 'Testing & checks', [['Card checks', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'mutwhen', 'mutmin']],
+      ['Release test suite', ['suiteMode', 'suiteAtOnce', 'suiteMachine']]]],
     ['landing', 'Landing & push', [['Approvals & publishing', ['visible', 'push', 'landAs', 'prMerge']], ['Pre-push verification', ['pushCheck', 'pushbatch', 'pushbatchwhen', 'pushbatchtests']]]],
-    ['spend', 'Spend & limits', [['Usage guardrails', ['guard']], ['Dollar budgets', ['cardusd', 'issueusd']]]],
-    ['automation', 'Automation & Foreman', [['Skip GitHub issues for', ['testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']], ['Self-heals & maintenance', ['healsdays']]]]]);
+    ['spend', 'Spend & limits', [['Usage guardrails', ['guard']], ['Dollar budgets', ['cardusd', 'issueusd', 'dayusd']]]],
+    ['automation', 'Automation & Foreman', [['Skip GitHub issues for', ['testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']],
+      ['Self-heals & maintenance', ['healsdays', 'docsweeps', 'harmbatch']]]]]);
   // Bug (#2536 follow-up): each row showed its rule key (`pick` under Auto-pick models by card group) in place of what
   // the rule does; a row from the Rules tab's ROWCOPY and a row with its own words both show the description, no key.
   const key = (k) => ed().querySelector(`.rules-row[data-rule="${k}"] .rules-key`);
@@ -409,4 +415,215 @@ test('Presets: Delete of your preset asks first, and the editor names the projec
   assert.match(ed.textContent, /used by other-app/);
   assert.deepEqual(await sent(w, () => act(ed, 'preset-delete').click()), [], 'the first click only asks');
   assert.deepEqual(await sent(w, () => act(pp(w), 'preset-delete').click()), [{ action: 'preset', args: ['delete', 'night-shift'], repo: 'sample' }]);
+});
+
+// The 18 settings a preset holds since #2553 (lib/preset.sh's PRESETTOP and PRESETRULES), each at a value other than
+// the record's below, and the Rules tab's row that sets each: [the row's rule, how the row names it: its own label
+// (label), or the label of the one choice group in it whose choices' data-act starts with the given text]. fix,
+// testFix and blockrun have no row on the Rules tab: their names are the docs', in the group of what they set.
+const ALL18 = { id: 'all-18', name: 'All 18', from: null, version: 1, what: 'Every new setting.', builtin: true,
+  set: { lanes: [['issue'], []], laneLend: true, suiteMachine: { kind: 'ssh', target: 'ci@example.com', dir: '~/suite' },
+    fix: { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, testFix: { cli: 'gemini', model: 'g-1', effort: null }, startCollaborator: 'queue',
+    account: 'work', reviewAccount: 'gone', rules: { blockrun: 5, dayusd: 200, docsweeps: true, harmbatch: true, flakyheld: false, followupdepth: 2,
+      mutwhen: 'test', mutmin: 70, never: ['area:docs'], serena: ['build', 'review'] } } };
+const ROW18 = { lanes: ['lanes', 'label'], laneLend: ['lanes', 'lanes-lend-'], suiteMachine: ['suite', 'label'], startCollaborator: ['start-collaborator', 'label'],
+  account: ['account', 'label'], reviewAccount: ['review-account', 'label'], dayusd: ['dayusd', 'label'], docsweeps: ['docsweeps', 'label'],
+  harmbatch: ['harmbatch', 'label'], flakyheld: ['flakyheld', 'label'], followupdepth: ['followupdepth', 'label'], mutwhen: ['mutation', 'label'],
+  mutmin: ['mutation', 'mutmin-'], never: ['never', 'label'], serena: ['serena', 'label'] };
+const NOROW = { fix: ['Fix seat', 'models'], testFix: ['Test fix seat', 'models'], blockrun: ['Blocked cards in a row', 'queue'] };
+// The Rules part with ALL18 in the list, and a record (3 cards at once, lane 3 for test fixes) whose rules have every
+// row of ROW18 drawn on the Rules tab.
+function data18() {
+  const d = data({ cap: 3, solo: ALL18 }), r = d.panels.rules.data;
+  r.accounts = ['work', 'home'];
+  Object.assign(r.control, { lanes: [['issue'], [], ['test', 'red']], laneLend: false, startCollaborator: 'held',
+    rules: { ...r.control.rules, mutwhen: 'build', mutmin: 80, dayusd: 0, docsweeps: false, harmbatch: false, flakyheld: true, followupdepth: 3, blockrun: 3, serena: [] } });
+  return d;
+}
+// The Rules tab's name of the preset key k, the key and the name of its group (SETS) and the heading of its part
+// (null for a key with no row), read from the Rules panel's own row.
+function rulesTab(w, k) {
+  const setOf = (g) => ruled(w).querySelector(`section.rules-set[data-set="${g}"] > .rules-set-name`).textContent;
+  if (NOROW[k]) return [NOROW[k][0], NOROW[k][1], setOf(NOROW[k][1]), null];
+  const [rule, how] = ROW18[k], row = ruled(w).querySelector(`.rules-row[data-rule="${rule}"]`);
+  assert.ok(row, `the Rules tab draws the row ${rule} of ${k}`);
+  // Else the label of the key's own choice group: only the one that holds its choices, never another group of the row
+  // (the Lanes row's Start from, review: it let laneLend pass under that name).
+  const segs = how === 'label' ? [] : Array.from(row.querySelectorAll('.rules-seg[aria-label]')).filter((s) => s.querySelector(`[data-act^="${how}"]`));
+  assert.ok(how === 'label' || segs.length === 1, `the Rules tab's row ${rule} has one choice group of ${k}`);
+  const g = row.closest('section.rules-set').dataset.set;
+  return [how === 'label' ? row.querySelector('.rules-key .board-label').textContent : segs[0].getAttribute('aria-label'), g, setOf(g),
+    row.closest('section.rules-group').querySelector('.rules-group-name').textContent];
+}
+// The name shown is the Rules tab's: its row's label, or the label of the key's own choice group in it.
+const sameName = (got, tabName, k, where) => assert.equal(got, tabName, `${where} names ${k} "${got}", the Rules tab "${tabName}"`);
+const KEYS18 = Object.keys(ROW18).concat(Object.keys(NOROW));
+// The editor; a field or menu of it (at: a row) set to v; and the set its Save sends (the host's diff, asked when a
+// preset is picked, is not a save).
+const edOf = (w) => pp(w).querySelector('.pre-detail');
+const setIn = (w, a, v, at = edOf(w)) => { const x = act(at, a); x.value = v; x.dispatchEvent(new w.Event(x.tagName === 'SELECT' ? 'change' : 'input')); };
+const saved = async (w) => { const out = (await sent(w, () => act(edOf(w), 'preset-save').click())).find((b) => b.args[0] === 'save'); return JSON.parse(out.args[out.args.indexOf('--set') + 1]); };
+// How the editor's row of each key holds the Rules tab's own control, against the Rules tab's row (ROW18): words, the
+// words of its choices are those of the tab's choices whose data-act starts with the text given; same, each data-act
+// given is in both rows; kinds, its choices are the tab's (preset-set-<key>-<x> for the tab's <prefix><x>); options,
+// its menu offers every option of the tab's menu of that data-act. A key with no row: the data-acts it must have.
+const ACTS = (el, pre) => Array.from(el.querySelectorAll(`[data-act^="${pre}"]`));
+const CTL18 = { lanes: ['same', 'lanes-shape-open', 'lanes-kind-test', 'lane-1', 'lane-3'], laneLend: ['words', 'lanes-lend-'], suiteMachine: ['kinds', 'suite-'],
+  startCollaborator: ['words', 'start-collaborator-'], account: ['options', 'account'], reviewAccount: ['options', 'review-account'],
+  dayusd: ['same', 'dayusd-0', 'dayusd-1000', 'usd-other-dayusd'], docsweeps: ['words', 'docsweeps-'], harmbatch: ['words', 'harmbatch-'],
+  flakyheld: ['words', 'noissue-flaky-'], followupdepth: ['words', 'followupdepth-'], mutwhen: ['words', 'mutwhen-'], mutmin: ['words', 'mutmin-'],
+  never: ['same', 'area-name', 'area-off'], serena: ['kinds', 'serena-'],
+  fix: ['has', 'preset-seat-fix-cli', 'preset-seat-fix-model', 'preset-seat-fix-effort'], testFix: ['has', 'preset-seat-testFix-cli', 'preset-seat-testFix-model', 'preset-seat-testFix-effort'],
+  blockrun: ['has', 'Blocked cards in a row-down', 'Blocked cards in a row-up'] };
+function sameControl(w, k, ed) {
+  const [how, ...a] = CTL18[k], tab = ROW18[k] ? ruled(w).querySelector(`.rules-row[data-rule="${ROW18[k][0]}"]`) : null, msg = `the editor's ${k} has the Rules tab's control (${how} ${a.join(' ')})`;
+  const words = (xs) => xs.map((x) => x.textContent);
+  if (how === 'words') assert.deepEqual(words(ACTS(ed, `preset-set-${k}-`)), words(ACTS(tab, a[0])), msg);
+  else if (how === 'kinds') assert.deepEqual(ACTS(ed, `preset-set-${k}-`).filter((x) => x.tagName === 'BUTTON').map((x) => x.dataset.act.slice(`preset-set-${k}-`.length)), ACTS(tab, a[0]).map((x) => x.dataset.act.slice(a[0].length)), msg);
+  else if (how === 'options') {
+    const opts = (s) => Array.from(s.options).map((o) => o.value), mine = opts(act(ed, `preset-set-${k}`));
+    opts(act(tab, a[0])).forEach((v) => assert.ok(mine.includes(v), `${msg}: option ${v}`));
+  } else a.forEach((x) => { if (how === 'same') act(tab, x); act(ed, x); });
+}
+
+// The host's answer to `preset diff all-18` (only the suite machine's entry is read): Apply keeps it, as for a member.
+const MEMBERKEPT = 'kept: only an admin changes where the release suite runs';
+const hostDiff = (w, text) => { w.replies = { control: { ok: true, status: 200, text: () => Promise.resolve(text) } }; };
+// Bug this guards (#2553): the Presets panel had no row for 18 settings a preset holds, so the preview did not show
+// what Apply changes in them; and Apply keeps a fix seat whose CLI is not installed and an account the host file does
+// not list, and drops a lane with kinds past the preset's lanes, which the preview did not say. Also (review): the
+// preview counted a suite machine change the host keeps (a member's apply, no devbox command, no such box): whether
+// Apply writes it is the host's diff's to say.
+test('Presets: the preview shows each of the 18 settings with the Rules tab\'s label in its group, what Apply keeps and the lanes it removes', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  const tab = Object.fromEntries(KEYS18.map((k) => [k, rulesTab(w, k)]));
+  hostDiff(w, JSON.stringify({ id: 'all-18', changes: [{ key: 'suiteMachine', kept: MEMBERKEPT }, { key: 'cap', kept: null }] }));
+  const asked = await sent(w, () => pick(w, 'all-18'));
+  assert.deepEqual(asked, [{ action: 'preset', args: ['diff', 'all-18'], repo: 'sample' }], 'the host is asked what Apply does with the suite machine');
+  const det = pp(w).querySelector('.pre-detail');
+  // The heading row over tr: its group's (part false) or its part's (part true).
+  const head = (tr, part) => { let x = tr; while (x && !(x.matches('tr.pre-group') && x.matches('.pre-part') === part)) x = x.previousElementSibling; return x && x.textContent; };
+  KEYS18.forEach((k) => {
+    const tr = det.querySelector(`tbody tr[data-rule="${k}"]`);
+    assert.ok(tr, `the preview has a row for ${k}`);
+    sameName(tr.querySelector('.pre-rule').textContent, tab[k][0], k, 'the preview');
+    assert.equal(head(tr, false), tab[k][2], `the preview shows ${k} in the Rules tab's group`);
+    if (tab[k][3] !== null) assert.equal(head(tr, true), tab[k][3], `the preview shows ${k} under the Rules tab's part`);
+  });
+  const now = (k) => det.querySelector(`tbody tr[data-rule="${k}"] .pre-now`).textContent;
+  assert.deepEqual(['lanes', 'serena', 'suiteMachine', 'never', 'reviewAccount'].map(now),
+    ['Card 1: GitHub issues; Card 2: open; Card 3: Test fixes, Main-red fixes', 'Off', 'This machine', 'area:infra', 'Default'], 'each value now in the Rules tab\'s words: no Serena role is Off, no suite machine this machine');
+  const after = (k) => det.querySelector(`tbody tr[data-rule="${k}"] .pre-after`).textContent;
+  assert.equal(after('lanes'), 'Card 1: GitHub issues; Card 2: open removes Card 3 (Test fixes, Main-red fixes)', 'lane 3 has kinds and the preset has 2 lanes');
+  assert.equal(after('suiteMachine'), `Linux box over ssh: ci@example.com in ~/suite ${MEMBERKEPT}`, 'the host\'s kept, said');
+  assert.equal(act(det, 'preset-row-suiteMachine').checked, false, 'a change the host keeps is not ticked for Apply');
+  assert.equal(after('serena'), 'Build, Review');
+  assert.equal(after('testFix'), 'gemini g-1 kept: the CLI is not installed');
+  assert.equal(after('reviewAccount'), 'gone kept: the host file lists no such account');
+  assert.equal(after('account'), 'work', 'an account the host file lists is applied');
+  assert.equal(after('fix'), 'codex gpt-6.1-sol high', 'a fix seat of an installed CLI is applied');
+});
+
+// Bug this guards (#2553): the editor had no row for the 18 settings, so a preset opened in it and saved lost them;
+// and an ssh suite machine with no target the host takes was sent to a save the host refuses. Also (review): the
+// editor's Lanes row had only the starting shapes, so no preset could put two kinds on Card 1; Never build had a text
+// field in place of the Rules tab's labels, and the daily dollar limit no Other; an ssh box with its folder left empty
+// was saved with no dir, refused by `preset save`; a fix seat that names a model alone showed Default model, its menu
+// off; the check of each row's control passed any button; and a devbox was made up with the host's defaults, which
+// only `control suite-machine` makes.
+test('Presets: the editor shows each of the 18 settings with the Rules tab\'s label in its group and the Board\'s control, and saves them', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  const tab = Object.fromEntries(KEYS18.map((k) => [k, rulesTab(w, k)]));
+  pick(w, 'all-18');
+  act(pp(w), 'preset-duplicate-all-18').click();
+  const ed = () => pp(w).querySelector('.pre-detail'), row = (k) => ed().querySelector(`.rules-row[data-rule="${k}"]`);
+  KEYS18.forEach((k) => {
+    assert.ok(row(k), `the editor has a row for ${k}`);
+    sameName(row(k).querySelector('.rules-key .board-label').textContent, tab[k][0], k, 'the editor');
+    assert.equal(row(k).closest('section.rules-group').dataset.set, tab[k][1], `the editor shows ${k} in the Rules tab's group`);
+    sameControl(w, k, row(k));
+  });
+  assert.equal(act(row('suiteMachine'), 'preset-set-suiteMachine-devbox').disabled, true, 'no devbox in the preset or the project: none is made up');
+  // The Rules tab's lanes: Test fixes from the tray, given to Card 1 after GitHub issues.
+  act(row('lanes'), 'lanes-kind-test').click();
+  act(row('lanes'), 'lane-1').click();
+  act(ed(), 'preset-set-serena-fix').click();
+  const pickIn = (a, v, at = ed()) => { const x = act(at, a); x.value = v; x.dispatchEvent(new w.Event(x.tagName === 'SELECT' ? 'change' : 'input')); };
+  pickIn('preset-set-account', 'home');
+  pickIn('area-name', 'ci', row('never'));
+  act(row('never'), 'area-off').click();
+  await settle();
+  act(row('dayusd'), 'usd-other-dayusd').click();
+  pickIn('usd-field-dayusd', '750', row('dayusd'));
+  act(row('dayusd'), 'usd-set-dayusd').click();
+  await settle();
+  // The fix seat at Default: its model alone, one of the pack's.
+  pickIn('preset-seat-fix-cli', '');
+  pickIn('preset-seat-fix-model', 'claude-sonnet-5-5');
+  assert.deepEqual([act(ed(), 'preset-seat-fix-model').disabled, act(ed(), 'preset-seat-fix-model').value], [false, 'claude-sonnet-5-5'], 'a fix seat of a model alone shows it, on');
+  pickIn('preset-set-suiteMachine-target', 'not a target');
+  assert.equal(act(ed(), 'preset-save').disabled, true, 'an ssh target the host refuses holds Save');
+  assert.match(ed().querySelector('.pre-savehint').textContent, /ssh target of Release suite runs on/);
+  pickIn('preset-set-suiteMachine-target', 'ops@example.com');
+  pickIn('preset-set-suiteMachine-dir', '');
+  assert.deepEqual([act(ed(), 'preset-save').disabled, ed().querySelector('.pre-savehint').textContent], [true, 'The folder of Release suite runs on is ~, a folder under ~/ or a full path.'],
+    'a folder left empty holds Save: a preset names its folder');
+  pickIn('preset-set-suiteMachine-dir', '~/suite2');
+  assert.deepEqual(await saved(w), { ...ALL18.set, lanes: [['issue', 'test'], [], []], account: 'home', fix: { model: 'claude-sonnet-5-5' },
+    suiteMachine: { kind: 'ssh', target: 'ops@example.com', dir: '~/suite2' }, rules: { ...ALL18.set.rules, serena: ['build', 'fix', 'review'], never: ['area:docs', 'area:ci'], dayusd: 750 } },
+  'Card 1 runs GitHub issues and Test fixes; Serena in fix sessions too; area:ci never built; $750 a day; the fix seat a model alone; the ssh box as typed');
+});
+
+// Bug this guards (review): the editor's Namespace Devbox had no Size or Use menu, as the Rules tab has. A devbox
+// comes from the project's own (its tag and idle stop are made by `control suite-machine`), with no set-up time.
+test('Presets: the editor\'s Namespace Devbox has the Rules tab\'s Size and Use menus, on the project\'s devbox', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = data18();
+  d.panels.rules.data.control.suiteMachine = { kind: 'devbox', size: '4x8', tag: 'conveyor-suite-sample', idleStop: '15m', box: 'old-box', setupAt: iso(T0) };
+  deliver(w, d);
+  pick(w, 'all-18');
+  act(pp(w), 'preset-duplicate-all-18').click();
+  act(edOf(w), 'preset-set-suiteMachine-devbox').click();
+  const row = () => edOf(w).querySelector('.rules-row[data-rule="suiteMachine"]');
+  assert.deepEqual([act(row(), 'suite-size').value, act(row(), 'suite-box').value], ['4x8', 'old-box'], 'the project\'s devbox, its size and box');
+  setIn(w,'suite-size', '8x16', row());
+  setIn(w,'suite-box', '', row());
+  assert.deepEqual((await saved(w)).suiteMachine, { kind: 'devbox', size: '8x16', tag: 'conveyor-suite-sample', idleStop: '15m' }, 'size 8x16, on a new box, with no set-up time');
+});
+
+// Bug this guards (review): lowering a preset's Cards at once hid its lanes past the new cap, but a save kept them,
+// and Apply refuses a preset with more lanes than its cap.
+test('Presets: a save keeps no lane past the editor\'s Cards at once', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  pick(w, 'all-18');
+  act(pp(w), 'preset-duplicate-all-18').click();
+  const row = () => edOf(w).querySelector('.rules-row[data-rule="lanes"]');
+  act(row(), 'lanes-kind-test').click();
+  act(row(), 'lane-3').click();
+  tick(w, 'preset-in-cap', true);
+  act(edOf(w), 'Cards at once-down').click();
+  assert.equal(row().querySelector('[data-act="lane-3"]'), null, 'two lanes shown');
+  act(row(), 'lanes-shape-open').click();
+  const set = await saved(w);
+  assert.deepEqual([set.cap, set.lanes], [2, [[], []]], 'Card 3 and its Test fixes are not saved');
+});
+
+// Bug this guards (review): Discard changes left the draft's controls open in the next editor: an Other dollar limit
+// typed and not set, and a kind picked from the Lanes tray.
+test('Presets: Discard changes ends the draft of each control', () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  deliver(w, data18());
+  pick(w, 'all-18');
+  act(pp(w), 'preset-duplicate-all-18').click();
+  const row = (k) => edOf(w).querySelector(`.rules-row[data-rule="${k}"]`);
+  act(row('dayusd'), 'usd-other-dayusd').click();
+  setIn(w,'usd-field-dayusd', '750', row('dayusd'));
+  act(row('lanes'), 'lanes-kind-test').click();
+  act(edOf(w), 'preset-discard').click();
+  pick(w, 'night-shift');
+  act(pp(w), 'preset-edit-night-shift').click();
+  assert.deepEqual([row('dayusd').querySelector('[data-act="usd-field-dayusd"]'), row('lanes').querySelector('.lanes-target')], [null, null],
+    'no Other field, and no kind picked');
 });

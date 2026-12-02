@@ -238,7 +238,9 @@ on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one sho
 The section stays under 2,000 characters: findings that do not fit are left out. The fix session of review findings
 gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
 The review, the judge and the other sessions do not get it. A card with no Done-when item and no such finding gets
-no section.
+no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
+or fix line shows `willcheckLockSec`, the seconds it waited for that lock, and `willcheckSec`, the seconds it read and
+sorted the records. Each one shows only when it is 1 second or more.
 
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
@@ -802,6 +804,12 @@ about how likely the failure is:
 - `already guarded`: the finding is real, but another check in the code already stops the bad result. The finding
   asks for a second guard, not for a fix of an open hole. The judge's reason names that check as `file:line`.
 - `docs drift`: a guide or README leaves out, or describes wrongly, what the code does correctly.
+
+For a `self-heals` finding, the judge also names how the failure heals: `wait` (a card waits longer), `again` (a step
+runs again), `text` (the next poll or turn corrects the text), `extra` (extra work or cost only) or `docs` (a doc or
+comment). The judge writes it after the kind, as `self-heals: wait: <reason>`. The entry on the self-heals list keeps
+it as `heal`. A new sighting of the finding changes it, but not while a batch card holds the entry. When the judge names no way, or a way that is not on this
+list, the entry has no `heal`. The finding still goes to the list.
 
 A finding whose Proof says that it was seen in real logs or records is `harm`, also when it heals itself. A finding
 with no kind is `harm`, so nothing is lost. An `already guarded` finding is `harm` when its reason names no

@@ -187,12 +187,12 @@ restarting() {
 ROOMF=${STATE%/*}/room.json # the card held back by the machine, while one is: {issue, reason, since}
 # A host file that is there and does not read as one object is {unread: true}: the machine's cap and pause are
 # not known, so no new card starts until it reads (roomed()). No host file (nohost(): a link that leads nowhere is
-# a host file that does not read) sets nothing.
+# a host file that does not read) sets nothing. Its dayUsd over 0 (the all-projects limit) is named for the Board.
 mhost() {
   ! nohost || return 0
   local h; h=$(jq -cs 'if length != 1 or (.[0] | type) != "object" then {unread: true} else .[0]
-    | {cap: (.cap | if type == "number" and . >= 1 then floor else null end), paused: (.mode == "pause")}
-    | select(.cap != null or .paused) end' "$HOST" 2>/dev/null) && echo "$h" || echo '{"unread":true}' # jq prints for no input, then fails
+    | {cap: (.cap | if type == "number" and . >= 1 then floor else null end), paused: (.mode == "pause")} + (.dayUsd | if type == "number" and . > 0 then {dayUsd: .} else {} end)
+    | select(.cap != null or .paused or .dayUsd != null) end' "$HOST" 2>/dev/null) && echo "$h" || echo '{"unread":true}' # jq prints for no input, then fails
 }
 # <running> <wants> [<last>]: this loop's slot file, written under the machine lock; last is kept unless given.
 slotput() {

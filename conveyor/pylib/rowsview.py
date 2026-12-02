@@ -20,7 +20,7 @@ ENDS = ("landed", "closed", "blocked", "pushed")
 NOTL = ("landed", "closed", "blocked", "judge", "warm")
 # The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
 CALLS = ("judge", "warm")
-FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin")
+FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
 ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "time", "retriedAt", "followups", "rollout",
            "diff", "paths", "batch", "limit", "waitsOn")
 STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
@@ -500,6 +500,7 @@ def _x(s, at, end, consts):
             "limit": {"before": alt(g(wt, "limit"), None), "after": alt(g(end, "limit"), None)},
             "visible": alt(s.get("vis"), ""), "doneWhen": s.get("dw"), "stalls": s.get("st"), "beyond": alt(g(f, "beyond"), None),
             "lane": alt(g(f, "lane"), None), "cardKind": alt(g(f, "cardKind"), None), "origin": alt(g(f, "origin"), None),
+            "entry": alt(g(f, "entry"), None),
             "split": None if sp is None else {"result": g(sp, "result"), "slices": jlen(alt(g(sp, "split", "slices"), [])),
                                               "filed": alt(g(sp, "split", "filed"), None), "cards": alt(g(sp, "split", "cards"), None)},
             "pick": s.get("pk"), "log": s.get("log")}

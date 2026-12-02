@@ -5,7 +5,8 @@
 # maprefresh()); a card's run never makes or adds to it.
 # The made map is the file test-map.json in the pack folder (mappath()): {commit (the commit it was made on), built (the
 # commit of its last whole build, mapdue()'s age), command (the pack's test.command then), language, made (when),
-# seconds (how long the run took), tests (the test files mapped), sources: {<source file>: [<test file>, ...]},
+# seconds (how long the run took), updated (after an update, mapbuild() update: {at, seconds, ran}: when, how long, how
+# many test files it ran again), tests (the test files mapped), sources: {<source file>: [<test file>, ...]},
 # notMapped: [{file, why}] (the test files its run could not map: each failed under it, or runs only under another runner, mapcollect(); none pick a card's tests)}.
 # The pack's test.map: unset, the made map; "off", no map (a card's tests are found by name); else a path from the
 # repository root of a map the project keeps itself, read in the card's worktree and never made or refreshed here
@@ -102,7 +103,8 @@ mapone() { # <dir> <test file> <language>
   elif [ "$3" = ruby ]; then if [ -e "$1/Gemfile" ]; then echo "bundle exec rspec $q"; else echo "rspec $q"; fi
   else echo "node --test $q"; fi
 }
-# Runs every test file of the language (maptests()) in <dir> under the language's coverage tool and
+# Runs every test file of the language (maptests()) in <dir>, or those of <file> (an update, mapbuild()), under the
+# language's coverage tool (Python: the test command's whole suite, its pairs read for those files alone, mappy()) and
 # prints what each touched, one `<test file><TAB><file>` a line (a path from the root of <dir>, any file: mapwrite()
 # keeps the tracked source files). A test file (Go: a package's) whose run fails is not mapped, and the others go on:
 # it is written to <tmp>/skipped, a line {file, why} each (why: the end of its output, mapskip()). So is a Node test
@@ -128,11 +130,11 @@ mapother() { # <dir> <test file>
   grep -qE "(from|import|require\\()[[:space:]]*['\"]claude-code/testing['\"]" "$1/$2" 2>/dev/null || return 1
   echo "it imports claude-code/testing, so it runs only under Claude Code's mod test runner"
 }
-mapcollect() { # <dir> <language> <tmp folder>
+mapcollect() { # <dir> <language> <tmp folder> [<file of the test files to run, one a line>]
   local d=$1 lang=$2 tmp=$3 abs t n=0 k=0 ok=0 rc cmd m ts mod rx w fl=()
-  mapfile -t ts < <(maptests "$d" "$lang")
-  [ ${#ts[@]} -gt 0 ] || { echo "no $lang test files are tracked" >&2; return 1; }
-  : > "$tmp/skipped" || return 1
+  if [ -n "${4:-}" ]; then mapfile -t ts < <(grep . "$4"); else mapfile -t ts < <(maptests "$d" "$lang"); fi
+  [ ${#ts[@]} -gt 0 ] || { echo "no $lang test files are ${4:+listed to run in }${4:-tracked}" >&2; return 1; }
+  : > "$tmp/skipped" && : > "$tmp/unrun" || return 1 # unrun: each test file left out before its run started
   [ -z "${MAPRUN:-}" ] || mapstart ${#ts[@]}
   abs=$(cd "$d" && pwd -P) || return 1
   local -a run=(timeout --kill-after=30 "${TEST_TIMEOUT:-3600}" bash -c)
@@ -144,7 +146,7 @@ mapcollect() { # <dir> <language> <tmp folder>
       fi
       for t in "${ts[@]}"; do
         n=$((n + 1)); mkdir -p "$tmp/c$n" && cmd=$(mapone "$d" "$t" "$lang") || return 1
-        if [ "$lang" = node ] && w=$(mapother "$d" "$t"); then mapskip "$tmp" "$w" "$t"
+        if [ "$lang" = node ] && w=$(mapother "$d" "$t"); then mapskip "$tmp" "$w" "$t"; printf '%s\n' "$t" >> "$tmp/unrun"
         elif [ "$lang" = node ]; then
           if (cd "$d" && NODE_V8_COVERAGE=$tmp/c$n "${run[@]}" "$cmd") > "$tmp/out" 2>&1 < /dev/null; then ok=$((ok + 1))
             cat "$tmp/c$n"/*.json 2>/dev/null | jq -r --arg r "file://$abs/" --arg t "$t" '.result[]?.url | strings | select(startswith($r)) | ltrimstr($r) | "\($t)\t\(.)"'
@@ -166,6 +168,8 @@ mapcollect() { # <dir> <language> <tmp folder>
       # unittest without -v too): the last verbosity given wins.
       if [ -n "${MAPRUN:-}" ]; then case $m in '-m pytest'|'-m pytest '*) m+=' --verbosity=0' ;; '-m unittest'|'-m unittest '*) m+=' -v' ;; esac; fi
       printf '[run]\ndynamic_context = test_function\nrelative_files = True\n' > "$tmp/rc" && printf '%s\n' "${ts[@]}" > "$tmp/tests" || return 1
+      # The whole suite runs, so a failure line names any of its test files (<tmp>/all), not only those to run.
+      if [ -n "${4:-}" ]; then maptests "$d" "$lang" > "$tmp/all" || return 1; else cp "$tmp/tests" "$tmp/all" || return 1; fi
       if [ -n "${MAPRUN:-}" ]; then
         while :; do mapstep "$(mappyran "$tmp/tests" "$tmp/log" | wc -l)"; sleep 2; done > /dev/null 2>&1 < /dev/null 8>&- &
         k=$!
@@ -175,8 +179,9 @@ mapcollect() { # <dir> <language> <tmp folder>
       # A suite whose tests failed (exit 1, pytest's and unittest's) leaves out the files its failure lines name
       # (pytest's FAILED and ERROR: mappyfailed(); unittest's FAIL: and ERROR: mappyut()), not mapped, and maps the others; any other failure,
       # or a failed run that names none, fails the build.
-      w=''; [ $rc != 1 ] || w=$({ mappyfailed "$tmp/tests" "$tmp/log"; mappyut "$tmp/tests" "$tmp/log"; } | sort -u)
+      w=''; [ $rc != 1 ] || w=$({ mappyfailed "$tmp/all" "$tmp/log"; mappyut "$tmp/all" "$tmp/log"; } | sort -u)
       [ $rc = 0 ] || [ -n "$w" ] || { mapfail 'the suite' "$tmp"; return 1; }
+      w=$(grep -xF -f "$tmp/tests" <<<"$w") # of those, the files it maps: a failed file not to run again stays as the map has it
       [ -z "$w" ] || { mapfile -t fl <<<"$w"; mapskip "$tmp" 'a test of it failed under coverage' "${fl[@]}"; }
       (cd "$d" && COVERAGE_FILE=$tmp/py.cov coverage json --rcfile="$tmp/rc" --show-contexts -o "$tmp/py.json") >> "$tmp/log" 2>&1 < /dev/null || { mapfail 'coverage json' "$tmp"; return 1; }
       [ -z "${MAPRUN:-}" ] || mapstep ${#ts[@]}
@@ -236,18 +241,31 @@ mapv8() { # <dir, absolute> <folder> <test file>...
 # Writes the map of <dir> from <pairs> (mapcollect()'s lines): of each test, the tracked files it touched that are not
 # test files are its sources: a new map, of every test the run mapped, on <dir>'s HEAD. <not mapped> (mapcollect()'s
 # <tmp>/skipped, or "" for none) is its notMapped, which also names each test runner (TESTRUNNERS, no test file:
-# testpaths()) with the reason RUNNERFIX. Written beside it and moved in, so a reader never sees half.
-mapwrite() { # <dir> <pairs file> <not mapped file, or ""> <language> <seconds>
-  local d=$1 p=$2 nm=${3:-/dev/null} lang=$4 sec=$5 f cmd sha
-  f=$(mappath); packget test.command cmd && sha=$(git -C "$d" rev-parse HEAD) || return 1
+# testpaths()) with the reason RUNNERFIX. Written beside it and moved in, so a reader never sees half. Its commit is
+# <commit>, the one the run started on (mapbuild()), else HEAD: main can move on while the run goes, and a later commit
+# would mark changes covered that the run did not see.
+# An update (given <run> and <gone>, mapredo()'s files) starts from the map there: each file of both leaves tests, every
+# sources list (a source of <gone> its key too) and notMapped, and the pairs and not mapped files of <run> come in; it
+# keeps built (the old commit when it has none) and seconds, and sets updated: {at, seconds, ran (the files of <run>
+# but those of <unrun>, mapcollect()'s files left out before their run started)}.
+mapwrite() { # <dir> <pairs file> <not mapped file, or ""> <language> <seconds> [<commit> [<run file> <gone file> <unrun file>]]
+  local d=$1 p=$2 nm=${3:-/dev/null} lang=$4 sec=$5 sha=${6:-} f cmd
+  f=$(mappath); packget test.command cmd && { [ -n "$sha" ] || sha=$(git -C "$d" rev-parse HEAD); } || return 1
   names || return 1
   jq -n --arg rn "$TESTRUNNERS" --arg rf "$RUNNERFIX" --rawfile p "$p" --rawfile all <(git -C "$d" -c core.quotePath=false ls-files) --rawfile ts <(git -C "$d" -c core.quotePath=false ls-files | testpaths) \
-    --arg sha "$sha" --arg cmd "$cmd" --arg l "$lang" --argjson s "$sec" --slurpfile nm "$nm" '
+    --arg sha "$sha" --arg cmd "$cmd" --arg l "$lang" --argjson s "$sec" --slurpfile nm "$nm" --arg up "${7:+1}" \
+    --rawfile rd "${7:-/dev/null}" --rawfile gn "${8:-/dev/null}" --rawfile un "${9:-/dev/null}" --slurpfile old <(if [ -n "${7:-}" ]; then cat "$f"; fi) '
     def ls: split("\n") | map(select(. != ""));
     (($all | ls) - ($ts | ls) | INDEX(.)) as $src
     | [$p | ls[] | split("\t") | select(length == 2 and $src[.[1]])] as $pairs
-    | {commit: $sha, built: $sha, command: $cmd, language: $l, made: (now | todate), seconds: $s, tests: ([$pairs[][0]] | unique), sources: {}}
-    | .notMapped = ([$nm[] | objects] + [$rn | ls[] | {file: ., why: $rf}] | unique_by(.file))
+    | ([$nm[] | objects] + [$rn | ls[] | {file: ., why: $rf}]) as $nms
+    | if $up == "" then {commit: $sha, built: $sha, command: $cmd, language: $l, made: (now | todate), seconds: $s, tests: ([$pairs[][0]] | unique), sources: {}}
+        | .notMapped = ($nms | unique_by(.file))
+      else ($rd | ls) as $rd | ($rd + ($gn | ls) | INDEX(.)) as $x | $old[0]
+        | .built = (.built // .commit) | .commit = $sha | .made = (now | todate) | .updated = {at: (now | todate), seconds: $s, ran: ($rd - ($un | ls) | length)}
+        | .tests = ([.tests[]? | select($x[.] | not)] + [$pairs[][0]] | unique)
+        | .sources = (.sources // {} | with_entries(select($x[.key] | not) | .value |= map(select($x[.] | not)) | select(.value | length > 0)))
+        | .notMapped = ([.notMapped[]? | select($x[.file] | not)] + $nms | unique_by(.file)) end
     | reduce $pairs[] as $x (.; .sources[$x[1]] = ((.sources[$x[1]] // []) + [$x[0]] | unique))' > "$f.new" && mv -f "$f.new" "$f" || { rm -f "$f.new"; return 1; }
 }
 # What the run that makes the map may cost, as setup asks before it: the time of the last whole-suite run recorded
@@ -267,19 +285,30 @@ mapcost() {
 # first line of the save's own error when the save failed, else of the run's. A run that fails keeps its files (pairs,
 # skipped, err: the run's stderr, save.err: the save's, log: the run's output) in test-map.failed in the state folder
 # (mapkeptpath()) until the next build starts, as its temporary folder is removed.
+# With update (`testmap update`, mapask()), it runs again only the test files whose coverage can have changed since the
+# map's commit (mapredo()) and writes them into the map there (mapwrite()); it refuses (exit 1, saying why) a map that
+# must be built whole (mapwhole()). With none to run again it runs nothing and writes the map with ran 0.
 mapkeptpath() { echo "${STATE%/*}/test-map.failed"; }
-mapbuild() { # <dir>
-  local lang tool tmp at=$SECONDS rc=0 sec why e k f MAPRUN=1 kept=1
-  lang=$(maplang "$1"); tool=$(maptool "$lang" "$1") || { echo "conveyor: no test map: $tool; a card's tests are found by name" >&2; return 1; }
+mapbuild() { # <dir> [update]
+  local lang tool tmp at=$SECONDS rc=0 sec why e k f sha MAPRUN=1 kept=1 up=() no='no test map' by="; a card's tests are found by name"
+  [ "${2:-}" != update ] || { no='the test map is not updated, and the map there is kept'; by=''; }
+  lang=$(maplang "$1"); tool=$(maptool "$lang" "$1") || { echo "conveyor: $no: $tool$by" >&2; return 1; }
+  [ "${2:-}" != update ] || ! why=$(mapwhole "$1") || { echo "conveyor: $no: it must be built whole (testmap build), as $why" >&2; return 1; }
+  # The commit the map is written on is the one the run starts on (mapwrite()): main can move on while it runs.
+  sha=$(git -C "$1" rev-parse HEAD) || { echo "conveyor: $no: the head of $1 cannot be read$by" >&2; return 1; }
   tmp=$(mktemp -d) || return 1
   k=$(mapkeptpath); rm -rf "$k"
-  mapcollect "$1" "$lang" "$tmp" > "$tmp/pairs" 2> "$tmp/err" || rc=1
-  [ $rc != 0 ] || [ -s "$tmp/pairs" ] || { echo 'it mapped no test file' > "$tmp/err"; rc=1; }
+  # An update runs only the test files mapredo() gives, and with none runs nothing: its pairs, skipped and unrun are empty.
+  if [ "${2:-}" = update ]; then up=("$tmp/run" "$tmp/gone" "$tmp/unrun"); : > "$tmp/pairs"; : > "$tmp/skipped"; : > "$tmp/unrun"; mapredo "$1" "$tmp" "$sha" 2> "$tmp/err" || rc=1; fi
+  [ $rc != 0 ] || { [ ${#up[@]} != 0 ] && [ ! -s "$tmp/run" ]; } || mapcollect "$1" "$lang" "$tmp" "${up[@]:0:1}" > "$tmp/pairs" 2> "$tmp/err" || rc=1
+  [ $rc != 0 ] || [ ${#up[@]} != 0 ] || [ -s "$tmp/pairs" ] || { echo 'it mapped no test file' > "$tmp/err"; rc=1; }
   sec=$((SECONDS - at))
-  if [ $rc = 0 ] && mapwrite "$1" "$tmp/pairs" "$tmp/skipped" "$lang" "$sec" 2> "$tmp/save.err"; then
+  if [ $rc = 0 ] && mapwrite "$1" "$tmp/pairs" "$tmp/skipped" "$lang" "$sec" "$sha" "${up[@]}" 2> "$tmp/save.err"; then
     mapend
-    jq -r --arg tool "$tool" --arg f "$(mappath)" '"conveyor: wrote the test map \($f) with \($tool): \(.sources | length) source files, \(.tests | length) test files\(.notMapped | length
-      | if . > 0 then ", \(.) not mapped (each with why in its notMapped)" else "" end), in \(.seconds)s"' "$(mappath)"
+    if [ ${#up[@]} != 0 ]; then jq -r --arg tool "$tool" --arg f "$(mappath)" '"conveyor: updated the test map \($f) with \($tool): ran \(.updated.ran) test files again, in \(.updated.seconds)s; "
+      + "it maps \(.sources | length) source files, \(.tests | length) test files"' "$(mappath)"
+    else jq -r --arg tool "$tool" --arg f "$(mappath)" '"conveyor: wrote the test map \($f) with \($tool): \(.sources | length) source files, \(.tests | length) test files\(.notMapped | length
+      | if . > 0 then ", \(.) not mapped (each with why in its notMapped)" else "" end), in \(.seconds)s"' "$(mappath)"; fi
   else
     # why: the reason's one line; e: the whole error, as the output gives it.
     if [ $rc = 0 ]; then
@@ -294,81 +323,25 @@ mapbuild() { # <dir>
     for f in pairs skipped err save.err log; do [ -z "$kept" ] || [ ! -e "$tmp/$f" ] || mv -f "$tmp/$f" "$k/" || kept=''; done
     [ -n "$kept" ] || why="$why; its files could not all be kept in $k; those not moved are left in $tmp"
     mapend "the run with $tool failed after ${sec}s: $why"
-    echo "conveyor: no test map: the run with $tool failed after ${sec}s; a card's tests are found by name: $e" >&2
+    echo "conveyor: $no: the run with $tool failed after ${sec}s$by: $e" >&2
     if [ -n "$kept" ]; then echo "conveyor: the failed run's files are kept in $k" >&2
     else echo "conveyor: the failed run's files could not all be kept in $k; those not moved are left in $tmp" >&2; fi
     rc=1
   fi
   [ -z "$kept" ] || rm -rf "$tmp"; return $rc
 }
-# A build by hand (`conveyor.sh testmap build`, the Board's Build the test map): mapbuild() on the main checkout, in
-# the background, on one of the machine's test slots as a test run takes one (tests(), lib/testrun.sh). Its record is
-# test-map.build.json beside the map (mapbuildpath()): {pid (its runner, while it runs), start, end (seconds since
-# 1970; end null while it runs), state (waiting for a test slot, running, made, failed or stopped), reason (failed or
-# stopped: why), tool (the coverage tool)}. One build at a time: the runner holds an flock on test-map.lock
+# A build or an update by hand (`conveyor.sh testmap build` or `update`, the Board's Build the test map): mapbuild() on
+# the main checkout, in the background, on one of the machine's test slots as a test run takes one (tests(),
+# lib/testrun.sh). Its record is test-map.build.json beside the map (mapbuildpath()): {pid (its runner, while it runs),
+# start, end (seconds since 1970; end null while it runs), state (waiting for a test slot, running, made, failed or
+# stopped), reason (failed or stopped: why), tool (the coverage tool), kind (build or update)}. One build at a time
+# (an update is one too): the runner holds an flock on test-map.lock
 # (maplockpath()) from the ask to its end, and a whole run on main does not collect coverage meanwhile (mapcovon()).
 mapbuildpath() { echo "${PACK%/*}/test-map.build.json"; }
 maplockpath() { echo "${PACK%/*}/test-map.lock"; }
 mapheld() { [ -e "$(maplockpath)" ] && ! flock -n "$(maplockpath)" true 2>/dev/null; }
 maprec() { jq -c "$@" > "$(mapbuildpath).new" && mv -f "$(mapbuildpath).new" "$(mapbuildpath)" || { rm -f "$(mapbuildpath).new"; return 1; }; } # <jq arguments>...
-# The ask: refused (exit 2, nothing started, saying why) with test.map off (and how to turn it on), a map the project
-# keeps itself, a language with no coverage tool or the tool not installed (maptool()), a build already running or a
-# whole run on main making the map. Else the runner starts (maprunbuild()), and the ask returns once its record is written.
-mapask() {
-  local m lang tool fd i
-  packget test.map m || { echo "conveyor: the pack's test.map could not be read; nothing started" >&2; return 1; }
-  [ "$m" != off ] || { echo "conveyor: the test map is off (the pack's test.map is \"off\"), so a card's tests are found by name. To turn it on, remove test.map from $PACK, then run setup with --test-map yes, or run this command again; nothing started" >&2; return 2; }
-  [ -z "$m" ] || { echo "conveyor: the pack's test.map names a map the project keeps itself ($m): Conveyor does not make it; nothing started" >&2; return 2; }
-  lang=$(maplang "$MAIN"); tool=$(maptool "$lang" "$MAIN") || { echo "conveyor: no test map can be made: $tool; a card's tests are found by name; nothing started" >&2; return 2; }
-  { exec {fd}>>"$(maplockpath)"; } 2>/dev/null || { echo "conveyor: the test map's lock $(maplockpath) could not be made; nothing started" >&2; return 1; }
-  flock -n "$fd" || { exec {fd}>&-; echo "conveyor: a build of the test map is running; nothing started" >&2; return 2; }
-  [ "$(mapstate "$MAIN" | jq -r .state)" != running ] || { exec {fd}>&-; echo "conveyor: a whole run on main is making the test map; nothing started" >&2; return 2; }
-  rm -f "$(mapbuildpath)"
-  # The runner holds the lock (its copy of fd) and no other descriptor of this process's: the Board's ssh ends with this
-  # process, not with it.
-  ( trap - TERM; trap '' HUP; [ -z "${LOGFD:-}" ] || exec {LOGFD}>&-; maprunbuild "$tool" ) > /dev/null 2>&1 < /dev/null 8>&- &
-  exec {fd}>&-
-  for ((i = 0; i < 100; i++)); do [ ! -s "$(mapbuildpath)" ] || { echo "conveyor: the test map is being built with $tool"; return 0; }; sleep 0.1; done
-  echo "conveyor: the build of the test map did not start" >&2; return 1
-}
-# The runner of a build by hand: its record first (waiting, then running once it has a test slot), mapbuild() in a
-# subshell pinned to the slot's core (slot_mine()) whose pid the run's progress names (MAPPID), and its record last,
-# with how it ended. A TERM (mapquit()) ends the build with each process it started (taend(), lib/testaction.sh): its
-# progress file goes, so the map there (or none) is shown as it was, and the record says stopped.
-maprunbuild() { # <tool>
-  local me=$BASHPID stopped='' bp rc=0 tmp st why=null
-  trap 'stopped=1' TERM
-  maprec -n --argjson p "$me" --arg t "$1" '{pid: $p, start: (now | floor), end: null, state: "waiting", reason: null, tool: $t}' || return 1
-  if slot_pool && { [ -n "$SLOT_HOME" ] || until [ -n "$stopped" ] || slot_try || slot_wait; do :; done; } && [ -z "$stopped" ]; then
-    maprec '.state = "running"' "$(mapbuildpath)"
-    tmp=$(mktemp -d) || tmp=''
-    ( [ -n "$SLOT_HOME" ] || slot_mine || exit 1; MAPPID=$BASHPID TMPDIR=${tmp:-${TMPDIR:-/tmp}} mapbuild "$MAIN" ) > /dev/null 2> "${tmp:-/tmp}/err.$me" & bp=$!
-    [ -n "$stopped" ] || { wait "$bp"; rc=$?; }
-    if [ -n "$stopped" ]; then trap '' TERM; taend "$bp"; wait "$bp" 2>/dev/null; mapend; st=stopped why='"stopped by hand"'
-    elif [ "$rc" = 0 ]; then st=made
-    else st=failed; why=$(jq -c '.failed | strings' "$(mapprogpath)" 2>/dev/null | grep . || jq -Rc . < <(mapwhy "${tmp:-/tmp}/err.$me" || echo 'the build failed'))
-    fi
-    [ -n "$SLOT_HOME" ] || slot_free
-    # mapbuild's folder is in $tmp (its TMPDIR): one it kept, as its files could not be moved, is kept with it.
-    [ "$st" = failed ] && grep -q '^conveyor: the failed run.s files could not all be kept' "${tmp:-/tmp}/err.$me" 2>/dev/null \
-      || rm -rf "${tmp:-/tmp}/err.$me" ${tmp:+"$tmp"}
-  elif [ -n "$stopped" ]; then st=stopped why='"stopped by hand, before it had a test slot"'
-  else st=failed why='"the machine'\''s test slots could not be read"'; fi
-  maprec --arg s "$st" --argjson w "$why" '. + {end: (now | floor), state: $s, reason: $w} | del(.pid)' "$(mapbuildpath)"
-}
-# `testmap stop`: TERM to the running build's runner, again every 2 s while its record names it, for up to 40 s;
-# prints how it ended. None running is refused (exit 2), and nothing is stopped.
-mapquit() {
-  local f p i
-  f=$(mapbuildpath)
-  p=$(jq -er '.pid | numbers' "$f" 2>/dev/null) && kill -0 "$p" 2>/dev/null || { echo "conveyor: no build of the test map is running; nothing stopped" >&2; return 2; }
-  for ((i = 0; i < 400; i++)); do
-    [ $((i % 20)) != 0 ] || kill -TERM "$p" 2>/dev/null
-    jq -e 'has("pid")' "$f" > /dev/null 2>&1 || { echo "conveyor: the build of the test map is $(jq -r .state "$f" 2>/dev/null)"; return 0; }
-    sleep 0.1
-  done
-  echo "conveyor: the build of the test map did not end within 40 s of its stop" >&2; return 1
-}
+# The ask, its runner and the stop: lib/testmaphand.sh (mapask(), maprunbuild(), mapquit()), sourced at this file's end.
 # The Tests page's Test map part (the snapshot's testMap, lib/snapshot.sh): mapstate() of <dir>, with made and seconds
 # for a made map (when it was made, and how long its run took; null for a map the project keeps itself) and notMapped
 # (its test files the run could not map, [{file, why}]; [] for none or a map the project keeps itself); tool (the
@@ -798,3 +771,4 @@ startbrief() { # <worktree> <issue json>
   done < <(printf '%s\n' "${fns[@]}" | sort -u | head -n 20)
   [ -z "$lines" ] || printf '\n\n# Where to start: callers and mapped tests\nThe issue names these files and functions. The list is a starting point, not the scope: it can miss a caller (a name built at run time, a call in another language) and a test. Check it against the code, and change only what the issue asks for.%s\n' "$lines"
 }
+. "${BASH_SOURCE[0]%/*}/testmaphand.sh" || return 1 # mapask(), maprunbuild(), mapquit(), mapwhole(), mapredo()

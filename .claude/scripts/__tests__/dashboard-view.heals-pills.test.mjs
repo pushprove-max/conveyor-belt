@@ -8,17 +8,17 @@ import { T0, iso, boot, panel, deliver, next, full, css, P, cases, pickProject }
 const test = cases(import.meta.url);
 const REPO = 'https://github.com/example/sample-project';
 const DAY = 86400000;
-const entry = (id, area, ago, why, finding) => ({ repo: 'sample', repoUrl: REPO, id: `h0000000000${id}`, card: `c3-${id}`, issue: 63, url: `${P}/63`, from: 'review',
-  seen: null, sightings: null, area, time: iso(T0 - ago * DAY), effect: 'self-heals', why, finding });
-// Of 30 days, by days left: b1 10, b3 15, n1 18, b2 20, n2 22, e1 25. Kinds: wait in board (b1, b2), engine (e1) and
-// no area (n2); b3 runs again; n1's reason names no way of healing (kind not read).
+const entry = (id, area, ago, why, finding, heal = null) => ({ repo: 'sample', repoUrl: REPO, id: `h0000000000${id}`, card: `c3-${id}`, issue: 63, url: `${P}/63`, from: 'review',
+  seen: null, sightings: null, area, time: iso(T0 - ago * DAY), effect: 'self-heals', why, heal, finding });
+// Of 30 days, by days left: b1 10, b3 15, n1 18, b2 20, n2 22, e1 25. Kinds (the snapshot's heal): wait in board (b1, b2), engine (e1) and
+// no area (n2); b3 runs again; n1 names no way of healing (kind not read).
 const ENTRIES = [
-  entry('0b1', 'area:board', 20, 'a slower redraw', '[P2] a.js:1 the badge is late'),
-  entry('0b2', 'area:board', 10, 'a slower redraw', '[P2] b.js:1 the count lags'),
-  entry('0b3', 'area:board', 15, 'the next turn picks it up', '[P2] c.js:1 the poll skips one turn'),
-  entry('0e1', 'area:engine/review', 5, 'a slower redraw', '[P2] d.js:1 the lock lags'),
+  entry('0b1', 'area:board', 20, 'a slower redraw', '[P2] a.js:1 the badge is late', 'wait'),
+  entry('0b2', 'area:board', 10, 'a slower redraw', '[P2] b.js:1 the count lags', 'wait'),
+  entry('0b3', 'area:board', 15, 'the next turn picks it up', '[P2] c.js:1 the poll skips one turn', 'again'),
+  entry('0e1', 'area:engine/review', 5, 'a slower redraw', '[P2] d.js:1 the lock lags', 'wait'),
   entry('0n1', null, 12, 'w', '[P3] e.js:1 no way named'),
-  entry('0n2', null, 8, 'a slower redraw', '[P3] f.js:1 no area'),
+  entry('0n2', null, 8, 'a slower redraw', '[P3] f.js:1 no area', 'wait'),
 ];
 const ALL = ['b1', 'b3', 'n1', 'b2', 'n2', 'e1'];
 const data = (entries = ENTRIES) => { const d = full(); d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: REPO, sorted: null, days: 30, areas: [], entries, dropped: [] }]; return d; };
@@ -60,7 +60,7 @@ test('Self-heals area pills: a click on a kind pill shows that area\'s entries o
   search(w, '');
   const sort = q(w, '.sh-sort'); sort.value = 'newest'; sort.dispatchEvent(new w.Event('change'));
   assert.deepEqual(rowIds(w), ['b2', 'b1'], 'the sort orders the filtered entries');
-  next(w, data(ENTRIES.concat(entry('0b4', 'area:board', 1, 'a slower redraw', '[P2] g.js:1 a new wait'))));
+  next(w, data(ENTRIES.concat(entry('0b4', 'area:board', 1, 'a slower redraw', '[P2] g.js:1 a new wait', 'wait'))));
   assert.deepEqual(rowIds(w), ['b4', 'b2', 'b1'], 'the filter holds through a redraw and applies to the new entries');
   assert.deepEqual(pressed(w), ['area:board/wait']);
   assert.equal(pill(w, 'area:board', 'wait').querySelector('.sh-kind-n').textContent, '3');

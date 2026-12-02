@@ -157,3 +157,33 @@ t_splitforcedshadow() {
   [ "$RC" = 0 ] && [ "$(judged)" = 1 ] && [ "$(forcedline c3-7)" = '["split","split",true,"shadow"]' ] && [ ! -s "$STUB/filed" ] \
     || fail "the forced check in shadow did not write its line and go on, filing nothing (exit $RC, judged $(judged)): $(forcedline c3-7) $(cat "$STUB/filed" 2>&1)"
 }
+
+# Bug caught: a forced split after `retry --fresh` told the judge only why the blocked cards stopped, so a slice kept
+# their tests, now in kept-dropped, and its card blocked asking where they were. A kept-dropped/<time>-7 folder later
+# than the older of the two reported cards (01:00; this one is 01:30, between them) puts the dropped-work paragraph in.
+t_splitforceddropped() {
+  forcedissue "$SPLIT2"
+  blocked7 c1-7 'first reason' 1; blocked7 c2-7 'second reason'; retried7
+  mkdir -p "$ST/kept-dropped/20261101T013000Z-7/c1-7"
+  fx_in 'splitcheck c3-7 7'
+  [ "$RC" = 1 ] && [ "$(judged)" = 1 ] && grep -qF 'second reason' "$STUB/prompt" \
+    && grep -qF 'The work of these blocked cards was dropped by a fresh retry: it is on no branch and in no worktree.' "$STUB/prompt" \
+    && grep -qF 'Each slice names only files as they are on main and what that slice builds itself.' "$STUB/prompt" \
+    || fail "with kept-dropped/20261101T013000Z-7, the forced check's prompt lacks the dropped-work paragraph (exit $RC, judged $(judged)): $(tail -n 4 "$STUB/prompt" | cut -c1-200)"
+}
+
+# Bug caught: the dropped-work paragraph was given when no fresh retry dropped the reported cards' work. With no
+# kept-dropped folder splitforce() prints dropped false; with folders older than both cards (00:30), of another issue
+# (-17), of a card id (testcardact()'s form) or not a folder, the prompt has the block reasons and no such paragraph.
+t_splitforcednotdropped() {
+  forcedissue "$SPLIT2"
+  blocked7 c1-7 'first reason' 1; blocked7 c2-7 'second reason'; retried7
+  fx_in 'splitforce 7 nohash "{}"'
+  [ "$RC" = 0 ] && [ "$(jq -c . "$T/$CASE/run.out")" = '{"reasons":["first reason","second reason"],"dropped":false}' ] \
+    || fail "splitforce 7 with no kept-dropped folder did not print the two reasons with dropped false (exit $RC): $(cat "$T/$CASE/run.out")"
+  mkdir -p "$ST/kept-dropped/20261101T003000Z-7" "$ST/kept-dropped/20261101T030000Z-17" "$ST/kept-dropped/20261101T030000Z-c3-7"
+  : > "$ST/kept-dropped/20261101T040000Z-7"
+  fx_in 'splitcheck c3-7 7'
+  [ "$RC" = 1 ] && [ "$(judged)" = 1 ] && grep -qF 'second reason' "$STUB/prompt" && ! grep -qF 'dropped by a fresh retry' "$STUB/prompt" \
+    || fail "with only kept-dropped folders older than the blocked cards, of #17, of a card id or a plain file, the forced check's prompt lacks the reasons or holds the dropped-work paragraph (exit $RC, judged $(judged)): $(tail -n 4 "$STUB/prompt" | cut -c1-200)"
+}

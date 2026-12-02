@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-# The self-heals list (SELFHEALS, lib/paths.sh) and the docs list (DOCSDRIFT), fixed in batches, and the sort of the
-# work filed before the lists existed. The judge sorts each finding by what its failure does, never by how likely it
-# is (HARMRULE, lib/review.sh): a harm finding is built at once, as a follow-up; a self-heals, cleanup or already
-# guarded one goes to the self-heals list, and a docs drift one to the docs list (healsadd(), lib/followups.sh).
-# Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope (the
-# self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
+# The self-heals list (SELFHEALS, lib/paths.sh) and the docs list (DOCSDRIFT), fixed in batches, and the sort of the work filed before the
+# lists existed. The judge sorts each finding by what its failure does, never by how likely it is (HARMRULE, lib/review.sh): a harm finding
+# is built at once, as a follow-up; a self-heals, cleanup or already guarded one goes to the self-heals list, and a docs drift one to the docs
+# list (healsadd(), lib/followups.sh). Each list is fixed one area at a time: healsbatch() files cards with an area's entries as their scope
+# (the self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
 . "${BASH_SOURCE[0]%/*}/healspos.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups())
 . "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" || return 1 # healsharmbatch(): the loop's harm batch cards
-
+# shellcheck disable=SC2034 # jq: healof, an entry's way of healing (the Board's kind of a self-heals entry, read by healssnap(), lib/snapshot.sh): its heal when that is one of the five ways, else the first way whose words its why (a string) holds, else null.
+HEALOFJQ='def healof: if .heal | IN("wait", "again", "text", "extra", "docs") then .heal else ((.why | strings) // "") as $w | first(["wait", "\\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\\b"],
+  ["again", "\\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\\b"], ["text", "\\b(text|label|message|wording|says|shown|display(?:s|ed)?|polls?)\\b"], ["extra", "\\b(extra|wasted?|costs?|redundant|more work)\\b"], ["docs", "\\b(docs?|comments?|readme|guide)\\b"] | select(.[1] as $re | $w | test($re; "i")) | .[0]) // null end;'
 # The locks a card is filed under from a list (healsbatch(), healsharm()), in the subshell that holds the list's lock
 # file open as fd 9. A card with no GitHub issue is added to the Tests page's record (tcput()): that lock is taken before
 # the list's, the order testpick() and its retry take them in. Taken the other way round, each waits for the other with
@@ -458,7 +459,6 @@ healssweepopen() { # <area> [<list>]
 healsdocsopen() {
   jq -rs '[.[] | objects | select(.batched == null) | .area // "no area"] | group_by(.) | map("\(.[0]) \(length)") | join(", ")' "$DOCSDRIFT" 2>/dev/null || :
 }
-
 # What the sort's judge is told (healssort()), then the findings, numbered.
 healsprompt() {
   printf '%s\n' 'You sort open review findings of this project. Each finding at the end of this message was filed for a fix,

@@ -196,6 +196,67 @@ EOF
     || fail "the try after a stall, with one guard crash of its own on the Bash command 'ls', did not succeed: $(cat "$d/run.out")"
 }
 
+# Bugs it catches: the build and fix step lines count guard refusals only as one total (stats.refused), with no word
+# of which guard refused; the refusals of a stalled try are counted on the try that replaces it, as <worktree>.refusals
+# is not cleared before each try; the refusals file or the step line holds a call's text; a name loses its script
+# basename; a line that is not one guard name is counted; stats.refusedBy replaces stats.refused. Two stub PreToolUse
+# guards run behind the dispatcher in the card's settings: deny-exit.sh refuses an rm with exit 2 and lets ls pass,
+# deny-json.sh refuses with permissionDecision deny. The build's first try (3 refusals) stalls; its second has 2 rm
+# refusals, 1 ls allowed, 1 deny and a stray line in the file; the fix after it has 1 rm refusal. checked() writes
+# each step line, as cardbuild() and cardfix() call it.
+t_guardrefusedby() {
+  local d=$T/$CASE c=c7-7 f
+  setup '[]'; tune '.tunables.stuck = 2'; CARDS=$d/cards; mkdir -p "$CARDS"
+  printf '%s\n' 'grep -q "rm " && { echo "deny-exit.sh: no rm" >&2; exit 2; }; exit 0' > "$d/deny-exit.sh"
+  printf '%s\n' 'cat > /dev/null; echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no\"}}"' > "$d/deny-json.sh"
+  chmod +x "$d/deny-exit.sh" "$d/deny-json.sh"
+  jq -n --arg a "$(printf "'%s'/deny-exit.sh" "$d")" --arg b "$(printf "'%s'/deny-json.sh" "$d")" '{hooks: {PreToolUse: [
+    {matcher: "Bash", hooks: [{type: "command", command: $a, onFailure: "block"}]},
+    {matcher: "Edit", hooks: [{type: "command", command: $b, onFailure: "block"}]}]}}' > "$R/.conveyor/hooks.json"
+  git -C "$R" worktree add -q --detach "$CARDS/$c" refs/heads/main || fail "the card's worktree could not be made"
+  landed 7 | jq -c --arg c "$c" '.card = $c | .step = "picked"' >> "$ST/cards.jsonl"
+  # Each try's result names 4 permission denials, which stats.refused counts.
+  echo '{"type":"result","is_error":false,"num_turns":1,"permission_denials":[{},{},{},{}],"usage":{"input_tokens":10,"cache_creation_input_tokens":20,"cache_read_input_tokens":970,"output_tokens":5}}' > "$STUB/claude-usage"
+  cat > "$STUB/build" <<'EOF'
+g() { jq -r --arg n "$1" '.hooks.PreToolUse[] | .hooks[].command | select(contains($n))' "$PWD.settings"; }
+call() { printf '%s\n' "$2" | CLAUDE_PROJECT_DIR=$PWD sh -c "$(g "$1")" >> "$STUB/hooks" 2>&1; echo "rc=$?" >> "$STUB/hooks"; }
+n=$(wc -l < "$STUB/sessions")
+rm1='{"tool_name":"Bash","tool_input":{"command":"rm -rf /secret/path"}}'
+if [ "$n" = 1 ]; then
+  for _ in 1 2 3; do call deny-exit "$rm1"; done
+  sleep 60 # sleep: the first try stalls, and the engine ends it after stuck seconds
+fi
+if [ "$n" = 2 ]; then
+  call deny-exit "$rm1"; call deny-exit "$rm1"; call deny-exit '{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+  call deny-json '{"tool_name":"Edit","tool_input":{"file_path":"/secret/path/a.txt"}}'
+  cat "$PWD.refusals" > "$STUB/refusals.2" 2>&1
+  echo 'not a name/x' >> "$PWD.refusals"
+else
+  call deny-exit "$rm1"
+fi
+echo "two $n" >> a.txt
+EOF
+  fx_in 'w=$CARDS/c7-7; cd "$R" && cardsettings "$w.settings" && began c7-7 7 build || { echo "began failed"; exit 1; }
+    t=$(session "$w" "Build the issue.") || { echo "build: $t"; exit 2; }
+    checked c7-7 7 "$w" "$(issue 7 2026-01-01)" "Build the issue." build "$t" || { echo "checked build failed"; exit 3; }
+    t=$(session "$w" "Fix the findings." fix fix) || { echo "fix: $t"; exit 4; }
+    checked c7-7 7 "$w" "$(issue 7 2026-01-01)" "Fix the findings." fix "$t" || { echo "checked fix failed"; exit 5; }'
+  [ "$RC" = 0 ] || fail "the build and fix of c7-7 with guard refusals exited $RC: $(cat "$d/run.out")"
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [ "$(grep -c 'rc=2' "$STUB/hooks")" = 6 ] \
+    || fail "the build did not run twice and the fix once, with 6 exit-2 refusals of deny-exit.sh on the Bash command 'rm -rf /secret/path': $(cat "$STUB/sessions" "$STUB/hooks" 2>&1)"
+  # The file the guards wrote in the build's second try: its 3 names alone, none of the stalled try's 3, no call text.
+  [ "$(cat "$STUB/refusals.2")" = $'deny-exit.sh\ndeny-exit.sh\ndeny-json.sh' ] \
+    || fail "<worktree>.refusals after the second try's 2 refusals of 'rm -rf /secret/path' and 1 deny of the Edit of /secret/path/a.txt is not those guards' names alone: $(cat "$STUB/refusals.2")"
+  f=$(st 'select(.step == "build")')
+  jq -e '.stats.refusedBy == {"deny-exit.sh": 2, "deny-json.sh": 1} and .stats.refused == 4' <<<"$f" >/dev/null \
+    || fail "the build line's stats are not refusedBy {deny-exit.sh: 2, deny-json.sh: 1} beside refused 4, for the last try's 2 refusals of 'rm -rf /secret/path', 1 deny of the Edit of /secret/path/a.txt and a stray line: $f"
+  f=$(st 'select(.step == "fix")')
+  jq -e '.stats.refusedBy == {"deny-exit.sh": 1} and .stats.refused == 4' <<<"$f" >/dev/null \
+    || fail "the fix line's stats are not refusedBy {deny-exit.sh: 1} beside refused 4, for its 1 refusal of 'rm -rf /secret/path': $f"
+  ! grep -q 'secret' "$ST/cards.jsonl" || fail "the card records hold the refused call's text (rm -rf /secret/path): $(grep secret "$ST/cards.jsonl")"
+  [ ! -e "$CARDS/$c.refusals" ] || fail "the session left its refusals for the next one: $(cat "$CARDS/$c.refusals")"
+}
+
 # Bugs the dispatcher's fast-paths can have: a stock hook is still started on a call its own first check lets pass
 # (the cost the fast-paths take off every call); a word or path its hook looks for is missed, so the hook is skipped;
 # a pack's own hook is skipped; a call of a shape the dispatcher does not read (not JSON, two calls, a field of another

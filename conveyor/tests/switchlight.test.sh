@@ -153,6 +153,39 @@ t_switchsteps() {
   grep -qxF "kept 20" <<<"$out" && grep -qxF "others 0" <<<"$out" || fail "the sweep after c-5's switch did not keep the 20 newest copies alone: $out"
 }
 
+# Bug it catches: switchcode() loaded the shell code of the commit it took ($B2) from the shared copy (codecache()) but
+# read the engine's other files from the checkout (RULES, CODE: rules/card-core.md, card-settings.json, schema/), so
+# commit C, landed after switchcode() saw the checkout on $B2 (in noengine()) and before cardrules() ran, gave the card
+# $B2's code with C's core rule and settings.
+# Bug it catches too: a check after the rules were made that the checkout was still on $B2's files passed when a revert
+# of C landed after cardrules() and cardsettings() read C's files (here just after cardsettings()), so the card still
+# took them.
+# Bug it catches too: once on $B2, the card read the engine's schemas from the checkout (CODE), so commit D, landed
+# after the switch, changed the judge schema its reviews read (schema/judge.schema.json, lib/judgerun.sh).
+# $B2 has a rule and a setting of its own, so the card must show $B2's, not C's, D's or $A's.
+t_switchmoved() {
+  local out B2
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  swmark() { # <commit name>: commits a core rule and a card setting of its own in the checkout
+    echo "- The rule of commit $1." >> "$D/conveyor/rules/card-core.md" && jq ".env.MARK = \"$1\"" "$D/conveyor/card-settings.json" > "$T/$CASE/cs.json" \
+      && mv "$T/$CASE/cs.json" "$D/conveyor/card-settings.json" && git -C "$D" commit -qam "$1"
+  }
+  swmark B2 && B2=$(git -C "$D" rev-parse HEAD) || fail "commit B2 was not made"
+  out=$(serveeng "$D/conveyor" 'RAN=$A CODESEEN=$A self=x issue=5 vrule="" rules="the rules of A"; sayself "$B2" "$D/conveyor" || exit 9
+    eval "$(declare -f noengine | sed "1s/^noengine /realnoengine /")"; eval "$(declare -f cardsettings | sed "1s/^cardsettings /realsettings /")"
+    noengine() { local r=0; realnoengine "$@" || r=$?; swmark C || exit 9; return "$r"; }
+    cardsettings() { realsettings "$@" && git -C "$D" revert --no-edit HEAD >/dev/null || exit 9; }
+    began c-5 5 build && echo "on $RAN"; case $rules in *"rule of commit C"*) echo "rules of C" ;; *"rule of commit B2"*) echo "rules of B2" ;; *) printf "rules: %s\n" "$rules" ;; esac
+    jq -r ".env.MARK // \"none\" | \"settings of \(.)\"" "$CARDS/c-5.settings"
+    jq ".[\"x-mark\"] = \"D\"" "$D/conveyor/schema/judge.schema.json" > "$T/$CASE/js.json" && mv "$T/$CASE/js.json" "$D/conveyor/schema/judge.schema.json" && git -C "$D" commit -qam D || exit 9
+    jq -r "\"judge schema of \(.[\"x-mark\"] // \"B2\")\"" "$CODE/schema/judge.schema.json"' 2>&1)
+  grep -qxF "conveyor: card c-5: Conveyor took commit $B2; the card goes on with the new code from its build step, and no passed step runs again" <<<"$out" \
+    && grep -qxF "on $B2" <<<"$out" || fail "c-5 on $A did not take $B2 once commit C landed in the checkout and was reverted during the switch: $out"
+  grep -qxF "rules of B2" <<<"$out" || fail "c-5 did not get $B2's core rule once commit C landed in the checkout and was reverted while its rules were made: $out"
+  grep -qxF "settings of B2" <<<"$out" || fail "c-5 did not get $B2's card-settings.json once commit C landed in the checkout and was reverted while its settings were made: $out"
+  grep -qxF "judge schema of B2" <<<"$out" || fail "c-5, on $B2, reads commit D's judge schema once D landed in the checkout: $out"
+}
+
 # Bug it catches: a loop start's sweep (codesweep()) removed the shared copies of RAN ($A) and of the commit a card
 # loads ($B), past the 20 newest here, after cardload() got their paths and before codediff() read them, so the card
 # ended before its first step. Here the sweep runs, in its own process, just after cardload() gets $B's copy: c-5 must
@@ -207,7 +240,7 @@ t_cardcurrent() {
     git -C "$D" reset -q --hard "$B"; echo "# edited" >> "$D/conveyor/lib/control.sh"; echo "dirty [$(copyon)]"; git -C "$D" checkout -q -- conveyor
     echo "own [$(OWN=$B copyon)]"; echo "noran [$(RAN="" copyon)]"; echo "clean [$(copyon)]"' 2>&1)
   grep -qxF "run: 0" <<<"$out" || fail "the run loop did not end well after #5's card: $out"
-  grep -qE "^code $T/$CASE/cards/[^/]+\.code/conveyor$" <<<"$out" && grep -qxF "steps picked,start,build" <<<"$out" \
+  grep -qE "^code $T/$CASE/cards/[^/]+\.code/$B/conveyor$" <<<"$out" && grep -qxF "steps picked,start,build" <<<"$out" \
     || fail "#5's card, started by a run loop on $B with the checkout at $B, did not record its build step from its own copy once a landing moved state.py and check.jq: $out"
   [ "$(grep -E '^(dirty|own|noran|clean) ' <<<"$out" | paste -sd' ')" = "dirty [] own [] noran [] clean [1]" ] \
     || fail "copyon() asked for a copy for a checkout whose engine files differ from RAN, an install or no RAN, or not for a clean checkout: $out"

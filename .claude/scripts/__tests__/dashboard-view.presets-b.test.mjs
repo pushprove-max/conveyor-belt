@@ -26,7 +26,7 @@ function data({ preset = null, unread = null, mine = SAVED } = {}) {
   return d;
 }
 const pp = (w) => panel(w, 'rules-presets');
-const rows = (w) => Array.from(pp(w).querySelectorAll('.pre-list tbody tr[data-preset]'), (tr) => tr.querySelector('.pre-pick').textContent);
+const rows = (w) => Array.from(pp(w).querySelectorAll('.pre-cards .pre-card[data-preset]'), (c) => c.querySelector('.pre-pick').textContent);
 const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 const open = (q = '') => { const w = boot({ query: `?tab=rules&project=sample${q}` }); return w; };
 
@@ -49,7 +49,7 @@ test('Presets: 32 presets draw 32 rows, Saved shows 24, and Find keeps the one t
   find('DOCUMENTATION');
   assert.deepEqual(rows(w), ['Docs only'], 'Find "DOCUMENTATION": the one description with that word');
   find('no such words');
-  assert.match(pp(w).querySelector('.pre-list tbody').textContent, /No preset has these words/);
+  assert.match(pp(w).querySelector('.pre-cards').textContent, /No preset has these words/);
 });
 
 // Bug this guards: the preset in force was a word in a bar below the rules; the line Preset in use must name it, count
@@ -92,7 +92,7 @@ test('Presets: picking a preset draws one diff row a rule that differs, with now
   const diff = Array.from(det.querySelectorAll('.pre-diff tbody tr[data-rule]'), (tr) => [tr.dataset.rule, tr.querySelector('.pre-now').textContent, tr.querySelector('.pre-after').textContent]);
   assert.deepEqual(diff, [['cap', '2', '3'], ['push', 'On', 'Off']], 'Cards at once 2 → 3 and Push on landing On → Off; the weekly pause is 90 in both');
   assert.match(det.textContent, /1 rule of the preset already has its value\./);
-  assert.equal(pp(w).querySelector('tr[data-preset="saved-3"]').dataset.on, 'true', 'the row picked is marked');
+  assert.equal(pp(w).querySelector('.pre-card[data-preset="saved-3"]').dataset.on, 'true', 'the card picked is marked');
 });
 
 // Bug this guards (#2046 D4 as the owner decided on its second follow-up card: keep redesign B, and drop D4's names
@@ -124,7 +124,7 @@ test('Presets: with one row\'s box cleared, Apply sends preset apply with --skip
 test('Presets: a preset another project has applied shows that project under Used by', () => {
   const w = open();
   deliver(w, data());
-  const used = (id) => pp(w).querySelector(`tr[data-preset="${id}"] .pre-used`).textContent;
+  const used = (id) => pp(w).querySelector(`.pre-card[data-preset="${id}"] .pre-used`).textContent;
   assert.equal(used('saved-0'), 'other-app');
   assert.equal(used('saved-1'), 'no project');
   act(pp(w), 'preset-pick-saved-0').click();
@@ -139,7 +139,7 @@ test('Presets: the Rules tab draws Presets before Rules, no old preset panel, an
   deliver(w, data());
   for (const id of ['rules-preview', 'rules-preset-edit', 'rules-preset-projects']) assert.equal(panel(w, id), null, `no panel ${id}`);
   const ids = order(w);
-  assert.ok(ids.indexOf('rules-presets') === 0 && ids.indexOf('rules') === 1, `Presets, then Rules: ${ids.join(', ')}`);
+  assert.ok(ids.indexOf('machine-all') === 0 && ids.indexOf('rules-presets') === 1 && ids.indexOf('rules') === 2, `All projects, Presets, then Rules: ${ids.join(', ')}`);
   assert.equal(rulesP(w).querySelector('.pre-bar'), null, 'no preset bar in Rules');
   assert.equal(act(rulesP(w), 'rules-set-presets'), null, 'no index item Presets');
   assert.equal(act(rulesP(w), 'preset-export-rules'), null, 'no Export these rules');
@@ -158,7 +158,7 @@ test('Presets: with no presets, the list reads No presets yet. and New preset st
   const d = data();
   d.panels.rules.data.presets.presets = [];
   deliver(w, d);
-  assert.equal(pp(w).querySelector('.pre-list tbody').textContent, 'No presets yet.');
+  assert.equal(pp(w).querySelector('.pre-cards').textContent, 'No presets yet.');
   assert.ok(act(pp(w), 'preset-new'), 'New preset is drawn');
 });
 
@@ -245,24 +245,24 @@ const keptOrder = (ids) => ({ [STORE]: JSON.stringify({ tabs: { rules: { order: 
 test('Presets: a layout kept by the old Board shows Presets before Rules', () => {
   const w = boot({ query: '?tab=rules&project=sample', store: keptOrder(['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'machine', 'rules-prices']) });
   deliver(w, data());
-  assert.deepEqual(order(w), ['rules-presets', 'rules', 'machine', 'rules-prices']);
+  assert.deepEqual(order(w), ['machine-all', 'rules-presets', 'rules', 'machine', 'rules-prices']);
 });
 // The other side: a layout kept since, with Presets moved under Rules by the owner, is theirs.
 test('Presets: a layout kept since, with Presets under Rules, keeps that order', () => {
   const w = boot({ query: '?tab=rules&project=sample', store: keptOrder(['machine', 'rules', 'rules-presets', 'rules-prices']) });
   deliver(w, data());
-  assert.deepEqual(order(w), ['machine', 'rules', 'rules-presets', 'rules-prices']);
+  assert.deepEqual(order(w), ['machine-all', 'machine', 'rules', 'rules-presets', 'rules-prices']);  // All projects: newer than the layout
 });
 
-// The phone layout of a preset row and a diff box is a stylesheet rule: jsdom has no layout, so the rule is read.
-// Bug this guards (review): Kind, What it does and Used by each took a line of their own, and the box missed 44px.
-test('Presets: on a phone a preset row is two lines and a diff row\'s box is 44px', () => {
-  const phone = css.slice(css.indexOf('/* Phone: a preset is two lines'));
+// The phone tap targets and the sticky right side are stylesheet rules: jsdom has no layout, so the rules are read.
+// Bug this guards (review): a diff row's box missed 44px on a phone. And (#2539) a card's pick button lost its 44px,
+// or the preset picked scrolled out of view as the cards were browsed on a wide screen.
+test('Presets: on a phone a card\'s pick and a diff row\'s box are 44px, and on a wide screen the preset picked is sticky', () => {
+  const phone = css.slice(css.indexOf('/* Phone: one preset card a line'));
   const block = phone.slice(0, phone.indexOf('\n}\n'));
-  assert.match(block, /\.pre-list td:nth-child\(1\) \{ grid-column: 1 \/ 3; grid-row: 1; \}/, 'the name on line 1');
-  assert.match(block, /\.pre-list td:nth-child\(4\) \{ grid-column: 3; grid-row: 1; \}/, 'the chip on line 1');
-  assert.match(block, /\.pre-list td:nth-child\(2\), \.pre-list td:nth-child\(3\), \.pre-list td:nth-child\(5\) \{ grid-row: 2;/, 'the rest on line 2');
+  assert.match(block, /\.btn\.pre-pick, [^{]*\{ min-height: 44px; \}/, 'the card\'s pick button is 44px');
   assert.match(block, /\.pre-diff \.pre-hit \{ min-width: 44px; min-height: 44px;/, 'the box\'s cell is 44px');
+  assert.match(css, /@media \(min-width: 1101px\) \{ \.pre-detail \{ position: sticky;/, 'the preset picked stays in view beside the cards');
 });
 
 // Bug this guards (review F1): Also apply to, checked on sample, came back checked after a visit to other-app, and
@@ -347,19 +347,18 @@ test('Presets: a preset in force no longer in the list is named by its id, with 
 });
 
 // Bug this guards (review F2): on a phone Used by was cut with an ellipsis at 40vw, and its cell had no title, so a
-// second project's name could not be read. The cut is a stylesheet rule: jsdom has no layout, so the rule is read.
-test('Presets: on a phone Used by wraps and is not cut, and its cell names each project', () => {
-  const phone = css.slice(css.indexOf('/* Phone: a preset is two lines'));
-  // The rule of Used by alone, not the one it shares with Kind and What it does.
-  const rule = (phone.slice(0, phone.indexOf('\n}\n')).match(/\.pre-list td:nth-child\(5\) \{ grid-column: 3;[^}]*\}/) || ['no rule'])[0];
-  assert.doesNotMatch(rule, /ellipsis|max-width|overflow: hidden/, `Used by is not cut: ${rule}`);
-  assert.match(rule, /white-space: normal/, `Used by wraps: ${rule}`);
+// second project's name could not be read. And (#2539) what a preset does was cut to one line. The cut is a
+// stylesheet rule: jsdom has no layout, so the rules of both, and every rule that names them, are read.
+test('Presets: Used by and what a preset does wrap and are not cut, and Used by names each project', () => {
+  const rules = css.match(/[^{}]*\.pre-(used|sum)\b[^{}]*\{[^}]*\}/g) || [];
+  assert.ok(rules.length >= 2, `the rules of .pre-used and .pre-sum are read: ${rules.join(' | ')}`);
+  for (const rule of rules) assert.doesNotMatch(rule, /ellipsis|max-width|overflow: hidden|white-space: nowrap/, `not cut: ${rule}`);
   const w = open();
   const d = data();
   d.panels.rules.data.others['other-app'].control.preset.id = 'saved-3';
   d.panels.rules.data.control.preset = { id: 'saved-3', version: 1, at: iso(T0), set: SET, was: null };
   deliver(w, d);
-  assert.equal(pp(w).querySelector('tr[data-preset="saved-3"] .pre-used').title, 'Used by sample, other-app');
+  assert.equal(pp(w).querySelector('.pre-card[data-preset="saved-3"] .pre-used').title, 'Used by sample, other-app');
 });
 
 // Bug this guards (#2046): the Presets panel did not say which project of this machine uses which preset, nor let one
@@ -377,4 +376,69 @@ test('Presets: Presets on this machine lists each project with its preset, and C
   sel.value = 'saved-3'; sel.dispatchEvent(new w.Event('change'));
   assert.deepEqual(await sent(w, () => act(sec(), 'preset-change-other-app').click()),
     [{ action: 'preset', args: ['apply', 'saved-3', '--version', '1'], repo: 'other-app' }], 'Bug bash, chosen for other-app, is applied to other-app alone');
+});
+
+// A saved preset with more summary rules than a card shows (push is the 5th), one with none worth a chip, and a long
+// description that the old list cut to one line.
+const LONG = 'Holds new issues, runs four cards at once, lands each card on one pull request and keeps each card under twenty dollars.';
+const HL = { id: 'hl', name: 'Highlights', from: null, version: 1, builtin: false, what: LONG, set: { cap: 4, start: 'held', landAs: 'pr', rules: { cardusd: 20, push: false } } };
+const BARE = { id: 'bare', name: 'Bare', from: null, version: 1, builtin: false, what: 'Nothing to sum up.', set: { cap: null, rules: { cardusd: 0 } } };
+const card = (w, id) => pp(w).querySelector(`.pre-card[data-preset="${id}"]`);
+const chips = (el) => Array.from(el.querySelectorAll('.chip'), (c) => c.textContent);
+
+// Bug this guards (#2539): the list was a 5-column table that cut what a preset does to one line, so presets could not
+// be compared at a glance. Each card must show its kind, Active when this project uses it, all of what it does, the
+// first 4 summary chips of its rules (no chip for a value that says nothing: no card limit, a dollar limit Off), its
+// changes and Used by; a press on the card picks it, and the right side shows its diff under the 7 groups' headings.
+test('Presets: a card shows its kind, Active, the full description and 4 summary chips, and a press shows its grouped diff', () => {
+  const w = open();
+  deliver(w, data({ mine: [HL, BARE], preset: { id: 'hl', version: 1, at: iso(T0), set: HL.set, was: null } }));
+  const hl = card(w, 'hl');
+  assert.deepEqual(chips(hl.querySelector('.pre-chead')), ['Saved', 'Active'], `kind and Active: ${hl.textContent}`);
+  assert.equal(hl.querySelector('.pre-sum').textContent, LONG, 'the whole description');
+  assert.deepEqual(chips(hl.querySelector('.pre-hl')), ['4 cards', 'Start: Held', 'Target: PR', '$20/card'], 'the first 4 summary chips; Auto-push off is the 5th');
+  assert.match(chips(hl.querySelector('.pre-cfoot'))[0], /^\d+ changes?$|^Same as now$/, 'its changes against the rules now');
+  assert.equal(hl.querySelector('.pre-used').textContent, 'sample', 'Used by: this project');
+  assert.deepEqual(chips(card(w, 'built-0').querySelector('.pre-chead')), ['Built-in'], 'a built-in not in use: no Active');
+  assert.deepEqual(chips(card(w, 'built-0').querySelector('.pre-hl')), ['1 card'], 'one card, said in the singular');
+  assert.deepEqual(chips(card(w, 'bare').querySelector('.pre-hl')), [], 'no card limit and a dollar limit Off give no chip');
+  hl.querySelector('.pre-sum').click();
+  const det = pp(w).querySelector('.pre-detail');
+  assert.equal(det.dataset.preset, 'hl', 'a press on the card, not only on its name, picks it');
+  assert.equal(card(w, 'hl').dataset.on, 'true');
+  assert.deepEqual(Array.from(det.querySelectorAll('tbody tr.pre-group:not(.pre-part)'), (tr) => tr.textContent),
+    ['Queue & intake', 'Belt & lanes', 'Landing & push', 'Spend & limits'], 'the diff under the Rules tab\'s groups, in their order');
+});
+
+// Bug this guards (#2539): with the list drawn as cards, a draw put Find or the Saved choice in as a new copy without
+// the focus, so typing went nowhere and a keyboard user lost their place.
+test('Presets: Find keeps its focus and caret and Saved keeps the focus as the cards are drawn again', () => {
+  const w = open();
+  deliver(w, data());
+  const find = act(pp(w), 'preset-find');
+  find.focus();
+  find.value = 'night'; find.setSelectionRange(2, 4); find.dispatchEvent(new w.Event('input'));
+  assert.deepEqual(rows(w), ['Night shift'], 'Find "night" leaves one card');
+  const now = w.document.activeElement;
+  assert.equal(now && now.dataset.act, 'preset-find', 'Find has the focus');
+  assert.deepEqual([now.value, now.selectionStart, now.selectionEnd], ['night', 2, 4], 'with its caret where it was');
+  act(pp(w), 'preset-show-built').focus();
+  act(pp(w), 'preset-show-built').click();
+  assert.equal(w.document.activeElement, act(pp(w), 'preset-show-built'), 'Built-in pressed keeps the focus on Built-in');
+  assert.deepEqual(rows(w), [], 'no built-in has the word "night"');
+});
+
+// Bug this guards (#2539): the cards' redraw must leave the reads the same: Export of a preset, Export these rules and
+// Import each send one `preset` action of POST control, as before; Import opens its preset in the editor.
+test('Presets: Export, Export these rules and Import send the same preset actions', async () => {
+  const w = open();
+  deliver(w, data());
+  act(pp(w), 'preset-pick-saved-3').click();
+  assert.deepEqual(await sent(w, () => act(pp(w), 'preset-export-saved-3').click()), [{ action: 'preset', args: ['export', 'saved-3'], repo: 'sample' }]);
+  assert.deepEqual(await sent(w, () => act(pp(w), 'preset-export-rules').click()), [{ action: 'preset', args: ['export'], repo: 'sample' }]);
+  const file = act(pp(w), 'preset-import-file'), TEXT = '{"conveyorPreset":1}';
+  Object.defineProperty(file, 'files', { configurable: true, value: [{ text: () => Promise.resolve(TEXT) }] });
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify({ preset: { name: 'From a file', what: '', from: null, set: { cap: 5 } }, skipped: [] })) };
+  assert.deepEqual(await sent(w, () => file.dispatchEvent(new w.Event('change'))), [{ action: 'preset', args: ['import', TEXT], repo: 'sample' }]);
+  assert.equal(pp(w).querySelector('.pre-detail .pre-title').textContent, 'New preset: From a file', 'the import is in the editor');
 });

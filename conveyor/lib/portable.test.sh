@@ -111,7 +111,25 @@ t_host() {
   :
 }
 
-ALL="bash darwin host"
+# Issue 2585: the CPU use of the whole tree under a card's own process (watch()'s treeCpuAt) counts the processes under
+# the watching shell it skips, but neither that shell's own use nor a process stopped by a signal: a stopped program
+# runs no more, so a card held so is not read as working. Without the skip argument the reading is as it was.
+t_cputree() {
+  local r b k
+  bash -c 'bash -c "while :; do :; done" & echo $! > "$0/busy"; wait' "$T" & r=$! # the root, and under it a program that uses CPU until killed below
+  # ps's time on macOS has hundredths (0:00.50): they are cut, so the wait holds for a whole second there too.
+  wait_until '[ -s "$T/busy" ] && [ "$(LC_ALL=C ps -o time= -p "$(cat "$T/busy")" | sed "s/\..*//" | tr -d " :0")" != "" ]' || fail "the busy program did not use a second of CPU"
+  b=$(cat "$T/busy")
+  k=$(p p_cpurose "$r" 0 "$r") || { kill "$b" "$r"; fail "p_cpurose $r 0 $r: the use of a running program under the root is not counted: $k"; }
+  kill -STOP "$b"; wait_until '[[ $(ps -o stat= -p '"$b"') =~ ^[[:space:]]*T ]]' || { kill -9 "$b" "$r"; fail "the busy program did not stop"; }
+  k=$(p p_cpurose "$r" 0 "$r") && { kill -9 "$b" "$r"; fail "p_cpurose $r 0 $r: a program stopped by a signal is counted: $k"; }
+  p p_cpurose "$r" 0 >/dev/null || { kill -9 "$b" "$r"; fail "p_cpurose $r 0: with no skip argument, the stopped program is no longer counted"; }
+  kill -CONT "$b"
+  k=$(p p_cpurose "$r" 0 "$b") && { kill "$b" "$r"; fail "p_cpurose $r 0 $b: the skipped process's own use is counted: $k"; }
+  kill "$b" "$r"; wait "$r" 2>/dev/null || : # the root's status is the kill's
+}
+
+ALL="bash darwin host cputree"
 SEL=${CONVEYOR_SHELL_TEST_CASE:-$ALL}; SEL=${SEL//,/ }
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 for CASE in $SEL; do ( "t_$CASE" ) || exit 1; echo "ok $CASE"; done

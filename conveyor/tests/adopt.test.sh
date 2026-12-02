@@ -415,8 +415,9 @@ t_switchstale() {
 # modules by path from the checkout, which a later landing moves past $B. cardload() keeps $B's copy at <worktree>.code
 # and CODE names its conveyor/. Bugs it catches: the card runs state.py (stdb()) or dashboard_limit*.py (stepswork())
 # from the checkout once it moves (here broken in the checkout, as a landing could change them), or the copy holds no
-# dashboard_limit*.py; it is left behind when the card takes the checkout's code between two steps (switchcode(),
-# lib/card.sh: CODE back on the checkout) or when its closing line is written (record(), lib/records.sh); a loop start
+# dashboard_limit*.py; the card that takes the checkout's next commit between two steps (switchcode(), lib/card.sh)
+# keeps the old copy or reads the checkout, not a copy of that commit in its place (c-5, on $A at its test step), or the
+# copy is left behind when its closing line is written (record(), lib/records.sh); a loop start
 # (codesweep(), lib/install.sh) keeps the copy of a card that is closed (c-7), has no lines (c-9) or died before its
 # worktree line (c-10: its .code.pid names a process gone), or leaves a .code.pid with no live card (c-11), or removes
 # the copy of a card in flight (c-8, cardload()'s), also when the sweep runs as c-8's cardload() makes its folder (a loop
@@ -436,18 +437,18 @@ t_codecopy() {
     printf "raise SystemExit(7)\n" > "$D/conveyor/pylib/state.py"; rm "$D/.claude"; mkdir "$D/.claude"
     stdb ask card c-8 | grep -q "\"c-8\"" && echo "stdb runs the copy"
     stepswork <<<"[]" | jq -e ".state == \"known\"" >/dev/null && echo "prices run the copy"
-    git -C "$D" reset -q --hard "$A"; began c-5 5 test && echo "then $CODE"; [ -e "$c/c-5.code" ] || echo "c-5 copy gone"
-    cardload "$A" c-6 && [ -d "$c/c-6.code/conveyor" ] && record c-6 6 blocked ok && echo "after $CODE"; [ -e "$c/c-6.code" ] || echo "c-6 copy gone"
+    git -C "$D" reset -q --hard "$A"; began c-5 5 test && echo "then $CODE"; [ -e "$c/c-5.code/$C" ] || echo "c-5 copy of C gone"
+    cardload "$A" c-6 && [ -d "$c/c-6.code/$A/conveyor" ] && record c-6 6 blocked ok && echo "after $CODE"; [ -e "$c/c-6.code" ] || echo "c-6 copy gone"
     mkdir() { command mkdir "$@" || return; [[ "$*" != *c-8.code* ]] || codesweep; }; cardload "$A" c-8 && echo "c-8 loaded"; unset -f mkdir
     codesweep; ls "$c" | grep -E "\.code(\.pid)?$" | paste -sd, | sed "s/^/left /"' 2>&1)
-  grep -qxF "default $D/conveyor" <<<"$out" && grep -qxF "code $c/c-5.code/conveyor" <<<"$out" && grep -qxF "copy is C" <<<"$out" \
+  grep -qxF "default $D/conveyor" <<<"$out" && grep -qxF "code $c/c-5.code/$C/conveyor" <<<"$out" && grep -qxF "copy is C" <<<"$out" \
     && grep -qxF "stdb runs the copy" <<<"$out" && grep -qxF "prices run the copy" <<<"$out" \
     || fail "c-5, loaded on $C, does not run its Python modules from its own copy of $C once the checkout moved to $A: $out"
-  grep -qxF "then $D/conveyor" <<<"$out" && grep -qxF "c-5 copy gone" <<<"$out" \
-    || fail "c-5, which took the checkout's code at its test step, kept its copy or its CODE: $out"
+  grep -qxF "then $c/c-5.code/$A/conveyor" <<<"$out" && grep -qxF "c-5 copy of C gone" <<<"$out" \
+    || fail "c-5, which took the checkout's $A at its test step, kept its copy of $C or does not read its own copy of $A: $out"
   grep -qxF "after $D/conveyor" <<<"$out" && grep -qxF "c-6 copy gone" <<<"$out" \
     || fail "c-6's blocked line left its copy or its CODE: $out"
-  grep -qxF "c-8 loaded" <<<"$out" && grep -qxF "left c-8.code,c-8.code.pid" <<<"$out" || fail "a loop start did not keep only the copy of c-8, the card in flight: $out"
+  grep -qxF "c-8 loaded" <<<"$out" && grep -qxF "left c-5.code,c-5.code.pid,c-8.code,c-8.code.pid" <<<"$out" || fail "a loop start did not keep only the copies of c-5 and c-8, the cards in flight: $out"
 }
 
 # Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) read its jq and JSON

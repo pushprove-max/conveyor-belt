@@ -59,16 +59,16 @@ Some pack settings that this site names:
   cards into its free slots. Each of these cards goes on with the code it started with, and the restarted loop keeps
   it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Such a card keeps a copy
   of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs all of that commit's files
-  from it: its Python, jq, JSON, schema and tools files and its guard hooks. A later commit of the checkout does not
-  change them, even when it moves or removes one. The copy goes when the card ends or takes newer code. Cards that
+  from it: its Python, jq, JSON, schema and tools files, its core card rules and its guard hooks. A later commit of the
+  checkout does not change them, even when it moves or removes one. When the card takes a newer commit of the
+  checkout, a copy of that commit replaces the old copy. The copy goes when the card ends. Cards that
   load the same commit share one copy of its engine files without their tests, in `codecache/<commit>` in the state
   folder. A loop start keeps the copies of the 20 newest commits there and removes the rest. When a card reads these
   copies at that time, or a running card started to load its code less than 10 minutes before, the loop start removes none, and the next loop start removes them. While a release run is in progress, the loop does not restart:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
-  and it restarts at most one time in the period that the environment variable `CONVEYOR_RESTARTGAP` sets, in seconds
-  (10 minutes when it is not set): it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
+  and it restarts at most one time in a period of 10 minutes: it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
 - `auto.reserved`: what `/conveyor-belt:auto` never decides ([Foreman](foreman.md)).
@@ -738,7 +738,8 @@ waited for your yes, though the `Visible change approved:` line changed the body
 
 The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.
-Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
+If `retry --fresh` dropped the work of those cards after they blocked, the judge is also told that this work is on no
+branch, and that each slice names only files as they are on main and what the slice builds itself. Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
 blocked card waits only for your yes, or when review-land gave the issue back. In Shadow, the card's `split` line
 records the verdict and the card builds the issue. In On, a split is filed as below, and no slice takes the kept patch
 of a blocked card. For any other answer, Conveyor builds the issue as one card. The `split` line of this check holds
@@ -1289,6 +1290,34 @@ The files of that run stay in the folder `test-map.failed` in the state folder u
 run setup with `--test-map yes`, or run `conveyor.sh testmap build` again. When your language has no tool in the
 table, or the tool is not installed, the command tells you why. When `test.map` names a map that your project keeps itself, the command tells you that Conveyor does not make that map.
 
+To bring the map to the head of main without a whole build, run `conveyor.sh testmap update`. The update reads
+`git diff --name-status -M` from the `commit` of the map to `HEAD`. It runs again these test files: each test file
+that the diff adds, changes or renames to, and each test file that the map gives for a file that the diff changes,
+deletes or renames from. A change to `package.json`, a lockfile, `go.mod` or another manifest goes through the same
+diff. For Python, the suite runs once, and the update reads the coverage of only these test files. For Go, coverage
+is for each package, so the update runs again all the test files of each package that holds one of these files, or
+that holds a test file that the diff deletes. A test file that
+runs again gets its new rows. All other rows stay as they are. A file that the diff deletes or renames from leaves
+the map. The update sets `commit` to the head of main when the update started, and `made` to now. A change that
+lands on main while the update runs goes into the next update. The update keeps `built` and `seconds`, and it adds
+`updated`: `at` (when), `seconds` (how long the update took) and `ran` (how many test files ran again). A Node test
+file that imports `claude-code/testing` does not run, so `ran` does not count it. When no test
+file must run again, the update writes the map at once with `ran` 0, and takes no test slot. Otherwise the update
+runs as a build by hand does, and `.conveyor/test-map.build.json` gives `kind` as `update` (a build gives `build`).
+When an update fails, the map stays as it was, and the files of the run stay in `test-map.failed`. A test that reads
+a file that coverage does not see (a data file, a fixture or a script that it starts) does not run again when only
+that file changes. Its rows stay until the next whole build.
+
+The update builds the whole map in place of an update, and tells you why, in these cases:
+
+- There is no map.
+- The map was made with another test command than `test.command`.
+- The `commit` of the map is not in the history of main.
+- The language of your project is not the language of the map.
+
+When `test.map` is `off`, or names a map that your project keeps itself, the command does not update the map and
+tells you why.
+
 The map stays current in these ways:
 
 - The whole test on main (`test.main`) and the release check (`release-prep`) make the map again when the map is due.
@@ -1716,6 +1745,9 @@ order, and each next card builds on the last.
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
 `Closes #N` line, the title, the card id, its Done-when check (how many items are met, and each `D<n>` line of the
 reply, met or not met), its fix rounds and the tests it ran (each file, with the cases it ran of a file it ran in part).
+When the pack's `privacy.mode` is `public`, a line of a card's report that the privacy check flags is left out of the
+pull request's body: it shows `(left out: the privacy check flags this line)`, and a title that the check flags shows
+`(no title)`. The card records keep the whole line, and the push does not stop.
 
 The pack's `push.landAs` sets the rule for the project. `conveyor.sh control land-as main|pr`, or Land as on the Board's
 Rules tab, sets it in the control record, and the record wins over the pack. `conveyor.sh control land-as default`

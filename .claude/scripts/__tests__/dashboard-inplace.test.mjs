@@ -243,11 +243,11 @@ const PANELS = [
     },
     gone: ['queue:20', 'held:23', 'part:#21'], came: ['queue:30', 'part:#30'] },
   // #1937, the Rules tab's three panels (panels/rules.js, put in place by parts/rules-place.js).
-  // Presets: a row a preset, by its id; its title is what it does. Its pick button comes anew with the focus it had
+  // Presets: a card a preset, by its id; its title is what it does. Its pick button comes anew with the focus it had
   // (dashboard-view.rules-inplace.test.mjs), as a control kept would act on the draw it was made in.
   { id: 'rules-presets', opts: { tab: 'rules' },
     base: (d) => { d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [PRESET('solo', 'One card at a time.'), PRESET('night', 'At night.')], skipped: [], here: null }; },
-    rows: (body) => byKey(body.querySelectorAll('tr.pre-prow'), (n) => `preset:${n.dataset.preset}`),
+    rows: (body) => byKey(body.querySelectorAll('.pre-card'), (n) => `preset:${n.dataset.preset}`),
     title: (row) => row.querySelector(':scope > .pre-sum'),
     // Bug it catches: each refresh drew the list anew, so it lost its scroll place and the button the owner was on.
     rename: (d) => d.panels.rules.data.presets.presets.forEach((x) => { x.what += RENAMED; }),

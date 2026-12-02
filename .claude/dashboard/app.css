@@ -146,6 +146,8 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .stat-gap { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .stat[data-tone="ok"] .stat-value { color: var(--ok); }
 .stat[data-tone="bad"] .stat-value { color: var(--bad); }
+/* Cost today's "of $<limit>" once the all-projects daily limit paused the picks (head.js). */
+.stat[data-tone="warn"] .stat-sub { color: var(--warn); font-weight: 650; }
 .stat[data-known="false"] .stat-value { color: var(--muted); }
 .top-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-2) var(--sp-4); white-space: nowrap; }
 .top-actions { display: flex; gap: var(--sp-2); }
@@ -961,6 +963,16 @@ strong.text-pill { font-weight: 700; }
 .board-meter .meter { display: block; }
 .board-meter.over .meter-fill { background: var(--warn); }
 .board-guard { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--bad); transform: translateX(-1px); }
+/* All projects (panels/machine.js) in the Rules rows' parts: its limit's lines one under another, its bar wider than
+   the Board's, and on a phone each row's label over its control. */
+.allp-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+.rules-ctl.allp-ctl { display: grid; justify-items: start; }  /* over .rules-ctl's flex row, which comes later */
+.allp-line, .allp-money { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.allp-money { gap: var(--sp-1); }
+.allp-usd { flex: 0 1 10ch; width: 10ch; }
+.allp-meter { width: 420px; max-width: 100%; }
+.allp-own { width: auto; margin-bottom: 0; }
+@media (max-width: 700px) { .allp .rules-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); } }
 .board-select { flex: 0 1 auto; min-height: 32px; }
 .board-note { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .board-note:empty { display: none; }
@@ -1152,15 +1164,20 @@ strong.text-pill { font-weight: 700; }
 .pre-listbox > .rules-note:empty { display: none; }
 .pre-find { flex: 1 1 20ch; max-width: 40ch; }
 .pre-count { margin-left: auto; }
-/* The list's body: at most 8 rows (348px) and it scrolls in its place, under a head that stays in view. */
+/* The projects' table scrolls in its place; so do the preset cards, in a grid as wide as the side lets. */
 .pre-tscroll { max-height: 348px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.pre-list thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-2); }
-.pre-list td { vertical-align: middle; padding: var(--sp-1) var(--sp-2); }
-.pre-prow { cursor: pointer; }
-.pre-prow:hover td, .pre-prow[data-on="true"] td { background: var(--surface-2); }
-.pre-prow[data-on="true"] td:first-child { box-shadow: inset 4px 0 0 var(--accent); }
-.btn.pre-pick { border: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 700; text-align: left; padding: var(--sp-1) 0; min-height: 32px; white-space: nowrap; }
-.pre-sum { color: var(--muted); max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pre-listbox .pre-tscroll { max-height: 70vh; }
+.pre-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--sp-2); padding: var(--sp-2); }
+.pre-empty { grid-column: 1 / -1; margin: 0; }
+.pre-card { display: grid; gap: var(--sp-1); align-content: start; min-width: 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); cursor: pointer; }
+.pre-card:hover, .pre-card[data-on="true"] { background: var(--surface-2); }
+.pre-card[data-on="true"] { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.pre-chead, .pre-hl, .pre-cfoot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.pre-hl:empty { display: none; }
+.pre-used { overflow-wrap: anywhere; }
+.btn.pre-pick { border: 0; background: none; color: inherit; font-size: var(--fs-sm); font-weight: 700; text-align: left; padding: var(--sp-1) 0; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+/* What a preset does, in full: no single-line cut. */
+.pre-sum { margin: 0; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .pre-detail { display: grid; gap: var(--sp-3); min-width: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); }
 .pre-detail[data-empty="true"] { border-style: dashed; }
 .pre-title { margin: 0; font-size: var(--fs-lg); }
@@ -1185,25 +1202,16 @@ strong.text-pill { font-weight: 700; }
 .pre-row-off .rules-seg, .pre-row-off .rules-key { opacity: .45; }
 .pre-form { display: grid; gap: var(--sp-2); margin-bottom: var(--sp-3); }
 .pre-form label { display: grid; gap: var(--sp-1); }
-@media (min-width: 701px) { .pre-list th, .pre-list td:nth-child(2), .pre-list td:nth-child(4), .pre-list td:nth-child(5) { white-space: nowrap; } }
+/* Wide screen: the preset picked, or the editor, stays in view as the cards scroll, and scrolls in its place. */
+@media (min-width: 1101px) { .pre-detail { position: sticky; top: var(--sp-3); max-height: calc(100vh - 2 * var(--sp-3)); overflow: auto; } }
 /* Tablet: the list, then the preset picked under it; with none picked that side is not drawn. */
 @media (max-width: 1100px) { .pre-two { grid-template-columns: minmax(0, 1fr); } .pre-detail[data-empty="true"] { display: none; } }
-/* Phone: a preset is two lines (its name and chip; its kind, what it does and Used by: only what it does is cut,
-   Used by wraps to show each project), a diff row two lines (the
-   rule; now → with the preset), and each control 44px high. */
+/* Phone: one preset card a line, a diff row two lines (the rule; now → with the preset), and each control 44px high. */
 @media (max-width: 700px) {
   .pre-bar .btn, .pre-acts .btn, .pre-tools .rules-seg, .pre-tools .pre-find { flex: 1 1 auto; }
   .pre-tools .pre-find { max-width: none; flex-basis: 100%; }
   .pre-tscroll { max-height: 420px; }
-  .pre-list thead, .pre-diff thead { display: none; }
-  .pre-list tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0 var(--sp-2); padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--surface-2); align-items: center; }
-  .pre-list td { border: 0; padding: 0; }
-  .pre-list td[colspan] { grid-column: 1 / -1; }
-  .pre-list td:nth-child(1) { grid-column: 1 / 3; grid-row: 1; } .pre-list td:nth-child(4) { grid-column: 3; grid-row: 1; }
-  .pre-list td:nth-child(2), .pre-list td:nth-child(3), .pre-list td:nth-child(5) { grid-row: 2; font-size: var(--fs-xs); white-space: nowrap; }
-  .pre-list td:nth-child(2) { grid-column: 1; } .pre-list td:nth-child(3) { grid-column: 2; } .pre-list td:nth-child(5) { grid-column: 3; white-space: normal; overflow-wrap: anywhere; text-align: end; }
-  .pre-list td.pre-used::before { content: "Used by "; color: var(--muted); }
-  .pre-sum { max-width: none; }
+  .pre-diff thead { display: none; }
   .btn.pre-pick, .pre-also, .pre-find { min-height: 44px; }
   .pre-diff tr { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; border-top: 1px solid var(--surface-2); padding: var(--sp-1) 0; }
   .pre-diff tr.pre-group { display: block; border: 0; }

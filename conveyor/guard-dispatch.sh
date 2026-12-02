@@ -8,7 +8,8 @@
 # time-out or is missing refuses the call with the same text, writes the same <hook>\t<why> line to
 # <worktree>.guardfail, and on its second failure in the session stops the session ("continue": false and the deny).
 # The answers: the first hook that refuses (exit 2, or a JSON answer that blocks, denies, asks or stops) ends the run,
-# and its answer is passed through as it is; no later hook runs. When every hook allows, one answer is passed through
+# and its answer is passed through as it is; no later hook runs. Its name alone is added to <worktree>.refusals
+# (guardrefused(), lib/guardfail.sh), for the step's stats.refusedBy. When every hook allows, one answer is passed through
 # as it is; the JSON answers of more than one hook are joined into one (their additionalContext and systemMessage texts
 # one after the other), with the plain text of any other on stderr. Two hooks that both rewrite the call
 # (updatedInput) refuse it: only one rewrite can run. The stderr of an allowing hook is passed through on an allow only.
@@ -85,12 +86,12 @@ while [ $# -gt 0 ]; do
     e=$?; printf '%s%s%s%sx' "$mk" "$e" "$mk" "${o%x}"; } 3>&1)
   err=${r%%"$mk"*} r=${r#*"$mk"}; rc=${r%%"$mk"*} o=${r#*"$mk"}; o=${o%x}
   [[ $rc =~ ^[0-9]+$ ]] || rc=1
-  if [ "$rc" = 2 ]; then printf '%s' "$o"; printf '%s' "$err" >&2; exit 2; fi
+  if [ "$rc" = 2 ]; then guardrefused "$cmd"; printf '%s' "$o"; printf '%s' "$err" >&2; exit 2; fi
   [ "$rc" = 0 ] || guardfail "$t" "$cmd" "$rc" "$err" "$in"
   [ -n "$o" ] || { errs+=$err; continue; }
   k=$(printf '%s' "$o" | jq -rs 'if length == 1 and (.[0] | type) == "object" then (if .[0] | .decision == "block" or .continue == false
       or ((.hookSpecificOutput.permissionDecision // "") | IN("deny", "ask")) then "refuse" else "json" end) else "text" end' 2>/dev/null) || k=text
-  if [ "$k" = refuse ]; then printf '%s' "$o"; printf '%s' "$err" >&2; exit 0; fi
+  if [ "$k" = refuse ]; then guardrefused "$cmd"; printf '%s' "$o"; printf '%s' "$err" >&2; exit 0; fi
   errs+=$err
   outs+=("$k" "$o"); names+=("$(guardname "$cmd")")
 done

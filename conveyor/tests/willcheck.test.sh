@@ -147,12 +147,19 @@ t_willcheckbuild() {
   wcrecs cards '[["c1", 1, "[P2] lib/a.sh:3 An earlier finding.", "accepted"]]'
   ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'
     c=c1-7 n=7 br="" mode="" from="" fin="" sf="" wt=$FXWT issue=$ISSUE; sprompt=$(brief c1-7 "$ISSUE" header) || exit 3
-    began() { :; }; block() { echo "block: $4"; }; buildsession() { printf "%s\n" "$4" > "$T/$CASE/build.p"; return 1; }
+    began() { :; }; block() { echo "block: $4"; }; buildsession() { printf "%s\n" "$4" > "$T/$CASE/build.p"; echo "{\"sec\":3}"; }
+    eval "wcreal_$(declare -f willcheck)"; willcheck() { wcreal_willcheck "$@" | sed "1s/^{.*/{\"willcheckLockSec\":1.25}/"; }
+    mutsession() { echo "$7"; }; causekept() { :; }; checked() { record "$1" "$2" "$6" ok "$7"; return 1; }
     cardbuild; printf "%s\n" "$sprompt" > "$T/$CASE/sprompt"'
   local s; s=$(wcsect "$(cat "$T/$CASE/build.p" 2>/dev/null)")
   [ "$(grep -c '^# What the review will check$' "$T/$CASE/build.p" 2>/dev/null)" = 1 ] && grep -qx -- '- lib/a.sh:3 An earlier finding.' <<<"$s" \
     && grep -q '^- D1 (behaviour): ' <<<"$s" && grep -qx '# Card record' "$T/$CASE/sprompt" && ! grep -q 'What the review will check' "$T/$CASE/sprompt" \
     || fail "the build prompt cardbuild() gave has not one section with D1 and lib/a.sh:3, or the card prompt has it too (exit $RC): $(cat "$T/$CASE/build.p" 2>/dev/null) @@ $(cat "$T/$CASE/run.out")"
+  # Bugs: cardbuild() did not ask willcheck() for its times, left them out of the build step line, or told them to the
+  # session; or the card records' schema (pylib/schema.py, jq/check.jq) refused the line, so record() blocked the card.
+  local b; b=$(jq -c 'select(.card == "c1-7" and .step == "build") | {sec, willcheckLockSec}' "$ST/cards.jsonl" 2>/dev/null)
+  [ "$b" = '{"sec":3,"willcheckLockSec":1.25}' ] && ! grep -q '^{' "$T/$CASE/build.p" && ! grep -q 'block:' "$T/$CASE/run.out" \
+    || fail "the stored build line of c1-7 is not the session's sec 3 with willcheckLockSec 1.25 of willcheck()'s times line, or the card blocked, or the prompt has that line: $b @@ $(cat "$T/$CASE/run.out") @@ $(cat "$T/$CASE/build.p" 2>/dev/null)"
 }
 
 # The fix session's prompt, as cardfix() gives it to session(): its section lists this review's findings first, then
@@ -164,11 +171,76 @@ t_willcheckfix() {
   wcrecs cards '[["c3", 2, "[P2] lib/bb.txt:1 An earlier finding.", "accepted"], ["c2", 1, "[P2] a.txt:2 the second line is not the one the issue asks for", "accepted"]]'
   afterrun "$(wcissue $'Fix `lib/bb.txt` and `a.txt`.\n\n## Done when\n- The second line is right')" "export CONVEYOR_NOW=$WCNOW" \
     'c=c7 n=7 rline="" fixed=0 br=""; sprompt=$'"'"'Conveyor card c7.\n\n# Rules\nthe rules'"'"'
-    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; }; checked() { :; }; cardfix'
+    eval "wcreal_$(declare -f willcheck)"; willcheck() { wcreal_willcheck "$@" | sed "1s/^{.*/{\"willcheckSec\":2.5}/"; }
+    session() { printf "%s\n" "$2" > "$T/$CASE/fix"; echo "{\"sec\":3}"; }; checked() { record "$1" "$2" "$6" ok "$7"; }; cardfix'
   local s; s=$(wcsect "$(cat "$T/$CASE/fix" 2>/dev/null)")
   [ "$(grep -c '^# What the review will check$' "$T/$CASE/fix" 2>/dev/null)" = 1 ] && grep -q '^the rules$' "$T/$CASE/fix" \
     && [ "$(tail -n 3 <<<"$s")" = "This review's findings first, then review findings accepted in the last 30 days on the files this issue names, newest first:
 - a.txt:2 the second line is not the one the issue asks for
 - lib/bb.txt:1 An earlier finding." ] \
     || fail "the fix prompt cardfix() gave after the NO-GO on a.txt:2 has not one section, with that finding first and lib/bb.txt:1 after it: $(cat "$T/$CASE/fix" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+  # Bugs: cardfix() did not ask willcheck() for its times, left them out of the fix step line, or told them to the
+  # session; or the card records' schema refused the line, so record() blocked the card.
+  local x; x=$(jq -c 'select(.card == "c7" and .step == "fix") | {sec, willcheckSec}' "$ST/cards.jsonl" 2>/dev/null)
+  [ "$x" = '{"sec":3,"willcheckSec":2.5}' ] && ! grep -q '^{' "$T/$CASE/fix" \
+    || fail "the stored fix line of c7 is not the session's sec 3 with willcheckSec 2.5 of willcheck()'s times line, or the prompt has that line: $x @@ $(cat "$T/$CASE/run.out") @@ $(cat "$T/$CASE/fix" 2>/dev/null)"
+}
+
+# willcheck() holds $STATE.checked.lock only for its reads: the archive run and a retry (archwrite(), moveout()), which
+# move lines under that lock, wait for the reads and never for the filter (jq) of what was read. Bugs: the filter ran
+# with the lock still held; the wait for the lock was not told apart from the scan (counted in willcheckSec, or not
+# given); a time under 1 s was given; the times line came without times asked, or the section changed with it.
+# The lock is held for real, by a holder that sleeps 1.2 s once willcheck() waits for it (the sleep is the hold, not a
+# poll; the filter sleeps the same way to make a slow scan): a stub of flock or of the clock could not show that the
+# real lock is free when the filter runs, nor that the real wait is what willcheckLockSec gives.
+# noCache (test.files in .conveyor/project.json): its times hang on the host's clock and load, so a kept pass proves nothing.
+wclockhold() { ( exec 5>>"$STATE.checked.lock"; command flock -x 5 || exit 1; ev_signal held; ev_wait waits || exit 1; sleep 1.2 ) & } # sleep: the real hold of the lock, which willcheckLockSec must time
+wcslowscan() { sleep 1.2; } # sleep: the slow scan itself, which willcheckSec must time
+t_willchecklock() {
+  setup "[$(issue 7 2026-01-01)]"
+  wcrecs cards '[["c1", 1, "[P2] lib/a.sh:3 An earlier finding.", "accepted"]]'
+  ISSUE=$(wcissue $'Fix `lib/a.sh`.\n\n## Done when\n- The lock is taken once') fx_in 'export CONVEYOR_NOW='"$WCNOW"'
+    jq() { case " $* " in *" --argjson dw "*) if command flock -n -x "$STATE.checked.lock" true; then echo free; else echo held; fi >> "$T/$CASE/lock"
+      [ -z "${WCSLOW:-}" ] || wcslowscan;; esac; command jq "$@"; }
+    flock() { [ "$1" != -s ] || [ -z "${WCHOLD:-}" ] || ev_signal waits; command flock "$@"; }
+    '"$(declare -f wclockhold wcslowscan)"'
+    wclockhold; h=$!
+    ev_wait held || exit 3
+    WCHOLD=1 willcheck c1-7 "$ISSUE" "" times > "$T/$CASE/held"; echo "held $?"; wait "$h"; echo "holder $?"
+    WCSLOW=1 willcheck c1-7 "$ISSUE" "" times > "$T/$CASE/slow"; echo "slow $?"
+    willcheck c1-7 "$ISSUE" "" times > "$T/$CASE/fast"; echo "fast $?"
+    willcheck c1-7 "$ISSUE" > "$T/$CASE/plain"; echo "plain $?"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$out" = $'held 0\nholder 0\nslow 0\nfast 0\nplain 0' ] && [ "$(sort -u "$T/$CASE/lock" 2>/dev/null)" = free ] \
+    && [ "$(wc -l < "$T/$CASE/lock")" = 4 ] \
+    || fail "willcheck() ran its filter while \$STATE.checked.lock was held (each run's lock state at the filter: $(tr '\n' ' ' < "$T/$CASE/lock" 2>/dev/null)), or a run failed: $out"
+  head -n 1 "$T/$CASE/held" | jq -e '.willcheckLockSec >= 1 and .willcheckLockSec < 60 and (has("willcheckSec") | not) and keys == ["willcheckLockSec"]' >/dev/null \
+    || fail "willcheck() that waited 1.2 s for the lock held by another reader and scanned at once did not give that wait as willcheckLockSec alone: $(head -n 1 "$T/$CASE/held")"
+  # The bound under 60 also catches a time given in milliseconds (1200 for the 1.2 s), not in seconds.
+  head -n 1 "$T/$CASE/slow" | jq -e '.willcheckSec >= 1 and .willcheckSec < 60 and keys == ["willcheckSec"]' >/dev/null \
+    || fail "willcheck() whose filter took 1.2 s with the lock free did not give that scan as willcheckSec alone, in seconds: $(head -n 1 "$T/$CASE/slow")"
+  [ "$(head -n 1 "$T/$CASE/fast")" = '{}' ] \
+    || fail "willcheck() with no wait for the lock and a fast scan gave times under 1 s: $(head -n 1 "$T/$CASE/fast")"
+  [ "$(head -n 1 "$T/$CASE/plain")" = '# What the review will check' ] && [ "$(tail -n +2 "$T/$CASE/held")" = "$(cat "$T/$CASE/plain")" ] \
+    || fail "willcheck() asked for no times printed a times line, or the section after the times line is not the section: $(cat "$T/$CASE/plain") @@ $(cat "$T/$CASE/held")"
+}
+
+# willsplit() and willtimed(), on what willcheck() and a session can give. Bugs: the times line stays in the section,
+# or a section-less output keeps the times as the section; a key that is not one of the two times, or a time that is
+# not a number, gets onto the step line; a times line that is not one JSON object breaks the line, or a line that is not
+# one object is lost.
+t_willchecktimed() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 's=$'"'"'{"willcheckSec":2}\n# What the review will check\n- D1'"'"'; willsplit s w; printf "%s|%s\n" "$w" "${s//$'"'"'\n'"'"'/;}"
+    s="{}"; willsplit s w; printf "%s|%s\n" "$w" "$s"
+    f="{\"ok\":true}"; willtimed "{\"willcheckSec\":2.5,\"willcheckLockSec\":\"3\",\"other\":1}" "$f"; willtimed "" "$f"; willtimed "not json" "$f"
+    willtimed $'"'"'{"willcheckSec":1}\n{"willcheckSec":2}'"'"' "$f"; willtimed "[1]" "$f"; willtimed "{\"willcheckLockSec\":1.5}" "not json"'
+  [ "$(cat "$T/$CASE/run.out")" = '{"willcheckSec":2}|# What the review will check;- D1
+{}|
+{"ok":true,"willcheckSec":2.5}
+{"ok":true}
+{"ok":true}
+{"ok":true}
+{"ok":true}
+not json' ] || fail "willsplit() and willtimed() on a times line and a section, a times line alone, two times of which one is a string and an other key, no times, not JSON, two objects, a list, and a session line that is not JSON gave: $(cat "$T/$CASE/run.out")"
 }

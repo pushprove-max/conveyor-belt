@@ -230,9 +230,9 @@
 # selfheals: the self-heals list (SELFHEALS) as the Board's Self-heals tab shows it (healssnap()): entries,
 #   every line no batch card holds yet (each one a batch card would file), newest first, each as its line is with
 #   file, the file its finding names as healsgroups() groups it (fileof(), lib/areas.sh; null for none), line and
-#   tests, the line it clusters by and the test files it pairs with (healspos(), lib/healspos.sh; null and []); areas,
-#   [{area (null for none), count}] of those lines, the most first; docs, the docs list (DOCSDRIFT) as {entries, areas}
-#   alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
+#   tests, the line it clusters by and the test files it pairs with (healspos(), lib/healspos.sh; null and []), and heal,
+#   its way of healing (healof, lib/heals.sh; null for none); areas, [{area (null for none), count}] of those lines, the
+#   most first; docs, the docs list (DOCSDRIFT) as {entries (each with its heal), areas} alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
 #   dropped: {time, why}, the latest first; sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
 #   sorted), moved (how many went to a list), failed (the judge's failure, when it failed)}, null when none ran.
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
@@ -361,7 +361,15 @@ SNAPKEEP=20 PUSHKEEP=100
 # days, each of the 7 days oldest first ({day, landed, blocked, cycleSec: its median, firstReviewPass, perLandedUsd: null
 # when a step of the day's landed cards is unpriced or priced as an estimate, so a part cost is never drawn as the
 # whole, nor an estimate as exact});
-# slots, today's samples by local hour ({hour, slots: the mean in use, cap}); cards, each card of the 7 days; and
+# slots, today's samples by local hour ({hour, slots: the mean in use, cap}); cards, each card of the 7 days;
+# blockedSpend, the cards that ended blocked in the 7 days, or were shut (a blocked card, or one the owner shut), by why
+# (owner-shut, askfile, cli-crash, timeout, no-change, process-gone or other: blockcat() in jq/metrics.jq), each
+# {blocked, retried} (still blocked or shut, or taken again by `retry`), each {cards, usd, leftOut}: the dollars of
+# every own step of those cards (build, review, fix and the failed session their blocked line names, never an earlier
+# run's) and the steps with no price; splitOutcome, the cards by the split verdict in force for them (their own split
+# line, else the last one of their issue before they started), of the 7 days, {split, kept}, each {cards (those cards),
+# children (their slice cards, or the cards of the issues they filed), parentUsd, childUsd, usd: both,
+# leftOut} (HISTORY has both as metrics.blockedSpend and metrics.splitOutcome); and
 # steps, each card with a step that ended in the last 25 h ({card, issue, name when it has one, steps: those steps'
 # {step, time, writes, judgeWrites}}), not cut at SNAPKEEP as cards is: the Board's cache-write alert names the card step of each
 # session that wrote cache in its 24 h by them, from more cards than the newest SNAPKEEP.
@@ -799,7 +807,8 @@ ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {
 # The self-heals list and the last sort as the snapshot gives them (selfheals, above). A map that cannot be read is
 # read as none here: the batch itself then fails (healsgroups()), and the snapshot still shows the list. The test map
 # (healsmap()) is read only while the list has a line.
-. "$HERE/lib/healspos.sh" || exit 1
+# heals.sh (HEALOFJQ; its healspos.sh: healsmap(), HEALSPOSJQ) only when not loaded yet: a second load resets its marks.
+declare -F healsbatch > /dev/null || . "$HERE/lib/heals.sh" || exit 1
 healssnap() {
   local m
   m=$(areamap 2> /dev/null) || m=null
@@ -807,10 +816,10 @@ healssnap() {
     --slurpfile x <(jq -c 'objects' "$HEALSDROPPED" 2>/dev/null) \
     --slurpfile s <({ tail -n 1 "$HEALSSORT" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) \
     --slurpfile tm <(if [ -s "$SELFHEALS" ]; then healsmap; else echo null; fi) \
-    --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ$HEALSPOSJQ"'
+    --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ$HEALSPOSJQ$HEALOFJQ"'
     def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
     $tm[0] as $tm | ($tm | healsnamed) as $named
-    | ($e | open | map(. + healspos($m; $c; $tm; $named))) as $o | ($d | open) as $do
+    | ($e | open | map(. + healspos($m; $c; $tm; $named) | .heal = healof)) as $o | ($d | open | map(.heal = healof)) as $do
     | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse),
        sorted: ($s[0] // null | if . == null then null else {time, ended, items: ([.items[]? | select(.moved == null)] | length),
          moved: ([.items[]? | select((.effect // "harm") != "harm" and .done)] | length)} + (if .judge.failed then {failed: .judge.failed} else {} end) end)}'
@@ -1318,6 +1327,16 @@ snapshot() (
       | [["doneWhen", "files", "areas", "chars"] | to_entries[] | .value as $k | {key: $k, value: {n: ($v[.key] | tonumber),
         from: (if $p | has($k) then "pack" else "default" end), default: $d[$k].default}}] | from_entries' \
       --args "$sw" "$sf" "$sa" "$sc" < "$PACK" 2>/dev/null) || psp=null
+  # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
+  # the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the
+  # seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
+  # (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
+  # end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
+  bst=$(stuckwhy '' stopped 2>/dev/null) || bst=''; bsk=$(stuckwhy '' stuck 2>/dev/null) || bsk=''
+  bsk=${bsk#: }; bsk=${bsk%%[0-9]*}
+  bwhy=$(jq -cn --arg o "$OWNSHUT" --arg g "${GONE:-}" --arg st "${bst#: }" --arg sk "$bsk" --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" --arg f "$ASKFILE" \
+    '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
+      asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}') || exit 1
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \
@@ -1335,7 +1354,7 @@ snapshot() (
     --slurpfile acts <(actsnap) --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
-    --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
+    --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --argjson bwhy "$bwhy" --arg day "$day" --arg since "$since" --arg prev "$prev" \
     --argjson t0d "$t0d" --argjson t0w "$t0w" --argjson t0p "$t0p" --argjson cap0 "$CAP0" --argjson lmax "$LANESMAX" '$fl[0] as $fl | $ft[0] as $ft | $su[0] as $su | $rl[0] as $rl | $built[0] as $built | $q[0] as $q
     | [$shut0, $shut1, $shut2] as $shuts | [$tt[0].tac] as $tac | [$tt[0].tid] as $tid | '"$DEPS$LEVEL$OPENEDBY$CARDKIND$TCQUEUE$LANEUNSERVED$SPLITGROWN$PLAINSHUT"'
     def day: fromdate | strflocaltime("%Y-%m-%d");
@@ -1851,7 +1870,30 @@ snapshot() (
            | map({hour: .[0].hour, slots: ([.[].slots] | add / length | r3), cap: ([.[].cap | numbers] | max)})),
          cards: ([$all[0][] | select((.x.endAt // .stepAt | day) >= $since)
            | {card, issue, title, state: (if .x.retried then "retried" elif .result == "" then "on the belt" else .step end), at: (.x.endAt // .stepAt), sha, metrics}]
-           | sort_by(.at) | reverse)}
+           | sort_by(.at) | reverse),
+         blockedSpend: blockedspend([$all[0][] | select(.x.endAt != null and (.x.endAt | day) >= $since)]; $bwhy; $yes; $shuts),
+         # Each card counts under the one split verdict in force for it, if that split line is of the 7 days. As a
+         # parent: its own split line, else the last split line of its issue (of its entry, for a card of no issue)
+         # before the card started: a retry skips the split check (splitcheck(), lib/slices.sh) and has no split line
+         # of its own, and a later check (a forced one) rules only the cards from then on. As a child: the last split
+         # line that made it: the entry ids of the split line with the cards their grown changes were cut into
+         # (splitgrown, as $splits above), each with every card it has had ($tid), or the issues the line filed
+         # (splitfile(), lib/slices.sh: rules.splitissues on). The entry of a card is the one its picked line names
+         # (x.entry), as the queue drops an entry once it lands; else the entry of $tid that holds it, else the card.
+         splitOutcome: (([$tid[0] | to_entries[] | .key as $e | .value.all[] | {key: ., value: $e}] | from_entries) as $ent
+           | def ent: .x.entry // $ent[.card] // .card;
+             def run: if .issue != 0 then "#\(.issue)" else ent end;
+           [$all[0][] | ([.x.log[]? | select(.step == "split") | .time | strings] | last) as $st
+             | select($st != null and (.x.split | type) == "object")
+             | {card, run: run, at: $st, result: .x.split.result,
+                ids: (.x.split.cards | if type == "array" and . != [] then splitgrown(.; $grown; . as $d | ., ($tid[0][$d].all // [])[])
+                  | map(. as $d | ., ($tid[0][$d].all // [])[]) | unique else [] end),
+                filed: (.x.split.filed | if type == "array" then map(numbers | select(. > 0)) else [] end)}] | sort_by(.at) as $sl
+           | splitoutcome([$all[0][] | . as $c | run as $r | ent as $e
+             | (if (.x.split | type) == "object" then [$sl[] | select(.card == $c.card)] else [$sl[] | select(.run == $r and .at <= $c.startedAt)] end
+                 | last | select(. != null and (.at | day) >= $since) | {result, parents: [$c], kids: []}),
+               ([$sl[] | . as $s | select(any($s.ids[]; IN($c.card, $e)) or ($c.issue | IN($s.filed[])))] | last
+                 | select(. != null and (.at | day) >= $since) | {result, parents: [], kids: [$c]})]))}
          | .rates = rates($all[0]; $laterk; $smp; $pu; $every; $waits; $nowt; $t0w; $t0p; .week; .prev; ($control // {} | .rules.cardusd // 0 | if . > 0 then . else null end))
          # The projection, at the rates of h24: every hour ahead counts as a running hour.
          | .rates.h24 as $r | ($q.order | if type == "array" then length else null end) as $qn
@@ -1944,7 +1986,8 @@ snapshot() (
   # metrics.rates.h24 and .d7), is in the history and not in the cksum: it moves with the clock as well, and no list
   # the Board reads from the history holds it.
   hs=''
-  { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin}},
+  { hf=$(mktemp "$HISTORY.XXXXXX") && jq -c '{landed, metrics: {cards: .metrics.cards, origins: {h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin},
+        blockedSpend: .metrics.blockedSpend, splitOutcome: .metrics.splitOutcome},
       cost: {cards: .cost.cards, unpriced: .cost.unpriced}, declinedRest, pushedCards}' "$d/full" > "$hf" \
       && hs=$(jq -c 'del(.metrics.cards[]?.metrics | .. | objects | .waitMaxSec, .runSec) | del(.metrics.origins)' "$hf") && hs=$(printf '%s\n' "$hs" | cksum | tr ' ' -) && mv -f "$hf" "$HISTORY"; } \
     || { hs=''; rm -f "${hf:-}"; echo "conveyor: cannot write $HISTORY; the history the Board reads is the last one written" >&2; }

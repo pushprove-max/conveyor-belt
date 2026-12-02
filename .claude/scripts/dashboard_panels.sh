@@ -465,14 +465,14 @@ PANELS_JQ='
    declined: (if $R == null then {error: $cerr, data: null} else {error: null, data: ({lines: "declined", rest: "declinedRest"} | map_values(. as $k
         | $R | map(. as $r | .snap[$k] | arrays | .[] | objects | tag($r)
         | {repo, repoUrl: ($r.repoUrl // null), id, time, card, issue, name: (.name // null), url, finding, by, why, built: (.built // null), dismissed: (.dismissed // null), round: (.round // null), findings: (.findings // null)}) | sort_by(.time) | reverse))
-        # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged.
+        # heals: the self-heals list of each record that has one (the snapshot'"'"'s selfheals), its entries tagged; live and docs entries keep heal (healof).
         # days: the rules.healsdays of the record, the days an entry stays unseen before it leaves the list (null when it has none).
         # dropped: the entries that left the list (its dropped record), each with its issue link (url) and left, the time it left.
         + {heals: [$R[] | . as $r | .snap.selfheals | objects | {repo: $r.repo, repoUrl: ($r.repoUrl // null), sorted: (.sorted // null), areas: (.areas // []),
             days: ($r.snap.control.rules.healsdays // null),
-            entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null),
+            entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null),
               from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
-            docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null)}]}) // {areas: [], entries: []},
+            docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},
             dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
    # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and Landed today as above, each card with what its
    # lane, bay and details show.
@@ -647,8 +647,13 @@ PANELS_JQ='
    machine: (if $R == null then {error: $cerr, data: null} else
         def used: [([.snap.belt[] | select(.landed != true)] | length) - ([.] | idle), 0] | max;
         def inforce: if type == "object" then {model: (.model // null), effort: (.effort // null)} else null end;
-      {error: null, data: {host: $conv.host,
-        state: ($R | mstate),
+        # dayUsd: the host file'"'"'s limit (whole dollars, 0 when off) the newest snapshot (health.time) read: another may be older than a change
+        # of it. The head'"'"'s state is mstate, but "paused by all-projects daily limit" while it would run and a project whose snapshot read that
+        # same limit, on, says it paused its picks (machinedaywhy(), conveyor/lib/records.sh): an old pause never pairs with a limit changed since.
+        def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
+        ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
+      {error: null, data: {host: $conv.host, dayUsd: $dl,
+        state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
         cap: ($R | slots), used: ([$R[] | used] | add), todayUsd: ([$R[].snap.cost.today] | total),
         todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,

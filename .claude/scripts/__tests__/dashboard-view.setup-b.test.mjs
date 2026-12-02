@@ -13,7 +13,8 @@ const shown = (w) => !!box(w) && !box(w).hidden;
 const line = (w) => w.document.getElementById('onboard-line');
 const mark = (w) => tabBtn(w, 'rules').querySelector('.tab-count').textContent;
 // A panel the Rules tab's view leaves out (data-view-off: parts/rules-studio.js) is not on the page.
-const firstHead = (w) => w.document.querySelector('#grid .panel:not([hidden]):not([data-view-off]) .panel-title');
+// The view's first panel: All projects, the machine's settings above each view, is passed over (not the project's).
+const firstHead = (w) => w.document.querySelector('#grid .panel:not([hidden]):not([data-view-off]):not(#panel-machine-all) .panel-title');
 // One project whose record has onboarded (null: not set up), with the repository's address for the setup's title.
 function snap(onboarded = null) {
   const d = full();

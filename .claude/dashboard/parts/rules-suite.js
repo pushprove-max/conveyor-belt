@@ -98,6 +98,7 @@
     });
     return ul;
   }
+  // A field of an ssh box (its target or folder), on(the text typed, trimmed) at each key.
   const field = (label, act, value, on) => {
     const h = S.ctx.h, f = h('label', 'rules-suite-field'), i = h('input');
     i.type = 'text'; i.value = value; i.dataset.act = act; i.setAttribute('aria-label', label); i.spellcheck = false;
@@ -105,21 +106,62 @@
     f.append(h('span', 'board-from', label), ' ', i);
     return f;
   };
-  function devbox(box, c) {
-    const h = S.ctx.h, m = rec(c), size = text(m.size) || '4x8', login = loggedIn(c), sizes = SIZES.includes(size) ? SIZES : SIZES.concat([size]);
-    const sel = h('select'), cpus = cpusOf(size);
+  // The Size and Use menus of the devbox m: the sizes (m's own added when it is another), and the account's devboxes as
+  // the last check of the record c read them (`devbox list`), or a new one for Conveyor. pick(size, box: '' for a new
+  // one) at a change. names: the boxes read, null with no check. The Presets editor's Release suite runs on uses them too.
+  function devboxPicks(m, c, pick) {
+    const h = S.ctx.h, size = text(m.size) || '4x8', named = text(m.box), sizes = SIZES.includes(size) ? SIZES : SIZES.concat([size]);
+    const sel = h('select');
     sel.dataset.act = 'suite-size'; sel.setAttribute('aria-label', 'Devbox size');
     sizes.forEach((s) => { const o = h('option', null, s); o.value = s; o.selected = s === size; sel.append(o); });
-    const named = text(m.box), pickedBox = (b) => ['devbox', '--size', size].concat(b ? ['--box', b] : []);
-    sel.addEventListener('change', () => { if (sel.value !== size) send('suite-machine', ['devbox', '--size', sel.value].concat(named ? ['--box', named] : [])); });
-    // The account's devboxes, as the last check read them (`devbox list`): the box to use, or a new one for Conveyor.
+    sel.addEventListener('change', () => { if (sel.value !== size) pick(sel.value, named); });
     const names = checked(c) && Array.isArray(checked(c).boxes) ? checked(c).boxes.filter((b) => typeof b === 'string') : null;
-    const pick = h('select');
-    pick.dataset.act = 'suite-box'; pick.setAttribute('aria-label', 'Devbox to use');
+    const box = h('select');
+    box.dataset.act = 'suite-box'; box.setAttribute('aria-label', 'Devbox to use');
     [['', 'A new box for Conveyor']].concat((names || []).concat(named && !(names || []).includes(named) ? [named] : []).map((b) => [b, b])).forEach(([v, label]) => {
-      const o = h('option', null, label); o.value = v; o.selected = v === named; pick.append(o);
+      const o = h('option', null, label); o.value = v; o.selected = v === named; box.append(o);
     });
-    pick.addEventListener('change', () => { if (pick.value !== named) send('suite-machine', pickedBox(pick.value)); });
+    box.addEventListener('change', () => { if (box.value !== named) pick(size, box.value); });
+    return { sel, box, names, size, named };
+  }
+  // The Presets editor's Release suite runs on (parts/rules-presets.js), with this row's controls: the kinds, a devbox's
+  // Size and Use menus (devboxPicks), an ssh box's target and folder fields, typed(the machine as typed) at each key with
+  // no redraw. cur: the preset's machine, on: whether the preset holds it, c: the project's record, put(the machine).
+  // A kind picked is the preset's machine of that kind, else the project's (with no setupAt, as a save drops it): a
+  // devbox's tag and idle stop are made by `control suite-machine` alone, so with neither Namespace Devbox is off and
+  // says where to set one. An ssh box from neither starts with empty fields.
+  function presetMachine(name, cur, on, c, put, typed) {
+    const h = S.ctx.h, m = cur && typeof cur === 'object' ? cur : { kind: 'local' }, mine = rec(c);
+    const from = (id) => (m.kind === id ? m : mine.kind === id ? Object.fromEntries(Object.entries(mine).filter(([x]) => x !== 'setupAt'))
+      : id === 'ssh' ? { kind: 'ssh', target: '', dir: '' } : id === 'local' ? { kind: 'local' } : null);
+    const out = [seg(name, ...KINDS.map(([id, words]) => {
+      const b = choice(words, `preset-set-suiteMachine-${id}`, `${name}: ${words}`, on && m.kind === id, () => put(from(id)));
+      b.disabled = !from(id);
+      return b;
+    }))];
+    if (!from('devbox')) out.push(h('span', 'board-from', 'Namespace Devbox: set it for this project on the Rules tab first, and a preset can then use that box.'));
+    if (on && m.kind === 'devbox') {
+      const { sel, box } = devboxPicks(m, c, (size, b) => { const next = { ...m, size }; delete next.box; put(b ? { ...next, box: b } : next); });
+      const fact = (t, x) => { const l = h('label', 'rules-suite-field'); l.append(h('span', 'board-from', t), ' ', x); return l; };
+      return out.concat([fact('Use', box), fact('Size', sel)]);
+    }
+    if (!on || m.kind !== 'ssh') return out;
+    let now = m;
+    const edit = (k) => (t) => { now = { ...now, [k]: t }; typed(now); };
+    return out.concat([field('ssh target', 'preset-set-suiteMachine-target', text(m.target), edit('target')),
+      field('Folder there', 'preset-set-suiteMachine-dir', text(m.dir), edit('dir'))]);
+  }
+  // Why a save waits for the preset's suite machine m: an ssh box with no target or no folder the host takes (a
+  // preset's box names its folder: `preset save` gives none); null when it does not wait.
+  function presetMachineBad(m) {
+    if (!m || typeof m !== 'object' || m.kind !== 'ssh') return null;
+    if (!TARGET.test(text(m.target))) return 'Give the ssh target of Release suite runs on, as user@host.';
+    return FOLDER.test(text(m.dir)) ? null : 'The folder of Release suite runs on is ~, a folder under ~/ or a full path.';
+  }
+  function devbox(box, c) {
+    const h = S.ctx.h, m = rec(c), login = loggedIn(c);
+    const { sel, box: pick, names, size, named } = devboxPicks(m, c, (s, b) => send('suite-machine', ['devbox', '--size', s].concat(b ? ['--box', b] : [])));
+    const cpus = cpusOf(size);
     // When the box was set up: the record's setupAt, else said as not kept.
     const setup = Number.isNaN(Date.parse(text(m.setupAt))) ? 'set-up time not kept' : `set up ${S.ctx.when(m.setupAt)}`;
     const after = h('span', null, m.idleStop ? `Keep it, stop it after ${text(m.idleStop).replace(/m$/, ' min')} idle` : 'Delete it');
@@ -383,6 +425,8 @@
   }
   window.DASH_APP.part('rules-suite', function (shared) {
     ({ S, ROWCOPY, num, send, button, post, row, draw, choice, seg } = shared);
-    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs };
+    // MUT_WHEN, MUT_MIN, SERENA_ROLES, the suite machine's kinds and its control: the Presets editor's rows and preview.
+    return { rulesSuite, rulesMode, rulesFailFast, rulesTestStepOnly, rulesTestSkip, rulesTestStep, rulesMutation, OVERLAP, rulesSerena, rulesPushBatch, suiteSlots, suiteAgain: (c) => again(c, true), undoArgs,
+      MUT_WHEN, MUT_MIN, SERENA_ROLES, SUITE_KINDS: KINDS.map(([k, name]) => [k, name]), presetMachine, presetMachineBad };
   });
 })();

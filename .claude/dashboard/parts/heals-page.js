@@ -21,19 +21,15 @@
 //     batch card, the detail panel's Add to the <area> batch and a docs area's File docs sweep card open it.
 // A refresh updates the page in place (render): each row, area card, tile and chip stays the node it was.
 // What heals (kindOf): cleanup, already guarded and harm (a real bug) are the judge's kinds; a self-heals entry's way
-// of healing is read from the judge's reason (READS), "not read" when the reason names none. An entry with no date or
-// a project with no days shows "not read" for its days left and its age.
+// of healing is its heal (healof, conveyor/lib/heals.sh, gives it in the snapshot), "not read" when it is none of the
+// five ways (WAYS). An entry with no date or a project with no days shows "not read" for its days left and its age.
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, HARM_MAX = 10, DROP_MAX = 400, LATELY = 7, HARMED = 30;
   const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
   const NAMES = { harm: 'Real bug', ...Object.fromEntries(KINDS) };
-  // The ways a self-heals failure heals, as the judge's reason words them; the first that matches is the entry's.
-  const READS = [['wait', /\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\b/i],
-    ['again', /\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\b/i],
-    ['text', /\b(text|label|message|wording|says|shown|display(?:s|ed)?|polls?)\b/i],
-    ['extra', /\b(extra|wasted?|costs?|redundant|more work)\b/i],
-    ['docs', /\b(docs?|comments?|readme|guide)\b/i]];
+  // The five ways a self-heals failure heals: the first five kinds.
+  const WAYS = new Set(KINDS.slice(0, 5).map(([k]) => k));
   const SORTS = [['leaves', 'Leaves soonest'], ['newest', 'Newest'], ['seen', 'Seen most'], ['area', 'Area']];
   const NOT_READ = 'not read';
   const CARDS_DOC = 'https://github.com/pushprove-max/conveyor-belt/blob/main/docs/cards.md#harm-or-self-heals';
@@ -85,8 +81,7 @@
     if (e.effect === 'cleanup' || e.effect === 'harm') return e.effect;
     if (e.effect === 'already guarded') return 'guarded';
     if (e.effect !== null && e.effect !== undefined && e.effect !== 'self-heals') return null;
-    const hit = READS.find(([, re]) => re.test(String(e.why || '')));
-    return hit ? hit[0] : null;
+    return WAYS.has(e.heal) ? e.heal : null;
   };
   // An area label as a card names it: its group (the part before a slash, else the whole name) and its name, the
   // label's prefix ("area:") cut off.

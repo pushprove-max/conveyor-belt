@@ -87,6 +87,9 @@
       },
       "conveyor/tests/perfhost.test.sh": {
         "noCache": true
+      },
+      "conveyor/tests/willcheck.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5

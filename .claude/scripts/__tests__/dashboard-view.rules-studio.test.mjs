@@ -59,7 +59,8 @@ test('Rules views: each button shows its view in #grid[data-rules-view] and ?vie
     assert.equal(view(w), k, `${k}: #grid names it`);
     assert.equal(address(w, 'view'), k, `${k}: the address keeps it`);
     assert.deepEqual(Array.from(bar(w).querySelectorAll('[aria-pressed="true"]'), (b) => b.dataset.act), [`rules-view-${k}`]);
-    assert.deepEqual(shownPanels(w), id ? [`panel-${id}`] : [], `${k}: only its panel is left in`);
+    // All projects, the machine's own settings, stays above each view: a view that hid it hid the all-projects limit.
+    assert.deepEqual(shownPanels(w), ['panel-machine-all'].concat(id ? [`panel-${id}`] : []), `${k}: only its panel and All projects are left in`);
     if (k === 'setup') assert.equal(bar(w).querySelector('.rules-subnav-note').textContent, 'Conveyor is set up for this project. No new rule waits for review.');
     if (k === 'projects') assert.equal(panel(w, 'machine').dataset.collapsed, 'false', 'the Projects view opens it');
   }
@@ -84,15 +85,18 @@ test('Rules views: a change made on the Board redraws the counts at once', () =>
 });
 
 // Bug: the panels a view hides still took rows in the grid, so Model prices started below the empty rows of the
-// panels above it.
-test('Rules views: the layout places only the view\'s panel: Model prices starts on the first row', () => {
+// panels above it. All projects stays above each view, so the view's panel starts on the row under it.
+test('Rules views: the layout places only the view\'s panel: Model prices starts right under All projects', () => {
   const w = boot({ query: '?tab=rules&view=prices' });
   deliver(w, studio());
   frames(w);
-  assert.equal(panel(w, 'rules-prices').dataset.row, '0', `Model prices is on row 0, not below hidden panels: ${panel(w, 'rules-prices').style.gridRow}`);
+  // The first row under All projects: its grid row is "<start, from 1> / span <rows>".
+  const under = () => { const [, at, span] = /^(\d+) \/ span (\d+)$/.exec(panel(w, 'machine-all').style.gridRow); return String(Number(at) - 1 + Number(span)); };
+  assert.equal(panel(w, 'machine-all').dataset.row, '0', 'All projects is first');
+  assert.equal(panel(w, 'rules-prices').dataset.row, under(), `Model prices is right under All projects, not below hidden panels: ${panel(w, 'rules-prices').style.gridRow}`);
   viewBtn(w, 'rules').click();
   frames(w);
-  assert.equal(rulesP(w).dataset.row, '0', 'a view picked is laid out again, its panel first');
+  assert.equal(rulesP(w).dataset.row, under(), 'a view picked is laid out again, its panel first under All projects');
 });
 
 // Bug: a link or a reload with ?view= or ?rule= opened another view: ?rule= must open Rules at the rule's group, over a
@@ -264,6 +268,29 @@ test('Rules views: Set up later with Rules hidden in Customize shows Presets and
   assert.equal(view(w), 'presets');
   const head = panel(w, 'rules-presets').querySelector('.panel-title');
   assert.equal(w.document.activeElement, head, `the focus is on ${w.document.activeElement.id || w.document.activeElement.className}`);
+});
+
+// Bug: a tile or a view button whose panel is hidden in Customize showed an empty view and said nothing (Active preset
+// with Presets hidden; each group tile with Rules hidden). The bar must say the panel is hidden and where to show it.
+const notes = (w) => Array.from(bar(w).querySelectorAll('.rules-subnav-note'), (p) => p.textContent);
+test('Rules views: Active preset with Presets hidden in Customize says Presets is not on the page', () => {
+  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules-presets'] } } }) } });
+  deliver(w, studio());
+  assert.deepEqual(notes(w), [], 'the Rules view shows its panel: no note');
+  act(bar(w), 'rules-tile-preset').click();
+  assert.equal(view(w), 'presets');
+  assert.deepEqual(notes(w), ['Presets is not on the page. Use Customize to show it again.']);
+  viewBtn(w, 'prices').click();
+  assert.deepEqual(notes(w), [], 'a view whose panel shows has no note');
+});
+test('Rules views: each group tile with Rules hidden in Customize says Rules is not on the page', () => {
+  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules'] } } }) } });
+  deliver(w, studio());
+  for (const k of ['belt', 'models', 'landing', 'spend']) {
+    viewBtn(w, 'prices').click();
+    act(bar(w), `rules-tile-${k}`).click();
+    assert.deepEqual([view(w), notes(w)], ['rules', ['Rules is not on the page. Use Customize to show it again.']], `the ${k} tile`);
+  }
 });
 
 // Bug: text in the bar under 4.5:1 on its own ground in either theme: the bar, a count, the picked view, the search's

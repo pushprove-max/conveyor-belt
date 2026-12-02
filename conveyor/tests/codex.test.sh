@@ -506,6 +506,10 @@ t_codexjudgeschema() {
   jq -e '[.. | objects | select(.properties | type == "object") | .required == (.properties | keys_unsorted)] | all and length == 4' "$STUB/schema-seen" >/dev/null \
     && [ "$(jq -c '.properties.decisions.items.anyOf | map(.properties.cost.type)' "$STUB/schema-seen")" = '["string",["string","null"],["string","null"]]' ] \
     || fail "judgecall on Codex gave a schema where an object does not require each of its properties, or an optional cost may not be null: $(cat "$STUB/schema-seen" 2>&1)"
+  # Bug: an optional heal (an enum) was made nullable by type alone, so its enum still refused null and the judge had
+  # to name a heal for every ACCEPT and OUTSIDE, also one that is not self-heals.
+  [ "$(jq -c '.properties.decisions.items.anyOf | map(.properties.heal.enum // [] | index(null) != null)' "$STUB/schema-seen")" = '[true,false,true]' ] \
+    || fail "judgecall on Codex gave a schema whose optional heal does not allow null in its enum: $(cat "$STUB/schema-seen" 2>&1)"
   [ ! -e "$w.rv" ] || fail "judgecall on Codex left its schema folder $w.rv: $(ls -A "$w.rv")"
   [ "$(cat "$w.judge")" = $'F1 ACCEPT: harm: a real bug. Cost to every card: none\nF2 DECLINE: claim wrong: the line is not there\nF3 OUTSIDE: cleanup: older code' ] \
     || fail "judgecall on Codex, answered $CXDECISIONS, did not write the F<n> lines judged() reads: $(cat "$w.judge" 2>&1)"

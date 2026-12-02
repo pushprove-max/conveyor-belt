@@ -189,13 +189,13 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
   "declinedRest": [{"id": "dba9876543210", "time": "'"$TODAY_ISO"'T07:10:00Z", "card": "c0-6", "issue": 6, "finding": "[P2] a.txt:1 wrong word", "by": "code", "why": "follow-up of a follow-up", "repo": "sample", "built": 90},
     {"id": "d0000000000dd", "time": "'"$TODAY_ISO"'T08:50:00Z", "card": "c3-801", "issue": 801, "finding": "[P3] d.txt:4 a word", "by": "judge", "why": "taste", "repo": "sample", "dismissed": {"time": "'"$TODAY_ISO"'T09:00:00Z", "by": "Board user owner"}}],
   "selfheals": {"entries": [{"id": "h0123456789ab", "time": "'"$TODAY_ISO"'T08:30:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:engine",
-    "finding": "[P2] a.sh:3 a slow poll", "why": "the next turn picks it up", "effect": "self-heals", "from": "review", "seen": "'"$TODAY_ISO"'T08:45:00Z", "sightings": 2,
+    "finding": "[P2] a.sh:3 a slow poll", "why": "the next turn picks it up", "effect": "self-heals", "heal": "again", "from": "review", "seen": "'"$TODAY_ISO"'T08:45:00Z", "sightings": 2,
     "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 812}}],
     "dropped": [{"id": "h0000000000dd", "time": "2026-10-01T00:00:00Z", "card": "c3-700", "issue": 700, "repo": "sample", "area": "area:engine",
       "finding": "[P2] a.sh:9 an old wait", "why": "a longer wait", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-01T00:00:00Z", "why": "expired"}}],
     "areas": [{"area": "area:engine", "count": 1}], "sorted": {"time": "'"$TODAY_ISO"'T07:00:00Z", "ended": "'"$TODAY_ISO"'T07:01:00Z", "items": 2, "moved": 1},
     "docs": {"entries": [{"id": "d0123456789ab", "time": "'"$TODAY_ISO"'T08:40:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:board",
-      "finding": "[P3] docs/board.md:9 omits the docs list", "why": "the page omits it", "effect": "docs drift", "from": "review"}], "areas": [{"area": "area:board", "count": 1}]}},
+      "finding": "[P3] docs/board.md:9 omits the docs list", "why": "the page omits it", "effect": "docs drift", "heal": "docs", "from": "review"}], "areas": [{"area": "area:board", "count": 1}]}},
   "landedCount": 1, "landedUsd": 41.5,
   "landed": [{"card": "c'"$TODAY"'T080000-7", "issue": 7, "title": "Landed one", "step": "landed", "time": "'"$TODAY_ISO"'T08:30:00Z", "usd": 2.5, "reviews": 2, "followups": [31], "sha": "abc", "pushed": true, "start": "'"$TODAY_ISO"'T07:00:00Z", "totalSec": 2400}],
   "pushedCards": [{"card": "c0-6", "issue": 6, "time": "'"$(date -u -d yesterday +%F)"'T23:00:00Z", "day": "'"$(date +%F)"'"},
@@ -326,6 +326,10 @@ q '.panels.declined.data.heals | map(.dropped | map([.id, .url, .finding, .dropp
 q '.panels.declined.data.heals | map(.docs | [.areas, (.entries | map([.id, .url, .area, .finding, .effect]))]) == [[[{area: "area:board", count: 1}],
   [["d0123456789ab", "'"$PU"'/801", "area:board", "[P3] docs/board.md:9 omits the docs list", "docs drift"]]]]' \
   "the docs list of the record that has one, with its areas and its entries"
+# Bug (issue 2583) it catches: the part left out each entry's heal (healof, conveyor/lib/heals.sh), so the Self-heals
+# page, whose kind is that heal, showed every entry as kind not read.
+q '.panels.declined.data.heals | map([(.entries | map([.id, .heal])), (.docs.entries | map([.id, .heal]))]) == [[[["h0123456789ab", "again"]], [["d0123456789ab", "docs"]]]]' \
+  "each self-heals and docs list entry with its heal"
 # Metrics' tiles and charts: each record's 7 days before, its days and today's slots, as its snapshot gives them.
 q '.panels.metrics.data.records | map([.repo, .prev, .days, .slots]) == [["sample", {cards: 2, landed: 1}, [{day: "2026-11-09", landed: 1, blocked: 0}], [{hour: 9, slots: 1.5, cap: 3}]], ["widgetshop", null, null, null]]' \
   "metrics carries each record's 7 days before, its days and its slots by hour; a record without them has null"
@@ -585,6 +589,27 @@ answer "$(jq -c '.health.loop = false' <<<"$P")" "$P_URL" 1794000000 "$C" "$C_UR
 run
 q '.panels.machine.data.state == "stopped"' "no project's loop running: the machine is stopped"
 q '.panels.belt3d.data.deck.state == "stopped"' "Belt 3D's deck: no loop running is stopped"
+# Bug it catches: a host file with no dayUsd read as a limit (null, or a number the head would show).
+q '.panels.machine.data.dayUsd == 0' "no all-projects daily limit set: the machine part's dayUsd is 0 (off)"
+# The all-projects daily dollar limit (the host file's dayUsd, as health.machine names it): the machine part carries
+# it, and while the machine runs and a project says that limit paused its picks, the machine's state says so (the
+# machine head's chip and line). Bug it catches: the head with no limit to show, or Running over a machine the limit holds.
+MD='{"cap": 10, "paused": false, "dayUsd": 800}'
+answer "$(with_machine "$MD" "$(jq -c '.health.state = "paused by all-projects daily limit"' <<<"$P")")" "$P_URL" 1794000000 "$(with_machine "$MD" "$C3")" "$C_URL" 0
+run
+q '.panels.machine.data | [.state, .dayUsd, (.projects | map(.state))] == ["paused by all-projects daily limit", 800, ["paused by all-projects daily limit", "running"]]' \
+  "a project paused by the all-projects daily limit: the machine says so and carries the limit; each project's state stays its own"
+# The live feed holds the first project's older snapshot (its limit $500, paused by it) and the second's newer one,
+# read after the limit was raised to $800 (or turned off). Bug it catches: the head pairing the old pause with the
+# limit in force, or showing the first snapshot's old limit (or Off) over one newly set.
+answer "$(with_machine '{"cap": 10, "paused": false, "dayUsd": 500}' "$(jq -c --arg t "$(ago 120)" '.health.time = $t | .health.state = "paused by all-projects daily limit"' <<<"$P")")" "$P_URL" 1794000000 \
+  "$(with_machine "$MD" "$C3")" "$C_URL" 0
+run
+q '.panels.machine.data | [.state, .dayUsd] == ["running", 800]' "snapshots of two limits: the newest one's limit, and no pause from the older one"
+answer "$(with_machine '{"cap": 10, "paused": false, "dayUsd": 500}' "$(jq -c --arg t "$(ago 120)" '.health.time = $t | .health.state = "paused by all-projects daily limit"' <<<"$P")")" "$P_URL" 1794000000 \
+  "$(with_machine '{"cap": 10, "paused": false}' "$C3")" "$C_URL" 0
+run
+q '.panels.machine.data | [.state, .dayUsd] == ["running", 0]' "the limit turned off since the older snapshot: Off, and no pause from that snapshot"
 # Metrics side by side: each project's 7 days, then the machine's. Its time to land is the median over both
 # projects' landed cards (100, 300, 500: 300), never the mean of the two medians (200, 500: 350); a blocked card
 # has none.

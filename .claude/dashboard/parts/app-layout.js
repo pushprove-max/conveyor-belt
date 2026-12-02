@@ -45,9 +45,12 @@
       const next = d.order.slice(i + 1).find((x) => order.includes(x));
       order.splice(next === undefined ? order.length : order.indexOf(next), 0, id);
     });
+    // A panel added since the last visit goes last; one whose order is below 0 (placed above every other panel of its
+    // tab: All projects on Rules) goes first.
+    const added = d.order.filter((id) => !order.includes(id)), top = (id) => modules.get(id).order < 0;
     const lens = s.lengths && typeof s.lengths === 'object' ? s.lengths : {};
     return {
-      order: order.concat(d.order.filter((id) => !order.includes(id))),  // a panel added since the last visit goes last
+      order: added.filter(top).concat(order, added.filter((id) => !top(id))),
       // A width the panel cannot take is its default.
       sizes: Object.fromEntries(d.order.map((id) => [id, s.sizes && widthsOf(id).includes(s.sizes[id]) ? s.sizes[id] : d.sizes[id]])),
       lengths: Object.fromEntries(d.order.filter((id) => lengthOk(lens[id])).map((id) => [id, lens[id]])),

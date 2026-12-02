@@ -334,6 +334,31 @@ landingprs() { # [seconds to wait for gh, default 60]
     && jq -ce 'arrays | map(select(.head.repo.full_name != null and .head.repo.full_name == .base.repo.full_name) | {number, url: .html_url})' <<<"$out" 2>/dev/null \
     || { echo "$out"; return 1; }
 }
+# <text>: the landing pull request's text (landpr()) as it is posted. In a public pack, each line of card report text
+# the privacy check flags is left out: gh_write would post nothing, and every push would stop at the pull request
+# while the line stays in it (#2591). The card records keep the line whole. Each line is checked as gh_write checks
+# the text: the <cards> and <state> folders so named, its string escapes decoded too (PRIVROW), the host's terms file.
+# A card's heading line keeps its issue number, with "(no title)" for its title; any other line is made
+# "  - (left out: the privacy check flags this line)". The first two lines (the title and the fixed line below it)
+# are never changed: gh_write refuses a hit there, as before. A private pack's text is printed whole. Fails, with
+# why, when the check could not be made.
+prtext() { # <text>
+  local mode terms t a hits
+  packget privacy.mode mode || { echo "the pack's privacy.mode could not be read"; return 1; }
+  [ "$mode" = public ] || { printf '%s\n' "$1"; return 0; }
+  terms=$(termsfile)
+  [ -n "$terms" ] || ! termsnamed || { echo "the host file's terms file cannot be read"; return 1; }
+  a=${1//"$CARDS"/<cards>}; a=${a//"${STATE%/*}"/<state>}
+  t=$(mktemp) || { echo "no temporary file for the check"; return 1; }
+  jq -Rr "$PRIVROW"' row' <<<"$a" > "$t" && hits=$(privhit "$t" "$terms") || { rm -f "$t"; echo "the privacy check failed"; return 1; }
+  rm -f "$t"
+  jq -Rrs --arg h "$hits" '[$h | split("\n")[] | select(. != "") | split(" ")[0] | tonumber] as $x
+    | split("\n") | to_entries
+    | map(if .key < 2 or (.key + 1 | IN($x[]) | not) then .value
+          elif .value | startswith("## ") then (.value | capture("^(?<p>## (#[0-9]+ )?)").p) + "(no title)"
+          else "  - (left out: the privacy check flags this line)" end)
+    | join("\n")' < <(printf '%s' "$1")
+}
 # The one pull request of Land as pr, from LANDING into the pack's branch: the open one is updated, and with none open
 # (the first push, or the first after it was merged) one is opened. Its body is written whole at each push: every card
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
@@ -375,6 +400,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
                | . as $f | "  - `\($f)`\([$r[] | .ranCases | objects | .[$f] | arrays | .[] | strings] | unique
                  | if . == [] then "" else ": " + join(", ") end)") end), "")' --args "${@%% *}") \
     || { echo "the pull request's body could not be made from the card records"; return 1; }
+  text=$(prtext "$text") || { echo "the pull request's text could not be checked for privacy: $text"; return 1; }
   if [ "$n" = 0 ]; then
     out=$(gh_write pr create --base "$BRANCH" --head "$LANDING" --title "${text%%$'\n'*}" --body "${text#*$'\n'}" 2>&1) && url=$(tail -n 1 <<<"$out") && n=${url##*/pull/} && [[ $n =~ ^[1-9][0-9]*$ ]] \
       || { echo "the pull request could not be opened: ${out:0:600}"; return 1; }

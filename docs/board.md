@@ -76,6 +76,9 @@ see a thing and act on it there. Rules holds each thing that you set once.
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
 line. **Cost today** and **Needs you** always show. The machine head shows "N of M cards building now".
+When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
+today, every project, of $800.00 all-projects limit", and **Cost today** shows "of $800.00" after its figure. On a
+phone, the folded machine line ends "$412.30 of $800.00 today".
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it.
 
@@ -108,6 +111,12 @@ the note under **Pause all projects** say what the button does, at each width.
     tab, or wait for midnight." When some of today's steps have an estimated price, the line shows no spend, because
     the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
+    When today's spend of every project reaches 90% of the all-projects daily limit, the machine head shows the chip
+    **Paused by the all-projects daily limit**, the link **Raise or turn off the limit**, which opens
+    [All projects](#all-projects), and the line "Paused: today's spend of every project, $720.40, reached 90% of the
+    $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or
+    until you raise or turn off the limit on the Rules tab." **Cost today** shows its "of $800.00" in the warning
+    colour. Each project and Foreman that this limit pauses shows the same chip on its row of **Projects and Foremen**.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
@@ -152,6 +161,23 @@ the note under **Pause all projects** say what the button does, at each width.
     period. The dollars of the origins add up to the period's spend.
     `conveyor.sh snapshot` gives them as `byOrigin` under `metrics.rates.h24` and `metrics.rates.d7`.
     `conveyor.sh history` gives them as `metrics.origins`.
+  - **Metrics** data also gives the spend of the cards that ended blocked or shut in the 7 days, as `blockedSpend`. A
+    card's spend is the dollars of all its own steps: build, review, fix and the failed session that its blocked line
+    names. An earlier card of the same issue is not counted again. The cards are grouped by why they blocked:
+    `owner-shut` (you shut the card), `askfile` (the session asked you a question, or asked one that the engine
+    refused), `cli-crash` (a session failed or the model API refused it), `timeout` (a timeout, or a build, review or
+    judge session that stalled two times), `no-change`, `process-gone` (its process was gone, stopped or stuck) or
+    `other` (also a review that gave NO-GO with no finding to fix). A blocked card that you shut later counts as
+    `owner-shut`. A blocked card whose issue was closed counts under why it blocked. Each group has `blocked` (the cards that are still blocked or shut) and `retried` (the cards that
+    `retry` took again), each with `cards`, `usd` and `leftOut` (the steps with no price).
+  - **Metrics** data also gives `splitOutcome`: the spend of the 7 days after a split check kept an issue whole
+    (`kept`) or split it (`split`). A card counts under the last check of its issue before the card started, or under
+    its own check, so a later check changes only the cards after it. Each has `cards` (the checked cards and the
+    later cards of the same issue, also the cards of `retry`), `children` (the slice cards of the split, also their
+    `retry` cards, or the cards of the issues that it filed), `parentUsd` (the spend of those checked and later
+    cards), `childUsd` (the spend of the slice cards), `usd` (both) and `leftOut`.
+    `conveyor.sh snapshot` gives `blockedSpend` and `splitOutcome` under `metrics`, and `conveyor.sh history` gives
+    them as `metrics.blockedSpend` and `metrics.splitOutcome`.
   - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
@@ -232,7 +258,8 @@ the note under **Pause all projects** say what the button does, at each width.
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-- **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
+- **Rules**: **All projects** first, above each view ([All projects](#all-projects)), then the panels **Presets**,
+  **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
@@ -748,7 +775,26 @@ projects, the bar is not shown, and the tab shows all its panels with the projec
 Under the view buttons, a summary strip shows five tiles: **Active preset**, **Belt & lanes**, **Models & AI**,
 **Landing & push** and **Spend & limits**. Each tile shows a value in force: the preset and how many rules differ from
 it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
-show the Presets view. Click another tile to show the Rules view at that group.
+show the Presets view. Click another tile to show the Rules view at that group. When the panel of a view is hidden in
+**Customize**, a line under the bar says so and tells you to use **Customize** to show it again.
+
+### All projects
+
+**All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows above each
+view of the bar. It has three rows:
+
+- **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
+  When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
+  Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
+  spend, with a mark at the 90% point, and a line under it: "Today $412.30 of $800.00 (52%). The pause comes at
+  $720.00." The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
+  with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
+  build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
+- **Each project's own limit**: each project, its spend today and its own daily limit (the rule `dayusd`), or Off. You
+  set a project's own limit on its Rules panel. Whichever limit is reached first pauses.
+- **Where it is kept**: the host file of the build machine (`dayUsd`). Another machine keeps its own limit.
+
+### The Rules panel
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the
@@ -1122,31 +1168,43 @@ works. The buttons **Save its
 rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
-the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. A row shows the name,
-the kind, one line on what the preset does, its changes against the rules now (**Same as now** when it has none) and
-the projects on this machine that use it. Click a row to pick the preset. A long list scrolls in its place.
+the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. Each preset is a card.
+A card shows the name, a **Built-in** or **Saved** chip, an **Active** chip when this project uses the preset, all of
+the description, and up to 4 chips that sum up the rules of the preset, for example "2 cards", "Start: Held", "Target:
+PR" or "$20/card". It also shows the changes of the preset against the rules now (**Same as now** when it has none)
+and **Used by**: the projects on this machine that use it. Click a card to pick the preset. A long list scrolls in its
+place.
 
-The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
+The preset that you picked is on the right. In a wide window, it stays in view while you scroll the cards. A table
+shows each rule that the preset changes, under the same 7 groups as the Rules tab, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
-reason. When the preset has fewer lanes than this project, the Lanes row names each lane with kinds that **Apply**
-removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
+reason. For **Release suite runs on**, the Board asks the host if **Apply** changes it. Until the host answers, the row
+says so and **Apply** does not count it. When the preset has fewer lanes than this project, the **Lanes** row names each
+lane with kinds that **Apply** removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is.
+**Apply** writes the changes to this project. Nothing
 changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
 what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins
 or leaves the Board, the **Also apply to** box is clear again. **Edit** opens your preset in the editor. A built-in preset has **Duplicate to edit**, which opens a copy. **Export**
-downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. **Used by** names
-the projects that use the preset.
+downloads the preset file, and **Copy the command** copies the `conveyor.sh preset apply` command. The file can name
+an account and the machine of the release suite: read it before you share it. **Used by** names the projects that use
+the preset.
 
 **Presets on this machine**, under the list, shows each project on this machine and the preset that it uses. A project
 with no preset shows **Custom rules**. Choose a preset in the menu of a project and press **Change preset**. This
 applies all of that preset to that project, as **Apply** does, with its own **Undo**.
 
-In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
+The editor opens on the right, in place of the preset that you picked, and shows the rules under the same 7 groups. In the editor, each rule shows its name and what it does, as on the Rules tab, with its own control and an **In preset** box. A line under the name shows the preset that it is
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
-A preset can hold settings that have no row in the editor, for example the lanes or an account. A line names them, and
-a save keeps them as they are.
+When **Release suite runs on** is a Linux box over ssh, the save buttons stay off until you type an **ssh target** and
+a folder in **Folder there**. **Namespace Devbox** starts from the devbox of this project, with the **Size** and **Use**
+menus of the Rules tab. When this project has no devbox, set one on the Rules tab first. **Lanes**, **Never build**,
+**Project daily dollar limit** and the accounts have the same controls as on the Rules tab. These controls change
+the preset, not the project. The preset keeps only the lanes that the editor shows for its **Cards at once**. A
+**Fix seat** or **Test fix seat** with the **Default** CLI can name a model alone. A preset can hold settings that have
+no row in the editor. A line names them, and a save keeps them as they are.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets.
@@ -2270,8 +2328,10 @@ keep. An entry whose card has not landed or closed is not in that number. Each c
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
-The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the Board reads the kind from
-the judge's reason. A reason that names no kind, or an entry with no date, shows "not read".
+The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the kind comes from the entry's
+way of healing: Waits longer, Runs again, Text fixes itself, Extra work only or Docs or comment. When the entry names no way,
+Conveyor finds the way from the words of the judge's reason. The kind shows "not read" only when the entry names no way and no
+words of its reason match. An entry with no date shows "not read" for its days left and its age.
 
 ## Accounts
 

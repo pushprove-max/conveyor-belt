@@ -20,13 +20,16 @@
 #   listed only when its path is a named file. They are read from the card records, the retried records (recs(),
 #   olds(), lib/records.sh, through the state store) and the archive's files of the window's months (archsince()),
 #   under a shared lock on $STATE.checked.lock, the one the archive run (archwrite(), lib/archive.sh) and a retry
-#   (moveout(), lib/issues.sh) move lines under, so a move never falls between two of the reads; newest first, each
+#   (moveout(), lib/issues.sh) move lines under, so a move never falls between two of the reads, and freed before the
+#   records are filtered; given times, willcheck() prints first a line of JSON with the seconds it waited for that
+#   lock (willcheckLockSec) and the seconds of the reads and the filter after it (willcheckSec), each one only when
+#   1 s or more, which willsplit() takes off and willtimed() puts on the build or fix step line; newest first, each
 #   once, as `file:line` and its first sentence. A fix session's own review findings
 #   (numbered() lines, lib/donewhen.sh) come first, all of them, whatever file they name; WILLCHECK_TOP counts the
 #   others only.
 # The findings keep the section under WILLCHECK_MAX characters: a finding that does not fit is left out, with the ones
 # after it. The findings part is left out when no finding is listed; with no item and no finding, willcheck() prints
-# nothing. REVIEWT and AREAJQ (repopath, lib/areas.sh) come from lib/prompts.sh, which the loader sources before this
+# no section: nothing, or, given times, its times line alone. REVIEWT and AREAJQ (repopath, lib/areas.sh) come from lib/prompts.sh, which the loader sources before this
 # file.
 . "${BASH_SOURCE[0]%/*}/slices.sh" || return 1 # SPLITSIZE
 . "${BASH_SOURCE[0]%/*}/limitcut.sh" || return 1 # LIMITCUT, which a LIMIT CONFLICT finding is read through
@@ -40,8 +43,8 @@ reviewrule() { # <start>
   awk -v p="$1" 'index($0, "- " p) == 1 { r = substr($0, 3); if (p ~ /:$/) r = substr(r, length(p) + 2); on = 1; next }
     on && /^  [^ ]/ { r = r " " substr($0, 3); next } on { exit } END { if (r == "") exit 1; print r }' <<<"$REVIEWT"
 }
-willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>]
-  local x r k s own rules='{}' l now m names files
+willcheck() { # <card> <issue json> [<numbered() lines of the review a fix session fixes>] [times]
+  local x r k s own rules='{}' l now m names files t0 t1 t2 out
   x=$(jq -c --arg area "${AREA:-}" "$SPLITSIZE"' | .doneWhen' <<<"$2") || return 1
   names=$(jq -c '[.title, .body | strings | scan("[A-Za-z0-9_./-]+") | sub("\\.+$"; "") | ltrimstr("./") | select(test("[./]"))] | unique' <<<"$2") || return 1
   files=$(git -C "$MAIN" ls-files) || { echo "willcheck: the files main tracks could not be listed" >&2; return 1; }
@@ -54,9 +57,14 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     rules=$(jq -c --arg k "$k" --arg r "$r" '. + {($k): $r}' <<<"$rules")
   done
   now=${CONVEYOR_NOW:-$(date +%s)}; m=$(jq -rn --argjson t "$now" --argjson d "$WILLCHECK_DAYS" '$t - $d * 86400 | strftime("%Y-%m")') || return 1
-  l=$( ( flock -s 5 || exit 1; archsince cards "$m" && echo && archsince retried "$m" && echo && olds && echo && recs ) 5>>"$STATE.checked.lock" 2>/dev/null) \
+  # The lock is held only for the reads: its subshell ends, and frees it, before the filter below runs. Its first line
+  # is the clock as the lock was taken, so the wait for the lock (t0 to t1) and the scan (t1 to t2) are timed apart.
+  t0=${EPOCHREALTIME//[!0-9]/}
+  l=$( ( flock -s 5 || exit 1; echo "${EPOCHREALTIME//[!0-9]/}"; archsince cards "$m" && echo && archsince retried "$m" && echo && olds && echo && recs ) 5>>"$STATE.checked.lock" 2>/dev/null) \
     || { echo "willcheck: the card records could not be read" >&2; return 1; }
-  jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson rules "$rules" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
+  t1=${l%%$'\n'*}; [[ $l == *$'\n'* ]] && l=${l#*$'\n'} || l=''
+  [[ $t1 =~ ^[0-9]+$ ]] || { echo "willcheck: the card records' read gave no lock clock" >&2; return 1; }
+  out=$(jq -rRn --argjson dw "$x" --argjson names "$names" --argjson own "$own" --argjson rules "$rules" --arg c "${CARDS:-}" --arg head "$WILLCHECK_HEAD" \
     --argjson now "$now" --argjson days "$WILLCHECK_DAYS" --argjson top "$WILLCHECK_TOP" --argjson max "$WILLCHECK_MAX" \
     "$AREAJQ$LIMITCUT"'
     def kind: if test("\\btests?\\b"; "i") then "test" elif test("\\b(docs?|readme|comments?)\\b|docs/"; "i") then "docs" else "behaviour" end;
@@ -89,5 +97,23 @@ willcheck() { # <card> <issue json> [<numbered() lines of the review a fix sessi
     | (reduce $found[] as $f ({n: ($used + 1 + ($fh | length)), l: [], full: false};
         if .full or .n + 1 + ($f | length) >= $max then .full = true else .n += 1 + ($f | length) | .l += [$f] end) | .l) as $fl
     | if $dw == [] and $fl == [] then empty
-      else $fixed + (if $fl == [] then [] else [$fh] + $fl end) | join("\n") end' <<<"$l"
+      else $fixed + (if $fl == [] then [] else [$fh] + $fl end) | join("\n") end' <<<"$l") || return 1
+  t2=${EPOCHREALTIME//[!0-9]/}
+  [ "${4:-}" != times ] || jq -cn --argjson w "$((t1 - t0))" --argjson s "$((t2 - t1))" \
+    '{willcheckLockSec: $w, willcheckSec: $s} | map_values(select(. >= 1000000) | (. / 1000 | round) / 1000)' || return 1
+  [ -z "$out" ] || printf '%s\n' "$out"
+}
+# Parts the output of willcheck() with times, held in the variable named <section>: its first line, the times, goes to
+# the variable named <times>, and <section> keeps the section (empty when willcheck() gave none).
+willsplit() { # <section variable> <times variable>
+  local -n wsec=$1 wtim=$2
+  wtim=${wsec%%$'\n'*}; wsec=${wsec#"$wtim"}; wsec=${wsec#$'\n'}
+}
+# <the session's fields> with willcheckLockSec and willcheckSec of <times> (the times line of willcheck(): each kept
+# only as a number; none when <times> is not one JSON object), for the build or fix step line (cardbuild(), cardfix(),
+# lib/card.sh). <the session's fields> as they are when they are not one JSON object.
+willtimed() { # <times> <the session's fields>
+  local w
+  w=$(jq -ce 'objects | with_entries(select((.key | IN("willcheckLockSec", "willcheckSec")) and (.value | type) == "number"))' <<<"$1" 2>/dev/null) || w='{}'
+  jq -c --argjson w "$w" '. + $w' <<<"$2" 2>/dev/null || printf '%s\n' "$2"
 }
