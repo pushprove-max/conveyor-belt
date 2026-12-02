@@ -753,7 +753,8 @@ one control, and the value in force is the selected part.
    shape sets each lane shown, so a lane that had kinds before the Board read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude use reaches this percent. The use now is beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
-   it. If the number is above the machine's test slots, the row says the suite runs at the slots
+   it. A **Run full test suite** or **Push landed** run holds at most this many test slots, its test files and their
+   test cases together. If the number is above the machine's test slots, the row says the suite runs at the slots
    ([Releases](releases.md#a-release-from-the-board)). On a devbox or a Linux box, the row says the suite machine's
    slots cap it. **Release suite mode** is how a release runs its test files when its press asks no other: **One by
    one** (the default) or **In parallel**. **Release suite runs on** is the machine a release's full suite runs on: **This machine** (the

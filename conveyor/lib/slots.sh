@@ -120,18 +120,40 @@ slot_pool() {
 # one of the checkout the run is started in; with none that can be read, the cap is 2. SLOT_LIB, this file's folder
 # as a full path, is read as the file is sourced: a case's keeper defines these functions again from a copy of them
 # (tests/lib.sh run_case), where BASH_SOURCE names no file of the engine's.
+# A run with a slot budget of its own (CONVEYOR_TEST_BUDGET, <permits>:<tag>:<pool folder>; the Board's full test run,
+# fullrun() in lib/fulltest.sh, with the control record's suiteAtOnce less its home slot) takes its permits the same
+# way, from $SLOT_DIR/budget/<tag>, in place of a session's: its files and their case workers then hold at most its home
+# slot and <permits> slots of the pool at once. A run on another pool (a test's own, named by CONVEYOR_TEST_POOL) is
+# not held to it. Any other value of it is refused, and no test takes a slot.
 SLOT_LIB=.; [[ ${BASH_SOURCE[0]} != */* ]] || SLOT_LIB=${BASH_SOURCE[0]%/*}; [[ $SLOT_LIB == /* ]] || SLOT_LIB=$PWD/$SLOT_LIB
 slot_session() {
   local n i
   SLOT_CAP=''; SLOT_CAPN=0; SLOT_CAPFD=''
-  [ -n "${CONVEYOR_CARD:-}" ] || return 0
-  n=$(bash "$SLOT_LIB/pack.sh" get tunables.sessionTestSlots 2>/dev/null) && [[ $n =~ ^[1-9][0-9]{0,5}$ ]] || n=2
-  SLOT_CAP=$SLOT_DIR/session/${CONVEYOR_CARD//[!A-Za-z0-9._-]/_}
-  mkdir -p "$SLOT_CAP" || { echo "conveyor: the session's test slot permits folder $SLOT_CAP cannot be made: no test can take a slot" >&2; return 1; }
+  if [ -n "${CONVEYOR_TEST_BUDGET+set}" ] && { [[ $CONVEYOR_TEST_BUDGET =~ ^(0|[1-9][0-9]{0,5}):([A-Za-z0-9._-]+):(/.*)$ ]] \
+      || { echo "conveyor: CONVEYOR_TEST_BUDGET is '$CONVEYOR_TEST_BUDGET', not <permits>:<tag>:<pool folder> (a whole number, then letters, digits, dots, dashes or underscores, then a full path): no test can take a slot" >&2; return 1; }; } \
+    && [ "${BASH_REMATCH[3]}" = "$SLOT_DIR" ]; then
+    n=${BASH_REMATCH[1]} SLOT_CAP=$SLOT_DIR/budget/${BASH_REMATCH[2]}
+  elif [ -n "${CONVEYOR_CARD:-}" ]; then
+    n=$(bash "$SLOT_LIB/pack.sh" get tunables.sessionTestSlots 2>/dev/null) && [[ $n =~ ^[1-9][0-9]{0,5}$ ]] || n=2
+    SLOT_CAP=$SLOT_DIR/session/${CONVEYOR_CARD//[!A-Za-z0-9._-]/_}
+  else return 0; fi
+  mkdir -p "$SLOT_CAP" || { echo "conveyor: the run's test slot permits folder $SLOT_CAP cannot be made: no test can take a slot" >&2; return 1; }
   for ((i = 1; i <= n; i++)); do
-    [ -e "$SLOT_CAP/$i" ] || : >> "$SLOT_CAP/$i" || { echo "conveyor: the session's test slot permit $SLOT_CAP/$i cannot be made: no test can take a slot" >&2; return 1; }
+    [ -e "$SLOT_CAP/$i" ] || : >> "$SLOT_CAP/$i" || { echo "conveyor: the run's test slot permit $SLOT_CAP/$i cannot be made: no test can take a slot" >&2; return 1; }
   done
   SLOT_CAPN=$n
+}
+
+# Prints a run's slot budget, the value of CONVEYOR_TEST_BUDGET (slot_session) for the run to export in its own process,
+# so no other run gets it: <slots>, the run's slots in all, less its home slot; the tag, cut to letters, digits, dots,
+# dashes and underscores; and the pool's folder, read with no budget, so a test that makes a pool of its own
+# (.conveyor/test-full-pool.test.sh) is not held to it. Prints why and fails when <slots> is not a whole number of 1
+# or more, or the pool cannot be read.
+slot_budget() { # <slots> <tag>
+  local sd
+  [[ $1 =~ ^[1-9][0-9]{0,5}$ ]] || { echo "the run's slot count '$1' is not a whole number of 1 or more"; return 1; }
+  sd=$(unset CONVEYOR_TEST_BUDGET; slot_pool 2>&1 && printf '\n%s' "$SLOT_DIR") || { printf '%s' "$sd"; return 1; }
+  printf '%s' "$(($1 - 1)):${2//[!A-Za-z0-9._-]/_}:${sd##*$'\n'}"
 }
 
 # Takes a permit of the session's (slot_session) that is free now: SLOT_CAPFD is the descriptor that holds it, which

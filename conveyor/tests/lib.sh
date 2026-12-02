@@ -30,9 +30,9 @@ export CONVEYOR_HERE_DIR=$SRC CONVEYOR_HERE_HEAD
 # its own), and runs its tests on that slot, taking none: never waiting for one of the machine's slots.
 . "$SRC/lib/slots.sh"; slot_pool || exit 1
 export CONVEYOR_TEST_POOL=$SLOT_N:$SLOT_DIR
-# A run kept to one slot (CONVEYOR_TEST_ONESLOT) keeps this runner's cases on its slot (slot_pool read it): the loops
-# the cases run take slots as any other run does.
-unset CONVEYOR_TEST_ONESLOT
+# A run kept to one slot (CONVEYOR_TEST_ONESLOT) keeps this runner's cases on its slot, and a full run's budget (CONVEYOR_TEST_BUDGET) to its
+# permits (slot_pool read both): the loops the cases run, on pools of their own too, take slots as any other run does.
+unset CONVEYOR_TEST_ONESLOT CONVEYOR_TEST_BUDGET
 # The test slots' Zygotes, where the pack's test.shellAccel is on (zygcall.sh): a case's fx_in and Zygote-safe loop
 # commands run in a fork of its slot's.
 . "$SRC/tests/zygcall.sh"

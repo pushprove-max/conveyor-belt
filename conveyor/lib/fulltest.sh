@@ -319,7 +319,7 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     return
   fi
   out=$({ git worktree remove --force "$wt" 2>/dev/null; rm -rf "$wt" "$wt".*; git worktree prune
-    git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null) && out=$(slot_pool 2>&1) || {
+    git worktree add -q --detach "$wt" "$sha" && deps "$wt"; } 2>&1 < /dev/null) && { out=$(slot_budget "$(ctl | jq '.suiteAtOnce | numbers | floor' 2>/dev/null)" "fulltest-$REPO") && export CONVEYOR_TEST_BUDGET=$out; } && out=$(slot_pool 2>&1) || {
     git worktree remove --force "$wt" 2>/dev/null
     fullline "$(jq -cn --arg s "$sha" --argjson p "$([ "$how" = push ] && echo true || echo false)" --arg r "nothing was tested: ${out:0:600}" \
       '{kind: "run", push: $p, sha: $s, state: "error", reason: $r, exit: null, cases: [], pushed: null}')"
