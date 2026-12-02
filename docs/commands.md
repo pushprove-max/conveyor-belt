@@ -521,7 +521,12 @@ Reading the belt:
   writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
   wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
-  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder.
+  loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
+  an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side
+  error), `wake` (a wake came after the turn read the issues), `stale` (a pick found the loop's code stale), `judged`
+  (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
+  or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
+  a different reason, for example a pause or a limit) or `nopick` (the turn made no pick).
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.

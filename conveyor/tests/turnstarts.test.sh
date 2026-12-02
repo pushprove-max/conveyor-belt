@@ -11,6 +11,12 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/deps.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/turnstarts.sh"
+# turnline: the commands that give turnpicks() a turn of its own, as run() does (turnmark open before, the turn's line in
+# TURNLOG after); turnend: the end of each line written, in order (issue 2566: why the turn's picks stopped).
+turnline='eval "$(declare -f turnpicks | sed "1s/^turnpicks /realturnpicks /")"
+  turnpicks() { local r; turnmark open; realturnpicks; r=$?; turnlog; return $r; }
+'
+turnend() { jq -r '.end' "$ST/turns.jsonl" 2>/dev/null | tr '\n' ' '; }
 
 # Bug (issue 1874): a turn started one card at most, so with slots free and issues queued the loop filled one slot a
 # turn, about 87 s apart. Bug (issue 1888): a turn then stopped after 3 starts, and about half the
@@ -24,12 +30,18 @@ t_turnstarts() {
   [ "$(st 'select(.step == "picked" and .issue != 1) | .issue' | tr '\n' ' ')" = "2 3 4 5 6 7 " ] || fail "the picked lines are not those of #2 to #7: $(st 'select(.step == "picked") | .issue' | tr '\n' ' ')"
 }
 # Bug (issue 1888): with the limit of 3 starts a turn gone, the cap alone must end the turn. With a cap of 4, #1 in
-# flight and #2 to #6 queued, one turn starts #2, #3 and #4 and no more: the belt is then at the cap.
+# flight and #2 to #6 queued, one turn starts #2, #3 and #4 and no more: the belt is then at the cap. Bug (issue 2566):
+# the turn line did not say why the picks stopped (end full), and a turn after it with no pick must not keep that end
+# (end nopick): a second turn opens and ends with no pick.
 t_turnfillcap() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh' 'Change f() in f.sh')" 4
-  turnrun
+  turnrun "$turnline"'
+    eval "$(declare -f turnpicks | sed "1s/^turnpicks /onepicks /")"
+    turnpicks() { local r; onepicks; r=$?; turnmark open; turnlog; return $r; }
+'
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 4 " ] \
     || fail "one turn with a cap of 4, #1 in flight and #2 to #6 queued did not start #2, #3 and #4 alone: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "full nopick " ] || fail "the turn that filled the cap of 4, then a turn with no pick, did not write end full, then end nopick: ends $(turnend)"
   [ "$(st 'select(.step == "picked" and (.issue == 5 or .issue == 6)) | .issue' | tr '\n' ' ')" = "" ] || fail "#5 or #6 was picked past the cap of 4: $(st 'select(.step == "picked") | .issue' | tr '\n' ' ')"
 }
 # Bug (issue 1888): with no limit of 3 starts, only the cap read again after each start holds a long turn to a
@@ -84,15 +96,17 @@ t_turnsamefile() {
 # next turn at once, which restarts on the new code as a stale pick did before. The code goes stale as the first pick
 # returns, before turnpicks() asks for the next one. Bug (issue 2565): that stop holds only while the restart is not
 # due by its rule (turndue() leaves due empty): here a loop from an install whose pinned commit's install is not there
-# yet. A turn that picked on past such a stale answer would start a card on code the loop may not pick on.
+# yet. A turn that picked on past such a stale answer would start a card on code the loop may not pick on. Bug (issue
+# 2566): the turn line did not say the picks stopped there (end stale).
 t_turnstale() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh')"
-  turnrun 'stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s 0123456789012345678901234567890123456789; }; installed() { return 1; }
+  turnrun "$turnline"'stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s 0123456789012345678901234567890123456789; }; installed() { return 1; }
     eval "$(declare -f turndue | sed "1s/^turndue /realturndue /")"; turndue() { realturndue; echo "due [$due]" >> "$T/$CASE/picks"; }
     eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
     turnpick() { local r; echo pick >> "$T/$CASE/picks"; realturnpick; r=$?; : > "$T/$CASE/stale"; return $r; }'
   grep -qx 'status 2' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] && [ "$(tr '\n' ' ' < "$T/$CASE/picks")" = "pick pick due [] " ] \
     || fail "a turn that found the code stale after its first start, with no install of the pinned commit (due left empty), did not stop there with status 2: started $(started), picks and due: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "stale " ] || fail "the turn that stopped on a stale pick did not write one turn line with end stale: ends $(turnend)"
 }
 # Bug (issue 2565): engine code that landed in the checkout of a `serve` loop run from it (FOLLOW) during a turn made
 # the turn's next pick answer stale and end the turn; the next turn then set due and picked on the same stale code
@@ -145,15 +159,17 @@ t_turnfresh() {
 # after it. A wake after the turn began its issue read ends the fill; one from before (nudged, run()'s URG trap, counts
 # the wakes) does not, as the issues the turn read already show it, even in the same second. Here a wake comes in the
 # second of the read, before it, and another as the turn reads the records (stdbkeeps) after its second pick, the last
-# step before a pick: #2 and #3 start, #4 and #5 do not.
+# step before a pick: #2 and #3 start, #4 and #5 do not. Bug (issue 2566): the turn line did not say a wake stopped
+# the picks (end wake).
 t_turnnudged() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh' 'Change e() in e.sh')"
-  turnrun 'SECONDS=100 nudged=100 tnkeeps=0
+  turnrun "$turnline"'SECONDS=100 nudged=100 tnkeeps=0
     eval "$(declare -f stdbkeeps | sed "1s/^stdbkeeps /realstdbkeeps /")"
     eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"; turnpick() { echo pick >> "$T/$CASE/picks"; realturnpick; }
     stdbkeeps() { realstdbkeeps; tnkeeps=$((tnkeeps + 1)); [ "$tnkeeps" != 3 ] || nudged=$((nudged + 1)); }'
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && [ "$(wc -l < "$T/$CASE/picks")" = 2 ] \
     || fail "a turn woken in the second of its issue read, before it, and again as it read the records after its second pick did not start #2 and #3 and stop: started $(started), $(wc -l < "$T/$CASE/picks" 2>&1) picks; $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "wake " ] || fail "the turn that a wake stopped after its second pick did not write one turn line with end wake: ends $(turnend)"
 }
 # Bug (issue 2095 review): run()'s URG trap must count each wake (nudged), as turnpicks() compares the count with the
 # one at the turn's issue read (ISSUESWOKE). A trap that set nudged=1 ended a fill at the first wake alone: a turn that
@@ -307,13 +323,15 @@ furun() { # [<commands>]
 }
 # Bug (issue 1874, review): a later pick of the turn passed over the hold of an API-side error (apifresh()), which
 # only turnask() read: a session that met a 429 after the first start, and wrote APIERR, did not stop the turn taking
-# more issues during the outage. The error is written as the first pick returns: the turn starts no more.
+# more issues during the outage. The error is written as the first pick returns: the turn starts no more. Bug (issue
+# 2566): the turn line did not say the error stopped the picks (end api).
 t_turnapierr() {
   turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh')"
-  turnrun 'eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+  turnrun "$turnline"'eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
     turnpick() { local r; realturnpick; r=$?; echo $(($(date +%s) + 600)) > "$APIERR"; return $r; }'
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 " ] \
     || fail "a turn whose session wrote a fresh API-side error after its first start started other than #2 alone: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "api " ] || fail "the turn held by a fresh API-side error after its first start did not write one turn line with end api: ends $(turnend)"
 }
 # Bug (issue 1874): a pick with the lanes read the queue twice under the records' lock (upnext(): once for lanequeue(),
 # once for its own pick), 5 to 7 s each on a busy belt. A stub of upread(), upnext()'s reading of the queue, logs each
@@ -355,13 +373,15 @@ t_turnoneplan() {
 }
 # Bug it catches: after a card with no GitHub issue started, a pick with no next card at all (no such card, no issue
 # queued) still ran the same-file check. Cap 3 (room for 2), #1 in flight, one ready follow-up and no queued issue:
-# the turn checks once, starts the follow-up, and ends with no second check.
+# the turn checks once, starts the follow-up, and ends with no second check. Bug (issue 2566): the turn line did not
+# say the queue had no next card (end empty).
 t_turnnonenext() {
   turnsetup "$(turnissues 'Change a() in a.sh')" 3
   turnnoissue 1
-  turnrun "$turncount"
+  turnrun "$turnline$turncount"
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 " ] \
     || fail "one turn with room for 2, one ready follow-up and no queued issue did not check once and start the follow-up alone: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(turnend)" = "empty " ] || fail "the turn whose queue had nothing after its one follow-up did not write one turn line with end empty: ends $(turnend)"
 }
 # Bug it catches: the same-file check's `Depends on` line, written during the turn, changed the open issues the pick
 # was given, so the next pick threw the turn's plan away and planned again. The lanes of t_turnfollowuplanes with #2
@@ -425,6 +445,36 @@ t_turnrelplan() {
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 check 0 check 2 " ] \
     || fail "a release-run turn with room for 3, 2 ready cards with no GitHub issue and #2 queued did not check before each start: started $(started); $(cat "$T/$CASE/run.out")"
   [ "$(plans)" = 3 ] || fail "a release-run turn that started 3 cards made $(plans) plans, not one a pick: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches (issue 2566, review): a turn whose first pick found nothing ready (the regular pick's empty answer,
+# with no card with no GitHub issue before it) wrote end none, so empty queues went uncounted. #1 in flight, no issue
+# queued: the turn starts nothing, and its line ends empty.
+t_turnendfirstempty() {
+  turnsetup "$(turnissues 'Change a() in a.sh')" 3
+  turnrun "$turnline"
+  grep -qx 'status 1' "$T/$CASE/run.out" && [ ! -s "$T/$CASE/started" ] && [ "$(turnend)" = "empty " ] \
+    || fail "a turn with room for 2 and no queued issue did not write one turn line with end empty: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches (issue 2566, review): a turn whose same-file check left no judged issue to start (OVLN 0) wrote end
+# none. #2 changes the file of #1, in flight; the check gives #2 `Depends on: #1`, so the turn starts nothing and its
+# line ends judged.
+t_turnendjudged() {
+  turnsetup "$(turnissues 'Change f() in x.sh' 'Change f() in x.sh too')" 3
+  ghedits
+  export CONVEYOR_OVERLAP_CMD='cat > /dev/null; echo "#2 DEPENDS #1: x.sh"'
+  turnrun "$turnline"
+  grep -qx 'status 1' "$T/$CASE/run.out" && [ ! -s "$T/$CASE/started" ] && [ "$(turnend)" = "judged " ] \
+    || fail "a turn whose same-file check gave its one queued issue a dependency did not write one turn line with end judged: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches (issue 2566, review): a pick that said nothing for another reason than an empty queue (here a pause,
+# as the day's spend limit pauses: pick() returns with no card) was logged empty with #2 ready. The real pick under a
+# pause, #2 queued: the turn starts nothing, and its line ends none.
+t_turnendnone() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 3
+  loop control pause > /dev/null || fail "control pause was refused"
+  turnrun "$turnline"
+  grep -qx 'status 1' "$T/$CASE/run.out" && [ ! -s "$T/$CASE/started" ] && [ "$(turnend)" = "none " ] \
+    || fail "a paused turn with #2 ready did not write one turn line with end none: started $(started), ends $(turnend); $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: a pick of the now list (NOWONLY) committed on the plan a regular pick of the turn kept (PICKTURN),
 # not on its own reads, or put its plan in that one's place. #3 in now; in one turn's folder, as turnpick() makes the

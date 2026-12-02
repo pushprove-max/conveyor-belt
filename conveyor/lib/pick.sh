@@ -554,7 +554,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
     if n=$(NOWCARDS=${NOWONLY:+$(nowof "$c")} testpick "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
   fi
   [ -n "${u+x}" ] || u=$(upnext "$issues" "${1:-}" | jq -r --arg w "${NOWONLY:+$c}" '($w | if . == "" then null else fromjson.now end) as $w | .[] | select($w == null or (.number | IN($w[]))) | "\(.number) \(.again)"') || return 1
-  [ -z "${NOISSUE:-}" ] || { ! ghmissed || { echo again; return 0; }; while read -r m; do [ -n "$m" ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]]; } && { echo issue; break; }; done <<<"$u"; return 0; } # a pick of a card with no GitHub issue only (NOISSUE, turnpick(), lib/run.sh: its next one after such a card) takes no issue of the queue: it says issue when one is next (a free lane takes it), else nothing
+  [ -z "${NOISSUE:-}" ] || { ! ghmissed || { echo again; return 0; }; while read -r m; do [ -n "$m" ] && { [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]]; } && { echo issue; break; }; done <<<"$u"; [ -z "${PICKEMPTY:-}" ] || [ -n "${u//[[:space:]]/}" ] || echo empty; return 0; } # a pick of a card with no GitHub issue only (NOISSUE, turnpick(), lib/run.sh: its next one after such a card) takes no issue of the queue: it says issue when one is next (a free lane takes it), else nothing (empty when PICKEMPTY asks and no issue is ready at all, below)
   # The first issue whose fields for its picked line read as JSON: one that does not is named in the log and skipped,
   # and the next one is taken on this same pick, so it holds back no other ready issue. With the lanes, an issue no free
   # lane starts is passed over, and the line names the issue's kind and its lane (LANEOF); in the slot beyond the cap, why (BEYOND: control now).
@@ -571,8 +571,8 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing
   if [ -z "$n" ]; then
     [ -z "$RUNNING" ] || slotturn "$RUNNING" # nothing to pick: no card of it waits for a slot
-    [ -n "$ONLY" ] && upnext "$issues" "${1:-}" all | jq -e --arg nb "$NOBENEFIT" 'any(.[]; (.rule == null or .rule == $nb) and (.stuck | not) and (.hold or .waits != [] or .before or .rule == $nb))' >/dev/null && echo wait
-    return 0
+    { [ -n "$ONLY" ] && upnext "$issues" "${1:-}" all | jq -e --arg nb "$NOBENEFIT" 'any(.[]; (.rule == null or .rule == $nb) and (.stuck | not) and (.hold or .waits != [] or .before or .rule == $nb))' >/dev/null && echo wait; } \
+      || [ -z "${PICKEMPTY:-}" ] || [ -n "${u//[[:space:]]/}" ] || echo empty; return 0 # PICKEMPTY (turnpick(), lib/run.sh): say empty when no card or issue is ready at all; every other stop that picks nothing says nothing
   fi
   again=${n#* }; n=${n% *}
   # A card id is its second, its project and its issue. One retried within the second its blocked card was picked in waits for
@@ -614,20 +614,20 @@ drypick() { # <open issues file> <state folder>
 # slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again, but only when no other such card comes first: OVLTURN again, turnpick(); so does the start of the last issue it judged). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it. The picks share one plan (PICKTURN, pick(), lib/pickplan.sh), but in a turn that began while a release run was under way (relunder()), where each plans its own and the check runs again after each card with no GitHub issue.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale and the loop may not pick on it (no more picks this turn; the loop restarts once its restart is due: due and new, turnopen() and turncount(), lib/run.sh). A pick that finds it stale while due is empty (engine code landed after the turn began) works out due as the next turn would (turnpicked(), turndue()): set (the next turn would pick on the same stale code), it picks again at once and the turn goes on (#2565); still empty (not a `serve`, a release run under way, the pinned install not there), the turn ends.
-# No pick after the first is made once a wake came after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read; checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads the issues again
+# No pick after the first is made once a wake came after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read; checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads the issues again. Why the picks stopped goes in TURNEND, the turn line's end (turnlog(), lib/turns.sh): full (the cap), api (apifresh), wake (nudged), stale (status 2), else turnpick()'s TURNWHY (empty, judged or none).
+# shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh, PICKTURN by pick() in lib/pickplan.sh, TURNEND by turnlog() in lib/turns.sh
 turnpicks() {
-  # shellcheck disable=SC2034 # OVLTURN is read and set by turnpick() in lib/run.sh, PICKTURN by pick() in lib/pickplan.sh
   local r s k OVLTURN=open OVLN='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
   turnpicked; r=$?; s=$r
   while [ "$r" = 0 ]; do
     building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
     k=$(ctl 2>/dev/null | jq -r --argjson d "$CAP0" '.cap // $d' 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
-    [ "$building" -lt "$cap" ] && ! apifresh || break
-    stdbkeeps; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || break
+    [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; ! apifresh || { TURNEND=api; break; }
+    stdbkeeps; [ "${nudged:-}" = "${ISSUESWOKE:-}" ] || { TURNEND=wake; break; }
     turnpicked; r=$?; [ "$r" != 2 ] || s=2
   done
-  [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
+  case $r in 1) TURNEND=${TURNWHY:-none} ;; 2) TURNEND=stale ;; esac; [ -z "$PICKTURN" ] || rm -rf "$PICKTURN"; return "$s"
 }
 turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || return "$r"; turndue; [ -n "$due" ] || return 2; turnpick; } # one pick of turnpicks(), above
 

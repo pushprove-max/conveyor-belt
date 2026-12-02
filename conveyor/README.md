@@ -3045,8 +3045,14 @@ step's cache writes are of that one cache time. A cause with no tokens costs 0. 
 when the step wrote at both cache times, when its model has no price or when more than one model ran the step. A sum
 for a cause is null when one of its costs is null.
 
-Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked}`. `time` is the
-start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `parts`
+Each turn of the loop adds one line to `turns.jsonl` in the state folder: `{time, sec, parts, picked, end}`. `time` is the
+start of the turn, `sec` is its length in seconds, and `picked` is the number of cards that the turn started. `end`
+tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side error), `wake` (a wake
+came after the turn read the issues), `stale` (a pick found the loop's code stale), `judged` (the same-file check
+lets no more issues start in this turn: the issues it judged have started or got a dependency, or you released a new
+text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for a different reason,
+for example a pause or a limit) or
+`nopick` (the turn made no pick). `parts`
 gives the seconds of each part of the turn: `open`, `ended`, `side`, `count`, `ask`, `restart`, `picks`, `overlap`
 (the same-file check, not in `picks`) and `wait`. A part that the turn did not get to is 0.
 `conveyor.sh history turns --last <n>` prints the median and the p90 seconds of each part over the last `<n>` turns.
