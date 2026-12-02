@@ -324,5 +324,141 @@ class Audit(unittest.TestCase):
                 self.assertEqual(A.main(argv), 1)
 
 
+def advice(d, names, files=None, tst=None, poolon=False):
+    """pooladvice() on the checkout <d> with the test files <names> (written, empty) and the files {name: text}
+    <files>."""
+    for f in names:
+        write(os.path.join(d, f), '')
+    for f, text in (files or {}).items():
+        write(os.path.join(d, f), text)
+    rows = [{'file': f, 'runner': A.runner(f)} for f in names]
+    return A.pooladvice(d, rows, tst or {}, poolon)
+
+
+# The issue's cutoff, 20 files, written here as a number and not read from A.POOLMIN: a POOLMIN changed to 19 or 21
+# fails test_builtin_toggle or test_no_toggle.
+NODE = [f'web/f{i}.test.mjs' for i in range(20)]
+PY = [f'tests/test_{i}.py' for i in range(20)]
+NODEPKG = {'package.json': '{}'}
+# A Python package that names no pytest: lib/filerun.sh still runs its test files with pytest.
+PYPKG = {'pyproject.toml': '[project]\nname = "x"\n'}
+
+
+class PoolAdvice(unittest.TestCase):
+    def test_cmdkind(self):
+        # Bug caught: a command read as a runner it is not (bun, a plain python script, a wrapper script) and given
+        # advice that does not fit it, or a runner's own command (a full path, flags before the runner) not known.
+        cases = (([], None), (['npx'], None), (['bun', 'test', './a.test.js'], None), (['python3', 'a.py'], None),
+                 (['bash', 'run-one.sh'], None), (['node', 'a.test.mjs'], None),
+                 (['/usr/bin/node', '--max-old-space-size=4096', '--test'], 'node'),
+                 (['pytest', '--tb=native'], 'pytest'), (['python3', '-m', 'pytest'], 'pytest'),
+                 (['npx', '--no', 'vitest', 'run'], 'vitest'), (['npx', 'jest'], 'jest'),
+                 (['go', 'test', '-count=1', './p'], 'go'), (['cargo', 'test', '--test', 'a'], 'rust'))
+        for words, kind in cases:
+            self.assertEqual(A.cmdkind(words), kind, words)
+
+    def test_builtin_toggle(self):
+        # Bug caught: a node:test or pytest suite of POOLMIN files, with no test.poolCommand, not given the built-in
+        # worker as a toggle, or given a command whose path is no worker of the plugin.
+        with tempfile.TemporaryDirectory() as d:
+            node = advice(d, NODE, files=NODEPKG)
+            py = advice(d, PY, files=PYPKG)
+        for got, run, exe, worker in ((node, 'node', 'node', 'conveyor_node_worker.mjs'),
+                                      (py, 'python', 'python3', 'conveyor_pytest_worker.py')):
+            self.assertEqual((got['runner'], got['files'], got['card']), (run, 20, None))
+            self.assertEqual(got['toggle']['setting'], 'test.poolCommand')
+            argv = A.shlex.split(got['toggle']['value'])
+            self.assertEqual((argv[0], os.path.basename(argv[1])), (exe, worker))
+            self.assertTrue(os.path.isfile(argv[1]), argv[1])
+            # spparse() (lib/suiteplan.sh) keeps no toggle field with a |.
+            self.assertNotIn('|', got['toggle']['reason'] + got['toggle']['value'])
+
+    def test_no_toggle(self):
+        # Bug caught: a pool toggle given where it cannot work or is not needed: 19 files, one below the cutoff, a
+        # test.poolCommand already on, a suite of two runners (one pool command runs every file), a node file the
+        # worker refuses (.test.ts), a Python suite a card cannot run (no pyproject.toml or other package file), a Bun
+        # project (filerun.sh runs bun test).
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(advice(d, NODE[1:], files=NODEPKG))
+            self.assertIsNone(advice(d, NODE, poolon=True))
+            self.assertIsNone(advice(d, NODE + ['t/a.test.sh']))
+            self.assertIsNone(advice(d, NODE[1:] + ['web/x.test.ts']))
+            self.assertIsNone(advice(d, PY))
+            self.assertIsNone(advice(d, []))
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(advice(d, NODE, files={**NODEPKG, 'bun.lock': ''}))
+
+    def test_card_runner(self):
+        # Bug caught: advice for a runner other than the one a card runs the files with. A plain pyproject.toml in a
+        # sub-folder (lib/filerun.sh runs pytest there) given no toggle; the pack's test.fileCommand of node --test
+        # given a Jest card because package.json names Jest; a test.fileCommand of pytest with no package file given
+        # nothing; a test.fileCommand of no known runner, or one that does not parse, or of pytest for .sh files,
+        # given advice.
+        # E9: the test.fileCommand that `conveyor.sh setup` writes for case progress (environment values before the
+        # runner, npm test running a package.json script) read as no runner. E10: the built-in worker, which runs each
+        # file from the checkout, given to files a card runs from their own package (lib/filerun.sh) or after a `cd`.
+        cases = (([f'svc/tests/test_{i}.py' for i in range(20)], {'svc/pyproject.toml': '[project]\nname = "s"\n'}, {},
+                  None),
+                 (NODE, {'web/package.json': '{}'}, {}, None),
+                 (PY, {'svc/pytest.ini': ''}, {'fileCommand': 'cd svc && pytest'}, None),
+                 (NODE, {'package.json': json.dumps({'scripts': {'test': 'node --test'}})},
+                  {'fileCommand': 'NODE_OPTIONS="${NODE_OPTIONS:-} --test-reporter=spec" npm test'}, 'node'),
+                 (PY, {}, {'fileCommand': 'PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -p conveyor_pytest" '
+                                          'PYTHONPATH="$PWD/.conveyor/reporters${PYTHONPATH:+:$PYTHONPATH}" pytest -q'},
+                  'python'),
+                 ([f'p/f{i}_test.go' for i in range(20)], {}, {'fileCommand': 'env GOFLAGS=-count=1 go test'}, 'go'),
+                 (PY, {}, {'fileCommand': 'python3 -m pytest'}, 'python'),
+                 (NODE, {'package.json': json.dumps({'dependencies': {'jest': '1'}})}, {'fileCommand': 'node --test'},
+                  'node'),
+                 (NODE, {}, {'fileCommand': 'npx jest'}, 'jest'),
+                 (NODE, NODEPKG, {'fileCommand': 'bash scripts/run-one.sh'}, None),
+                 ([f't/f{i}.test.sh' for i in range(20)], {}, {'fileCommand': 'python3 -m pytest'}, None),
+                 (NODE, NODEPKG, {'fileCommand': "node --test '"}, None))
+        for names, files, tst, run in cases:
+            with tempfile.TemporaryDirectory() as d:
+                got = advice(d, names, files=files, tst=tst)
+            self.assertEqual(got and got['runner'], run, f'{names[0]} with {files} and {tst}')
+
+    def test_tailored_cards(self):
+        # Bug caught: a Vitest or Jest suite given the node:test worker (which runs neither), also when only the
+        # nested package that holds the files names it (as lib/filerun.sh reads it), or a Go or Rust suite given no
+        # advice: each gets its own card, and no toggle.
+        ui = [f'packages/ui/src/f{i}.test.ts' for i in range(20)]
+        cases = (('vitest', NODE, {'package.json': json.dumps({'devDependencies': {'vitest': '1'}})}),
+                 ('vitest', ui, {**NODEPKG, 'packages/ui/package.json': json.dumps({'devDependencies': {'vitest': '1'}})}),
+                 ('jest', NODE, {'package.json': json.dumps({'dependencies': {'jest': '1'}})}),
+                 ('jest', ui, {**NODEPKG, 'packages/ui/package.json': json.dumps({'dependencies': {'jest': '1'}})}),
+                 ('go', [f'p/f{i}_test.go' for i in range(20)], {'go.mod': 'module example.com/x\n'}),
+                 ('rust', [f'tests/f{i}.rs' for i in range(20)], {'Cargo.toml': '[package]\nname = "x"\n'}))
+        for kind, names, files in cases:
+            with tempfile.TemporaryDirectory() as d:
+                got = advice(d, names, files=files)
+            self.assertEqual((got['runner'], got['toggle'], got['card']['title']), (kind, None, A.POOLCARDS[kind][0]),
+                             f'{kind}: {names[0]} with {files}')
+            self.assertIn('20 test files', got['card']['text'])
+
+    def test_odd_packages(self):
+        # Odd data: a package.json that is no object names no framework (node:test, so the toggle); two folders whose
+        # packages name different runners get no advice, as one pool command would run both.
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(advice(d, NODE, files={'package.json': '[1]'})['runner'], 'node')
+        with tempfile.TemporaryDirectory() as d:
+            names = [f'a/f{i}.test.js' for i in range(10)] + [f'b/f{i}.test.js' for i in range(10)]
+            self.assertIsNone(advice(d, names, files={**NODEPKG, 'b/package.json': json.dumps({'dependencies': {'jest': '1'}})}))
+
+    def test_audit_gives_it(self):
+        # Bug caught: the facts with no poolAdvice, or advice given with the pack's test.poolCommand set.
+        with tempfile.TemporaryDirectory() as d:
+            for f in PY:
+                write(os.path.join(d, f), 'def test_a():\n    pass\n')
+            write(os.path.join(d, 'pyproject.toml'), PYPKG['pyproject.toml'])
+            os.makedirs(os.path.join(d, 'state'))
+            got = A.audit(d, os.path.join(d, 'state'), os.path.join(d, 'host.json'), 10, MACHINE, PY, CONTROL)
+            self.assertEqual(got['poolAdvice']['runner'], 'python')
+            write(os.path.join(d, '.conveyor', 'project.json'), json.dumps({'test': {'poolCommand': 'pool'}}))
+            got = A.audit(d, os.path.join(d, 'state'), os.path.join(d, 'host.json'), 10, MACHINE, PY, CONTROL)
+            self.assertIsNone(got['poolAdvice'])
+
+
 if __name__ == '__main__':
     unittest.main()

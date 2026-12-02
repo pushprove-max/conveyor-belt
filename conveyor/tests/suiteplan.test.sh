@@ -50,13 +50,49 @@ t_spparse() {
     || fail "a card of $d/two.txt with two Done-when headings was not skipped with issueform()'s reason, naming both lines: $out"
 }
 
+# Bugs caught: the built-in worker pool toggle of the facts (the record's poolAdvice.toggle, tools/suiteaudit.py) lost
+# when the session's text leaves it out, so the plan has no toggle to switch it on; a second test.poolCommand toggle
+# kept beside the session's own; a toggle of another shape (a field with a |, no reason) or of a setting that is no
+# accelerator of the record kept. Read as tarun() reads a session's text at its end (spparse()).
+t_spadvice() {
+  local d=$T/$CASE out rec bad
+  mkdir -p "$d" || fail "no case folder"
+  rec='{"accelerators": {"test.poolCommand": {"on": false}}, "poolAdvice": {"runner": "python", "files": 20, "card": null,
+    "toggle": {"setting": "test.poolCommand", "value": "python3 /x/conveyor_pytest_worker.py", "reason": "20 pytest files"}}}'
+  printf '%s\n' 'No toggle here.' > "$d/none.txt"
+  printf '%s\n' 'TOGGLE: test.poolCommand | python3 /x/conveyor_pytest_worker.py -q | its own' > "$d/own.txt"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/none.txt" "$rec" | jq -c .toggles)
+  [ "$out" = '[{"setting":"test.poolCommand","value":"python3 /x/conveyor_pytest_worker.py","reason":"20 pytest files"}]' ] \
+    || fail "the plan of $d/none.txt with record $rec does not keep the facts' pool toggle: $out"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/own.txt" "$rec" | jq -c '[.toggles[].value]')
+  [ "$out" = '["python3 /x/conveyor_pytest_worker.py -q"]' ] || fail "the plan of $d/own.txt with record $rec is not the session's one pool toggle: $out"
+  for bad in '.poolAdvice.toggle.value = "a | b"' 'del(.poolAdvice.toggle.reason)' '.poolAdvice.toggle = "x"' '.accelerators = {}' 'del(.poolAdvice)'; do
+    out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/none.txt" "$(jq -c "$bad" <<<"$rec")" | jq -c .toggles)
+    [ "$out" = '[]' ] || fail "the plan of $d/none.txt with the record changed by $bad kept a toggle: $out"
+  done
+  # Bug caught: a card of the facts (tools/suiteaudit.py poolcard()), given as a CARD block as the prompt asks, left
+  # out of the plan for no `## Done when` item, so a Vitest, Jest, Go or Rust suite gets no card.
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import suiteaudit as A
+for k in A.POOLCARDS:
+    c = A.poolcard(k, 20); print("CARD: " + c["title"] + "\nWAVE: 1\nDEPENDS: none\nSAVES: 10\n" + c["text"] + "\nEND CARD")' \
+    "$SRC/tools" > "$d/cards.txt" || fail "the cards of tools/suiteaudit.py POOLCARDS could not be written"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/cards.txt" "$rec" | jq -c '[(.cards | length), .skipped]')
+  [ "$out" = '[4,[]]' ] || fail "the plan of $d/cards.txt (the 4 cards of POOLCARDS) does not keep each card: $out"
+}
+
 # Bugs caught: a suite plan started with no Tests seat, or on a target that is no number of minutes; a session not
 # given the facts, the 5 slowest files and the smallest 1-case file; a plan lost in the session's text instead of kept
 # in its record; a snapshot with no tests.suitePlan. It runs the real session in the background, as a judge's, and
 # waits for its record to end (wait_until): what is checked is the record and prompt the queued runner writes.
 t_spsession() {
-  tasetup; local id out f
-  jq -cn '{time: "2026-11-03T00:00:00Z", how: "full", sha: "", files: {"tests/x.test.sh": {result: "ok", sec: 50, cpu: 45.5}}}' > "$ST/suiteruns.jsonl"
+  tasetup; local id out f i
+  # A suite of 20 node:test files that a card runs with node --test (test.fileCommand), as main's whole suite, so that
+  # the real facts give the built-in worker's toggle (tools/suiteaudit.py pooladvice()) and the finished plan must keep it.
+  mkdir -p "$R/web" && echo '{}' > "$R/web/package.json" || fail "no web package"
+  for i in $(seq 0 19); do echo "import test from 'node:test'; test('a', () => {});" > "$R/web/f$i.test.mjs"; done
+  git -C "$R" rm -q tests/x.test.sh a.test.sh && git -C "$R" add web && git -C "$R" commit -qm 'node:test files' || fail "the node:test files could not be committed"
+  tune '.test.fileCommand = "node --test"' || fail "the pack's test.fileCommand could not be set"
+  jq -cn '{time: "2026-11-03T00:00:00Z", how: "full", sha: "", files: {"web/f0.test.mjs": {result: "ok", sec: 50, cpu: 45.5}}}' > "$ST/suiteruns.jsonl"
   out=$(loop testaction suite-plan 2>&1); [ $? = 2 ] && grep -q 'no Tests seat is set' <<<"$out" || fail "testaction suite-plan with no Tests seat was not refused, saying why: $out"
   [ ! -d "$ST/testactions" ] || fail "testaction suite-plan with no Tests seat made a record: $(ls "$ST/testactions")"
   loop control tests claude m-tests high > /dev/null || fail "control tests was refused"
@@ -68,20 +104,26 @@ t_spsession() {
   : > "$STUB/ta-go"
   id=$(loop testaction suite-plan --target 7 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "testaction suite-plan --target 7 did not start: $id"
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the suite plan $id did not end done"
-  [ "$(tarec "$id" '[.action, .file, .target, .model, (.accelerators | has("testTmpfs")), .toggles, ([.cards[] | [.n, .wave, .depends]]), .skipped] | tojson')" \
-    = '["suite-plan",null,7,"m-tests",true,[{"setting":"testTmpfs","value":"on","reason":"the files write to disk"}],[[1,1,[]],[2,2,[1]]],[]]' ] \
+  [ "$(tarec "$id" '[.action, .file, .target, .model, (.accelerators | has("testTmpfs")), .toggles[0], ([.cards[] | [.n, .wave, .depends]]), .skipped] | tojson')" \
+    = '["suite-plan",null,7,"m-tests",true,{"setting":"testTmpfs","value":"on","reason":"the files write to disk"},[[1,1,[]],[2,2,[1]]],[]]' ] \
     || fail "the record of the suite plan does not hold its target, accelerators, toggle and cards in waves: $(cat "$ST/testactions/$id.json")"
   f=$ST/testactions/$id.facts
+  # Bug caught: the facts' built-in worker toggle (poolAdvice.toggle) not in the finished plan when the session's text
+  # gives no test.poolCommand toggle: the facts' advice dropped or nulled on its way to the record spparse() reads.
+  [ "$(jq -r '.poolAdvice.runner' "$f")" = node ] || fail "the facts $f of 20 node:test files give no node pool advice: $(jq -c .poolAdvice "$f")"
+  [ "$(tarec "$id" '.toggles[1:] | tojson')" = "$(jq -c '[.poolAdvice.toggle]' "$f")" ] \
+    || fail "the plan of the suite plan does not keep the poolAdvice toggle of $f: $(cat "$ST/testactions/$id.json")"
   out=$(cat "$STUB"/ta-prompt.*)
-  grep -qF 'Target: 7 minutes.' <<<"$out" && grep -qF "$(jq -c '.slowest[0]' "$f")" <<<"$out" && grep -qF '"file":"tests/x.test.sh"' <<<"$out" \
+  grep -qF 'Target: 7 minutes.' <<<"$out" && grep -qF "$(jq -c '.slowest[0]' "$f")" <<<"$out" && grep -qF '"file":"web/f0.test.mjs"' <<<"$out" \
     && grep -qF "The smallest file of one case: $(jq -r 'if .floor == null then "none" else .floor | tojson end' "$f")" <<<"$out" \
+    && grep -qF "The worker pool to recommend: $(jq -r 'if .poolAdvice == null then "none" else .poolAdvice | tojson end' "$f")" <<<"$out" \
     && [[ $out == *"The facts of the suite:"$'\n'"$(jq -c . "$f")"* ]] && grep -qF 'TOGGLE: <setting> | <value> | <one-line reason>' <<<"$out" && grep -qF 'END CARD' <<<"$out" \
-    || fail "the prompt does not give the target, the slowest files, the smallest 1-case file, the facts of $f and the plan's form: $out"
+    || fail "the prompt does not give the target, the slowest files, the smallest 1-case file, the worker pool to recommend, the facts of $f and the plan's form: $out"
   # The newest plan that ended done: not an older done one, nor a newer one that failed with no plan.
   jq -cn '{id: "0000000000a1", action: "suite-plan", file: null, start: "2020-01-01T00:00:00Z", state: "done", target: 3, toggles: [], cards: []}' > "$ST/testactions/0000000000a1.json"
   jq -cn '{id: "0000000000a2", action: "suite-plan", file: null, start: "2099-01-01T00:00:00Z", state: "failed", target: 4}' > "$ST/testactions/0000000000a2.json"
   out=$(loop snapshot --fresh | jq -c --arg id "$id" '.tests.suitePlan | [.id == $id, .target, (.accelerators | has("testTmpfs")), (.toggles | length), [.cards[].title]]')
-  [ "$out" = '[true,7,true,1,["Share one fixture","Pool the runner"]]' ] || fail "the snapshot's tests.suitePlan is not the plan $id: $out"
+  [ "$out" = '[true,7,true,2,["Share one fixture","Pool the runner"]]' ] || fail "the snapshot's tests.suitePlan is not the plan $id: $out"
 }
 
 # A suite plan that ended done, as tarun() keeps it: card 1 (wave 2) needs card 2, card 3 (wave 3) needs cards 1 and 2,

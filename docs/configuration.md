@@ -288,6 +288,23 @@ still runs that `conftest.py` for each file, but its imports are already done. O
 the module globals that one file sets do not go to the next file. On macOS, each file runs in the worker itself, and
 the worker removes the modules of your checkout that the file imported.
 
+For `node:test`, Conveyor has a worker of this kind too: `conveyor/tools/reporters/conveyor_node_worker.mjs` in the
+plugin. Set `test.poolCommand` to `node <its path>`. The worker runs each file in a process of its own, so the globals
+and the failures of one file do not go to the next file. It runs only files whose names end in `.test.mjs` or
+`.test.js`. Any other file fails, and its output names the file.
+
+A suite plan (`conveyor.sh testaction suite-plan`, [commands.md](commands.md)) gives the matching worker as a toggle
+of `test.poolCommand`. It does this when `test.poolCommand` is not set and a card runs 20 or more test files of one
+language with one runner: `node --test` for files that all end in `.test.mjs` or `.test.js`, or pytest. The runner is
+the one a card uses: `test.fileCommand` when you set it, else the runner of the file's language from its package
+(above). For a suite that a card runs with Vitest, Jest, `go test` or `cargo test`, the plan gives a card to write in
+place of the toggle. The card keeps each test file where a card can still run it, and it has a `## Done when`
+section, so you can file it from the plan. A suite of more than one runner gets neither, because the workers of
+`test.poolCommand` run every file of a card. A suite on any other runner, such as Bun or a script of your own in
+`test.fileCommand`, also gets neither. The built-in workers run each file from the checkout's root. So when a card
+runs the files from another folder (a package below the root, or a `cd` in `test.fileCommand`), the plan gives no
+toggle.
+
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
 `.conveyor/test-full.sh` runs one file at a time in a serial run. In a parallel run, the script runs several files at once on the machine's test slots, never more

@@ -1768,6 +1768,10 @@ settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model only while you have a change that is not saved.
+  A suite plan (`conveyor.sh testaction suite-plan`) uses the same model. When a card runs 20 or more test files with
+  `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
+  `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
+  ([configuration.md](configuration.md#which-tests-a-card-runs)).
 - **Test limits**: the files slow on purpose, and "Take a file off card runs" when the pack has it. They are saved in
   the pack file.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).

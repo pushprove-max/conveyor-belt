@@ -1457,7 +1457,12 @@ machine has in the target time (default 10 minutes), the recorded CPU and clock 
 20 slowest files and the cheapest file of one case of each runner. They also show the files that mostly wait, the
 test speed-ups that are off (`testTmpfs`, `test.poolCommand`, `test.cache`, `test.shellAccel`, `suiteAtOnce`) and the
 sleeps and process starts in each file. The suite is the project's test files, less the runners in `test.wholeCommands`.
-When a suite file has no recorded time, `fits` is `null` and `untimed` names the file.
+When a suite file has no recorded time, `fits` is `null` and `untimed` names the file. `poolAdvice` names the worker
+pool to use when `test.poolCommand` is not set and a card runs 20 or more files of the suite with one runner
+(`test.fileCommand`, else the runner of each file's language). For `node:test` files and for pytest files that a card
+runs from the checkout's root, it gives the built-in worker as a `test.poolCommand` toggle
+([configuration.md](../docs/configuration.md#which-tests-a-card-runs)). For Vitest, Jest, Go and Rust, it gives a card
+to write instead.
 
 **Times from the runner's own report.** A project needs no `TESTRUN sec` lines when its test runner writes a
 report Conveyor can read. The pack's `test.report` says how: `format`, and `path`, the report file or a folder of
@@ -2398,7 +2403,9 @@ suite run in the target time (the default of `suiteaudit.py`, below, when you gi
 number of minutes from 1 to 1440. Any other value is refused (exit 2), and so is a Tests seat that is not set. It
 runs as a judge does: the same tools, copy of main, queue, time limit, text file and `testaction stop`. When it
 starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
-gets the facts, the 5 slowest files and the cheapest file of one case. The session names each setting to change on
+gets the facts, the 5 slowest files, the cheapest file of one case and the worker pool to use (`poolAdvice`). When
+the session gives no toggle of `test.poolCommand`, the plan keeps the toggle of `poolAdvice`, so you can switch on
+the built-in worker. The session names each setting to change on
 a line `TOGGLE: <setting> | <value> | <one-line reason>`, where the setting is one of the speed-ups in the facts.
 It gives each card as a block of lines:
 
@@ -2413,7 +2420,7 @@ END CARD
 
 The cards are numbered from 1 in the order of their `CARD` lines. A card depends only on cards of an earlier wave.
 When the session ends, its record (`action` suite-plan, `file` null) holds `target`, `accelerators` (the speed-ups
-in the facts, on or off, as they were at its start), `toggles` (`[{setting, value, reason}]`), `cards`
+in the facts, on or off, as they were at its start), `poolAdvice`, `toggles` (`[{setting, value, reason}]`), `cards`
 (`[{n, title, wave, depends, saves, body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read
 goes in `skipped`, with its line in the text and the reason. A block that has no `END CARD`, a bad field or no text
 is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is

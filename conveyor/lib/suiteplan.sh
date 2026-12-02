@@ -4,10 +4,11 @@
 # (lib/testaction.sh): the seat read by testaction() (exit 2 with none set), queued and started by taqueue(), run by
 # tarun() with the judge's tools and read-only copy of main (tastart()), text file, time limit and stop (`testaction stop
 # <id>`). At its start (spfacts()) tools/suiteaudit.py writes the suite's facts to $TESTACTS/<id>.facts (not .json:
-# each <id>.json is a record); the session is given them whole, the 5 slowest files (slowest) and the smallest 1-case
-# file (floor). Its record ($TESTACTS/<id>.json) is a judge's with action "suite-plan", file null, target (the minutes:
-# --target, else the facts' default, target.minutes) and accelerators (the facts' {<name>: {on, value}} at its start);
-# at its end, the plan of its text (spparse(), from tarun()): toggles, cards and skipped. The snapshot's
+# each <id>.json is a record); the session is given them whole, the 5 slowest files (slowest), the smallest 1-case
+# file (floor) and the worker pool to recommend (poolAdvice). Its record ($TESTACTS/<id>.json) is a judge's with action
+# "suite-plan", file null, target (the minutes: --target, else the facts' default, target.minutes), accelerators (the
+# facts' {<name>: {on, value}} at its start) and poolAdvice (the facts'); at its end, the plan of its text (spparse(),
+# from tarun()): toggles (with poolAdvice's toggle when the text gives none of its setting), cards and skipped. The snapshot's
 # tests.suitePlan is the newest plan that ended done (spsnap()). `conveyor.sh suite-plan file <id>` files its cards
 # in wave order (spfile()); `conveyor.sh suite-plan apply <id> <setting>...` sets its TOGGLE values (spapply()).
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which a card's text passes to be kept (spparse()) and filed (spfile())
@@ -20,7 +21,7 @@ DEPENDS: <the numbers of the cards it needs, comma-separated, or none>
 SAVES: <the CPU seconds it saves in one whole-suite run>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |."
+Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |. When the worker pool to recommend has a toggle, give it as a TOGGLE line with its setting and value as they are. When it has a card, give a card of its title, its text the card's text."
 
 # `testaction suite-plan`, after testaction() read the seat: the ask, kept as queued (taask()). A target that is not a
 # whole number of minutes from 1 to 1440, or a word the command does not take, is refused (exit 2), and nothing starts.
@@ -54,10 +55,11 @@ spfacts() { # <id>
   out=$(python3 "$HERE/tools/suiteaudit.py" --repo "$MAIN" --state "${STATE%/*}" ${tg:+--target "$tg"} --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
     || { tafail "$1" "the facts of the suite could not be made: ${out:0:300}"; return 1; }
   r=$(jq -ce --slurpfile x "$f.facts" '$x[0] as $x | ($x.accelerators | objects) as $a | ($x.target.minutes | numbers) as $m
-    | .target = (if $m == ($m | floor) then $m | floor else $m end) | .accelerators = $a' <<<"$r" 2>/dev/null) \
+    | .target = (if $m == ($m | floor) then $m | floor else $m end) | .accelerators = $a | .poolAdvice = $x.poolAdvice' <<<"$r" 2>/dev/null) \
     || { tafail "$1" "the facts of the suite do not read: no accelerators or target in $f.facts"; return 1; }
   p=$SPASK$'\n\n'"$(jq -r --argjson t "$(jq -c .target <<<"$r")" '"Target: \($t) minutes.\n\nThe 5 slowest files:\n" + (if (.slowest // []) == [] then "none timed" else .slowest[:5] | map(tojson) | join("\n") end)
     + "\n\nThe smallest file of one case: " + (if .floor == null then "none" else .floor | tojson end)
+    + "\n\nThe worker pool to recommend: " + (if .poolAdvice == null then "none" else .poolAdvice | tojson end)
     + "\n\nThe facts of the suite:\n" + tojson' "$f.facts")"
 }
 
@@ -121,7 +123,7 @@ SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
         else skip($c.line; "CARD \($c.n) depends on \($miss | map(tostring) | join(", ")): no card of an earlier wave") end)
   | {toggles, cards: (.cards | sort_by(.n) | map(del(.line))), skipped: (.skipped | sort_by(.line))}'
 spparse() { # <text file> <the record>
-  local names plan nodw='{}' n b why
+  local names plan nodw='{}' n b why adv
   names=$(jq -c '.accelerators | if type == "object" then keys else [] end' <<<"$2" 2>/dev/null) || names='[]'
   plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPPARSE" "$1") || return
   # A card whose text issueform() refuses (gh_write() files no such issue) is left out on a second read, which leaves
@@ -132,7 +134,14 @@ spparse() { # <text file> <the record>
     [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
     nodw=$(jq -c --arg n "$n" --arg w "$why" '.[$n] = $w' <<<"$nodw")
   done < <(jq -r '.cards[] | "\(.n)\t\(.body | tojson)"' <<<"$plan")
-  [ "$nodw" = '{}' ] && printf '%s\n' "$plan" || jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1"
+  [ "$nodw" = '{}' ] || plan=$(jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1") || return
+  # The facts' built-in worker pool toggle (the record's poolAdvice.toggle, tools/suiteaudit.py pooladvice()) is kept
+  # when the text gives no TOGGLE of its setting, so it is always there to switch. Only a toggle of three strings with
+  # no | and a setting that is an accelerator of the record is; any other shape adds none.
+  adv=$(jq -c '.poolAdvice.toggle | if type == "object" and ([.setting, .value, .reason] | all(type == "string" and length > 0 and (contains("|") | not)))
+    then {setting, value, reason} else null end' <<<"$2" 2>/dev/null) || adv=null
+  jq -c --argjson a "${adv:-null}" --argjson names "$names" 'if $a != null and ($names | index($a.setting)) != null
+    and (any(.toggles[]; .setting == $a.setting) | not) then .toggles += [$a] else . end' <<<"$plan"
 }
 
 # `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` (README.md, Test actions):
