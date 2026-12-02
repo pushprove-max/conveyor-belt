@@ -34,7 +34,11 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    command prints the first line of the model's answer, leaves no draft and starts no card. Otherwise the command
    prints the path of the draft. If the draft still breaks a rule
    of the style, the command says so, and a note at the top of the draft lists the lines the check refuses, with
-   their line numbers in the draft as saved. Delete that note when you fix the lines. The head of `main` on GitHub has no notes yet, so no suite runs.
+   their line numbers in the draft as saved. Delete that note when you fix the lines. A draft in the style then goes
+   to the tests that a change of `docs/releases/<version>.md` runs, with the draft at that path. When a test fails,
+   the model rewrites the lines from the test's output, Conveyor checks the rewrite against its issues and commits,
+   and the tests run again. The model rewrites the draft 2 times at most. When a test still fails, the command stops
+   with the test's output as its reason and starts no card. The head of `main` on GitHub has no notes yet, so no suite runs.
    A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. The card changes a line only
    where a test fails on it, and keeps the meaning of that line. It does not stop to ask you about wording. The notes card runs
    while the belt is paused (`conveyor.sh control pause`), and it is the only card that does. When its first build

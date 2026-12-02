@@ -2027,7 +2027,9 @@ open, `serve` starts the run again with its own mode and machine: `release-run p
 is the control record's `suiteMode`. A second run of the same version while the card is open starts no second card and writes no new draft.
 When the card is closed before it lands, nothing starts again, and the next run writes a new draft.
 A draft that still breaks the style after its rewrite stops the run as `refused`, with the check's lines as its
-reason, and starts no card.
+reason, and starts no card. A draft that a test of `docs/releases/<version>.md` fails on is rewritten from the test's
+output, 2 times at most. When the test still fails, the run stops as `refused`, with the test's output as its reason,
+and starts no card.
 
 Run full test suite, Push landed and `release-prep` keep one record of results for each commit (`suites.jsonl` in the
 state folder): each test file's ok or fail, with the commit, the time and the run that made it. Each of them reads
