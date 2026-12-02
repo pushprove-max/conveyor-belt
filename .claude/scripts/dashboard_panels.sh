@@ -472,8 +472,8 @@ PANELS_JQ='
               from: (.from // null), seen: (.seen // null), sightings: (.sightings // null), expired: (.expired // null), file: (.file // null)}],
             docs: (.docs | objects | {areas: (.areas // []), entries: [.entries[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), heal: (.heal // null)}]}) // {areas: [], entries: []},
             dropped: [.dropped[]? | objects | tag($r) | {repo, repoUrl, id, time, card, issue, url, area: (.area // null), finding, why, effect: (.effect // null), dropped: (.dropped // null), expired: (.expired // null), left: ((.dropped | objects | .time) // null), seen: (.seen // null)}]}]}} end),
-   # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and Landed today as above, each card with what its
-   # lane, bay and details show.
+   # Belt 3D: the belt, Needs you, the queue (next, held, waiting) and the landings of Landed today (a split umbrella landed
+   # nothing, as landedCount and panels/landed.js LANDING), each card with what its lane, bay and details show.
    belt3d: (if $R == null then {error: $cerr, data: null} else
         def rounds: [arrays | .[] | objects | {round, verdict, counts: (.counts // null)}];
         def track3: if type == "object" then {steps, at, since, tests: (.tests // null), files: (.files // null)} else null end;
@@ -497,7 +497,7 @@ PANELS_JQ='
           else $R | map(. as $r | .snap | queue3($r)) | {next: map(.next[]), held: map(.held[]), waiting: map(.waiting[])} end),
         needs: ([$waiting[] | . + {kind: "waiting", reason: "Visible change: \(.sentence // "no sentence")"}] + [$blocked[] | . + {kind: "blocked"}]
           | map({repo, card, issue, name: (.name // null), title, url, kind, reason, since, reviews: (.reviews | rounds), usd: (.metrics.usd // null), estimate: (.metrics.estimate == true), track: (.track | track3), testSkip})),
-        landed: [$landed[] | {repo, card, issue, name: (.name // null), title, url, time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3), testSkip}],
+        landed: [$landed[] | select(.step == "closed" and ((.split | objects | .result) // null) == "split" | not) | {repo, card, issue, name: (.name // null), title, url, time, usd, estimate: (.estimate == true), reviews: (.rounds | rounds), track: (.track | track3), testSkip}],
         # What the deck behind the floor reads out: the host, its machine state (as the machine part has it) and the
         # slots as the machine bar has them: the cards holding one of the machine'"'"'s (a landing card does; a card landed and
         # waiting for its push holds none, nor does a card that only waits: idle) and the slots in force.

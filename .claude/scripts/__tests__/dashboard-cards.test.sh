@@ -1042,11 +1042,18 @@ run
 q '.panels.landed.data | .count == 22 and (.cards | length) == 2' "the landed part counts every card of the day (1 + 21), not the 2 kept cards"
 # Issue 2633. Bug it catches: with Show at one project, the Landed today panel had no count of that project's own, so it
 # counted its rows (the newest kept) or took every project's count. byRepo gives each record's landedCount.
-q '.panels.landed.data | ([.byRepo[].count] | sort) == [1, 21] and (.byRepo | length) == 2' "the landed part gives each record its own count (1 and 21)"
+# Each count is checked against its own project (not sorted), so a swap of the two projects' counts fails.
+q '.panels.landed.data.byRepo == {sample: {count: 1}, widgetshop: {count: 21}}' "the landed part gives each record its own count (sample 1, widgetshop 21)"
+# Bug it catches: the 3D View's Just landed bay took every landed row, a split umbrella among them, so with no landing
+# today the tile showed 0 and the legend Just landed 1. The umbrella keeps its Landed today row but is no landing.
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.landedCount = 0 | .landed[0] |= (.issue = 44 | .split = {result: "split", filed: [45, 46]})' <<<"$C")" "$C_URL" 0
+run
+q '[(.panels.belt3d.data.landed | map(select(.repo == "widgetshop")) | length), .panels.landed.data.byRepo.widgetshop.count, (.panels.landed.data.cards | map(select(.repo == "widgetshop") | .issue))] == [0, 0, [44]]' \
+  "a split umbrella is not in Belt 3D's Just landed bay (the tile's 0); it keeps its Landed today row"
 answer "$P" "$P_URL" 1794000000 "$(jq -c 'del(.landedCount)' <<<"$C")" "$C_URL" 0
 run
 q '.panels.landed.data | .count == null and (.cards | length) == 2' "a record with no landedCount leaves the landed count unknown, never the other record's alone"
-q '.panels.landed.data | [.byRepo[].count] | sort == [null, 1]' "a record with no landedCount has a null count of its own; the other keeps its 1"
+q '.panels.landed.data.byRepo == {sample: {count: 1}, widgetshop: {count: null}}' "a record with no landedCount (widgetshop) has a null count of its own; sample keeps its 1"
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.queue = {next: null, held: null}' <<<"$C")" "$C_URL" 0
 run
 # Bug: filtered to the project whose issues were listed, the page still had no queue: the part held only the unknown
