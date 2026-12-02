@@ -218,6 +218,15 @@ class Pages:
             self.send_header('Content-Length', '0')
             self.end_headers()
             return None
+        if path == '/open.json' and not globals()['os'].path.isfile(self.translate_path(self.path)):
+            # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
+            # missing file, so the page's read of it on each load is not a 404.
+            body = globals()['json'].dumps({'openAtStart': True}).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            return globals()['io'].BytesIO(body)
         return self.file_head()
 
     def own_page(self):

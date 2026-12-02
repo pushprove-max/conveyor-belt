@@ -82,9 +82,28 @@ def opened():
         return json.load(f)
 
 
+def get_open(host='localhost:%d' % PORT):
+    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=10)
+    c.request('GET', '/open.json', headers={'Host': host})
+    r = c.getresponse()
+    body = r.read()
+    c.close()
+    return r.status, r.getheader('Content-Type'), body
+
+
+# Bug it catches (issue 2629): with no Open at start set yet, GET /open.json was a 404 on every page load. It is the
+# default (On) as JSON, and no file is written by the read.
+got = get_open()
+check('open_default', got[0] == 200 and got[1] == 'application/json' and json.loads(got[2]) == {'openAtStart': True}
+      and not os.path.exists(OPEN), 'GET /open.json with no open.json: %s, %s' % (got, os.listdir(OUT)))
+# The default is the Board's, so it is not shown without a login: the login redirect, as for the served files.
+check('open_default_not_logged_in', get_open('192.0.2.1:%d' % PORT)[0] == 302, 'GET /open.json from another host')
 for v in (False, True):
     check('open_%s' % v, post({'openAtStart': v}, path='/open-at-start') == 200 and opened() == {'openAtStart': v},
           'POST /open-at-start {openAtStart: %s}: %s' % (v, os.path.exists(OPEN) and opened()))
+    # Bug it catches: a default served over the kept choice, so a page read On after Off was set.
+    got = get_open()
+    check('open_read_back_%s' % v, got[0] == 200 and json.loads(got[2]) == {'openAtStart': v}, 'GET /open.json: %s' % (got,))
 check('open_readable', stat.S_IMODE(os.stat(OPEN).st_mode) == 0o644, oct(os.stat(OPEN).st_mode))
 for bad in ({'openAtStart': 'false'}, {'openAtStart': 0}, {'openAtStart': None}, {'openAtStart': False, 'x': 1}, {}):
     check('open_refused', post(bad, path='/open-at-start') == 400 and opened() == {'openAtStart': True},
