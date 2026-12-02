@@ -194,7 +194,7 @@
         const head = g.querySelector(':scope > summary');
         if (head) row = head;
       }
-      if (row) { if (row.matches('li') && !row.hasAttribute('tabindex')) row.tabIndex = -1; row.focus(); }
+      if (row) { if (row.matches('li, tr') && !row.hasAttribute('tabindex')) row.tabIndex = -1; row.focus(); }
     };
     if (!again) {
       [[next, 'more'], [all, 'all']].forEach(([b, kind]) => { b.type = 'button'; b.dataset.act = `list-${kind}`; b.addEventListener('click', () => box.go(kind)); });

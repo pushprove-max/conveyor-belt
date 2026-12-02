@@ -5,7 +5,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/tests.js, set when tests.js asks for the part (DASH_APP.part, at the end).
-  let NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
+  let NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
     clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
     proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
@@ -373,16 +373,15 @@
   function table(files, counts) {
     const h = S.ctx.h, el = h('section', 'tests-files'), any = anyIssueUrl(files);
     const bar = filterBar(files, counts), find = searchBox();
-    const q = S.query.trim().toLowerCase();
-    const { shownFiles, col } = shownOf(files, q);
-    const t = h('table', 'tests-table'), head = headRow(shownFiles, col);
-    const thead = h('thead'); thead.append(head);
-    const body = h('tbody');
+    const q = S.query.trim().toLowerCase(), { shownFiles, col } = shownOf(files, q);
+    const t = h('table', 'tests-table'), head = headRow(shownFiles, col), thead = h('thead'), body = h('tbody'); thead.append(head);
     if (!shownFiles.length) { const tr = h('tr', 'tests-none'), td = h('td', 'board-from', 'No test file matches'); td.colSpan = COLS.length; tr.append(td); body.append(tr); }
-    shownFiles.forEach((f) => body.append(...fileRow(f, q, any)));
-    t.append(thead, body);
-    const wrap = h('div', 'tests-scroll'); wrap.append(t);
-    el.append(find, bar, wrap);
+    // A page of rows, then each open file past it (a Health link opens one), then the shared Show more and Show all (ctx.more, #2628: all drawn froze the page); the search, filters
+    // and sort read every file. A click draws both panels again (rows are drawn in place, PLACE); ctx.more then focuses the first row added (an open file's detail row: data-detail).
+    let drawn = false;
+    const more = S.ctxs.tests.more('files', shownFiles, (part) => { if (drawn) { draw(); return; } drawn = true;
+      part.concat(shownFiles.slice(part.length).filter((f) => S.open.has(f.file))).forEach((f) => body.append(...fileRow(f, q, any))); }, ROWS);
+    t.append(thead, body); const wrap = h('div', 'tests-scroll'); wrap.append(t); el.append(find, bar, wrap, more);
     return el;
   }
   // The filter chips over the table (table): All, and each status with its count of files.
@@ -424,7 +423,7 @@
     }
     return { shownFiles, col };
   }
-  // The table's head row: a sort button a column, and the header checkbox over the files shown.
+  // The table's head row: a sort button a column, and the header checkbox over the files that match (drawn or past Show more).
   function headRow(shownFiles, col) {
     const h = S.ctx.h, head = h('tr');
     COLS.forEach(([key, words, , hint]) => {
@@ -437,12 +436,12 @@
         all.type = 'checkbox'; all.dataset.act = 'select-all';
         all.checked = n > 0 && n === shownFiles.length; all.indeterminate = n > 0 && n < shownFiles.length;
         all.disabled = !shownFiles.length;
-        all.setAttribute('aria-label', `Select the ${shownFiles.length} files shown`);
+        all.setAttribute('aria-label', `Select the ${shownFiles.length} files that match`);
         all.onchange = () => {  // a property: the box the draw keeps takes its new copy's, which reads the files shown now
           const on2 = n < shownFiles.length;
           shownFiles.forEach((f) => (on2 ? S.sel.add(f.file) : S.sel.delete(f.file)));
           S.keep = { act: 'select-all' }; draw();
-          say(on2 ? `${S.sel.size} selected.` : 'Selection cleared for the files shown.');
+          say(on2 ? `${S.sel.size} selected.` : 'Selection cleared for the files that match.');
         };
         th.append(all);
         if (S.sel.size) th.append(h('span', 'tests-selected', `${S.sel.size} selected`));
@@ -485,7 +484,7 @@
       tr.append(fileCell, none, cell(chips));
     } else tr.append(fileCell, ...figureCells(f), cell(chips));
     if (!open) return [tr];
-    const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.append(td);
+    const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
     return [tr, more2];
   }
   // The status of file f (fileRow): chips; its issue as a link; Runs other test files and Whole suite only as grey text.
@@ -692,7 +691,7 @@
   function still(root) {
     if (!S.busy) return;
     root.querySelectorAll('button, input, select, textarea').forEach((b) => {
-      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'more', 'timeline-all', 'judge-report'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
+      if (!['filter', 'edits-filter', 'open', 'goto', 'copy', 'search', 'select', 'select-all', 'more', 'timeline-all', 'judge-report', 'list-more', 'list-all'].includes(b.dataset.act) && !/^(sort|figure|tab|tl)-/.test(b.dataset.act || '')) b.disabled = true;
     });
   }
   // Both panels are drawn in place (#1938, parts/rules-place.js placed): a draw makes the parts anew, and a row with
@@ -786,7 +785,7 @@
     root.querySelectorAll('.tests-pane').forEach((p) => { const top = read.get(paneKey(p)); if (top) p.scrollTop = top; });
   }
   window.DASH_APP.part('tests-rows', function (shared) {
-    ({ NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
+    ({ NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, dk, shown, marks, look, timed, wallOnly,
       clockTook, COLS, say, button, row, section, setting, control, ENDED, SENDING, actions, mmss, hollowOf, proxyOf,
       proxySaid, hollowSaid, verdictOf, causesOf, causeSaid, failsOf, caughtOf, partsOf, notCard, kindSaid, casesSaid, plural,
       failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,

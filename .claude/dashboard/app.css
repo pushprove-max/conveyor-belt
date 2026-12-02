@@ -398,7 +398,8 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 /* A collapsing body fades and lifts before app.js takes it out; an opened one comes in with `rise` above. */
 .panel-body.folding { opacity: 0; transform: translateY(-6px); pointer-events: none; transition: transform 140ms var(--ease), opacity 140ms var(--ease); }
 
-.skeleton { display: grid; gap: var(--sp-3); }
+/* A panel's shell until its data comes holds about the height of its first rows, so the grid does not jump as the panels fill (issue 2628). */
+.skeleton { display: grid; align-content: start; gap: var(--sp-3); min-height: 192px; }
 .skeleton .bar { display: block; height: 14px; border-radius: 7px; background: var(--surface-2); }
 .w60 { width: 60%; } .w75 { width: 75%; } .w90 { width: 90%; }
 .state { display: grid; justify-items: center; gap: var(--sp-1); padding: var(--sp-4) var(--sp-2); text-align: center; }

@@ -2,7 +2,7 @@
 // The dashboard page's reporting panels on Overview: Metrics, Cost, Queue, Lanes and Health. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { read, T0, iso, clone, boot, panel, expand, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases } from './dashboard-view.helpers.mjs';
+import { read, T0, iso, clone, boot, panel, expand, state, deliver, next, key, P, CARD_METRICS, METRIC_TOTALS, METRIC_DAYS, full, EMPTY, act, moreText, settle, cases, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A Metrics step line's parts: a long line is drawn as one small item a part (app-parts.js textParts), a short one is
@@ -483,7 +483,8 @@ test('health draws a Flaky tests line: each case with its count and its issue nu
   deliver(w, data);
   const dt = panel(w, 'health').querySelector('dt[data-check="Flaky tests"]');
   assert.ok(dt, 'a Flaky tests line');
-  const dd = dt.nextElementSibling;
+  openEvery(w, dt.nextElementSibling.querySelector(':scope > details.output'));  // its lines are built once it opens (#2628)
+  const dd = panel(w, 'health').querySelector('dt[data-check="Flaky tests"]').nextElementSibling;
   // One line a test file (its name, how many cases), its cases under it, each with Keep this case off.
   assert.match(dd.textContent, /2 cases.*b\.test1 caseflaky3 times#16Keep this case offc\.test1 caseother1 timeKeep this case off$/s);
   const a = dd.querySelector('a.issue');

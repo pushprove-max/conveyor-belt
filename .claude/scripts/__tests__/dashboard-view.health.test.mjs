@@ -4,7 +4,7 @@
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases, outText } from './dashboard-view.helpers.mjs';
+import { T0, iso, clone, boot, panel, deliver, next, tick, full, settle, cases, outText, openEvery } from './dashboard-view.helpers.mjs';
 
 // A page of the repository (a name with no folder is a page of docs/), its bold marks taken out and its lines joined. Defined in
 // this file, not in the helpers: the bug check puts only the card's test files on main's code, where a new helper is missing.
@@ -94,11 +94,12 @@ test('Health: a failing push is one plain line with its output under "Show outpu
   const line = Array.from(push.children).filter((n) => n !== out).map((n) => n.textContent).join(' ');
   assert.match(line, /^Failing Push failing for 8 min: typecheck-web failed Next: /);
   assert.ok(!line.includes('error TS2322'), `the row's own line carries none of the output: ${line}`);
+  openEvery(w, dd(w, 'Flaky tests').querySelector(':scope > details.output'));  // its lines are built once it opens (#2628)
   const flaky = dd(w, 'Flaky tests');
   // Bug it catches: the row counted a case kept off by an older entry as one of the last 7 days, and listed it with "0 times".
   assert.match(flaky.textContent, /^1 case1 case failed and then passed in the last 7 days/, `with b.test: old at count 0: ${flaky.textContent}`);
-  assert.ok(!flaky.textContent.includes('b.test: old'), `the row lists b.test: old at count 0: ${flaky.textContent}`);
   assert.ok(flaky.querySelector(':scope > details.output .issue'), 'each case and its issue under Show output');
+  assert.ok(!flaky.textContent.includes('b.test: old'), `the row lists b.test: old at count 0: ${flaky.textContent}`);
   // The row's words, less its closed "Raw error" that holds the error as the host gave it.
   const usage = Array.from(dd(w, 'Account default on this machine').children).filter((n) => !n.matches('details.output')).map((n) => n.textContent).join('');
   assert.ok(usage.includes('the usage server asked for a pause; try again in 17 min') && !/retry after|rate limited/.test(usage), usage);

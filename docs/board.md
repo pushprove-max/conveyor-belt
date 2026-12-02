@@ -1766,6 +1766,10 @@ only": its test runner's report gives no CPU seconds, so its CPU columns are emp
 them is timed on its own. It shows "Runs other test files". It never shows Slower than usual or Waits, and you cannot
 optimize it or mark it slow on purpose.
 
+The table shows its first 100 rows. Under them, **Show 100 more** adds 100 rows and **Show all (N)** shows all N
+files. The search, the filter chips and the sort use all the files, not only the rows on the page. The row of a file
+that you open stays in the table, also when it comes after the first rows.
+
 A Wall only file has no CPU seconds because no test runner's report gives CPU time. The status says why and names the
 runner from the pack's `test.report`. With no `test.report`, the clock time came from a `TESTRUN sec` line of your test
 command with no CPU seconds. CPU seconds come from a `TESTRUN sec` line that `conveyor/tools/testtime.sh` prints.
@@ -2312,7 +2316,8 @@ With no entry, the tab says what the list is for.
   work only**, **Docs or comment**, **Cleanup** and **Already guarded**. **All** shows the entries of every kind, in the tile filter when a tile is pressed. Right after **All**, a chip with a red dot, **Real bugs N**, shows only the entries of kind harm: those the judge marked as harm, and the findings parked at the follow-up depth cap or as a follow-up's P2 or P3. The kind pill of each one reads **Real bug**. Each row shows the
   finding's level, its title, its kind, its file and line, its area, the issue it was found on (the card, for a card
   with no GitHub issue) and, when it was seen again, "seen N×". At the right, a ring and "N d left" show the days left. They are amber at 7 days or less. A **Real bug** shows "stays until fixed" and no ring, is in no **Leave in 7 days** count, and comes last in **Leaves soonest**. Under
-  the list, "Showing N of M" and **Dropped entries (M)**, which opens the M entries that left the list, each with its
+  the list, **Show 100 more** and **Show all (N)** when more than 100 rows match (the search, the chips, the tiles
+  and the sort use all the entries), "Showing N of M" (the N rows on the page, of the M entries) and **Dropped entries (M)**, which opens the M entries that left the list, each with its
   file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
   and the proof.
 - **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
@@ -2325,8 +2330,8 @@ With no entry, the tab says what the list is for.
   for your yes, as a review follow-up is. **Drop now** takes the entry off the list now, and it
   stays in the dropped entries. Click it, then click it again. Check rows to act on many: the bar "N selected" has
   **File a batch card**, **Move up to harm** and **Clear**. **Select all shown (N)**, above the rows, checks each
-  row that the search, the kind chip and the tile show now. Clear it to uncheck those rows. Rows that the filter
-  hides keep their checks.
+  row on the page now: the rows that the search, the kind chip and the tile show, up to the last **Show more**. Clear
+  it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
 - **Docs**: the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
   level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. The Rules setting **Auto-file docs sweeps**, in

@@ -5,7 +5,7 @@
 // raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.cards-blocked. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, cases, outText, settle } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, full, cases, outText, settle, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const P = 'https://github.com/example/sample/issues';
@@ -20,6 +20,7 @@ test('Health: each flaky case is one row with its name, count chip and issue lin
     { case: 'd.test', count: 1, issue: null, url: null }];
   const w = boot();
   deliver(w, data);
+  openEvery(w, dd(w, 'Flaky tests').querySelector(':scope > details.output'));  // its lines are built once it opens (#2628)
   // One line a test file, each with its cases under it (the file lines: dashboard-view.health-flaky).
   const files = Array.from(dd(w, 'Flaky tests').querySelectorAll(':scope > details.output > ul > li.output-finding'));
   const flaky = files.flatMap((li) => Array.from(li.querySelectorAll(':scope > ul > li.output-finding')));

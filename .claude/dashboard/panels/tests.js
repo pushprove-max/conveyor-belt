@@ -145,6 +145,7 @@
   const WAITS = 2;         // a file waits more than it works when its last run took more than this times its CPU time
   const FAILS = 2;         // a file fails often when this many test steps or more failed in it, not counting those a card's own change made fail (failsOf())
   const NEVER = 20;        // a file with this many runs on record or more and no catch shows "Never caught anything"
+  const ROWS = 100;        // the table's rows drawn at first, and added by each Show more (#2628; ctx.more in parts/tests-rows.js table)
   const PACK = 'Pack file: this project';
   const CONTROL = 'Control record: this project';  // `conveyor.sh control tests`
   // The status chips, in the order of the filters: key, words, tone, whether a row with it needs a look.
@@ -748,7 +749,7 @@
   window.addEventListener('blur', release);
   // What the parts of this file hold (parts/tests-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use.
-  const shared = { NEVER, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, rules, dk, inForce,
+  const shared = { NEVER, ROWS, PACK, CONTROL, MARKS, S, num, list, obj, one, pct, tests, settings, rules, dk, inForce,
     shown, marks, look, timed, wallOnly, clockTook, COLS, say, button, row, section, setting, control, ACTS,
     FILES_MAX, RUNNER_WHY, ENDED, MODEL, OTHER, ID, BODY_MAX, TITLE_MAX, NO_SEAT, WAIT, SENDING, ta, ctlTests,
     actions, mmss, limitOf, used, seatOf, tmodel, hollowOf, proxyOf, proxySaid, hollowSaid, verdictOf, causesOf,

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFileSync } from 'node:fs';
-import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssVars, contrast } from './dashboard-view.helpers.mjs';
+import { read, html, css, LIST, T0, iso, clone, RULES_IDS, BELT3D_IDS, TAB, OVERVIEW, OVERVIEW_IDS, boot, $, panel, expand, state, pending, deliver, refresh, next, tick, later, seen, act, rulesP, P, full, SAYS, cases, settle, cssBlock, cssRule, cssVars, contrast } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 // A case loads only the panels it reads (`list`): a tab's panels are on the page only while that tab is open, and
@@ -129,6 +129,13 @@ test('the page loads only its own files and is never blank', () => {
     deliver(w, full());
     assert.equal(w.document.getElementById('grid').getAttribute('aria-busy'), 'false');
   }
+});
+
+// Bug it guards (#2628): each loading shell was three thin bars, so the Overview grid jumped (a layout shift of 0.83) as
+// the panels filled. A stylesheet check: jsdom lays nothing out, so no height can be measured.
+test('a panel shell holds the height of its first rows until its data comes', () => {
+  const shell = parseFloat(cssRule('.skeleton')['min-height']), body = parseFloat(cssRule('.panel-body')['min-height']);
+  assert.ok(shell >= 2 * body, `the loading shell reserves more than an empty body's ${body}px: ${shell}px`);
 });
 
 // The other cases load the panels themselves (helpers.mjs boot): this one runs the page's own loader, boot.js. A

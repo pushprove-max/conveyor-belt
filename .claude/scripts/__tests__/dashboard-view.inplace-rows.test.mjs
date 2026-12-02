@@ -5,7 +5,7 @@
 // dismissal's note, a focused field). The row identity of each panel: dashboard-inplace.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, expand, deliver, next, full, clone, settle, cases, T0, iso } from './dashboard-view.helpers.mjs';
+import { boot, panel, expand, deliver, next, full, clone, settle, cases, openEvery, T0, iso } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const bodyOf = (w, id) => panel(w, id).querySelector('.panel-body');
@@ -64,6 +64,7 @@ test('cost and health: when the first row of a list leaves, each row after it st
     group: cost.querySelector('table.picks tr[data-group="engine"]'), trial: cost.querySelector('ul.trials > li[data-dropped="engine"]'),
     flaky: Array.from(health.querySelectorAll('details.output > ul.flaky-list > li')).find((li) => li.textContent.includes('b.test.sh')),
   });
+  openEvery(w, health.querySelector('details.output > ul.flaky-list').parentElement);  // its lines are built once it opens (#2628)
   const was = rows();
   assert.ok(was.group && was.trial && was.flaky, `each list draws its second row: ${Object.keys(was).filter((k) => !was[k])}`);
   const more = clone(data);

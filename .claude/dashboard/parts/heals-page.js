@@ -25,6 +25,7 @@
 // five ways (WAYS). An entry with no date or a project with no days shows "not read" for its days left and its age.
 (() => {
   const DAY = 86400000, READY = 10, SOON = 7, HARM_MAX = 10, DROP_MAX = 400, LATELY = 7, HARMED = 30;
+  const ROWS = 100;  // the entry rows drawn at first, and added by each Show more (drawEntries)
   const KINDS = [['wait', 'Waits longer'], ['again', 'Runs again'], ['text', 'Text fixes itself'], ['extra', 'Extra work only'],
     ['docs', 'Docs or comment'], ['cleanup', 'Cleanup'], ['guarded', 'Already guarded']];
   const NAMES = { harm: 'Real bug', ...Object.fromEntries(KINDS) };
@@ -460,20 +461,26 @@
     // The harm tile's rows have no check box, so nothing to select.
     const lab = p.all.parentNode;
     if (!rs.length || S.tile === 'harm') lab.remove(); else if (!lab.isConnected) p.pick.append(lab);
-    p.all.checked = rs.every((r) => S.checked.has(r.key));
-    ctx.setText(p.all.nextSibling, `Select all shown (${rs.length})`);
     // The rows by their key; with none shown, one line says why (its key, none, is no entry's: each holds a colon). A
-    // harm tile's row is drawn as its dropped entry is.
-    ctx.list(p.rows, rs.length ? rs : [null], (r) => (r ? r.key : 'none'), (r) => (r ? (r.harm ? goneEl(r.e) : rowEl(r)) : h('li', 'sh-none')), (li, r) => {
-      if (r && r.harm) patch(li, Array.from(goneEl(r.e).childNodes));
-      else if (r) fillRow(li, r, m.many);
-      else ctx.setText(li, m.es.length || S.tile ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.');
-    });
+    // harm tile's row is drawn as its dropped entry is. Only the first ROWS rows are drawn, then Show more and Show all
+    // under them (ctx.more; #2628: thousands of rows froze the tab); the search, the chips, the tiles and the sort read every entry.
+    // Select all shown and the footer's Showing count the rows drawn (S.drawn), which Show more and Show all change.
+    const more = ctx.more('entries', rs, (part) => {
+      S.drawn = part;
+      ctx.list(p.rows, part.length ? part : [null], (r) => (r ? r.key : 'none'), (r) => (r ? (r.harm ? goneEl(r.e) : rowEl(r)) : h('li', 'sh-none')), (li, r) => {
+        if (r && r.harm) patch(li, Array.from(goneEl(r.e).childNodes));
+        else if (r) fillRow(li, r, m.many);
+        else ctx.setText(li, m.es.length || S.tile ? 'No entry matches this search, kind or tile.' : 'No entry is on the list now.');
+      });
+      p.all.checked = part.every((r) => S.checked.has(r.key));
+      ctx.setText(p.all.nextSibling, `Select all shown (${part.length})`);
+      drawFoot(m, part.length);
+    }, ROWS, p.more);
+    if (more !== p.more) { if (p.more) p.more.replaceWith(more); else p.rows.after(more); p.more = more; }
     const r = m.es.find((x) => x.key === S.sel) || null;
     // Drawn anew only for an entry the owner just picked (or none); a refresh of the same entry writes it in place.
     redo(p.detail, r ? r.key : '', () => detailEl(r));
     ctx.setText(p.note, S.note);
-    drawFoot(m, rs.length);
     drawBar();
     refocus(k);
   }
@@ -704,7 +711,7 @@
     // filter hides stays.
     const pick = h('div'), all = h('input'), lab = h('label', 'rules-check sh-pick');
     all.type = 'checkbox'; all.dataset.act = 'pick-all'; all.dataset.focus = 'pick-all';
-    all.addEventListener('change', () => { shown(S.m).forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
+    all.addEventListener('change', () => { (S.drawn || []).forEach((r) => { if (all.checked) S.checked.add(r.key); else S.checked.delete(r.key); }); drawEntries(); });
     lab.append(all, h('span', null));
     pick.append(lab);
     const areas = h('section', 'sh-areas'), grid = h('div', 'sh-area-grid'), head = headEl(), tiles = tilesEl();
