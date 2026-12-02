@@ -33,21 +33,20 @@ STEPFILES=1
 # switch gets them too. The rules and header are the ones card() made (its rules and hdr: began() runs only under
 # card()); in the split step (splitcheck(), lib/slices.sh) it has not made them, so neither is swapped. A function that is running (card(), the step of card() it is in, and settle() or began() under it) goes on
 # in its old body to its end, as bash runs it: so the card keeps its old code, and says why once, when the new code
-# changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings.
+# changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings. All this is for a commit that changes an engine file: one that changes none since the card's (noengine(), lib/install.sh) moves the card to it with no reload, and only its rules, header and settings are made again.
 # shellcheck disable=SC2034 # CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
 switchcode() { # <card> <the step it begins>
-  local s p d v old why='' tmp f i k o=() nv=()
+  local s p d v old why='' light='' tmp f i k o=() nv=()
   s=$(jq -r --argjson p "$$" 'select(.pid == $p) | [.commit // "", .checkout // ""] | @tsv' "$SAYS" 2>/dev/null) || return 0
   IFS=$'\t' read -r p d <<<"$s"
   [ -n "$p" ] && [ -n "$RAN" ] && [ "$p" != "$RAN" ] && [ "$p" != "${CODESEEN:-}" ] && { [ -n "$OWN" ] || [ -z "$d" ] || [ "$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)" = "$p" ]; } || return 0 # a checkout's record is a switch only to the commit the checkout holds, the code loaded below: a stale loop's own older commit is not (a card it started on the checkout's new code, cardload(), lib/install.sh), nor one the checkout has moved on from
-  CODESEEN=$p; [ -n "$d" ] || d=$VERSIONS/$p/conveyor
+  CODESEEN=$p; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
+  ! noengine "${d%/*}" "$RAN" "$p" || { light=1; : > "$tmp/load"; } # a commit that changes no engine file since RAN (noengine(), lib/install.sh, in the plugin folder that holds it): the card's code is already its code, so nothing loads (an empty $tmp/load) and the card moves to it with no archive and no codediff(); its start lines name it (began()) and a restart hands it on (cardcode(), lib/run.sh). Its rules, header and settings are made again below all the same, as they read the project's files too (.conveyor/card-rules.md and the area rule files in cardrules(), .conveyor/hooks.json in cardsettings()). One that changes an engine file, or that git cannot compare, is loaded.
   v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$d/lib/card.sh" 2>/dev/null)
-  tmp=$(mktemp -d) || return 0
-  # The old code's files, to compare with: an install's own folder, or the checkout's engine folder at the card's
-  # commit (git archive, run in a folder of the checkout, gives that folder's files alone).
-  if [ -n "$OWN" ]; then old=$HERE
+  if [ -n "$light$OWN" ]; then old=$HERE # the old code's files, to compare with (none with no engine file changed): an install's own folder, or the checkout's engine folder at the card's commit (git archive, run in a folder of the checkout, gives that folder's files alone)
   else old=$tmp/old; mkdir "$old" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" || old=''; fi
-  if [ "$v" != "$STEPFILES" ]; then why="the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"
+  if [ -n "$light" ]; then :
+  elif [ "$v" != "$STEPFILES" ]; then why="the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"
   elif [ -z "$old" ] || ! ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$d" ) > "$tmp/load" 2>/dev/null || ! ( . "$tmp/load" && NAMED='' && names ) >/dev/null 2>&1; then
     why="the new code's engine files did not load"
   else
@@ -56,22 +55,23 @@ switchcode() { # <card> <the step it begins>
       ! grep -qxF "$f () " "$tmp/load" || { why="the new code changes $f(), which the card is running in"; break; }
       [ "$f" != card ] || break
     done
-    [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" ) >/dev/null 2>&1 \
-      || why=${why:-"the new code could not make the card's rules, header and settings"}
   fi
+  [ -n "$why" ] || ( . "$tmp/load" && NAMED='' && names && cardrules "$issue" > "$tmp/rules" && header "$vrule" > "$tmp/hdr" && cardsettings "$tmp/settings" ) >/dev/null 2>&1 \
+    || why=${why:-"the new code could not make the card's rules, header and settings"}
   [ -n "$why" ] || mv -f "$tmp/settings" "$CARDS/$1.settings" 2>/dev/null || why="the new code's settings for the card could not be saved as $CARDS/$1.settings"
   if [ -z "$why" ]; then
     # The texts card() made its prompts of, before the switch and after it: its header and rules, and the review
     # texts its rv is made of (KINDS with the kinds judgeon names now). After the next switch, its new ones are old.
     k=$(judgeon 2>/dev/null) && [ "$k" != '[]' ] && k=$(jq -r 'join(", ")' <<<"$k") || k=''
     o=("${hdr-}" "${rules-}" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
-    . "$tmp/load"; NAMED=''; names >/dev/null 2>&1; codeoff "$1"; CODE=$HERE # its copy of the old commit goes (cardload(), lib/install.sh)
+    . "$tmp/load"; NAMED=''; names >/dev/null 2>&1
+    if [ -n "$light" ]; then RAN=$p; else codeoff "$1"; CODE=$HERE; fi # with an engine file changed, its copy of the old commit goes (cardload(), lib/install.sh); with none, it keeps its code and that copy
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
     hdr=${nv[0]}; rules=${nv[1]}
-  fi
-  rm -rf "$tmp"
+  fi; rm -rf "$tmp"
   if [ -n "$why" ]; then echo "conveyor: card $1: Conveyor took commit $p; the card goes on with its old code, commit $RAN: $why"
+  elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
 }
 # The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder>.

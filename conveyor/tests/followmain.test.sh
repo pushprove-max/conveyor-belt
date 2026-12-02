@@ -327,7 +327,7 @@ t_followtakerelease() {
     || fail "once the release run ended, the loop did not restart on $H: $out $(cat "$STUB/newloop.args" 2>&1)"
 }
 # Bug (issue 1401): a commit of a card rules page (conveyor/rules/*.md), a guard hook (.claude/hooks/) or a script the
-# loop runs from .claude/scripts/ (decision.sh, dashboard_limit*.py) alone counted as no engine code: a loop on an
+# loop runs from .claude/scripts/ (decision.sh, dashboard_limit*.py; approval.sh, which the dependency guard runs) alone counted as no engine code: a loop on an
 # install took it with no restart, and the cards it started from then on kept the old install's rules, guards and
 # scripts. Bug (#1646 follow-up): the same for the plugin's bin/ (ast-grep, cb-ast), which reviews and sessions run
 # from the install: a loop kept the old read-only wrapper. A commit of the Board's server and pages, a hook's test fixture, the test pack's card rules
@@ -340,10 +340,10 @@ t_enginefiles() {
   mkdir -p "$g/bin/__tests__" "$g/conveyor/rules" "$g/conveyor/lib" "$g/conveyor/foreman" "$g/.claude/hooks/__tests__" "$g/.claude/scripts" "$g/.claude/dashboard" \
     && git init -q "$g" && for f in conveyor/README.md conveyor/lib/test-card-rules.md conveyor/rules/card-core.md conveyor/foreman/owner-rules.md \
       .claude/hooks/git-safety.sh .claude/hooks/__tests__/x.json bin/ast-grep bin/cb-ast bin/__tests__/cb-ast.test.sh \
-      .claude/scripts/decision.sh .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_usage.py \
+      .claude/scripts/decision.sh .claude/scripts/approval.sh .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_usage.py \
       .claude/scripts/dashboard_server.py .claude/dashboard/x.js; do echo x > "$g/$f"; done \
     && git -C "$g" add -A && git -C "$g" commit -qm base || fail "the case's repository was not made"
-  for f in conveyor/rules/card-core.md conveyor/foreman/owner-rules.md .claude/hooks/git-safety.sh .claude/scripts/decision.sh \
+  for f in conveyor/rules/card-core.md conveyor/foreman/owner-rules.md .claude/hooks/git-safety.sh .claude/scripts/decision.sh .claude/scripts/approval.sh \
     bin/ast-grep bin/cb-ast .claude/scripts/dashboard_limit.py .claude/scripts/dashboard_limit_usage.py; do
     echo y >> "$g/$f" && git -C "$g" commit -qam "$f" || fail "the commit of $f was not made"
     ! noengine "$g" HEAD~1 HEAD || fail "a commit of $f alone counted as no engine code: a loop on an install goes on with no restart, and its new cards keep the old copy"

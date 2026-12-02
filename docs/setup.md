@@ -424,7 +424,10 @@ restart. A card in flight goes on with the new engine
 from its next step. The step in progress ends on the old engine, and the card keeps its worktree, its files and the
 steps it passed. No passed step runs again, and the card is not stopped or retried. The card's log says when it
 changed: "Conveyor took commit <sha>; the card goes on with the new code from its <step> step, and no passed step runs
-again". From that step, the card's sessions use the new engine's hooks and rules. The card ends on the old engine,
+again". From that step, the card's sessions use the new engine's hooks and rules. When the new commit changes no
+engine code, the card does not load the engine again, and its log says: "Conveyor took commit <sha>, which changes no
+engine file; the card goes on from its <step> step with no reload". From that step, the card's sessions still use the
+project's current `.conveyor/card-rules.md` and `.conveyor/hooks.json`. The card ends on the old engine,
 and its log says why, when the new engine cannot read the files that the old engine saved for the card's steps, or when the new engine changes
 the part of the engine that runs the card's steps. `conveyor doctor` says which release or commit the project is on, and whether a newer one is out.
 
