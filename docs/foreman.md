@@ -179,6 +179,8 @@ see only that project. It shows:
   picks resume.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
+- the issues and cards that `control now` adds, which the next pick starts before the pinned order, as
+  `now: #9 c20261101T000002-alpha-0`
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
   Lanes)`. To start them, give a lane that kind on the Rules tab (**Lanes**), or turn `laneLend` on. With `laneLend`
   on, a lane starts a card of another kind only while the queue has no card of its own kinds, so the line goes away
