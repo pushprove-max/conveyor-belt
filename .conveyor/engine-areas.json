@@ -1085,6 +1085,7 @@
 {"area": "testrun", "test": "speedretry.test.sh"}
 {"area": "issues", "test": "speedretry.test.sh"}
 {"area": "run", "file": "conveyor/lib/run.sh"}
+{"area": "run", "file": "conveyor/lib/gonewt.sh"}
 {"area": "run", "file": "conveyor/lib/blockrun.sh"}
 {"area": "run", "test": "blockrun.test.sh"}
 {"area": "run", "test": "turnwait.test.sh"}

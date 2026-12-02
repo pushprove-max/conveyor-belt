@@ -300,6 +300,45 @@ t_shutleft() {
   [ -z "$(st "select(.card == \"$c7\" and (.step == \"blocked\" or .step == \"closed\"))")" ] || fail "shut 7 ended the card it said was left open: $(st "select(.card == \"$c7\")")"
 }
 
+# Bug (#2557): `shut` of a card in its test step waited for good when git write-tree in its worktree never ended
+# (gonewt()). Here a stub git on PATH sleeps on write-tree, for the card's own process and for shut. shut ends within
+# 120 s, the card blocked with the reason that names git write-tree, its worktree and change still on disk, no patch kept.
+# It waits gonewt()'s real 60 s limit: the bound the owner sees is what is checked, so no shorter limit stands in.
+t_shuthungwt() {
+  local p out rc g gs=$T/$CASE/gitstub c7=c20260101T000000-t-7 w
+  setup "[$(issue 7 2026-01-01)]"; w=$T/$CASE/cards/$c7
+  g=$(command -v git) && mkdir -p "$gs" || fail "no git to wrap"
+  # Every git call is the real git but write-tree, which never ends.
+  printf '#!/usr/bin/env bash\nfor a; do [ "$a" != write-tree ] || exec sleep 600; done\nexec %q "$@"\n' "$g" > "$gs/git" && chmod +x "$gs/git" # sleep: a git write-tree that hangs
+  wtchange $c7; mkdir -p "$w.testlog" && : > "$w.test" || fail "no test output for $c7"
+  PATH=$gs:$PATH git -C "$w" write-tree & p=$! # the card's process: its test step, hung in the stub's write-tree
+  gonecard $c7 7 $p "$(p_started $p)" test
+  # fixed limit: the issue's bound on shut, 120 s, is what this case checks
+  out=$(PATH=$gs:$PATH CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards timeout 120 bash "$SRC/conveyor.sh" shut 7 2>&1); rc=$?
+  [ "$rc" != 124 ] || fail "shut 7 did not end within 120 s, a git write-tree in the card's worktree hung: $out"
+  grep -qF "git -C $w write-tree did not end in 60 s; it was stopped" <<<"$out" || fail "shut 7 (exit $rc) did not name the git command that hung: $out"
+  [ "$(st "select(.card == \"$c7\" and .step == \"blocked\") | .reason")" = 'shut by the owner; git write-tree in its worktree did not end in 60 s, so its work stays in the worktree' ] \
+    || fail "shut 7 (exit $rc) did not block $c7 with the reason that names the hung write-tree: $(st "select(.card == \"$c7\")") $out"
+  grep -qx two "$w/a.txt" && [ ! -e "$ST/kept/$c7/$c7.patch" ] || fail "shut 7 took the worktree of $c7 away, or kept a patch from it: $(ls "$ST/kept/$c7" 2>&1) $out"
+  ! kill -0 $p 2>/dev/null || fail "shut 7 left the card's process running"
+  wait $p 2>/dev/null; return 0
+}
+
+# Bug (#2557): endcard() waited for good on a killed process that did not leave. Here ps always shows #7's killed
+# process still there (until 90 s, so a wait with no limit fails here, not in the file's time limit). endcard() names it
+# on stderr after 30 s and still blocks the card.
+t_endcardwait() {
+  local p c7=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 600 & p=$! # sleep: a stand-in for #7's process, which runs
+  gonecard $c7 7 $p "$(p_started $p)"; wtchange $c7
+  fx_in "t0=\$EPOCHSECONDS; ps() { if [ \"\$*\" = '-o stat= -p $p' ]; then [ \$((EPOCHSECONDS - t0)) -lt 90 ] && echo S; else command ps \"\$@\"; fi; }; endcard $c7 7 $p build \"\$OWNSHUT\"; echo \"rc \$? after \$((EPOCHSECONDS - t0)) s\""
+  grep -qF "card $c7: process $p was still there 30 s after it was killed; the card is ended all the same" "$T/$CASE/run.out" \
+    && grep -qE '^rc 0 after (29|3[0-9]) s$' "$T/$CASE/run.out" || fail "endcard on $c7, its killed process $p always shown by ps, did not end after 30 s naming it: $(cat "$T/$CASE/run.out")"
+  [ "$(st "select(.card == \"$c7\") | .step" | tail -n 1)" = blocked ] || fail "endcard did not block $c7 once its wait ended: $(st "select(.card == \"$c7\")")"
+  wait $p 2>/dev/null; return 0
+}
+
 # Bug (#1030): the command `shut 7` knew its own stop only by the reason of the card's blocked line. When the loop
 # blocked #7 first, with its own reason, as shut stopped its process, the card closed as "closed by hand while it was
 # blocked", not as shut by the owner, and a turn gave the open #7 back. Here the loop's blocked line is written as shut
@@ -431,13 +470,14 @@ gonetwice() {
   fx_in "${3:-}"'
     waitfor() { local i=0; while [ ! -e "$1" ] && [ $((i += 1)) -le "${2:-20}" ]; do sleep 0.1; done; }
     loopturn() { local d now=""; : & d=$!; wait $d; local -A mine=([$d]="$1 $2") took=() ranon=() kids=(); turnended; }
-    eval "realblock() $(declare -f block | tail -n +2)"; eval "realgonewt() $(declare -f gonewt | tail -n +2)"
+    eval "realblock() $(declare -f block | tail -n +2)"; eval "realgonewt() $(declare -f gonewt | tail -n +2)"; eval "realgonegit() $(declare -f gonegit | tail -n +2)"
     # Each caller marks its gonewt() of the card (<who>-gonewt), then its block() after it (<who>-block).
     gonewt() { realgonewt "$@"; local r=$?; : > "$STUB/$who-gonewt"; return $r; }
-    ( who=one; git() { case "$1 ${2-} ${3-}" in
-        "-C $wt reset") local r; : > "$STUB/b-in"; waitfor "$STUB/a-reads"; command git "$@"; r=$?; : > "$STUB/b-reset"; return $r ;;
-        "-C $wt apply") waitfor "$STUB/a-done"; command git "$@" ;;
-        *) command git "$@" ;; esac; }
+    # gonewt() runs its git in the worktree through gonegit() (under timeout, which a git() function cannot wrap).
+    ( who=one; gonegit() { case "$1 ${2-}" in
+        "$wt reset") local r; : > "$STUB/b-in"; waitfor "$STUB/a-reads"; realgonegit "$@"; r=$?; : > "$STUB/b-reset"; return $r ;;
+        "$wt apply") waitfor "$STUB/a-done"; realgonegit "$@" ;;
+        *) realgonegit "$@" ;; esac; }
       block() { [ ! -e "$STUB/one-gonewt" ] || : > "$STUB/one-block"; [ ! -e "$STUB/b-in" ] || waitfor "$STUB/a-gone" 300; realblock "$@"; }
       '"$1"' ) &
     ( who=two; git() { [ "$1 ${2-} ${3-} ${4-}" != "-C $wt add -A" ] || { : > "$STUB/a-reads"; waitfor "$STUB/b-reset"; }; command git "$@"; }

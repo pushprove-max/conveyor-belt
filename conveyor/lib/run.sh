@@ -190,24 +190,7 @@ speedretry() {
 # its worktree was gone too. One whose change could not be kept stays blocked, its worktree where it is, and so does a
 # card of issue 0 (a branch, land-branch: no issue to pick again) and one whose split line filed slices (splitcheck(), lib/slices.sh): its issue is held as their umbrella, before its blocked line (a later revive() skips a blocked card), and never given back (`retry` moves the split line that umbrellas() closes it by). Bugs: held after that line, a stop between left it unheld; given back unheld, it was built whole beside its slices; given back held, it stayed open after they landed.
 GONE='its process was gone: the machine or the loop stopped'
-# The worktree of a card whose process is gone, made ready for block() to keep (revive(), and run() for a card of its
-# own). Stopped in its batch's tests (batch(), rebatch()): its worktree holds the batch's changes, not its own; its own
-# goes back first, on the commit it was on; the batch run's .rerun (batchlist()) and .keptat (testlist.sh keptadd()) go, and its .testlog (tests()) gets
-# a folder batch, or .lent stays where that cannot be made: block() keeps the log, and a later caller puts the change
-# back again, never keeping its passes as the card's own. It fails, saying so, when its change cannot be put back: the card is left open, as block() would keep the batch's changes as its work.
-# `retry` (endcard()) and the loop (turnended(), revive()) can end the same card at once: it holds the card's block lock (<cards>/<card>.block, block()) from its look at the worktree to its end, so no block() reads the worktree between one caller's reset and apply, sees no change, and removes the worktree and the .bpatch.
-gonewt() { # <card> <worktree> <its last step>
-  local c=$1 wt=$2 f bl rc=0
-  { exec {bl}>>"$CARDS/$c.block" && flock "$bl"; } 2>/dev/null || { [ -z "${bl:-}" ] || exec {bl}>&-; bl=''; }
-  if [ -s "$wt.lent" ] && [ -d "$wt" ]; then
-    git -C "$wt" reset -q --hard "$(<"$wt.lent")" 2>/dev/null && git -C "$wt" apply --index "$wt.bpatch" 2>/dev/null && rm -f "$wt.rerun" "$wt.keptat" && { [ -d "$wt.testlog" ] && ! mkdir -p "$wt.testlog/batch" 2>/dev/null || rm -f "$wt.lent"; } || {
-      echo "conveyor: card $c had an open record and its process was gone mid-batch, and its change could not be put back in its worktree; it is left open: its change is the patch $wt.bpatch on commit $(<"$wt.lent")"; rc=1; }
-  elif [ "$3" = test ] && [ -d "$wt" ] && [ -d "$wt.testlog" ] && [ ! -d "$wt.testlog/batch" ] && f=$(testfails "$wt.test" 137); then
-    keptadd "$wt" 137 "$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)"
-    rerunlist "$wt" "$(git -C "$wt" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)" "$f" \
-      "$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" "$(git -C "$wt" write-tree 2>/dev/null)" || rc=$?
-  fi; [ -z "$bl" ] || exec {bl}>&-; return $rc
-}
+. "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep
 revive() { # <the loop's own cards, one a line>
   local c n p t step split x hd wt sp st
   while IFS=$'\t' read -r c n p t step split; do
@@ -315,15 +298,24 @@ leftin() { # <card>
 # its work kept (gonewt(), block()). Fails, leaving the card open, when its change cannot be put back (gonewt()).
 # When its process is gone, what it started that still works in its folders (leftin()) is ended so, before block()
 # takes the worktree away, as the loop ends what it kept of a card of its own (turnended()).
+# The wait for the killed processes to leave ends after ENDWAIT s: each one still there is named on stderr, and the
+# card is ended all the same. A git command in its worktree that does not end (gonewt(): GONEHUNG) leaves the card
+# blocked with its work in the worktree, no patch kept (block()'s BLOCKLEAVE), and the reason says which git command.
+# Bug: a process that never left the kill, or such a git call, kept `shut` waiting for good.
+ENDWAIT=30
 endcard() { # <card> <issue> <pid, or "" when its process is gone> <its step> <reason>
-  local k p
+  local k p s d=$((EPOCHSECONDS + ENDWAIT))
   k=$(if [ -n "$3" ]; then freeze "$3"; else for p in $(leftin "$1"); do freeze "$p"; done; fi)
   [ -z "$k" ] || kill -KILL $k 2>/dev/null
-  for k in $k; do while ps -o stat= -p "$k" 2>/dev/null | grep -qv Z; do sleep 0.1; done; done
+  for p in $k; do while s=$(ps -o stat= -p "$p" 2>/dev/null) && [ -n "$s" ] && [[ $s != *Z* ]]; do
+    [ "$EPOCHSECONDS" -lt "$d" ] || { echo "conveyor: card $1: process $p was still there $ENDWAIT s after it was killed; the card is ended all the same" >&2; break; }
+    sleep 0.1; done; done
   # Closed meanwhile (a card writes its closing line before its process ends): closed, not stuck.
   [ "$(stdb ask ended "$1" 2>/dev/null)" != true ] || return 0
-  gonewt "$1" "$CARDS/$1" "$4" || return 1
-  ( block "$1" "$2" "$CARDS/$1" "$5" ) || [ $? = 2 ] # 2: blocked meanwhile by another process (block()): ended, as one closed meanwhile is
+  gonewt "$1" "$CARDS/$1" "$4" || [ -n "$GONEHUNG" ] || return 1
+  if [ -n "$GONEHUNG" ]; then
+    ( BLOCKLEAVE=1 block "$1" "$2" "$CARDS/$1" "$5; git $GONEHUNG in its worktree did not end in $WTGITWAIT s, so its work stays in the worktree" ) || [ $? = 2 ]
+  else ( block "$1" "$2" "$CARDS/$1" "$5" ) || [ $? = 2 ]; fi # 2: blocked meanwhile by another process (block()): ended, as one closed meanwhile is
 }
 # `retry <issue>` (#466): each open card of the issue stuck in flight, or whose process a signal stopped
 # (stuckcard()), is ended first, as the loop ends one (endcard()), outside the records' lock, which block() takes.

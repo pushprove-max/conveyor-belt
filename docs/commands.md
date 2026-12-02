@@ -95,7 +95,9 @@
   by hand with `land-branch`.
   When no part is to be given back, `retry` says so and changes nothing.
 - `conveyor.sh shut <issue>` or `conveyor.sh shut <card id>` stops an open card. It ends the card's processes, keeps
-  its work as `retry` keeps it, and closes the card with the reason "shut by the owner". It holds nothing, and the
+  its work as `retry` keeps it, and closes the card with the reason "shut by the owner". When a git command in the
+  card's worktree does not end in 60 s, `shut` stops that command and leaves the card's work in its worktree, with no
+  patch, and the card's blocked reason names the git command. It holds nothing, and the
   loop does not pick the issue again on its own: `retry <issue>` gives the card back. A card in its land step is left
   to land, but a card that waits for room under the card cap after its landing failed is stopped. A card that has started to file its follow-ups or the slices of its issue is left to finish. A part of a split issue that is not picked yet is refused while its parent issue is open, or when GitHub does not say whether it is open: `shut` removes such a part only when GitHub says that its parent issue is closed. `shut` prints what it did. If it did nothing to an issue, it says why and exits 4, for example when the issue has no
   card or its card landed. A failure, such as card records that it cannot lock, exits with another code.

@@ -1118,6 +1118,8 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
 # as on its landed line, for the drift watch (bench/drift.sh); outside card() it has none.
 # A card that stops for the owner's yes to a visible change keeps the project's own screenshots of it (keepshots()),
 # or, retried on the same kept patch, those of the card it resumes (keptshots()).
+# BLOCKLEAVE, when set: a git command in the worktree did not end (endcard(), lib/run.sh), so none is run in it here:
+# its work stays in the worktree, which is left where it is, and no patch is kept.
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d size=null sp named=null err ws=null bl
   # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
@@ -1143,7 +1145,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # was made: a branch card's change is merged and staged in it by then, and is kept like any other. The worktree
   # goes only when its change is known to be in the patch, or known to be nothing: a change that cannot be staged
   # (an index lock) or read stays with it. A decision the card asked (ASKFILE, lib/decision.sh) is no work of it.
-  if [[ $reason != worktree:* || $reason == "$NODEPS"* ]] && [ -d "$3" ]; then
+  [ -z "${BLOCKLEAVE:-}" ] || stay=1; if [ -z "$stay" ] && [[ $reason != worktree:* || $reason == "$NODEPS"* ]] && [ -d "$3" ]; then
     rm -f "$3/$ASKFILE"; git -C "$3" add -A 2>/dev/null && { git -C "$3" diff --cached --quiet 2>/dev/null; d=$?; } || d=2
     [ $d = 2 ] || size=$(diffsize "$3")
     # A trial card blocked before its review flags the pipeline files of its kept change too (trialflag(), above).
