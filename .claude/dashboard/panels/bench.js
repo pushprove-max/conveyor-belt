@@ -189,6 +189,8 @@
     return s;
   }
   const note = (text) => add(h('p', 'bench-note'), text);
+  // A table cell's figure with a small line under it (a tie, how it was priced); the figure alone when s is empty.
+  const sub = (v, s) => [v, s ? h('div', 'bench-tie', s) : ''];
   const callout = (text, tone) => add(h('div', `bench-callout${tone ? ` bench-callout-${tone}` : ''}`), text);
   const dot = (s) => h('span', `bench-dot bench-s${s || 7}`);
   const armSaid = (a) => add(h('span', 'bench-arm'), [dot(a.s), a.label]);
@@ -513,7 +515,7 @@
   }
   const K = { B, PAGES, NOT_KEPT, num, list, obj, plural, pct, usd, fmtMin, kTok, wilson, noise, noised, noiseSaid, noisePct, told, median, mean, kept, sum,
     said, graded, costOf, costSaid, costSum, apart, lossOf, testsOf, testsSaid, linesOf, isTest, isConveyor, colName, verOf, paint, h, chip, button, add,
-    answers, verdict, box, grid, stat, note, callout, dot, armSaid, table, fold, kv, bar, ciBar, svg, say, saidAt, refusedAt, go, openTask, live, readHist,
+    answers, verdict, box, grid, stat, note, sub, callout, dot, armSaid, table, fold, kv, bar, ciBar, svg, say, saidAt, refusedAt, go, openTask, live, readHist,
     readRun, hist, allRuns, runsOf, noRuns, armsOf, colsOf, keysOf, benchOf, setSize, reading, studyOf, armOf, figsOf, versionsOf, moved, send, ask,
     stopRun, runActs, RUNS_SAID, stateOf, elapsed, weekPool, weekFrom, draw: () => draw() };
   const P = {};

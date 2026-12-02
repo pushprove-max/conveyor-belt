@@ -278,14 +278,27 @@ swe_noise() { jq -rn --argjson n "$1" "$SWE_NOISED"'noised($n) as $d | if $d >= 
 # of this project's own priced card sessions (the snapshot's $STATE.priced, dashboard_limit.py cardlines' summary: a
 # header line, then a line a card, the card priced in its second tab-separated field; each step with dollars above 0;
 # a test run costs none), those priced at the arm's model when it is given one; null when there is none to take the mean of.
+# An arm whose model priced none of those sessions takes, as an estimate (estimate: true), the mean of the sessions whose
+# token usage reads priced at its model's list rate (dashboard_limit.py work, the pack's prices over its table, as
+# swe_cost); null when none prices so.
 swe_pertask() { # <arm> <conveyor | agent> <the arm's sessions> [<the arm's model>]
-  local w=$((3 * MAX_REVIEWS + 3)); ! judgeon > /dev/null || w=$((4 * MAX_REVIEWS + 4))
+  local w=$((3 * MAX_REVIEWS + 3)) pr e=null pp o PACK=${PACK-}; ! judgeon > /dev/null || w=$((4 * MAX_REVIEWS + 4))
   [ "$2" = conveyor ] || w=$3
+  pr=$(awk -F '\t' 'NR > 1 { print $2 }' "$STATE.priced" 2>/dev/null | jq -Rc 'fromjson? | .steps[]?| select((.usd | type) == "number" and .usd > 0)
+    | {usd, pricedAs, step, usage, unread, time}' 2>/dev/null | jq -sc .) || pr='[]'
+  if [ -n "${4:-}" ] && jq -e --arg pm "$4" '. != [] and all(.[]; .pricedAs != $pm)' <<<"$pr" > /dev/null 2>&1; then
+    swe_root; packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
+    e=$(jq -c --arg pm "$4" --argjson p "$pp" '{prices: $p, live: null, steps: map({step, model: $pm, usage, unread, time})}' <<<"$pr" \
+      | python3 "$HERE/../.claude/scripts/dashboard_limit.py" work 2>/dev/null | jq -c --argjson n "$(jq length <<<"$pr")" \
+        'if (.usd | type) == "number" and (.unpriced | type) == "number" and $n > .unpriced then .usd / ($n - .unpriced) * 10000 | round / 10000 else null end') \
+      && [ -n "$e" ] || e=null
+  fi
   cat "$SWE_DIR"/results/*/*.json 2>/dev/null | jq -sc --arg a "$1" --argjson w "$w" --argjson u "$(if [ "$2" = conveyor ]; then echo 2; else echo "$3"; fi)" --argjson m "$(swe_conf ".minutes.$2")" \
-    --slurpfile pr <(awk -F '\t' 'NR > 1 { print $2 }' "$STATE.priced" 2>/dev/null | jq -Rc 'fromjson? | .steps[]?| select((.usd | type) == "number" and .usd > 0) | {usd, pricedAs}' 2>/dev/null) --arg pm "${4:-}" \
+    --slurpfile pr <(printf '%s' "$pr") --arg pm "${4:-}" --argjson e "$e" \
     'map(select(.arm == $a)) as $r | {usual: (if $r == [] then $u else ($r | map(.sessions) | add / length * 10 | round / 10) end),
       worst: $w, minutes: (if $r == [] then $m else ($r | map(.minutes) | add / length | ceil) end),
-      session: ($pr | map(select($pm == "" or .pricedAs == $pm) | .usd) | if . == [] then null else add / length * 10000 | round / 10000 end)}'
+      session: ($pr[0] | map(select($pm == "" or .pricedAs == $pm) | .usd) | if . == [] then $e else add / length * 10000 | round / 10000 end)}
+      + (if $e != null then {estimate: true} else {} end)'
 }
 # The model a solo run takes (the builder seat's, when it is Claude) and its arm key (swe_armkey: its results key adds
 # the fingerprint of its inputs, swe_reskey).

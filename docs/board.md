@@ -2280,7 +2280,10 @@ again. It stays off with no arm picked, while all the arms that you picked are b
 while an action that you sent has no answer yet. After a check, the Board reads the arms again, so the arms show their
 new state, until a read answers and no arm is being checked. When a button is off, one line
 under the buttons says why. The cost is an estimate: each session costs the mean of
-this project's own priced card sessions, or of those on the arm's model when the arm has a model.
+this project's own priced card sessions, or of those on the arm's model when the arm has a model. When no session of
+the project ran on the arm's model, the tokens of those sessions are priced at the model's list price, with your
+`prices` in the pack first, and the cost of the arm shows "estimate, list rate" under it. With no price for the
+model, it shows "not priced".
 
 **Archive**, **Restore** and **Delete** are in the run history of **Scoreboard**.
 An archived run keeps its records, and it is in no figure, **Compare** or plan. **Delete** asks for a second click,

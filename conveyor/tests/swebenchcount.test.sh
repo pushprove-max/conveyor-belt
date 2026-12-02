@@ -123,3 +123,26 @@ t_sweweekproxy() {
   [ "$o" = '{"conveyor":null,"agent":60,"shared":false}' ] \
     || fail "swe_weeks 1 1 fresh, both roles on a proxy and the default account (start reading 30%, then 40%), does not give the other arm 60 left: $o"
 }
+
+# Bug (F1 of the review of issue 2630): an arm whose model priced none of the project's sessions, as the built-in
+# gpt-6.2-astra arm, had a null session price, so Plan a run said "not priced" though the Board has its list rate. The
+# project's priced sessions: a build of 1M input, a review of 0.5M output (both priced on Claude) and a fix with no usage
+# kept. At gpt-6.2-astra's list rate ($8 input, $40 output a million) the two that read are $8 and $20: a session is $14,
+# an estimate; the fix, with no tokens to price, is left out. An arm on a model priced in the project keeps its own mean,
+# a model with a price only in the pack takes the pack's, and one with no price anywhere, or no priced session, stays null.
+# swe_pertask is called directly.
+t_swepertaskrate() {
+  setup '[]'; local o
+  tune '.prices = {"bench-x": {input: 2, output: 4, cacheRead: 0}}'
+  o=$(set -- bench; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards HERE=$SRC; . "$SRC/lib/paths.sh" && . "$SRC/lib/prompts.sh" && . "$SRC/lib/control.sh" \
+    && . "$SRC/bench/swe.sh" && export SWE_DIR=$T/$CASE/bench && mkdir -p "$ST" \
+    && { echo "k0 s0"; jq -nc '{card: "c1", steps: [
+           {step: "build", usd: 5, pricedAs: "claude-opus-5-5", time: "2026-11-01T00:00:00Z", usage: {input: 1000000, output: 0}},
+           {step: "review", usd: 3, pricedAs: "claude-opus-5-5", time: "2026-11-01T00:00:00Z", usage: {input: 0, output: 500000}},
+           {step: "fix", usd: 1, pricedAs: "claude-opus-5-5", time: "2026-11-01T00:00:00Z"}, {step: "test", usd: 0}]}' | sed 's/^/h\t/; s/$/\t[]/'; } > "$STATE.priced" \
+    && for m in gpt-6.2-astra claude-opus-5-5 bench-x no-price-1; do swe_pertask a agent 1 "$m" | jq -c --arg m "$m" '[$m, .session, .estimate]'; done
+    # Each call's status is not read: with no result kept, swe_pertask's cat of the results fails, as its callers allow.
+    : > "$STATE.priced"; swe_pertask a agent 1 gpt-6.2-astra | jq -c '["none priced", .session, .estimate]' 2>&1)
+  [ "$(jq -sc . <<<"$o")" = '[["gpt-6.2-astra",14,true],["claude-opus-5-5",3,null],["bench-x",2,true],["no-price-1",null,null],["none priced",null,null]]' ] \
+    || fail "an arm's session price, from the project's priced sessions at its model's list rate where its model priced none of them, is not right: $o"
+}

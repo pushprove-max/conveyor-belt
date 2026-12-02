@@ -124,6 +124,47 @@ test('2 runs of 1 task, both archived: Versions, Compare, Live run and Task say 
   }
 });
 
+// The few set with its task opened from Task map, then the runs given ticked in the Scoreboard's run history and sent
+// with the button given (two clicks for Delete), the history served after it changed by gone, as the build machine's is.
+async function openedThen(ids, which, gone) {
+  const set = BH.few(), w = await opened(set, 'map');
+  act(bp(w), `sq-${BH.FEW_TASK}`).click();
+  await settle(); await settle();
+  assert.match(text(q(w, '.bench-vk')), new RegExp(BH.FEW_TASK), 'the task opened from Task map is the one Task shows');
+  await go(w, 'score');
+  ids.forEach((id) => tick(w, id, true));
+  const b = act(q(w, '.bench-history .bench-selbar'), which);
+  if (which === 'delete-runs') b.click();
+  w.reply = BH.reply('conveyor: done.');
+  b.click();
+  gone(set);
+  await settle(); await settle();
+  await go(w, 'task');
+  return w;
+}
+
+// Bug it guards (F2 of the review of issue 2630): the task opened last was kept after its last run was deleted, so
+// Task skipped its empty verdict and showed the deleted task with "not kept".
+test('Task, the task opened from Task map, both its runs deleted from Scoreboard: Task says No runs yet', async () => {
+  const w = await openedThen([BH.FEW1, BH.FEW2], 'delete-runs', (s) => { s.hist.runs = []; s.shows = {}; });
+  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv'))], ['Task', 'No runs yet.'], 'Task after the last run of its task is deleted');
+  none(w, 'task', ['not kept']);
+});
+
+// Bug it guards: a fix of the case above that dropped the task opened last while a run not deleted still has it.
+test('Task, the task opened from Task map, one of its two runs deleted from Scoreboard: Task still shows that task', async () => {
+  const w = await openedThen([BH.FEW1], 'delete-runs', (s) => { s.hist.runs = s.hist.runs.filter((r) => r.id !== BH.FEW1); });
+  assert.match(text(q(w, '.bench-vk')), new RegExp(BH.FEW_TASK), 'a run left that has the task keeps it on Task');
+});
+
+// Bug it guards (F3 of the review of issue 2630): the same with each run archived, not deleted: the task opened last
+// skipped the empty verdict and showed "not kept", as no arm of a run counted had it.
+test('Task, the task opened from Task map, both its runs archived from Scoreboard: Task says every run is archived', async () => {
+  const w = await openedThen([BH.FEW1, BH.FEW2], 'archive-runs', (s) => { s.hist.runs.forEach((r) => { r.archived = iso(T0 - 3600000); }); });
+  assert.deepEqual([text(q(w, '.bench-vk')), text(q(w, '.bench-vv'))], ['Task', 'Every run is archived.'], 'Task after the last run of its task is archived');
+  none(w, 'task', ['not kept']);
+});
+
 // Bug it guards: the cost stat said "estimate, from tokens" where the mockup's chip says "list prices, all sessions" (the
 // leaderboard's "from tokens" sub carries the estimate); a stopped run's state said "stopped", not the mockup's "stopped
 // at 31" with the tasks it reached. A run whose process ended (interrupted) and one the guard stopped keep their words.

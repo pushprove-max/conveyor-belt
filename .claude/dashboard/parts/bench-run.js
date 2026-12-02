@@ -305,7 +305,8 @@
     if (!K.hist()) return [top, K.reading('the runs')];
     const st = K.studyOf();
     if (st.reading !== undefined) return [top, K.reading(`the run ${st.id}`, st.reading)];
-    const id = K.B.task || st.shared[0] || st.ids[0];
+    // The task opened last, while a run not deleted or archived still has it; else the first shared task.
+    const id = (K.B.task && armsOn(K.B.task, st).arms.length ? K.B.task : null) || st.shared[0] || st.ids[0];
     if (!id) return [top, K.verdict('quiet', 'Task', K.noRuns('No task has a result yet.'))];
     const { arms, title } = armsOn(id, st), n = arms.filter((a) => K.said(a.cells.get(id)) === 'yes').length, m = arms.length;
     const what = n === 0 ? 'No arm resolves it: look at the task before you blame an arm.' : n === m ? 'An easy task: it tells the arms apart only on cost and time.' : 'A task that tells the arms apart.';

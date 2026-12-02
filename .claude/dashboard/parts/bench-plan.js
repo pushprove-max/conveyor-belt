@@ -40,8 +40,9 @@
     return k ? K.list(k.at).filter((i) => Number.isInteger(i) && i < n).length : 0;
   }
   // One arm's part of the run: the tasks it runs (the rest reused; each when that is not known), its usual and worst
-  // sessions, minutes and dollars (each session at the mean list price of the project's own priced sessions; null with
-  // none to take it from).
+  // sessions, minutes and dollars (each session at the mean list price of the project's own priced sessions; for an
+  // arm whose model has none, those sessions' tokens at its model's list rate, perTask.estimate; null with none to take
+  // it from).
   function costOf(a, n) {
     const p = K.obj(a.perTask) || { usual: 1, worst: 1, minutes: 10 }, reused = keptOf(a, n), todo = n - reused, one = K.num(p.session);
     const usual = Math.ceil(todo * (K.num(p.usual) || 0));
@@ -64,7 +65,7 @@
     box.type = 'checkbox'; box.checked = planOf().arms.has(a.name); box.dataset.act = `arm-${a.name}`; box.setAttribute('aria-label', a.label);
     box.disabled = a.state === 'not offered'; // listed as the mockup does, but no run can use it: it stays unticked
     box.addEventListener('change', () => { if (box.checked) planOf().arms.add(a.name); else planOf().arms.delete(a.name); K.draw(); });
-    return [box, K.armSaid({ s: a.s, label: a.label }), K.chip(word, tone), { v: K.usd(perTask(a)), c: 'r' },
+    return [box, K.armSaid({ s: a.s, label: a.label }), K.chip(word, tone), { v: K.sub(K.usd(perTask(a)), p && p.estimate === true && perTask(a) !== null ? 'estimate, list rate' : ''), c: 'r' },
       { v: p && K.num(p.minutes) !== null ? String(p.minutes) : K.NOT_KEPT, c: 'r' }, { v: a.kind === 'conveyor' && !k ? '0 (new engine)' : String(k), c: 'r' }];
   }
   function armsTable(n) {
