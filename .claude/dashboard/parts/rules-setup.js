@@ -676,8 +676,8 @@
   }
   // The focus goes to the heading of the first panel of the page, below the setup (Finish, Later): the Setup view
   // gives way to Rules first, or the first view whose panel shows (leaveSetup), as the view shows no panel; a panel the
-  // view leaves out is passed over, and so is All projects (panels/machine.js), the machine's settings above each view,
-  // not the project's.
+  // view leaves out is passed over, and so is All projects (panels/machine.js), the machine's settings above the
+  // Projects view, not the project's.
   function onbToPanels() {
     if (shared0.leaveSetup) shared0.leaveSetup();
     const head = document.querySelector('#grid .panel:not([hidden]):not([data-view-off]):not(#panel-machine-all) .panel-title');

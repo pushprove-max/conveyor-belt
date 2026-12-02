@@ -17,14 +17,14 @@ mine() { printf '%s\n' "$XDG_CONFIG_HOME/conveyor/presets.json"; }
 
 # Bug it catches: a built-in preset was missing, renamed, held a model seat or a project's own setting, held a value
 # that `control` refuses, or set Solo other than the owner's table; or a machine with no presets.json listed nothing,
-# or listed it with no line that says the file cannot be read.
+# or said the file cannot be read (the Board showed it as an error, with the host path), where it is no preset of yours.
 t_presetbuiltins() {
   local out
   setup '[]'
   out=$(loop preset list) || fail "preset list failed: $out"
   [ "$(jq -c '[.presets[] | select(.builtin) | .name]' <<<"$out")" = '["Solo","Factory default","Full belt","Careful","Low spend","Overnight","Pull request flow","Hotfix"]' ] \
     || fail "preset list does not give the eight built-ins in order: $(jq -c '[.presets[].name]' <<<"$out")"
-  [[ $(jq -r .unread <<<"$out") == *"$(mine) cannot be read"* ]] || fail "with no presets.json, preset list has no line that says it cannot be read: $(jq -c .unread <<<"$out")"
+  [ "$(jq -c .unread <<<"$out")" = null ] || fail "with no presets.json yet, preset list says the file cannot be read, where it is only no preset of yours: $(jq -c .unread <<<"$out")"
   [ "$(jq -c '[.presets[].set | (keys - ["rules"])[] | select(IN("model", "reviewer", "judge", "tests"))]' <<<"$out")" = '[]' ] || fail "a built-in preset sets a model seat: $(jq -c '[.presets[].set]' <<<"$out")"
   [ "$(jq -c '.presets[] | select(.id == "solo") | .set' <<<"$out")" = '{"cap":1,"pushCheck":true,"rules":{"teststep":"solo","teststeponly":false,"pushbatch":false}}' ] \
     || fail "Solo is not cap 1, teststep solo, teststeponly off, push-check on and pushbatch off: $(jq -c '.presets[] | select(.id == "solo")' <<<"$out")"

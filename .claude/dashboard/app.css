@@ -997,8 +997,9 @@ strong.text-pill { font-weight: 700; }
 .allp-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
 .rules-ctl.allp-ctl { display: grid; justify-items: start; }  /* over .rules-ctl's flex row, which comes later */
 .allp-line, .allp-money { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.allp-money { gap: var(--sp-1); }
-.allp-usd { flex: 0 1 10ch; width: 10ch; }
+/* The $ on the field's line: its pair never wraps, and the field keeps its width over .rules-field's, which comes later. */
+.allp-money { gap: var(--sp-1); flex-wrap: nowrap; }
+.rules-field.allp-usd { flex: 0 0 10ch; width: 10ch; }
 .allp-meter { width: 420px; max-width: 100%; }
 .allp-own { width: auto; margin-bottom: 0; }
 @media (max-width: 700px) { .allp .rules-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); } }

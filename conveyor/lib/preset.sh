@@ -88,12 +88,12 @@ presetcheck() { # <set json>
 }
 
 # Your presets, checked: {presets, unread, skipped: [{id, key, why}]}. unread is the line that says the file was not
-# read (missing, or not a presets file); a preset that is not whole is skipped as one, a rule this version does not
-# take is skipped and the preset kept without it.
+# read (not a presets file); no file yet is no preset of yours, with unread null. A preset that is not whole is skipped
+# as one, a rule this version does not take is skipped and the preset kept without it.
 presetsmine() {
   local f p x out='[]' sk='[]' c
   if [ ! -e "$PRESETS" ]; then
-    jq -cn --arg u "$PRESETS cannot be read: there is no such file yet, so only the built-in presets are listed" '{presets: [], unread: $u, skipped: []}'; return 0
+    jq -cn '{presets: [], unread: null, skipped: []}'; return 0
   fi
   f=$(jq -ce 'select(.conveyorPreset == 1 and (.presets | type) == "array") | .presets' "$PRESETS" 2>/dev/null) \
     || { jq -cn --arg u "$PRESETS cannot be read: it is not a presets file, so only the built-in presets are listed" '{presets: [], unread: $u, skipped: []}'; return 0; }

@@ -153,6 +153,25 @@ test('Presets: with presets.unread set, the warn line is drawn and the built-in 
   assert.match(pp(w).querySelector('.pre-listbox .warn-note').textContent, /cannot be read.*only the built-in presets are listed/);
   assert.deepEqual(rows(w), BUILT.map((p) => p.name));
 });
+// Bug this guards: with no presets.json yet, the list showed an error line with the host path of the file. The plain
+// line says nothing of what the list shows: with Saved picked, or a Find that matches none, the list shows no preset.
+test('Presets: with no file of saved presets (unread null), a plain line says none is saved', () => {
+  const w = open();
+  deliver(w, data({ mine: [] }));
+  const box = pp(w).querySelector('.pre-listbox');
+  assert.equal(box.querySelector('.pre-none-saved').textContent, 'No saved presets yet.');
+  assert.equal(box.querySelector('.warn-note'), null, 'no error line');
+  assert.doesNotMatch(box.textContent, /presets\.json|cannot be read/, 'no file path and no error');
+});
+// Bug this guards: a snapshot kept from an engine before unread null (the Board is given the kept one first) still
+// put its no-file line, with the host path, on the page.
+test('Presets: the no-file line of a kept older snapshot shows as the plain line, with no path', () => {
+  const w = open();
+  deliver(w, data({ unread: 'presets.json cannot be read: there is no such file yet, so only the built-in presets are listed', mine: [] }));
+  const box = pp(w).querySelector('.pre-listbox');
+  assert.equal(box.querySelector('.pre-none-saved').textContent, 'No saved presets yet.');
+  assert.doesNotMatch(box.textContent, /presets\.json|cannot be read/, 'no file path and no error');
+});
 test('Presets: with no presets, the list reads No presets yet. and New preset stays', () => {
   const w = open();
   const d = data();

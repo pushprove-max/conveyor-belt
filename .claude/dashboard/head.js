@@ -102,7 +102,8 @@
     // set first: on the Board it opens that panel (a click with a key held opens it as a link, as a tile does).
     if (d.state === LIMIT) {
       const raise = h('a', 'machine-raise', 'Raise or turn off the limit');
-      raise.href = ctx.panelHref(ALL); raise.dataset.act = 'machine-raise';
+      // The Rules tab's Projects view, the one view All projects shows in (parts/rules-studio.js).
+      raise.href = ctx.panelHref(ALL).replace('#', '&view=projects#'); raise.dataset.act = 'machine-raise';
       raise.addEventListener('click', (e) => { if (!(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && ctx.goTo(ALL)) e.preventDefault(); });
       parts.push(raise);
     }

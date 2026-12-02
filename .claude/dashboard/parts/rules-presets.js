@@ -183,7 +183,6 @@
     if (typeof v === 'boolean') return v ? 'On' : 'Off';
     return String(v);
   }
-
   // ---- the list, the projects and what each has in force ----
   const book = () => (S.d && S.d.presets && typeof S.d.presets === 'object' ? S.d.presets : null);
   const presets = () => list((book() || {}).presets).filter((p) => p && typeof p.id === 'string' && p.set && typeof p.set === 'object');
@@ -384,7 +383,8 @@
     // After a change sent from here, or the Undo of one, the line Last change here says what it was, with its Undo.
     const last = lastRead(), mine = sentOf(S.d.repo);
     if (last && mine !== null && (last.what === mine || last.what === `undid: ${mine}`)) left.append(lastLine('preset-undo'));
-    if (bk.unread) left.append(h('p', 'warn-note', bk.unread));
+    // A file not read says so; no file yet (unread null: presetsmine(), lib/preset.sh; a snapshot an older engine kept: its line) or none saved, a plain line.
+    const unread = bk.unread === `${bk.file} cannot be read: there is no such file yet, so only the built-in presets are listed` ? null : bk.unread; if (unread) left.append(h('p', 'warn-note', unread)); else if (list(bk.presets).length && list(bk.presets).every((p) => p && p.builtin)) left.append(h('p', 'board-from pre-none-saved', 'No saved presets yet.'));
     list(bk.skipped).forEach((s) => left.append(h('p', 'board-from', `Skipped in ${s.id || 'a preset'}: ${s.key ? `${s.key}: ` : ''}${s.why}`)));
     left.append(...presetList(rec));
     two.append(left, picked(rec));

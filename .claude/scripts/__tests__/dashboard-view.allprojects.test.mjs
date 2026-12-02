@@ -51,12 +51,24 @@ test('All projects is first on the Rules tab with its three rows, and Save posts
     [['sample', '$351.80', '$900.00'], ['widgetshop', '$60.50', 'Off']]);
   assert.ok(flat(own).includes('Whichever limit is reached first pauses.'));
   assert.ok(flat(kept).includes('Another machine keeps its own limit.'));
-  // Save as shown, then a new value, then Off: each posts machine {action: daylimit, usd}.
+  // Bug it catches: the $ above its field (.allp-money wrapped, .rules-field's flex later in app.css widened the field).
+  // jsdom lays nothing out: the $ and the field are the two items of one flex row that does not wrap.
+  const money = limit.querySelector('.allp-money'), ms = w.getComputedStyle(money);
+  assert.deepEqual([/flex$/.test(ms.display), ms.flexWrap, Array.from(money.children, (c) => c.tagName === 'INPUT' ? c.id : c.textContent), w.getComputedStyle(limit.querySelector('.allp-usd')).flexGrow],
+    [true, 'nowrap', ['$', 'allp-usd'], '0'],'the $ on its field\'s line');
+  // Bug it catches: Save on, and primary, with nothing changed (the limit as saved, or Off as it is): it is off then,
+  // and on once a value differs; typed back to the limit saved, it is off again. Enter sends nothing unchanged either.
   const act = (a) => el.querySelector(`[data-act="${a}"]`);
-  act('allp-save').click();
+  assert.equal(act('allp-save').disabled, true, 'Save with no change');
+  act('allp-usd').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
   await settle();
+  assert.equal(w.posts.filter((p) => p.url === 'machine').length, 0, 'Enter with no change sent the limit');
   const field = act('allp-usd');
+  field.value = '800 '; field.dispatchEvent(new w.Event('input'));
+  assert.equal(act('allp-save').disabled, true, 'the limit saved, typed again');
+  // Then a new value, then Off: each posts machine {action: daylimit, usd}.
   field.value = '950'; field.dispatchEvent(new w.Event('input'));
+  assert.equal(act('allp-save').disabled, false, 'Save with a new value');
   act('allp-save').click();
   await settle();
   act('allp-off').click();
@@ -64,8 +76,8 @@ test('All projects is first on the Rules tab with its three rows, and Save posts
   act('allp-save').click();
   await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'machine'), [
-    { url: 'machine', body: { action: 'daylimit', usd: 800 } }, { url: 'machine', body: { action: 'daylimit', usd: 950 } },
-    { url: 'machine', body: { action: 'daylimit', usd: 'off' } }]);
+    { url: 'machine', body: { action: 'daylimit', usd: 950 } }, { url: 'machine', body: { action: 'daylimit', usd: 'off' } }]);
+  assert.equal(act('allp-save').disabled, true, 'Off as saved: nothing to save');
   // Bug it catches: a value the command refuses (a fraction, 0, over 100000, words) sent to the host.
   const sent = w.posts.length;
   for (const v of ['12.5', '0', '100001', 'ten', '']) {
@@ -88,12 +100,18 @@ test('All projects: a value typed while a Save is out stays in the field after t
   w.replies = { machine: new Promise((r) => { answer = r; }) };
   act('allp-usd').value = '950'; act('allp-usd').dispatchEvent(new w.Event('input'));
   act('allp-save').click();
+  // Bug it catches: typing while the Save is out put Save on again (the field compared with the limit before it), so
+  // a second click or Enter sent the same limit again.
+  act('allp-usd').value = '950 '; act('allp-usd').dispatchEvent(new w.Event('input'));
+  assert.equal(act('allp-save').disabled, true, 'Save on while a Save is out');
+  act('allp-usd').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter' }));
   act('allp-usd').value = '1000'; act('allp-usd').dispatchEvent(new w.Event('input'));
   answer({ ok: true, status: 200, text: () => Promise.resolve('sent to main') });
   await settle(); await settle();
   assert.deepEqual(w.posts.filter((p) => p.url === 'machine').map((p) => p.body.usd), [950]);
   assert.match(flat(panel(w, 'machine-all').querySelector('.board-note')), /^Saved: the all-projects daily limit is \$950\.00/);
   assert.equal(act('allp-usd').value, '1000', 'the value typed after Save');
+  assert.equal(act('allp-save').disabled, false, 'once answered, Save is on for the value typed since');
 });
 
 // Bug it catches: an owner with a Rules layout kept from before the panel found All projects last, under Model prices.
@@ -146,12 +164,14 @@ test('paused by the all-projects daily limit: the chip, the link to the panel, t
   assert.equal(flat(head(w).querySelector('.chip')), chip);
   const raise = head(w).querySelector('.machine-raise');
   assert.equal(raise.textContent, 'Raise or turn off the limit');
-  assert.match(raise.getAttribute('href'), /tab=rules#panel-machine-all$/);
+  // Bug it catches: All projects shows in the Rules tab's Projects view only, so a link with no view opened a view without it.
+  assert.match(raise.getAttribute('href'), /tab=rules&view=projects#panel-machine-all$/);
   assert.equal(flat(head(w).querySelector('.machine-paused')), 'Paused: today\'s spend of every project, $412.30, reached 90% of the $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.');
   assert.equal(tile(w, 'today').dataset.tone, 'warn', 'the tile\'s "of $800.00" in the warning colour');
   raise.click();
   assert.equal(w.document.getElementById('tab-rules').getAttribute('aria-selected'), 'true', 'the link opens the Rules tab');
   assert.equal(w.document.activeElement, panel(w, 'machine-all'), 'and takes the focus to All projects');
+  assert.deepEqual([new URL(w.location.href).searchParams.get('view'), panel(w, 'machine-all').hasAttribute('data-view-off')], ['projects', false], 'in the Projects view, where it shows');
   const rows = expand(w, 'machine');
   assert.equal(flat(rows.querySelector('.project[data-project="sample"] .project-head .chip')), chip);
   assert.equal(flat(rows.querySelector('.project[data-project="widgetshop"] .project-head .chip')), 'Running', 'a project the limit did not pause keeps its own state');

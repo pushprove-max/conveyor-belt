@@ -260,7 +260,7 @@ the note under **Pause all projects** say what the button does, at each width.
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-- **Rules**: **All projects** first, above each view ([All projects](#all-projects)), then the panels **Presets**,
+- **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
   **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
@@ -783,7 +783,8 @@ Until you set up the project, the Rules tab opens on its **Onboarding & Setup** 
 
 A bar at the top of the Rules tab shows one view at a time: **Rules**, **Presets**, **Onboarding & Setup**, **Model
 prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the presets, the
-rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects. The view you choose stays in the address (`?view=`),
+rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects that
+**Projects and Foremen** shows (one when **Show** names a project). The view you choose stays in the address (`?view=`),
 so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
 opens the Rules panel if it is closed. **Onboarding & Setup** opens the setup, also when the project has new rules to
 review.
@@ -801,15 +802,17 @@ show the Presets view. Click another tile to show the Rules view at that group. 
 
 ### All projects
 
-**All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows above each
-view of the bar. It has three rows:
+**All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows in the
+**Projects** view of the bar, above **Projects and Foremen**. **Raise or turn off the limit** in the machine head opens
+that view. It has three rows:
 
 - **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
   When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
   Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
   spend, with a mark at the 90% point, and a line under it: "Today $412.30 of $800.00 (52%). The pause comes at
   $720.00." The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
-  with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
+  with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** is off until you change
+  the limit. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
   build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
 - **Each project's own limit**: each project, its spend today and its own daily limit (the rule `dayusd`), or Off. You
   set a project's own limit on its Rules panel. Whichever limit is reached first pauses.
@@ -1247,7 +1250,8 @@ it. When it does not, a save keeps all of its lanes. A
 no row in the editor. A line names them, and a save keeps them as they are.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
-above the list says so, and the list has only the built-in presets.
+above the list says so, and the list has only the built-in presets. When you have no saved presets yet, a line above
+the list says "No saved presets yet. The list shows the built-in presets."
 
 ## Queued cards with no GitHub issue
 
