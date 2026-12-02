@@ -497,12 +497,49 @@ tn_settings() {
 
 # The macOS checks. zsh reads ~/.zshenv at each start (`zsh -c` too), and ~/.zprofile and ~/.zlogin at each login
 # shell (`zsh -lc`): a line there that is not a comment starts a process each time when it has $( (not $(( ) or a
-# backtick, or runs a program: a command (tn_cmds) that is no builtin or keyword (TN_BUILTINS) and that tn_has finds.
+# backtick, or runs a program: a command (tn_cmds, quoted text and redirects left out) that is no builtin or keyword
+# (TN_BUILTINS) and that tn_has finds.
 TN_ZSHBUILTINS='autoload bindkey emulate noglob nocorrect print rehash setopt unsetopt where whence which zmodload zstyle'
+# A zsh line read from left to right into TN: quoted or escaped text is one word (`echo 'a; b'` and `echo \"; b` keep
+# their quotes' meaning), its quotes go and each ; & | ( ) < > or space in it becomes _. A redirect and its word go
+# (`>>/dev/null uname` runs uname). q is the open quote (' " or $ for $'...'); r is 1 before a redirect's word, 2 in it.
+tn_zshwords() { # <line>
+  local l=$1 ch q='' r=0 i=0 j n=${#1} o=''
+  while ((i < n)); do
+    ch=${l:i:1}; ((++i))
+    if [ -n "$q" ]; then
+      if [[ $ch == "'" && $q != '"' || $ch == '"' && $q == '"' ]]; then q=''; continue; fi
+      [[ $ch != \\ || $q == "'" ]] || { ch=${l:i:1}; ((++i)); }
+    elif [[ $ch == \\ || $ch == [\"\'] || $ch == '$' && ${l:i:1} == "'" ]]; then
+      ((r == 0)) || r=2
+      [[ $ch != '$' ]] || ((++i))
+      [[ $ch == \\ ]] || { q=$ch; continue; }
+      ch=${l:i:1}; ((++i))
+    elif [[ $ch == [\<\>] || $ch == '&' && ${l:i:1} == '>' ]]; then
+      j=$((i - 1))
+      while [[ ${l:i:1} == [\<\>\&\|] ]]; do ((++i)); done
+      [[ ${l:j:i-j} != '<<' || ${l:i:1} != - ]] || ((++i))
+      o+=' ' r=1; continue
+    elif [[ $ch == [[:space:]] ]]; then
+      ((r != 1)) || continue
+      r=0 o+=' '; continue
+    elif [[ $ch == [\;\&\|\(\)] ]]; then
+      r=0 o+=$ch; continue
+    else
+      ((r == 0)) || { r=2; continue; }
+      o+=$ch; continue
+    fi
+    ((r == 0)) || { r=2; continue; }
+    [[ $ch != [\;\&\|\(\)\<\>[:space:]] ]] || ch=_
+    o+=$ch
+  done
+  TN=$o
+}
 tn_zshline() { # <line>: 0 when it starts a process
   local l=$1 c w
   [[ ! $l =~ ^[[:space:]]*# ]] || return 1
   [[ ! $l =~ \$\([^\(] && ! $l =~ \$\($ && $l != *\`* ]] || return 0
+  tn_zshwords "$l"; l=$TN
   # Arithmetic (( )) and array values NAME=( ) hold words that are not commands.
   while [[ $l =~ ^(.*)\(\([^\)]*\)\)(.*)$ || $l =~ ^(.*[^A-Za-z0-9_]|)[A-Za-z_][A-Za-z0-9_]*=\([^\)]*\)(.*)$ ]]; do l=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; done
   tn_cmds "$l"
