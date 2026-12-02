@@ -237,24 +237,49 @@ t_turnjudgedcount() {
 # check judges #3 alone, as Cards 2 and 3 go to the follow-up. After the follow-up starts on Card 2, Card 3 starts #2:
 # the turn judges again, #2 with #3, before it starts #2 on Card 3 and #3 on Card 4.
 t_turnfollowuplanes() {
-  turnsetup "$(jq -c '.[1].title = "Flaky test: a.test.sh fails at random"' <<<"$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')")" 4
-  jq -c '.lane = 1' "$ST/cards.jsonl" > "$ST/cards.new" && mv "$ST/cards.new" "$ST/cards.jsonl" \
-    && jq -c '.lanes = [["issue"], ["followup", "test"], ["followup", "test"], ["issue"]]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" \
-    && mkdir -p "$ST/testactions" && jq -cn '{cards: [{title: "Review follow-up of #1", body: "Fix it.", label: "Review follow-up of #1", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z", id: "c20261101T000002-p-0", card: null}]}' > "$ST/testactions/cards.json" \
-    || fail "the lanes, #1's lane or the follow-up's entry could not be written"
-  export CONVEYOR_OVERLAP_CMD='p=$(cat); sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/calls"; echo >> "$STUB/calls"; echo NONE'
-  # The follow-up's card stays live while the turn picks, as a card that builds does (lanestaken() asks kill -0), and
-  # ends with the turn: it is killed as the turn's picks return, not waited on.
-  local live='exec sleep 30' # sleep: the follow-up still builds while the turn picks
-  turnrun 'cardrun() { echo "$2" >> "$T/$CASE/started"; [ "$2" != 0 ] || '"$live"'; }
-    eval "$(declare -f turnpicks | sed "1s/^turnpicks /realturnpicks /")"
-    turnpicks() { local r; realturnpicks; r=$?; kill $(jobs -p) 2>/dev/null; return $r; }'
+  fulanes "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 4 '[["issue"], ["followup", "test"], ["followup", "test"], ["issue"]]'
+  furun
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "0 2 3 " ] \
     || fail "one turn with lanes [issue] [followup,test] [followup,test] [issue], #1 on Card 1, a ready follow-up, #2 (flaky test) and #3 queued did not start the follow-up, #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
   [ "$(cat "$STUB/calls" 2>/dev/null)" = $'#3 \n#2 #3 ' ] \
     || fail "the turn did not judge #3, then #2 with #3 after the follow-up took Card 2; its same-file calls, one a line: $(cat "$STUB/calls" 2>/dev/null)"
   [ "$(st 'select(.step == "picked" and .issue != 1) | "\(.issue):\(.lane)"' | tr '\n' ' ')" = "0:2 2:3 3:4 " ] \
     || fail "the cards did not start on their lanes (follow-up Card 2, #2 Card 3, #3 Card 4): $(st 'select(.step == "picked") | "\(.issue):\(.lane)"' | tr '\n' ' ')"
+}
+# Bug (follow-up of issue 2031, review): when no issue fitted a free lane before the follow-up started (the free lanes
+# all took the follow-up kind), the check judged nothing and left its count empty, and the empty count kept the turn
+# from judging again: the next free lane started the flaky-test #2 unjudged. Lanes [issue], [followup, test],
+# [followup, test] at cap 3, #1 on Card 1, a ready follow-up and #2 alone queued: the turn judges #2 after the
+# follow-up takes Card 2, before it starts #2 on Card 3.
+t_turnfollowupnofit() {
+  fulanes "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 3 '[["issue"], ["followup", "test"], ["followup", "test"]]'
+  furun
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "0 2 " ] \
+    || fail "one turn with lanes [issue] [followup,test] [followup,test], #1 on Card 1, a ready follow-up and #2 (flaky test) queued did not start the follow-up and #2: started $(started); $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/calls" 2>/dev/null)" = '#2 ' ] \
+    || fail "the turn did not judge #2 after the follow-up took Card 2; its same-file calls, one a line: $(cat "$STUB/calls" 2>/dev/null)"
+  [ "$(st 'select(.step == "picked" and .issue != 1) | "\(.issue):\(.lane)"' | tr '\n' ' ')" = "0:2 2:3 " ] \
+    || fail "the cards did not start on their lanes (follow-up Card 2, #2 Card 3): $(st 'select(.step == "picked") | "\(.issue):\(.lane)"' | tr '\n' ' ')"
+}
+# fulanes <issues json> <cap> <lanes json>: the follow-up lanes cases' belt. #1 on Card 1, the lanes, #2 retitled as a
+# flaky test (a test lane takes it), a ready review follow-up (the real testpick() and its entry), and a same-file
+# check stub that writes the issues it judges, one call a line, and answers NONE.
+fulanes() {
+  turnsetup "$(jq -c '.[1].title = "Flaky test: a.test.sh fails at random"' <<<"$1")" "$2"
+  jq -c '.lane = 1' "$ST/cards.jsonl" > "$ST/cards.new" && mv "$ST/cards.new" "$ST/cards.jsonl" \
+    && jq -c --argjson l "$3" '.lanes = $l' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" \
+    && mkdir -p "$ST/testactions" && jq -cn '{cards: [{title: "Review follow-up of #1", body: "Fix it.", label: "Review follow-up of #1", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z", id: "c20261101T000002-p-0", card: null}]}' > "$ST/testactions/cards.json" \
+    || fail "the lanes, #1's lane or the follow-up's entry could not be written"
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/calls"; echo >> "$STUB/calls"; echo NONE'
+}
+# furun: one turn of the loop for the follow-up lanes cases. The follow-up's card stays live while the turn picks, as a
+# card that builds does (lanestaken() asks kill -0), and ends with the turn: it is killed as the turn's picks return,
+# not waited on.
+furun() {
+  local live='exec sleep 30' # sleep: the follow-up still builds while the turn picks
+  turnrun 'cardrun() { echo "$2" >> "$T/$CASE/started"; [ "$2" != 0 ] || '"$live"'; }
+    eval "$(declare -f turnpicks | sed "1s/^turnpicks /realturnpicks /")"
+    turnpicks() { local r; realturnpicks; r=$?; kill $(jobs -p) 2>/dev/null; return $r; }'
 }
 # Bug (issue 1874, review): a later pick of the turn passed over the hold of an API-side error (apifresh()), which
 # only turnask() read: a session that met a 429 after the first start, and wrote APIERR, did not stop the turn taking
