@@ -154,6 +154,19 @@ nostartsaid() { # <reviewkeep()'s note> <worktree>
 cxputback() { # <worktree> <tree>
   [ -n "$2" ] && git -C "$1" read-tree --reset "$2" && git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq
 }
+# <a call's line> with <sec> added to its sec: the seconds of a first call whose login failed, before its retry through
+# the proxy (codexreview(), claudereview(), judgecall()), so bookSec (bookstamp(), lib/records.sh) does not count that
+# call as time outside the calls. A line that is not one JSON object, as it is.
+plussec() { # <sec> <a call's line>
+  jq -ce --argjson s "$1" 'objects | .sec = ((.sec | numbers) // 0) + $s' <<<"$2" 2>/dev/null || printf '%s\n' "$2"
+}
+# The proxy retry's review answer (<line>, on its exit 0) or the spent line it wrote (on a failure), each given the
+# failed first call's <sec> (plussec()).
+retrysec() { # <worktree> <sec> <exit> <line>
+  local x
+  [ "$3" != 0 ] || { plussec "$2" "$4"; return; }
+  [ -s "$1.spent" ] && x=$(plussec "$2" "$(<"$1.spent")") && printf '%s\n' "$x" > "$1.spent"; printf '%s\n' "$4"
+}
 codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex review, ending as review() says
   local model=$4 effort=$5 rc roll s sec f run='' no='' kn='' t=''
   rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only
@@ -195,7 +208,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   # with the proxy as the reviewer's fallback, runs again at once through the proxy (proxyfallback()).
   if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" codex "$model" reviewer "" "$1"; then
     if proxyfallback codex; then
-      s=$(nostartsaid "$kn" "$1"); f=$(PROXY_NOW=1 codexreview "$@"); no=$?
+      s=$(nostartsaid "$kn" "$1"); f=$(PROXY_NOW=1 codexreview "$@"); no=$?; f=$(retrysec "$1" "$sec" "$no" "$f")
       [ $no != 0 ] || { printf '%s\n' "$f"; return 0; }
       bothsaid "$s" "$f"; return $no
     fi
@@ -321,7 +334,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   if [ "$no" = 2 ] && nostart "$rc" "$f" "$1.events" "$1.err" claude "$4" reviewer "${RACCT:-$ACCT}" "$1"; then
     routedone 0
     if proxyfallback; then
-      s=$(nostartkept "$kn"); f=$(PROXY_NOW=1 claudereview "$@"); no=$?
+      s=$(nostartkept "$kn"); f=$(PROXY_NOW=1 claudereview "$@"); no=$?; f=$(retrysec "$1" "$sec" "$no" "$f")
       [ $no != 0 ] || { printf '%s\n' "$f"; return 0; }
       bothsaid "$s" "$f"; return $no
     fi
@@ -510,7 +523,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
   # Its login failed and the proxy is the reviewer's fallback: asked again at once through the proxy. Its sec counts
   # the failed call too, so the step's time outside the calls (bookSec) does not hold it.
   ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" \
-    || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; jq -c --argjson s "$sec" '.sec = ((.sec // 0) + $s)' <<<"$f" 2>/dev/null || printf '%s\n' "$f"; return $rc; }
+    || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; plussec "$sec" "$f"; return $rc; }
   jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r}' <<<"$f"; return 1
 }
 # One try of judgecall(), in its shell: it sets judgecall()'s rc, sec (from s0, so a second try's holds the first's
