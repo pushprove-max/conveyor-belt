@@ -711,8 +711,9 @@
     return fresh;
   }
   // A box (the filter line, the bar, the detail panel) made like make() gives: drawn anew at its first draw and when
-  // what it is of (sig: the entry picked) changed, else written in place (patch).
-  const redo = (box, sig, make) => { if (box.dataset.sig !== sig) { box.dataset.sig = sig; box.replaceChildren(...make()); } else patch(box, make()); };
+  // what it is of (sig: the entry picked) changed, at the top of its own scroll (the detail panel scrolls inside
+  // itself), else written in place (patch), at the scroll it has.
+  const redo = (box, sig, make) => { if (box.dataset.sig !== sig) { box.dataset.sig = sig; box.replaceChildren(...make()); box.scrollTop = 0; } else patch(box, make()); };
   // The children of box made like fresh (nodes or strings) in place. A child is kept when the child at its place (for
   // one with a data-key, the child of that key) has the same tag, first class and data-act: its attributes, text, value
   // and check are written where they differ, and its children made so too. Any other child is put in, and one left over

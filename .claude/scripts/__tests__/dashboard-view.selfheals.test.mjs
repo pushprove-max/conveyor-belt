@@ -534,3 +534,18 @@ test('Self-heals: an entry that is dropped adds its row to the open dropped entr
   assert.deepEqual(calls.filter((c) => /sh-dropped|sh-foot|panel-body/.test(c)), [], 'no replaceChildren on the dropped entries, the footer or the body');
   assert.match(q(w, '.sh-dropped-link').textContent, /\(2\)/, 'the Dropped button counts the entries now');
 });
+
+// Bug it catches: .sh-detail scrolls inside itself on a wide window, and picking another entry drew the new detail in
+// the same panel at the old scroll, so the new entry opened partway down. A refresh of the same entry keeps the scroll.
+test('Self-heals: a newly picked entry opens its detail panel at the top; a refresh of the same entry keeps its scroll', () => {
+  const { w, data } = open();
+  const pick = (id) => q(w, `.sh-row[data-key="sample:${id}"] .sh-row-title`).click(), detail = q(w, '.sh-detail');
+  pick('h0000000000a1');
+  detail.scrollTop = 300;
+  next(w, redata(data, () => {}));
+  assert.equal(q(w, '.sh-detail'), detail, 'the same panel after a refresh');
+  assert.equal(detail.scrollTop, 300, 'a refresh of the same entry keeps the scroll');
+  pick('h0000000000a2');
+  assert.match(detail.textContent, /a dead branch/, 'the panel shows the new entry');
+  assert.equal(detail.scrollTop, 0, 'the new entry opens at the top of the panel');
+});
