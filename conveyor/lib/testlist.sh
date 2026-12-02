@@ -617,7 +617,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   RERUN_WHY='no list of what the last run passed'; RERUN_FF=''
   [ -n "$2" ] && [ -s "$1.rerun" ] || return 1
   ob=$(sed -n 's/^base\t//p' "$1.rerun"); ot=$(sed -n 's/^tree\t//p' "$1.rerun")
-  [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || return 0
+  [ "$(sed -n '1s/^change\t//p' "$1.rerun")" != "$2" ] || [ "$ob" != "$3" ] || { keptprune "$1"; return 0; }
   RERUN_WHY="the last run's list names no tree or commit to compare with"
   [ -n "$3" ] && [ -n "$4" ] && [ -n "$ot" ] && [ -n "$ob" ] || return 1
   RERUN_WHY="the tree last tested ($ot) cannot be compared with the tree now"
@@ -651,13 +651,13 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   { printf 'change\t%s\nbase\t%s\ntree\t%s\ntested\t%s\n' "$2" "$3" "$4" "$ot"; [ "$ob" = "$3" ] || printf 'from\t%s\n' "$ob"
     awk length <<<"$rd"; awk 'length { print "changed\t" $0 }' <<<"$ch"; awk 'length { print "main\t" $0 }' <<<"$m"; } > "$1.rerun.new" \
     && mv -f "$1.rerun.new" "$1.rerun" || return 1
-  # <worktree>.keptat (keptadd()) keeps only the files the list still keeps a `pass` or `ok` line of: bug, a pass the
-  # list dropped kept its commit there, so a run that stopped before the file named it "kept from the run at <sha>"
-  # (testrec()). One that is no object is dropped: testrec() and keptadd() read no other shape.
-  [ ! -e "$1.keptat" ] || { jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" { print $2 }' "$1.rerun") \
-    'if type == "object" then with_entries(select(.key | IN($k | split("\n")[]))) else error("not an object") end' "$1.keptat" > "$1.keptat.new" \
-    && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"
+  keptprune "$1"
 }
+# <worktree>.keptat (keptadd()) keeps only the files the card's list (<worktree>.rerun) keeps a `pass` or `ok` line of: bug, a pass the list dropped kept its commit there, so a run that stopped before the file named
+# it "kept from the run at <sha>" (testrec()); bug, on a list rerunsince() keeps as it is (a retried card's, its .keptat saved with it: resumeplan(), lib/card.sh) too. One that is no object is dropped (keptadd()).
+keptprune() { [ ! -e "$1.keptat" ] || { jq -c --rawfile k <(awk -F'\t' '$1 == "pass" || $1 == "ok" { print $2 }' "$1.rerun") \
+    'if type == "object" then with_entries(select(.key | IN($k | split("\n")[]))) else error("not an object") end' "$1.keptat" > "$1.keptat.new" \
+    && mv -f "$1.keptat.new" "$1.keptat"; } 2>/dev/null || rm -f "$1.keptat.new" "$1.keptat"; } # <worktree>
 # The test files a card's run again adds to its list on a main that moved (listcmd(): MAINFROM is the commit its list was
 # tested on): the ones .conveyor/test-links.json gives under "main:<file>" for each <file> main changed since, those
 # still there, each run whole. A file main changed whose tests no change of the card selects (the pack's map, whose own
