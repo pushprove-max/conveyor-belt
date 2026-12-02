@@ -738,7 +738,8 @@ waited for your yes, though the `Visible change approved:` line changed the body
 
 The check for an issue with two or more blocked cards ignores the limits below and always asks the judge. The judge also gets
 why each of the last two blocked cards stopped, and is told that Conveyor built the issue twice and nothing landed.
-Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
+If `retry --fresh` dropped the work of those cards after they blocked, the judge is also told that this work is on no
+branch, and that each slice names only files as they are on main and what the slice builds itself. Conveyor makes this check one time for each text of the issue. It does not make it when the kept patch of the last
 blocked card waits only for your yes, or when review-land gave the issue back. In Shadow, the card's `split` line
 records the verdict and the card builds the issue. In On, a split is filed as below, and no slice takes the kept patch
 of a blocked card. For any other answer, Conveyor builds the issue as one card. The `split` line of this check holds

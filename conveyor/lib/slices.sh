@@ -15,8 +15,8 @@
 # covers; every item of the parent is covered by exactly one slice; a slice depends only on slices before it. Any other
 # answer, or a call that fails, keeps the issue whole, and the line says why.
 # A forced check (splitforce()): an issue with SPLIT_TRIES blocked cards or more, given back by `retry`, is given to the
-# judge whatever its hash line and its size say, with the block reason of its last two blocked cards in the prompt, and
-# its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
+# judge whatever its hash line and its size say, with the block reason of its last two blocked cards in the prompt (and that
+# their work is gone, if `retry --fresh` dropped it after them), and its line holds forced: true. It is made once for each text of the issue, and not when the kept patch of the last
 # blocked card waits only for the owner's yes (yeskept(), lib/issues.sh) or was given back by review-land. Any answer
 # but a valid split builds the issue whole, as the rest of this rule does. One whose card lands a yeskept() patch is not checked.
 # The card's split line records it: result kept or split, and split {mode (the rule: shadow or on), hash, verdict
@@ -123,7 +123,7 @@ splitcall() { # <the control record> <prompt>
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
 # The judge's prompt: SPLITASK (with the pack's split.partFiles), the issue, its Done-when items and the files it names, as main has them.
-splitprompt() { # <issue json> <size json> [<the block reasons of a forced check, a json list>]
+splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}>]
   local f n=0 t p pf
   packget split.partFiles pf || pf=split.partFiles
   p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --argjson s "$2" '"# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\n\n# Its Done-when items\n"
@@ -134,7 +134,8 @@ splitprompt() { # <issue json> <size json> [<the block reasons of a forced check
     n=$((n + 1)); p+=$'\n\n## '"$f ($(wc -l <<<"$t" | tr -d ' ') lines)"$'\n'"${t:0:$SPLIT_FILE}"
   done < <(jq -r '.files[]' <<<"$2")
   [ "$n" != 0 ] || p+=$'\n\n(none of them is a file on main)'
-  [ -z "${3:-}" ] || p+=$'\n\n# This issue was built twice and nothing landed\nAnswer with a split into 2 to 6 slices. Why each of its last blocked cards stopped:\n'$(jq -r 'map("- " + .) | join("\n")' <<<"$3")
+  [ -z "${3:-}" ] || p+=$'\n\n# This issue was built twice and nothing landed\nAnswer with a split into 2 to 6 slices. Why each of its last blocked cards stopped:\n'$(jq -r '.reasons | map("- " + .) | join("\n")' <<<"$3")
+  [ "$(jq -r '.dropped' <<<"${3:-null}")" != true ] || p+=$'\n\nThe work of these blocked cards was dropped by a fresh retry: it is on no branch and in no worktree. Each slice names only files as they are on main and what that slice builds itself. Use the reasons above only to learn why each card stopped.'
   printf '%s' "$p"
 }
 # Reads <issue> into splitcheck()'s issue, size and h. Fails with 1 when it cannot be read, 2 when it is not split (relbody(), a follow-up, or no size or hash).
@@ -145,17 +146,20 @@ splitread() { # <issue>
 }
 # Whether splitcheck() is made to ask the judge for <issue> (text hash <hash>): SPLIT_TRIES blocked cards or more (distinct cards of its blocked lines that
 # `retry` gave back), no forced check of this text on record, and the kept patch of its last blocked card not yeskept() nor given back by review-land. Prints
-# the block reasons of the last two blocked cards (300 characters each, a json list) and succeeds; fails when no check is forced or the blocked cards cannot be read;
+# {reasons: the block reasons of the last two blocked cards (300 characters each), dropped: whether a folder kept-dropped/<time>-<issue> (`retry --fresh`,
+# retry(), lib/issues.sh; not a card id's, testcardact()) is later than the older of those two} and succeeds. Bug: without dropped, a slice kept their tests and blocked; fails when no check is forced or the blocked cards cannot be read;
 # fails with 2 when the card lands the yeskept() patch (keptway() land: <issue json> is its kept body with approval lines added): its approval line changed the hash, and a split would leave that patch.
 splitforce() { # <issue> <hash> <issue json>
-  local b prev c d; prev=$(prior "$1") || prev=''
+  local b prev c d t dr=false; prev=$(prior "$1") || prev=''
   [ -n "$prev" ] && yeskept "$prev" && c=$(jq -r .card <<<"$prev") && d=$(jq -r .kept <<<"$prev")/$c.body && { [ -e "$d" ] || d=$CARDS/$c.body; [ "$(keptway "$3" "$d")" = land ]; } && return 2
   b=$(stdb ask issue retried "$1" 2>/dev/null | jq -sc --argjson n "$1" 'map(select(.issue == $n and .step == "blocked")) | sort_by(.time) | group_by(.card) | map(last) | sort_by(.time)' 2>/dev/null) || return 1
   [ "$(jq 'length' <<<"$b" 2>/dev/null)" -ge "$SPLIT_TRIES" ] 2>/dev/null || return 1
   [ -z "$prev" ] || ! { yeskept "$prev" || [ "$(jq -r '.by' <<<"$prev")" = review-land ]; } || return 1
   [ "$({ recs; olds; } 2>/dev/null | grep -F "\"$2\"" | jq -Rn --argjson n "$1" --arg h "$2" \
     'any(inputs | fromjson? | objects; .step == "split" and .issue == $n and .split.hash == $h and .split.forced == true)' 2>/dev/null)" != true ] || return 1
-  jq -c '.[-2:] | map((.reason // "")[0:300])' <<<"$b"
+  t=$(jq -r '.[-2:][0].time // "" | gsub("[-:]"; "")' <<<"$b") || return 1 # the folder name's form, 20261202T181200Z
+  for d in "$ST"/kept-dropped/*-"$1"; do [[ -d "$d" && "${d##*/}" =~ ^([0-9]{8}T[0-9]{6}Z)-$1$ && -n "$t" && "${BASH_REMATCH[1]}" > "$t" ]] && { dr=true; break; }; done
+  jq -c --argjson dr "$dr" '{reasons: (.[-2:] | map((.reason // "")[0:300])), dropped: $dr}' <<<"$b"
 }
 # <card> <issue>: the split check's start line names the card's process (pid, started) for revive(), `shut`, `retry` (stuckcard()), on disk (RECSYNC). Bug: lost in a power cut, #<issue> stayed taken.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson p "$me" --arg t "$(p_started "$me")" '{of: "split"} + (if $t == "" then {} else {pid: $p, started: $t} end)')"; }
