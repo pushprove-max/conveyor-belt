@@ -457,6 +457,20 @@ t_warmfixcachefirst() {
     || fail "the cache hit ($hit) and the cache rewrite ($miss) are not told apart by cacheFirst alone"
 }
 
+# Issue 2596 (D1). Bug it catches: a Claude fix's step line or card record lost diag (SESSIONREAD: the init's tools, the non-core
+# ones with their calls, compactions, tool result bytes, CLI version), check.jq refused it, or the raw prompt (the one the fix
+# was given, or a user event's), a command, tool output or reply reached the records.
+t_sessiondiag() {
+  DIAGSTREAM=$(jq -cn '{type: "system", subtype: "init", session_id: "b1-2", claude_code_version: "2.1.334", tools: ["Bash", "Read", "TodoWrite", "EnterPlanMode"]},
+    {type: "user", message: {role: "user", content: [{type: "text", text: "SECRET-PROMPT"}]}}, {type: "assistant", session_id: "b1-2", message: {id: "a1", model: "m", content: [{type: "tool_use", id: "t1", name: "Bash", input: {command: "cat SECRET-CMD"}}, {type: "tool_use", id: "t2", name: "TodoWrite", input: {}}], usage: {input_tokens: 10, output_tokens: 5}}},
+    {type: "user", message: {content: [{type: "tool_result", tool_use_id: "t1", content: "SECRET-OUTPUT"}, {type: "tool_result", tool_use_id: "t2", content: [{type: "text", text: "abc"}]}]}}, {type: "system", subtype: "compact_boundary"}, {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, result: "SECRET-REPLY", usage: {input_tokens: 10, output_tokens: 5}}') \
+    WARMREC=1 warmfix 60000 'cl ".end -= 100"; fixrun() { session1 "$1" "SECRET-BRIEF $2" "${@:3}"; }; printf "%s\n" "$DIAGSTREAM" > "$STUB/claude-usage"' # stub: the fix's stream: an init of four tools, a user prompt, Bash and TodoWrite called, results of 13 and 3 bytes, one compaction
+  grep -q SECRET-BRIEF "$STUB/brief" || fail "the fix's claude call was not given the prompt the leak check looks for: $(cat "$STUB/brief")"
+  warmrecok; local d; d=$(jq -c .diag "$T/$CASE/fixrec")
+  [ "$d" = '{"toolsExposed":4,"toolsExtra":{"TodoWrite":1,"EnterPlanMode":0},"compactions":1,"toolOutMax":13,"toolOutBytes":16,"cli":"2.1.334"}' ] || fail "the fix of the stream $DIAGSTREAM recorded diag $d: $(cat "$T/$CASE/fixrec")"
+  ! grep -q -e SECRET -e 'the fix brief' "$ST/cards.jsonl" || fail "the card records hold the fix's prompt, or the stream's prompt, command, tool output or reply text: $(grep -e SECRET -e 'the fix brief' "$ST/cards.jsonl")"
+}
+
 # Issue 2570 (D3): a review fix that resumes a warm session that did not compact is told only its delta (session1()'s
 # <5>: What the review will check, the attempts record, FIX with FIXBACK and FIXCLASS, the findings), not the card
 # prompt again; a fresh fix, a fix of a compacted session and the fresh try after a lost resume (fixlost()) are told

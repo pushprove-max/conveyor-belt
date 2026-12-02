@@ -37,6 +37,29 @@
   # The cache read and write of the session's first answer that has usage (a message no model answered excluded): what the session
   # started from, as the Fix steps of one card are compared by how much of their write is the start they share. None when no answer has usage.
   | (try ([$all[] | select(.type == "assistant" and (.message.model | . != "<synthetic>") and (.message.usage | type) == "object" and (.message.usage | usable))] | .[0] | if . == null then null else .message.usage | {read: (.cache_read_input_tokens | n), write: (.cache_creation_input_tokens | n)} end) catch null) as $cf
+  # The session's tool calls by name (each call once: the events of one answer can repeat it).
+  | (try ([$all[] | select(.type == "assistant") | .message.content | arrays | .[] | objects | select(.type == "tool_use")]
+      | (map(select(.id != null)) | unique_by(.id)) + map(select(.id == null)) | map(.name | strings) | group_by(.) | map({key: .[0], value: length}) | from_entries) catch null) as $called
+  # diag: what the session's events say of its tools, its context and its CLI, as counts and names alone (never the
+  # text of a prompt, a command or a tool's output), read before the transcript is removed: toolsExposed, the tools the
+  # init event offered; toolsExtra, each tool beyond the core ones (core: the file, search, shell and web tools a build
+  # works with) the init event offered or the session called, with its calls (0: offered, never called); compactions,
+  # its compact_boundary events; toolOutMax and toolOutBytes, the largest and the total bytes of its tool results (each
+  # result once); cli, the Claude Code version the init event names. A name or version of other characters is left out.
+  | (try (first($all[] | select(.type == "system" and .subtype == "init")) // null) catch null) as $init
+  | (try ([$all[] | select(.type == "user") | .message.content | arrays | .[] | objects | select(.type == "tool_result")]
+      | (map(select(.tool_use_id != null)) | unique_by(.tool_use_id)) + map(select(.tool_use_id == null))
+      | map(.content | if type == "string" then utf8bytelength
+          elif type == "array" then map(if type == "object" and .type == "text" and (.text | type) == "string" then .text | utf8bytelength else tojson | utf8bytelength end) | add // 0
+          else 0 end)) catch []) as $outs
+  | (try ({}
+      + ($init | if (.tools? | type) == "array" then {toolsExposed: (.tools | length)} else {} end)
+      + ((([$init | .tools? | arrays | .[] | strings] | map({key: ., value: 0}) | from_entries) + ($called // {}))
+          | with_entries(select((.key | IN("Bash", "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "WebFetch", "WebSearch") | not) and (.key | test("^[A-Za-z0-9_.:-]{1,128}$"))))
+          | if length == 0 then {} else {toolsExtra: .} end)
+      + (if ($all | length) == 0 then {} else {compactions: ([$all[] | select(.type == "system" and .subtype == "compact_boundary")] | length)} end)
+      + (if ($outs | length) == 0 then {} else {toolOutMax: ($outs | max), toolOutBytes: ($outs | add)} end)
+      + (($init | .claude_code_version? | strings | select(test("^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")) | {cli: .}) // {})) catch {}) as $dg
   | {model: $m, effort: $e, sec: $s}
     + (if $u == null then {unread: (if ($all | length) == 0 then "the session output holds no event" else "the session output holds no token usage" end)}
        else {tokens: {claude: ($u.input_tokens + $u.cache_creation_input_tokens + $u.output_tokens)},
@@ -45,11 +68,11 @@
          # so the step is said unread (its tokens missing, priced at that part as an estimate) and keeps the part it has.
          + (if $bad > 0 then {unread: "\($bad) of \($rs | length) results hold no readable token usage, so the usage recorded is only part of it"} else {} end) end)
     + (if $cf == null then {} else {cacheFirst: $cf} end)
+    + (if $dg == {} then {} else {diag: $dg} end)
     + {stats: (try {
         turns: ([$rs[].num_turns | numbers] | if length == 0 then null else add end),
         apiSec: ([$rs[].duration_api_ms | numbers] | if length == 0 then null else max / 1000 | round end),
-        tools: ([$all[] | select(.type == "assistant") | .message.content | arrays | .[] | objects | select(.type == "tool_use")]
-          | (map(select(.id != null)) | unique_by(.id)) + map(select(.id == null)) | map(.name | strings) | group_by(.) | map({key: .[0], value: length}) | from_entries),
+        tools: $called,
         refused: ([$rs[] | .permission_denials | arrays | length] | if length == 0 then null else add end),
         cacheHit: (if $u == null then null else $u.cache_read_input_tokens as $d | ($u.input_tokens + $u.cache_creation_input_tokens + $d) as $a
           | if $a > 0 then $d / $a * 1000 | round / 1000 else null end end),

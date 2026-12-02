@@ -19,10 +19,14 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
   and (if .score == null then (.why | type == "string") else (.score | type == "number") and (has("why") | not) end)
   and (.survived | type == "array" and all(.[]; type == "object" and keys == ["after", "before", "kind", "line", "source"]
     and (.line | type == "number") and ([.after, .before, .kind, .source] | all(type == "string")))));
+# diag: a session's tool, context and CLI counts and names (SESSIONREAD, CODEXREAD): only these keys, each of its type.
+def diagok: type == "object" and (keys - ["cli", "compactions", "serviceTier", "toolOutBytes", "toolOutMax", "toolsExposed", "toolsExtra"]) == []
+  and all(to_entries[]; if .key | IN("cli", "serviceTier") then .value | type == "string"
+    elif .key == "toolsExtra" then .value | type == "object" and all(.[]; type == "number") else .value | type == "number" end);
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "willcheckLockSec", "willcheckSec","entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "diag", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision", "warm"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -117,6 +121,7 @@ def ok: . as $r | (keys - known) == need
           and (.stats // {} | type == "object")))
         # cacheFirst: the cache read and write tokens of a Claude session's first answer that has usage (SESSIONREAD).
         and (.cacheFirst // {read: 0, write: 0} | type == "object" and keys == ["read", "write"] and all(type == "number"))
+        and (.diag // {} | diagok)
         # misses: a Claude step's prompt-cache misses by cause, each a count and the tokens written again (cachemisses(), lib/claudelast.sh).
         and (.misses == null or (.misses | type == "object" and keys == ["prefix", "tool", "wait"]
           and all(type == "object" and keys == ["n", "tokens"] and all(type == "number"))))
@@ -387,6 +392,7 @@ def typed:
     | [.removedAsserts, .changedExpected, .skipsAdded, .timeoutsRaised, .casesDeleted] | all(if $read then type == "number" else . == null end)))))
   and (.alsoUsed | alt(type == "array" and all(type == "object" and (.model | type == "string") and (.usage | type == "object") and (.stats | alt(type == "object")))))
   and (.cacheFirst | alt(type == "object" and keys == ["read", "write"] and all(type == "number")))
+  and (.diag | alt(diagok))
   and (.misses | . == null or (type == "object" and keys == ["prefix", "tool", "wait"] and all(type == "object" and keys == ["n", "tokens"] and all(type == "number"))))
   and (.proofLines | . == null or (type == "object" and keys == ["differs", "match", "none"] and all(type == "number")))
   and (.outside | . == null or (type == "array" and length > 0

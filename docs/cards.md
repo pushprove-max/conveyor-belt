@@ -655,6 +655,19 @@ session, with the whole brief, and its line shows `resumeLost: true`. A continue
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
 
+The line of a Claude or Codex session in the card's steps can show `diag`. It holds counts and names from the
+session's output, which Conveyor removes later. It holds no text of a prompt, a command or a tool result.
+- `toolsExposed`: the number of tools that Claude Code gave the session.
+- `toolsExtra`: each tool that Claude Code gave the session or that the session used, other than Bash, Read, Edit,
+  Write, MultiEdit, Glob, Grep, WebFetch and WebSearch, with its number of calls (0 when the session did not use it).
+- `compactions`: the number of times the session compacted its context. For Codex, this counts the whole thread, so
+  a continued fix also counts the compactions of the session it continues.
+- `toolOutMax` and `toolOutBytes`: the largest and the total size, in bytes, of the tool results. For Codex, these
+  are the outputs of its commands and MCP calls.
+- `cli`: the version of the CLI.
+- `serviceTier`: the last `service_tier` that the Codex session file names, when it names one. A Codex that reads your
+  `config.toml` can ask for one.
+
 While the review and the judge of a card run, Conveyor keeps the card's last Claude session in the prompt cache for
 the fix. When a fix could continue that session, and the session has had no request for the time that the pack's
 `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena

@@ -86,7 +86,7 @@ GOOD = [
          doneWhen={"items": 2, "met": 1, "failed": ["D2"], "notes": ["n"]}, doneWhenItems=[{"n": 1, "text": "t", "said": None}],
          doneWhenHolds=[1], judge={"sec": 2}, counts={"P0": 0, "P1": 1, "P2": 0, "P3": 0}, route="subscription",
          misses={"prefix": {"n": 1, "tokens": 2}, "tool": {"n": 0, "tokens": 0}, "wait": {"n": 0, "tokens": 0}},
-         cacheFirst={"read": 1, "write": 2}, alsoUsed=[{"model": "m", "usage": {}, "stats": {}}], spent={"step": "review", "usd": 1},
+         cacheFirst={"read": 1, "write": 2}, diag={"toolsExposed": 3, "toolsExtra": {"TodoWrite": 0}, "compactions": 1, "toolOutMax": 4, "toolOutBytes": 5, "cli": "2.1.334", "serviceTier": "flex"}, alsoUsed=[{"model": "m", "usage": {}, "stats": {}}], spent={"step": "review", "usd": 1},
          waits=[{"name": "slot", "sec": 3}], **{"pass": 2}),
     line("bugproof", speed={"file": "a", "before": 1, "after": None, "fix": "split", "into": ["b"]}),
     line("bugproof", "wide", wide={"command": "c", "given": 1, "ran": 9}),
