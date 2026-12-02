@@ -12,6 +12,19 @@ guardname() {
   n=$(grep -oE "[^/'\" ]+\.(sh|py|mjs|js)" <<<"$1" | tail -n 1); printf '%s' "${n:-${1:0:80}}"
 }
 
+# guardrefused <the hook's command>: a hook that answered with a refusal (the dispatcher's exit 2 or refusing JSON
+# answer) adds one line to <worktree>.refusals, its script's basename alone (guardname(): git-safety.sh), which
+# session1() (lib/session.sh) counts as the step's stats.refusedBy. A command that names no script is "other": no
+# call text, path or argument is ever written. With no worktree (CLAUDE_PROJECT_DIR), or a file it cannot write,
+# nothing is counted and the refusal is passed on as it is.
+guardrefused() {
+  local n dir=${CLAUDE_PROJECT_DIR:-}
+  [ -n "$dir" ] || return 0
+  n=$(guardname "$1")
+  [[ $n =~ ^[A-Za-z0-9_.-]+\.(sh|py|mjs|js)$ ]] || n=other
+  printf '%s\n' "$n" >> "$dir.refusals" 2>/dev/null || :
+}
+
 # guardfail <timeout> <the hook's command> <its exit> <its stderr> <the call>: refuses the call naming the hook and
 # why it failed (exit 2), or on the hook's second failure in the session prints the stop (exit 0). It never returns.
 guardfail() {

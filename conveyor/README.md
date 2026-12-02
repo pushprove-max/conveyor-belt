@@ -1987,7 +1987,9 @@ The card's settings file runs each hook marked `onFailure: block` so that a hook
 and names itself. The blocking `PreToolUse` hooks of one matcher group run as one hook, `guard-dispatch.sh`: it reads
 the call once and runs each hook of the group in the group's order, in one process, and a call that passes makes no
 temporary file. The first hook that refuses the call (exit 2, or a JSON answer that blocks, denies or stops) ends the
-run, and its answer goes to the session as it is. When all the hooks allow the call, their JSON answers become one
+run, and its answer goes to the session as it is. The build or fix step line then counts that refusal in
+`stats.refusedBy`, `{<hook script basename>: <count>}` (for example `git-safety.sh`), beside `stats.refused`. The count holds that name and no text of
+the call. It counts the last try of the session only. When all the hooks allow the call, their JSON answers become one
 answer. When two hooks each rewrite the call, the call is refused. A hook that crashes, runs past its `timeout` or is
 missing refuses the call as `guardrun.sh` does: the same message, the same `<hook>\t<why>` line in
 `<worktree>.guardfail`, and on the second failure of that hook the session stops (`"continue": false` and the deny)
