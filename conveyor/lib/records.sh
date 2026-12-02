@@ -552,12 +552,16 @@ usdstop() { # <worktree>
 # (SPENTSTEPS) in the card records and the retried lines whose line ended on the machine's local day (TZ; now is
 # CONVEYOR_NOW when set), at spent()'s list prices; unpriced how many of those steps have no price, left out of usd.
 # The lines are the readers' own (recs(), olds()): a dry pick's or a snapshot's copies, never the live database then.
-# Fails when the lines or the prices could not be read.
+# Fails when the lines or the prices could not be read. DAYSPENT, when set, is the file of the loop's turn (turnopen(),
+# lib/run.sh, empties it as each turn starts): the first call of the turn reads the spend and writes its reading there,
+# "-" for one that failed, and each later call prints that reading and reads nothing, so a turn prices the day once.
 dayspent() {
-  local l w
-  l=$({ recs && echo && olds; } 2>/dev/null) || return 1
-  w=$(pyview day "$REPO" "${CONVEYOR_NOW:-}" <<<"$l" | stepswork) || return 1
-  jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$w" 2>/dev/null
+  local l w=-
+  if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi
+  l=$({ recs && echo && olds; } 2>/dev/null) && l=$(pyview day "$REPO" "${CONVEYOR_NOW:-}" <<<"$l" | stepswork) \
+    && l=$(jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$l" 2>/dev/null) && w=$l
+  [ -z "${DAYSPENT:-}" ] || printf '%s\n' "$w" > "$DAYSPENT" 2>/dev/null || :
+  [ "$w" != - ] && printf '%s\n' "$w"
 }
 # The daily dollar limit, the rule dayusd of the control record (whole dollars, 0 for off): with it on and today's
 # spend (dayspent()) at 90% or more of it, this prints why picks pause, "today's spend $<x> is 90% or more of the $<y>
