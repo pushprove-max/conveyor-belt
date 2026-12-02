@@ -1550,7 +1550,7 @@ askcheck() {
   return $rc
 }
 doctor() {
-  local bad=0 p e t c h f s
+  local bad=0 p e t c h f s v
   ok() { echo "ok: $1"; }; no() { echo "missing: $1; fix: $2"; bad=1; }
   # Each requirement at its minimum version, as the engine runs it: the version found, and where (lib/requires.sh).
   req_report || bad=1
@@ -1667,12 +1667,12 @@ doctor() {
       "this belt never reads them; for each blocked issue you want built, run \`conveyor.sh control release <issue>\` if it is held, then move $f away"
   done < <(strays)
   for p in $(progs); do
-    # OpenCode's sessions start only on 1.x, the plugin API of the guard plugin (ocready()).
-    if [ "$p" = opencode ] && command -v opencode >/dev/null && ! [[ $(timeout 60 opencode --version 2>/dev/null | head -n 1) =~ ^v?1\.[0-9]+ ]]; then
-      no "OpenCode 1.x, for the OpenCode models (the builder's guard plugin is written for its plugin API)" "install a 1.x release (npm install -g opencode-ai@1), or take its models out of models.allowed"
+    # OpenCode's runs start only on 1.x, or on 2.x with --standalone and --archived (ocmajor(), lib/paths.sh).
+    if [ "$p" = opencode ] && command -v opencode >/dev/null && ! v=$(ocmajor); then
+      no "OpenCode 1.x or 2.x, for the OpenCode models: $v" "install a 1.x release (npm install -g opencode-ai@1) or a 2.x one (npm install -g @opencode/cli), or take its models out of models.allowed"
     elif command -v "$p" >/dev/null; then ok "$p, for the default models the pack names for it"
     else no "$p, for the models the pack's models.allowed lists for it" "install it ($(case $p in claude) echo "npm install -g @anthropic-ai/claude-code" ;;
-      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g opencode-ai, a 1.x release, then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"; fi
+      codex) echo "npm install -g @openai/codex" ;; *) echo "npm install -g opencode-ai@1 for 1.x, or npm install -g @opencode/cli for 2.x, then opencode auth login for each provider its models name" ;; esac)), or take its models out of models.allowed"; fi
   done
   # agy on PATH: every seat can run on antigravity (control model, reviewer, judge or tests), so its sign-in is checked
   # (agysignin(), lib/agy.sh). One that is missing is a missing line only while a seat runs on antigravity (the

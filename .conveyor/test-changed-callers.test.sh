@@ -4,8 +4,9 @@
 # file ran every case file of the file's area, though most of them never reach the function (#1696 ran 63 test files).
 # test-changed.sh's callersof runs, in its place, the case files that name a changed function or a function that
 # calls it, and of a command script that calls it (in its functions or outside them), the case files that run its
-# commands, however many callers it has (issue 1830); a change outside any function still runs by the area. The
-# shared setup is in test-changed.lib.sh.
+# commands, however many callers it has (issue 1830); a change outside any function still runs by the area. A
+# function the map holds, though changed since the trace, runs the map's cases and not callersof's. The shared setup
+# is in test-changed.lib.sh.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck disable=SC2034 # ROOT is read by test-changed.lib.sh
@@ -204,5 +205,36 @@ p_doctests() {
     || no "note.md changed: the list is '$(paste -sd ' ' "$T/list" 2>&1)', want tool/wtool.test.sh: $(cat "$T/out")"
 }
 
-for p in callers callersalso callersmany callerstop callersstartup callerstable callerscomment doctests; do part "$p"; done
+# With a coverage map: it holds target() (case wone) and helper() (case wtwo), not other(); wfour.test.sh names fresh().
+# Main changes target() after the trace, so its row's sum differs (a stale row). Bug it catches: a stale row also ran
+# the tests callersof gives (wcmd, wtwo, wup) and handed them to the loop (CONVEYOR_TEST_ALSO), though the map's row
+# still names the cases that reach target(); it runs the map's case alone. A function the map does not hold (other())
+# and one the change adds that no mapped function calls (fresh()) still run the tests callersof gives.
+p_callersstale() {
+  cfix; printf 't_wfour() {\n  fresh\n}\n' > "$R/conveyor/tests/wfour.test.sh"
+  (cd "$R" && { echo '{"traced": "2026-11-01T00:00:00Z"}'
+    bash .conveyor/test-changed.sh --funcs conveyor/lib/w.sh | jq -cR 'split("\t") | select(.[0] != "other")
+      | {file: "conveyor/lib/w.sh", fn: .[0], sum: .[1], units: {target: [1], helper: [2]}[.[0]]}'
+    jq -cn '{testfile: 1, path: "conveyor/conveyor.test.sh"}, {unit: 1, testfile: 1, case: "wone"}, {unit: 2, testfile: 1, case: "wtwo"}'
+  } > .conveyor/coverage.jsonl) || no "the coverage map could not be written"
+  git -C "$R" add -A && git -C "$R" commit -qm cover; edit 's/echo one/echo uno/'; git -C "$R" commit -qam main
+  edit 's/echo uno/: uno/'; got=$(ran)
+  [ "$got" = wone ] && [ "$(cat "$T/rc")" = 0 ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh target(): covof' "$T/out" \
+    && ok "a function changed since the trace runs the cases its stale coverage row lists, not the tests callersof gives" \
+    || no "lib/w.sh target() changed on main after the trace, then 'echo uno' to ': uno': ran '$got', want 'wone' by covof, exit $(cat "$T/rc"): $(cat "$T/out")"
+  (cd "$R" && CONVEYOR_TEST_LIST=$T/list CONVEYOR_TEST_ALSO=$T/also bash .conveyor/test-changed.sh) > "$T/out" 2>&1
+  ! grep -qE 'w(cmd|two|up)[.]test[.]sh' "$T/also" 2>/dev/null \
+    && ok "the list mode hands the loop none of the tests callersof gives for a stale coverage row" \
+    || no "lib/w.sh target() changed on main after the trace, then 'echo uno' to ': uno', CONVEYOR_TEST_LIST and CONVEYOR_TEST_ALSO set: the file of CONVEYOR_TEST_ALSO holds '$(paste -sd ' ' "$T/also" 2>&1)', want no wcmd, wtwo or wup: $(cat "$T/out")"
+  git -C "$R" checkout -q -- conveyor/lib/w.sh; edit 's/echo other/: other/'; got=$(ran)
+  [ "$got" = wthree ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh other(): callersof' "$T/out" \
+    && ok "a changed function the coverage map does not hold runs the tests callersof gives" \
+    || no "lib/w.sh other(), not in the map, 'echo other' to ': other': ran '$got', want 'wthree' by callersof: $(cat "$T/out")"
+  git -C "$R" checkout -q -- conveyor/lib/w.sh; printf 'fresh() {\n  echo fresh\n}\n' >> "$R/conveyor/lib/w.sh"; got=$(ran)
+  [ "$got" = wfour ] && grep -qxF 'coverage map rule: conveyor/lib/w.sh fresh(): callersof' "$T/out" \
+    && ok "a function the change adds that no mapped function calls runs the tests callersof gives" \
+    || no "lib/w.sh fresh() added, called by no mapped function: ran '$got', want 'wfour' by callersof: $(cat "$T/out")"
+}
+
+for p in callers callersalso callersmany callerstop callersstartup callerstable callerscomment doctests callersstale; do part "$p"; done
 results

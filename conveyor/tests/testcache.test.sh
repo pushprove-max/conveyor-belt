@@ -463,7 +463,8 @@ t_testcacheaddfolder() {
 
 # Card c7 changes the case t_one of its own test file o.test.sh and the file src.txt, to which the test map gives
 # o.test.sh and seven files m0 to m6.test.sh. The list is o.test.sh's t_one, five of the seven (CARDLINKED) and
-# m6.test.sh, whose last pass read src.txt (readersin()), and its note says six ran and one did not (listcmd()). Bugs
+# m6.test.sh, whose last pass read src.txt (readersin()), and its note says six ran and one did not (listcmd()); then
+# the list at the Test step after m5.test.sh's case five failed adds m5.test.sh (failsleft()). Bugs
 # it catches: a card with a test file of its own ran none of the tests the map gives its other files, so a card that
 # added redflaky.test.sh and changed bugproof.sh ran none of the 25 main-red cases the coverage map gives the
 # functions it changed (#1827); and the note counted m6.test.sh as left out by the cap, though it ran.
@@ -475,14 +476,17 @@ t_testcacheownmap() {
   printf 't_one() {\n  echo one\n}\nt_two() {\n  :\n}\n' > "$T/$CASE/cards/c7/o.test.sh" && echo two >> "$T/$CASE/cards/c7/src.txt" \
     && git -C "$T/$CASE/cards/c7" add -A || fail "the card's change could not be staged"
   LASTPASS=$'m6.test.sh\tsrc.txt' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" o.test.sh '"${ms[*]}"'; }
-    listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got" && printf "fail\tm5.test.sh\tfive\n" > "$wt.rerun" && failsleft "$wt"'
-  # The list's reasons (listreasons(), failsleft()): bug, the list gave only a count, so why a file ran could not be read.
-  jq -e '.files == 8 and .reasons == ({"o.test.sh": "own", "m6.test.sh": "reader:src.txt", "m5.test.sh": "rerun:five"} + ([range(5) | {key: "m\(.).test.sh", value: "cov:src.txt"}] | from_entries))' \
-    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say why each file ran (own, cov, reader and, for the failed case five of m5.test.sh, rerun): $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
+    listcmd "$wt" && printf "%s|%s" "$(echo $TEST_FILES)" "$TEST_CASES" > "$T/$CASE/got" && cp "$wt.testlist" "$T/$CASE/first" \
+      && printf "fail\tm5.test.sh\tfive\n" > "$wt.rerun" && FAILSLEFT=1 listcmd "$wt"'
+  # The list's reasons (listreasons(), failsleft()) at the Test step, when m5.test.sh's case five failed in the last run:
+  # bug, the list gave only a count, so why a file ran could not be read; and bug, m5.test.sh, which the cap left out,
+  # was added after the list counted it, so its left said 1 did not run though all 7 ran.
+  jq -e '.files == 8 and .left == null and (.why | contains("did not run") | not) and .reasons == ({"o.test.sh": "own", "m6.test.sh": "reader:src.txt", "m5.test.sh": "rerun:five"} + ([range(5) | {key: "m\(.).test.sh", value: "cov:src.txt"}] | from_entries))' \
+    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say why each file ran (own, cov, reader and, for the failed case five of m5.test.sh, rerun), or counts m5.test.sh as not run: $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
   [ "$(cat "$T/$CASE/got" 2>&1)" = $'o.test.sh m0.test.sh m1.test.sh m2.test.sh m3.test.sh m4.test.sh m6.test.sh|o.test.sh\tone' ] \
     || fail "the list of a change to o.test.sh's t_one and src.txt (m6.test.sh's last pass read src.txt) is not t_one, five of the seven files the map gives src.txt and m6.test.sh (files|cases): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
-  jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as a card runs at most 5 of them, those that failed most recently first), and 1 more of them past the cap of 5, because its last pass read a file that the change touches"' \
-    "$T/$CASE/cards/c7.testlist" > /dev/null || fail "the list does not say five map files ran by the cap, one past it as its last pass read src.txt, and one did not (bug: it said six ran and a card runs at most five): $(cat "$T/$CASE/cards/c7.testlist" 2>&1)"
+  jq -e '.left == 1 and .why == "the card ran 1 changed case of 1 test file, and 5 more test files for the other files that the change touches (1 of the 7 did not run, as the cap chose 5 of them, those that failed most recently first), and 1 more of them past the cap of 5, because its last pass read a file that the change touches"' \
+    "$T/$CASE/first" > /dev/null || fail "the list does not say five map files ran by the cap, one past it as its last pass read src.txt, and one did not (bug: it said six ran and a card runs at most five): $(cat "$T/$CASE/first" 2>&1)"
 }
 
 

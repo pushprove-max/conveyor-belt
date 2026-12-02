@@ -122,3 +122,19 @@ t_doctoraskerror() {
   grep -qE '^missing: an answer from the reviewer \(claude-opus-5-5, claude\) to a call with no tools: the reviewer sent back an error \(exit 0, 1 turn\): API Error: 400 refused; no error output; fix: .*move the reviewer to another CLI' <<<"$out" \
     || fail "doctor did not name the reviewer and its error: $(grep -E 'judge|reviewer|answer' <<<"$out")"
 }
+
+# Bugs: doctor passes an OpenCode 2.x whose run has no --archived (2.0.3), so every OpenCode run then fails on it, or
+# refuses one that has it; its fix names opencode-ai for 2.x, a package that has no 2.x release (2.x is @opencode/cli).
+t_doctoropencode() {
+  local X out b=$T/$CASE/ocbin; doctordone
+  jq '.models.allowed = {claude: ["claude-opus-5-5"], codex: [], "claude-reviewer": ["claude-opus-5-5"], opencode: ["opencode:p/m"]}' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "the pack was not rewritten"
+  # stub: OpenCode is not installed where the tests run; this one prints the version line and run --help the case gives it
+  mkdir -p "$b" && printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "$OCV"; exit 0; }' '[ "$*" != "run --help" ] || { printf "%b\n" "$OCH"; exit 0; }' 'exit 1' > "$b/opencode" \
+    && chmod +x "$b/opencode" || fail "the opencode stub was not made"
+  out=$(cd "$S" && OCV='opencode v2.0.3' OCH='  --standalone' PATH=$b:$PATH bash "$X" doctor 2>&1)
+  grep -qxF 'missing: OpenCode 1.x or 2.x, for the OpenCode models: OpenCode opencode v2.0.3 lists no --archived for opencode run, which every OpenCode 2.x run passes, so each would fail: install a later 2.x; fix: install a 1.x release (npm install -g opencode-ai@1) or a 2.x one (npm install -g @opencode/cli), or take its models out of models.allowed' <<<"$out" \
+    || fail "doctor on OpenCode v2.0.3 (run --help lists --standalone alone) did not name the missing --archived and the 2.x package: $(grep -i opencode <<<"$out")"
+  out=$(cd "$S" && OCV='opencode v2.4.1' OCH='  --standalone\n  --archived' PATH=$b:$PATH bash "$X" doctor 2>&1)
+  grep -qxF 'ok: opencode, for the default models the pack names for it' <<<"$out" && ! grep -q '^missing: OpenCode' <<<"$out" \
+    || fail "doctor refused OpenCode v2.4.1 (run --help lists --standalone and --archived): $(grep -i opencode <<<"$out")"
+}

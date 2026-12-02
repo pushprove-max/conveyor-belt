@@ -154,7 +154,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && codexargs && serenaargs "$1" review codex && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort"; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
@@ -216,20 +216,18 @@ noshell() { # <worktree> <brief> <instructions> [<shell>]
   [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
-# One OpenCode run, a review's or the judge's, read-only: in the worktree, under REVIEW_TIMEOUT, its prompt on stdin
-# and its events (--format json) on stdout; the model is OpenCode's <provider>/<model> and the effort its --variant,
-# which a model with no such variant runs without. Every tool is denied but read, glob, grep and list (no edit or
-# write, no shell, no web, no subagent), and so is every folder outside the worktree but <worktree>.rv (noshell()).
-# Those permissions are the last config it reads, over the host's own, and it runs as an agent of its own
-# (conveyor-readonly) holding them, named on its command line: an agent's permissions win over the global ones, so the
-# host's default agent, or its own build agent, could allow writes. The worktree's own config (an opencode.json the
-# change under review adds) is not read, nor are plugins (--pure). A headless run refuses any permission it asks.
+# One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
+# (--format json) on stdout; the model OpenCode's <provider>/<model>, the effort its variant (1.x --variant; 2.x
+# <provider>/<model>#<variant>), which a model without it runs without. Every tool but read, glob, grep and list is
+# denied, and every folder outside the worktree but <worktree>.rv (noshell()), in the last config read and in its own
+# agent (conveyor-readonly), whose permissions win over the host's agents'. No worktree config is read, nor on 1.x any
+# plugin (--pure); 2.x runs --standalone, not in the shared `opencode service`, and --archived (ocmajor(), lib/paths.sh).
 ocrun() { # <worktree> <opencode:provider/model> <effort>
-  local p
+  local p v a=(--pure) m=(-m "${2#opencode:}" --variant "$3"); v=$(ocmajor) || { echo "$v" >&2; return 1; }; [ "$v" = 1 ] || a=(--standalone --archived) m=(-m "${2#opencode:}${3:+#$3}")
   p=$(jq -cn --arg rv "$1.rv/**" '{"*": "deny", read: "allow", glob: "allow", grep: "allow", list: "allow", external_directory: {"*": "deny", ($rv): "allow"}}') || return 1
   OPENCODE_CONFIG_CONTENT=$(jq -cn --argjson p "$p" '{permission: $p, default_agent: "conveyor-readonly", agent: {"conveyor-readonly": {mode: "primary", permission: $p}}}') || return 1
   export OPENCODE_CONFIG_CONTENT OPENCODE_DISABLE_PROJECT_CONFIG=1
-  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run --pure --format json --agent conveyor-readonly -m "${2#opencode:}" --variant "$3"
+  cd "$1" && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" opencode run "${a[@]}" --format json --agent conveyor-readonly "${m[@]}"
 }
 # One OpenCode review, called by review() and ending as it does, run as claudereview() runs one: the same prompt,
 # with no shell (noshell()), and the same answer file, record fields (OCREVIEWREAD's) and spent file. Its answer is the
@@ -288,9 +286,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   # The card's review account, else its builder's.
   d=$(acctenv "${RACCT:-$ACCT}") || { echo "$d"; return 1; }
   reviewtools; p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }; serenaargs "$1" review claude # Serena by the rule Serena (lib/serena.sh)
-  sec=$SECONDS
+  claudedyn; sec=$SECONDS # CLAUDE_DYN (lib/control.sh)
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
-    --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose \
+    --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" \
     <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" "" "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
@@ -544,12 +542,12 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
   sec=$SECONDS
   if [ "$agent" = claude ]; then
     # The card's review account, else its builder's; the staged change is a file given to it alone; a review's tools (reviewtools()), the cb-ast shell for the review's judge and its replay alone.
-    d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }
+    d=$(acctenv "${RACCT:-$ACCT}") || { jq -cn --arg r "$d" '{failed: $r}'; return 1; }; claudedyn # CLAUDE_DYN (lib/control.sh)
     rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
     p=$2$SERENA_SAY$'\n\n'"$REVIEW_SAY: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
     (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
-      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose \
+      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" \
       <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$SESSIONREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread, ok} | del(.[] | nulls)' 2>/dev/null)
     [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
@@ -572,7 +570,7 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     codexsb read-only
     [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { jq -cn '{failed: "the staged change could not be read before the judge"}'; return 1; }
     (cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-      -c "model_reasoning_effort=\"$effort\"" -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
+      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
     # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
     [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || rc=1
     roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }

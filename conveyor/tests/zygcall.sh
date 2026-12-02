@@ -92,8 +92,10 @@ zyg_loop() { # <command> [<argument>...]
 zyg_fx() { # <commands>
   local zq=${CONVEYOR_ZYGOTE%/*}/q.$BASHPID.${EPOCHREALTIME//[!0-9]/} zr zn zl=() zv=() zf=()
   mapfile -t zl < <(compgen -v)
+  # bash's own variables are the fork's, but BASH_ENV, the builtins' loader: without it a bash the call starts (a loop
+  # command no Zygote runs) has no stdb_rpc, while it asks the slot's state daemon (zyg_stdb) through it.
   for zn in "${zl[@]}"; do
-    [[ $zn =~ ^(BASH.*|FUNCNAME|GROUPS|E?UID|PPID|SHELLOPTS|LINENO|S?RANDOM|SECONDS|EPOCH.*|HISTCMD|DIRSTACK|PIPESTATUS|SHLVL|_)$ ]] || zv+=("$zn")
+    [[ $zn != BASH_ENV && $zn =~ ^(BASH.*|FUNCNAME|GROUPS|E?UID|PPID|SHELLOPTS|LINENO|S?RANDOM|SECONDS|EPOCH.*|HISTCMD|DIRSTACK|PIPESTATUS|SHLVL|_)$ ]] || zv+=("$zn")
   done
   mapfile -t zl < <(compgen -A function)
   for zn in "${zl[@]}"; do [[ $zn =~ ^t_[a-z0-9]+$ ]] || zf+=("$zn"); done

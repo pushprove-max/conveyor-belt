@@ -116,7 +116,7 @@ t_dayusdday() {
 t_dayusdrule() {
   local -x CTL0; local v before out # CTL0: the defaults ctlcheck, taken from lib/control.sh below, reads
   CTL0=$(jq -c . "$SRC/lib/control-defaults.json")
-  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
+  eval "$(sed -n '/^CARDIDRE=/p; /^LANEKINDS=/p; /^LANESMAX=/p; /^NOWMAX=/p; /^ctlcheck() {/,/^}/p' "$SRC/lib/control.sh")"
   [ "$(ctlcheck <<<'{}' | jq -c .rules.dayusd)" = 0 ] || fail "a record with no dayusd does not read 0: $(ctlcheck <<<'{}' | jq -c .rules)"
   for v in -1 100001 1.5 '"5"' null; do
     ! ctlcheck <<<"{\"rules\":{\"dayusd\":$v}}" >/dev/null || fail "the record {\"rules\":{\"dayusd\":$v}} was read, though $v is no whole number of dollars from 0 to 100000"

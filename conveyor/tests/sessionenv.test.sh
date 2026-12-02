@@ -2,11 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: what each Claude session a card starts is launched with: the tools a builder is not given, and no
-# auto memory in any session.
+# auto memory in any session; --exclude-dynamic-system-prompt-sections when the installed Claude Code has it.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -125,4 +126,139 @@ t_sessionast() {
   while IFS=$'\t' read -r a _ v; do
     [[ :$v: != *":${SRC%/*}/bin:"* ]] || fail "with ast-grep not installed (none under $d/none), a $a session's PATH has the plugin's bin/: $v"
   done < <(tail -n 3 "$d/calls")
+}
+
+# --exclude-dynamic-system-prompt-sections keeps each worktree's path and git status out of a Claude session's system
+# prompt, so sessions in any card's worktree share the cached prefix (claudedyn(), lib/control.sh). dynlaunch: the help
+# text given makes the claude stub's --help; the four Claude launchers (a Claude review, a Claude judge, a Claude test
+# action, then a build in a shell of its own, as session1() starts it) run in one engine shell, as `conveyor.sh run`
+# loads it. The stub keeps a line per call: "help", or the session's arguments; like an older Claude Code, it refuses
+# the flag when its help does not list it.
+dynlaunch() { # <the help text> [the CONVEYOR_CLAUDEDYN the engine shell starts with]
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' "$1" > "$STUB/help"
+  # stub: --help prints $STUB/help; a session refuses the flag when that help does not list it, as Claude Code does.
+  cat > "$STUB/claude" <<'EOF'
+#!/usr/bin/env bash
+cat > /dev/null
+[ "$1" != --help ] || { echo help >> "$STUB/calls"; cat "$STUB/help"; exit 0; }
+echo "$*" >> "$STUB/calls"
+[[ " $* " != *" --exclude-dynamic-system-prompt-sections "* ]] || grep -q -- '--exclude-dynamic-system-prompt-sections ' "$STUB/help" \
+  || { echo "error: unknown option '--exclude-dynamic-system-prompt-sections'" >&2; exit 1; }
+echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
+EOF
+  chmod +x "$STUB/claude"; mkdir -p "$T/$CASE/cards"
+  ( unset CONVEYOR_CLAUDEDYN; [ -z "${2:-}" ] || export CONVEYOR_CLAUDEDYN=$2; export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
+    . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || exit 1
+    claudereview "$w" brief instructions m medium
+    CALLSEAT='{"agent":"claude","model":"m","effort":"low"}' judgecall "$w" judge "F1 a finding"
+    mkdir -p "$CARDS/ta" "$TESTACTS" && tarun '{"id": "ta1", "cli": "claude", "model": "m", "effort": "low", "action": "explain"}' "$CARDS/ta" question
+    ( builder "$w" brief m medium "" claude ) ) > "$T/$CASE/out" 2>&1
+}
+
+# Bugs it catches: a build, Claude review, Claude judge or Claude test action ran without the flag on a Claude Code
+# that has it, so no card reused another's cached system prompt; or each launcher read claude --help again (a stale
+# answer, here a CONVEYOR_CLAUDEDYN that is neither 1 nor 0, is read again too).
+t_sessiondyn() {
+  local n
+  dynlaunch $'Options:\n  --verbose  Override verbose mode\n  --exclude-dynamic-system-prompt-sections  Leave the dynamic sections out' stale
+  [ "$(sed -n 1p "$STUB/calls" 2>/dev/null)" = help ] && [ "$(grep -cx help "$STUB/calls")" = 1 ] \
+    || fail "the four launchers (CONVEYOR_CLAUDEDYN=stale) did not read claude --help exactly once, first: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
+  n=$(grep -c -- ' --exclude-dynamic-system-prompt-sections\( \|$\)' "$STUB/calls")
+  [ "$(grep -cvx help "$STUB/calls")" = 4 ] && [ "$n" = 4 ] \
+    || fail "with a claude whose --help lists the flag, not each of the 4 sessions (review, judge, test action, build) was given it: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
+}
+
+# Bug it catches: an older Claude Code, whose --help does not list the flag (here it lists only a longer flag that
+# starts with its name), was given it, and each session failed on an unknown option.
+t_sessiondynold() {
+  dynlaunch $'Options:\n  --verbose  Override verbose mode\n  --exclude-dynamic-system-prompt-sections-all  Another flag'
+  [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 4 ] \
+    || fail "with a claude whose --help lacks the flag, the help was not read once or the 4 sessions did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
+  ! grep -q -- '--exclude-dynamic-system-prompt-sections\( \|$\)' "$STUB/calls" && ! grep -q 'unknown option' "$T/$CASE/out" \
+    || fail "with a claude whose --help lacks the flag, a session was given it: $(cat "$STUB/calls") $(cat "$T/$CASE/out")"
+}
+
+# Bug it catches: a build step whose first try the model API refused read claude --help again for its second try, as
+# apitries() runs each try of session1() in a subshell of its own: the answer is kept by session(), in the step's
+# shell. Through session(), as a card's build step starts it; the shared stub runs each try, the first refused.
+t_sessiondynretry() {
+  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  echo 1 > "$STUB/refuse"
+  cat > "$STUB/build" <<'EOT'
+[ "$(cat "$STUB/refuse")" = 0 ] || { echo 0 > "$STUB/refuse"
+  echo '{"type":"result","is_error":true,"result":"Failed to authenticate. API Error: 403 Attention Required! | Cloudflare","usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":1}}'; exit 1; }
+echo two >> a.txt
+EOT
+  mv "$STUB/claude" "$STUB/claude.shared"
+  # stub: the shared stub's --help lists no flag and counts no call; this one does both, and passes any other call on.
+  cat > "$STUB/claude" <<'EOT'
+#!/usr/bin/env bash
+[ "${1:-}" != --help ] || { echo help >> "$STUB/helps"; echo "  --exclude-dynamic-system-prompt-sections  Leave the dynamic sections out"; exit 0; }
+exec "$STUB/claude.shared" "$@"
+EOT
+  chmod +x "$STUB/claude"
+  fx_in 'unset CONVEYOR_CLAUDEDYN; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+    || fail "session \"\$FXWT\" \"Build the issue.\" with its first try refused did not run 2 tries that built: $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
+  [ "$(wc -l < "$STUB/helps" 2>/dev/null)" = 1 ] \
+    || fail "session \"\$FXWT\" \"Build the issue.\" over 2 tries did not read claude --help exactly once: $(cat "$STUB/helps" 2>&1)"
+  [ "$(grep -c -- ' --exclude-dynamic-system-prompt-sections\( \|$\)' "$STUB/sessions")" = 2 ] \
+    || fail "session \"\$FXWT\" \"Build the issue.\": not both tries were given the flag: $(cat "$STUB/sessions")"
+}
+
+# Issue 2158: a test fix (step fix, seat testFix) resumes the card's last Claude session while its prompt cache is warm,
+# as a review fix does (warmfix, helpers/warmfix.sh), and starts fresh in the same cases.
+# Bug it catches: a test fix 100 s after a warm build started fresh (session1() resumed only on the fix seat), was told
+# another prompt, its line lacks resumedFix, or <worktree>.claudelast still names the build, not the test fix.
+t_warmtestfix() {
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"' 0 testFix
+  [[ $(warmcall) == *"--resume b1-2 "* ]] || fail "a test fix 100 s after a build of context 60000 did not resume it: $(cat "$STUB/sessions")"
+  [ "$(cat "$STUB/brief")" = "the fix brief" ] || fail "the resumed test fix was not told the fix prompt: $(cat "$STUB/brief")"
+  [ "$(jq -c '[.resumedFix, .resumed, .resumeLost]' "$T/$CASE/fix")" = '[true,null,null]' ] || fail "the resumed test fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
+  warmrecok
+  # A blank model would make the next fix on the same model start fresh: the model is the one the test fix ran on.
+  local m; m=$(warmcall | sed -n 's/.*--model \([^ ]*\) .*/\1/p')
+  [ -n "$m" ] || fail "the test fix's claude call names no --model: $(warmcall)"
+  jq -e --arg m "$m" '.step == "fix" and .ctx == 60000 and .model == $m and .account == ""' "$T/$CASE/cards/c7.claudelast" > /dev/null \
+    || fail "after the test fix on model $m and the default login, <worktree>.claudelast does not name the test fix's session, model and account: $(cat "$T/$CASE/cards/c7.claudelast" 2>&1)"
+}
+# Bug it catches: a test fix resumed a session whose cache had gone cold (older than FIXRESUMEAGE).
+t_warmtestfixlate() {
+  warmfix 60000 'cl ".end -= 300"' 0 testFix
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && [[ $(warmcall) != *--resume* ]] || fail "a test fix 300 s after the build resumed it: $(cat "$STUB/sessions")"
+  [ "$(jq -c .resumedFix "$T/$CASE/fix")" = null ] || fail "a fresh test fix's line has resumedFix: $(cat "$T/$CASE/fix")"
+}
+# Bug it catches: a test fix resumed a session whose context is over FIXRESUMECTX.
+t_warmtestfixbig() {
+  warmfix 130000 'cl ".end -= 100"' 0 testFix
+  [[ $(warmcall) != *--resume* ]] || fail "a test fix after a build of context 130000 resumed it: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a test fix on a testFix seat of another model than the build's resumed the build's session, whose
+# cache it cannot read: the control record gives the testFix seat its own model after the build.
+t_warmtestfixmodel() {
+  warmfix 60000 'cl ".end -= 100"; jq -cn --slurpfile c <(cat "$ST/control.json" 2>/dev/null) "(\$c[0] // {}) + {testFix: {model: \"claude-sonnet-5-5\"}}" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"' 0 testFix
+  [[ $(warmcall 1) != *"--model claude-sonnet-5-5 "* ]] && [[ $(warmcall) == *"--model claude-sonnet-5-5 "* ]] && [[ $(warmcall) != *--resume* ]] \
+    || fail "a test fix on another model than the build's resumed it, or the testFix seat's model was not the one set: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a test fix on another account folder than the build's resumed the build's session, which that folder
+# does not hold: the build ran on the default login, the test fix on the host file's account b (ACCT).
+t_warmtestfixaccount() {
+  warmfix 60000 'cl ".end -= 100"; mkdir -p "$T/$CASE/acctb"; HOST=$T/$CASE/host.json ACCT=b
+    jq -cn --arg d "$T/$CASE/acctb" "{accounts: [{name: \"b\", configDir: \$d}]}" > "$HOST"' 0 testFix
+  [[ $(warmcall 1) != *--resume* ]] && [[ $(warmcall) != *--resume* ]] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+    || fail "a test fix on another account than the build's resumed it: $(cat "$STUB/sessions")"
+  # A blank account would make the next fix on account b start fresh: the test fix's own account folder is kept.
+  jq -e --arg a "$T/$CASE/acctb" '.step == "fix" and .account == $a and (.model | length) > 0' "$T/$CASE/cards/c7.claudelast" > /dev/null \
+    || fail "after the test fix on account b ($T/$CASE/acctb), <worktree>.claudelast does not name its account and model: $(cat "$T/$CASE/cards/c7.claudelast" 2>&1)"
+}
+# Bug it catches: a resumed test fix the CLI found no session for (no result event) failed the step, did not run once
+# more fresh (fixlost()), or its line does not say resumeLost.
+t_warmtestfixlost() {
+  WARMREC=1 warmfix 60000 'cl ".end -= 100"; resumed "exit 0"' 0 testFix
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] && [[ $(warmcall 2) == *"--resume b1-2 "* ]] && [[ $(warmcall 3) != *--resume* ]] \
+    || fail "a resumed test fix with no result did not run once more fresh: $(cat "$STUB/sessions")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the test fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+  warmrecok
 }

@@ -57,7 +57,8 @@ t_cardseatrun() {
     || fail "the build sessions ran on: $(cut -d' ' -f1-5 "$STUB/sessions") $(st 'select(.step | IN("build", "fix", "review")) | [.issue, .step, .result, .model] | tostring' | tr '\n' ' ')"
   [ "$(st 'select(.step == "review" and .judge != null) | "#\(.issue) \(.model) \(.effort) \(.judge.model)"' | sort | tr '\n' ,)" = "#7 x2 low j2,#8 x medium j," ] \
     || fail "the reviews and judges did not run on each card's: $(st 'select(.step == "review") | [.issue, .model, .effort, .judge.model] | tostring' | tr '\n' ' ')"
-  [ "$(sed -n 's/.* -m \([^ ]*\) -c model_reasoning_effort="\([a-z]*\)" -o .*-main-\([0-9]*\)\.review\.new.*/#\3 \1 \2/p' "$STUB/reviewargs" | sort -u | tr '\n' ,)" = "#7 x2 low,#8 x medium," ] \
+  # Other `-c` settings (web_search) may stand between the effort and `-o`: the check reads the model and effort only.
+  [ "$(sed -n 's/.* -m \([^ ]*\) -c model_reasoning_effort="\([a-z]*\)" \(-c [^ ]* \)*-o .*-main-\([0-9]*\)\.review\.new.*/#\4 \1 \2/p' "$STUB/reviewargs" | sort -u | tr '\n' ,)" = "#7 x2 low,#8 x medium," ] \
     || fail "Codex reviewed on: $(cat "$STUB/reviewargs")"
   grep -c -- '--model j2 --effort medium ' "$STUB/judges" | grep -qx 1 && grep -c -- '--model j --effort medium ' "$STUB/judges" | grep -qx 1 \
     || fail "the judge calls ran on: $(cat "$STUB/judges")"

@@ -280,7 +280,7 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
   local id p t u
   if jq -e '(.usage | type) != "object"' <<<"$1" >/dev/null 2>&1 \
     && id=$(jq -rRn "$SESSID" "$2" 2>/dev/null) && [ -n "$id" ] \
-    && p=$(cd "$3" 2>/dev/null && pwd -P) && t=${4:-$HOME/.claude}/projects/$(sed 's/[^A-Za-z0-9]/-/g' <<<"$p")/$id.jsonl && [ -s "$t" ] \
+    && p=$(claudeprojdir "$3" "$4") && t=$p/$id.jsonl && [ -s "$t" ] \
     && u=$(jq -cRn --arg m "$(jq -r '.model // ""' <<<"$1")" --arg e "" --argjson s 0 "$SESSIONREAD" "$t" 2>/dev/null | tail -n 1 \
       | jq -ce 'select((.usage | type) == "object" and .unread == null) | {tokens, usage, cacheFirst, stats: (.stats // {} | {models, byModel, cacheHit})}' 2>/dev/null); then
     jq -c --argjson u "$u" 'del(.unread) + {tokens: $u.tokens, usage: $u.usage} + (if $u.cacheFirst == null then {} else {cacheFirst: $u.cacheFirst} end) | .stats = ((.stats // {}) + $u.stats)' <<<"$1"
@@ -352,7 +352,7 @@ stopped() { # <card> <issue>
       f=$(jq -cRn --arg m "$m" --argjson s "${s:-0}" "$OPENCODEREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) ;;
     # A Claude review is read as a session is, from its events.
     build:* | fix:* | rebase:* | review:claude-*) o=$wt.out; [ "$of" != review ] || o=$wt.events; [ -s "$o" ] || return 0
-      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); [ "$of" = review ] || { x=$(stdb ask card "$1" 2>/dev/null | jq -rs 'map(select(.step == "worktree")) | last | .account // ""' 2>/dev/null) && x=$(acctenv "$x" 2>/dev/null) || x=''; f=$(transcribed "$f" "$o" "$wt" "$x"); } ;;
+      f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$SESSIONREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); [ "$of" = review ] || { x=$(cardacctdir "$1") || x=''; f=$(transcribed "$f" "$o" "$wt" "$x"); } ;;
     review:opencode:*) [ -s "$wt.events" ] || return 0
       f=$(jq -cRn --arg m "$m" --arg e "$e" --argjson s "${s:-0}" "$OCREVIEWREAD" "$wt.events" 2>/dev/null | tail -n 1 | jq -c 'del(.effort)' 2>/dev/null) ;;
     review:*) [ -s "$wt.events" ] || return 0
@@ -467,7 +467,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 # changed tests), else the builder's, at the effort of that seat, each fix round too (session1()). It does not start when its card or its issue is at a dollar limit: it prints why and fails (usdstop(), lib/records.sh).
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix]
   local p=$2; newtexts p; usdstop "$1" || return 1
-  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"
+  treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.out.unpriced" "$1.out.codex"; claudedyn # claude --help read here, in the step's shell, once for each try's builder() (apitries() runs each try in a subshell of its own; lib/control.sh)
   apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex"; replyout "$1"; assumedkeep "$1"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
@@ -487,8 +487,8 @@ newtexts() { # <the name of a variable that holds a prompt>
 # OpenCode (README.md, OpenCode builder): `opencode run` in the worktree, the prompt on stdin, its events as JSON
 # lines; --auto approves what nothing denies, as bypass mode does; the config file (ocready()) loads the guard plugin,
 # which runs the same settings file's hooks before each call; the project's own OpenCode config is not read, as a
-# Claude session reads no project settings. It runs on no Claude account.
-# Codex (README.md, Codex builder): `codex exec --json` in the worktree, the prompt on stdin, its events as JSON lines,
+# Claude session reads no project settings. It runs on no Claude account. On 2.x (ocv: session1()) it runs --standalone,
+# with that config, not the shared `opencode service`'s, and --archived. Codex (README.md, Codex builder): `codex exec --json` in the worktree, the prompt on stdin, its events as JSON lines,
 # on the model and effort as a Codex review is; its sandbox lets it write in the worktree, /tmp and $TMPDIR (where the
 # brief's background runs and a test run's own scratch folder go) and the machine's test slots folder (slot_pool; the
 # host's testSlotsDir may lie outside /tmp), which a test run takes a slot in, and the card's briefs folder, and nowhere
@@ -517,29 +517,29 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec --json "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
         -c 'web_search="disabled"' \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
-    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1
-      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
+    opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1; [ "${ocv:-}" != 2 ] || a=(--standalone --archived)
+      exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     antigravity) agyrun "$1" "$2" "$3" "$4" ;;
-    *) proxyenv && acctrun "$5" || exit 1; [ -z "${7:-}" ] || a=(--resume "$7") # the session it resumes (session1())
+    *) proxyenv && acctrun "$5" || exit 1; claudedyn; [ -z "${7:-}" ] || a=(--resume "$7") # the session it resumes (session1()); CLAUDE_DYN: claudedyn(), lib/control.sh
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" claude -p "${a[@]}" --model "$3" --effort "$4" --permission-mode bypassPermissions --disallowedTools "$BUILDNOTOOLS${SERENA_NO-}" \
-        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
+        --setting-sources "" --strict-mcp-config "${SERENA_A[@]}" --settings "$1.settings" --output-format stream-json --verbose "${CLAUDE_DYN[@]}" <<<"$2${SERENA_SAY-}" > "$1.out" 2> "$1.err" 8>&- ;;
   esac
 }
-# An OpenCode session starts only with every guard in place, else it prints why and fails: OpenCode 1.x on PATH (the
-# plugin API guard.mjs is written for), the guard plugin and its runner (OC_GUARD, guard.sh and screen.mjs beside it) and the card's
-# settings file. Writes the session's config file, <worktree>.opencode.json, that loads the plugin.
+# An OpenCode session starts only with every guard in place, else it prints why and fails: OpenCode 1.x, or 2.x with
+# --standalone (ocmajor(), lib/paths.sh); its guard plugin (1.x OC_GUARD, 2.x the folder v2/ beside it), guard.sh and
+# screen.mjs beside OC_GUARD; the card's settings file. Writes <worktree>.opencode.json, which loads it; prints 1 or 2.
 ocready() { # <worktree>
-  local v
+  local v p
   command -v opencode >/dev/null || { echo "opencode is not on PATH, for the OpenCode builder model"; return 1; }
-  v=$(timeout 60 opencode --version 2>/dev/null | head -n 1)
-  [[ $v =~ ^v?1\.[0-9]+ ]] || { echo "OpenCode ${v:-of no version it would say} is not 1.x, whose plugin API the guard plugin is written for: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  [ -f "$OC_GUARD" ] && [ -x "${OC_GUARD%/*}/guard.sh" ] \
-    || { echo "the OpenCode guard plugin $OC_GUARD (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+  v=$(ocmajor) || { echo "$v"; return 1; }
+  if [ "$v" = 1 ]; then p=$OC_GUARD; [ -f "$p" ]; else p=${OC_GUARD%/*}/v2; [ -f "$p/package.json" ] && [ -f "$p/server.mjs" ]; fi && [ -x "${OC_GUARD%/*}/guard.sh" ] \
+    || { echo "the OpenCode guard plugin $p (or guard.sh beside it) is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -f "${OC_GUARD%/*}/screen.mjs" ] \
-    || { echo "screen.mjs, which the OpenCode guard plugin $OC_GUARD imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
+    || { echo "screen.mjs, which the OpenCode guard plugin $p imports, is missing beside it: an OpenCode session would run without the command guards, so it does not start"; return 1; }
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an OpenCode session would run without the command guards, so it does not start"; return 1; }
-  jq -n --arg p "file://$OC_GUARD" '{"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false}' > "$1.opencode.json" \
+  jq -n --arg p "file://$p" '{"$schema": "https://opencode.ai/config.json", plugin: [$p], autoupdate: false}' > "$1.opencode.json" \
     || { echo "the OpenCode config file $1.opencode.json could not be written"; return 1; }
+  echo "$v"
 }
 # A Codex session starts only with every guard in place, else it prints why and fails: a Codex on PATH whose exec runs
 # hooks headless (--dangerously-bypass-hook-trust; the hooks of an older one wait for a trust prompt nobody answers,
@@ -559,17 +559,17 @@ cxready() { # <worktree>
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
 }
 session1() {
-  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost=''
+  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' ocv=''
   s=$(seat "$role") && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; }
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
   # Every session, each fix round too, runs at the effort of its seat.
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
   # OpenCode takes no effort here; OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
   case $agent in
-    opencode) effort=''; read=$OPENCODEREAD; f=$(ocready "$1") || { echo "$f"; return 1; } ;;
+    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; } ;; # ocv: OpenCode's major version, for builder()
     antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; } ;;
     codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
-    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ "${3:-build}" != fix ] || [ "$role" != fix ] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix resumes (lib/claudelast.sh)
+    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix or a test fix resumes (lib/claudelast.sh)
   esac
   [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()
@@ -577,7 +577,7 @@ session1() {
   local KEEP bp p rid rd='' rt k wl ws; slot_keepwords
   # A session that stalls (watch()) is ended and runs once more after REVIEW_PAUSE, as a review with no verdict does
   # (reviewed()), on what it left in the worktree; the stalled try is firstTry on the step's line (BOTHTRIES), its output kept (outfirst(), lib/records.sh) when it has no price to read, for outkeep() (apitries() does the same for each try the API refused), and stalls counts the stalls. A second stall fails the step. Each try starts with no guard failure (<worktree>.guardfail): one of the stalled try does not count against the next.
-  # A Claude build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, told RESUMEBRIEF, then the brief, as a session that lost its history still needs the task), not run again from nothing: its line has resumed 1. Only an output that holds an answer of the model (an assistant event whose model is not <synthetic>, the name Claude Code gives the note of an API error no model answered) is resumed: a session cut off before its first answer holds no task, so it runs again from nothing, with the brief. A Claude review fix (step fix, seat fix) resumes the card's last Claude session while its cache is warm (fixresume(), lib/claudelast.sh), on the same fix prompt: its line has resumedFix true; a resumed try with no result runs once more fresh (fixlost()), its line resumeLost true and no resumedFix; a resumed try that stalls runs again fresh, its line still resumedFix true. When the step ends, <worktree>.claudelast holds its session (claudelast()).
+  # A Claude build session cut off by a stall, or by the model API (APIRESUME: apitries()'s retries), is resumed once by the session id its output names (claude --resume, told RESUMEBRIEF, then the brief, as a session that lost its history still needs the task), not run again from nothing: its line has resumed 1. Only an output that holds an answer of the model (an assistant event whose model is not <synthetic>, the name Claude Code gives the note of an API error no model answered) is resumed: a session cut off before its first answer holds no task, so it runs again from nothing, with the brief. A Claude review fix (step fix, seat fix) or test fix (step fix, seat testFix) resumes the card's last Claude session while its cache is warm (fixresume(), lib/claudelast.sh), on the same fix prompt: its line has resumedFix true; a resumed try with no result runs once more fresh (fixlost()), its line resumeLost true and no resumedFix; a resumed try that stalls runs again fresh, its line still resumedFix true. When the step ends, <worktree>.claudelast holds its session (claudelast()).
   # What a try left running in the card's folders as it ends (a test it started under timeout, in a process group of its own) is ended then (leftin(), lib/run.sh), before the next try reads the worktree or block() takes it away.
   while :; do
     sec=$SECONDS; p=$2 rid='' rt=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx=''; }; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "$agent" = claude ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && jq -Rne 'any(inputs | fromjson? | objects; .type == "assistant" and .message.model? != "<synthetic>")' "$1.out" >/dev/null 2>&1 && rid=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null) && [ -n "$rid" ] && p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$2" rd=1

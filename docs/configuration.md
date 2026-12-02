@@ -338,13 +338,16 @@ places: it runs past them. With no test file in the change, such a file takes on
 that `test.command` lists when the pack sets `test.changed`. Each one that the 5 leave out runs past them, and the
 card's test step says how many of them ran past the 5.
 
-When the pack sets `test.changed` and `test.command` lists only some of the linked files, the card runs each file that
-`test.command` lists, also past the 5. When it lists fewer than 5, the other places go in the order below.
+When the pack sets `test.changed` and `test.command` lists only some of the linked files, the files that
+`test.command` lists go on the card's list, also past the 5. A cap chooses at most 3 times the setting
+`test.cardFiles` (below) of them. When it lists fewer than 5,
+the other places go in the order below.
 
 A change to a document (`.md`, `.txt`, `.rst`) adds only the test files that `.conveyor/test-links.json` links to it
 or that the test map says cover it. A document is never on the list, even when it is in a test folder. When the pack
-sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list. Then the
-files that failed most recently in a test step run, then the others in the order of the test map. The 5 places go in
+sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list. When it
+narrows its list to more than 3 times `test.cardFiles`, the cap chooses that many of them: first the files that failed
+most recently, then the linked files, then the others. Then the files that failed most recently in a test step run, then the others in the order of the test map. The 5 places go in
 this order too. The card's test step
 says this, and the Board shows the note with the step. If no test file is linked to the change, the card runs no
 test. The card's test line says so.
@@ -437,7 +440,12 @@ tab's row in Landing and push sets the rule and both settings, as do `conveyor.s
 `pushbatch=off`.
 
 The check of a bug card on main's code runs at most `test.cardFiles` test files (in `.conveyor/project.json`). If
-more are linked, the files that failed most recently in a test step run first.
+more are linked, the files that failed most recently in a test step run first. The same setting caps a card's
+Test step. Of the more test files that `test.command` names for the change, the cap chooses at most `test.cardFiles`. Of a
+list that `test.command` narrows, it chooses at most 3 times `test.cardFiles`. Each time, it chooses the files that failed most
+recently first. Another rule can still run a file that the cap did not choose: a link, its last pass,
+`CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The card's own test files always run. The list's
+`left` counts the files that did not run.
 
 The run before a push and the test map can run one test file with `test.command` when the pack has no
 `test.fileCommand`. The pack's `test.list` tells how `test.command` takes the file:
@@ -1729,7 +1737,9 @@ To use OpenCode for a seat:
    `conveyor.sh control judge opencode openrouter/<model>`, or pick OpenCode and then the model on the Rules tab.
 
 For the reviewer and the judge, OpenCode gets the effort as the model's variant. OpenCode reviews are read-only: it can
-read and search, but it cannot edit files or run commands. For the OpenCode and Codex builders, see OpenCode builder
+read and search, but it cannot edit files or run commands. On OpenCode 2.x, each OpenCode run starts with
+`--standalone`, so it does not use the shared `opencode service`, which does not have the read-only settings. Plugins
+that you installed for OpenCode load on 2.x. For the OpenCode and Codex builders, see OpenCode builder
 and Codex builder in [conveyor/README.md](../conveyor/README.md).
 
 To use Antigravity for a seat:

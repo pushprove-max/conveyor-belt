@@ -34,6 +34,8 @@ unset CONVEYOR_TEST_ONESLOT
 # The test slots' Zygotes, where the pack's test.shellAccel is on (zygcall.sh): a case's fx_in and Zygote-safe loop
 # commands run in a fork of its slot's.
 . "$SRC/tests/zygcall.sh"
+# A case's running mark at its end, its own or a stop's (run_case: case_named, case_stopped).
+. "$SRC/tests/casemarks.sh"
 # The file a case's keeper makes as soon as its case fails (case_keep), in a card's run of files that stops at its
 # first failure (CONVEYOR_TEST_RED, lib/fileeach.sh). The runner's own, not its cases' (case_keep unsets it for the case): a case's own run fails on purpose.
 CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
@@ -115,7 +117,7 @@ export CONVEYOR_PROXY_PORTS=
 # (routekey(), lib/control.sh): one found would make every setup case ask the routes, and check the key with a real
 # call. A case of the API route names its own settings file and stub API.
 unset ANTHROPIC_API_KEY OPENAI_API_KEY
-export CONVEYOR_CLAUDE_SETTINGS=$T/no-claude-settings.json
+export CONVEYOR_CLAUDE_SETTINGS=$T/no-claude-settings.json CONVEYOR_CLAUDEDYN=0 # CLAUDEDYN: no claude stub is asked --help (claudedyn(), lib/control.sh), which a stub that counts its calls would count; sessionenv.test.sh's cases of the flag unset it
 # The host file (the state folder, the terms file) is never this machine's own; a case writes its own, in a folder of
 # its own (case_keep).
 export XDG_CONFIG_HOME=$T/config
@@ -581,9 +583,9 @@ ign = int(next(l for l in open("/proc/%s/status" % sys.argv[1]) if l.startswith(
 for s in signal.SIGPIPE, signal.SIGXFSZ:
     if not ign >> (s - 1) & 1: signal.signal(s, signal.SIG_DFL)
 os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
-  # Told to end, it ends the case's keeper and still prints what the case wrote (the keeper guard's note among it), as
-  # at the end below: a case stopped so is not left with no output.
-  trap 'trap "" TERM INT HUP; [ -z "$k" ] || { kill -TERM -- "-$k" 2>/dev/null; wait "$k"; }
+  # Told to end, it ends the case's keeper, drops the case's running mark (case_stopped) and still prints what the case
+  # wrote (the keeper guard's note among it), as at the end below: a case stopped so is not left with no output.
+  trap 'trap "" TERM INT HUP; [ -z "$k" ] || { kill -TERM -- "-$k" 2>/dev/null; wait "$k"; }; case_stopped "$mark"
     [ ! -s "$T/$CASE.out" ] || flock "$T/print.lock" cat "$T/$CASE.out"; exit 143' TERM INT HUP
   # Every function but the other cases (t_<name> of a case file, which no case calls): with all 2,400 of them, the
   # keeper read 3.5 MB, some 0.17 s of every case.
@@ -602,12 +604,8 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$BASHPID")
   echo $(( ${EPOCHREALTIME//[!0-9]/} - t0 )) > "$T/$CASE.sec"; times >> "$T/$CASE.cpu"
   [ -z "$z0" ] || { zyg_ticks && [ -n "$ZYG_T" ] && echo "zygote $(( (ZYG_T - z0) * 1000 / ZYG_HZ ))" >> "$T/$CASE.cpu"; }
   exec {w}>&-
-  # A case that ended is named in cases/ok or cases/failed before its running mark goes (conveyor.sh watch()), so the
-  # loop's live record counts the cases done and failed while the run goes on.
-  # One stopped at its limit (case_keep) is named in cases/timedout too, before it is named failed: a release's result
-  # says "timed out" for it (fulltest.sh suiteprog()).
-  [ -z "$mark" ] || [ ! -e "$T/$CASE.late" ] || { mkdir -p "${mark%/*}/timedout" && : > "${mark%/*}/timedout/$CASE"; }
-  [ -z "$mark" ] || { end=failed; [ "$(cat "$T/$CASE.rc" 2>/dev/null)" != 0 ] || end=ok; mkdir -p "${mark%/*}/$end" && : > "${mark%/*}/$end/$CASE"; rm -f "$mark"; }
+  # A case that ended is named in cases/ok, cases/failed and cases/timedout before its running mark goes (case_named).
+  [ -z "$mark" ] || case_named "$mark"
   # Its record, which the loop reads before the output's lines (testrun.sh testfails()): {file, case, result, sec},
   # its file CASE_RUNFILE, in a file of its own under results/, so no other worker's output can mix with it or take
   # its case.
@@ -673,7 +671,7 @@ case_keep() {
   # Told to end, it ends what the case left in its slot's Zygote too (zyg_end), once the case's own processes are
   # gone, so the case starts no call after it.
   trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
-  # The clock of the watch and the guard below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
+  # The watch's, timer's and guard's clock below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
   # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
   # by `kill $(jobs -p); wait`: one, told TERM so, spun at full CPU with no child, and the keeper's wait for it held a
   # case that passed past its file's time limit, until the guard's. Now the watch ends on TERM at once, and leaves
@@ -695,10 +693,10 @@ case_keep() {
     "t_$CASE" ) > "$T/$CASE.out" 2>&1 & p=$!; set +m
   # Its limit (CASE_LIMIT: its file's `# timeout:` line, run_case): past it, the case's group is told to end and
   # killed 3 s later, and the case fails as timed out ($T/$CASE.late), its exit 124. The others go on.
-  [ -z "${CASE_LIMIT:-}" ] || { ( z=''; trap '[ -z "$z" ] || kill "$z" 2>/dev/null; exit 0' TERM
-      command sleep "$CASE_LIMIT" & z=$!; wait "$z" # sleep: the case's time limit
+  [ -z "${CASE_LIMIT:-}" ] || { ( trap 'exit 0' TERM
+      read -rt "$CASE_LIMIT" -u "$tick" # the case's time limit
       : > "$T/$CASE.late"; kill -TERM -- "-$p" 2>/dev/null
-      command sleep 3 & z=$!; wait "$z"; kill -KILL -- "-$p" 2>/dev/null ) > /dev/null 2>&1 & timer=$!; } # sleep: the grace after TERM
+      read -rt 3 -u "$tick"; kill -KILL -- "-$p" 2>/dev/null ) > /dev/null 2>&1 & timer=$!; } # the grace after TERM
   wait "$p"; rc=$?
   [ -z "$timer" ] || { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; }
   local own="its file's # timeout: line"; [ "$CASE_LIMIT" = "$CASE_OWN" ] || own+=", $CASE_OWN s, times the load factor $CASE_LOAD"

@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 
 # The owner, from 186 test runs: every failed run of a day passed on the next run, and most fix sessions it started
 # made no edit. A failing case runs once more, alone, before any fix session; when it passes there is none, and the
@@ -252,4 +253,65 @@ t_rerunfailpart() {
   grep -qxF '3 one' "$STUB/ran" || fail "the run after the fix did not run a.test's case one: $(cat "$STUB/ran")"
   [ "$(jq -c .partial "$T/$CASE/cards/c7.failrec" 2>&1)" = '["a.test"]' ] \
     || fail "the failed step after the fix, which ran only a case of a.test, does not name it partial on its line: $(cat "$T/$CASE/cards/c7.failrec" 2>&1)"
+}
+
+# ffsetup: main holds x.sh, y.sh and the tests xt.test.sh (its last pass read x.sh), yt.test.sh (read y.sh) and
+# zt.test.sh (read only itself). Card c7's change edits x.sh's first line, and its last run passed all three on main's
+# commit then (<worktree>.rerun, also in $T/$CASE/rerun0). Main then changes x.sh's first line too, and y.sh, and the
+# worktree holds the fast resolver's merge of x.sh on main as it is now, staged. Sets w (the worktree) and ft, the
+# first line of <worktree>.fastfit (fastfit(), lib/claim.sh): `tree<TAB>` the tree the merge left.
+ffsetup() {
+  local b0 b1 f; w=$T/$CASE/cards/c7
+  setup '[]'
+  printf '%s\n' x1 x2 > "$R/x.sh"; echo y1 > "$R/y.sh"; for f in xt yt zt; do echo "echo $f" > "$R/$f.test.sh"; done
+  cachelistsetup x.sh y.sh {xt,yt,zt}.test.sh
+  b0=$(git -C "$w" rev-parse HEAD) && printf '%s\n' card x2 > "$w/x.sh" && git -C "$w" add -A \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$b0" "$(git -C "$w" write-tree)" > "$w.rerun" \
+    && printf 'pass\t%s\n' {xt,yt,zt}.test.sh >> "$w.rerun" && cp "$w.rerun" "$T/$CASE/rerun0" \
+    || fail "the card's change and its last run's list could not be made"
+  printf '%s\n' main x2 > "$R/x.sh" && echo y2 > "$R/y.sh" && git -C "$R" commit -qam "main moves" && b1=$(git -C "$R" rev-parse HEAD) \
+    && git -C "$w" reset -q --hard "$b1" && printf '%s\n' main card x2 > "$w/x.sh" && git -C "$w" add -A && ft=$(printf 'tree\t%s' "$(git -C "$w" write-tree)") \
+    || fail "main's move and the fast resolver's merge could not be made"
+}
+# ffkeep <merge in doubt>: the list the card's run keeps (testkeep(), lib/testrun.sh, with tests()'s variables, and
+# <worktree>.fastfit as the case left it), its `pass`, `changed` and `main` lines joined by `|`, in $T/$CASE/kept.
+ffkeep() {
+  # shellcheck disable=SC2016 # expanded in the engine's shell
+  LASTPASS=$'xt.test.sh\tx.sh\nyt.test.sh\ty.sh\nzt.test.sh\tzt.test.sh' FFMW=$1 \
+    cachelistrun 'p=new b=$(git -C "$wt" rev-parse HEAD) t=$(git -C "$wt" write-tree) mw=$FFMW o="" ob=""; testkeep "$wt" test.full; echo "$r" > "$T/$CASE/rc"'
+  grep -E $'^(pass|changed|main)\t' "$w.rerun" | tr '\t' ' ' | paste -sd'|' > "$T/$CASE/kept"
+}
+
+# Bug it catches (#2172): after the fast resolver merged a conflict in x.sh alone, the run dropped the pass of
+# yt.test.sh, whose read y.sh main changed with no conflict, and named y.sh in a `main` line, so its tests ran again.
+# Only x.sh drops a pass and is a `changed` and `main` line; <worktree>.fastfit is read once.
+t_rerunfastfit() {
+  ffsetup; printf '%s\n' "$ft" x.sh > "$w.fastfit"
+  ffkeep ''
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(cat "$T/$CASE/kept")" = 'pass yt.test.sh|pass zt.test.sh|changed x.sh|main x.sh' ] \
+    || fail "after the fast resolver merged x.sh alone (.fastfit: x.sh), the list did not keep the passes of yt.test.sh and zt.test.sh, with x.sh its only changed and main file (exit $(cat "$T/$CASE/rc")): $(cat "$T/$CASE/kept" "$T/$CASE/run.out")"
+  [ ! -e "$w.fastfit" ] || fail "the run left <worktree>.fastfit for a later run to read again"
+}
+
+# A merge in doubt (<worktree>.whole: a session edited the card outside the conflicts), a list that names a file main
+# did not change (z.sh: no merge of this move made it), or a fix session's edit of y.sh after the merge (y.sh differs
+# from the tree the list names, and is no file it merged) narrows nothing: y.sh drops the pass of yt.test.sh and is a
+# `main` line, and the bad list's line or the edited file is named. Bug it catches: such a run kept a pass that main's
+# change or the fix's edit drops; for the fix's edit, y.sh, which main changed too, was no `changed` line either.
+t_rerunfastfitwhole() {
+  local why want
+  ffsetup
+  for why in whole badline fixed; do
+    cp "$T/$CASE/rerun0" "$w.rerun"; want='pass zt.test.sh|changed x.sh|main x.sh|main y.sh'
+    if [ $why = whole ]; then printf '%s\n' "$ft" x.sh > "$w.fastfit"; ffkeep 'merge in doubt'
+    elif [ $why = badline ]; then printf '%s\n' "$ft" x.sh z.sh > "$w.fastfit"; ffkeep ''
+      grep -qF "$w.fastfit line 3: 'z.sh' is no file" "$T/$CASE/run.out" \
+        || fail "the list x.sh, z.sh, whose line 3 names a file main did not change, was not refused by its line: $(cat "$T/$CASE/run.out")"
+    else printf '%s\n' "$ft" x.sh > "$w.fastfit"; echo fixed >> "$w/y.sh" && git -C "$w" add y.sh || fail "the fix's edit of y.sh could not be made"
+      ffkeep ''; want='pass zt.test.sh|changed x.sh|changed y.sh|main x.sh|main y.sh'
+      grep -qF "$w.fastfit: 'y.sh' changed after the fast resolver's merge" "$T/$CASE/run.out" \
+        || fail "the fix session's edit of y.sh after the merge of x.sh alone was not named: $(cat "$T/$CASE/run.out")"; fi
+    [ "$(cat "$T/$CASE/kept")" = "$want" ] \
+      || fail "with $why (.fastfit given), the list kept a pass that the change of y.sh drops, or left out its changed or main line (exit $(cat "$T/$CASE/rc")): $(cat "$T/$CASE/kept" "$T/$CASE/run.out")"
+  done
 }

@@ -29,8 +29,8 @@ t_reusesame() {
   printf '%s\n' '[P1] a.txt:1 a nit. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   # loop: only card()'s review loop shows a fix round that changed nothing reusing the review, then the test and landing
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
-  # The tests run once before the first review (pretest()), and no test line comes before the reused review.
-  [ "$(steps 7)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review NO-GO,test pass,landed ok," ] \
+  # No test line comes before the reviews: the change adds or changes no test file, so pretest() runs none (#2169).
+  [ "$(steps 7)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review NO-GO,test pass,landed ok," ] \
     || fail "the reused NO-GO did not end the loop as the review's NO-GO would, or tests ran before the reused review: $(steps 7)"
   [ "$(wc -l < "$STUB/reviews")" = 1 ] || fail "a review session ran on the same change and main: $(wc -l < "$STUB/reviews") reviews"
   [ "$(rv 7 '[.result, .reason, (.counts | tojson), .visible, .patch, .main] | join("|")' | uniq | wc -l)" = 1 ] \
@@ -70,7 +70,7 @@ t_reuseblock() {
   echo "$NOGO" > "$STUB/review.1"
   # loop: only card()'s review loop shows a reused NO-GO counted as a round, then the card's test step and landing
   loop run --only 8 >/dev/null || fail "run of #8 exited non-zero"
-  [ "$(steps 8)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review NO-GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/reviews")" = 1 ] \
+  [ "$(steps 8)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review NO-GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/reviews")" = 1 ] \
     || fail "a carried NO-GO with a repeated P1 ([P1] a.txt:1 wrong word) did not land: $(steps 8) $(wc -l < "$STUB/reviews") reviews $(st 'select(.issue == 8 and .step == "blocked") | .reason')"
   [ "$(jq -r .title "$STUB/filed" 2>&1)" = '[P1] a.txt:1 wrong word' ] && [ "$(st 'select(.issue == 8 and .step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ] \
     || fail "#8 (review: [P1] a.txt:1 wrong word, repeated) did not land on main with the P1 filed: $(cat "$STUB/filed" 2>&1)"
@@ -99,7 +99,7 @@ EOF
   printf '%s\n' 'EARLIER: E1 holds' 'EARLIER: E2 holds' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
   # loop: only card()'s review loop shows the fix session's changed change reviewed again, with the prompt rereview() gave it
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
-  [ "$(steps 7)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/reviews")" = 2 ] \
+  [ "$(steps 7)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/reviews")" = 2 ] \
     || fail "a changed staged change was not reviewed again: $(steps 7) $(wc -l < "$STUB/reviews") reviews"
   [ "$(st 'select(.issue == 7 and .step == "review") | .reused // "none"' | sort -u)" = none ] \
     && [ "$(st 'select(.issue == 7 and .step == "review") | .patch' | sort -u | wc -l)" = 2 ] || fail "the second review is marked reused, or read the same patch"
@@ -168,7 +168,7 @@ EOF
   moved 1 "$NOGO" > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
   # loop: only card()'s review loop shows a fix that only moved main reviewed again, then the test and landing
   loop run --only 8 >/dev/null || fail "run of #8 exited non-zero"
-  [ "$(steps 8)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/reviews")" = 2 ] \
+  [ "$(steps 8)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/reviews")" = 2 ] \
     || fail "the same change on a moved main was not reviewed again: $(steps 8) $(wc -l < "$STUB/reviews") reviews"
   [ "$(st 'select(.issue == 8 and .step == "review") | .patch' | sort -u | wc -l)" = 1 ] && [ "$(st 'select(.issue == 8 and .step == "review") | .main' | sort -u | wc -l)" = 2 ] \
     && [ "$(st 'select(.issue == 8 and .step == "review") | .reused // "none"' | sort -u)" = none ] || fail "the review on a moved main did not read the same patch on another main commit"
@@ -216,7 +216,7 @@ p1last() { # <review 4>
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
 }
 p1fixround() { # the fix round and its fix-only review came before any landing or block
-  [[ "$(steps)" == "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,fix ok,review $1"* ]] \
+  [[ "$(steps)" == "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,fix ok,review $1"* ]] \
     && [ "$(wc -l < "$STUB/reviews")" = 4 ] && grep -q '^Review the fix of the last review.s findings, not the whole staged change' "$STUB/prompt.4" \
     || fail "the P1 of the last review did not get one fix round and a review of that fix alone before the end: $(steps) $(wc -l < "$STUB/reviews") reviews"
 }
@@ -225,7 +225,7 @@ p1fixround() { # the fix round and its fix-only review came before any landing o
 t_p1lastfixed() {
   p1last $'USER-VISIBLE: no\nVERDICT: GO'
   p1fixround GO
-  [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,fix ok,review GO,test pass,landed ok," ] && [ ! -e "$STUB/filed" ] \
+  [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,fix ok,review GO,test pass,landed ok," ] && [ ! -e "$STUB/filed" ] \
     || fail "a P1 cleared by its fix round did not land with nothing filed: $(steps) $(cat "$STUB/filed" 2>&1)"
   # Bug (#1436): the guide said a card has at most three reviews, but the run above had four: the last review's P1 got one
   # fix round and one more review.
@@ -239,7 +239,7 @@ t_p1lastfixed() {
 t_p1laststill() {
   p1last $'[P1] a.txt:3 drops what the issue asks\nUSER-VISIBLE: no\nVERDICT: NO-GO'
   p1fixround NO-GO
-  [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,test pass,landed ok," ] \
+  [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,fix ok,review NO-GO,test pass,landed ok," ] \
     && [ -z "$(st 'select(.issue == 7 and .step == "blocked")')" ] && [ "$(jq -r .title "$STUB/filed" 2>&1)" = '[P1] a.txt:3 drops what the issue asks' ] \
     || fail "a P1 that holds after its fix round (review 4: [P1] a.txt:3 drops what the issue asks) did not land with it filed: $(steps) $(cat "$STUB/filed" 2>&1)"
 }
@@ -254,7 +254,7 @@ t_newp2first() {
   printf '%s\n' "$p2" "$p3" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   # loop: only a whole card shows that no fix session runs and the card goes on to its tests and lands with the follow-ups
   loop run --only 7 >/dev/null || fail "run of #7 exited non-zero"
-  [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,test pass,review NO-GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/sessions")" = 1 ] \
+  [ "$(steps)" = "picked ok,worktree ok,brief ok,build ok,review NO-GO,test pass,landed ok," ] && [ "$(wc -l < "$STUB/sessions")" = 1 ] \
     && [ "$(st 'select(.issue == 7 and .step == "review") | .stop')" = new-p2 ] \
     || fail "review 1 ($p2; $p3) did not end the loop as new-p2 with no fix session: $(steps) $(wc -l < "$STUB/sessions") sessions"
   # The card's findings share one follow-up (#1893), which holds each of them.
@@ -282,7 +282,7 @@ t_newp2firstcap() {
   [ "$(jq -c '[.after, .stop]' <<<"$AFTER")" = '["fix",""]' ] || fail "review 1 with [P2] a.txt:2 the count is one short, on a follow-up at depth 3, did not go to a fix round: $AFTER"
 }
 
-# The tests before the first review (pretest(), cardland.sh). #7's changed test a.test.sh fails its first run and the
+# The tests before the first review (pretest(), cardland.sh). #7's own changed test a.test.sh fails its first run and the
 # run again (runs 1 and 2), then passes. Bugs it catches: the card paid for a review before its tests failed (a review
 # line before the first fix); the fail and pass lines before the review lack before: "review"; the test fix before the
 # review made the first review a last one (loopstop() test-fix: its P1 NO-GO landed filed, with no fix round); the pass
@@ -290,7 +290,7 @@ t_newp2firstcap() {
 t_pretestfail() {
   setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; steps() { st "select(.issue == 7 and $NOMARK) | \"\(.step) \(.result)\"" | tr '\n' ,; }
   # The build (session 1) and the fix of the review's finding (session 3) change a.txt; the test fix (session 2) does not.
-  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt ;; 3) echo three >> a.txt ;; esac' > "$STUB/build"
+  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; echo "# two" >> a.test.sh ;; 3) echo three >> a.txt ;; esac' > "$STUB/build"
   echo 'echo x >> "$STUB/tests"; [ "$(wc -l < "$STUB/tests")" -gt 2 ] || { echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   printf '%s\n' '[P1] a.txt:2 drops the count. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"
   printf '%s\n' 'USER-VISIBLE: no' 'VERDICT: GO' > "$STUB/review.2"
@@ -309,7 +309,7 @@ t_pretestfail() {
 # and blocks, with no review. Bugs it catches: pretest() started each test fix with a count of its own (tfix reset),
 # so the card went round test fixes with no end; or it went on to a review after its last test fix.
 t_pretestlimit() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo 'echo two >> a.txt; echo "# two" >> a.test.sh' > "$STUB/build" # its own test file: pretest() runs it
   echo 'echo x >> "$STUB/tests"; echo "a.test.sh: one failed"; exit 1' > "$STUB/test-cmd"
   # loop: only card()'s loop shows the test-fix rounds before any review end at their limit, as a whole card goes round them
   loop run --only 7 >/dev/null 2>&1
@@ -317,18 +317,16 @@ t_pretestlimit() {
     || fail "a card whose changed test always fails before its review did not block after 3 test fixes with no review: $(st 'select(.issue == 7) | "\(.step) \(.result)"' | paste -sd , -)"
 }
 
-# pretest() called as cardreview() calls it, on c7's change to a.txt (linked to a.test.sh). A pass writes one test line
-# with before: "review" and <worktree>.pretest holding only {patch}, cardpatch() of the change that passed, in place of
-# a stale one from an earlier run; a second call writes nothing (once a card).
-# Bugs it catches: no test line, or one without before; the tests ran twice; no .pretest, or a stale or wrong patch in it.
+# pretest() called as cardreview() calls it, on c7's change to a.txt and to its own test file a.test.sh. A pass writes
+# one test line with before: "review" and keeps a.test.sh's pass on the card's list (<worktree>.rerun) for the Test
+# step; a second call writes nothing (once a card).
+# Bugs it catches: no test line, or one without before; the tests ran twice; no pass of a.test.sh kept for the Test step.
 t_pretestpass() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
-  echo '{"patch":"stale"}' > "$FXWT.pretest"
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0
-    pretest; echo "1: go=$go"; pretest; echo "2: go=$go"
-    p=$(cardpatch "$wt"); [ -n "$p" ] && jq -e --arg p "$p" ". == {patch: \$p}" "$wt.pretest" > /dev/null && echo "patch: ok"'
+    pretest; echo "1: go=$go"; pretest; echo "2: go=$go"'
   [ "$(grep '^[12]:' "$T/$CASE/run.out" | paste -sd , -)" = "1: go=,2: go=" ] || fail "pretest() did not go on to the review: $(cat "$T/$CASE/run.out")"
-  grep -qx 'patch: ok' "$T/$CASE/run.out" || fail "pretest()'s pass did not write <worktree>.pretest as {patch} of cardpatch(): $(cat "$FXWT.pretest" 2>&1)"
+  grep -qx $'pass\ta.test.sh' "$FXWT.rerun" || fail "pretest()'s pass did not keep a.test.sh's pass in <worktree>.rerun: $(cat "$FXWT.rerun" 2>&1)"
   [ "$(st 'select(.step == "test") | "\(.result) \(.before)"')" = "pass review" ] && [ "$(wc -l < "$STUB/tests")" = 1 ] \
     || fail "pretest() run twice did not write one pass line with before review, its tests run once: $(st 'select(.step == "test") | tojson') $(cat "$STUB/tests" 2>&1)"
   recok "$ST/cards.jsonl" "pretest()"
@@ -339,7 +337,7 @@ t_pretestpass() {
 # step stops on such checks before any test runs and gives them to their own fix (cardtest()). Bug it catches: the
 # failed check went to cardfailed() as a failed test, so the card got a test-fix round in place of the check's fix.
 t_pretestcheck() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   echo 'echo x >> "$STUB/tests"; echo "a.test.sh: one failed"; exit 1' > "$STUB/test-cmd"
   tune '.test.checkCommand = "echo type error; exit 1"'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -349,25 +347,23 @@ t_pretestcheck() {
     || fail "pretest() ran the tests, or sent the failed project checks to a test fix, in place of going on to the review: $(cat "$T/$CASE/run.out") $(st 'select(.step == "test") | tojson')"
 }
 
-# pretest()'s run fails on c7's change: it goes to cardfailed() (stubbed: a fix round) and leaves no <worktree>.pretest,
-# though one from an earlier pass is there. Bug it catches: a stale .pretest said the tests passed on a change whose
-# run failed.
+# pretest()'s run fails on c7's change: it goes to cardfailed() (stubbed: a fix round) as a run before the review.
+# Bug it catches: the failed run went on to the review, or to cardfailed() as the Test step's.
 t_pretestfailfile() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   echo 'echo x >> "$STUB/tests"; echo "a.test.sh: one failed"; exit 1' > "$STUB/test-cmd"
-  echo '{"patch":"stale"}' > "$FXWT.pretest"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 tmain=""
     cardfailed() { echo "cardfailed before=$tbefore"; go=next; }; pretest; echo "go=$go"'
-  [ "$(grep -E '^(cardfailed|go=)' "$T/$CASE/run.out" | paste -sd , -)" = "cardfailed before=review,go=next" ] && [ -s "$STUB/tests" ] && [ ! -e "$FXWT.pretest" ] \
-    || fail "pretest()'s failed run did not go to cardfailed() as a run before the review, or left <worktree>.pretest: $(cat "$T/$CASE/run.out") $(cat "$FXWT.pretest" 2>&1)"
+  [ "$(grep -E '^(cardfailed|go=)' "$T/$CASE/run.out" | paste -sd , -)" = "cardfailed before=review,go=next" ] && [ -s "$STUB/tests" ] \
+    || fail "pretest()'s failed run did not go to cardfailed() as a run before the review: $(cat "$T/$CASE/run.out")"
 }
 
 # pretest() passes a.test.sh run whole, timed (1 CPU second), and the Test step's run after it (tests(), as cardtest()
 # calls it, then slowtests()) keeps that pass. Bug it catches: the Test step carried the pass's time from
 # <worktree>.oldtimes onto its own line, so the Tests page (testruns(), testrulesmatches()) counted that one run twice.
 t_pretesttimes() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   echo 'echo x >> "$STUB/tests"; printf "TESTRUN sec\t%s\t2\t1\n" a.test.sh >> "$CONVEYOR_TEST_LOG/t"' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0; testrulespass() { :; }
@@ -381,7 +377,7 @@ t_pretesttimes() {
 # main and runs them again there, and they pass. Bug it catches: the review line kept the main commit read before
 # pretest() (the old one), though the review read the card on the moved main, so a later review could be reused wrongly.
 t_pretestmoved() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt; echo "# two" >> a.test.sh' > "$STUB/build" # its own test file: pretest() runs it
   # Runs 1 and 2 (the run and tests()'s run again of its failed case at once) fail, and run 1 moves main: a run that
   # failed only once passed on its run again, and cardfailed() never fitted the card onto main.
   echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" add b.txt; git -C "$R" commit -qnm "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
@@ -398,7 +394,7 @@ t_pretestmoved() {
 # there. Bug it catches: pretest() left tmain set, so that failure went to a fix round (fix), not to a fit onto the new
 # main (moved).
 t_pretesttmain() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   # Runs 1 and 2 (the run and tests()'s run again of its failed case at once) fail, and run 1 moves main.
   echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -414,7 +410,7 @@ t_pretesttmain() {
 # merge does) whose file no longer parses. Bug it catches: pretest() ran the tests on that merged tree with no parse
 # check, so a test file a merge broke ran before the review, where cardtest() would have sent it to its parse fix.
 t_pretestparse() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" voids=0 pass=1 tfix="" fixed=0 tmain="" parsecheck="" pfix=""
@@ -432,7 +428,7 @@ t_pretestparse() {
 # to the review; then main moves again, and the Test step's testroute() is asked about a failure there. Bug it catches:
 # pretest()'s skip on a red main left tmain set, so that failure went to a fix round (fix), not to a fit onto main (moved).
 t_pretesttmainred() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   # Runs 1 and 2 (the run and tests()'s run again of its failed case at once) fail, and run 1 moves main.
   echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -gt 2 ] || { [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" commit -qnam "main moves"; }; echo "a.test.sh: one failed"; exit 1; }' > "$STUB/test-cmd"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -455,7 +451,7 @@ t_pretesttmainred() {
 # red, redfix: redhere() answers only for a card that waits on main, so the tests ran on a red main.
 t_pretestskips() {
   local out
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   local v='cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" sprompt="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0 kept="" mode="" grown=1; unset LOOPFIX ONLY'
   # Each step prints its go and the test runs so far ($STUB/tests, a line a run of the stub).
@@ -469,8 +465,8 @@ t_pretestskips() {
   tune 'del(.test.fileCommand)'; fx_in "$v"'; pretest; echo "nofilecmd: go=$go runs=$(cat "$STUB/tests" 2>/dev/null | wc -l)"'; out+=$'\n'$(cat "$T/$CASE/run.out")
   [ "$(grep -E '^(fin|land|red|redfix|nofilecmd):' <<<"$out" | paste -sd , -)" = "fin: go= runs=0,land: go= runs=0,red: go= runs=0,redfix: go= runs=0,nofilecmd: go= runs=0" ] \
     || fail "pretest() ran tests, or did not go on to the review, for a port's review (fin), a kept review (land), a red main in a run with no LOOPFIX (red) or for its fix card (redfix), or no test.fileCommand (nofilecmd): $out"
-  [ -z "$(st 'select(.step == "test")')" ] && [ ! -e "$STUB/tests" ] && [ ! -e "$FXWT.pretest" ] \
-    || fail "pretest() ran the tests, or wrote <worktree>.pretest, for a port's review, a kept review, a red main or a pack with no test.fileCommand: $(st 'select(.step == "test") | tojson') $out"
+  [ -z "$(st 'select(.step == "test")')" ] && [ ! -e "$STUB/tests" ] \
+    || fail "pretest() ran the tests for a port's review, a kept review, a red main or a pack with no test.fileCommand: $(st 'select(.step == "test") | tojson') $out"
 }
 
 # A card that carries an earlier card's review only for its findings (resumeplan(): its review file beside the
@@ -479,7 +475,7 @@ t_pretestskips() {
 # tests for any review file there, so a card built from nothing went to its review untested; and once it ran them,
 # a block there kept the carried review as the card's own, and a retry landed the change unreviewed.
 t_pretestcarried() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" br="" pretested="" tbefore="" pretfix="" fin="" trc="" voids=0 pass=1 tfix="" fixed=0
     printf "%s\n" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$CARDS/c7.review"
@@ -499,7 +495,7 @@ t_pretestcarried() {
 # review. The stub's later runs pass and clear the mark, so the Test step and the landing go on. Bug it catches: the
 # run again after the fit never asked whether main is red now, and ran the tests on a main marked red.
 t_pretestredagain() {
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"; steps() { st "select(.issue == 7 and $NOMARK) | \"\(.step) \(.result)\"" | tr '\n' ,; }
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"; echo 'echo two >> a.txt; echo "# two" >> a.test.sh' > "$STUB/build"; steps() { st "select(.issue == 7 and $NOMARK) | \"\(.step) \(.result)\"" | tr '\n' ,; }
   echo 'echo x >> "$STUB/tests"; r=$(wc -l < "$STUB/tests"); [ "$r" -le 2 ] || { rm -f "$ST/mainred.json"; exit 0; }
     [ "$r" != 1 ] || { echo b > "$R/b.txt"; git -C "$R" add b.txt; git -C "$R" commit -qnm "main moves"
       jq -cn --arg s "$(git -C "$R" rev-parse HEAD)" "{reds: [{sha: \$s, cases: [{case: \"z.test.sh: other\"}], card: \"cnew\"}]}" > "$ST/mainred.json"; }
@@ -517,7 +513,7 @@ t_pretestredagain() {
 # lost <worktree>.whole, so the Test step kept passes of a merge in doubt.
 t_pretestslotred() {
   local f
-  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt' b.txt base
+  setup "[$(issue 7 2026-01-01)]"; : > "$STUB/pretests"; fx_wt 'echo seven >> a.txt; echo "# seven" >> a.test.sh' b.txt base
   echo 'merge in doubt: a test' > "$FXWT.whole"
   mkdir -p "$T/$CASE/slots"; exec {f}>>"$T/$CASE/slots/1"; flock -n "$f" || fail "slot 1 could not be taken"
   # The other run polls the card's live record: only a wait inside the real tests() shows main going red after

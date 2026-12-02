@@ -1,67 +1,109 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: the Test step's reuse of the pass of the card's changed tests before its first review (cardland.sh
-# pretest(), card(): reused), and what stops that reuse (a merge in doubt, a fix that changed the tree, a file not run).
+# Engine cases: the run of the card's own changed test files before its first review (cardland.sh pretest(): tests()
+# pretest, cardlist.sh listcmd() OWNONLY), the Test step's reuse of its passes (<worktree>.rerun) while it runs the rest
+# of its list, and a change with no test file of its own, which goes to its review with no run.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
 # A page of the repository says <text> (lines joined, spaces folded). Each case file that calls it defines its own,
 # named after the file, as reuse.test.sh does.
 pagesays_pretestreuse() { tr '\n' ' ' < "$SRC/../$1" | tr -s ' ' | grep -qF -- "$2" || fail "$1 does not say \"$2\": $3"; } # <page> <text> <what the run showed>
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# #7's build changes a.txt and its review says GO (fix: a fix session after a P1 NO-GO adds a line; whole: the review
-# finds <worktree>.whole, a merge in doubt), with batches on (the pack's default, 8); <test> is the Test step's line.
+# #7's build changes a.txt (linked to main's a.test.sh) and adds its own test file b.test.sh (noown: a.txt alone), and
+# its review says GO (fix: a fix session after a P1 NO-GO adds a line to a.txt), with batches on (the pack's default, 8).
+# Each run of a test file is a line `<reviews so far> <file>` in $STUB/tests: 0 before the first review.
 # A product check copies #7's <worktree>.ready, as its landing gates read it at its turn, to $STUB/ready.seen.
-# Prints <test line> <runs of $STUB/test-cmd>.
+# Prints `pre=<results of the test lines before the review> land=<the Test step's lines> runs=<the runs, sorted>`.
 pretestrun() {
   setup "[$(issue 7 2026-01-01)]"; [ "$1" = norun ] || : > "$STUB/pretests"; echo "$GO" > "$STUB/review.1"
   tune --arg h "$STUB/seeready" '.landBatch = 8 | .checks = [$h]'
   printf '%s\n' 'for r in "$CONVEYOR_CARDS"/*-7.ready; do [ ! -e "$r" ] || cp "$r" "$STUB/ready.seen"; done' > "$STUB/seeready"; chmod +x "$STUB/seeready"
-  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt ;; 2) echo three >> a.txt ;; esac' > "$STUB/build"
+  echo 'case $(wc -l < "$STUB/sessions") in 1) echo two >> a.txt; [ -e "$STUB/noown" ] || echo "# own" > b.test.sh ;; 2) echo three >> a.txt ;; esac' > "$STUB/build"
+  [ "$1" != noown ] || : > "$STUB/noown"
   [ "$1" != fix ] || { printf '%s\n' '[P1] a.txt:2 drops the count. Proof: line 2 reads two' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"; }
-  [ "$1" != whole ] || echo 'for w in "$CONVEYOR_CARDS"/*-7; do [ ! -d "$w" ] || echo "merge in doubt" > "$w.whole"; done' > "$STUB/review-cmd"
-  echo 'echo x >> "$STUB/tests"' > "$STUB/test-cmd"
-  # loop: only card()'s loop runs the tests before the review, the review and the Test step that may reuse that pass
+  echo 'echo "$(($(cat "$STUB/reviews" 2>/dev/null | wc -l))) $CONVEYOR_TEST_FILE" >> "$STUB/tests"' > "$STUB/test-cmd"
+  # loop: only card()'s loop runs the tests before the review, the review and the Test step that keeps that run's passes
   loop run --only 7 >/dev/null || fail "run of #7 ($1) exited non-zero"
   cp "$STUB/ready.seen" "$T/$CASE/ready.seen" 2>/dev/null || :
-  echo "$(st 'select(.issue == 7 and .step == "test" and .before == null) | {result, reused}' | jq -sc .) $(wc -l < "$STUB/tests" 2>/dev/null || echo 0)"
+  echo "pre=$(st 'select(.issue == 7 and (.step == "test" or (.step == "start" and .of == "test")) and .before == "review") | "\(.step):\(.result)"' | paste -sd , -)" \
+    "land=$(st 'select(.issue == 7 and .step == "test" and .before == null) | {result, reused}' | jq -sc .)" \
+    "runs=$(sort "$STUB/tests" 2>/dev/null | paste -sd , -)"
 }
-# Issue 1744 D2. Bug it catches: the Test step runs the tests again on the change whose tests passed before its GO review.
+# Issue 2169 D1, D2, D3. Bugs it catches: the run before the review ran the files the links give (a.test.sh) too; the
+# Test step ran b.test.sh again, though it passed before the GO review on the same change; the Test step ran nothing,
+# taking the run before the review for the whole list (a.test.sh never ran on the landing).
 t_pretestreuse() {
   pretestrun go > "$T/$CASE/pretest.out"; t=$(<"$T/$CASE/pretest.out") # in this shell: the gather() check below needs its main ($R)
-  [ "$t" = '[{"result":"pass","reused":true}] 1' ] || fail "the GO review's change, tested before it, did not reuse that pass at the Test step: $t"
-  # Bug it catches: the reused pass marked the card tested before its landing gates ran, with batches on, so settle()
-  # skipped its lint, contract and push gates while it waited and a batch could take it (gather() takes no alone card),
-  # or it led a batch that ran its test files again.
-  jq -e '.tested == true and .alone == true' "$T/$CASE/ready.seen" > /dev/null \
-    || fail "the reused pass did not keep #7 out of batches (alone) at its turn: $(cat "$T/$CASE/ready.seen" 2>/dev/null)"
-  # The run above has #7 alone, so no batch can form there: another card's gather() is called on that ready record.
-  # r7 waits with it, r9 with the same record less alone, each a live claim on a.txt; c8, ready on a.txt, makes its
-  # batch. Bug it catches: gather() took a candidate whose ready record says alone (its `.ready.alone != true`).
+  [ "$t" = 'pre=start:ok,test:pass land=[{"result":"pass","reused":null}] runs=0 b.test.sh,1 a.test.sh' ] \
+    || fail "the run before the review did not run only #7's own b.test.sh, or the Test step did not keep that pass and run only a.test.sh: $t"
+  # Bug it catches: the pass before the review marked the card tested (and alone) at the review, before its landing
+  # gates ran and with only its own files run, so settle() skipped its gates and no Test step ran the rest of its list.
+  jq -e '.tested != true and .alone != true' "$T/$CASE/ready.seen" > /dev/null \
+    || fail "the pass before the review marked #7 tested or alone before its Test step: $(cat "$T/$CASE/ready.seen" 2>/dev/null)"
+  # gather() on a ready record that says alone: r7 waits alone, r9 with the same record less alone, each a live claim
+  # on a.txt; c8, ready on a.txt, makes its batch. Bug it catches: gather() took a candidate whose ready record says
+  # alone (its `.ready.alone != true`).
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R"; for w in r7 r9 c8; do echo "{\"pid\":$$,\"paths\":[\"a.txt\"]}" > "$CARDS/$w.claim"; done; rm -f "$CARDS/land.turn"
-    cp "$T/$CASE/ready.seen" "$CARDS/r7.ready"; jq -c "del(.alone)" "$T/$CASE/ready.seen" > "$CARDS/r9.ready"; jq -c ".issue = 8" "$CARDS/r9.ready" > "$CARDS/c8.ready"
+    jq -c ".tested = true" "$T/$CASE/ready.seen" > "$CARDS/r9.ready"; jq -c ".alone = true" "$CARDS/r9.ready" > "$CARDS/r7.ready"; jq -c ".issue = 8" "$CARDS/r9.ready" > "$CARDS/c8.ready"
     gather c8 "$CARDS/c8" $$ | sed "s/^/took /"'
   [ "$(grep '^took ' "$T/$CASE/run.out" | sort | paste -sd , -)" = 'took c8,took r9' ] \
     || fail "#8's batch (gather c8, with r7 ready alone and r9 ready, all on a.txt) did not take r9 alone: $(cat "$T/$CASE/run.out")"
-  pagesays_pretestreuse docs/cards.md 'its Test step runs no test and its line says `reused: true`' "$t"
+  pagesays_pretestreuse docs/cards.md 'its Test step does not run those test files again' "$t"
 }
-# Bug it catches: the Test step reuses the pass from before the review when a merge put it in doubt (<worktree>.whole).
-# Its run is tests()'s own: on a tree that has not changed since that pass, it keeps the files that passed there
-# (rerunsince()), so the test command runs once in all.
-t_pretestwhole() {
-  t=$(pretestrun whole); [ "$t" = '[{"result":"pass","reused":null}] 1' ] || fail "a <worktree>.whole written during the review did not stop the Test step reusing the pass from before it: $t"
+# Issue 2169 D3. Bugs it catches: a card whose change adds or changes no test file still began a test run (and took a
+# test slot) before its review; its Test step did not run its linked a.test.sh.
+t_pretestnoown() {
+  t=$(pretestrun noown); [ "$t" = 'pre= land=[{"result":"pass","reused":null}] runs=1 a.test.sh' ] \
+    || fail "a change with no test file of its own ran tests before its review, or its Test step did not run a.test.sh: $t"
 }
-# Issue 1744 D3. Bug it catches: the Test step reuses the pass from before a NO-GO whose fix changed the tree.
+# Issue 1744 D3. Bug it catches: the Test step kept the passes from before a NO-GO whose fix changed a.txt. The
+# fixture's pack sets no test.changed, so no command says which kept passes still stand (testlist.sh runfiles()):
+# the Test step runs each file of its list.
 t_pretestfixrun() {
-  t=$(pretestrun fix); [ "$t" = '[{"result":"pass","reused":null}] 2' ] || fail "the fix after a NO-GO changed the tree, and the Test step did not run its tests again: $t"
+  t=$(pretestrun fix); [ "$t" = 'pre=start:ok,test:pass land=[{"result":"pass","reused":null}] runs=0 b.test.sh,2 a.test.sh,2 b.test.sh' ] \
+    || fail "the fix after a NO-GO changed a.txt, and the Test step did not run its list again: $t"
 }
 # A run before the review in which a file did not run (testfails() notRun: the shared stub's default) keeps no pass of
-# it. Bug it catches: pretest() wrote <worktree>.pretest anyway, and the Test step ran no test of that file.
+# it. Bug it catches: the Test step took b.test.sh as passed and did not run it.
 t_pretestnotrun() {
-  t=$(pretestrun norun); [ "$t" = '[{"result":"pass","reused":null}] 1' ] || fail "a run before the review with a file not run was reused at the Test step: $t"
+  t=$(pretestrun norun); [ "$t" = 'pre=start:ok,test:pass land=[{"result":"pass","reused":null}] runs=1 a.test.sh,1 b.test.sh' ] \
+    || fail "a run before the review with a file not run was kept at the Test step: $t"
+}
+# Card c7 changes t_xone of t/x.test.sh; the links key t/*.test.sh gives each test file the case xtwo of t/x.test.sh
+# (as this repository links each engine case file to testcountrunner.test.sh#casefnclash), and the map gives the change
+# t/y.test.sh. A kept list (<worktree>.rerun, as resumeplan() copies it from a landing run) says t/y.test.sh's yone
+# failed. The run before the review (tests() pretest) then the Test step (tests()), each file's command a stub that runs
+# the cases CONVEYOR_TEST_CASES names of it (all its cases with none), less those its CONVEYOR_TEST_RERUN list names
+# `ok`. Bugs it catches: the run before the review ran t/y.test.sh again from the kept list (failsleft()); its pass of
+# xone alone was kept as a pass of all of t/x.test.sh, so the Test step never ran xtwo, which the link adds (#2169).
+t_pretestpartcase() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7
+  mkdir -p "$R/t" && printf 't_xone() {\n  :\n}\nt_xtwo() {\n  :\n}\n' > "$R/t/x.test.sh" && printf 't_yone() {\n  :\n}\n' > "$R/t/y.test.sh" \
+    || fail "main's files could not be written"
+  linkset '{"t/*.test.sh": ["t/x.test.sh#xtwo"]}'; cachelistsetup t/x.test.sh t/y.test.sh
+  # shellcheck disable=SC2016 # expanded by each file's run
+  printf '%s\n' 'cs=$(printf "%s\n" "${CONVEYOR_TEST_CASES:-}" | awk -F "\t" -v f="$1" '"'"'$1 == f { print $2 }'"'"')' \
+    '[ -n "$cs" ] || cs=$(sed -n "s/^t_\([a-z]*\)() {.*/\1/p" "$1")' \
+    'for c in $cs; do grep -qxF "$(printf "ok\t%s\t%s" "$1" "$c")" "${CONVEYOR_TEST_RERUN:-/dev/null}" 2>/dev/null || echo "$1 $c" >> "$RAN"; done' > "$T/$CASE/each.sh"
+  tune --arg c "RAN=$T/$CASE/ran bash $T/$CASE/each.sh" '.test.fileCommand = $c'
+  printf 't_xone() {\n  echo one\n}\nt_xtwo() {\n  :\n}\n' > "$w/t/x.test.sh" && git -C "$w" add -A && printf 'fail\tt/y.test.sh\tyone\n' > "$w.rerun" \
+    || fail "the card's change could not be staged"
+  # shellcheck disable=SC2016 # expanded in cachelistrun's shell
+  LASTPASS='' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" t/x.test.sh t/y.test.sh; }
+    tests "$wt" "" pretest > /dev/null || echo "pretest failed"; mv "$T/$CASE/ran" "$T/$CASE/pre"; cp "$wt.rerun" "$T/$CASE/kept"
+    tests "$wt" > /dev/null || echo "the Test step failed"'
+  [ "$(cat "$T/$CASE/pre" 2>&1)" = 't/x.test.sh xone' ] \
+    || fail "the run before the review of a change to t_xone (kept list: fail t/y.test.sh yone) did not run xone alone: $(cat "$T/$CASE/pre" "$T/$CASE/run.out" 2>&1)"
+  grep -qxF $'ok\tt/x.test.sh\txone' "$T/$CASE/kept" && ! grep -q $'^pass\tt/x.test.sh$' "$T/$CASE/kept" \
+    || fail "the pass of xone alone before the review was not kept as xone's pass alone: $(cat "$T/$CASE/kept" 2>&1)"
+  [ "$(sort "$T/$CASE/ran" 2>&1 | paste -sd , -)" = 't/x.test.sh xtwo,t/y.test.sh yone' ] \
+    || fail "the Test step after the run of xone alone did not run xtwo (the link's case) and t/y.test.sh, and only those: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }

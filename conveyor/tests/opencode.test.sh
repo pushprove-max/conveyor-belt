@@ -11,14 +11,17 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # One issue, #7, its builder an OpenCode model the pack allows, its review a GO, and a stub `opencode`: it says its
-# version ($STUB/oc-version, else 1.19.5) and its one model (`opencode models`), keeps the prompt it was given on stdin (oc-brief), its arguments and folder
+# version ($STUB/oc-version, else 1.19.5), the options of `run --help` ($STUB/oc-help, else --standalone and
+# --archived) and its one model (`opencode models`), keeps the prompt it was given on stdin (oc-brief), its arguments and folder
 # (oc-run), the environment the engine gave it (oc-env) and its config file (oc-config), then runs $STUB/oc-cmd.
 ocsetup() {
   setup "[$(issue 7 2026-01-01)]"; echo "$GO" > "$STUB/review.1"
   tune '.models.allowed.opencode = ["opencode:prov/mod-1"]'; seatset model opencode:prov/mod-1
+  # stub: an OpenCode that records how the engine started it and what it was given
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" != --version ] || { cat "$STUB/oc-version" 2>/dev/null || echo 1.19.5; exit 0; }
+[ "$*" != 'run --help' ] || { cat "$STUB/oc-help" 2>/dev/null || printf '%s\n' '  --archived' '  --standalone'; exit 0; }
 [ "$1" != models ] || { echo prov/mod-1; exit 0; }
 cat > "$STUB/oc-brief"; { echo "$*"; pwd; } > "$STUB/oc-run"
 env | grep -E '^(OPENCODE_CONFIG|OPENCODE_DISABLE_PROJECT_CONFIG|CONVEYOR_GUARD_SETTINGS|CLAUDE_PROJECT_DIR)=' | sort > "$STUB/oc-env"
@@ -134,6 +137,100 @@ EOF
     || fail "apply_patch was not screened file by file: $g"
 }
 
+# Bugs: an OpenCode 2.x build runs unguarded: its config names the 1.x plugin file (2.x drops a plugin that is a file),
+# or a plugin 2.x does not load (no "./server" export, no default {id, setup}, no execute.before hook), or it runs
+# without --standalone in the shared service; a command the card guards refuse runs, or is refused without the guard's
+# message; a rewritten command runs as written; a 2.x tool name (shell, write's path, patch) is not screened as the
+# Claude tool it is; a tool with no Claude guard (subagent) is let through. The stub loads the plugin as OpenCode 2.x
+# does (v2.4.1, checked by hand against a real one: the folder's package.json "./server" export, its default export's
+# setup(), the hook it gives ctx.tool.hook("execute.before"), a throw as the call's error) from the config file the
+# engine wrote. It runs the loop for the reason t_opencodeguard does: only a run shows the plugin as the engine wires
+# it for a 2.x session (the config file, its settings and the session's environment and options) screens the calls.
+t_opencodeguardv2() {
+  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
+  ocsetup; echo 'opencode v2.4.1' > "$STUB/oc-version"
+  cat > "$STUB/oc-cmd" <<'EOF'
+p=$(jq -r '.plugin[0]' "$OPENCODE_CONFIG"); p=${p#file://}
+node --input-type=module -e '
+import { readFileSync, statSync } from "node:fs"
+import { join } from "node:path"
+const p = process.argv[1]
+if (!statSync(p).isDirectory()) { console.log("dropped: the configured plugin path must be a directory: " + p); process.exit(0) }
+const e = (JSON.parse(readFileSync(join(p, "package.json"), "utf8")).exports || {})["./server"]
+const m = e && (await import(join(p, e))).default
+if (!m || typeof m.id !== "string" || typeof m.setup !== "function") { console.log("invalid plugin module: " + p); process.exit(0) }
+const hooks = {}
+await m.setup({ tool: { hook: async (name, fn) => { hooks[name] = fn } } })
+if (!hooks["execute.before"]) { console.log("no execute.before hook: " + Object.keys(hooks)); process.exit(0) }
+const dep = "{\"dependencies\": {\"leftpad\": \"1.0.0\"}}"
+const calls = [["shell", { command: "node --max-old-space-size=8192 --test a.test.js" }], ["shell", { command: "rg two" }], ["shell", { command: "cat a.txt" }],
+  ["subagent", { prompt: "x" }], ["write", { path: "package.json", content: dep }],
+  ["patch", { patchText: "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+three\n*** End Patch" }]]
+for (const [tool, input] of calls) {
+  const call = { tool, sessionID: "s1", id: "c1", input }
+  try { await hooks["execute.before"](call); console.log("allowed " + tool + ": " + (call.input.command ?? call.input.path ?? call.input.patchText.split("\n")[1])) }
+  catch (x) { console.log("refused " + tool + ": " + x.message.split("\n")[0]) }
+}' "$p" > "$STUB/oc-guard" 2>&1
+echo '{"type":"step_finish","timestamp":1,"sessionID":"s1","part":{"type":"step-finish","cost":0.01,"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}}'
+EOF
+  out=$(loop run 2>&1) || fail "run exited non-zero: $out" # loop: the session as the engine wires it on 2.x, see above
+  g=$(cat "$STUB/oc-guard"); c=$(st 'select(.step == "picked") | .card')
+  [ "$(head -n 1 "$STUB/oc-run")" = 'run --standalone --archived --model prov/mod-1 --format json --auto' ] \
+    || fail "the OpenCode 2.x build did not run standalone and archived: $(cat "$STUB/oc-run")"
+  grep -qx 'refused shell: BLOCKED: bare node --test without --max-old-space-size=4096, or with a larger heap flag beside it. Use the npm script (npm run test:unit / test:guards) or add the flag and drop any larger one. .claude/rules/tests.md, Heap cap.' <<<"$g" \
+    || fail "OpenCode 2.x's plugin did not refuse the call shell {command: node --max-old-space-size=8192 --test a.test.js} with the guard's message: $g"
+  grep -qxF "allowed shell: ( set -o pipefail; { 'rg' 'two' '$T/$CASE/cards/$c'; } 2>&1 | { head -n 200; cat >/dev/null; } )" <<<"$g" \
+    || fail "the call shell {command: rg two} was not run as the guard rewrote it: $g"
+  grep -qx 'allowed shell: cat a.txt' <<<"$g" && grep -q '^refused subagent: conveyor: the tool subagent is not one a card session may use' <<<"$g" \
+    || fail "the call shell {command: cat a.txt} was refused, or subagent {prompt: x} let through: $g"
+  grep -qx "refused write: BLOCKED: adding a new dependency ('leftpad' in NEW file $T/$CASE/cards/$c/package.json) requires the owner's explicit approval first." <<<"$g" \
+    && grep -qx 'allowed patch: \*\*\* Update File: a.txt' <<<"$g" \
+    || fail "write {path: package.json} with a new dependency was not refused as a Write of that file, or the patch of a.txt was refused: $g"
+}
+
+# patchcalls() (screen.mjs) as every apply_patch guard reads a patch: OpenCode 2.x applies an update hunk with no `@@`
+# line and trims a file header's indent. Bugs: a multi-file patch whose second file's change lines come before any
+# `@@`, or whose second header is indented, gives that file no call, so its edit (here, to .claude/rules/) runs
+# unscreened when the first file passes; a line the reader does not understand is skipped, not refused by its number;
+# a patch of the shapes it reads is refused or misread: a hunk's context line that starts with `***` or `@@` after its
+# space is refused as a marker, or a blank context line is dropped from the Edit; a hunk's context line
+# ` *** End Patch` ends the screened range, so a later file's edit gets no call (endctx); a file section after the
+# closing `*** End Patch` is ignored, not refused (after); a patch with no closing line is read (noend). One node run
+# calls the function directly, as no guard state is needed.
+t_opencodepatchodd() {
+  command -v node >/dev/null || fail "node is needed to call patchcalls()"
+  out=$(node --input-type=module -e '
+const { patchcalls } = await import(process.argv[1])
+const ok = "*** Begin Patch\n*** Update File: a.txt\n@@\n-one\n+two\n"
+const cases = [["nohunk", ok + "*** Update File: .claude/rules/x.md\n-keep\n+drop\n*** End Patch"],
+  ["indent", ok + "*** Delete File: b.txt\n  *** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch"],
+  ["indentadd", "*** Begin Patch\n*** Add File: b.txt\n+x\n *** Add File: .claude/rules/y.md\n+drop\n*** End Patch"],
+  ["stray", ok + "junk\n*** End Patch"],
+  ["endctx", ok + " *** End Patch\n*** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch\n"],
+  ["after", ok + "*** End Patch\n*** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch"],
+  ["noend", ok],
+  ["good", ok + "*** Delete File: e.txt\n\n*** Update File: c.txt\n*** Move to: d.txt\n@@ top\n keep\n\n-old\n+new\n *** Add File: $1\n @@ x\n*** End of File\n*** Add File: f.txt\n+x\n*** End Patch"]]
+for (const [n, p] of cases) {
+  try { console.log(n + " " + JSON.stringify(patchcalls(p, "/w"))) } catch (e) { console.log(n + " refused: " + e.message) }
+}' "$SRC/opencode/screen.mjs" 2>&1) || fail "node failed: $out"
+  grep -qx 'nohunk refused: conveyor: line 7 of this apply_patch call ("-keep") is a change line before any @@ line, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch whose .claude/rules/x.md hunk has no @@ line was not refused by that line: $out"
+  grep -qx 'indent refused: conveyor: line 7 of this apply_patch call ("  \*\*\* Update File: .claude/rules/x.md") is an indented patch marker, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch with an indented header of .claude/rules/x.md after a Delete File was not refused by that line: $out"
+  grep -qx 'indentadd refused: conveyor: line 4 of this apply_patch call (" \*\*\* Add File: .claude/rules/y.md") is an indented patch marker, so its files cannot be screened: refused' <<<"$out" \
+    || fail "an Add File section with an indented header of .claude/rules/y.md was not refused by that line: $out"
+  grep -qx 'stray refused: conveyor: line 6 of this apply_patch call ("junk") is not a context, removed or added line, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch with the stray line junk was not refused by that line: $out"
+  grep -qxF 'endctx [["Edit",{"file_path":"/w/a.txt","old_string":"one\n*** End Patch","new_string":"two\n*** End Patch","replace_all":false}],["Edit",{"file_path":"/w/.claude/rules/x.md","old_string":"keep","new_string":"drop","replace_all":false}]]' <<<"$out" \
+    || fail "a patch whose a.txt hunk has the context line \" *** End Patch\" before an update of .claude/rules/x.md did not give x.md its Edit: $out"
+  grep -qx 'after refused: conveyor: line 7 of this apply_patch call ("\*\*\* Update File: .claude/rules/x.md") comes after \*\*\* End Patch, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch with an update of .claude/rules/x.md after its closing *** End Patch was not refused by that line: $out"
+  grep -qx 'noend refused: conveyor: this apply_patch call has no \*\*\* Begin Patch ... \*\*\* End Patch around it, so its files cannot be screened: refused' <<<"$out" \
+    || fail "a patch of a.txt with no *** End Patch line was not refused: $out"
+  grep -qxF 'good [["Edit",{"file_path":"/w/a.txt","old_string":"one","new_string":"two","replace_all":false}],["Write",{"file_path":"/w/e.txt","content":""}],["Edit",{"file_path":"/w/c.txt","old_string":"keep\n\nold\n*** Add File: $1\n@@ x","new_string":"keep\n\nnew\n*** Add File: $1\n@@ x","replace_all":false}],["Write",{"file_path":"/w/d.txt","content":"new"}],["Write",{"file_path":"/w/f.txt","content":"x"}]]' <<<"$out" \
+    || fail "a patch of an update, a move, a delete and an add was refused or misread: $out"
+}
+
 # guard.sh's refusals as Claude Code makes them. Bugs: a hook's JSON deny is read as an allow; a hook the settings
 # mark blocking that crashes lets the call through, or the message does not name it; one not marked blocking that
 # crashes refuses; a hook of another tool's matcher runs; a read the settings deny runs; with no settings file every
@@ -176,13 +273,69 @@ t_opencodenoguard() {
     || fail "the card was not blocked saying the plugin is missing: $(st 'select(.step == "blocked") | .reason')"
 }
 
-# Bugs: an OpenCode build starts with an OpenCode whose plugin API the plugin is not written for (OpenCode 2) and runs
-# unguarded; the card is blocked without saying why. It runs the loop for the reason t_opencodenoguard does.
+# Bugs: an OpenCode 2.x build starts though its run has no --standalone, so it joins the shared OpenCode service,
+# whose config does not load the guard plugin, and runs unguarded; the card is blocked without saying why. It runs the
+# loop for the reason t_opencodenoguard does.
 t_opencodenov2() {
-  ocsetup; echo 'echo two >> a.txt' > "$STUB/oc-cmd"; echo 2.3.0 > "$STUB/oc-version"
-  loop run > "$STUB/log" 2>&1
-  [ ! -e "$STUB/oc-run" ] && st 'select(.step == "blocked") | .reason' | grep -qF 'OpenCode 2.3.0 is not 1.x' \
-    || fail "an OpenCode of another plugin API started, or the block does not say why: $(st 'select(.step == "blocked") | .reason')"
+  ocsetup; echo 'echo two >> a.txt' > "$STUB/oc-cmd"; echo 2.3.0 > "$STUB/oc-version"; echo '  --archived' > "$STUB/oc-help"
+  loop run > "$STUB/log" 2>&1 # loop: the block reason a card records, which a direct ocready() call does not write
+  [ ! -e "$STUB/oc-run" ] && [[ $(st 'select(.step == "blocked") | .reason') == *'OpenCode 2.3.0 lists no --standalone for opencode run'* ]] \
+    || fail "an OpenCode 2.3.0 with no --standalone started, or the block does not say why: $(st 'select(.step == "blocked") | .reason')"
+}
+
+# ocmajor() (lib/paths.sh), the version gate of every OpenCode run, on each version line OpenCode could print. Bugs: a
+# 2.x is refused (only 1.x was let start), or the line 2.x prints (`opencode v2.4.1`) is; a 2.x whose run has no
+# --standalone (or only an option that starts so) is taken, and its runs join the shared service unguarded; a 2.x with
+# no --archived (2.0.3) is taken, and each of its runs fails on that option; a version of another major, a malformed
+# one or none is taken, and runs with a plugin API the guard plugin is not written for; a refusal does not name the
+# version it read.
+t_ocmajor() {
+  local d=$T/$CASE v h want got
+  mkdir -p "$d/bin"
+  # stub: an OpenCode that prints the version line and run --help the case gives it
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != --version ] || { printf "%b" "$OCV"; exit 0; }' '[ "$*" != "run --help" ] || { printf "%b\n" "$OCH"; exit 0; }' 'exit 1' > "$d/bin/opencode"
+  chmod +x "$d/bin/opencode"; eval "$(sed -n '/^ocmajor() {/,/^}/p' "$SRC/lib/paths.sh")"
+  while IFS='|' read -r v h want; do
+    got=$(OCV=$v OCH=$h PATH=$d/bin:$PATH ocmajor); [ $? = 0 ] || got="refused: $got"
+    [[ $got == "$want"* ]] || fail "ocmajor on --version '$v' and run --help '$h': got '$got', not '$want'"
+  done <<'EOF'
+1.19.5|none|1
+v1.0.150\nmore|none|1
+2.3.0|  --standalone  run alone\n  --archived  keep it out of lists|2
+v2.3.0-beta.1|  --archived\n  --standalone|2
+opencode v2.4.1|  --archived\n  --standalone|2
+2.3.0|  --archived|refused: OpenCode 2.3.0 lists no --standalone
+2.3.0|  --standalone-mode\n  --archived|refused: OpenCode 2.3.0 lists no --standalone
+2.0.3|  --standalone|refused: OpenCode 2.0.3 lists no --archived
+2.0.3|  --standalone\n  --archived-sessions|refused: OpenCode 2.0.3 lists no --archived
+opencodev2.4.1|  --archived\n  --standalone|refused: OpenCode opencodev2.4.1 is not 1.x or 2.x
+3.0.0|  --standalone\n  --archived|refused: OpenCode 3.0.0 is not 1.x or 2.x
+opencode v3.0.0|  --standalone\n  --archived|refused: OpenCode opencode v3.0.0 is not 1.x or 2.x
+1.4|none|refused: OpenCode 1.4 is not 1.x or 2.x
+2.3.0 (dev)|  --standalone|refused: OpenCode 2.3.0 (dev) is not 1.x or 2.x
+|none|refused: OpenCode of no version it would say is not 1.x or 2.x
+EOF
+}
+
+# ocready() (lib/session.sh) on each OpenCode major, called directly. Bugs: a 2.x session starts with its plugin folder
+# v2/ missing, or with only its package.json there (no server.mjs), and runs unguarded; a 2.x config names the 1.x
+# plugin file, which 2.x drops; a 1.x config names the 2.x folder; the major version it prints is not the one read.
+t_ocreadyversions() {
+  local d=$T/$CASE w got
+  mkdir -p "$d/bin" "$d/g"; w=$d/wt; echo '{"hooks": {}}' > "$w.settings"
+  # stub: an OpenCode that prints the version line the case gives it, and lists both 2.x options
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != --version ] || { echo "$OCV"; exit 0; }' 'printf "%s\n" "  --standalone" "  --archived"' > "$d/bin/opencode"
+  chmod +x "$d/bin/opencode"; : > "$d/g/guard.mjs"; : > "$d/g/screen.mjs"; printf '#!/usr/bin/env bash\n' > "$d/g/guard.sh"; chmod +x "$d/g/guard.sh"
+  eval "$(sed -n '/^ocmajor() {/,/^}/p' "$SRC/lib/paths.sh")"; eval "$(sed -n '/^ocready() {/,/^}/p' "$SRC/lib/session.sh")"
+  r() { OCV=$1 OC_GUARD=$d/g/guard.mjs PATH=$d/bin:$PATH ocready "$w"; }
+  got=$(r 'opencode v2.4.1') && fail "ocready on 2.4.1 with no $d/g/v2 folder started: $got"
+  [[ $got == "the OpenCode guard plugin $d/g/v2 (or guard.sh beside it) is missing"* ]] || fail "ocready on 2.4.1 with no v2 folder: $got"
+  mkdir "$d/g/v2"; echo '{}' > "$d/g/v2/package.json"
+  got=$(r 'opencode v2.4.1') && fail "ocready on 2.4.1 with a v2 folder holding no server.mjs started: $got"
+  : > "$d/g/v2/server.mjs"; got=$(r 'opencode v2.4.1') || fail "ocready on 2.4.1 with its v2 folder refused: $got"
+  [ "$got" = 2 ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/v2\"]" ] || fail "ocready on 2.4.1 printed '$got', config $(cat "$w.opencode.json")"
+  got=$(r 1.19.5) || fail "ocready on 1.19.5 refused: $got"
+  [ "$got" = 1 ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$d/g/guard.mjs\"]" ] || fail "ocready on 1.19.5 printed '$got', config $(cat "$w.opencode.json")"
 }
 
 # Bugs: with OpenCode models allowed, a Claude build is launched otherwise than before (its arguments, its settings,

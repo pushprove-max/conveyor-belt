@@ -102,11 +102,11 @@ cardready() {
   # passed while it waited on what its worktree still holds are not run again (testedhere()). A card that files a
   # last NO-GO's follow-ups, or of findings the judge found outside its change (<worktree>.outside), keeps its pass
   # there too, marked alone: no batch takes it or is taken by it, as a batch would land it with none of them filed.
-  # Its pass before the review (pretest()) on this change, not in doubt (.whole), stands (pre: the Test step reuses it, testedhere()), marked alone too:
-  # tested() marks it before its landing gates ran, so settle() runs none of them while it waits, and no batch takes it, or runs its tests again; they run at its turn (cardtest()).
+  # Its pass before the review (pretest()) ran its own test files alone: it marks nothing tested here. The Test step
+  # keeps those passes (tests(): <worktree>.rerun) and runs the rest of its list once (#2169).
   # Its extra's waitSec is what it has waited so far; settle() keeps it up to date while it waits (a batch lands it).
-  pre=''; [ -e "$wt.whole" ] || ! jq -e --arg p "$(cardpatch "$wt")" '$p != "" and .patch == $p' "$wt.pretest" > /dev/null 2>&1 || pre=1; rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ] || [ -n "$pre" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
-    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"; [ -z "$pre" ] || tested "$wt" || :
+  rm -f "$wt.ready"; jq -cn --argjson i "$n" --arg m "$cmsg" --argjson y "${yesfrom:-null}" --argjson a "$({ [ -n "$last" ] || [ -s "$wt.outside" ]; } && echo true || echo false)" --argjson w "$((waitsec + mainsec))" --argjson ro "$ro" \
+    '{issue: $i, msg: $m, extra: ({waitSec: $w} + (if $y then {yesFrom: $y} else {} end) + if $ro != [] then {rollout: $ro} else {} end)} + (if $a then {alone: true} else {} end)' > "$wt.ready"
   go=''
 }
 # The checks, tests and landing of a card ready to land, run again until it lands or goes back. go: next (the next
@@ -347,9 +347,11 @@ redelse() { # <card> <issue> <branch> <verdicts() json> <testfails() of its run>
 }
 # The card's changed tests, before its first review session (cardreview(), lib/card.sh: after the bug-card check and
 # growcheck()), so a change whose tests fail goes to its test-fix round before a review is paid for. They run as cardtest()
-# runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch. A pass writes a test
-# line marked before: "review" and <worktree>.pretest ({patch}: cardpatch() of the change that passed), and the Test step
-# keeps its passes (tests(): <worktree>.rerun), or reuses the pass whole when the review lets that change land (cardready()); a fail writes such a line too and goes the way
+# runs them for a card alone (tests(), on a test slot), with no lint gate, no push check and no batch, but only the test
+# files the change adds or changes (tests() pretest: cardlist.sh owntests()), with their changed cases: the files the map,
+# the links, the readers and the changed-tests command add run at the Test step (#2169). A change with no such file
+# runs nothing here: on to the review, with no test line and no test slot. A pass writes a test
+# line marked before: "review", and the Test step keeps its passes (tests(): <worktree>.rerun) and runs the rest of its list; a fail writes such a line too and goes the way
 # of a failed Test step (cardfailed()): the same verdicts, fix session and limit of fix rounds (tfix), and this runs again
 # after the fix. It runs once a card (pretested): never for a card that starts from a kept review (cardreview()'s land,
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
@@ -366,7 +368,7 @@ pretest() {
   local fc red
   go=end; [ -z "${pretested:-}" ] || { go=''; return 0; }; pretested=1 # card() sets pretested; a test that calls cardreview() alone may not
   # With the rule Skip the Test step on (testskip(), lib/testrun.sh) no test runs here either: on to the review, with no test line.
-  if testskip "$c" || [ -n "$fin" ] || redmain || ! packget test.fileCommand fc || [ -z "$fc" ]; then tmain=''; go=''; return 0; fi # tmain: a fit of an earlier run of these tests (cardfailed(): settle() gave next) is not the Test step's either
+  if testskip "$c" || [ -n "$fin" ] || [ -z "$(owntests "$wt")" ] || redmain || ! packget test.fileCommand fc || [ -z "$fc" ]; then tmain=''; go=''; return 0; fi # tmain: a fit of an earlier run of these tests (cardfailed(): settle() gave next) is not the Test step's either
   while :; do
     # A fit onto main that moved (cardfailed(): settle()) may merge files that no longer parse: they are checked
     # before the tests run there, as cardtest() checks them; the fix session after a fail is a fix round with no review.
@@ -376,7 +378,7 @@ pretest() {
     # too, so no test runs here: on to the review, with no test line.
     treecheck "$wt" > /dev/null || { tmain=''; go=''; return 0; }
     began "$c" "$n" test '{"before":"review"}' # its start line marked too: the Board draws the run before the reviews, not as the Test step (track.jq)
-    sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop" "$wt.pretest"; red='' # <worktree>.pretest: only a pass of this run writes it
+    sec=$SECONDS; stepwait start; own=1; ran=1; repaired=''; TEST_BATCH=''; TEST_REFUSED=''; rm -f "$wt.stop"; red=''
     tests "$wt" '' pretest; rc=$?; [ $rc != 0 ] || slowtests "$wt" || :; sec=$((SECONDS - sec)); stepwait end
     [ -z "$red" ] || { tmain=''; go=''; return 0; } # main went red while it waited for its test slot (pretestok()): no test ran, on to the review
     [ ! -s "$wt.stop" ] || { block "$c" "$n" "$wt" "test: $(<"$wt.stop")"; return; }
@@ -393,10 +395,6 @@ pretest() {
     record "$c" "$n" test pass "$(jq -cn --slurpfile x <(testrec "$wt" 0 "$sec") --slurpfile r <(firstrun "$wt" pass) --slurpfile s <(slowrec "$wt") --arg why "$repaired" \
       '$x[0] + $r[0] + $s[0] + {before: "review"} + (if $why == "" then {} else {reason: $why} end)')"
     : > "$wt.timesrec" # its times are on this line: the Test step that keeps this pass carries none of them (tests())
-    # The change whose tests passed here, as cardpatch() names it: {patch}. Not when a file of the run did not run
-    # (testfails() notRun): that file has no pass for the Test step to reuse (cardready()).
-    testfails "$wt.test" 0 | jq -e '(.notRun // []) == []' > /dev/null 2>&1 \
-      && jq -cn --arg p "$(cardpatch "$wt")" '{patch: $p}' > "$wt.pretest" || rm -f "$wt.pretest" # no half-written file
     testrulespass > /dev/null
     tmain=''; go=''; return 0
   done

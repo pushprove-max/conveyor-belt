@@ -27,14 +27,14 @@ t_rebase() {
   echo 'printf "ONE\ntwo\n" > a.txt' > "$STUB/rebuild"; echo 'ONE other' > "$STUB/move"
   # loop: only a whole card run shows the landing conflict, the rebuild, its review and the landing on the other commit
   loop run 1 >/dev/null || fail "run exited non-zero"
-  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start test start review start test start start start rebase start review start test start landed pushed issue " ] && [ "$(st 'select(.step == "start" and .waitFor == "cap") | .of')" = rebase ] || fail "steps of a card that conflicts at landing (one wait for room, caphold(), before its rebuild): $(st '"\(.step) \(.of) \(.waitFor) \(.reason)"' | tr '\n' ',')"
+  [ "$(st '.step' | tr '\n' ' ')" = "picked worktree deps brief start build start review start test start start start rebase start review start test start landed pushed issue " ] && [ "$(st 'select(.step == "start" and .waitFor == "cap") | .of')" = rebase ] || fail "steps of a card that conflicts at landing (one wait for room, caphold(), before its rebuild): $(st '"\(.step) \(.of) \(.waitFor) \(.reason)"' | tr '\n' ',')"
   [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ "$(wc -l < "$STUB/reviews")" = 2 ] || fail "$(wc -l < "$STUB/sessions") sessions and $(wc -l < "$STUB/reviews") reviews, not 2 and 2"
   [ "$(cat "$STUB/started-from")" = ONE ] || fail "the rebuild did not start from main as it stands: $(cat "$STUB/started-from")"
   [ "$(st 'select(.step == "landed") | .sha')" = "$(git -C "$R" rev-parse HEAD)" ] && [ "$(git -C "$R" log -1 --format=%s HEAD~1)" = other ] || fail "the card did not land on top of the other commit"
   [ "$(tr '\n' ' ' < "$R/a.txt")" = "ONE two " ] && [ -z "$(git -C "$R" status --porcelain)" ] && [ -z "$(ls "$T/$CASE/cards")" ] || fail "the landed tree does not hold both changes, main is dirty, or the worktree is left"
   [ "$(st 'select(.step == "rebase") | [.result, .tokens.claude, (.reason | startswith("rebase onto main conflicts: "))] | tojson')" = '["ok",35,true]' ] || fail "rebase line: $(st 'select(.step == "rebase")')"
   recok "$ST/cards.jsonl" "a card rebuilt after a landing conflict (its rebase line)"
-  [ "$(loop cards | jq -c '.cards[0] | [.step, .reviews, (.steps | map(.step) | join(" "))]')" = '["landed",2,"build test review test rebase review test"]' ] || fail "dashboard row: $(loop cards)"
+  [ "$(loop cards | jq -c '.cards[0] | [.step, .reviews, (.steps | map(.step) | join(" "))]')" = '["landed",2,"build review test rebase review test"]' ] || fail "dashboard row: $(loop cards)"
 }
 
 # Bugs: the rebuild of a card whose diff is larger than a prompt may be fails at once with "Prompt is too long",

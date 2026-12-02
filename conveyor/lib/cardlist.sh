@@ -5,7 +5,7 @@
 # files in TEST_FILES), or through test.poolCommand's workers when the pack sets it. A card never runs the whole suite: the list is the test files its own change adds or changes
 # (by: "own"), of each only the cases its change adds or changes where testlist.sh owncases() can name them (TEST_CASES; the
 # list's cases, [{file, case}], and its why, OWNCASES, say so); with none, testsel()'s narrow one, the test files the
-# test map and the links give the changed files, up to CARDLINKED of them and each the changed-tests command selects when it narrows the list (testcap(); the output says so, LINKED, and
+# test map and the links give the changed files, of which a cap chooses up to CARDLINKED, and each the changed-tests command selects when it narrows the list, of which a cap chooses up to 3 times test.cardFiles (selfirst(), testcap(); the output says so, LINKED, and
 # the list, {mode: "changed", files, by, left, why}, says how many were left out); notTests, [{file, why}], names each
 # test runner the change touches, RUNNERFIX, which is on no list: #350; noCase, [<file>], names each
 # file the changed-tests command says a run would start with no case, which is not listed: testlist.sh nocaseask(), #1829;
@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' READSHARED='' capd=0
+  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -27,46 +27,53 @@ listcmd() { # <worktree> [report args]
   # The test files the card's own change adds or changes (the pack's test patterns: testpaths(), so no runner and no
   # document; no shared helper, which testsel() does not run as a test either) are the card's tests (#384); with
   # none, the CARDLINKED test files the test map and the links give the change (testsel() narrow), those that failed
-  # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too when the command narrows the list (it leaves out a linked file or says so: SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
+  # most recently first, after those the pack's changed-tests command selects (selfirst(), testcap()), each of which runs past the cap too, a cap choosing up to 3 times test.cardFiles of them, when the command narrows the list (it leaves out a linked file or says so: SELALL), and each it adds that is not linked (bug: the cap left out files of the cases the coverage map selects), and its output says so (LINKED).
   # Either way each test file .conveyor/test-links.json links to a changed file runs (changelinks()). The run before the push runs the files the map
   # links to every landing (pushtests(), lib/pushrun.sh).
-  mapfile -t fs < <(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \
-    | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))')
-  CAPLEFT=0; CAPNOTE=''
-  if [ ${#fs[@]} != 0 ]; then by='{"by":"own","age":null}'; listown "$1" || return 1
-  else
+  # The run before the first review (tests() pretest: OWNONLY) is given the card's own files alone (listown()), and with
+  # none it runs nothing: the map's files, the links, the readers, main's links and the command's files are the Test step's.
+  mapfile -t fs < <(owntests "$1")
+  CAPLEFT=0; CAPNOTE=''; by='{"by":"own","age":null}'
+  if [ ${#fs[@]} != 0 ]; then listown "$1" || return 1
+  elif [ -z "${OWNONLY:-}" ]; then
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     nocaseask "$1" "$s" # NOCASEOFF and nocaseout, as above
     by=${s%%$'\n'*}; [[ $s != *$'\n'* ]] || mapfile -t fs <<<"${s#*$'\n'}"; runnersout
-    lk=("${fs[@]}"); nocaseout lk; selfirst "$1"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}"); capd=$CAPLEFT
+    lk=("${fs[@]}"); nocaseout lk; selfirst "$1"; nocaseout fs; ma=("${fs[@]}"); CAPMAX=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)) CAPFIRST=$SELN testcap "${fs[@]}"; fs=("${CAPFILES[@]}")
+    # The files selfirst()'s cap left out (SELOUT) are left out too (in ma, which leftout() reads below); selx: those not linked.
+    ma+=("${SELOUT[@]}"); capd=$((CAPLEFT + ${#SELOUT[@]})); ln=${#fs[@]}
+    [ ${#SELOUT[@]} = 0 ] || selx=$(printf '%s\n' "${SELOUT[@]}" | grep -cvxF -f <(printf '%s\n' "${lk[@]}")) || :
     # Past the cap, each linked file .conveyor/test-links.json links to a changed file (testlist.sh linkskept(), KEPTLINKS).
-    linkskept "$1"; CAPLEFT=$((CAPLEFT - KEPTLINKS))
-    # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619): a linked one (READLINKS) is not left out: bug, the list said 5 of 10 were left out with 6 on it.
-    readersin "$1"; CAPLEFT=$((CAPLEFT - READLINKS))
+    linkskept "$1"
+    # Past the cap, each file whose last pass read a file the change touches (testlist.sh readersin(), #1619).
+    readersin "$1"
     # Each case a link names (`<file>#<case>`, linkcasesin()), its file not on the list run for it alone.
     linkcasesin "$1"
-    # The note's <n> counts only the linked files the cap chose, most recent failure first (those the changed-tests command selects, SELN, before them: SELLINKED); the linked files past it that ran for their links (KEPTLINKS: LINKKEPT) or for the last passes (READLINKS) get their own sentences (READLINKED): bug, the note said all of them ran in order of most recent failure.
-    [ ${#lk[@]} = 0 ] || [ ${#fs[@]} = 0 ] || { CAPNOTE=${LINKED//'<n>'/$((${#lk[@]} - CAPLEFT - READLINKS - KEPTLINKS))}; CAPNOTE=${CAPNOTE//'<all>'/${#lk[@]}}
-      [ "$SELN" = 0 ] || CAPNOTE+=${SELLINKED//'<k>'/$((SELALL || SELN < CARDLINKED ? SELN : CARDLINKED))}; [ "$KEPTLINKS" = 0 ] || CAPNOTE+=${LINKKEPT//'<k>'/$KEPTLINKS}
-      [ "$READLINKS" = 0 ] || CAPNOTE+=${READLINKED//'<k>'/$READLINKS}; }
   fi
   # Not one a run would start with no case (NOCASEOFF, testlist.sh nocaseask()).
-  [ -z "${MAINFROM:-}" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
+  [ -z "${MAINFROM:-}" ] || [ -n "${OWNONLY:-}" ] || [ ${#fs[@]} = 0 ] || while IFS= read -r f; do
     [ -z "$NOCASEOFF" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
     grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || fs+=("$f")
   done < <(mainlinks "$1" "$MAINFROM")
-  # Each test file the changed-tests command names for the change beyond the list (alsoin(), #1829), with
-  # the cases it names of it (TEST_CASES); the note says how many (ALSONAMED).
+  # Each test file the changed-tests command names for the change beyond the list (alsoin(), #1829), up to
+  # test.cardFiles of them, with the cases it names of it (TEST_CASES); the note says how many (ALSONAMED).
   alsoin "$1"
-  # One of them the cap left out (ma, the files testcap() chose from) runs, so it is not left out: CAPLEFT, or for a
-  # card with a test file of its own MAPLEFT's count (mleft), does not count it (bug: with no test file of its own, a
-  # card that changed relsources() and the exit code of release-prep.sh said a release case file did not run, as the
-  # cap left it out, though the command named it: callersof, .conveyor/test-changed.sh).
-  for f in "${ALSOFILES[@]}"; do
-    grep -qxF -- "$f" <<<"$(printf '%s\n' "${ma[@]}")" || continue
-    if [ ${#own[@]} = 0 ]; then CAPLEFT=$((CAPLEFT - 1)); else mleft=$((mleft - 1)); fi
-  done
+  # The file of a case that failed in the last run (testlist.sh failsleft()), at the Test step alone (FAILSLEFT, tests()).
+  [ -z "${FAILSLEFT:-}" ] || [ ${#fs[@]} = 0 ] || failsleft "$1"
+  # A file a cap left out (ma: the files the caps chose from) that the list holds now ran: the links, the last passes, a
+  # link's case, the command or its failed case brought it back, and no step after this adds a file. So each count of the
+  # files that did not run (MAPLEFT's <left> in mleft, the list's left in CAPLEFT) is read here, from the list as it runs
+  # (leftout()); SELCAPPED and ALSOCHOSE say only what a cap chose (bug: a file a step brought back was counted as left out).
+  # The note of a card with no test file of its own: <n> counts only the linked files the cap chose (capd less selx:
+  # the files it left out that are linked), most recent failure first (those the changed-tests command selects, SELN,
+  # before them: SELLINKED); the linked files past it that ran for their links (KEPTLINKS: LINKKEPT) or for the last
+  # passes (READLINKS) get their own sentences (READLINKED): bug, the note said all of them ran in order of most recent failure.
+  [ ${#own[@]} != 0 ] || [ ${#lk[@]} = 0 ] || [ "$ln" = 0 ] || { CAPNOTE=${LINKED//'<n>'/$((${#lk[@]} - capd + selx))}; CAPNOTE=${CAPNOTE//'<all>'/${#lk[@]}}
+    [ "$SELN" = 0 ] || CAPNOTE+=${SELLINKED//'<k>'/$((SELALL || SELN < CARDLINKED ? SELN : CARDLINKED))}
+    [ ${#SELOUT[@]} = 0 ] || { c=${SELCAPPED//'<k>'/${#SELOUT[@]}}; CAPNOTE+=${c//'<max>'/$SELN}; }
+    [ "$KEPTLINKS" = 0 ] || CAPNOTE+=${LINKKEPT//'<k>'/$KEPTLINKS}; [ "$READLINKS" = 0 ] || CAPNOTE+=${READLINKED//'<k>'/$READLINKS}; }
+  [ ${#own[@]} = 0 ] || mleft=$(leftout "${ma[@]}")
   # The note of the map's files of a card with a test file of its own (listown()), after alsoin(), as above: MAPOWN
   # counts the files the cap kept (ms), and MAPREAD those past it that ran as their last pass read a changed file
   # (mran less ms). Bug: MAPOWN counted both, so the note said 6 ran and that a card runs at most 5.
@@ -77,10 +84,10 @@ listcmd() { # <worktree> [report args]
     f=$((mran - ${#ms[@]}))
     [ "$f" = 0 ] || { s=their; [ "$f" != 1 ] || s=its; f=${MAPREAD/'<k>'/$f}; f=${f/'<max>'/$mmax}; c+=${f/'<its>'/$s}; }
     if [ -n "$CAPNOTE" ]; then CAPNOTE+=", and $c"; else CAPNOTE="the card ran $c"; fi
-    CAPLEFT=$mleft
   fi
+  CAPLEFT=$(leftout "${ma[@]}" "${ALSOOFF[@]}")
   if [ ${#ALSOFILES[@]} != 0 ]; then
-    TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/${#ALSOFILES[@]}}; c=${c/'<s>'/$([ ${#ALSOFILES[@]} = 1 ] || echo s)}
+    TEST_CASES+=$ALSOCASES; c=${ALSONAMED/'<k>'/${#ALSOFILES[@]}}; c=${c/'<s>'/$([ ${#ALSOFILES[@]} = 1 ] || echo s)}$ALSOCAP
     case $CAPNOTE in '') CAPNOTE="the card ran $c" ;; *.) CAPNOTE+=" It also ran $c." ;; *) CAPNOTE+=", and $c" ;; esac
   fi
   # The files of the change that most tests read (READSHARED, testlist.sh readersin()): no test file was listed only
@@ -93,7 +100,7 @@ listcmd() { # <worktree> [report args]
   # command brought each file back (CAPLEFT 0): bug, a change to foreman.sh alone ran its 9 linked files with no note.
   # A test runner the change touches (TESTRUNNERS) is on no list: notTests says why.
   [ -z "${TESTRUNNERS:-}" ] || rn=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null | grep -xF -f <(printf '%s\n' "$TESTRUNNERS")) || rn=''
-  # Why each file is on the list (listreasons(): reasons); failsleft() (lib/testlist.sh) adds rerun:<case>.
+  # Why each file is on the list (listreasons(): reasons, with rerun:<case> of failsleft()).
   rs={}; [ ${#fs[@]} = 0 ] || rs=$(listreasons "$1") || return 1
   jq -cn --argjson rs "$rs" --argjson n ${#fs[@]} --argjson b "$by" --arg w "$NONELINKED" --argjson l "$CAPLEFT" --argjson cd "$capd" --arg c "$CAPNOTE" --arg rn "$rn" --arg rf "$RUNNERFIX" --arg cs "$TEST_CASES" --arg nc "$NOCASEOFF" --arg sr "$READSHARED" '{mode: "changed", files: $n, by: $b.by} + if $b.age == null then {} else {age: $b.age} end + if $n == 0 then {} else {reasons: $rs} end
     + if $n == 0 then {why: $w} elif $l > 0 then {left: $l, why: $c} elif $cd > 0 then {why: $c} else {} end
@@ -120,12 +127,14 @@ listown() { # <worktree>
       else nw=$((nw + 1)); fi
     done
     # The test files the test map gives the change's other files run too, as for a change with no test file
-    # (testsel() narrow, selfirst(), testcap(): at most CARDLINKED, more when the changed-tests command selects more),
+    # (testsel() narrow, selfirst(), testcap(): at most CARDLINKED, more when the changed-tests command selects more, up to 3 times test.cardFiles),
     # each whole but where the command selects its cases (the owner, 2026-11-27): bug, a card that added a test file
     # ran none of the cases the coverage map gives a function it changed (#1827: redproofkept.test.sh for
     # bugproof.sh). The links' files are not among them: each runs below, with no cap. MAPOWN, MAPLEFT and MAPREAD in the
     # note say how many ran, how many the cap left out and how many ran past it (listcmd(), after alsoin()).
     own=("${fs[@]}")
+    # Before the first review (OWNONLY) the list is these files alone, with their changed cases (#2169).
+    [ -z "${OWNONLY:-}" ] || { oc=$TEST_CASES; ownnote; return 0; }
     s=$(testsel "$1" narrow) || { packget test.fileCommand fc 2>/dev/null || fc=''
       narrowstop "the list of the card's tests could not be made: $s" ${fc:+bare} > "$1.stop"; return 1; }
     # NOCASEOFF: the files a run would start with no case (testlist.sh nocaseask(), #1829), none of which is listed.
@@ -141,7 +150,9 @@ listown() { # <worktree>
     [ ${#fs[@]} = 0 ] || mapfile -t fs < <(printf '%s\n' "${fs[@]}" | grep -vxF -f <(printf '%s\n' "${own[@]}"))
     if [ ${#fs[@]} != 0 ]; then
       nocaseout fs; mall=${#fs[@]}; ma=("${fs[@]}")
-      mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}"); mleft=$CAPLEFT; capd=$CAPLEFT
+      mmax=$((SELALL && SELN > CARDLINKED ? SELN : CARDLINKED)); CAPMAX=$mmax CAPFIRST=$SELN testcap "${fs[@]}"; ms=("${CAPFILES[@]}")
+      # The map files selfirst()'s cap of a narrowed list left out (SELOUT) did not run either: MAPLEFT counts them (mleft, listcmd()).
+      ma+=("${SELOUT[@]}"); mall=$((mall + ${#SELOUT[@]})); capd=$((CAPLEFT + ${#SELOUT[@]}))
     fi
     fs=("${own[@]}" "${ms[@]}"); CAPLEFT=0; CAPNOTE=''
     # Each file the change touches, each of the card's test files (whole or only its changed cases) and each other
@@ -162,10 +173,10 @@ listown() { # <worktree>
     linkcasesin "$1"
     readersin "$1" # each file whose last pass read a file the change touches, whole (testlist.sh, #1619), before the note's counts
     # A map file the cap left out (ma, less ms) that readersin() adds runs: MAPREAD counts it (mran), MAPLEFT does not
-    # (bug: the note said it did not run), and OWNWHOLE counts no map file (bug: it counted each as a file of the card's own).
+    # (listcmd(), leftout(); bug: the note said it did not run), and OWNWHOLE counts no map file (bug: it counted each as a file of the card's own).
     mran=${#ms[@]}
     for f in "${READADD[@]}"; do
-      if grep -qxF -- "$f" <<<"$(printf '%s\n' "${ma[@]}")"; then mran=$((mran + 1)); mleft=$((mleft - 1)); fi
+      ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${ma[@]}")" || mran=$((mran + 1))
     done
     # OWNCASES counts the card's own changed cases, not those a link names (LINKCASES), and OWNWHOLE no file of either.
     oc=$(grep -vxF -f <(printf '%s' "$LINKCASES") <<<"$TEST_CASES") || oc=''
@@ -173,11 +184,44 @@ listown() { # <worktree>
       runnersout; nf=$(cut -f1 <<<"$oc" | grep . | sort -u | grep -c .) || :
       nw=$((${#fs[@]} - $(cut -f1 <<<"$TEST_CASES" | grep . | sort -u | grep -c .) - mran))
     fi
-    if [ $nf != 0 ]; then
-      c=$(grep -c . <<<"$oc"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
-      CAPNOTE=${CAPNOTE/'<m>'/$nf}; CAPNOTE=${CAPNOTE/'<s>'/$([ $nf = 1 ] || echo s)}
-      [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
-    fi
+    ownnote
+}
+# The test files the card's staged change adds or changes (listcmd()'s own files), one a line: the pack's test patterns
+# (testpaths()), no shared helper. cardland.sh pretest() asks it too: a change with none runs no test before its review.
+owntests() { # <worktree>
+  git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null | testpaths \
+    | jq -Rr "$SHAREDJQ"'select(. != "" and (shared | not))'
+}
+# listown()'s note of the card's own changed cases (OWNCASES, OWNWHOLE), from its counts nf and nw and its cases oc.
+ownnote() {
+    [ $nf != 0 ] || return 0
+    c=$(grep -c . <<<"$oc"); CAPNOTE=${OWNCASES/'<n>'/$c}; CAPNOTE=${CAPNOTE/'<s>'/$([ "$c" = 1 ] || echo s)}
+    CAPNOTE=${CAPNOTE/'<m>'/$nf}; CAPNOTE=${CAPNOTE/'<s>'/$([ $nf = 1 ] || echo s)}
+    [ $nw = 0 ] || { c=${OWNWHOLE/'<w>'/$nw}; CAPNOTE+=${c/'<s>'/$([ $nw = 1 ] || echo s)}; }
+}
+# The run before the first review (tests() pretest) ran each own file it has cases of (TEST_CASES) in part: its pass is
+# of those cases, kept as `ok<TAB><file><TAB><case>` lines in place of the `pass` line testlist.sh rerunlist() wrote of
+# the whole file. The Test step's list can give that file more cases (a link's case, or a link that runs it whole:
+# listown()); its runner leaves out only the cases that passed (#2169). Bug: a whole-file pass kept those from running.
+partkept() { # <worktree>
+  [ -s "$1.rerun" ] && [ -n "${TEST_CASES:-}" ] || return 0
+  awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if ($1 != "" && $2 != "") c[$1] = c[$1] "\n" $2; next }
+    $1 == "pass" && ($2 in c) { n = split(substr(c[$2], 2), cs, "\n"); for (i = 1; i <= n; i++) if (!s["ok" OFS $2 OFS cs[i]]++) print "ok", $2, cs[i]; next }
+    !s[$0]++' <(printf '%s\n' "$TEST_CASES") "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun" || rm -f "$1.rerun.new"
+}
+# The pack's test.cardFiles, a whole number above 0, else 50: how many test files a cap chooses at most, not how many a card runs (testrun.sh
+# testcap(); alsoin(), below; and 3 times it, testlist.sh selfirst()).
+cardfiles() {
+  local n
+  packget test.cardFiles n 2>/dev/null && [[ $n =~ ^[1-9][0-9]*$ ]] || n=50
+  echo "$n"
+}
+# leftout <file>...: how many of the files, each counted once, the list (fs, listcmd()'s) does not hold: of the files a
+# cap left out, those that did not run (one a later step put on the list ran).
+leftout() { # <file>...
+  local c
+  c=$(printf '%s\n' "$@" | grep . | LC_ALL=C sort -u | grep -cvxF -f <(printf '%s\n' "${fs[@]}")) || :
+  echo "${c:-0}"
 }
 # linkcasesin <worktree>: each case testlist.sh changecases() gives runs. Its file, when the list (fs, listcmd()'s)
 # does not hold it, is added with only those cases (TEST_CASES); when the list holds it with only some cases named (the
@@ -195,26 +239,38 @@ linkcasesin() { # <worktree>
 # ALSOADD: the test files the changed-tests command names for the change in the file CONVEYOR_TEST_ALSO names, when
 # testlist.sh nocaseask() asks it (#1829): a line `<file>` for a file to run whole, or `<file><TAB><case>` for each case
 # of it to run. They are tests the command knows and the engine cannot (the tests that name a changed page). alsoin
-# <worktree> adds each to the list (fs) that is a test file there, that the list does not hold and that is no file of
+# <worktree> adds to the list (fs), up to test.cardFiles of them (below), each that is a test file there, that the list does not hold and that is no file of
 # no case (NOCASEOFF). ALSOFILES: the files it added; ALSOCASES: the lines of each one all of whose lines name a case,
 # which listcmd() adds to TEST_CASES, so the file runs those cases as a card's own changed cases run. One the list holds
 # already stays as it is listed. Bug: the engine took a file the command adds only into a list of more than 5 files
 # that the command narrowed (selfirst()), so a card that changed only a page ran none of the cases that read it.
 alsoin() { # <worktree>
-  local f l
-  ALSOFILES=(); ALSOCASES=''
+  local f l cs=() CAPFILES=() CAPLEFT CAPNOTE
+  ALSOFILES=(); ALSOCASES=''; ALSOOFF=(); ALSOCAP=''
   [ -n "${ALSOADD:-}" ] || return 0
   while IFS= read -r f; do
     [ -n "$f" ] && [ -f "$1/$f" ] || continue
     ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${fs[@]}")" || continue
     [ -z "${NOCASEOFF:-}" ] || ! grep -qxF -- "$f" <<<"$NOCASEOFF" || continue
+    cs+=("$f")
+  done < <(cut -f1 <<<"$ALSOADD" | LC_ALL=C sort -u | testpaths)
+  # At most test.cardFiles of them (cardfiles()), those that failed most recently first (testcap()). Bug: a change to a function that most
+  # cases call (session1() of lib/session.sh) made the command name each case file of its callers, some 220 files, and
+  # all of them ran. Of the rest (ALSOOFF, which listcmd() counts in the list's left: leftout()), ALSOCAP is ALSOCHOSE's
+  # note: what the cap chose, as a later step can run one of the rest (bug: the note said they did not run).
+  [ ${#cs[@]} = 0 ] || CAPMAX=$(cardfiles) CAPFIRST=0 testcap "${cs[@]}"
+  for f in "${CAPFILES[@]}"; do
     fs+=("$f"); ALSOFILES+=("$f")
     l=$(awk -F'\t' -v f="$f" '$1 == f' <<<"$ALSOADD")
     grep -qvE $'^[^\t]+\t[^\t]+$' <<<"$l" || ALSOCASES+=$l$'\n'
-  done < <(cut -f1 <<<"$ALSOADD" | LC_ALL=C sort -u | testpaths)
+  done
+  [ "${CAPLEFT:-0}" != 0 ] || return 0
+  mapfile -t ALSOOFF < <(printf '%s\n' "${cs[@]}" | grep -vxF -f <(printf '%s\n' "${CAPFILES[@]}"))
+  ALSOCAP=${ALSOCHOSE/'<all>'/${#cs[@]}}; ALSOCAP=${ALSOCAP/'<max>'/${#CAPFILES[@]}}
 }
 # listreasons <worktree>: why each file of the list (fs, listcmd()'s) is on it, the list's reasons, {<file>: <reason>},
-# the first of these that holds: own, a test file of the change's own (own); link:<key>, the key of
+# the first of these that holds: own, a test file of the change's own (own); rerun:<case>, the first case of it that
+# failed in the last run (RERUNWHY, testlist.sh failsleft()); link:<key>, the key of
 # .conveyor/test-links.json that links it, or one of its cases, to a file the change touches (linksto()), or main:<file>
 # to a file main changed (mainlinks(), MAINFROM); reader:<src>, its last pass read <src>, a file the change touches
 # (READADD, readersin()): the first file of the change that selects it as readersin() does (cachereaders()); also, the changed-tests
@@ -243,12 +299,13 @@ listreasons() { # <worktree>
   jq -cn --slurpfile tm <(mapread "$1" 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile fs <(printf '%s\n' "${fs[@]}") --rawfile own <(printf '%s\n' "${own[@]}") \
     --rawfile ch <(printf '%s\n' "$ch") --rawfile ct <(testpaths <<<"$ch") --rawfile rd <(printf '%s\n' "${READADD[@]}") --rawfile al <(printf '%s\n' "${ALSOFILES[@]}") \
     --rawfile lk <(linksto "$1" '' key <<<"$ch"; [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM" key) \
-    --rawfile tc <(printf '%s' "$rr") \
+    --rawfile tc <(printf '%s' "$rr") --rawfile rr <(printf '%s' "${RERUNWHY:-}") \
     'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
     | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al
     | (reduce ($lk | ls[] | split("\t")) as $l ({}; .[$l[0] | split("#")[0]] //= "link:" + $l[1])) as $lk
     | (reduce ($tc | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $tc
-    | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $lk[$f] then $lk[$f]
+    | (reduce ($rr | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $rr
+    | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $rr[$f] then $rr[$f] elif $lk[$f] then $lk[$f]
         elif $rd[$f] then "reader:" + ($tc[$f] // $ch[0])
         elif $al[$f] then "also"
         else "cov:" + ([$ch[] | select(($tm.sources[.] // []) | index([$f]))] + [$ch[] | select($ct[.] | not)] + $ch)[0] end)}] | from_entries'

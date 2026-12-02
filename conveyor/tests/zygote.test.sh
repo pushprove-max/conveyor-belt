@@ -48,6 +48,12 @@ t_zygoteloop() {
   fx_in 'read -r _ _ _ pp _ < /proc/$BASHPID/stat; echo "pp=$pp pid=$$ stdb=${CONVEYOR_STDB_SOCK-}"'
   [ "$RC" = 0 ] && [ "$(cat "$d/run.out")" = "pp=$zp pid=$$ stdb=$CONVEYOR_ZYGOTE.stdb" ] \
     || fail "fx_in 'echo its parent, \$\$ and the state daemon' did not run in a fork of the Zygote $zp with the case's \$\$ $$ and the slot's daemon (exit $RC): $(cat "$d/run.out")"
+  # Bug caught (#2186): fx_in's fork lost the case's BASH_ENV (zyg_fx took it for one of bash's own variables) but kept
+  # the slot's daemon socket, so a bash it started (`loop shut`, which no Zygote runs) had no stdb_rpc builtin and each
+  # state call of that engine failed: picktrialrules (modelpick.test.sh) found no blocked line.
+  fx_in 'bash -c "type -t stdb_rpc"'
+  [ "$RC" = 0 ] && [ "$(cat "$d/run.out")" = builtin ] \
+    || fail "fx_in 'bash -c \"type -t stdb_rpc\"', the case's BASH_ENV $BASH_ENV, found no stdb_rpc builtin in the bash it started, which asks the slot's daemon through it (exit $RC): $(cat "$d/run.out")"
   # A python3 hook, as the snapshot cases have: each state.py call goes through it, in fx_in and in loop alike.
   eval "python3() { printf '%s\n' \"\$*\" >> $(printf %q "$d/py.log"); command python3 \"\$@\"; }"; export -f python3
   # One card record: with none, stdb answers the records' lines as none and asks nothing.

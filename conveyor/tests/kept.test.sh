@@ -132,6 +132,41 @@ t_keptfirsts() {
   [ "$(cat "$ST/kept/c7/c7.out.first" "$ST/kept/c7/c7.out.first-2" "$ST/kept/c7/c7.out" 2>&1 | paste -sd ' ')" = 'try1 try2 try3' ] \
     || fail "the blocked card did not keep each try's output: $(ls "$ST/kept/c7" 2>&1)"
 }
+# Bug it catches (#2182): tidy() and block()'s remove lists read "$1".trust"$1".carried as one path, so neither
+# <worktree>.trust (lib/trust.sh) nor <worktree>.carried (carried(), lib/issues.sh) was removed when the card ended.
+# And (#2172) tidy() left <worktree>.fastfit (fastfit(), lib/claim.sh) when a card that skipped its test step ended.
+t_kepttidy() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"
+  fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] \
+    || fail "block c7 (exit $RC) left .trust, .carried or .fastfit beside its worktree: $(ls "$(dirname "$FXWT")")"
+}
+# The same bug in block()'s stay branch: the staged change could not be kept (the kept folder's place is taken), so
+# the worktree stays and block() removes the side files itself, not through tidy().
+t_kepttidystay() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"
+  mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
+  fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
+  st 'select(.step == "blocked") | .reason' | grep -qF "its worktree is left at $FXWT]" \
+    || fail "block c7 with the kept folder's place taken did not take the stay branch: $(st 'select(.step == "blocked") | .reason')"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] \
+    || fail "block c7 (exit $RC, change not kept) left .trust or .carried beside its worktree: $(ls "$(dirname "$FXWT")")"
+}
+# The same bug in block()'s hold branch: the rebuild left no change, and the reviewed patch from before it could not
+# be kept (the kept folder's place is taken), so block() removes the worktree and the side files itself.
+t_kepttidyhold() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt ':' k.txt kept
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; echo 'a patch' > "$FXWT.patch"; echo 'a base' > "$FXWT.base"
+  printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"
+  mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
+  fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
+  st 'select(.step == "blocked") | .reason' | grep -qF "it is left at $FXWT.patch]" \
+    || fail "block c7 with no change, a .patch and the kept folder's place taken did not take the hold branch: $(st 'select(.step == "blocked") | .reason')"
+  [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] \
+    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried or .fastfit beside its worktree: $(ls "$(dirname "$FXWT")")"
+}
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.
 t_keptfirstsleft() {
@@ -176,7 +211,7 @@ t_keptlong() {
   # loop: the cut findings and the file named for them must reach the retried build's brief, which card() makes (lib/card.sh) and only its run shows; its landing must then leave no file behind
   loop run >/dev/null || fail "run of the retried #9 exited non-zero"
   st 'select(.issue == 9 and .step == "worktree") | .reason' | grep -q "^resumed from the kept patch of card $old:" && [ "$(cat "$STUB/resumed-with" 2>&1)" = a.txt ] \
-    && [ "$(st 'select(.issue == 9 and '"$NOMARK"') | "\(.step) \(.result)"' | tr '\n' ,)" = "picked ok,worktree ok,brief ok,build ok,test pass,review GO,test pass,landed ok," ] \
+    && [ "$(st 'select(.issue == 9 and '"$NOMARK"') | "\(.step) \(.result)"' | tr '\n' ,)" = "picked ok,worktree ok,brief ok,build ok,review GO,test pass,landed ok," ] \
     || fail "a retry after a card that blocked before taking up the patch forgot the earlier kept patch: $(st 'select(.issue == 9) | "\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
   grep -q 'finding number 1 ' "$STUB/brief.build" && ! grep -q 'finding number 100 ' "$STUB/brief.build" && [ "$(wc -c < "$STUB/brief.build")" -lt 100000 ] \
     && [ "$(grep -c 'finding number' "$STUB/carried" 2>&1)" = 100 ] && grep -q "All of it, .* lines, is in the file .*\.carried" "$STUB/brief.build" \
@@ -234,7 +269,7 @@ t_keptunread() {
   loop retry 12 >/dev/null && loop run >/dev/null || fail "run of the retried #12 exited non-zero"
   st 'select(.issue == 12 and .step == "worktree") | .reason' | grep -q "^the kept patch of card $old cannot be read: built from nothing" && grep -q "^# The kept patch of blocked card $old cannot be read$" "$STUB/brief.12" \
     && [ -n "$(st 'select(.issue == 12 and .step == "landed") | .sha')" ] || fail "a kept patch that cannot be read was not given up for a build from nothing: $(st 'select(.issue == 12) | "\(.step) \(.result) \(.reason)"' | tr '\n' ,)"
-  [ "$(st 'select(.issue == 12) | .step' | tr '\n' ' ')" = "picked worktree deps brief start build start test start review start test start landed pushed issue " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
+  [ "$(st 'select(.issue == 12) | .step' | tr '\n' ' ')" = "picked worktree deps brief start build start review start test start landed pushed issue " ] && [ "$(wc -l < "$STUB/sessions")" = 2 ] \
     || fail "a card with no conflict ran an extra session: $(st 'select(.issue == 12) | .step' | tr '\n' ' ') $(wc -l < "$STUB/sessions") sessions"
 }
 

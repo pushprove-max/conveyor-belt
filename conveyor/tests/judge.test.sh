@@ -534,6 +534,7 @@ t_judgeopencode() {
   printf '%s\n' "$f" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" != --version ] || { echo 1.4.0; exit 0; }
 [ "$1" != models ] || { echo prov/m-2; exit 0; }
 cat > "$STUB/oc-asked"; printf '%s\n' "$*" >> "$STUB/oc-runs"; printf '%s\n' "$PWD" "$OPENCODE_CONFIG_CONTENT" > "$STUB/oc-env"
 echo '{"type":"step_start","timestamp":1,"sessionID":"s","part":{"type":"step-start"}}'

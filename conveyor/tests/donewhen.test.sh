@@ -248,7 +248,9 @@ t_asksdw() {
       *'NEEDS-OWNER: b.txt or c.txt?'*) out='NEEDS-OWNER: b.txt or c.txt?' ;;
       *) out='' ;;
     esac
-    [ "$(cat "$T/$CASE/run.out")" = "$out" ] && { [ -n "$out" ] || [ "$RC" != 0 ]; } \
+    # Bug (#2017 review): only the text was checked when asks() found a question, but ownerwait() acts on it only when
+    # asks() exits 0; so a question must exit 0, and no question must exit non-zero.
+    [ "$(cat "$T/$CASE/run.out")" = "$out" ] && { { [ -n "$out" ] && [ "$RC" = 0 ]; } || { [ -z "$out" ] && [ "$RC" != 0 ]; }; } \
       || fail "asks() on the reply <$reply> gave exit $RC and <$(cat "$T/$CASE/run.out")>, not <$out>"
   done
   # Bug (#2017 review): ownerwait() skipped every card of issue 0, so a split part with no GitHub issue that waits for

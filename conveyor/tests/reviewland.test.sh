@@ -358,12 +358,32 @@ t_reviewlandrestart() {
 if [[ " $* " == *' append retried '* ]]; then
   p=$PPID ps=()
   while [ -n "$p" ] && [ "$p" != "$stop" ] && [ "$p" -gt 1 ]; do ps+=("$p"); p=$(ps -o ppid= -p "$p" | tr -d ' '); done
+  # Kill only when the walk reached this case's shell: a walk that ended at pid 1 would kill the user's session.
+  [ "$p" = "$stop" ] || { echo "stub: $stop is not above this process; nothing killed" >&2; exit 1; }
   kill -KILL "${ps[@]}"; exit 1
 fi
 exec "$real" "$@"
 EOF
   chmod +x "$STUB/python3" || fail "the python3 stub"
-  fx_in needsjob
+  # Bug guarded (review of the stub's guard): a walk that never meets this case's shell must kill nothing, or the stub
+  # kills every process up to the user's session. A fake ps makes the walk go from the caller through two stand-ins
+  # to pid 1, so the guard's refusal is seen on stand-ins, not on real ancestors.
+  sleep 300 & local a=$! # sleep: a stand-in ancestor that goes on until this case kills it
+  sleep 300 & local b=$! # sleep: a second stand-in ancestor
+  mkdir -p "$T/$CASE/ps" && printf '#!/usr/bin/env bash\ncase "${@: -1}" in %s) echo %s ;; %s) echo 1 ;; *) echo %s ;; esac\n' "$a" "$b" "$b" "$a" > "$T/$CASE/ps/ps" \
+    && chmod +x "$T/$CASE/ps/ps" || fail "the ps stand-in"
+  # The stub holds the caller's lock on fd 9 to its end: a stub that kills its caller first goes on with the stand-ins.
+  PATH="$T/$CASE/ps:$PATH" bash -c 'exec 9> "$3" && flock 9 && "$1" append retried; echo $? > "$2"' _ "$STUB/python3" "$T/$CASE/away.rc" "$T/$CASE/away.lock" 2> "$T/$CASE/away.err"
+  local ended=0; flock -w 60 "$T/$CASE/away.lock" true && ended=1
+  # A stand-in the stub killed ends 137 (KILL); one still up ends 143 (this TERM). kill -0 cannot tell: it passes
+  # on a killed stand-in not yet reaped.
+  kill -TERM "$a" "$b" 2>/dev/null; local ra=0 rb=0; wait "$a" || ra=$?; wait "$b" || rb=$?
+  [ "$ended" = 1 ] || fail "the python3 stub, called from a process whose walk ends at pid 1, did not end within 60 s"
+  local alive=$((ra == 143 && rb == 143))
+  [ "$alive" = 1 ] && [ "$(cat "$T/$CASE/away.rc" 2>&1)" = 1 ] && grep -q 'is not above this process; nothing killed' "$T/$CASE/away.err" \
+    || fail "the python3 stub, given \`append retried\` from a process whose ancestors ($a, $b, 1) do not hold this case's shell $(cat "$STUB/stop"), did not refuse with exit 1, or killed a stand-in (stand-ins ended $ra, $rb; 143 is alive until this case's TERM): rc $(cat "$T/$CASE/away.rc" 2>&1); $(cat "$T/$CASE/away.err")"
+  # Not in a Zygote fork: a fork's parent is the Zygote, so the stub's walk would not pass this case's shell.
+  CONVEYOR_ZYGOTE='' fx_in needsjob
   [ "$RC" = 137 ] && jq -se 'map(select(.id == "blocked-c1-7")) | last | .answer | startswith("Closed: review-land")' "$CONVEYOR_LEDGER" >/dev/null \
     || fail "the stopped needsjob (exit $RC) did not stop inside the retry by review-land of #7, after decision blocked-c1-7 was closed: $(cat "$T/$CASE/run.out"; jq -sc 'map(select(.id == "blocked-c1-7")) | last' "$CONVEYOR_LEDGER")"
   rm -f "$STUB/python3"

@@ -563,8 +563,8 @@ A review after a fix gets the findings that the fix was told to fix and the find
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined
 findings again only with a new, concrete reason.
 
-A Claude fix session for review findings continues the card's last Claude session (`claude --resume`) while that
-session is still in the prompt cache. This happens when the last session ended 280 seconds ago or less, ran on the same
+A Claude fix session for review findings or for failed tests continues the card's last Claude session
+(`claude --resume`) while that session is still in the prompt cache. This happens when the last session ended 280 seconds ago or less, ran on the same
 model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
@@ -903,7 +903,8 @@ running when the Test step's time limit stopped it is not flaky: it runs once mo
 entry. A case that failed in it before the stop and then passed on the re-run still goes on the record.
 
 A card's changed tests also run one time before its first review, when the pack has a `test.fileCommand`, main is
-not red and the project's checks (`test.checkCommand`) pass. A failure there goes the same way as a failure in the Test step. When each failed case also fails on main,
+not red and the project's checks (`test.checkCommand`) pass. This run gets only the test files that the card's change
+adds or changes. A card whose change adds or changes no test file has no such run, and its review starts at once. A failure there goes the same way as a failure in the Test step. When each failed case also fails on main,
 the card waits for main. When a failed case is a fault of the machine and the card's change repairs that fault (the
 repair lane, `conveyor/README.md`, The test step), the review starts. If not, the card waits until the machine passes
 its checks again. When the repair lane passes the failure, the card goes on as a card whose tests passed. When main
@@ -916,8 +917,10 @@ the Board shows that run before the first review. A card that starts from a kept
 one review of a blocked card's kept work that a card brings onto main after the review loop of that work ended, or a
 review that is reused. A card that keeps only the findings of an earlier review has the run.
 
-When that run passed and the review lets the card land with the same change, its Test step runs no test and its line says `reused: true`.
-That card lands alone, with no batch.
+When that run passed and the review lets the card land with the same change, its Test step does not run those test
+files again. It runs only the other test files of its list: those that the test map, the links and the changed-tests
+command give the change. When that run gave a test file only its changed cases, the Test step does not run those
+cases again, but it runs the other cases that its list gives that file, such as a case that a link names.
 When a fix after a `NO-GO` changed the card's files, or a merge onto main put the pass in doubt, the Test step runs
 the tests again.
 

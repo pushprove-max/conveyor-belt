@@ -67,6 +67,41 @@ t_sharedmain() {
     || fail "the step line does not say a.test.sh ran for a read main changed and b.test.sh was kept from the run at $at as main changed none of its reads: $(cat "$w.rec")"
 }
 
+# Bug it catches (#2172): after the fast resolver merged a conflict in d.txt, which main added too, while main alone
+# changed b.txt, sharedtests() checked each kept pass against the whole worktree and dropped b.test.sh's (it reads
+# b.txt), so b.test.sh ran again: only the tests of the merged file may run again, and neither test reads d.txt.
+# The real test step (cacherun) runs: the drop happens only under the tracer's kept manifests, in tests()'s own order.
+t_sharedfastfit() {
+  local w=$T/$CASE/cards/c7 n
+  [ "$(uname -s)" = Linux ] && command -v gcc > /dev/null || return 0 # the tracer is Linux and gcc only (above)
+  shsetup
+  echo main > "$R/d.txt" && echo moved >> "$R/b.txt" && git -C "$R" add d.txt b.txt && git -C "$R" commit -qm 'main adds d.txt, changes b.txt' \
+    && git -C "$w" reset -q --hard main && printf '%s\n' main d > "$w/d.txt" && git -C "$w" add -A \
+    && printf 'tree\t%s\nd.txt\n' "$(git -C "$w" write-tree)" > "$w.fastfit" || fail "main's move and the fast resolver's merge of d.txt could not be made"
+  n=$(wc -l < "$STUB/ran")
+  cacherun c7 || fail "c7's test step after the fast resolver's merge of d.txt failed: $(cat "$T/$CASE/c7.out" "$w.test" 2>&1)"
+  [ -z "$(tail -n +"$((n + 1))" "$STUB/ran")" ] \
+    || fail "after the fast resolver merged d.txt (.fastfit: d.txt), which no test reads, and main alone changed b.txt, c7's step ran a test again: $(tail -n +"$((n + 1))" "$STUB/ran")"
+  grep -qxF $'TESTRUN why\tb.test.sh\tmain changed a file its last pass read with no conflict, and the fast resolver merged no file it read, so the test does not run again' "$w.testlog/cache" \
+    || fail "the run's log does not say b.test.sh was kept as main changed its read b.txt with no conflict: $(cat "$w.testlog/cache" 2>&1)"
+}
+# The other side (#2172): when the fast resolver merged b.txt, which b.test.sh reads, b.test.sh runs again, its why
+# saying main changed a file it read; a.test.sh, whose read a.txt nothing changed, does not. Bug it catches: a list
+# narrowed to the merged files kept off a test that reads one of them.
+t_sharedfastfitread() {
+  local w=$T/$CASE/cards/c7 n
+  [ "$(uname -s)" = Linux ] && command -v gcc > /dev/null || return 0 # the tracer is Linux and gcc only (above)
+  shsetup
+  echo main >> "$R/b.txt" && git -C "$R" commit -qam 'main changes b.txt' \
+    && git -C "$w" diff --cached --binary --no-renames > "$w.patch" && git -C "$w" reset -q --hard main && git -C "$w" apply --index "$w.patch" \
+    && echo card >> "$w/b.txt" && git -C "$w" add -A \
+    && printf 'tree\t%s\nb.txt\n' "$(git -C "$w" write-tree)" > "$w.fastfit" || fail "main's move and the fast resolver's merge of b.txt could not be made"
+  n=$(wc -l < "$STUB/ran")
+  cacherun c7 || fail "c7's test step after the fast resolver's merge of b.txt failed: $(cat "$T/$CASE/c7.out" "$w.test" 2>&1)"
+  [ "$(tail -n +"$((n + 1))" "$STUB/ran" | paste -sd'|')" = 'c7 b.test.sh' ] \
+    || fail "after the fast resolver merged b.txt (.fastfit: b.txt), c7's step did not run b.test.sh alone: $(tail -n +"$((n + 1))" "$STUB/ran"; cat "$w.rec")"
+}
+
 # Bugs it catches (#2055 D3): a file of the pack's noCache (b.test.sh) had its pass kept in the test cache, or kept
 # off once main moved, though main touched no file it reads; a.test.sh, which is not noCache, is kept off.
 t_sharednocache() {

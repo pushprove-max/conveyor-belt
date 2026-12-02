@@ -740,7 +740,7 @@ askmodel() { # <folder> <seconds> <effort> <the control record, or ""> <prompt>
       printf '%s\n' "$model" > "$d/model"
       # --json: its events go to err, the usage of each turn among them (codexread.jq), for a caller that records the call (pickcall()).
       (cd "$d" && codexargs && exec timeout --kill-after=10 "$2" codex exec --json --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$model" -c "model_reasoning_effort=\"$3\"" \
-        -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
+        -c 'web_search="disabled"' -o "$d/answer" - <<<"$p" > "$d/err" 2>&1 8>&- 9>&-); rc=$? ;;
     opencode) (REVIEW_TIMEOUT=$2 ocrun "$d" "$model" "$3" <<<"$p" > "$d/events" 2>/dev/null 8>&- 9>&-); rc=$?
       [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$d/events" > "$d/answer" 2>/dev/null || rc=1 ;;
     # agy reads only, in the scratch folder (agyready readonly, lib/agy.sh).

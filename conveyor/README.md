@@ -466,22 +466,25 @@ rule `the weekly limit guard` until its accounts are below the limit. It does no
 a role on an API route, which has no usage limit (see `roles` in [docs/configuration.md](../docs/configuration.md)). The Board's Health panel lists
 every account it can read, on its own machine and on the host, each with its own usage and what it is used for.
 
-A Claude fix session for review findings continues the card's last Claude session (`claude --resume`) only when both
+A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model, the last session ended 280 seconds ago or less, and its context was under 120,000
 tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
-([Review and the judge](../docs/cards.md#review-and-the-judge)).
+([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
+worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
+account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay.
 
 ## OpenCode builder
 
 The builder seat (build, fix and rebase sessions) can run any model OpenCode exposes. Choose it with
 `conveyor.sh control model opencode <provider>/<model>` (the provider and model as `opencode models` names them; one
 it does not list is taken as typed, and fails in the card when OpenCode cannot run it) or in the Board's Builder row on the Rules tab; the pack's `models.allowed.opencode`,
-as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 1.x
-must be on PATH (`npm install -g opencode-ai`) and signed in to the provider (`opencode auth login`). OpenCode is
+as `opencode:<provider>/<model>`, can name one as the seat's default. OpenCode 1.x,
+or 2.x with `--standalone` and `--archived`, must be on PATH (`npm install -g opencode-ai@1` for 1.x,
+`npm install -g @opencode/cli` for 2.x) and signed in to the provider (`opencode auth login`). OpenCode is
 given no effort: name the model alone. A step it runs names its model `opencode:<provider>/<model>`.
 
-Each session runs `opencode run --model <provider>/<model> --format json --auto` in the card's worktree, under the
-build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
+Each session runs `opencode run --model <provider>/<model> --format json --auto` in the card's worktree (on 2.x with
+`--standalone`, so it does not use the shared `opencode service`, and `--archived`), under the build timeout, with the same prompt (the brief and the card rules) on stdin as a Claude session. `--auto` approves
 every permission nothing denies, as a Claude session's bypass mode does; OpenCode's run mode denies its question
 tool itself. The project's own OpenCode config is not read (`OPENCODE_DISABLE_PROJECT_CONFIG`), as a Claude session
 reads no project settings; the config file the engine writes for the card (`<worktree>.opencode.json`, named by
@@ -503,25 +506,30 @@ a Codex reviewer it reads none, and Claude's limit holds no card back).
 
 Every command guard of a Claude card session applies to an OpenCode one. A Claude session runs the PreToolUse hooks of
 the card's settings file (`<worktree>.settings`: `card-settings.json` and the pack's `hooks.json`); an OpenCode
-session loads the guard plugin, `opencode/guard.mjs`, which before each tool call (OpenCode's `tool.execute.before`)
-gives the call, in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the same hooks of the
-same file and refuses the call as Claude Code does, with the hook's message:
+session loads the guard plugin (on 1.x `opencode/guard.mjs`, with OpenCode's `tool.execute.before`; on 2.x the
+plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which before each tool call gives the call,
+in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the same hooks of the same file and
+refuses the call as Claude Code does, with the hook's message:
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
-| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call; a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
-| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
+| Bash hooks: `git-safety.sh`, `bash-guardrails.sh` (the 4 GB heap cap on test runs, where a `node --test` call with no heap flag runs with `--max-old-space-size=4096` when it is the only `node` call in the command and its `node` is not in quotes, and an uncapped call beside a second `node` call or with a quoted `"node"`, a larger heap or a call with no test file named is refused; no search over an unbounded path; no shell write into a code file, whose message in a card session names the Edit tool and `replace_all`; an `aws` call with no profile name for it (`AWS_PROFILE` or `--profile`) is refused, also when `NAME=VALUE` or `NAME+=VALUE` words come before it, with a path in a value or not (`X=/tmp aws s3 ls`, `env -C /tmp X=/tmp AWS_PROFILE= aws s3 ls`); and the rest), `adversarial-review-gate.sh`, `dependency-addition-guard.sh`, `machine-service-guard.sh` (no `systemctl` restart or stop of `conveyor-machine.service`), and the pack's Bash hooks (its privacy egress guard among them, when it has one) | PreToolUse hooks, matcher `Bash` | the plugin runs them on each `bash` call (`shell` on 2.x); a call a hook rewrites (an unbounded search run over the checkout instead) runs as rewritten |
+| Edit and write hooks: `dependency-addition-guard.sh`, `ruling-cite-gate.sh`, the pack's `Edit\|Write\|MultiEdit` hooks | PreToolUse hooks | the plugin runs them on each `edit`, `multiedit` and `write` call, given as Claude's Edit, MultiEdit and Write, and on each file of an `apply_patch` call (the file tool OpenCode gives GPT models in place of `edit` and `write`; `patch` on 2.x): an added file as a Write of its contents, each chunk of an updated one as an Edit, a moved or deleted one as a Write to its path; one file refused refuses the patch |
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `opencode run` denies its question tool, and the plugin refuses it |
-| No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` |
+| No subagent (`--disallowedTools Agent`) | flag | the plugin refuses `task` (`subagent` on 2.x) |
 | No MCP server (`--strict-mcp-config`) | flag | the plugin refuses every tool it does not map to a Claude tool, each MCP tool among them |
 
 An `apply_patch` call that does not read as a patch (no `*** Begin Patch` ... `*** End Patch`) or names no file is
-refused, as are `patch` and `batch`. A hook marked `onFailure: block` that
+refused, as are `patch` and `batch` on 1.x. A patch with a line the plugin cannot read is refused, and the message
+gives the line number. This includes a change line before the first `@@` line of its file, a file header with an
+indent, and a line after the closing `*** End Patch`. A context line ` *** End Patch` in a hunk does not close the
+patch. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
 runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
-report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x (the plugin
-API the guard plugin is written for), the guard plugin or `guard.sh` is missing, or the card's settings file is.
+report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x or 2.x (the plugin
+APIs the guard plugins are written for), when `opencode run --help` of a 2.x does not show `--standalone` and
+`--archived`, when the guard plugin of that version or `guard.sh` is missing, or when the card's settings file is.
 Plugins the host's user installed for OpenCode (`~/.config/opencode`) still load, after the guard plugin; one that
 rewrites a call after the guards' turn is not seen by them.
 
@@ -541,8 +549,8 @@ their output and status files, and a test run its scratch folder), and, given wi
 slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, and
 the card's briefs folder (`CONVEYOR_BRIEFS`, where long command output is kept). A command that writes anywhere else
 fails. Codex reads the user's own `~/.codex` config, as a Codex review does (its
-provider and sign-in are there). Codex's web search is turned off (`web_search="disabled"`): it is a tool Codex runs
-on its side, which no hook is given.
+provider and sign-in are there). Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
+judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
 
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
 change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),
@@ -725,16 +733,17 @@ Each run of a card's changed tests writes one `test` line to the card records, `
   run; absent on the lines of the Test step.
 
 A card's changed tests also run one time before its first review session, with no lint gate, no push check and no
-batch. The run does not start while main is red, or when the pack sets no `test.fileCommand`. It also does not start
+batch. This run gets only the test files that the card's change adds or changes, with their changed cases. The test
+files that the test map, the links, the last passes and the changed-tests command add run at the Test step. A card
+whose change adds or changes no test file has no such run: its review starts with no test line. The run does not start while main is red, or when the pack sets no `test.fileCommand`. It also does not start
 when the project's checks (`test.checkCommand`) fail. The Test step then gives those checks their own fix. It does not start for
 a card that starts from a kept review, for the one review of a blocked card's kept work that a card brings onto main
 after the review loop of that work ended, or for a review that is reused. A card that keeps only the findings of an
 earlier review has the run. A pass writes a `pass` line with
-`before: "review"` and the file `<worktree>.pretest`, which holds the change that passed (`{patch}`), and the review
-starts. A run in which a test file did not run writes no `<worktree>.pretest`. When the review lets the card land
-and its change is still the one in `<worktree>.pretest`, with no `<worktree>.whole` file (a merge onto main put the
-pass in doubt), the pass stands: the Test step runs no test, and its `test` line is a `pass` with `reused: true`. That card lands
-alone, with no batch: its checks and gates run at its turn, as for a card that files follow-ups.
+`before: "review"`, and the review starts. The Test step keeps the passes of that run and does not run those files
+again. It runs only the other test files of its list. Of a file that the run gave only its changed cases, the list
+keeps an `ok` line for each case that passed, not a `pass` line: the Test step runs the cases that its list adds to
+that file, such as a case that a link names.
 When a fix after a `NO-GO` changed the tree, the Test step runs the tests again. A failure writes a `fail` line with `before: "review"`, and the card goes
 on as after a failed Test step. The failed cases run on main. When each one also fails there, the card waits for
 main. When a failed case is a fault of the machine, the line is `held`, not `fail`, and the card goes to the repair
@@ -871,7 +880,9 @@ failure gets a verdict:
   `.conveyor/test-links.json` links to that file. If two or more commits stay, Conveyor cannot tell which one broke the
   case, and names none. For a named landing, the case's entry keeps a link from each file that landing changed to the
   case's test file. If the test file's last pass read some of those files, or the test map links some of them to it,
-  only those get a link. A document (`.md`) gets a link only if that last pass read it. The fix card stages those links
+  only those get a link. If none of them do, and the landing changed files in the test file's top folder, only those
+  get a link. A document (`.md`) gets a link only if that last pass read it. An engine case file
+  (`conveyor/tests/*.test.sh`) gets no link from a document or from a file in `hooks/`, `.claude/dashboard/` or `.claude/scripts/__tests__/`. The fix card stages those links
   in `.conveyor/test-links.json` (`{"<changed file>": ["<test file>", ...]}`), so they land with its fix.
   From then on, a card that changes a linked file runs its linked test files too (a whole-only file in its card
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
@@ -1041,15 +1052,22 @@ many of them ran past the 5. A link to a test file that has a pass on record wit
 that test file runs when its last pass read a file that the change touches. A link between two engine files is always
 used. A link from a test file to another test file, and a link to a test file whose last pass names more inputs than
 the test cache reads, are also always used. When the
-pack sets `test.changed`, the files that `test.command` lists for the change run first, in the order of its list.
-When the list leaves out a linked file, all the files on it run, also past the 5 and also a file that is not linked.
-When the list keeps every linked file, 5 of them run. But when the command also makes the file
-`CONVEYOR_TEST_NARROWED` (it chose only some cases of each file), all the files on its list run.
+pack sets `test.changed`, the files that `test.command` lists for the change run first.
+When the list leaves out a linked file, or the command also makes the file `CONVEYOR_TEST_NARROWED` (it chose only
+some cases of each file), the files on its list go on the card's list, also past the 5 and also a file that is not
+linked. When its list holds more than 3 times the setting `test.cardFiles` in `.conveyor/project.json`, a cap chooses
+that many of them: first the files that failed most recently, then the linked files, then the others. The card's own
+test files are not counted in the cap, and they always run. Another rule can still run a file that the cap did not
+choose: a link, its last pass, `CONVEYOR_TEST_ALSO` or a case of it that failed in the last run. The list's `left`
+counts the files that did not run. When the list keeps every linked file and the command does not make
+`CONVEYOR_TEST_NARROWED`, the cap chooses at most 5 of them.
 Before it makes the list, Conveyor also gives `test.command` the file `CONVEYOR_TEST_NOCASE`. A test file that the
 command writes there does not start, and the list names it in `noCase`. A test file that the command only leaves off
-its list stays. In the same start, the command gets the file `CONVEYOR_TEST_ALSO`. Each test file that the command
-writes there runs too, also when the list holds 5 files or fewer: a line `<file>` for the whole file, or a line
-`<file><TAB><case>` for each case to run. The note of the list says how many files the command named.
+its list stays. In the same start, the command gets the file `CONVEYOR_TEST_ALSO`. In it, the command names more
+test files to run, also when the list holds 5 files or fewer: a line `<file>` for the whole file, or a line
+`<file><TAB><case>` for each case to run. Of these files, a cap chooses at most `test.cardFiles`, those that
+failed most recently first, and `left` counts each of the others that no other rule runs. The note of the list says how
+many files the cap chose, and of how many that the command named.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
@@ -2280,7 +2298,9 @@ When the merge leaves a conflict and the judge is on in the control record, the 
 call (the judge seat, no tools) gets only the conflicts, each with its base and a few lines around it, and answers with
 the merged text of each. It counts when no conflict marker is left, only lines inside the conflicts changed and a change
 is left. The merged files are checked to parse and the card's tests run on them before it lands, with no fitting
-session and no second review. When the answer does not count, or the call fails, the session below fits the card, as before.
+session and no second review. Of the tests that passed before, only the tests of the merged files run again: a test
+that reads only files that main changed with no conflict keeps its pass. When the merge is in doubt, or a fix session
+then changes a file that the fast resolver did not merge, the tests run as before. When the answer does not count, or the call fails, the session below fits the card, as before.
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the

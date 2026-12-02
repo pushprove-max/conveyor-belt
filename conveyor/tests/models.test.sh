@@ -182,6 +182,7 @@ opencode_reviewer() {
   # its usage as OpenCode does.
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" != --version ] || { echo 1.4.0; exit 0; }
 [ "$1" != models ] || { echo prov/vendor/m-1; exit 0; }
 cat > "$STUB/oc-asked"; printf '%s\n' "$*" >> "$STUB/oc-runs"; n=$(wc -l < "$STUB/oc-runs")
 printf '%s\n' "$PWD" "$OPENCODE_CONFIG_CONTENT" "${OPENCODE_DISABLE_PROJECT_CONFIG:-}" > "$STUB/oc-env.$n"

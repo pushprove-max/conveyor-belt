@@ -262,7 +262,7 @@ testrec() { # <worktree> <exit> <seconds>
 # tests too; every other case that passed is kept as passed. A change on another HEAD (moved onto a newer main: the
 # owner, 2026-11-14) keeps its passes too, and runs what had not passed, the tests of the files of the card's change
 # that differ between the two trees, and those of the files main changed between the two HEADs that the card's own
-# selection holds too (rerunsince()); it runs the whole selection when the merge is in doubt: a session that brought
+# selection holds too (rerunsince()), of only the files the fast resolver merged after it did (claim.sh fastfit()); it runs the whole selection when the merge is in doubt: a session that brought
 # the change onto main edited it outside the conflicts (settle() writes <worktree>.whole; rerunsince() sees a rebuild's
 # or a port's edit outside the files main changed), or the merge left a file that does not parse (card() writes
 # <worktree>.whole). A run that passed keeps what it
@@ -319,13 +319,11 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # gives test.full the card's command. A card's run gives each file's run the report's args (listcmd()), each file its own report (reportask() files).
   # A full suite run that runs each file through test.fileCommand (FULLCMD, scoped by fullcached(), lib/fullcache.sh) runs it for test.full, with no report.
   REPORT_ENV=(); REPORT_ARGS=''; if [ -z "${2:-}" ]; then reportask "$1" files; elif [ "$2" = test.full ] && [ -n "${FULLCMD:-}" ]; then cmd=$FULLCMD; elif [ "$2" = test.full ]; then reportask "$1"; [ -z "$REPORT_ARGS" ] || cmd="$cmd $REPORT_ARGS"; fi
-  if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then
-    MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
+  if [ -z "${2:-}" ] && [ "${3:-}" != alone ]; then # pretest: the card's own test files alone (OWNONLY: cardlist.sh listcmd()); the Test step keeps their passes
+    OWNONLY=$([ "${3:-}" != pretest ] || echo 1) FAILSLEFT=$([ "${3:-}" = pretest ] || echo 1) MAINFROM=$mf listcmd "$1" "$REPORT_ARGS" 2>"$1.test" || { [ ! -s "$1.stop" ] || cat "$1.stop" >> "$1.test"; return 1; }
     cmd=$LISTCMD
     # No test file linked to the change: nothing runs, and its output says so.
     [ -z "$LISTNONE" ] || { printf 'conveyor: %s\n' "$NONELINKED" > "$1.test"; runnernote "$RUNOFF" >> "$1.test"; TEST_WAIT=0; TEST_RUN=0; return 0; }
-    # The file of a case that failed in the last run runs again, though the card's list holds it no more (testlist.sh failsleft()).
-    failsleft "$1"
   fi
   if [ -z "${2:-}" ]; then
     p=$(git -C "$1" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)
@@ -387,7 +385,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   if [ $rc = 0 ] && [ -n "$p" ]; then
     passlist "$1" || rm -f "$1.passed"
     { f=$(testfails "$1.test" 0) && rerunlist "$1" "$p" "$f" "$b" "$t"; } || rm -f "$1.rerun"
-  elif [ $rc = 0 ]; then rm -f "$1.rerun"; fi
+  elif [ $rc = 0 ]; then rm -f "$1.rerun"; fi; [ "${3:-}" != pretest ] || partkept "$1" # its files run in part: their cases, not the whole file (cardlist.sh)
   [ -n "$SLOT_HOME" ] || slot_free
   slot_unask
   # A pass on re-run goes to the flaky-test record now, before a later run (a batch's) clears <worktree>.first; so do
@@ -399,9 +397,9 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   return $rc
 }
 # The parts of tests() kept apart from it, each called by tests() alone: each reads and sets tests()'s own variables.
-# testkeep(), given tests()'s arguments: what a run that is not alone keeps of the list before it.
+# testkeep(), given tests()'s arguments: what a run that is not alone keeps of the list before it. The files the fast resolver merged (ff: <worktree>.fastfit, claim.sh fastfit()), read once, are the only ones that drop passes (rerunsince()), unless the merge is in doubt (mw: <worktree>.whole).
 testkeep() { # <worktree> [the pack's field of the command] [pretest]
-    rerunsince "$1" "$p" "$b" "$t"; r=$?
+    local ff; ff=$(cat "$1.fastfit" 2>/dev/null); rm -f "$1.fastfit"; [ -z "$mw" ] || ff=''; rerunsince "$1" "$p" "$b" "$t" "$ff"; r=$?
     # A card's run that would run its whole selection, and is none of a first run, a merge in doubt or the full test
     # suite (the owner, 2026-11-14): refused. It runs what the list did not keep as passed, and says why on its line.
     # With no HEAD or tree now, it keeps no list (testlist.sh rerunlist()): the whole selection runs.
@@ -415,8 +413,8 @@ testkeep() { # <worktree> [the pack's field of the command] [pretest]
     # A card's run keeps the flaky cases off (flakyoff()): the full suite and the whole test on main run them.
     [ -n "${2:-}" ] || flakyoff "$1"
     # It keeps off the files that passed before with the same inputs (testcache.sh cacheoff()), its log saying so (cw): not the full
-    # test suite, which runs whole. A card's run on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()).
-    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
+    # test suite, which runs whole. A card's run on a main that moved keeps the passes whose reads main did not change (claim.sh sharedtests()), or changed with no conflict after a fast resolver merge (RERUN_FF, #2172).
+    [ "${2:-}" = test.full ] || { cw=$(cacheoff "$1"; [ -n "${2:-}" ] || sharedtests "$1" "${RERUN_FF:-}"); [ -z "$cw" ] || printf '%s\n' "$cw" > "$1.testlog/cache"; }
 }
 # testslot(): the wait for a test slot, the live record saying so (waitFor: slot: rates(), jq/metrics.jq, leaves it out).
 testslot() { # <worktree>
@@ -511,7 +509,7 @@ TESTSKIPPED=$TESTSKIPON
 testcap() { # <file>...
   local n=${CAPMAX:-} fl ks=() defs refs
   CAPFILES=("$@"); CAPLEFT=0; CAPNOTE=''
-  [ -n "$n" ] || { packget test.cardFiles n 2>/dev/null && [[ $n =~ ^[1-9][0-9]*$ ]] || n=50; }
+  [ -n "$n" ] || n=$(cardfiles) # lib/cardlist.sh
   [ $# -gt "$n" ] || return 0
   testowners
   fl=$({ olds; recs; } 2>/dev/null | jq -cRn --slurpfile defs <(printf '%s' "$defs") --slurpfile refs <(printf '%s' "$refs") "$OWNERS$FAILURE"'

@@ -47,8 +47,8 @@
 # condition line more than 50 units ran, only the units that ran the code it guards: the rule `branch`. Other test
 # files whole; and of the tests named after the file or listed for it (TESTS_OF), those the map names nowhere (that the
 # trace did not run). A part runs only when nothing selects its test file whole. A function changed since the map was
-# traced (its sum differs) runs the cases the map lists for it as traced and the tests callersof gives (issue 1822;
-# when callersof fails, the map's cases alone, never the area); a function the change adds runs the cases of
+# traced (its sum differs) runs the cases the map lists for it as traced, and not the tests callersof gives (a
+# function the map holds keeps its cases however it changed); a function the change adds runs the cases of
 # the functions of its file that call it (up to 3 calls away). A change outside any function, to a function the map
 # does not hold or lists no case for, or an added one that no mapped function of its file calls, runs by the rules above
 # (callersof, else its area; a hook library, .claude/hooks/lib/, the hooks' tests that reach it: hooklibtests).
@@ -324,7 +324,7 @@ covage() {
 }
 # covrules (issue 1775): after the pick, with covage's lines, a line for each changed function of a shell file that
 # names the rule that picked its tests (RULES, rulefor): `coverage map rule: <file> <function>(): covof` (the map's
-# cases), `callersof` (the tests that name it or its callers), `covof+callersof` (both, for a stale row) or `area` (its
+# cases, a stale row's too), `callersof` (the tests that name it or its callers) or `area` (its
 # area's cases); `coverage map rule: <file>, a change outside its functions: area` when no changed function was read. None for a file textonly picked for.
 covrules() {
   [ -z "$RULES" ] || awk -F'\t' '!s[$0]++ { if ($2 == "-") print "coverage map rule: " $1 ", a change outside its functions: " $3
@@ -487,7 +487,7 @@ COVCASES=
 oparts=
 COVTESTS=
 # COVSEL: set when the coverage map chose the tests of a changed file (covof, in pick), for cnarrow (below). COVSTALE:
-# set when a changed function of the file pick reads has a stale row (covof), for callersof in pick. AREAWHOLE: set
+# set when a changed function of the file pick reads has a stale row (covof), for covpick in pick. AREAWHOLE: set
 # when the selection holds an engine file's whole area (areaof, or a change to the map's areas), for cnarrow (below).
 COVSEL=; COVSTALE=; AREAWHOLE=
 # CFN: the changed functions of the file pick reads (covof, callersof); RULES: which rule picked each one's tests
@@ -1465,9 +1465,9 @@ covlines() {
 # covof <file> (issue 527): when the change of a shell file (TXFROM to TXTO) edits or removes its functions alone (FUNCS;
 # its other lines the same but for comments and blanks, TEXT), and the coverage map ($COV) holds each of them with at
 # least one case: the cases it lists for them. The map's row of a function stands for it whatever its sum: one changed
-# since the trace runs the cases that ran it then, and covof sets COVSTALE (issue 1822) when the row's sum is not the
-# function's sum at TXFROM (sumsof), so pick also runs callersof for the file: a test that reaches it through a path added
-# since the trace is in no row. A row is not stale when main changed only comment and blank lines of its function since
+# since the trace runs the cases that ran it then, not the tests callersof gives, and covof sets COVSTALE when the row's
+# sum is not the function's sum at TXFROM (sumsof), so pick does not take the file as one the map picked whole
+# (covpick). A row is not stale when main changed only comment and blank lines of its function since
 # the trace (COVSAME, covlines). A function the change adds stands as the functions of the changed
 # file that call it, up to 3 calls away (an added caller of an added function looks one call further). An engine case
 # into ccase (the runner's cases), a part of a test file into npart, a whole test file into run. It leaves the changed
@@ -1549,7 +1549,7 @@ covof() {
   parse[$f]=1
 }
 # rulefor <file> <rule> (issue 1775): a line `<file><TAB><function><TAB><rule>` in RULES for each changed function
-# (CFN), `-` for none: which rule picked the tests of each (covof, callersof, covof+callersof for a stale row, or
+# (CFN), `-` for none: which rule picked the tests of each (covof, a stale row's too, callersof, or
 # area; lines for covof by changed lines, COVLINES, and branch by the code a changed condition line guards, COVBRANCH:
 # issue 1830), which the run prints.
 rulefor() {
@@ -1638,7 +1638,7 @@ addedsrc() {
 # The tests of the changed files <file>...: into run (test files), area (engine case files) and all (the whole engine
 # test), then (but in textonly's pick) pick's cases (the engine runner's cases, none for all of them) and run[the runner].
 pick() {
-local f t s named stem dir cov cal cfn cpart helpers of nmap co
+local f t s named stem dir cov cal cpart helpers of nmap co
 # PICKING: the files this pick reads, one a line, for callersof (not in textonly's pick, NOTEXT: its files are not changed).
 # A pick of one file of a change (freshen) reads the files of the whole change (PICKALL), so that it selects what the
 # pick of the whole change selects for the file.
@@ -1713,10 +1713,10 @@ for f; do
   # A change to functions alone that the coverage map holds: the cases it lists (issue 527), and of the tests below,
   # those the map names nowhere (a test the trace did not run); not its area.
   cov=; COVSTALE=; [ -n "$NOTEXT" ] || ! covof "$f" || { cov=1; COVSEL=1; [ -n "$COVSTALE" ] || covpick[$f]=1; }
-  # Else, or with a stale row (COVSTALE, issue 1822), a change to functions alone of an engine shell file: the tests that name them or their
-  # callers, and the tests named after the file or listed for it; not its area (issue 1775). A failed callersof puts covof's CFN back when covof selected tests (callersof clears it, also for a path it refuses: a Board or hook file); else it keeps the names callersof read before it failed.
-  cfn=$CFN; cal=; [ -n "$NOTEXT" ] || { [ -n "$cov" ] && [ -z "$COVSTALE" ]; } || ! callersof "$f" || cal=1; [ -n "$cal" ] || [ -z "$cov" ] || CFN=$cfn
-  [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+${cov:++}callersof}"
+  # Else (covof picked nothing; a stale row still picks by the map), a change to functions alone of an engine shell file: the tests that
+  # name them or their callers, and the tests named after the file or listed for it; not its area (issue 1775).
+  cal=; [ -n "$NOTEXT" ] || [ -n "$cov" ] || ! callersof "$f" || cal=1
+  [ -z "$cov$cal" ] || rulefor "$f" "${cov:+covof}${cal:+callersof}"
   # A change to commands of conveyor.sh alone: the tests that run them (issue 514). A change to the control record's
   # defaults: the tests of the code that reads the keys it changed (issue 530).
   [ -n "$NOTEXT" ] || [ -n "$cov$cal" ] || ! { cmdsof "$f" || keysof "$f"; } || continue

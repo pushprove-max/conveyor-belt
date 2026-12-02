@@ -212,10 +212,13 @@ t_fastfit() {
     || fail "the merged change is not staged on main: $(git -C "$w" show :a.txt 2>&1 | tr '\n' ' ')"
   ! grep -qE '^(<{7}|={7}|>{7})' "$w/a.txt" || fail "a conflict marker was left: $(cat "$w/a.txt")"
   grep -qx '||||||| base' "$T/$CASE/asked" && grep -qx 'l4' "$T/$CASE/asked" || fail "the judge was not shown the base of the conflict: $(cat "$T/$CASE/asked")"
+  # Bug (#2172): with no list of the files it merged, the card's next run dropped the passes of each file main changed.
+  [ "$(cat "$w.fastfit" 2>&1)" = "$(printf 'tree\t%s\na.txt' "$(git -C "$w" write-tree)")" ] \
+    || fail "the fast resolver did not list the tree it left and the file it merged, a.txt, in <worktree>.fastfit: $(cat "$w.fastfit" 2>&1)"
 }
 
 # An answer that leaves a marker, gives no text for the conflict, or is no JSON: no fit, and the worktree is main again
-# for the session.
+# for the session, with no list of merged files (<worktree>.fastfit), so each file main changed drops passes.
 t_fastfitbad() {
   local a
   for a in '{"1": "main4\n=======\nseven"}' '{"2": "x"}' 'I could not merge it.'; do
@@ -223,6 +226,7 @@ t_fastfitbad() {
     [ $rc != 0 ] || fail "the fast resolver fitted with the answer: $a"
     [ "$(git -C "$w" rev-parse HEAD)" = "$onto" ] && [ -z "$(git -C "$w" status --porcelain)" ] \
       || fail "the worktree was not put back on main after the answer $a: $(git -C "$w" status --porcelain | tr '\n' ' ')"
+    [ ! -e "$w.fastfit" ] || fail "a fast resolver that did not fit, with the answer $a, listed merged files: $(cat "$w.fastfit")"
     rm -rf "$w" "$w.patch" "$w.judge"
   done
 }

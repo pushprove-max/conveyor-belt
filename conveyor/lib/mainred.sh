@@ -572,11 +572,11 @@ mainchanged() { # <test file> <main's commit> <worktree> [<case>]
   [ -n "$(git --literal-pathspecs diff --name-only --no-renames "$since" "$2" -- "$1" "${fs[@]}" 2>/dev/null)" ]
 }
 # The landing <sha> of <card> as mainred() keeps it (brokeby(), pushtests() in lib/push.sh): {sha, card, issue, links: {<file>: [<test file>]}} of the files it changed
-# but the test file, a page (.md) only if the test's last pass in $TESTCACHE read it (#2141); of them, those that pass read or the test map gives (maplinked()), if any.
+# but the test file, a page (.md) only if the test's last pass in $TESTCACHE read it (#2141), and for an engine case (conveyor/tests/*.test.sh) no page, hooks/, .claude/dashboard/ or Board test (.claude/scripts/__tests__/) file at all (#2170); of them, those that pass read or the test map gives (maplinked()), if any; else those in the test file's top folder, if any (a landing across disjoint folders does not put the test on each file it changed: #2170); else all.
 landingof() { # <sha> <card> <issue> <test file>
   git diff-tree --no-commit-id --name-only --no-renames -r -z --root "$1" 2>/dev/null | tr '\0' '\n' | jq -cRn --arg s "$1" --arg c "$2" --arg n "$3" --arg f "$4" \
-    --rawfile rd <(awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }' "${TESTCACHE:-/dev/null}" 2>/dev/null) --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar]
-    | [inputs | select(. != "" and . != $f and ((test("\\.[Mm][Dd]$") | not) or IN($rd[]; .)))] as $ch | [$ch[] | select(IN($rd[], $ar[]; .))] as $p | {sha: $s, card: $c, issue: ($n | tonumber? // $n), links: (if $p == [] then $ch else $p end | map({key: ., value: [$f]}) | from_entries)}'
+    --rawfile rd <(awk -F'\t' -v f="$4" '$3 == f { l = $0 } END { $0 = l; for (i = 4; i <= NF; i++) print $i }' "${TESTCACHE:-/dev/null}" 2>/dev/null) --rawfile ar <(maplinked "$4" "$1" . 2>/dev/null) '[($rd, $ar) | [splits("\n") | select(. != "")]] as [$rd, $ar] | ($f | test("^conveyor/tests/[^/]+\\.test\\.sh$")) as $eng | (($f | capture("^(?<d>[^/]+/)").d) // null) as $d
+    | [inputs | select(. != "" and . != $f and ((test("\\.[Mm][Dd]$") | not) or IN($rd[]; .)) and (($eng and test("\\.[Mm][Dd]$|^hooks/|^\\.claude/dashboard/|^\\.claude/scripts/__tests__/")) | not))] as $ch | [$ch[] | select(IN($rd[], $ar[]; .))] as $p | [$ch[] | select($d != null and startswith($d))] as $a | {sha: $s, card: $c, issue: ($n | tonumber? // $n), links: (if $p != [] then $p elif $a != [] then $a else $ch end | map({key: ., value: [$f]}) | from_entries)}'
 }
 # A main-red fix card (card()) stages the links its entry's cases found (mainred(): links) into
 # .conveyor/test-links.json, {"<changed file>": ["<test file>", ...]}, beside the links already there, so they land

@@ -800,7 +800,17 @@ static int jq_builtin(WORD_LIST *list) {
     // stdin is read through stdio: what an earlier call left in its buffer, or its end-of-file mark, is not this one's.
     fflush(stdout);
     __fpurge(stdin); clearerr(stdin);
+    // The call writes through a stream of its own on fd 1, fully buffered as jq's stdout is on a pipe or a file, and
+    // closed (flushed) at its end. Bash makes its own stdout line-buffered, so written through it the output went a
+    // line a write: in `jq -r .body f | grep -qx 'a line'` under pipefail, grep ended at its line and the next line's
+    // write failed (SIGPIPE), so the check failed now and then. stdout is a plain variable in glibc, which libjq's
+    // jv_dump also reads; with no such stream (a failed dup or fdopen), the call writes through the shell's.
+    FILE *shell = stdout, *out = NULL;
+    int fd = dup(STDOUT_FILENO);
+    if (fd >= 0 && !(out = fdopen(fd, "w"))) close(fd);
+    if (out) stdout = out;
     rc = jq_run(argc, argv, options);
+    if (out) { stdout = shell; fclose(out); }
     __fpurge(stdin); clearerr(stdin);
     if (rc == JQ_DELEGATE) rc = jq_delegate(path, argc, argv);
   }

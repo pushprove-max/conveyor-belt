@@ -1,0 +1,8 @@
+{
+  "name": "conveyor-opencode-guard",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./server": "./server.mjs"
+  }
+}

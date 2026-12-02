@@ -356,3 +356,18 @@ t_codexmcpproxy() {
   grep -qxF "model_provider=\"conveyor-proxy\"" "$STUB/mcp-args" || fail "PROXY_ROLE=reviewer codexargs, with codexProxy of kind proxy for the reviewer, gave no proxy provider: $(tr '\n' ' ' < "$STUB/mcp-args") $(cat "$T/$CASE/run.out")"
   mcpcheck 'PROXY_ROLE=reviewer codexargs (codexProxy of kind proxy for the reviewer)' node_repl serena web
 }
+# Bug (#2161): only the Codex builder turned web search off; a Codex review, judge and pick question searched the web
+# while it read a diff (slower, a different answer each time, and queries out of the host). Each must start codex with
+# -c web_search="disabled". The Codex test action's call is checked in t_taother (testaction.test.sh), which runs one.
+t_codexnoweb() {
+  mcpsetup; local w=''
+  webcheck() { [[ $'\n'"$(cat "$STUB/mcp-args" 2>/dev/null)"$'\n' == *$'\n-c\nweb_search="disabled"\n'* ]] \
+    || fail "$1 did not start codex with -c web_search=\"disabled\": $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"; rm -f "$STUB/mcp-args"; }
+  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && codexreview "$w" brief instructions m low'
+  webcheck "codexreview <worktree> brief instructions m low"
+  fx_in 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
+  webcheck "judgecall <worktree> instructions findings, on Codex model x"
+  echo '{"ok":1}' > "$STUB/codex-answer"; tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
+  fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question'
+  webcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1'
+}

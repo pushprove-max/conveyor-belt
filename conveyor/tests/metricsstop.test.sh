@@ -44,6 +44,7 @@ t_metricsstopopencode() {
   # `opencode models` (the host's report, read before the seat starts: seatready()) is no review: it lists the one model.
   cat > "$STUB/opencode" <<'EOF'
 #!/usr/bin/env bash
+[ "$1" != --version ] || { echo 1.4.0; exit 0; }
 [ "$1" != models ] || { echo prov/m-1; exit 0; }
 cat > /dev/null
 echo '{"type":"step_start","timestamp":1,"sessionID":"s","part":{"type":"step-start"}}'

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-# The card's last Claude session, so that a fix session resumes it while its prompt cache is warm (session1(),
-# lib/session.sh, which sources this file). <worktree>.claudelast is one JSON object: id (the session id its output
-# names, SESSID), end (epoch seconds), ctx (the context of its last answer: input, cache read and cache write tokens),
+# The card's last Claude session, so that a fix session (a review fix, seat fix, or a test fix, seat testFix) resumes
+# it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh does for
+# claudepurge()). <worktree>.claudelast is one JSON object: id (the session id its output names, SESSID), end (epoch
+# seconds), ctx (the context of its last answer: input, cache read and cache write tokens),
 # model, account (the account folder it ran on, "" for the default login) and step. It is written when a Claude build,
-# fix or rebase session ends, and removed when a session on another agent ends, or when the output names no id or no
+# fix (on either seat) or rebase session ends, and removed when a session on another agent ends, or when the output names no id or no
 # context. It goes with the card's other worktree files (tidy(), lib/push.sh).
 # FIXRESUMEAGE: a fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
 # sessions keep their prompt cache (CLAUDE_CODE_PROMPT_CACHE_TTL, card-settings.json), with room for the start.
@@ -42,4 +43,30 @@ fixlost() { # <worktree> <resumed: 1 or ""> <exit>
   ! jq -enR 'any(inputs | fromjson? | objects; .type == "result" and (.is_error != true or (.num_turns // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
   # shellcheck disable=SC2034 # lost is session1()'s, read there
   lost=1; echo "conveyor: card ${1##*/}: its fix resumed the card's last Claude session and gave no result, or an error of no turns (the CLI found no such session): run once more fresh" >&2
+}
+# The folder where Claude Code keeps the transcripts of the sessions run in a worktree: <account folder, ~/.claude for
+# the default login>/projects/<the worktree's real path, each character but a letter or digit made ->. A worktree
+# already removed is named by its parent folder's real path. Fails when neither can be read.
+claudeprojdir() { # <worktree> [account folder, "" for the default login]
+  local p
+  p=$(cd "$1" 2>/dev/null && pwd -P) || { p=$(cd "${1%/*}" 2>/dev/null && pwd -P) && p=$p/${1##*/}; } || return 1
+  printf '%s/projects/%s\n' "${2:-$HOME/.claude}" "$(sed 's/[^A-Za-z0-9]/-/g' <<<"$p")"
+}
+# The account folder a card's Claude sessions ran on: the one its worktree line names (acctenv(), lib/paths.sh), ""
+# for the default login (a card with no worktree line too). Fails for an account the host file does not list.
+cardacctdir() { # <card>
+  local a
+  a=$(stdb ask card "$1" 2>/dev/null | jq -rs 'map(select(.step == "worktree")) | last | .account // ""' 2>/dev/null) \
+    && a=$(acctenv "$a" 2>/dev/null) && printf '%s' "$a"
+}
+# Removes a card's Claude project folder (claudeprojdir()) as tidy() (lib/push.sh) removes its worktree, so the
+# transcripts its sessions kept for a fix's --resume do not pile up on the host. It is removed only when the worktree is
+# right in the cards folder ($CARDS) and no link, and the folder is right in <account folder>/projects and no link: any
+# other is left as it is. Never fails.
+claudepurge() { # <worktree> [account folder, "" for the default login]
+  local d cards
+  cards=$(cd "$CARDS" 2>/dev/null && pwd -P) && [ "$(cd "${1%/*}" 2>/dev/null && pwd -P)" = "$cards" ] && [ -n "${1##*/}" ] && [ ! -L "$1" ] \
+    && d=$(claudeprojdir "$1" "${2:-}") && [[ ${d##*/} =~ ^-[A-Za-z0-9-]+$ ]] && [ "${d%/*}" = "${2:-$HOME/.claude}/projects" ] \
+    && [ -d "$d" ] && [ ! -L "$d" ] || return 0
+  rm -rf -- "$d" 2>/dev/null || :
 }
