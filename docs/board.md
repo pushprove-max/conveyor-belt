@@ -2079,7 +2079,7 @@ settings are saved:
 ## Benchmarks tab
 
 The Benchmarks tab shows the [SWE-bench Verified](benchmarks.md) runs of the project and their arms. A row of buttons
-at its top opens its seven pages: **Scoreboard**, **Versions**, **Compare**, **Live run**, **Task**, **Task map** and
+at its top opens its seven pages (the left and right arrow keys, Home and End also move between them): **Scoreboard**, **Versions**, **Compare**, **Live run**, **Task**, **Task map** and
 **Plan a run**. Each page starts with the question that it answers, then a verdict: one sentence that answers the
 question from the figures, and the reason. The tab reads the runs from the build machine when you open it, and again
 when a run moves on. Only an admin can start, stop, check, archive or delete a run. The Board refuses these buttons to
@@ -2106,6 +2106,8 @@ has the same colour on every page. With fewer than 3 shared tasks, the pages say
 show what the runs have. A figure that a result did not keep shows "not kept", never 0. For example, a result kept
 before the harness report was kept has no hidden tests, lint or size. A cost that cannot be priced shows "not priced".
 Where a page has no data at all, it shows its section with "not kept" in place of the figure, and says nothing more.
+When **Versions**, **Compare**, **Live run** or **Task** has nothing to show, its verdict says what is missing, never
+"not kept". With no run at all, it says "No runs yet.". When each run is archived, it says "Every run is archived.".
 
 **Scoreboard** reads the results of each arm from the runs that ended. The newest run of an arm sets its results key.
 Each other run of the arm on that key adds the tasks that it has, so a short run after a long one keeps the other
@@ -2164,13 +2166,13 @@ the other did not, with the first step where the two runs went apart. The page s
 each version and the version before it, the newest first and one at a time: then each task shows the engine commits that
 changed that step. `bench swe diff` reads the kept result of a task. A run with `--again` shows its own result, from another try, even when the outcome is the same. A task
 where the result shown is that run's own, or where the two outcomes differ, shows "not kept" in place of its commits, also when no commit changed that step. With one version only, the page says
-that no version can be compared yet; with none, the verdict says "not kept".
+that no version can be compared yet; with none, the verdict says "No version has a result yet.".
 
 **Compare** sets any two arms, or an older version of any Conveyor arm of the study, against each other on the tasks that both graded. The
 verdict says which one is better, when the difference is past the noise, and else how many tasks would show the
 difference. When that is more than the tasks of the set, it gives the size of the set as the number and says that the
-set has fewer, so treat the two as equal. A gap of 0 tasks is that case. With fewer than two arms that have results, or while the page has not read the two
-sides, it says "not kept". With one shared task, which both resolved, the verdict says so; for any other result on fewer than 3 shared tasks it says "not kept". Four boxes put each task in one place: both resolve, only the first, only the second, or neither. They add
+set has fewer, so treat the two as equal. A gap of 0 tasks is that case. With fewer than two arms that have results, the verdict says
+"Fewer than two arms or versions have results to compare.". While the page has not read the two sides, it says "not kept". With one shared task, which both resolved, the verdict says so; for any other result on fewer than 3 shared tasks it says "not kept". Four boxes put each task in one place: both resolve, only the first, only the second, or neither. They add
 up to the shared tasks. **The flipped tasks** lists the tasks that only one resolved, with the first step where the two
 runs went apart. The list shows at most 12 tasks. **Why, in short** has the model's reading of each flipped task, from
 `bench swe diff`, which the page asks for by itself. The page marks it as the model's reading, not a fact. When
@@ -2234,7 +2236,7 @@ has not run yet. Point at a square to see the task. Click a square to open the t
 **Plan a run** starts with the question: **Does it work at all?** (5 tasks, the Conveyor arm), **Is one better than
 another?** (50 tasks, Conveyor and Claude alone) or **Which arm gives the most per dollar?** (30 tasks, up to 6 ready
 arms). The question sets the tasks and the arms. You can change both after that. **Arms** gives each arm's state
-(**ready**, **changed**, **expired** or **checking**; "not kept" for an arm that has no check), its
+(**ready**, **changed**, **expired**, **checking** or **unchecked**), its
 cost and minutes for each task, and the results kept for it, which the run reuses at no cost. Every arm has a row.
 An arm that the project does not offer shows "not kept" and has its box off. The **Tasks** slider sets
 the number of tasks, and shows the smallest difference that this number can show. **Before you start** gives a

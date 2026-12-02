@@ -1380,7 +1380,7 @@ strong.text-pill { font-weight: 700; }
 .bench { display: flex; flex-direction: column; gap: var(--sp-3); }
 .bench-pnav { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
 .bench-pnav .btn { border-radius: 999px; font-size: var(--fs-sm); }
-.bench-pnav [aria-current="page"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.bench-pnav [aria-selected="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .bench-page { display: flex; flex-direction: column; gap: var(--sp-4); }
 .bench-answers { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
 .bench-answers b { color: var(--text); font-weight: 600; }

@@ -167,7 +167,7 @@
     const top = K.answers('What is the run doing now, will it finish in time, and is it on budget?'), l = K.live();
     if (!K.hist()) return [top, K.reading('the runs')];
     const id = l && l.state === 'running' && typeof l.id === 'string' ? l.id : (K.runsOf().find((x) => x.state !== 'running') || {}).id;
-    if (!id) return [top, K.verdict('quiet', 'No run goes now', K.NOT_KEPT)];
+    if (!id) return [top, K.verdict('quiet', 'No run goes now', K.noRuns('No run in progress.'))];
     const o = K.readRun(id);
     if (!o || !o.data) return [top, K.reading(`the run ${id}`, o)];
     return [top, ...(o.data.run.state === 'running' ? going(o.data) : lastRun(o.data))];
@@ -306,7 +306,7 @@
     const st = K.studyOf();
     if (st.reading !== undefined) return [top, K.reading(`the run ${st.id}`, st.reading)];
     const id = K.B.task || st.shared[0] || st.ids[0];
-    if (!id) return [top, K.verdict('quiet', 'Task', K.NOT_KEPT)];
+    if (!id) return [top, K.verdict('quiet', 'Task', K.noRuns('No task has a result yet.'))];
     const { arms, title } = armsOn(id, st), n = arms.filter((a) => K.said(a.cells.get(id)) === 'yes').length, m = arms.length;
     const what = n === 0 ? 'No arm resolves it: look at the task before you blame an arm.' : n === m ? 'An easy task: it tells the arms apart only on cost and time.' : 'A task that tells the arms apart.';
     const v = K.verdict(n === m && m ? 'ok' : n === 0 ? 'bad' : 'warn', `${repoOf(id)} · ${id}`, title || id, m ? `${n} of ${m} arms resolve it. ${what}` : K.NOT_KEPT);
@@ -356,7 +356,7 @@
     const ran = st.ids.filter((id) => st.arms.some((a) => K.graded(a.cells.get(id)))), none = ran.filter((id) => !st.arms.some((a) => K.said(a.cells.get(id)) === 'yes'));
     const reps = new Map(); ids.forEach((id) => reps.set(repoOf(id), (reps.get(repoOf(id)) || 0) + 1));
     const [big, bn] = Array.from(reps.entries()).sort((a, b) => b[1] - a[1])[0] || ['', 0];
-    const lean = big ? `${cap(big)} is ${K.pct(bn / ids.length)} of the set, so a run of the first ${K.plural(Math.max(st.n, 1), 'task')} leans on ${cap(big)}.` : '';
+    const lean = big ? `${cap(big)} is ${K.pct(bn / ids.length)} of the set, so ${st.n > 1 ? `a run of the first ${st.n} tasks` : 'a short run'} leans on ${cap(big)}.` : '';
     const w = `${lean} The hard tasks are where a new version can gain the most.`.trim();
     if (!K.B.by || (K.B.by !== 'all' && !st.arms.some((a) => a.arm === K.B.by))) K.B.by = 'all';
     const sel = h('select', 'field');

@@ -1233,7 +1233,7 @@ export const BH = (() => {
   const page = (w) => bp(w).querySelector('.bench-page');
   // Each heading of the page shown, in its order: the verdict's line, then each card's and each fold's.
   const heads = (w) => Array.from(page(w).querySelectorAll('.bench-vk, .bench-h, details > summary'), (x) => x.textContent);
-  const pages = (w) => Array.from(bp(w).querySelectorAll('.bench-pnav button'), (b) => [b.textContent, b.getAttribute('aria-current')]);
+  const pages = (w) => Array.from(bp(w).querySelectorAll('.bench-pnav button'), (b) => [b.textContent, b.getAttribute('aria-selected')]);
   const go = (w, p) => act(bp(w), `page-${p}`).click();
   return { ARMS, TASKS, ORDER, STUDY, OLDS, ARCHIVED, LIVE, LIVE_TASKS, FEW_TASK, FEW1, FEW2, TITLE, study, live, few, open, bp, page, heads, pages, go, reply: TA.reply };
 })();
