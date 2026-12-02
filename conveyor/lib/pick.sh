@@ -526,9 +526,9 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   if [ -z "${1:-}" ] && [ -z "$ONLY${NOWONLY:-}" ] && [ -s "${MAINRED:-}" ] && { [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]; } && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
     && [ "${PICKPASS:-}" != plan ] && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi # the plan reads on: redpick() reads no GitHub, so the commit asks it
   # A pick for the slot beyond the project's cap (BEYOND, set by run(): redfix(), redtests()) takes a main-red fix card or nothing:
-  # REDONLY's, or a Tests page card about a file of REDFILES (testpick()); with NOWONLY (control now), an issue of now (below).
+  # REDONLY's (redpick(), above: the plan asks the commit for it), or a Tests page card about a file of REDFILES (testpick()); with NOWONLY (control now), an issue of now (below).
   if [ -n "${BEYOND:-}" ] && [ -z "${NOWONLY:-}" ]; then
-    [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && { TCKEEP=1 testpick "$issues" > /dev/null; echo plan; }; return 0; }; [ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(testpick "$issues") && [ -n "$n" ] && echo "$n"; return 0
+    [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] || return 0; [ -z "${REDFILES:-}" ] || [ ! -s "${TACARDS:-}" ] || { TCKEEP=1 testpick "$issues" > /dev/null; echo plan; return 0; }; [ -z "${REDONLY:-}" ] || [ -n "$ONLY" ] || [ ! -s "${MAINRED:-}" ] || echo plan; return 0; };[ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(testpick "$issues") && [ -n "$n" ] && echo "$n"; return 0
   fi
   # The release limit (rellimit(), above): while it is on, the cards with no GitHub issue and the issues below are only that release's.
   # The same-file check judged the queue under the limit it read (RELSEEN, its OVLREL, given by turnpick(): unset when

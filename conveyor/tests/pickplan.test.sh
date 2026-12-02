@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
 
 # The cards with no GitHub issue: each "<id> <time> [<body>]" an entry that waits to be picked.
 ppcards() {
@@ -130,6 +131,26 @@ t_pickplancap() {
   [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] || fail "the cap, lowered during the plan, did not hold the pick of #7: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
 
+# Bug it catches: the commit priced the day from the turn's reading (DAYSPENT, run.sh turnpick()), so priced work a
+# card in flight recorded during the plan did not stop the pick at the daily limit. Here dayusd is 10 and the turn
+# reads $8.99 spent today; a $0.01 step is recorded during the plan's GitHub read, which makes $9.00, 90% of the
+# limit: #7 is not picked. The clock is pinned to 12:00 UTC on the steps' day.
+t_pickplanday() {
+  setup "[$(issue 7 2026-01-01)]"
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
+  loop control rules dayusd=10 > /dev/null || fail "dayusd=10 was refused"
+  usdline c20261130T100000-main-3 3 build 8.99 "$STUB/day.lines" && usdline c20261130T100000-main-3 3 build 0.01 "$STUB/day.lines" \
+    && jq -c '.time = "2026-11-30T11:00:00Z"' "$STUB/day.lines" > "$STUB/day.json" && head -n 1 "$STUB/day.json" >> "$ST/cards.jsonl" \
+    || fail "the priced step lines were not written"
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  CONVEYOR_NOW=1796040000 TZ=UTC ppturn 'locked append "$(sed -n 2p "$STUB/day.json")"; echo "spent: $?"' \
+    'dayspend=$STATE.day; : > "$dayspend"; echo "turn read: $(DAYSPENT=$dayspend dayspent | jq -c .usd)"'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^turn read: 8.99$' <<<"$out" && grep -q '^spent: 0$' <<<"$out" || fail "the turn did not read \$8.99 spent today, or the \$0.01 step during the plan was not recorded: $out"
+  [ ! -e "$T/$CASE/started" ] && [ "$(ppcount 7)" = 0 ] \
+    || fail "with dayusd 10, \$8.99 read by the turn and \$0.01 more recorded during the plan, the commit picked #7: started $(cat "$T/$CASE/started" 2>&1): $out"
+}
+
 # Bug it catches: the commit took an issue the owner held between the plan and the commit. Here `control hold 7` runs
 # during the plan's GitHub read: #7 is not picked, and #8 is.
 t_pickplanheld() {
@@ -176,6 +197,27 @@ t_pickplanback() {
     || fail "cA, blocked the first time, was not given back after the pick: $out"
   grep -q '^turn: 0$' <<<"$out" && [ "$(jq -c '[.cards[] | [.id, (.card != "cA"), .was]]' "$ST/testactions/cards.json")" = '[["cA",true,["cA"]]]' ] \
     || fail "the turn that gave cA back did not pick its entry under a new card: $(jq -c . "$ST/testactions/cards.json"): $out"
+}
+
+# Bug it catches: the commit read a card blocked the first time as given back while its process was still ending,
+# which retry() refuses (#585: that process still keeps its work), so it picked the card's entry again under a new
+# card beside the old one. Here cA, blocked once, has a last worktree line that names a live process (a read on a
+# FIFO): the turn starts nothing, cA's entry keeps cA, and cA's lines stay in the card records.
+t_pickplanending() {
+  setup '[]'
+  printf '%s\n' 'cA 2026-11-01T00:00:01Z' | ppcards
+  jq -c '.cards[0].card = "cA"' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "cA's card was not set"
+  fx_in 'mkfifo "$STUB/hold"; { read -r _ < "$STUB/hold"; } & p=$!; s=$(p_started "$p") || exit 4
+    locked append "$(line cA 0 picked ok "{\"title\":\"card cA\",\"noIssue\":\"Card\",\"entry\":\"cA\"}")" && locked append "$(line cA 0 worktree ok "{\"pid\":$p,\"started\":\"$s\"}")" \
+      && locked append "$(line cA 0 blocked ok "{\"reason\":\"the build failed\"}")" || exit 4
+    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
+    declare -A mine=()
+    turnpick; echo "turn: $?"; echo "cA lines left: $(stdb ask card cA | wc -l)"; kill "$p"; wait'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ ! -e "$T/$CASE/started" ] && [ "$(jq -c '[.cards[] | [.id, .card]]' "$ST/testactions/cards.json")" = '[["cA","cA"]]' ] \
+    || fail "with cA blocked once and its process still ending, the turn picked cA's entry again: started $(cat "$T/$CASE/started" 2>&1), $(jq -c . "$ST/testactions/cards.json"): $out"
+  grep -q '^cA lines left: 3$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records: $out"
 }
 
 # <id>...: each entry's card set to its id, with its picked line and a blocked one: a card blocked on its first build,

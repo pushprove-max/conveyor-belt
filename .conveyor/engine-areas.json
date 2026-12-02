@@ -2409,6 +2409,7 @@
 {"area": "helper-records", "test": "decision.test.sh"}
 {"area": "helper-records", "test": "sessionenv.test.sh"}
 {"area": "helper-records", "test": "pyviews.test.sh"}
+{"area": "helper-records", "test": "pickplan.test.sh"}
 {"area": "helper-redcycle", "file": "conveyor/tests/helpers/redcycle.sh"}
 {"area": "helper-redcycle", "test": "attempts.test.sh"}
 {"area": "helper-redcycle", "test": "mutbuild.test.sh"}

@@ -608,6 +608,7 @@ usdstop() { # <worktree>
 # Fails when the lines or the prices could not be read. DAYSPENT, when set, is the file of the loop's turn (turnopen(),
 # lib/run.sh, empties it as each turn starts): the first call of the turn reads the spend and writes its reading there,
 # "-" for one that failed, and each later call prints that reading and reads nothing, so a turn prices the day once.
+# A pick's commit has a file of its own (pick(), lib/pickplan.sh): it prices the day again under the records' lock.
 dayspent() {
   local l w=-
   if [ -s "${DAYSPENT:-/dev/null}" ]; then w=$(<"$DAYSPENT"); [ "$w" != - ] && printf '%s\n' "$w"; return; fi

@@ -131,10 +131,11 @@ dayturn() { # <dayusd> [mid]
 }
 
 # Bug: each pick of a turn priced the day's steps again (state() in pick(), lib/pick.sh), though turnopen() (lib/run.sh)
-# had just read them: the turn's two picks read the spend once in all.
+# had just read them: the turn and its picks' plans read the spend once in all, and each of the two commits once more,
+# under the records' lock (pick(), lib/pickplan.sh): 3 reads.
 t_dayusdturn() {
   dayturn 10
-  grep -qx 'now: running' "$T/$CASE/run.out" && [ "$(dayreads)" = 1 ] || fail "the turn with dayusd 10 and two picks read the day's spend $(dayreads) times, not once: $(cat "$T/$CASE/run.out")"
+  grep -qx 'now: running' "$T/$CASE/run.out" && [ "$(dayreads)" = 3 ] || fail "the turn with dayusd 10 and two picks read the day's spend $(dayreads) times, not once for the turn and once for each commit: $(cat "$T/$CASE/run.out")"
   # Bug: the turn read the spend before its state found the loop stopped, where no card can start.
   rm -f "$T/$CASE/dayread"; loop control stop >/dev/null || fail "control stop was refused"
   CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in "$DAYCOUNT; $DAYOPEN"
@@ -150,11 +151,12 @@ t_dayusdturn() {
     || fail "the turn's file with \$9 (dayusd 10), with - (\$1 spent, dayusd 1) and empty did not give \$9, fail, and \$1 read once and kept: $(dayreads) reads; $(cat "$T/$CASE/run.out")"
 }
 # Bug: with dayusd off as the turn began and set while its same-file check ran (the check's command sets it: the
-# weak point between turnopen()'s read of the record and the picks'), each pick read the spend again: they read it once.
+# weak point between turnopen()'s read of the record and the picks'), each plan read the spend again: the plans read it
+# once, and each of the two commits once more (pick(), lib/pickplan.sh): 3 reads.
 t_dayusdmidturn() {
   dayturn off mid
-  [ "$(jq -c .rules.dayusd "$ST/control.json")" = 10 ] && [ "$(dayreads)" = 1 ] \
-    || fail "the turn whose same-file check set dayusd 10 read the day's spend $(dayreads) times, not once: $(jq -c .rules "$ST/control.json"); $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c .rules.dayusd "$ST/control.json")" = 10 ] && [ "$(dayreads)" = 3 ] \
+    || fail "the turn whose same-file check set dayusd 10 read the day's spend $(dayreads) times, not once for the plans and once for each commit: $(jq -c .rules "$ST/control.json"); $(cat "$T/$CASE/run.out")"
 }
 
 # D4. Bugs: `control rules dayusd=<n>` keeps another number, off is not kept as 0, or 0, 100001 or 1.5 is written or
