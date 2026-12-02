@@ -244,12 +244,14 @@ benefitquotecases() {
     160 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
     # Bug: a risk said to be unchanged with a modal verb (`will be`, `would be`, `should stay`) was not read as unchanged,
     # so the risk word released the issue: in plain text (154), a quote (155), a code span (156) and with `would be`
-    # (157); `should stay` (158) already held, as its modal counts as a word of the subject before `stay`.
+    # (157), `should stay` (158) and `may remain` (166). The subjects of 158 and 166 have three words before the modal, so
+    # the modal cannot count as a fourth subject word before a bare `stay` or `remain`.
     154 held $'Speed up the cache.\n\nNo live case known. Security checks will be unchanged.'
     155 held $'Speed up the cache.\n\nNo live case known. The audit says "Security checks will be unchanged".'
     156 held $'Speed up the cache.\n\nNo live case known. The audit says `Security checks will be unchanged`.'
     157 held $'Speed up the cache.\n\nNo live case known. Security checks would be unchanged.'
-    158 held $'Speed up the cache.\n\nNo live case known. Security checks should stay unchanged.'
+    158 held $'Speed up the cache.\n\nNo live case known. Security checks for writes should stay unchanged.'
+    166 held $'Speed up the cache.\n\nNo live case known. Security checks for writes may remain unchanged.'
     # Bug: an `unchanged` said of something else in a quote (146) or code span (147) dropped the risk the pair names,
     # so an issue that guards data loss was held.
     146 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
