@@ -43,6 +43,17 @@ def tostring(v):
     return v if isinstance(v, str) else enc(v)
 
 
+def followup(x):
+    """Whether entry x is a review follow-up: (.label | strings) // "" | startswith("Review follow-up of ")."""
+    lb = g(x, "label")
+    return isinstance(lb, str) and lb.startswith("Review follow-up of ")
+
+
+def tadone(r, shuts):
+    """TADONE (lib/testaction.sh): a landed line, or one closed not by a shut."""
+    return r.get("step") == "landed" or (r.get("step") == "closed" and alt(r.get("reason"), "") not in shuts)
+
+
 def labels(x):
     return [y.get("name") if isinstance(y, dict) else y for y in each(alt(x.get("labels"), []))]
 
@@ -164,15 +175,21 @@ def needs(body):
         unique([f"{a}#{int(n)}" if a is not None else f"{b} #{int(n)}" for a, b, n in rs if a is not None or b is not None])
 
 
+def baddeps(body):
+    """baddeps (DEPS): each `Depends on:` line, or near form of one, that is no list of #N, its leading space cut."""
+    out = []
+    for y in (re.sub(r"^\s+", "", y) for y in deplines(body, NEARDEP)):
+        rest = y[len("Depends on:"):] if y.startswith("Depends on:") else None
+        if (re.search("#[0-9]", y) is None or re.search("[0-9#]", DEPREF.sub("", rest))) if rest is not None else re.search("#[0-9]", y):
+            out.append(y)
+    return out
+
+
 def badrule(body):
     """cardbaddeps | badrule (DEPS): the rule that names the first `Depends on:` line, or near form of one, that is
     no list of #N nor one card id; None for none."""
-    for y in (re.sub(r"^\s+", "", y) for y in deplines(body, NEARDEP)):
-        rest = y[len("Depends on:"):] if y.startswith("Depends on:") else None
-        bad = re.search("#[0-9]", y) is None or re.search("[0-9#]", DEPREF.sub("", rest)) if rest is not None else re.search("#[0-9]", y)
-        if bad and not CARDDEP.search(y):
-            return f'the line "{y[:200]}", not a list of issues in the form #N'
-    return None
+    y = next((y for y in baddeps(body) if not CARDDEP.search(y)), None)
+    return None if y is None else f'the line "{y[:200]}", not a list of issues in the form #N'
 
 
 def ups(fc, o):
@@ -229,7 +246,7 @@ def tcentry(x, d):
     """One card of tcqueue."""
     lb = alt(x.get("labels"), [d["prio"][-1]])
     pk, cp = tostring(x.get("parent")), alt(d["cp"], {})
-    has = isinstance(x.get("label"), str) and x["label"].startswith("Review follow-up of ") and pk in cp
+    has = followup(x) and pk in cp
     pu = has and not isinstance(cp[pk], str)
     pw = depwaits(cp[pk] if has and not pu else None, d)
     # ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed.
@@ -262,8 +279,7 @@ def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio):
     d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows),
          "open": None if iss is None else [x.get("number") for x in each(iss)],
          "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))],
-         "ended": {r.get("card") for r in rows if r.get("step") == "landed"
-                   or (r.get("step") == "closed" and alt(r.get("reason"), "") not in shuts)}}
+         "ended": {r.get("card") for r in rows if tadone(r, shuts)}}
     have = {r.get("card") for r in rows}
     return [tcentry(x, d) for x in d["e"] if x.get("card") is None or x.get("card") not in have]
 

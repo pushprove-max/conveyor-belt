@@ -318,6 +318,7 @@
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/snaptail.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/suite.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/bench.py"}
+{"area": "snapshot", "file": "conveyor/pylib/snapshot/queued.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/cards.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/health.py"}
 {"area": "snapshot", "file": "conveyor/pylib/snapshot/benefit.py"}

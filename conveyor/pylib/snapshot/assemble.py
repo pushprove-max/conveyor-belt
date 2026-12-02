@@ -10,9 +10,7 @@ The keys are facts.py's: the daemon has not the caller's environment. The record
 when the card records cannot be copied or checked, 2 for a call refused (a key not known, a needed one missing).
 
 The files it reads and writes are the shell's, with the names it gives them (the copy is kept in memory: records.py).
-It calls git and gh only where the shell does. Some parts are made by later parts of the port, and are left out
-until then: with no GitHub folder, cf and cp (queuedfar(), queuedparents(): the far issues of the cards with no
-GitHub issue and their parents' lines) are given as null."""
+It calls git and gh only where the shell does."""
 import contextlib
 import os
 import re
@@ -32,6 +30,7 @@ from . import (
     metrics,
     parts,
     procs,
+    queued,
     records,
     release,
     rowsio,
@@ -211,9 +210,10 @@ def tacards(f):
 
 
 def far(f):
-    """(cf, cp): queuedfar()'s and queuedparents()'s answers as kept in the GitHub folder; None with none."""
+    """(cf, cp): queuedfar()'s and queuedparents()'s answers as kept in the GitHub folder (None with none), else read
+    now (queued.py)."""
     if not f.github:
-        return None, None
+        return queued.far(f)
     return tuple(readjson(os.path.join(f.github, n)) for n in ("cardfar", "cardparents"))
 
 
