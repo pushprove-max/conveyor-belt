@@ -218,6 +218,14 @@ benefitquotecases() {
     100 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says `Write failed.\nRetry: log the error.`'
     101 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed.\nRetry: log the error."'
     102 held $'Speed up the cache.\n\nNo live case known. The log says "No data loss".'
+    # Bug: a quote (123) or code span (124) whose risk is said to be unchanged kept only its risk word, so the
+    # `is unchanged` denial was lost and the issue was released.
+    123 held $'Speed up the cache.\n\nNo live case known. The audit says "Security is unchanged".'
+    124 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
+    # Bug: an `unchanged` said of something else in a quote (128) or code span (129) dropped the risk the pair names,
+    # so an issue that guards data loss was held.
+    128 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
+    129 free $'Write the file first.\n\nNo live case known. The audit says `prevents data loss and keeps the API unchanged`.'
     94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
   )
 }
@@ -237,11 +245,11 @@ benefitlinecases() {
     115 held $'Write the file first.\n\nNo live case known. It is unclear whether this fix prevents data loss during a retry of a failed write without adding a new security risk.'
     116 free $'Write the file first.\n\nNo live case known.\nGuards: data loss on a worker\'s restart without adding a new security risk.'
     117 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a worker\'s crash without adding a new security risk.'
-    # Bug (review proof inputs): a wrapped line that starts with bold italic (118, 119) was read as a rule line, and one
-    # that reads like a label (120) as a new field, so the line break dropped the `not` and the risk released the issue.
-    118 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
-    119 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
-    120 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
+    # Bug (review proof inputs): a wrapped line that starts with bold italic (125, 126) was read as a rule line, and one
+    # that reads like a label (127) as a new field, so the line break dropped the `not` and the risk released the issue.
+    125 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
+    126 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
+    127 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
     # Bug (121, a review's proof input; 122 the same gap): emphasis marks after `even` or `not` hid the word from the
     # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
     121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
