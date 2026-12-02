@@ -84,6 +84,83 @@ t_recputbacksnap() {
   [ "$(jq -r .step "$ST/cards.jsonl" | tr '\n' ' ')" = 'picked pushed ' ] || fail "the push line is not back in the records: $(cat "$ST/cards.jsonl")"
 }
 
+# Bug (#2558): a set-aside record whose card's lines had left the records stays in $QUARANTINE, and each read of the
+# records said its note again: one `retry` printed it 9 times, and every later command again. It is said once in all,
+# and the entry stays set aside; a second such entry set aside later is said once too, and the first not again.
+t_recmovedonce() {
+  local r5 r6 n
+  setup '[]'
+  qrec 1 > "$ST/cards.jsonl"
+  r5=$(qrec 5); r6=$(qrec 6); printf '%s\n' "${r5/picked/blocked}" "${r6/picked/blocked}" > "$ST/retried.jsonl"
+  jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
+  # Bug (#2558, review): a check whose stderr is /dev/null (the background snapshot's writer) marked the note said, and
+  # no reader ever saw it. The engine itself, not the Zygote's fork, so its stderr is the /dev/null given here.
+  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > /dev/null 2>&1 || fail "a check with no stderr failed"
+  # Two engine shells, each checking the records twice: the check each read of the records themselves makes (check()).
+  for _ in 1 2; do
+    fx_in 'check && check'; [ "$RC" = 0 ] || fail "a check of the records failed with a moved record set aside: $(cat "$T/$CASE/run.out")"
+    cat "$T/$CASE/run.out" >> "$T/$CASE/1.err"
+  done
+  n=$(grep -cF "card c0-5 passes the record check now, but the card's lines have left" "$T/$CASE/1.err")
+  [ "$n" = 1 ] || fail "four checks of the records, after one with no stderr, said the moved record's note $n times, not once: $(cat "$T/$CASE/1.err")"
+  [ "$(jq -sc 'map(.record | fromjson | .card)' "$ST/quarantined.jsonl")" = '["c0-5"]' ] || fail "the moved record left the quarantine: $(cat "$ST/quarantined.jsonl")"
+  jq -cn --arg r "$r6" '{line: 3, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' >> "$ST/quarantined.jsonl"
+  for _ in 1 2; do
+    fx_in 'check && check'; [ "$RC" = 0 ] || fail "a check of the records failed with two moved records set aside: $(cat "$T/$CASE/run.out")"
+    cat "$T/$CASE/run.out" >> "$T/$CASE/2.err"
+  done
+  n=$(grep -cF "card c0-6 passes the record check now, but the card's lines have left" "$T/$CASE/2.err")
+  [ "$n" = 1 ] && ! grep -qF 'card c0-5 ' "$T/$CASE/2.err" || fail "the second moved record was said $n times, not once, or the first was said again: $(cat "$T/$CASE/2.err")"
+}
+
+# Bug (#2558): $QUARANTINE.said kept the line of an entry put back, so the same record set aside again for its card's
+# move was never said. A put-back keeps only the lines of the entries that stay, and removes the file with $QUARANTINE.
+# Bug (#2558, review): a put-back that dropped the lines of the entries that stay said their notes again.
+t_recsaidprune() {
+  local r2 r5
+  setup '[]'
+  qrec 1 > "$ST/cards.jsonl"; r2=$(qrec 2); r5=$(qrec 5); echo "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
+  loop cards > /dev/null 2> "$T/$CASE/1.err" || fail "cards failed with a moved record set aside: $(cat "$T/$CASE/1.err")"
+  grep -qF 'card c0-5 ' "$T/$CASE/1.err" || fail "the first read did not say the moved record's note: $(cat "$T/$CASE/1.err")"
+  printf '%s\n' 'stale 1' >> "$ST/quarantined.jsonl.said"
+  jq -cn --arg r "$r2" '{line: 3, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' >> "$ST/quarantined.jsonl"
+  loop cards > /dev/null 2> "$T/$CASE/2.err" || fail "cards failed with a record to put back: $(cat "$T/$CASE/2.err")"
+  grep -qF 'card c0-2 ' "$T/$CASE/2.err" && ! grep -qF 'card c0-5 ' "$T/$CASE/2.err" \
+    || fail "the put-back did not name the record put back, or said the note of the record that stays again: $(cat "$T/$CASE/2.err")"
+  [ "$(wc -l < "$ST/quarantined.jsonl.said")" = 1 ] && ! grep -q stale "$ST/quarantined.jsonl.said" \
+    || fail "the put-back kept a said line of an entry that left the quarantine: $(cat "$ST/quarantined.jsonl.said")"
+  : > "$ST/retried.jsonl"
+  loop cards > /dev/null 2>&1 || fail "cards failed with the moved record now back"
+  [ ! -e "$ST/quarantined.jsonl" ] && [ ! -e "$ST/quarantined.jsonl.said" ] || fail "the put-back of the last entry left \$QUARANTINE or its said file: $(ls "$ST")"
+}
+
+# Bug (#2558, review): two checks at once each read $QUARANTINE.said before either added the moved record's line, and
+# both said its note. What must stay true: the note is said once. The other reader and writer: a second `conveyor.sh
+# check`. The first is held at the weak point (its cksum of the entry's line: it has read the said lines, and not added
+# its own); the second then runs until it waits on that file's lock (a flock wrapper marks it), or ends. Real processes
+# of the engine itself, not the Zygote's forks, as only two checks at once show it and the wrappers are on their PATH.
+t_recmovedrace() {
+  local d=$T/$CASE r5 n
+  setup '[]'
+  qrec 1 > "$ST/cards.jsonl"; r5=$(qrec 5); echo "${r5/picked/blocked}" > "$ST/retried.jsonl"
+  jq -cn --arg r "$r5" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
+  mkdir -p "$d/bin" && mkfifo "$d/go" || fail "the test's wrappers"
+  printf '#!/usr/bin/env bash\n[ $# = 0 ] && [ -n "${HOLD:-}" ] && [ ! -e "$HOLD" ] || exec %q "$@"\nt=$(mktemp) && cat > "$t" || exit 1\n%s\n%q < "$t"; rc=$?; rm -f "$t"; exit $rc\n' \
+    "$(command -v cksum)" 'if grep -q "\"field\":\"rerun\"" "$t"; then exec 3<> "$GO"; : > "$HOLD"; read -r _ <&3; fi' "$(command -v cksum)" > "$d/bin/cksum"
+  printf '#!/usr/bin/env bash\n[ "$1" != 7 ] || [ -z "${AT7:-}" ] || ! [ /dev/fd/7 -ef "$AT7.of" ] || : > "$AT7"\nexec %q "$@"\n' "$(command -v flock)" > "$d/bin/flock"
+  chmod +x "$d/bin/cksum" "$d/bin/flock"
+  (PATH=$d/bin:$PATH HOLD=$d/held GO=$d/go CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/a.out" 2>&1; echo $? > "$d/a.rc") &
+  wait_until "[ -e '$d/held' ] || [ -s '$d/a.rc' ]" && [ ! -s "$d/a.rc" ] || { printf 'go\n' 1<> "$d/go"; wait; fail "the first check never reached its cksum of the entry: $(cat "$d/a.out")"; }
+  ln -s "$ST/quarantined.jsonl.said" "$d/b7.of" || fail "the said file's link"
+  (PATH=$d/bin:$PATH AT7=$d/b7 CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" check > "$d/b.out" 2>&1; echo $? > "$d/b.rc") &
+  wait_until "[ -e '$d/b7' ] || [ -s '$d/b.rc' ]" || { printf 'go\n' 1<> "$d/go"; wait; fail "the second check neither waited for the said file's lock nor ended"; }
+  printf 'go\n' 1<> "$d/go"; wait
+  [ "$(cat "$d/a.rc") $(cat "$d/b.rc")" = '0 0' ] || fail "a check failed: $(cat "$d/a.out" "$d/b.out")"
+  n=$(cat "$d/a.out" "$d/b.out" | grep -cF "card c0-5 passes the record check now, but the card's lines have left")
+  [ "$n" = 1 ] || fail "two checks at once said the moved record's note $n times, not once: $(cat "$d/a.out" "$d/b.out")"
+}
+
 # flocking <pid> <fd>: a process under <pid> waits on, or holds, `flock <fd>`.
 flocking() {
   ps -A -ww -o pid=,ppid=,args= | awk -v r="$1" -v fd="$2" '{ p[NR] = $1; pp[NR] = $2; $1 = $2 = ""; a[NR] = $0 }

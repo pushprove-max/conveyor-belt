@@ -20,6 +20,7 @@ from ..control import core
 from .facts import readjson, readtext
 from .jqv import loads as jload
 from .jqv import todate, unique
+from .release import cksum
 
 
 def _schema():
@@ -168,16 +169,47 @@ def qsplit(f):
     return out
 
 
+def qline(e):
+    """An entry as qsplit()'s line gives it (jq tojson)."""
+    return json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+
+
 def qsay(f, s, err):
-    for what, e in s:
-        if what == "keep":
-            continue
-        c = json.loads(e["record"]).get("card")
-        if what == "back":
-            print(f"conveyor: a set-aside record of card {c} passes the record check now; it is back in {f.state}", file=err)
-        else:
-            print(f"conveyor: a set-aside record of card {c} passes the record check now, but the card's lines have left "
-                  f"{f.state} (retry or the archive run moved them); it stays in {f.path('QUARANTINE')}", file=err)
+    """qsay(): a moved entry's note is said once; QUARANTINE.said holds the cksum of each entry's line said, read and
+    added under that file's lock. To an err of /dev/null nothing is marked said, as no one reads it."""
+    try:
+        quiet = os.path.samestat(os.fstat(err.fileno()), os.stat(os.devnull))
+    except (AttributeError, OSError, ValueError):
+        quiet = False
+    with contextlib.ExitStack() as x:
+        q = said = None
+        if not quiet and any(w == "moved" for w, _ in s):
+            with contextlib.suppress(OSError):
+                q = x.enter_context(open(f.path("QUARANTINE") + ".said", "a+", encoding="utf-8"))
+                fcntl.flock(q, fcntl.LOCK_EX)
+                q.seek(0)
+                said = set(q.read().split("\n"))
+        for what, e in s:
+            if what != "keep":
+                qnote(f, what, e, q, said, err)
+
+
+def qnote(f, what, e, q, said, err):
+    """One entry's line of qsay(): a moved one's note only when said (its keys, under q's lock) does not hold it."""
+    c = json.loads(e["record"]).get("card")
+    if what == "moved" and said is not None:
+        k = cksum((qline(e) + "\n").encode("utf-8"))
+        if k in said:
+            return
+        said.add(k)
+        with contextlib.suppress(OSError):
+            q.write(k + "\n")
+            q.flush()
+    if what == "back":
+        print(f"conveyor: a set-aside record of card {c} passes the record check now; it is back in {f.state}", file=err)
+    else:
+        print(f"conveyor: a set-aside record of card {c} passes the record check now, but the card's lines have left "
+              f"{f.state} (retry or the archive run moved them); it stays in {f.path('QUARANTINE')}", file=err)
 
 
 def timeplace(lines, back):
@@ -219,11 +251,22 @@ def putback(f, err):
                 print("conveyor: the set-aside records could not be put back", file=err)
                 return False
             keep = [e for w, e in s if w != "back"]
+            sp = f.path("QUARANTINE") + ".said"
             if keep:
                 with open(f.path("QUARANTINE"), "w", encoding="utf-8") as q:
-                    q.write("".join(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n" for e in keep))
+                    q.write("".join(qline(e) + "\n" for e in keep))
+                ks = {cksum((qline(e) + "\n").encode("utf-8")) for e in keep}
+                if os.path.exists(sp):
+                    with open(sp, "a+", encoding="utf-8") as q:
+                        fcntl.flock(q, fcntl.LOCK_EX)
+                        q.seek(0)
+                        said = [k for k in q.read().split("\n") if k in ks]
+                        q.truncate(0)
+                        q.write("".join(k + "\n" for k in said))
             else:
                 os.unlink(f.path("QUARANTINE"))
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(sp)
     qsay(f, s, err)
     return True
 
