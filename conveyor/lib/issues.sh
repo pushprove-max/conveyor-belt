@@ -384,13 +384,13 @@ patterntest() { haspatterns && [ "$(printf '%s\n' "$1" | testpaths 2> /dev/null)
 # tests.patterns match (testpaths()) when it sets them (haspatterns(); #1048: a project's test-*.mjs files were not
 # found). With none set, not the schema's default patterns, whose tests/ and test/ take in fixtures and helpers: the
 # *.test.* files alone. Each path once, sorted, one a line; with -z, each ended by a NUL. Fails when <checkout> is no
-# git checkout or <commit> is not in it.
+# git checkout or <commit> is not in it, with Git's error on stderr (the Done-when block reason shows it, dwchecked()).
 testtracked() { # [-z] [<checkout> [<commit>]]
   local nul='' d ls=(ls-files -z) fs=() f l='' out=()
   [ "${1:-}" != -z ] || { nul=1; shift; }
   d=${1:-$MAIN}
   [ -z "${2:-}" ] || ls=(ls-tree -r -z --name-only "$2")
-  mapfile -d '' -t fs < <(git -C "$d" -c core.quotePath=false "${ls[@]}" 2> /dev/null); wait $! || return 1
+  mapfile -d '' -t fs < <(git -C "$d" -c core.quotePath=false "${ls[@]}"); wait $! || return 1
   [ ${#fs[@]} != 0 ] || return 0
   if haspatterns; then
     # *.test.* as git's glob takes it (its * also matches a /): a path with .test. in it.

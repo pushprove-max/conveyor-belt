@@ -97,3 +97,20 @@ t_dwerrcut() {
   [ "$r" = 'the engine could not run the Done-when check: names: exit 2: first; second' ] \
     || fail "dwwhy of first, second and 'names: exit 2' did not join the lines with '; ': $r"
 }
+
+# Bug it catches: testtracked() (lib/issues.sh) sent Git's stderr to /dev/null, so a real failed git ls-files (the
+# index read) or git ls-tree (the HEAD read) left the Done-when block reason and <worktree>.dwerr with the step and its
+# exit code alone, not Git's error. t_dwerrtracked shows dwchecked() keeps what testtracked() prints; this case runs the
+# real Git: a folder that is no checkout, and a commit that is not in one.
+t_dwerrgit() {
+  local d=$T/$CASE r
+  mkdir -p "$d/none" && git init -q "$d/repo" || fail "the case's folders"
+  # Each call prints its exit code and its stderr; the libs load in a subshell, so the runner's process stays as it was.
+  tt() { ( export CONVEYOR_MAIN=$d/repo CONVEYOR_CARDS=$d/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && . "$SRC/lib/prompts.sh" \
+    && . "$SRC/lib/issues.sh" || { echo 'the libs could not be loaded'; exit 0; }; { testtracked "$@" > /dev/null; } 2>&1; echo "rc $?" ); }
+  r=$(tt -z "$d/none")
+  [[ $r == *'not a git repository'*'rc 1' ]] || fail "testtracked -z $d/none (no checkout) did not fail with Git's error: '$r'"
+  r=$(tt -z "$d/repo" HEAD)
+  [[ $r == *'Not a valid object name'*'rc 1' ]] || fail "testtracked -z $d/repo HEAD (no commit) did not fail with Git's error: '$r'"
+  unset -f tt
+}
