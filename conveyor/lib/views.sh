@@ -302,8 +302,8 @@ cards() {
 # gone, has outputAt: the newest session line its live record of the step read, null when none was recorded (an edit
 # in its worktree is not output), and process: "gone" (the card's process), "idle" with cpuAt: its session runs (the
 # live record names its pid) and when the engine's watch of the step last read it using CPU (the live record's cpuAt,
-# watch()), null when it read none, or "none": the card runs no session now, as in the pause before a step runs
-# again), every open card that has waited on other cards for more
+# watch()), null when it read none, "busy" with cpuAt: no session runs now, but a process under the card's own process used CPU at cpuAt, within the limit (the live record's treeCpuAt, watch()): only on a card listed as stopped, as such a card is not late,
+# or "none": no session runs now and nothing under the card used CPU within the limit, as in the pause before a step runs again; a card whose treeCpuAt is within its limit is not late), every open card that has waited on other cards for more
 # than WAIT_LIMIT minutes in all (step waiting, since and waitsOn as above, waitedMin: the whole minutes of all its
 # waits, waitedOn: each card it waited on, in order, as waitsOn), and every open card whose test step has a case
 # running for CASE_STUCK seconds (step test, cases: their names, since: when the first of them started; testcases()); engineStopped ({pid, since, pids: it and each stopped process under it}: the
@@ -743,15 +743,15 @@ health() {
            # lacks: outputAt, the newest line that record read from the session (.last; null: no live output was recorded;
            # an edit in its worktree, .progress, is not output), and process: "gone" (the card process), "idle" (a session runs,
            # its record naming its pid, its last CPU use at cpuAt, null when none was read), or "none": no session runs now
-           # (the pause before a step runs again, after a stall or a refusal of the model API, or the wait for its CLI).
+           # (the pause before a step runs again, after a stall or a refusal of the model API, or the wait for its CLI). Any card, whatever its step, is not late while a process under its own process used CPU within its limit ($tb; $tc: treeCpuAt of its live record, watch(); only a time of the form 2026-01-02T03:04:05Z is read), so a session that names no session pid is "busy" (cpuAt: $tc) only when it is listed for a stopped process; else it is "none".
            | (.last.step == "start" and (.last.of | IN("build", "fix", "rebase"))) as $ses | (.card | IN($gone[])) as $g
-           | (.last.of as $o | $live[.card] | if $ses and . != null and .step == $o then . else {} end) as $sl
-           | ($g or (mainwaits or .last.step == "decision" | not) and $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
+           | (.last.of as $o | $live[.card] | if $ses and . != null and .step == $o then . else {} end) as $sl | (first($live[.card] | objects | .treeCpuAt | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))) // null) as $tc | (if $ses then [$stuck, $sstuck] | min else $stuck end) as $lim | ($tc != null and $now - ($tc | fromdate) < $lim) as $tb
+           | ($g or (mainwaits or .last.step == "decision" | not) and $now - ([.since, ($sl.cpuAt | strings) // "", $tc // ""] | max | fromdate) >= $lim) as $late
            | select($late or $stopped.cards[.card])
          | ($live[.card].waits.on // null) as $h
          | {card, issue, step: (if $h then "waiting" else .last | if .step == "start" then .of else .step end end), since} + (if $h then {waitsOn: holder($h)} else {} end)
            + (if $late then {late: true} else {} end)
-           + (if $late and $ses then {outputAt: (($sl.last | strings) // null)} + (if $g then {process: "gone"} elif ($sl.pid | type) == "number" then {process: "idle", cpuAt: (($sl.cpuAt | strings) // null)} else {process: "none"} end) else {} end))
+           + (if $ses and ($late or $tb and ($sl.pid | type) != "number") then {outputAt: (($sl.last | strings) // null)} + (if $g then {process: "gone"} elif ($sl.pid | type) == "number" then {process: "idle", cpuAt: (($sl.cpuAt | strings) // null)} elif $tb then {process: "busy", cpuAt: $tc} else {process: "none"} end) else {} end))
          # A step the engine ended for making no progress, run once more (watch()): stuck since its progress stopped,
          # for as long as the run after it goes on.
          | . + [$c[] | select(.end == null and (.card | IN($gone[]) | not)) | $live[.card] as $v
