@@ -3,10 +3,10 @@
 # given the tests that cover what its change touches (testsel(), lib/testrun.sh). Setup makes it (setup()), with the
 # project's own coverage tool; a whole run on main refreshes it from its own coverage when it is due (mapcovon(),
 # maprefresh()); a card's run never makes or adds to it.
-# The made map is the file test-map.json in the pack folder (mappath()): {commit (the commit it was made on), command
-# (the pack's test.command then), language, made (when), seconds (how long the run took), tests (the test files
-# mapped), sources: {<source file>: [<test file>, ...]}, notMapped: [{file, why}] (the test files its run could not
-# map: each failed under it, or runs only under another runner, mapcollect(); none are used to pick a card's tests)}.
+# The made map is the file test-map.json in the pack folder (mappath()): {commit (the commit it was made on), built (the
+# commit of its last whole build, mapdue()'s age), command (the pack's test.command then), language, made (when),
+# seconds (how long the run took), tests (the test files mapped), sources: {<source file>: [<test file>, ...]},
+# notMapped: [{file, why}] (the test files its run could not map: each failed under it, or runs only under another runner, mapcollect(); none pick a card's tests)}.
 # The pack's test.map: unset, the made map; "off", no map (a card's tests are found by name); else a path from the
 # repository root of a map the project keeps itself, read in the card's worktree and never made or refreshed here
 # (mapread()).
@@ -246,7 +246,7 @@ mapwrite() { # <dir> <pairs file> <not mapped file, or ""> <language> <seconds>
     def ls: split("\n") | map(select(. != ""));
     (($all | ls) - ($ts | ls) | INDEX(.)) as $src
     | [$p | ls[] | split("\t") | select(length == 2 and $src[.[1]])] as $pairs
-    | {commit: $sha, command: $cmd, language: $l, made: (now | todate), seconds: $s, tests: ([$pairs[][0]] | unique), sources: {}}
+    | {commit: $sha, built: $sha, command: $cmd, language: $l, made: (now | todate), seconds: $s, tests: ([$pairs[][0]] | unique), sources: {}}
     | .notMapped = ([$nm[] | objects] + [$rn | ls[] | {file: ., why: $rf}] | unique_by(.file))
     | reduce $pairs[] as $x (.; .sources[$x[1]] = ((.sources[$x[1]] // []) + [$x[0]] | unique))' > "$f.new" && mv -f "$f.new" "$f" || { rm -f "$f.new"; return 1; }
 }
@@ -393,15 +393,15 @@ mapboard() { # <dir>
     + {tool: (if $t == "" then null else $t end), toolWhy: (if $tw == "" then null else $tw end), suiteSec: ($sec | tonumber? // null), build: $b}' <<<"$s"
 }
 # Why the made map is due to be made again at the next whole run, on stdout (exit 0), else exit 1: it was made under
-# another test command, or its commit is not in <dir>'s history, or is more commits behind <dir>'s HEAD than the
-# pack's test.mapAge. A project with no made map has none due (setup asks before the first).
+# another test command, or its last whole build (built, else commit) is not in <dir>'s history, or is more commits
+# behind <dir>'s HEAD than the pack's test.mapAge. A project with no made map has none due (setup asks before the first).
 mapdue() { # <dir>
   local f age cmd mc n
   f=$(mappath); [ -s "$f" ] || return 1
   packget test.mapAge age test.command cmd || return 1
   mc=$(jq -r '.command // ""' "$f") || return 1
   [ "$mc" = "$cmd" ] || { echo "it was made under another test command ($mc)"; return 0; }
-  mc=$(jq -r '.commit // ""' "$f") && [ -n "$mc" ] && n=$(git -C "$1" rev-list --count "$mc..HEAD" 2>/dev/null) \
+  mc=$(jq -r '.built // .commit | strings' "$f") && [ -n "$mc" ] && n=$(git -C "$1" rev-list --count "$mc..HEAD" 2>/dev/null) \
     || { echo "its commit is not in the history"; return 0; }
   [ "$n" -le "${age:-200}" ] || { echo "it is $n commits old (test.mapAge: ${age:-200})"; return 0; }
   return 1

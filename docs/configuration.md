@@ -1267,7 +1267,9 @@ Setup finds the language from the files at the root of the repository: `go.mod`,
 test file runs with `test.fileCommand`, or with `test.command` and the file as `test.list` gives it. Without these,
 Node uses `node --test` and Ruby uses `rspec`.
 
-Setup writes the map to `.conveyor/test-map.json`, with the commit and the test command that it was made on. Setup
+Setup writes the map to `.conveyor/test-map.json`, with the commit and the test command that it was made on. The
+field `built` gives the commit of the last whole build of the map. Each whole build sets `built` to the same commit
+as `commit`. Setup
 then shows how many source files and test files it mapped, and how long the run took. For Node, Go, Rust and Ruby,
 if a test file fails under the run, the map does not include it, and the run continues with the other files. For
 Python, the suite runs once: the map does not include a test file that has a failed test, and it includes the other
@@ -1290,7 +1292,8 @@ table, or the tool is not installed, the command tells you why. When `test.map` 
 The map stays current in these ways:
 
 - The whole test on main (`test.main`) and the release check (`release-prep`) make the map again when the map is due.
-  The map is due when it is more commits behind than `test.mapAge`, or when it was made with another test command.
+  The map is due when its `built` commit is more commits behind than `test.mapAge`, or when it was made with
+  another test command. A map with no `built` field counts from its `commit`.
   Coverage is then on for that run: `NODE_V8_COVERAGE` for Node, and coverage.py in each Python process for Python.
   If the run passes, Conveyor makes the map from the coverage of that run. It does not run the suite a second time.
   A Go, Rust or Ruby run cannot collect coverage in this way. For these languages, if the run passes, Conveyor runs

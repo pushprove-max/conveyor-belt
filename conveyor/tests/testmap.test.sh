@@ -54,6 +54,8 @@ t_testmapnode() {
     || fail "the map's run did not say what it mapped and how long it took: $(cat "$T/$CASE/eng.out")"
   mapis '.sources == {"src/a.js": ["test/a.test.js"], "src/b.js": ["test/b.test.js"], "src/util.js": ["test/a.test.js", "test/b.test.js", "test/c.test.js"]}
     and .tests == ["test/a.test.js", "test/b.test.js", "test/c.test.js"] and .language == "node"' "the map is not what each test read"
+  # A whole build that left built out had mapdue() count from a commit a later change can move.
+  mapis ".commit == \"$(git -C "$R" rev-parse HEAD)\" and .built == .commit" "the build did not record built as its commit"
   maprun 'echo "// more" >> src/a.js'
   [ "$(cat "$STUB/got")" = test/a.test.js ] || fail "a change to src/a.js did not run test/a.test.js alone: $(cat "$STUB/got")"
   [ "$(cat "$T/$CASE/list")" = '{"mode":"changed","files":1,"by":"map","age":0}' ] || fail "the test line does not say the map chose: $(cat "$T/$CASE/list")"
@@ -139,6 +141,23 @@ t_testmapdue() {
   # What setup says the map's run may cost: the last whole-suite run's seconds, added up over its files.
   mkdir -p "$ST" && echo '{"time": "t", "how": "full", "sha": "s", "files": {"a": {"sec": 40.4}, "b": {"sec": 2}}}' > "$ST/suiteruns.jsonl" || fail "the suite run"
   mapeng mapcost && [ "$(cat "$T/$CASE/eng.out")" = 'It takes about 42s or more: the last whole-suite run took 42s.' ] || fail "the cost is not the last whole run's: $(cat "$T/$CASE/eng.out")"
+}
+
+# Bug it catches: mapdue() counted the age from commit, so a map whose commit is at HEAD but whose last whole build
+# (built) is 201 commits behind was never due. It counts from built: 201 behind is due, 10 behind is not, and a built
+# not in the history is due. The 210 commits are made in one fast-import, not one git commit each.
+t_testmapduebuilt() {
+  local b201 b10 i
+  nodemain
+  for ((i = 1; i <= 210; i++)); do printf 'commit %s\ncommitter u <u@example.com> 1700000000 +0000\ndata 1\nu\n' "$(git -C "$R" symbolic-ref HEAD)"
+    [ "$i" -gt 1 ] || printf 'from %s\n' "$(git -C "$R" rev-parse HEAD)"; printf '\n'; done | git -C "$R" fast-import --quiet || fail "the commits"
+  nodemap; b201=$(git -C "$R" rev-parse HEAD~201) && b10=$(git -C "$R" rev-parse HEAD~10) || fail "the built commits"
+  jq --arg b "$b201" '.built = $b' "$R/.conveyor/test-map.json" > "$T/$CASE/m" && mv "$T/$CASE/m" "$R/.conveyor/test-map.json" || fail "the map"
+  mapeng 'mapdue "$R"' && [ "$(cat "$T/$CASE/eng.out")" = 'it is 201 commits old (test.mapAge: 200)' ] || fail "a map built 201 commits ago is not due: $(cat "$T/$CASE/eng.out")"
+  jq --arg b "$b10" '.built = $b' "$R/.conveyor/test-map.json" > "$T/$CASE/m" && mv "$T/$CASE/m" "$R/.conveyor/test-map.json" || fail "the map"
+  ! mapeng 'mapdue "$R"' || fail "a map built 10 commits ago is due: $(cat "$T/$CASE/eng.out")"
+  jq '.built = "0000000000000000000000000000000000000000"' "$R/.conveyor/test-map.json" > "$T/$CASE/m" && mv "$T/$CASE/m" "$R/.conveyor/test-map.json" || fail "the map"
+  mapeng 'mapdue "$R"' && [ "$(cat "$T/$CASE/eng.out")" = 'its commit is not in the history' ] || fail "a map built on no known commit is not due: $(cat "$T/$CASE/eng.out")"
 }
 
 # Bug it catches: a Python project got no map. coverage.py runs the suite once with dynamic contexts (a test function
@@ -402,6 +421,8 @@ t_testmaprefreshkeep() {
     maprefresh "$R"' && grep -qF 'test map: made again' "$T/$CASE/eng.out" || fail "the refresh made no map: $(cat "$T/$CASE/eng.out")"
   mapis '.tests == ["test/a.test.js", "test/b.test.js"] and .notMapped == [{file: "test/c.test.js", why: "it failed"}]' \
     "the refresh dropped the file not mapped, or kept one that is no test file now or that it mapped"
+  # A refresh is a whole build too: one that left built out kept mapdue() counting from the old map's age.
+  mapis '.built == .commit' "the refresh did not record built as its commit"
 }
 
 # Bug it catches (#1348): a refresh whose save (mapwrite()) failed said the whole run's coverage mapped no test file,
