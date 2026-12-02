@@ -98,3 +98,25 @@ t_needsdecideanswer() {
   jq -e 'last | .answeredAt == null and (.question | contains("Which index?")) and .options == ["1. a", "2. b"]' <<<"$(ndrows "$ND7")" > /dev/null \
     || fail "$ND7's second decision was not put to the owner: $(ndrows "$ND7") $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches: with auto on and no Foreman, a card that asked the owner a decision waited for good, or auto picked an
+# answer for it that the owner must give. One run of the loop's job (needsjob(), whose needsauto() runs `auto decide`)
+# decides ND7, whose option 2 is recommended: logged under "## Decisions", answered in the ledger, and sent to the card
+# with `decide` (its answer file holds 2). ND8, with no recommended option, and n9, whose recommended option the pack's
+# auto.reserved holds ("delete"), are each listed once under "## Waiting for the owner", left open, and given no answer;
+# a second run of the job lists them no second time.
+t_needsdecideauto() {
+  local n9=c20261201T101000-main-9 w
+  setup '[]'; ndinit
+  ndcard "$n9" 9 2026-12-01T10:10:00Z 'Drop the old table?' 'delete it (Recommended)' 'keep it'
+  naauto on; najob; najob
+  w=$(awk '/^## Waiting for the owner$/ { on = 1; next } on' "$AUTOLOG")
+  awk '/^## Decisions$/ { on = 1 } /^## Waiting for the owner$/ { on = 0 } on' "$AUTOLOG" | grep -q "^### [0-9][0-9]:[0-9][0-9] ask-$ND7: " \
+    && [ "$(ndrows "$ND7" | jq -r 'last.answer')" = '2. people' ] && [ "$(cat "$T/$CASE/cards/$ND7.decided" 2>&1)" = 2 ] \
+    || fail "auto did not decide ask-$ND7 with its recommended option, log it and send it to the card: $(ndrows "$ND7") $(cat "$AUTOLOG") $(cat "$T/$CASE/run.out")"
+  [ "$(grep -c "^- ask-$ND8: .*(no recommended option)$" <<<"$w")" = 1 ] && [ "$(grep -c "^- ask-$n9: .*(reserved: delete)$" <<<"$w")" = 1 ] \
+    && [ "$(grep -c '^- ' <<<"$w")" = 2 ] || fail "ask-$ND8 and ask-$n9 are not each listed once for the owner: $(cat "$AUTOLOG")"
+  [ "$(ndrows "$ND8" | jq 'last.answeredAt')" = null ] && [ "$(ndrows "$n9" | jq 'last.answeredAt')" = null ] \
+    && [ ! -e "$T/$CASE/cards/$ND8.decided" ] && [ ! -e "$T/$CASE/cards/$n9.decided" ] \
+    || fail "auto answered a decision it must leave to the owner: $(ndrows "$ND8") $(ndrows "$n9") $(cat "$T/$CASE/run.out")"
+}
