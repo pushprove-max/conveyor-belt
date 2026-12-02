@@ -2352,7 +2352,8 @@ machine refuses, the sheet stays open with its answer.
 The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the kind comes from the entry's
 way of healing: Waits longer, Runs again, Text fixes itself, Extra work only or Docs or comment. When the entry names no way,
 Conveyor finds the way from the words of the judge's reason. The kind shows "not read" only when the entry names no way and no
-words of its reason match. An entry with no date shows "not read" for its days left and its age.
+words of its reason match. Older entries were filled once: the judge was asked for the way of each open self-heals entry
+that had none. An entry still shows "not read" when the judge gave it no clear way. An entry with no date shows "not read" for its days left and its age.
 
 ## Accounts
 

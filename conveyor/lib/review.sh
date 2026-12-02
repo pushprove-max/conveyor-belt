@@ -445,8 +445,8 @@ whatever you answer, so its line always ends with its `Cost to every card:`.
 '"$HARMRULE"'
 The reason of an ACCEPT or an OUTSIDE starts with that kind, `harm`, `self-heals`, `cleanup`, `already guarded` or
 `docs drift`, then a colon.
-After `self-heals`, name how the failure heals, then a colon: `wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that
-the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment). The reason then reads `self-heals: <heal>: <reason>`.
+After `self-heals`, name how the failure heals, then a colon: '"$HEALWAYS"'.
+The reason then reads `self-heals: <heal>: <reason>`.
 Answer with exactly one line for each finding, in order, and no other line:
 `F<n> ACCEPT: <harm | self-heals | cleanup | already guarded | docs drift>: <one-line reason>. Cost to every card: <any run, wait, retry or gate the fix would add to every card, or none>`
 `F<n> DECLINE: <kind>: <one-line reason>`

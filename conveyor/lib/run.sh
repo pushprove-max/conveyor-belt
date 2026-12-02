@@ -367,11 +367,11 @@ shutends() { # <card id> <step>
   elif [ "$q" = file ]; then echo "conveyor: card $1 has begun filing its follow-ups or the slices of its issue; it is left to finish" >&2; return 1; fi; echo "$n"
 }
 # run()'s cards in progress (running), set in run()'s own variables: its jobs less the push (pusher) and the other
-# jobs beside the cards, and the cards it took over (took). A push so leaves its builder slot free. runcards: the card
+# jobs beside the cards (the heal pass, HEALSREJUDGER, among them), and the cards it took over (took). A push so leaves its builder slot free. runcards: the card
 # ids of those it counts, one a line, from the same read of the jobs: one whose job ended, not yet reaped, is in neither.
 cardsrun() {
   local j p; j=$(jobs -rp); runcards=''; for p in "${!mine[@]}"; do { [[ -v took[$p] ]] || grep -qxF -- "$p" <<<"$j"; } && runcards+=${mine[$p]%% *}$'\n'; done
-  running=$(($(printf '%s' "$j" | grep -cvx -e "${pusher:-0}" -e "${tester:-0}" -e "${taker:-0}" -e "${muter:-0}" -e "${sorter:-0}" -e "${prober:-0}" -e "${merger:-0}" -e "${fixer:-0}" -e "${asker:-0}") + ${#took[@]}))
+  running=$(($(printf '%s' "$j" | grep -cvx -e "${pusher:-0}" -e "${tester:-0}" -e "${taker:-0}" -e "${muter:-0}" -e "${sorter:-0}" -e "${prober:-0}" -e "${merger:-0}" -e "${fixer:-0}" -e "${asker:-0}" -e "${HEALSREJUDGER:-0}") + ${#took[@]}))
 }
 # The wait that ends a turn, in run()'s own variables: until the turn's timer, one of the loop's cards (mine), the
 # push (pusher), the machine hold's look (prober, which runends() waits for) or the sort the pick waits for (sorter,
@@ -626,7 +626,7 @@ seatissues() { # <control record> <open issues, a json list>
   jq -r --slurpfile i <(printf '%s' "$2") '$i[0] as $i | .cards // {} | keys[] | select(tonumber | IN($i[].number))' <<<"$1" 2>/dev/null
 }
 turnask() {
-  fudepthcap; if declare -p took >/dev/null 2>&1; then healsparked "${#took[@]}"; else healsparked 0; fi; healsexpire; [ "$now" != running ] || healssweep # first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked()); an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
+  fudepthcap; if declare -p took >/dev/null 2>&1; then healsparked "${#took[@]}"; else healsparked 0; fi; healsrejudgeturn; healsexpire; [ "$now" != running ] || healssweep # first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked()); until its mark is written, the judge names the way of healing of each open self-heals entry that has none, in the background (healsrejudgeturn()); an entry of the self-heals list that nobody fixed or saw again leaves it at every turn, whether or not this turn can pick; while the loop runs with rules.docsweeps on, an area of the docs list with an open entry, no docs sweep card open and none filed in the last day (healssweptnow()) gets one, between releases
   # The open issues a pick reads, asked before the sample starts, so the sample reads them from ISSUES, never from GitHub under the records' lock.
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()

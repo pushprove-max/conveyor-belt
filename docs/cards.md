@@ -814,6 +814,11 @@ comment). The judge writes it after the kind, as `self-heals: wait: <reason>`. T
 it as `heal`. A new sighting of the finding changes it, but not while a batch card holds the entry. When the judge names no way, or a way that is not on this
 list, the entry has no `heal`. The finding still goes to the list.
 
+Older entries were filled once. The loop sends each open `self-heals` entry that has no `heal`, and whose reason names no
+way, to the judge, and writes the way the judge names as its `heal`. An entry that got a `heal` in the meantime keeps it.
+An entry that the judge gave no clear way keeps no `heal`. When the judge has answered each call, the loop does not do
+this again. When a call fails, the loop tries again one hour later, also after a restart.
+
 A finding whose Proof says that it was seen in real logs or records is `harm`, also when it heals itself. A finding
 with no kind is `harm`, so nothing is lost. An `already guarded` finding is `harm` when its reason names no
 `file:line`, or when that line is not in the code. A finding of a kind that the project always accepts is `harm`,

@@ -188,6 +188,15 @@ SELFHEALS=${STATE%/*}/selfheals.jsonl
 # `land-branch` card on that code could still write a parked finding) is not one: the fix runs again.
 # shellcheck disable=SC2034 # read by lib/heals.sh, which conveyor.sh sources beside this file
 HEALSPARKED=${STATE%/*}/selfheals.parked HEALSPARKEDAS=2
+# Its mark, a file holding the line 1: the one-time pass that asks the judge the way of healing (heal) of each open
+# self-heals entry that has none had every call answered (healsrejudge(), lib/healsrejudge.sh), so no turn runs it again.
+# HEALSHEALTRY: an empty file, touched when a pass failed; the pass does not run again within the hour after its time.
+# shellcheck disable=SC2034 # read by lib/healsrejudge.sh, which conveyor.sh sources beside this file
+HEALSHEALED=${STATE%/*}/selfheals.healed HEALSHEALTRY=${STATE%/*}/selfheals.healtry
+# The ways a self-heals finding heals, as the judge is told them (JUDGE, lib/review.sh; healsrejudge()).
+# shellcheck disable=SC2034 # read by lib/review.sh and lib/healsrejudge.sh
+HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that
+the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)'
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. Kept, not erased: the same
