@@ -9,20 +9,24 @@ import os
 import re
 
 from .acts import values
-from .facts import PackError, lastline, readtext
+from .facts import PackError, lastline, readjson, readtext
 from .jqv import (
     JqError,
     each,
     enc,
     g,
     group_by,
+    isnum,
+    jcmp,
     jin,
     jlen,
     sort_by,
     test,
+    tonumber,
     tostring,
     unique,
 )
+from .jqv import loads as jload
 from .testfiles import runnerfiles, testpaths, tracked
 
 LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
@@ -204,8 +208,62 @@ def sortpart(s):
     return r
 
 
-def healssnap(f):
-    """healssnap(): the selfheals part; None where the shell's jq stops."""
+def _harms(x):
+    """The keys (dropped, expired) of x's harm marks."""
+    return [k for k in ("dropped", "expired") if isinstance(x.get(k), dict) and x[k].get("why") == "harm"]
+
+
+def cardsended(ls):
+    """healscardsended (HEALSENDEDJQ, lib/healsharmbatch.sh): of the lines of one issue's cards, whether it has a card and each
+    of its cards a landed or closed line."""
+    gs = group_by(ls, lambda x: x.get("card"))
+    return len(gs) > 0 and all(any(jin(x.get("step"), ("landed", "closed")) for x in grp) for grp in gs)
+
+
+def healsended(f, es, cards, ended):
+    """healsended(): {<filed, as text>: True} of the harm marks of es (the dropped record's and the list's lines) whose
+    card has ended, in the card lines cards or the ended list's text ended; {} when no mark names a card."""
+    ids = unique([tostring(x[k]["filed"]) for x in es for k in _harms(x) if isnum(x[k].get("filed")) or isinstance(x[k].get("filed"), str)])
+    if not ids:
+        return {}
+    v = readjson(os.path.join(f.st, "testactions", "cards.json"))
+    try:
+        tc = {} if v is None else {x["id"]: x["card"] for x in each(g(v, "cards"), True)
+                                   if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("card"), str)}
+    except JqError:
+        tc = {}
+    cs = [tc[i] for i in ids if not test(i, "^[0-9]+$") and i in tc]
+    ls = []
+    for t in (ended or "").split("\n") + list(cards or ()):
+        try:
+            o = jload(t)
+        except ValueError:
+            continue
+        if isinstance(o, dict) and ((isnum(o.get("issue")) and tostring(o["issue"]) in ids) or (isinstance(o.get("card"), str) and o["card"] in cs)):
+            ls.append(o)
+
+    def done(i):
+        if test(i, "^[0-9]+$"):
+            n = tonumber(i)
+            return cardsended([x for x in ls if jcmp(x.get("issue"), n) == 0])
+        c = tc.get(i)
+        return c is not None and any(x.get("card") == c and jin(x.get("step"), ("landed", "closed")) for x in ls)
+    return {i: True for i in ids if done(i)}
+
+
+def harmends(es, en):
+    """healssnap's harmends: each harm mark of es with ended, whether en (healsended()) names its filed."""
+    out = []
+    for x in es:
+        for k in _harms(x):
+            x = {**x, k: {**x[k], "ended": en.get(tostring(x[k].get("filed"))) is True}}
+        out.append(x)
+    return out
+
+
+def healssnap(f, cards=(), ended=None):
+    """healssnap(): the selfheals part, with the card lines cards and the ended list's text ended (the snapshot's copy
+    of each) for whether each move up to harm's card has ended; None where the shell's jq stops."""
     sh = os.path.join(f.st, "selfheals.jsonl")
     try:
         m = areamap(f)
@@ -214,11 +272,12 @@ def healssnap(f):
         tm = None
     try:
         nm = healsnamed(tm)
-        o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(stream(sh))]
-        o = [{**x, "heal": healof(x)} for x in o]
+        es, xs = stream(sh), stream(os.path.join(f.st, "healsdropped.jsonl"))
+        en = healsended(f, xs + es, cards, ended)
+        o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
+        o = harmends([{**x, "heal": healof(x)} for x in o], en)
         do = [{**x, "heal": healof(x)} for x in _open(stream(os.path.join(f.st, "docsdrift.jsonl")))]
-        dropped = sort_by(stream(os.path.join(f.st, "healsdropped.jsonl")),
-                          lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1]
+        dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
         return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl")))}
     except JqError:

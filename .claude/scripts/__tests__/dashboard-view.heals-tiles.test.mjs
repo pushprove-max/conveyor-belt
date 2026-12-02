@@ -180,6 +180,25 @@ test('Self-heals tiles: Moved up to harm shows its entries in the rows, and the 
   assert.deepEqual(pressed(w), []);
 });
 
+// Bug (issue 2619): the harm tile counted and showed every move up to harm of the 30 days, also those whose card had
+// landed or closed (ended on the mark), so finished work looked open: 70 on the tile when 6 were open.
+test('Self-heals tiles: Moved up to harm leaves out a move whose card ended, which stays in the Dropped entries', () => {
+  const w = boot({ tab: 'selfheals' });
+  const d = data();
+  d.panels.declined.data.heals[0].entries = [];
+  d.panels.declined.data.heals[0].dropped = [{ ...DROPPED[0], dropped: { ...DROPPED[0].dropped, ended: false } },
+    entry('h00000000000d5', { time: iso(T0 - 12 * DAY), effect: 'self-heals', why: 'w', finding: '[P2] late.js:1 its card landed',
+      dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 814, ended: true } })];
+  deliver(w, d);
+  assert.equal(tile(w, 'harm').querySelector('.sh-tile-n').textContent, '1', 'the tile counts the open move up alone');
+  tile(w, 'harm').click();
+  assert.deepEqual(harmTitles(w), ['seen in the logs'], 'a click shows the one open move up, not the one whose card landed');
+  assert.equal(q(w, '.sh-showing').textContent, 'Showing 1 of 1');
+  q(w, '.sh-dropped-link').click();
+  assert.deepEqual(qa(w, '.sh-dropped > li .sh-row-title').map((t) => t.textContent), ['its card landed', 'seen in the logs'],
+    'the Dropped entries still show both, with the move whose card landed');
+});
+
 // Bug: the harm tile would show the expired entry or the move up to harm of 40 days ago, which it does not count, or
 // miss the entry a review listed again after its move (s3).
 test('Self-heals tiles: Moved up to harm shows the harm moves of the last 30 days alone', () => {

@@ -231,7 +231,9 @@ class Heals(unittest.TestCase):
         with .. is none, a line is given only for a file the map names; batched entries are left out, the newest
         first, and a list cut by a bad line is read up to it. Each entry of both lists has its way of healing as
         healof() (HEALOFJQ) gives it: a heal of the five ways wins, else the first way (in their order) its why
-        names, case aside, else null."""
+        names, case aside, else null. Issue 2619: each harm mark (dropped, or expired on a list entry) has ended as
+        healsended() gives it: an issue whose every card landed or closed in the card lines or the ended list, a
+        card of no GitHub issue (testactions/cards.json) whose card did; else false, with no filed too."""
         with tempfile.TemporaryDirectory() as st:
             cards = os.path.join(st, "cards")
             es = [{"time": "2026-11-10T01:00:00Z", "area": "area:core", "finding": "src/a.py:12 broke `x`", "heal": "docs", "why": "a retry"},
@@ -240,25 +242,38 @@ class Heals(unittest.TestCase):
                   {"time": "2026-11-10T03:00:00Z", "area": "area:docs", "finding": f"{cards}/c1/src/b.py:9 x", "why": ["wait"]},
                   {"time": "2026-11-10T04:00:00Z", "batched": "x", "finding": "src/a.py:1"},
                   {"time": "2026-11-10T05:00:00Z", "finding": "plain words hooks/x.ts here"},
-                  {"time": "2026-11-10T06:00:00Z", "finding": "../etc/passwd:1 or /etc/x.py:2"}, {"time": "2026-11-10T07:00:00Z", "finding": 42}]
+                  {"time": "2026-11-10T06:00:00Z", "finding": "../etc/passwd:1 or /etc/x.py:2"}, {"time": "2026-11-10T07:00:00Z", "finding": 42},
+                  {"time": "2026-11-10T08:00:00Z", "finding": "f", "expired": {"time": "x", "why": "harm", "filed": 100202}}]
             write(os.path.join(st, "selfheals.jsonl"), "".join(json.dumps(e) + "\n" for e in es) + "{bad\n" + json.dumps(es[0]) + "\n")
             write(os.path.join(st, "docsdrift.jsonl"), '{"time":"b","area":"d","why":"fix the guide later"}\n{"time":"a","area":"d"}\n7\n')
-            write(os.path.join(st, "healsdropped.jsonl"), '{"dropped":{"time":"a"}}\n{"dropped":{"time":"b"}}\n{}\n')
+            write(os.path.join(st, "healsdropped.jsonl"), '{"dropped":{"time":"a"}}\n{"dropped":{"time":"b"}}\n{}\n'
+                  '{"dropped":{"time":"c","why":"harm","filed":100201}}\n{"dropped":{"time":"d","why":"harm","filed":"t-1"}}\n'
+                  '{"dropped":{"time":"e","why":"harm"}}\n{"dropped":{"time":"f","why":"harm","filed":100203}}\n')
+            recs = [json.dumps({"card": "c1", "issue": 100201, "step": s}) for s in ("picked", "landed")] \
+                + ["{bad", json.dumps({"card": "c2", "issue": 100202, "step": "picked"}), json.dumps({"card": "ct1", "issue": None, "step": "closed"})]
+            ended = '{"card":"c3","issue":100203,"step":"closed"}\n'
+            write(os.path.join(st, "recs"), "".join(x + "\n" for x in recs))
+            write(os.path.join(st, "ended"), ended)
+            write(os.path.join(st, "testactions", "cards.json"), '{"cards":[{"id":"t-1","card":"ct1"},{"id":"t-2"}]}')
             write(os.path.join(st, "healssort.jsonl"), 'x\n{"time":"t","ended":"e","items":[{"moved":null},{"effect":"x","done":true,"moved":1},{}],'
                   '"judge":{"failed":"why"}}\n')
             env = {"SELFHEALS": f"{st}/selfheals.jsonl", "DOCSDRIFT": f"{st}/docsdrift.jsonl", "HEALSDROPPED": f"{st}/healsdropped.jsonl",
-                   "HEALSSORT": f"{st}/healssort.jsonl", "CARDS": cards, "AREAJQ": snapfix.quoted("lib/areas.sh", "AREAJQ"),
+                   "HEALSSORT": f"{st}/healssort.jsonl", "CARDS": cards, "TACARDS": f"{st}/testactions/cards.json",
+                   "HEALSENDEDJQ": snapfix.quoted("lib/healsharmbatch.sh", "HEALSENDEDJQ"), "AREAJQ": snapfix.quoted("lib/areas.sh", "AREAJQ"),
                    "HEALSPOSJQ": snapfix.quoted("lib/healspos.sh", "HEALSPOSJQ"), "HEALOFJQ": snapfix.quoted("lib/heals.sh", "HEALOFJQ"), "M": json.dumps(AREAMAP), "TM": json.dumps(TESTMAP)}
-            rc, out, err = bash('areamap() { echo "$M"; }; healsmap() { echo "$TM"; }\n' + shfn("healssnap") + "\nhealssnap", **env)
+            rc, out, err = bash(f'areamap() {{ echo "$M"; }}; healsmap() {{ echo "$TM"; }}; recs() {{ cat "{st}/recs"; }}; endedrecs() {{ cat "{st}/ended"; }}\n'
+                                + shfn("healsended") + "\n" + shfn("healssnap") + "\nhealssnap", **env)
             self.assertEqual(rc, 0, err)
             with mock.patch.object(heals, "areamap", lambda f: AREAMAP), mock.patch.object(heals, "healsmap", lambda f: TESTMAP):
-                got = heals.healssnap(F(st))
+                got = heals.healssnap(F(st), recs, ended)
         self.assertEqual(got, json.loads(out))
         self.assertEqual([(e["file"], e["line"], e["tests"]) for e in got["entries"]][-3:],
                          [("src/b.py", 9, []), ("src/c.py", None, []), ("src/a.py", 12, ["tests/test_a.py"])])
         self.assertEqual([e["heal"] for e in got["entries"]][-3:], [None, "again", "docs"])
         self.assertEqual([e["heal"] for e in got["docs"]["entries"]], ["wait", None])
         self.assertEqual(got["sorted"], {"time": "t", "ended": "e", "items": 2, "moved": 1, "failed": "why"})
+        self.assertEqual([[(x.get("dropped") or {}).get("ended") for x in got["dropped"]], got["entries"][0]["expired"]["ended"]],
+                         [[True, False, True, True, None, None, None], False])
 
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source

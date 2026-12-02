@@ -440,8 +440,8 @@ healssweepopen() { # <area> [<list>]
     if [[ $b =~ ^[0-9]+$ ]]; then
       # An issue whose every card has landed or closed in the card records or the ended list (endedrecs()) has ended,
       # though GitHub has it open: with Push on landing off until a push, or reopened after the archive run moved it.
-      if ! { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" 'map(objects | select(.issue == $n)) | group_by(.card)
-        | length > 0 and all(any(.step | IN("landed", "closed")))' >/dev/null 2>&1; then
+      if ! { endedrecs && stdb ask issue cards "$b"; } 2>/dev/null | jq -es --argjson n "$b" "$HEALSENDEDJQ"'map(objects | select(.issue == $n))
+        | healscardsended' >/dev/null 2>&1; then
         st=$(timeout 20 gh issue view "$b" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || st=''
         [ "$st" = true ] || return 0
       fi

@@ -15,6 +15,11 @@
 # filed a card (run() then takes one more turn, so a `run` picks it before it ends), else 1. The Board's batch
 # (`conveyor.sh heals batch`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSHARMED=-1000000
+# jq: healscardsended, of the lines of one issue's cards (the card records' and the ended list's), whether that issue
+# has ended: it has a card, and each of its cards has a landed or closed line (healssweepopen(), lib/heals.sh; the
+# snapshot's harm marks, healsended(), lib/snapshot.sh).
+# shellcheck disable=SC2034 # read by healssweepopen() (lib/heals.sh) and healsended() (lib/snapshot.sh)
+HEALSENDEDJQ='def healscardsended: group_by(.card) | length > 0 and all(any(.step | IN("landed", "closed")));'
 healsharmbatch() {
   [ -s "$SELFHEALS" ] && [ $((SECONDS - HEALSHARMED)) -ge 60 ] || return 1
   HEALSHARMED=$SECONDS

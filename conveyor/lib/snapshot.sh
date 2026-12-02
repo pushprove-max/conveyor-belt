@@ -233,7 +233,8 @@
 #   tests, the line it clusters by and the test files it pairs with (healspos(), lib/healspos.sh; null and []), and heal,
 #   its way of healing (healof, lib/heals.sh; null for none); areas, [{area (null for none), count}] of those lines, the
 #   most first; docs, the docs list (DOCSDRIFT) as {entries (each with its heal), areas} alike; dropped, the entries that expired off the list (HEALSDROPPED, healsexpire()), each as its line is, with
-#   dropped: {time, why}, the latest first; sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
+#   dropped: {time, why}, the latest first. Each harm mark of both (dropped or expired, why harm, with filed: the card
+#   that move up to harm filed) has ended: true when that card has ended, else false (healsended()); sorted, the last sort of the queued follow-ups (HEALSSORT): {time, ended, items (how many it
 #   sorted), moved (how many went to a list), failed (the judge's failure, when it failed)}, null when none ran.
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
@@ -809,18 +810,39 @@ ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {
 # (healsmap()) is read only while the list has a line.
 # heals.sh (HEALOFJQ; its healspos.sh: healsmap(), HEALSPOSJQ) only when not loaded yet: a second load resets its marks.
 declare -F healsbatch > /dev/null || . "$HERE/lib/heals.sh" || exit 1
+# The cards the moves up to harm filed that have ended, as {<filed, as text>: true}: of each harm mark (dropped on a
+# line of the dropped record, expired on a line of the self-heals list) its filed, an issue number that has ended
+# (healscardsended, lib/healsharmbatch.sh) or the id of a card with no GitHub issue (TACARDS) whose card has a landed or closed
+# line, both in the card records or the ended list (recs(), endedrecs(), lib/records.sh). The records are read once for
+# all the marks, and not at all when no mark names a card. A filed that has not ended is not in it.
+healsended() {
+  local ids tc='{}'
+  ids=$({ jq -c 'objects' "$HEALSDROPPED"; jq -c 'objects' "$SELFHEALS"; } 2>/dev/null | jq -cn '[inputs | (.dropped, .expired) | objects
+    | select(.why == "harm") | .filed | select(type == "number" or type == "string") | tostring] | unique') || ids='[]'
+  [ "$ids" != '[]' ] || { echo '{}'; return 0; }
+  [ ! -e "${TACARDS:-}" ] || tc=$(jq -c '[.cards[]? | objects | select((.id | type) == "string" and (.card | type) == "string") | {key: .id, value: .card}]
+    | from_entries' "$TACARDS" 2>/dev/null) || tc='{}'
+  { endedrecs; recs; } 2>/dev/null | jq -Rcn --argjson ids "$ids" --argjson tc "$tc" "$HEALSENDEDJQ"'
+    [$ids[] | select(test("^[0-9]+$") | not) | $tc[.] // empty] as $cs
+    | [inputs | fromjson? | objects | select(((.issue | numbers | tostring | IN($ids[])) // false) or ((.card | strings | IN($cs[])) // false))] as $l
+    | [$ids[] | select(if test("^[0-9]+$") then tonumber as $n | [$l[] | select(.issue == $n)] | healscardsended
+        else $tc[.] as $c | $c != null and any($l[]; .card == $c and (.step | IN("landed", "closed"))) end) | {key: ., value: true}] | from_entries'
+}
 healssnap() {
-  local m
+  local m en
   m=$(areamap 2> /dev/null) || m=null
+  en=$(healsended) || en='{}'
   jq -cn --slurpfile e <(jq -c 'objects' "$SELFHEALS" 2>/dev/null) --slurpfile d <(jq -c 'objects' "$DOCSDRIFT" 2>/dev/null) \
     --slurpfile x <(jq -c 'objects' "$HEALSDROPPED" 2>/dev/null) \
     --slurpfile s <({ tail -n 1 "$HEALSSORT" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) \
     --slurpfile tm <(if [ -s "$SELFHEALS" ]; then healsmap; else echo null; fi) \
-    --argjson m "$m" --arg c "${CARDS:-}" "$AREAJQ$HEALSPOSJQ$HEALOFJQ"'
+    --argjson m "$m" --arg c "${CARDS:-}" --argjson en "$en" "$AREAJQ$HEALSPOSJQ$HEALOFJQ"'
     def open: map(select(.batched == null)) | sort_by(.time) | reverse; def areas: group_by(.area) | map({area: .[0].area, count: length}) | sort_by(-.count);
+    def harmend($k): if (.[$k] | type) == "object" and .[$k].why == "harm" then .[$k].ended = ($en[.[$k].filed | tostring] == true) else . end;
+    def harmends: map(harmend("dropped") | harmend("expired"));
     $tm[0] as $tm | ($tm | healsnamed) as $named
-    | ($e | open | map(. + healspos($m; $c; $tm; $named) | .heal = healof)) as $o | ($d | open | map(.heal = healof)) as $do
-    | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse),
+    | ($e | open | map(. + healspos($m; $c; $tm; $named) | .heal = healof) | harmends) as $o | ($d | open | map(.heal = healof)) as $do
+    | {entries: $o, areas: ($o | areas), docs: {entries: $do, areas: ($do | areas)}, dropped: ($x | sort_by(.dropped.time // "") | reverse | harmends),
        sorted: ($s[0] // null | if . == null then null else {time, ended, items: ([.items[]? | select(.moved == null)] | length),
          moved: ([.items[]? | select((.effect // "harm") != "harm" and .done)] | length)} + (if .judge.failed then {failed: .judge.failed} else {} end) end)}'
 }

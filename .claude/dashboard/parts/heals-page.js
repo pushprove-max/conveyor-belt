@@ -129,11 +129,12 @@
   };
   // The moves up to harm of the last HARMED days: the dropped record's harm entries, and the entries (on the list, or
   // dropped again) whose expired mark is a move up to harm, as a review listed them again after it (each with that
-  // mark as its dropped record, to draw it the same way).
+  // mark as its dropped record, to draw it the same way). Only the moves whose card has not landed or closed (issue
+  // 2619: the snapshot's ended on the mark): a finished one stays in the Dropped list alone.
   const harmMark = (e) => [e.dropped, e.expired].find((x) => x && x.why === 'harm');
   const harmsOf = (m) => m.dropped.concat(m.lists.flatMap((x) => list(x.entries).filter(Boolean)))
     .map((e) => ({ e, mark: harmMark(e) }))
-    .filter(({ mark }) => mark && Date.parse(mark.time) >= m.now - HARMED * DAY)
+    .filter(({ mark }) => mark && mark.ended !== true && Date.parse(mark.time) >= m.now - HARMED * DAY)
     .map(({ e, mark }) => ({ ...e, dropped: mark }));
   const TILE_SAID = { seen: `seen again, last ${LATELY} days`, leaving: `leave in ${SOON} days`, harm: `moved up to harm, last ${HARMED} days` };
   // A dropped entry's key: its entry and its drop (never an entry key alone, so it is never a list row's key).

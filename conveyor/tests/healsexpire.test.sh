@@ -351,6 +351,30 @@ t_healsexpiresnap() {
     || fail "the snapshot does not give the expired entries, the latest first, apart from the list: $(jq -c '.selfheals' <<<"$out")"
 }
 
+# Issue 2619: each harm mark has ended, whether the card its move up to harm filed has landed or closed (in the card
+# records or the ended list), so the Board's harm tile counts open moves alone. Bug it catches: the marks had no ended,
+# and the tile counted 70 moves up when 64 of their cards had landed or closed. h-1's #100201 landed (true); h-2's
+# #100202 is only picked and h-3 filed none (false); h-4's card of no GitHub issue t-1 closed, and the list entry h-5's
+# #100203 closed in the ended list (true); h-6's mark is no move up (no ended).
+t_healssnapharmended() {
+  local got
+  setup '[]'; mkdir -p "$ST/archive" "$ST/testactions"
+  { hline h-1 F-1 '{"dropped": {"time": "2026-11-10T00:00:00Z", "why": "harm", "filed": 100201}}'
+    hline h-2 F-2 '{"dropped": {"time": "2026-11-11T00:00:00Z", "why": "harm", "filed": 100202}}'
+    hline h-3 F-3 '{"dropped": {"time": "2026-11-12T00:00:00Z", "why": "harm"}}'
+    hline h-4 F-4 '{"dropped": {"time": "2026-11-13T00:00:00Z", "why": "harm", "filed": "t-1"}}'
+    hline h-6 F-6 '{"dropped": {"time": "2026-11-09T00:00:00Z", "why": "expired"}}'; } > "$ST/healsdropped.jsonl"
+  hline h-5 F-5 '{"time": "2026-11-20T00:00:00Z", "expired": {"time": "2026-11-14T00:00:00Z", "why": "harm", "filed": 100203}}' > "$ST/selfheals.jsonl"
+  jq -cn '(["c100201", 100201, "picked"], ["c100201", 100201, "landed"], ["c100202", 100202, "picked"], ["ct1", null, "picked"], ["ct1", null, "closed"])
+    | {card: .[0], issue: .[1], step: .[2], time: "2026-11-15T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}' >> "$ST/cards.jsonl"
+  jq -cn '{card: "c100203", issue: 100203, step: "closed", time: "2026-11-15T00:00:00Z"}' > "$ST/archive/ended.jsonl"
+  jq -cn '{cards: [{id: "t-1", card: "ct1", time: "2026-11-13T00:00:00Z"}]}' > "$ST/testactions/cards.json"
+  fx_in '. "$SRC/lib/snapshot.sh" && healssnap'
+  got=$(jq -c '[.dropped[] | [.id, .dropped.ended]], [.entries[] | [.id, .expired.ended]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "$got" = $'[["h-4",true],["h-3",false],["h-2",false],["h-1",true],["h-6",null]]\n[["h-5",true]]' ] \
+    || fail "healssnap of harm marks filed #100201 (landed), #100202 (picked), none, t-1 (its card ct1 closed), #100203 (closed in the ended list) and an expired mark gave (exit $RC): $got"
+}
+
 # Two entries of one finding on the dropped record (two cards listed it before an entry was its finding; their ids tell
 # them apart): a finding that comes back takes one of them back, with its own id, and the other stays on the record.
 # Bug it catches: the finding took the last row, printed the first row's id and erased every row of the finding from the
