@@ -62,7 +62,9 @@
 # `that` clause after the denial hides it),
 # but a denial inside that clause does not (#84 and #78, review proof inputs, fail when `never` or `do not` in the
 # clause denies the risk; #104 and #108, review proof inputs, when an adverb or a subject before `do not` hides that it
-# is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it); a part after
+# is the clause's verb; #107, a review's proof input, when an adverb before the real denial hides it; #142, a review's
+# proof input, #143 and #144 when a subject longer than a pronoun or a determiner and one word may hold its own verb);
+# a part after
 # "and" that says something of its own risk is cut from a denial before it, also with a verb the rule does not list, a `that` clause or a phrase before the verb (#81, #82 and #86, review proof
 # inputs, fail when the join takes the part's own verb for part of a list), but after a phrase such as `during writes`, a
 # verb that benefitverb does not list keeps the issue held, as the rule cannot tell it from a noun (#118, a review's proof input, fails
@@ -190,7 +192,7 @@ benefitcases() {
   benefitquotecases
   benefitclausecases
 }
-# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108, 129, 130, 134 and 135).
+# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108, 129, 130, 134, 135 and 142-145).
 benefitclausecases() {
   cases+=(
     103 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause.'
@@ -207,6 +209,16 @@ benefitclausecases() {
     # claim stayed denied (134); a guard verb that is no helping verb (`stops`) read as part of the subject (135).
     134 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused worsens.'
     135 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache stops can recur.'
+    # Bug, a review's proof input (142): the subject check took `the worker runs` for a subject with no verb, so the
+    # main clause's `does not affect` counted as the clause's own denial and the issue went free. The rule cannot tell
+    # a noun from a verb, so a denial after a subject longer than a pronoun, or a determiner and one word, keeps it
+    # held (143, `it runs`; 144, `the local cache`).
+    142 held $'Speed up the cache.\n\nNo live case known. The security check that the worker runs does not affect cache behavior.'
+    143 held $'Speed up the cache.\n\nNo live case known. The security check that it runs does not affect cache behavior.'
+    144 held $'Fix the write order.\n\nNo live case known. Data loss on disks that the local cache does not flush worsens.'
+    # Bug, a review's proof input (145): `this` counted as a determiner before a noun, so `this triggers` read as a
+    # subject with no verb and the main clause's `will not affect` freed the issue. `this` can be the subject alone.
+    145 held $'Speed up the cache.\n\nNo live case known. The security check that this triggers will not affect cache behavior.'
   )
 }
 # The cases of quotes and code spans, added to benefitcases' list.
