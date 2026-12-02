@@ -162,9 +162,11 @@ def mapboard(f):
     try:
         s = mapstate(f, m)
         t = tw = ""
+        own = False  # a map the project keeps itself (mapboard() in lib/testmap.sh)
         if s["state"] != "off":
             if m != "":
-                tw = f"the pack's test.map names a map the project keeps itself ({m}): Conveyor does not make it"
+                own = True
+                tw =f"the pack's test.map names a map the project keeps itself ({m}): Conveyor does not make it"
             else:
                 t, tw = maptool(maplang(f.main), f.main)
         if s["state"] == "failed" and m == "":
@@ -182,7 +184,7 @@ def mapboard(f):
                  "notMapped": [{"file": g(x, "file"), "why": g(x, "why")} for x in each(g(m0, "notMapped"), optional=True)]}
             for k in ("made", "seconds", "updated"):
                 s[k] = s[k] if s[k] is not None and s[k] is not False else None
-        return {**s, "tool": t or None, "toolWhy": tw or None, "suiteSec": suitesec(f), "build": b}
+        return {**s, "tool": t or None, "toolWhy": tw or None, "own": own, "suiteSec": suitesec(f), "build": b}
     except (Bad, JqError):
         return None
 

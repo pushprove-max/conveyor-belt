@@ -107,6 +107,7 @@ tn_take() { local fd=$1; TN=; read -r -t 5 -u "$fd" TN; exec {fd}<&-; } # <fd>: 
 tn_get() { TN=; [ -r "$TNR$1" ] || return 1; IFS= read -r TN < "$TNR$1" || [ -n "$TN" ]; } # <path>: its first line in TN
 tn_env() { TN=${!1-}; [ -n "$TN" ] || TN=${TN_SENV[$1]-}; } # <name>: its value, else the one in Claude Code's settings
 tn_join() { local IFS=$'\x1f'; TN=$*; TN=${TN//$'\x1f'/, }; } # <text>...: joined with ", " in TN
+tn_count() { if [ "$1" = 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; } # <n> <words for one> <words for more>: "1 script", "2 scripts"
 tn_tilde() { if [[ $1 == "$HOME"/* ]]; then printf '%s/%s' \~ "${1#"$HOME"/}"; else printf %s "$1"; fi; } # <path>
 tn_qpath() { # <path>: as tn_tilde, quoted for a shell command (a space, a quote), in TN
   if [[ $1 == "$HOME"/* ]]; then printf -v TN '%s/%q' \~ "${1#"$HOME"/}"; else printf -v TN %q "$1"; fi
@@ -208,8 +209,8 @@ tn_pyhooks() {
   mapfile -t py < <(timeout 3 python3 -I -S -c "$TN_PYSTD" "${!seen[@]}" 2> /dev/null)
   [ ${#py[@]} -gt 0 ] || { tn_fine $id shared "$t" 'each one needs site-packages'; return; }
   for p in "${py[@]}"; do shown+=("$(tn_tilde "$p")"); done; tn_join "${shown[@]}"
-  tn_item $id shared python "$t" medium "${#py[@]} hooks" \
-    "${#py[@]} Claude Code hooks start Python without -S, and they import nothing from site-packages: $TN." \
+  tn_item $id shared python "$t" medium "$(tn_count ${#py[@]} hook hooks)" \
+    "$(tn_count ${#py[@]} 'Claude Code hook starts Python without -S and imports' 'Claude Code hooks start Python without -S and import') nothing from site-packages: $TN." \
     'With -S, Python does not scan site-packages at start. Each hook call starts faster.' \
     'A hook that later imports a package from site-packages fails with -S. Remove -S from that hook if you add such an import.' \
     false '' true \
@@ -235,7 +236,7 @@ tn_shellhooks() {
   [ ${#f[@]} -gt 0 ] || { tn_fine $id shared "$t" 'no shell hook'; return; }
   mapfile -t hit < <(awk -v re='(^|[^[:alnum:]_./$-])(date|uname|perl)([[:space:]);|&`]|$)' \
     '/^[[:space:]]*#/ { next } $0 ~ re { print FILENAME; nextfile }' "${f[@]}" 2> /dev/null)
-  [ ${#hit[@]} -gt 0 ] || { tn_fine $id shared "$t" "${#f[@]} scripts, no fork"; return; }
+  [ ${#hit[@]} -gt 0 ] || { tn_fine $id shared "$t" "$(tn_count ${#f[@]} script scripts), no fork"; return; }
   for p in "${hit[@]}"; do
     shown+=("$(tn_tilde "$p")"); [ -z "${other[$p]-}" ] || viash+=("$(tn_tilde "$p")")
   done
@@ -245,8 +246,8 @@ tn_shellhooks() {
     fix=" In the hooks block of $(tn_tilde "$TN_SET"), change the command of each hook that runs $TN through sh, dash or zsh: put the full path of a bash of version 5 or later in place of that shell (\`<path> --version\` shows its version). That shell does not read the first line of the script, and a bare \`bash\` can find an older bash first."
   fi
   tn_join "${shown[@]}"
-  tn_item $id shared shell "$t" low "${#hit[@]} scripts" \
-    "${#hit[@]} Claude Code hook scripts start date, uname or perl: $TN." \
+  tn_item $id shared shell "$t" low "$(tn_count ${#hit[@]} script scripts)" \
+    "$(tn_count ${#hit[@]} 'Claude Code hook script starts' 'Claude Code hook scripts start') date, uname or perl: $TN." \
     'Bash 5 gives these values with no new process ($EPOCHSECONDS, $EPOCHREALTIME, printf %(...)T, $OSTYPE). Each hook call gets faster.' \
     'A script that must also run under an older shell (sh, or Bash 3.2 on macOS) loses these values. Keep the old command in such a script.' \
     false '' true \
@@ -258,10 +259,10 @@ tn_mcp() {
     IFS=$'\t' read -r n c <<< "$l"
     [[ ${c##*/} != npx && ${c##*/} != uvx ]] || slow+=("$n")
   done
-  [ ${#slow[@]} -gt 0 ] || { tn_fine $id shared "$t" "${#TN_MCP[@]} servers, none through npx or uvx"; return; }
+  [ ${#slow[@]} -gt 0 ] || { tn_fine $id shared "$t" "$(tn_count ${#TN_MCP[@]} server servers), none through npx or uvx"; return; }
   tn_join "${slow[@]}"
-  tn_item $id shared claude "$t" medium "${#slow[@]} servers" \
-    "${#slow[@]} global MCP servers start through npx or uvx at each session: $TN." \
+  tn_item $id shared claude "$t" medium "$(tn_count ${#slow[@]} server servers)" \
+    "$(tn_count ${#slow[@]} 'global MCP server starts' 'global MCP servers start') through npx or uvx at each session: $TN." \
     'An installed copy starts at once, with no package lookup first. Sessions start faster and these servers work with no network.' \
     'The installed copy does not update itself. Update it yourself when you want a newer version.' false '' true \
     "For each of these servers in $(tn_tilde "$TN_CJ"), install its package once (\`npm install -g <package>\`, or \`uv tool install <package>\`), then set its command to the installed program and remove the npx or uvx arguments: $TN."

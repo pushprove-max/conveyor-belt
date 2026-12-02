@@ -4,13 +4,13 @@
 // was one project only. They now show a choice of project and no project's data; a pick there sets the same filter as
 // Show in the machine head. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { clone, boot, deliver, next, full, iso, T0, panel, expand, pickProject, tabBtn, cases, order, act, settle, ruled, STORE, TA } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, next, full, iso, T0, panel, expand, pickProject, tabBtn, cases, order, act, settle, ruled, TA } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const REPOS = ['sample', 'widgetshop'];
 const choice = (w, id) => panel(w, id).querySelector('[data-act="pick-project"]');
 const shown = (w) => w.document.querySelector('#machine-head [data-act="project"]').value;
-// The Rules tab's first panel, Presets, holds its choice (pickFirst() in parts/app-tabs.js); Rules says where it is.
+// The Rules tab's first panel, Presets: each panel of one project holds the choice (pickBlock() in parts/app-tabs.js).
 const RULES_CHOICE = 'rules-presets';
 
 // Two projects on the host: each part that holds one project at a time carries widgetshop under others.
@@ -51,10 +51,13 @@ test('Show at All projects after one project: Overview, Rules, Tests and Benchma
   pickProject(w, '');
   const url = w.location.href;
   assert.equal(shown(w), '', `Show says every project (${url})`);
+  // Issue 2641: each tab names what it holds; Tests and Benchmarks said "settings", the Rules tab's word.
+  const SAID = { bench: "Benchmarks holds one project's benchmark runs", tests: "Tests holds one project's test files",
+    rules: "Rules holds one project's settings", overview: "Overview holds one project's issues and controls" };
   for (const [tab, id] of [['bench', 'bench'], ['tests', 'tests'], ['rules', RULES_CHOICE], ['overview', 'board-loop']]) {
     tabBtn(w, tab).click();
     assert.ok(choice(w, id), `${tab}: the project choice (${url})`);
-    assert.match(panel(w, id).textContent, /holds one project's settings/, `${tab}: it says it holds one project`);
+    assert.equal(panel(w, id).querySelector('.state-title').textContent, SAID[tab], `${tab}: it says what one project's panels hold`);
     onlyChoice(w, tab);
   }
   assert.equal(panel(w, 'board').querySelector('.panel-title').textContent, 'Held and queued issues', 'Overview: the heading names no project');
@@ -154,15 +157,13 @@ test('Rules: a change answered after Show went to All projects leaves the choice
 
 test('Tests: a setting saved and answered after Show went to All projects leaves the choice alone', async () => {
   const w = boot({ tab: 'tests' });
-  const d = two();
-  d.panels.tests.data.tests.settings.slowIssues = false;
-  deliver(w, d);
+  deliver(w, two());
   pickProject(w, 'sample');
-  const sec = TA.sp(w).querySelector('.tests-limits');
-  const field = act(sec, 'slow-issues-field');
-  field.value = 'true'; field.dispatchEvent(new w.Event('change'));
+  const sec = TA.sp(w).querySelector('.tests-history');
+  const field = act(sec, 'history-start-field');
+  field.value = '2026-11-21T00:00:00Z'; field.dispatchEvent(new w.Event('input'));
   const open = slowReply(w);
-  act(sec, 'slow-issues-save').click();
+  act(sec, 'history-start-save').click();
   assert.equal(w.posts.length, 1, 'the save is out');
   pickProject(w, '');
   open();
@@ -170,19 +171,20 @@ test('Tests: a setting saved and answered after Show went to All projects leaves
   onlyChoice(w, 'tests');
 });
 
-// Bug (E2): the choice sat in the first panel of the tab even when the saved layout hid it, so no choice showed.
-test('A panel hidden in the layout does not hold the choice: the next panel shown does, and a hiding made later moves it', () => {
-  const w = boot({ store: { [STORE]: JSON.stringify({ tabs: { overview: { hidden: ['board-loop'] } } }) } });
+// Issue 2641: only the first such panel of a tab had the project buttons (Held and queued issues, Push and tests and the
+// others said "Pick a project to see this panel" with none), and each placeholder showed the green check of a state
+// that is fine. Each one now has a button for each project and the neutral info icon.
+test('Every panel of one project at a time has the project buttons and the neutral icon, not the green check', () => {
+  const w = boot();
   deliver(w, two());
-  assert.equal(panel(w, 'board-loop').hidden, true, 'the saved layout hides Pause and stop');
-  assert.ok(choice(w, 'board'), 'the choice is in Held and queued issues, the first such panel shown');
-  assert.equal(choice(w, 'board-loop'), null, 'and not in the hidden Pause and stop');
-  const box = w.document.getElementById('show-board-loop');
-  box.checked = true; box.dispatchEvent(new w.Event('change'));
-  assert.ok(choice(w, 'board-loop'), 'Pause and stop shown again holds it');
-  assert.equal(choice(w, 'board'), null, 'and Held and queued issues no longer does');
-  box.checked = false; box.dispatchEvent(new w.Event('change'));
-  assert.ok(choice(w, 'board'), 'Pause and stop hidden again: the choice moves back');
+  for (const id of ONE) {
+    const body = expand(w, id).querySelector('.panel-body');
+    assert.deepEqual(Array.from(body.querySelectorAll('[data-act="pick-project"]'), (b) => b.dataset.project), REPOS, `${id}: a button for each project`);
+    assert.ok(body.querySelector('.state.state-pick'), `${id}: the choice is its own state (${body.innerHTML.slice(0, 160)})`);
+    assert.equal(body.querySelector('.state .ico path').getAttribute('d'), 'M12 3a9 9 0 100 18 9 9 0 000-18zM12 11v5M12 8h.01', `${id}: the info icon, not the check mark`);
+  }
+  panel(w, 'board-push').querySelector('[data-project="widgetshop"]').click();
+  assert.equal(shown(w), 'widgetshop', 'a button of a panel after the first sets Show too');
 });
 
 // Bug (E5): the live feed sends a changed part at a time, Benchmarks' own before the machine part that lists the projects.

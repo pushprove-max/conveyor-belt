@@ -419,8 +419,9 @@ cursor goes to the heading of that group.
 
 Pause and stop, Held and queued issues, All open issues, Push and tests and Queue forecast on Overview, and the Rules,
 Tests and Benchmarks tabs, hold one project at a time. With **Show** at **All projects**, each of these panels shows
-no project's data. It says that it holds one project's settings. The first such panel of the tab that is not hidden
-lists a button for each project; the others say where that choice is. A button sets **Show** to that project, the
+no project's data. It says what the tab holds for one project: issues and controls on Overview, settings on Rules,
+test files on Tests and benchmark runs on Benchmarks. Each of these panels lists a button for each project. A button
+sets **Show** to that project, the
 same as picking it in the machine bar. **Projects and Foremen** on Rules lists every project's rows, so it stays as it
 is.
 
@@ -1722,6 +1723,7 @@ make the map now. Before you click, the part names the coverage tool and the tim
 build runs your whole suite once on the build machine, on a test slot. While it runs, a bar shows how many test files
 have run, and **Stop** ends the build. When the build ends, the part shows its result. The Board refuses the button to
 a member. When the map is off, when `test.map` names a map that your project keeps itself, or when your language has no coverage tool, the part tells you and shows no button.
+A map that your project keeps itself shows as "Project-maintained map", with how many source files and test files it maps.
 
 When a made map is behind main, the part also shows **Update the test map**, before **Build the test map**. This is
 also true after a failed run that kept the map. An
@@ -2086,8 +2088,7 @@ settings are saved:
   `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
   `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
   ([configuration.md](configuration.md#which-tests-a-card-runs)).
-- **Test limits**: the files slow on purpose, and "Take a file off card runs" when the pack has it. They are saved in
-  the pack file.
+- **Test limits**: the files slow on purpose. They are saved in the pack file.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).
 - **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, 00 to 23 on the build machine's clock, saved in
   the pack file as `test.survey` and `test.surveyHour`. The survey is off by default: pick Weekly or Monthly and

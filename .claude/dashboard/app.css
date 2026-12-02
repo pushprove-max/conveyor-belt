@@ -199,6 +199,7 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 
 .btn { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; padding: var(--sp-1) var(--sp-3); font-size: var(--fs-sm); font-weight: 600;
   background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer;
+  text-decoration: none;  /* a link drawn as a button (Account, User Guide) is not underlined, as its button neighbours */
   transition: transform var(--motion) var(--ease), opacity var(--motion) var(--ease); }
 .btn:hover { transform: translateY(-1px); }
 .btn:active { transform: scale(.97); }
@@ -405,6 +406,7 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .state { display: grid; justify-items: center; gap: var(--sp-1); padding: var(--sp-4) var(--sp-2); text-align: center; }
 .state .ico { width: 28px; height: 28px; color: var(--ok); }
 .state-error .ico { color: var(--bad); }
+.state-pick .ico { color: var(--muted); }  /* the project choice: nothing is fine or wrong, so no green check */
 .project-pick { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); margin-top: var(--sp-2); }
 .state-title { font-weight: 700; }
 .state-detail { font-size: var(--fs-sm); color: var(--muted); overflow-wrap: anywhere; }

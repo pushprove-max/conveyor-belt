@@ -34,6 +34,18 @@ test('Test map: the part shows made, not made yet, off, failed and no tool, at t
   assert.match(part(w).textContent, /No test map can be made: coverage\.py \(the coverage command\) is not installed\./);
 });
 
+// Bug it guards (issue 2641): a map the project keeps itself (own, from mapboard()) said "Made — 12 source files ..."
+// and then "No test map can be made: ... Conveyor does not make it", two lines that say opposite things.
+test('Test map: a map the project keeps itself is named Project-maintained and is not said to be impossible', () => {
+  const w = boot({ tab: 'tests' });
+  const why = "the pack's test.map names a map the project keeps itself (test/map.json): Conveyor does not make it";
+  deliver(w, withMap({ state: 'made', sources: 12, tests: 5, made: null, seconds: null, updated: null, notMapped: [], tool: null, toolWhy: why, own: true, suiteSec: null, build: null }));
+  assert.equal(stateOf(w), 'Project-maintained map 12 source files and 5 test files mapped.');
+  assert.doesNotMatch(part(w).textContent, /No test map can be made/, `the part: ${part(w).textContent}`);
+  assert.match(part(w).textContent, /The pack's test\.map names a map the project keeps itself \(test\/map\.json\): Conveyor does not make it\./);
+  assert.equal(act(part(w), 'map-build'), null, 'no Build of a map the project keeps');
+});
+
 // Bug it guards (#327): a map made with a test file it could not map (it failed under coverage, or runs only under
 // another runner) showed as fully made, with no word of which file was left out or why. The state line counts them;
 // a folded list names each with its reason and says the map does not use them; a map with none shows no list.

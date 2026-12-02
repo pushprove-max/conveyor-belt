@@ -303,8 +303,10 @@ const PANELS = [
     rename: (d) => { d.panels.tests.data.tests.settings.files['conveyor/tests/e2e.test.sh'].slowOnPurpose += RENAMED; },
     renamed: (body) => [[body.querySelector('[data-limit="purpose"] li'), `conveyor/tests/e2e.test.sh: runs the whole loop${RENAMED}`]],
     parts: (row) => [row.querySelector(':scope > .rules-key > .board-label')],
-    churn: (d) => { const s = d.panels.tests.data.tests.settings; delete s.slowIssues; s.box = { on: true }; },
-    gone: ['limit:off-card-runs'], came: ['limit:box'] },
+    // The hard box is its one row a snapshot can drop (issue 2641 took out Take a file off card runs): none comes.
+    base: (d) => { d.panels.tests.data.tests.settings.box = { on: true }; },
+    churn: (d) => { delete d.panels.tests.data.tests.settings.box; },
+    gone: ['limit:box'], came: [] },
   // #1939, the Self-heals page (parts/heals-page.js): an entry's row by its key, an area card by its area, a tile by
   // its name and a Docs row by its key. An entry row's title is its open button (its level and its finding). Bug it
   // catches: each refresh drew the whole page anew, so it flashed, and the row or the tile the owner was on lost the

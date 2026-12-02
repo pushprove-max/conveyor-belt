@@ -41,7 +41,7 @@ t_testmapbuild() {
   tmbfree || fail "the build kept the test slot after it ended"
   # The Tests page's part: the made map with when and how long, the tool, and the build's record.
   mapeng 'mapboard "$R"' && jq -e '.state == "made" and .sources == 3 and .tests == 3 and .age == 0 and (.made | type) == "string"
-    and (.seconds | type) == "number" and .tool == "V8 coverage" and .toolWhy == null and .build.state == "made"' "$T/$CASE/eng.out" > /dev/null \
+    and (.seconds | type) == "number" and .tool == "V8 coverage" and .toolWhy == null and .own == false and .build.state == "made"' "$T/$CASE/eng.out" > /dev/null \
     || fail "the Test map part does not say the map is made, with the tool and the build: $(cat "$T/$CASE/eng.out")"
   out=$(loop snapshot | jq -c '[.testMap.state, .testMap.build.state]') && [ "$out" = '["made","made"]' ] || fail "the snapshot does not carry the Test map part: $out"
   # A record that says running whose runner is gone (the machine restarted), or whose pid now names another process
@@ -91,7 +91,8 @@ t_testmapbuildoff() {
 t_testmapbuildkept() {
   local out
   nodemain; tune '.test.map = "test/map.json"'
-  mapeng 'mapboard "$R"' && jq -e '.tool == null and (.toolWhy | test("keeps itself \\(test/map.json\\)"))' "$T/$CASE/eng.out" > /dev/null \
+  # own: the Board names the map as the project's (issue 2641: it said Made, then "No test map can be made").
+  mapeng 'mapboard "$R"' && jq -e '.tool == null and .own == true and (.toolWhy | test("keeps itself \\(test/map.json\\)"))' "$T/$CASE/eng.out" > /dev/null \
     || fail "the Test map part offers a build of a map the project keeps: $(cat "$T/$CASE/eng.out")"
   out=$(loop testmap build 2>&1); [ $? = 2 ] && [[ $out == *'keeps itself (test/map.json)'* ]] || fail "a build of a map the project keeps was not refused: $out"
 }

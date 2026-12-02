@@ -8,10 +8,12 @@ const test = cases(import.meta.url);
 const { tp, sp, setSaid } = TA;
 const sec = (w) => sp(w).querySelector('.tests-limits');
 const lim = (w, k) => sec(w).querySelector(`[data-limit="${k}"]`);
-const shown = (w, a) => !act(sec(w), a).hidden;
-const type = (w, a, v) => { const f = act(sec(w), a); f.value = v; f.dispatchEvent(new w.Event(f.tagName === 'SELECT' ? 'change' : 'input')); };
-// A snapshot whose pack sets "Take a file off card runs" (slowIssues) to <on>, taken at <now>.
-const issues = (on = false, now = T0) => { const d = full(now); d.panels.tests.data.tests.settings.slowIssues = on; return d; };
+// The Test history section and its one row with a Save, "Test history starts at": <v> typed in its field.
+const hist = (w) => sp(w).querySelector('.tests-history');
+const hrow = (w) => hist(w).querySelector('[data-limit="history-start"]');
+const shown = (w, a) => !act(hist(w), a).hidden;
+const put = (w, v) => { const f = act(hist(w), 'history-start-field'); f.value = v; f.dispatchEvent(new w.Event('input')); };
+const START = '2026-11-22T06:30:00Z';
 
 // Issue 346. Bug: the machine room is removed, so no card waits for the load, yet a snapshot that still carries the
 // machine's load drew a Load limit row whose Save sends an action the build machine refuses.
@@ -25,26 +27,26 @@ test('Tests: no Load limit row, even from a snapshot that still carries the mach
   assert.doesNotMatch(sec(w).textContent, /Load limit|load now/);
 });
 
-// Bugs (each row's Save works alike; the Load limit's case, removed with it by issue 346, is here on the one row left
-// with a Save, Take a file off card runs): a value picked was sent before Save, a new snapshot lost it, and a refusal
-// from the build machine lost the value picked.
-test('Tests: Take a file off card runs picked sends nothing until Save, a new snapshot keeps it, and a refusal keeps it unsaved', async () => {
+// Bugs (each row's Save works alike; the Load limit's case, removed with it by issue 346, was on Take a file off card
+// runs, removed by issue 2641, and is here on Test history starts at): a value typed was sent before Save, a new
+// snapshot lost it, and a refusal from the build machine lost the value typed.
+test('Tests: a value typed sends nothing until Save, a new snapshot keeps it, and a refusal keeps it unsaved', async () => {
   const w = boot({ tab: 'tests' });
-  deliver(w, issues());
-  assert.ok(!shown(w, 'slow-issues-save'), 'nothing to save before a change');
-  type(w, 'slow-issues-field', 'true');
-  assert.ok(shown(w, 'slow-issues-save') && lim(w, 'off-card-runs').textContent.includes('Unsaved'), 'picked: Unsaved, with Save');
-  next(w, issues());
-  assert.deepEqual(w.posts, [], 'picking sent nothing');
-  assert.equal(act(sec(w), 'slow-issues-field').value, 'true', 'a new snapshot keeps the value picked');
+  deliver(w, full());
+  assert.ok(!shown(w, 'history-start-save'), 'nothing to save before a change');
+  put(w, START);
+  assert.ok(shown(w, 'history-start-save') && hrow(w).textContent.includes('Unsaved'), 'typed: Unsaved, with Save');
+  next(w, full());
+  assert.deepEqual(w.posts, [], 'typing sent nothing');
+  assert.equal(act(hist(w), 'history-start-field').value, START, 'a new snapshot keeps the value typed');
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: the pack does not read') };
-  act(sec(w), 'slow-issues-save').click();
+  act(hist(w), 'history-start-save').click();
   await settle();
   // Issue 1430: the whole request, so a Save sent with another action or for another project fails here.
-  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'test-settings', args: ['slow-issues', 'true'], repo: 'sample' }]);
-  assert.match(lim(w, 'off-card-runs').querySelector('.rules-refused').textContent, /Not saved: conveyor: the pack does not read/);
-  assert.equal(act(sec(w), 'slow-issues-field').value, 'true', 'refused: the value picked stays');
-  assert.ok(shown(w, 'slow-issues-save'), 'and still unsaved');
+  assert.deepEqual(w.posts.map((p) => p.body), [{ action: 'test-settings', args: ['history-start', START], repo: 'sample' }]);
+  assert.match(hrow(w).querySelector('.rules-refused').textContent, /Not saved: conveyor: the pack does not read/);
+  assert.equal(act(hist(w), 'history-start-field').value, START, 'refused: the value typed stays');
+  assert.ok(shown(w, 'history-start-save'), 'and still unsaved');
 });
 
 // Bug it guards: the answer's headers came but the connection dropped during its body, so r.text() rejected; that
@@ -52,16 +54,16 @@ test('Tests: Take a file off card runs picked sends nothing until Save, a new sn
 // And: the 200 had come, so the build machine saved the value, but the Save said "Not saved".
 test('Tests: a Save whose 200 breaks off during the body is saved and lets the next Save send', async () => {
   const w = boot({ tab: 'tests' });
-  deliver(w, issues());
-  type(w, 'slow-issues-field', 'true');
+  deliver(w, full());
+  put(w, START);
   w.reply = { ok: true, status: 200, text: () => Promise.reject(new TypeError('network error')) };
-  act(sec(w), 'slow-issues-save').click();
+  act(hist(w), 'history-start-save').click();
   await settle();
-  assert.equal(lim(w, 'off-card-runs').querySelector('.rules-refused'), null, 'a 200 is no refusal, though its text was lost');
-  assert.ok(!shown(w, 'slow-issues-save'), 'the value is saved: nothing left to save');
-  type(w, 'slow-issues-field', 'false');
+  assert.equal(hrow(w).querySelector('.rules-refused'), null, 'a 200 is no refusal, though its text was lost');
+  assert.ok(!shown(w, 'history-start-save'), 'the value is saved: nothing left to save');
+  put(w, '2026-11-23T00:00:00Z');
   w.reply = { ok: true, status: 200, text: () => Promise.resolve('saved') };
-  act(sec(w), 'slow-issues-save').click();
+  act(hist(w), 'history-start-save').click();
   await settle();
   assert.equal(w.posts.length, 2, 'the second Save is sent, not held as busy');
 });
@@ -97,7 +99,7 @@ test('Test settings: its own panel holds Test actions, Test limits and Auto-file
   assert.equal(sp(w).querySelectorAll('.rules-row .tests-where').length, 0, 'no row says where it saves');
   assert.match(sp(w).querySelector('[data-limit="purpose"]').textContent, /conveyor\/tests\/e2e\.test\.sh: runs the whole loop/);
   // The Tests panel keeps none of them, nor their controls.
-  for (const s of ['.tests-settings', '.tests-actions', '.tests-limits', '.tests-auto', '[data-act="tmodel-cli"]', '[data-act="slow-issues-field"]', '[data-act="auto-on"]']) {
+  for (const s of ['.tests-settings', '.tests-actions', '.tests-limits', '.tests-auto', '[data-act="tmodel-cli"]', '[data-act="history-start-field"]', '[data-act="auto-on"]']) {
     assert.equal(tp(w).querySelector(s), null, `${s} is not in the Tests panel`);
   }
   // A control of the panel says what it did in the panel's own note.
@@ -137,25 +139,28 @@ test('Tests: Test limits names the pack file, its row of the files slow on purpo
   assert.equal(act(sec(w), 'budget-field'), null);
 });
 
-// #457's hard box and "take a file off card runs" are shown only when the snapshot names them: a row for a setting the
-// engine does not have would save nothing.
-test('Tests: the #457 rows show when the snapshot names them and not when it does not', async () => {
+// #457's hard box is shown only when the snapshot names it: a row for a setting the engine does not have would say
+// nothing true. Bug (issue 2641): "Take a file off card runs" (the pack's slowIssues) showed an On / Off toggle whose
+// own words said it has no effect, On or Off; a snapshot that names it, either way, now draws no such row.
+test('Tests: the #457 hard box shows when the snapshot names it; Take a file off card runs never shows', () => {
   const w = boot({ tab: 'tests' });
   const d = full();
-  delete d.panels.tests.data.tests.settings.slowIssues;
+  delete d.panels.tests.data.tests.settings.box;
+  d.panels.tests.data.tests.settings.slowIssues = true;
   deliver(w, d);
   assert.equal(lim(w, 'box'), null);
-  assert.equal(lim(w, 'off-card-runs'), null);
   const named = full();
   named.panels.tests.data.tests.settings.box = { on: true };
   next(w, named);
   assert.match(lim(w, 'box').textContent, /Hard box for each test file.*On/);
-  assert.match(lim(w, 'off-card-runs').textContent, /^Take a file off card runs/);
-  assert.equal(act(sec(w), 'slow-issues-field').value, 'false');
-  type(w, 'slow-issues-field', 'true');
-  act(sec(w), 'slow-issues-save').click();
-  await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'test-settings', args: ['slow-issues', 'true'], repo: 'sample' }]);
+  for (const on of [true, false]) {
+    const s = full();
+    s.panels.tests.data.tests.settings.slowIssues = on;
+    next(w, s);
+    assert.equal(lim(w, 'off-card-runs'), null, `slowIssues ${on}: no row`);
+    assert.equal(act(sp(w), 'slow-issues-field'), null, `slowIssues ${on}: no toggle`);
+    assert.doesNotMatch(sp(w).textContent, /Take a file off card runs/, `slowIssues ${on}: Test settings does not name it`);
+  }
 });
 
 // Issue 1338. Bug it catches: the Test settings did not show the test history's start, or a change to it was not sent
@@ -163,7 +168,7 @@ test('Tests: the #457 rows show when the snapshot names them and not when it doe
 // setting sat under the Test limits heading, which says the pack file, when it saves to the control record.
 test('Tests: "Test history starts at" shows the start in force, and a change posts it to test-settings history-start', async () => {
   const w = boot({ tab: 'tests' });
-  const d = issues();
+  const d = full();
   d.panels.tests.data.tests.settings.historyStart = '2026-11-21T00:00:00Z';
   deliver(w, d);
   const hs = () => sp(w).querySelector('.tests-history');

@@ -210,21 +210,17 @@
   // it shows pickBlock in place of its data.
   const holdsOne = (mod) => !mod.projects;
   const needsPick = (mod) => holdsOne(mod) && !projectOnly() && repoNames().length > 1;
-  // The project choice: the first such panel of its tab that the layout shows names the tab and has a button for each
-  // project (the same filter as the machine head's Show); each other one says where the choice is. A hidden panel
-  // does not count, so the choice is never in a panel the owner hid (change() draws the panels again after a layout change).
-  function pickFirst(mod) {
-    const l = app.layouts[tabOf(mod.id)];
-    return l.order.find((id) => !l.hidden.includes(id) && holdsOne(modules.get(id))) === mod.id;
-  }
+  // What a tab's panels of one project at a time hold, as the project choice names it; 'data' for a tab not named here.
+  const PICK_WHAT = { overview: 'issues and controls', rules: 'settings', tests: 'test files', bench: 'benchmark runs' };
   // What pickBlock(mod) draws, as one string: '' when the panel shows its data. A panel builds the choice again only when
   // this changes, so a snapshot that keeps the project list leaves the buttons, and the focus on one, as they were; a
   // change to it draws a panel whose own part did not change (a project joined or left).
-  const pickKey = (mod) => (needsPick(mod) ? JSON.stringify([pickFirst(mod), repoNames()]) : '');
+  const pickKey = (mod) => (needsPick(mod) ? JSON.stringify(repoNames()) : '');
+  // The project choice: each such panel names what its tab holds and has a button for each project (the same filter as
+  // the machine head's Show). Its icon is the neutral info mark, not the check mark of a state that is fine.
   function pickBlock(mod) {
-    const first = pickFirst(mod);
-    if (!first) return stateBlock('empty', 'Pick a project to see this panel', 'The choice is at the top of this tab.');
-    const el = stateBlock('empty', `${TABS.find((x) => x[0] === tabOf(mod.id))[1]} holds one project's settings`, 'Pick a project to see them.'), row = h('div', 'project-pick');
+    const t = tabOf(mod.id);
+    const el = stateBlock('pick', `${TABS.find((x) => x[0] === t)[1]} holds one project's ${PICK_WHAT[t] || 'data'}`, 'Pick a project to see them.'), row = h('div', 'project-pick');
     row.setAttribute('role', 'group'); row.setAttribute('aria-label', 'Pick a project');
     repoNames().forEach((r) => {
       const b = h('button', 'btn btn-quiet', r);
@@ -529,7 +525,7 @@
   function unread(text, raw) { return tip(h('p', 'warn-note', text), details(raw)); }
   function stateBlock(kind, title, detail) {
     const el = h('div', `state state-${kind}`);
-    el.append(icon(kind === 'error' ? 'bad' : 'ok'), h('p', 'state-title', title));
+    el.append(icon(kind === 'error' ? 'bad' : kind === 'pick' ? 'info' : 'ok'), h('p', 'state-title', title));
     if (detail) el.append(h('p', 'state-detail', detail));
     return el;
   }

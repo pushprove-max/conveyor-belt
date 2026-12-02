@@ -146,13 +146,13 @@ test('a new Tests part draws no collapsed Test settings; opened, it shows that p
   const data = full();
   deliver(w, data);
   const p = panel(w, 'tests-settings'), body = p.querySelector('.panel-body');
-  const field = () => body.querySelector('[data-act="slow-issues-field"]').value;
-  assert.equal(field(), 'false', 'Take a file off card runs is off in the first part');
+  const field = () => body.querySelector('[data-act="history-start-field"]').value;
+  assert.equal(field(), '', 'Test history starts at is empty in the first part');
   p.querySelector('.tool.collapse').click();
   const changed = clone(data);  // a new part, as the feed sends: the Tests panel takes it and draws both panels
-  changed.panels.tests.data.tests.settings.slowIssues = true;
+  changed.panels.tests.data.tests.settings.historyStart = '2026-11-21T00:00:00Z';
   next(w, changed);
-  assert.equal(field(), 'false', 'the hidden Test settings is not drawn: its field keeps the first part');
+  assert.equal(field(), '', 'the hidden Test settings is not drawn: its field keeps the first part');
   expand(w, 'tests-settings');
-  assert.equal(field(), 'true', 'opened, Test settings shows the new part');
+  assert.equal(field(), '2026-11-21T00:00:00Z', 'opened, Test settings shows the new part');
 });

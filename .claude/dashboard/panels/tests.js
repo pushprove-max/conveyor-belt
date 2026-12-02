@@ -85,8 +85,7 @@
 // the file; disabled on a runner; a button of the row, primary, when the judge's newest verdict is split), Keep a case off,
 // Close its issue as done and Mark as slow on purpose (it asks for the reason).
 // Test settings, Test limits. Its rows save to the pack file (this project): the files slow on purpose (a
-// list), and, only when the snapshot names them, the hard box of each test file (settings.box: {on}) and "Take a
-// file off card runs" (settings.slowIssues, #457). "Test history starts at" (settings.historyStart) saves to the control
+// list), and, only when the snapshot names it, the hard box of each test file (settings.box: {on}). "Test history starts at" (settings.historyStart) saves to the control
 // record; the table, the failures and the Fix failures and Fix the waiting drafts count only what is on or after it.
 // Every value is typed or picked first: the row says Unsaved, with Save and Cancel, as on the Rules tab, and only Save
 // sends it: POST control {action: test-settings, args, repo}
@@ -199,12 +198,11 @@
   const settings = () => obj(tests() && tests().settings) || {};
   const own = (file) => obj(obj(settings().files) && settings().files[file]) || {};
   const rules = () => obj(tests() && tests().rules) || {};
-  // A setting's key: slowIssues, mark:<file> (the project's); dk is the key with the project, so a value typed for
+  // A setting's key: historyStart, mark:<file> (the project's); dk is the key with the project, so a value typed for
   // one project is never sent for another.
   const dk = (key) => `${S.d.repo}|${key}`;
   function inForce(key) {
     const s = settings();
-    if (key === 'slowIssues') return s.slowIssues === true ? 'true' : 'false';
     if (key === 'historyStart') return typeof s.historyStart === 'string' ? s.historyStart : '';
     if (key === 'survey' || key === 'surveyHour') { const v = obj(s.survey) || {}; return String((key === 'survey' ? v.on : v.hour) ?? ''); }
     // Auto-file: rules-on (the switch), guard:<guard>, rule:<setting>:<rule name>.

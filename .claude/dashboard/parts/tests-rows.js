@@ -557,14 +557,10 @@
       return ul;
     };
     el.append(row('purpose', 'Files slow on purpose', 'The CPU test rules file no issue about these files. Mark a file in its row, under More.', null, items((v) => (typeof v.slowOnPurpose === 'string' ? v.slowOnPurpose : null), (r) => r)));
-    // #457's rows, only when the snapshot names them.
+    // #457's row, only when the snapshot names it. The pack's slowIssues has no effect now, so it has no row (issue 2641):
+    // an On / Off toggle that changes nothing.
     const box = obj(s.box);
     if (box) el.append(row('box', 'Hard box for each test file', 'A test file gets no more CPU or memory than its test slot. The engine sets this. You cannot change it.', null, h('span', 'board-value', box.on === false ? 'Off' : 'On')));
-    if (typeof s.slowIssues === 'boolean') {
-      el.append(row('off-card-runs', 'Take a file off card runs', 'This setting has no effect now, On or Off. The Auto-file rules file the issues about test files.', null,
-        ...setting('slowIssues', { act: 'slow-issues', label: 'Take a file off card runs', choices: [['true', 'On'], ['false', 'Off']],
-          check: () => null, send: (v) => control(['slow-issues', v]), said: (v) => `Take a file off card runs is now ${v === 'true' ? 'On' : 'Off'}` })));
-    }
     return el;
   }
   // Test history: "Test history starts at", the control record's testsFrom, which the snapshot gives as
@@ -610,7 +606,8 @@
     } else if (S.mapSent) {
       line.append(progress('Test map: starting'), h('span', null, ` Starting: ${SENDING}`));
     } else if (m.state === 'made') {
-      line.append(S.ctx.chip('Made', 'ok'), madeSaid(m));
+      // A map the project keeps itself (own) is not one Conveyor made: "Made" beside "Conveyor does not make it" said both.
+      line.append(S.ctx.chip(m.own === true ? 'Project-maintained map' : 'Made', 'ok'), madeSaid(m));
     } else if (m.state === 'off') {
       line.append(S.ctx.chip('Off', 'quiet'), ' The pack\'s test.map is "off": a card\'s tests are found by name. To turn it on, remove test.map from the pack, then build the map here or run setup.');
     } else if (m.state === 'failed') {
@@ -667,6 +664,8 @@
         ctl.append(h('span', 'board-from', `Runs the whole suite once with ${m.tool}. ${num(m.suiteSec) === null
           ? 'No whole-suite run is recorded: it takes about as long as the whole suite, or more.'
           : `The last whole-suite run took ${mmss(m.suiteSec)}: it takes about that long, or more.`} Admins only.`));
+      } else if (m.own === true) {
+        ctl.append(h('span', 'board-from', `${S.ctx.cap(m.toolWhy || 'the project keeps this map itself: Conveyor does not make it')}.`));
       } else {
         ctl.append(h('span', 'board-from', `No test map can be made: ${m.toolWhy || 'no coverage tool'}.`));
       }

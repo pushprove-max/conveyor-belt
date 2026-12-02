@@ -85,12 +85,13 @@
     return WAYS.has(e.heal) ? e.heal : null;
   };
   // An area label as a card names it: its group (the part before a slash, else the whole name) and its name, the
-  // label's prefix ("area:") cut off.
+  // label's prefix ("area:") cut off. areaHead draws them as a heading, the group only when it is not the name again.
   const areaOf = (a) => {
     if (typeof a !== 'string' || !a) return { group: 'No area', name: 'No area' };
     const n = a.replace(/^[^:/]*:/, ''), i = n.indexOf('/');
     return i > 0 ? { group: S.ctx.cap(n.slice(0, i)), name: n.slice(i + 1) } : { group: S.ctx.cap(n), name: n };
   };
+  const areaHead = (place) => [...(place.group.toLowerCase() === place.name.toLowerCase() ? [] : [h('span', 'sh-group', place.group)]), h('strong', null, place.name)];
   // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time. A
   // Real bug (kind harm) stays: it never expires (healsexpiry(), conveyor/lib/heals.sh), so it has no days left.
   function entryOf(e, x, now) {
@@ -332,7 +333,7 @@
     const card = h('article', 'sh-area'), place = areaOf(a.area);
     card.dataset.area = a.area || '';
     const top = h('div', 'sh-area-top'), name = h('div', 'sh-area-name');
-    name.append(h('span', 'sh-group', place.group), h('strong', null, place.name));
+    name.append(...areaHead(place));
     if (many) name.append(S.ctx.tag(a.repo));
     top.append(name, h('span', 'sh-area-n'));
     const review = h('button', 'btn sh-area-batch', 'Review batch');
@@ -647,8 +648,7 @@
     ctx.list(box.lastChild, areasOf(m.docs), (a) => `${m.many}|${a.repo}|${a.area || ''}`, (a) => {
       const place = areaOf(a.area), sec = h('div', 'sh-docs-area'), head = h('p', 'sh-docs-head');
       sec.dataset.area = a.area || '';
-      head.append(h('span', 'sh-group', place.group), h('strong', null, place.name), h('span', 'sh-area-n'));
-      if (m.many) head.append(S.ctx.tag(a.repo));
+      head.append(...areaHead(place), h('span', 'sh-area-n'), ...(m.many ? [S.ctx.tag(a.repo)] : []));
       const sweep = h('button', 'btn sh-docs-sweep', 'File docs sweep card');
       sweep.type = 'button'; sweep.dataset.act = 'heals-docs';
       sweep.addEventListener('click', () => openSheet('docs', a.repo, a.area, areaRows(S.m.docs, a.repo, a.area).sort((x, y) => y.time - x.time).map((r) => r.key)));

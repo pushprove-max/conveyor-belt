@@ -372,7 +372,8 @@ test('Setup: with every project shown, the setup of the project left in ?repo= d
   deliver(w, d);
   assert.ok(!shown(w), 'on 3D View no setup is drawn');
   key(w, w.document.activeElement, '3');
-  assert.deepEqual(Array.from(w.document.querySelectorAll('#grid [data-act="pick-project"]'), (b) => b.dataset.project), ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
+  // Each panel of one project has the choice (issue 2641): the projects it names, once each.
+  assert.deepEqual([...new Set(Array.from(w.document.querySelectorAll('#grid [data-act="pick-project"]'), (b) => b.dataset.project))], ['sample', 'widgetshop'], 'the Rules tab shows the project choice');
   assert.ok(!shown(w), 'no setup opens over the choice');
   pickProject(w, 'widgetshop');
   assert.ok(shown(w), 'picked, widgetshop\'s setup opens');
