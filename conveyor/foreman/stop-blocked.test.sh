@@ -375,7 +375,10 @@ t_pushline() {
 local WAKE=$'Conveyor: alpha: push blocked\nalpha: push blocked: typecheck-web failed after #12; it will not pass on a retry; its fix card c20261125T022929-alpha-0 is blocked'
 fixture pushline '{}'
 local line='Push blocked: typecheck-web failed after #12; cleared by c20261125T022929-alpha-0.' r out
-for r in "$line" 'Push went through: typecheck-web passes on apps/web/x.test.ts.'; do
+# The third is the line the procedures give when the push went on with its pre-push hook skipped: a stop that
+# refused it would leave the Foreman only the line that says the check passed.
+for r in "$line" 'Push went through: typecheck-web passes on apps/web/x.test.ts.' \
+  'Push went through: the pre-push hook was skipped, as its failing tests passed alone.'; do
   out=$(stop "$(say "$r")"); [ -z "$out" ] || fail "wake [$WAKE], reply [$r]: the stop was refused: $out"
 done
 for r in "$line"$'\nCard #14 landed and #15 is still running.' "$line"$'\nWorking.' "$line"$'\n'"$line" 'Push blocked: typecheck-web failed after #12. Card #14 landed; cleared by c20261125T022929-alpha-0.'; do

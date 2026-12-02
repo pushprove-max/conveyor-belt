@@ -206,6 +206,17 @@ filed "gh issue create --title x --body 'Benefit: a row.' --title y 2>/dev/null 
 nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
 nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title&>/dev/null -b\"\$(cat good.md)\""
 filed "gh issue create --title x --body 'Benefit: a row.' --title y>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+# Bug caught: dw_word kept a redirect with a second operator joined to its target (`</dev/null>`) as one redirect, so the
+# `/dev/null` Bash takes for the `>` target was read as the title, and the `-b` word gh takes for the title passed the
+# body checks: inline and as a cat body.
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title</dev/null> /dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+nodonewhen "gh issue create --title x --body 'Benefit: a row.' --title</dev/null> /dev/null -b\"\$(cat good.md)\""
+nobenefit "gh issue create --title x --body 'Details.' --title</dev/null> /dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+# Bug caught: the cases above give the real body a `Benefit:` line, so a benefit check that read the `-b` word gh takes
+# for the title (inline_bodies without owned) still passed them. Here only that word has one (`--title -b...` with no
+# redirect: filing-escape.test.sh).
+nobenefit "gh issue create --title x --body 'Details.' --title 2>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
+nobenefit "gh issue create --title x --body 'Details.' --title>/dev/null -b\$'Benefit: a row.\\n## Done when\\n- The row shows.'"
 # Bug caught (review E2): dw_bodies took a quoted body option word (`'-bText'`) for text, though Bash takes its quotes
 # out and gh files it as the last body; such a word is refused by name. One that is the value of an option is text.
 oddbody "gh issue create --title x --body \$'Benefit: a row.\n## Done when\n- The row shows.' '-bBenefit: a row.'" "'-bBenefit: a row.'"

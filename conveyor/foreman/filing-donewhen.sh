@@ -93,16 +93,17 @@ owned() {
 # dw_word <text> <word>: sets DW_WORD to the first word of the text, as the word walks of owned and dw_bodies read it:
 # filing_part's word pattern (<word>), or the first character when it matches none. That pattern does not end a word at
 # an unquoted `<`, `>` or `&>`, but Bash does: `--title>/dev/null` is the word `--title` and a redirect, so the word
-# ends there. A word that is a redirect itself (dw_redir: `2>x`, `>x<y`) is kept whole, and so is a `<(`/`>(` process
-# substitution joined to the word (`a<(cmd)`), which Bash keeps in it.
+# ends there. The target of a redirect (dw_redir: `2>x`) ends there too: `</dev/null>` is `</dev/null` and a `>` whose
+# target is the next word. A `<(`/`>(` process substitution joined to the word (`a<(cmd)`) is kept, as Bash keeps it.
 dw_word() {
-  local b="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\<>&]|[^[:space:]'\"\\\\\$<>&])+)" p r rc
+  local b="((\\\$'([^'\\\\]|\\\\.)*'|'[^']*'|\"([^\"\\\\]|\\\\.)*\"|\\\\.|\\\$[^'\"[:space:]\\\\<>&]|[^[:space:]'\"\\\\\$<>&])+)" o='' r rc
   if [[ $1 =~ ^${2} ]]; then DW_WORD=${BASH_REMATCH[0]}; else DW_WORD=${1:0:1}; return 0; fi
   rc=0; dw_redir "$DW_WORD" || rc=$?
-  [ "$rc" = 1 ] || return 0
-  [[ $DW_WORD =~ ^${b} ]] || return 0
-  p=${BASH_REMATCH[0]} r=${DW_WORD:${#BASH_REMATCH[0]}}
-  [[ $r == '&>'* || $r == [\<\>]* ]] && [[ $r != [\<\>]'('* ]] && DW_WORD=$p
+  # o: the redirect operator before its target (dw_redir's DW_TGT); none for a word that is no redirect.
+  [ "$rc" != 2 ] || return 0; [ "$rc" != 0 ] || o=${DW_WORD:0:${#DW_WORD}-${#DW_TGT}}
+  [[ ${DW_WORD:${#o}} =~ ^${b} ]] || return 0
+  r=${DW_WORD:${#o}+${#BASH_REMATCH[0]}}
+  [[ $r == '&>'* || $r == [\<\>]* ]] && [[ $r != [\<\>]'('* ]] && DW_WORD=$o${BASH_REMATCH[0]}
   return 0
 }
 # otherfd <option>: 0 when the option word a body reader found (inline_bodies, dw_bodies) is the `<<<` here-string of
@@ -160,7 +161,8 @@ here_end() {
 }
 # dw_redir <word>: 0 when the word, as the word walks of owned and dw_bodies cut it, is a Bash redirect with its target
 # (`2>/dev/null`, `>>x`, `2>&1`, `&>x`, `{fd}<x`, `<<EOF`), 2 when it is a redirect operator whose target is the next
-# word (`2>`, `>`), 1 when it is no redirect (`<(cmd)` is a process substitution, an argument).
+# word (`2>`, `>`), 1 when it is no redirect (`<(cmd)` is a process substitution, an argument). On 0, DW_TGT is the target.
+DW_TGT=''
 dw_redir() {
   local t
   [[ $1 =~ ^([0-9]+|\{[A-Za-z_][A-Za-z0-9_]*\})?([<>&].*)$ ]] || return 1
@@ -173,7 +175,7 @@ dw_redir() {
     '>'* | '<'*) t=${t:1} ;;
     *) return 1 ;;
   esac
-  [ -n "$t" ] || return 2
+  DW_TGT=$t; [ -n "$t" ] || return 2
 }
 # dw_catend <quote> <text after>: 0 when a `$(cat <file>)` body word of cv (filing_part) ends at its `)`: the quote
 # that opens it (<quote>, `"` or none) closes right there, and a blank, `;`, `&`, `|` or the text end follows, so no

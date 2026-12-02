@@ -221,6 +221,12 @@ t_state_stop_over() {
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
   jq -e '.decision == "block" and (.reason | contains("\"  after #12 lands.\": #12 is no longer open"))' <<<"$out" >/dev/null \
     || fail "state.md item [10:06 ET: ... / (indented) after #12 lands], snapshot of 10:10 ET with open [7], did not refuse the stop for #12: $out"
+  # Bug: a newer item whose time does not read kept the older item's time for its continuation, so #13, above the
+  # snapshot's top and perhaps filed after it, was named "no longer open" under it.
+  printf '%s\n' '- 2026-11-27 10:06 ET: OWED: check its readers' '  after #12 lands.' '- OWED: tell the readers' '  after #13 lands.' > "$FD/state.md"
+  out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state)
+  ! grep -qF '#13 is no longer open' <<<"$out" \
+    || fail "state.md items [10:06 ET: ... / (indented) after #12 lands / (no time) ... / (indented) after #13 lands], snapshot of 10:10 ET with open [7], named #13: $out"
   rm "$FD/conveyor-snapshot-alpha.json" "$FD/conveyor-snapshot-beta.json"
   echo '- 2026-11-27 10:00 ET: OWED after #7 lands: tell its readers.' > "$FD/state.md"
   out=$(echo '{"stop_hook_active": false}' | bash "$SRC/stop.sh" state); [ -z "$out" ] || fail "state.md line [after #7 lands] was judged with no snapshot to read: $out"
