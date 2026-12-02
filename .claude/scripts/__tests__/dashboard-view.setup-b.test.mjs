@@ -155,17 +155,19 @@ function groups(w) {
 // #1887 D2. Bug it catches: the setup kept its own list of steps and rules (ONBOARD), apart from the Rules groups, so
 // its steps had other names and a rule sat in a step of another group (Approve visible changes in "What needs your
 // yes", Start in Landing). The steps are the Rules groups, in this order, each with rows of its group only.
+// The steps of such a project (a rule of each group the setup asks there): the groups of SETS in their order; Testing &
+// checks has no rule to ask here, so it is no step.
+const STEPS = ['1. Queue & intake', '2. Models & AI', '3. Belt & lanes', '4. Landing & push', '5. Spend & limits', '6. Automation & Foreman'];
 test('Setup B: the steps are the Rules groups in order, each drawing rows of its group only', async () => {
   const w = boot({ tab: 'rules' });
-  // With a rule of each group: Push on landing, Approve visible changes and Land as (Landing and push), a standing
-  // kind (Done without asking).
+  // With a rule of each group: Push on landing, Approve visible changes and Land as (Landing & push), a standing
+  // kind (Automation & Foreman).
   const d = snap(null), r = d.panels.rules.data;
   r.control = { ...r.control, rules: { ...r.control.rules, push: false, visible: false }, landAs: null, pushCheck: null };
   Object.assign(r, { standing: ['asked-fix'], pushCheck: true });
   deliver(w, d);
   const names = Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
-  assert.deepEqual(names, ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits', '5. Done without asking'],
-    'the steps of a project with no onboarded and a standing kind on');
+  assert.deepEqual(names, STEPS, 'the steps of a project with no onboarded and a standing kind on');
   const seen = [];
   for (let i = 0; i < names.length; i += 1) {
     seen.push([stepName(w), stepRows(w)]);
@@ -177,15 +179,15 @@ test('Setup B: the steps are the Rules groups in order, each drawing rows of its
     const out = rows.filter((k) => !of[name].includes(k));
     assert.ok(rows.length && !out.length, `the step ${name} draws rows of its group only; not in it: ${out.join(', ')}; the group: ${of[name].join(', ')}`);
   }
-  assert.ok(seen.find(([n]) => n === 'Landing and push')[1].includes('visible'), 'Approve visible changes is in Landing and push, its group');
-  assert.ok(seen.find(([n]) => n === 'Which issues to build')[1].includes('start'), 'Your issues start in is in Which issues to build, its group');
+  assert.ok(seen.find(([n]) => n === 'Landing & push')[1].includes('visible'), 'Approve visible changes is in Landing & push, its group');
+  assert.ok(seen.find(([n]) => n === 'Queue & intake')[1].includes('start'), 'Your issues start in is in Queue & intake, its group');
 });
 
 // #1887 D3. Bug it catches: a rule added to a Rules group (SETS of panels/rules.js) was not in that group's step: the
 // setup's own list did not name it, so it went to Other rules. The test adds a row, newrule, to the Models group.
 const NEW = "el.append(row('newrule', 'New rule', 'a rule in the Models group', seg('New rule', choice('On', 'newrule-on', 'New rule: on', true, () => send('rules', ['newrule=on'])))));";
 const IN_MODELS = { 'parts/rules-rows.js': (src) => src.replace('rulesPick(el, d, r);', `rulesPick(el, d, r); ${NEW}`)
-  .replace('return { rules, index, pickModels };', "SETS.find(([k]) => k === 'models')[3].push('newrule'); return { rules, index, pickModels };") };
+  .replace('return { rules, index, pickModels };', "SETS.find(([k]) => k === 'models')[3][0].push('newrule'); return { rules, index, pickModels };") };
 test('Setup B: a rule key added to a group of SETS shows in that group\'s step', async () => {
   const w = boot({ tab: 'rules', patch: IN_MODELS });
   deliver(w, snap(null));
@@ -196,7 +198,8 @@ test('Setup B: a rule key added to a group of SETS shows in that group\'s step',
     if (nx.textContent === 'Finish') break;
     nx.click(); await settle(); await settle();
   }
-  assert.ok(seen.Models && seen.Models.includes('newrule'), `newrule, added to the Models group, is in the Models step: ${JSON.stringify(seen)}`);
+  const models = seen['Models & AI'];
+  assert.ok(models && models.includes('newrule'), `newrule, added to the Models & AI group, is in the Models & AI step: ${JSON.stringify(seen)}`);
   assert.ok(!seen['Other rules'], `no Other rules step: ${JSON.stringify(seen)}`);
 });
 
@@ -212,8 +215,7 @@ test('Setup B: a row no group of SETS has is in a last step, Other rules', async
   Object.assign(r, { standing: ['asked-fix'], pushCheck: true });
   deliver(w, d);
   const names = Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent);
-  assert.deepEqual(names, ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits', '5. Done without asking', '6. Other rules'],
-    'the Rules groups in order, then Other rules');
+  assert.deepEqual(names, STEPS.concat([`${STEPS.length + 1}. Other rules`]), 'the Rules groups in order, then Other rules');
   const seen = {};
   for (let i = 0; i < names.length; i += 1) {
     seen[stepName(w)] = stepRows(w);
@@ -230,7 +232,7 @@ test('Setup B: a row no group of SETS has is in a last step, Other rules', async
 });
 
 // #1887 D6. Bug it catches: with one rule not confirmed, Review opened a step that was not that rule's group, or left
-// the focus on its button. Your issues start in (start) is the rule left out: its group is Which issues to build,
+// the focus on its button. Your issues start in (start) is the rule left out: its group is Queue & intake,
 // where the setup's own list had it in Landing.
 test('Setup B: with onboarded listing each rule but one, the line reads "1 new rule to review." and Review opens that rule\'s step, the focus on the title', async () => {
   const all = boot({ tab: 'rules' });
@@ -245,7 +247,7 @@ test('Setup B: with onboarded listing each rule but one, the line reads "1 new r
   assert.equal(open.textContent, 'Review');
   open.click();
   assert.ok(shown(w), 'Review shows the setup');
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Which issues to build'], 'the one step, the group of start');
+  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Queue & intake'], 'the one step, the group of start');
   assert.deepEqual(stepRows(w), ['start']);
   assert.equal(w.document.activeElement, box(w).querySelector('.onboard-title'), 'Review: the focus is on the setup\'s title');
 });
@@ -539,18 +541,19 @@ test('Setup B: a preset gone from the list falls back to None; a project picked 
   assert.equal(buildWords(w).textContent, 'As in widgetshop: click a choice to change it', 'the rows come from the project, not Quick');
 });
 
-// sample's record with the values given (rules: its rules), the preset picked, and the setup moved on to Limits; the
-// changes sent before Limits dropped.
-async function presetLimits(control, preset) {
+// sample's record with the values given (rules: its rules), the preset picked, and the setup moved on to the step at
+// (Testing & checks, else Belt & lanes); the changes sent before it dropped.
+async function presetLimits(control, preset, at = /Testing & checks/) {
   const w = boot(START), d = startSnap({ presets: [preset] }), c = d.panels.rules.data.control;
   Object.assign(c, control, { rules: { ...c.rules, ...control.rules } });
   deliver(w, d);
   pick(w, `preset:${preset.id}`);
   await settle();
-  for (let i = 0; i < 6 && !/Limits/.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
+  for (let i = 0; i < 8 && !at.test(box(w).querySelector('[aria-current="step"]').textContent); i += 1) {
     act(box(w), 'onboard-next').click();
     await settle(); await settle();
   }
+  assert.match(box(w).querySelector('[aria-current="step"]').textContent, at, 'the setup reached the step');
   w.posts.splice(0);
   return w;
 }
@@ -558,13 +561,13 @@ const limitsNext = async (w) => { act(box(w), 'onboard-next').click(); await set
 
 // Bug it catches: a preset's Cards at once below the lanes kept here skipped the lane-cut check (it held for a
 // project's copy, which brings its lanes): Next sent cap 2, and the engine cut Card 3 with its Test fixes, with no Undo.
-test('Setup B: Next on Limits does not cut a lane with kinds past a preset\'s Cards at once', async () => {
-  const w = await presetLimits({ cap: 3, lanes: [[], [], ['test']] }, PRESETS[0]);
+test('Setup B: Next on Belt & lanes does not cut a lane with kinds past a preset\'s Cards at once', async () => {
+  const w = await presetLimits({ cap: 3, lanes: [[], [], ['test']] }, PRESETS[0], /Belt & lanes/);
   const sends = await limitsNext(w);
-  assert.deepEqual(sends.filter((p) => p.action === 'cap'), [], `Next on Limits with cap 3, Card 3 at Test fixes and Careful's cap 2 sends no cap: ${JSON.stringify(sends)}`);
+  assert.deepEqual(sends.filter((p) => p.action === 'cap'), [], `Next on Belt & lanes with cap 3, Card 3 at Test fixes and Careful's cap 2 sends no cap: ${JSON.stringify(sends)}`);
   assert.equal(box(w).querySelector('.rules-note').textContent,
     'Lanes: Cards at once as in Careful, 2, cuts the kinds of Card 3. Click Keep this value on Lanes first.',
-    'Next on Limits with cap 3, Card 3 at Test fixes and Careful\'s cap 2 names the lane and the way on');
+    'Next on Belt & lanes with cap 3, Card 3 at Test fixes and Careful\'s cap 2 names the lane and the way on');
 });
 
 // Bug it catches: a preset holding Only the Test step runs tests On and no Test step left this project's Off with 1
@@ -574,7 +577,7 @@ test('Setup B: a preset with Only the Test step runs tests On sets Test step On 
   const w = await presetLimits({ rules: { teststep: 'solo', teststeponly: false } }, low);
   const rules = (await limitsNext(w)).filter((p) => p.action === 'rules').flatMap((p) => p.args);
   assert.ok(rules.includes('teststep=on') && rules.indexOf('teststep=on') < rules.indexOf('teststeponly=on'),
-    `Next on Limits with teststep solo here and Low spend's teststeponly on: Test step On before Only the Test step runs tests On: ${JSON.stringify(rules)}`);
+    `Next on Testing & checks with teststep solo here and Low spend's teststeponly on: Test step On before Only the Test step runs tests On: ${JSON.stringify(rules)}`);
 });
 
 // Bug it catches: a preset holding Test step solo and not Only the Test step runs tests kept this project's On, which
@@ -584,7 +587,7 @@ test('Setup B: a preset with Test step solo sets Only the Test step runs tests O
   const w = await presetLimits({ rules: { teststep: 'on', teststeponly: true } }, one);
   const rules = (await limitsNext(w)).filter((p) => p.action === 'rules').flatMap((p) => p.args);
   assert.ok(rules.includes('teststeponly=off') && rules.indexOf('teststeponly=off') < rules.indexOf('teststep=solo'),
-    `Next on Limits with teststeponly on here and One card's teststep solo: Only the Test step runs tests Off before Test step solo: ${JSON.stringify(rules)}`);
+    `Next on Testing & checks with teststeponly on here and One card's teststep solo: Only the Test step runs tests Off before Test step solo: ${JSON.stringify(rules)}`);
 });
 
 // Bug it catches: a preset's Only the Test step runs tests On, or its Skip the Test step On, was sent over this
@@ -594,6 +597,6 @@ for (const [here, set, bad, off] of [[{ testskip: true, teststeponly: false }, {
     const w = await presetLimits({ rules: here }, { id: 'p', name: 'P', from: null, version: 1, set: { rules: set } });
     const rules = (await limitsNext(w)).filter((p) => p.action === 'rules').flatMap((p) => p.args);
     assert.ok(!rules.includes(bad) || (rules.includes(off) && rules.indexOf(off) < rules.indexOf(bad)),
-      `Next on Limits with ${JSON.stringify(here)} here and a preset's ${JSON.stringify(set)}: ${bad} only after ${off}: ${JSON.stringify(rules)}`);
+      `Next on Testing & checks with ${JSON.stringify(here)} here and a preset's ${JSON.stringify(set)}: ${bad} only after ${off}: ${JSON.stringify(rules)}`);
   });
 }

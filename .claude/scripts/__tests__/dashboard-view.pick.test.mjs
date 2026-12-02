@@ -86,7 +86,7 @@ test('Rules: Pick settings saves the models listed for a seat, each with its own
   await settle();
   assert.equal(head('builder'), 'Builder claude-opus-5-5: medium to high; claude-sonnet-5-5: low or lower', 'the saved list shows before the next snapshot');
   // The panel shows one group at a time and a control in a hidden group cannot take the focus: open the pick row's group.
-  act(rulesP(w), 'rules-set-picking').click();
+  act(rulesP(w), 'rules-set-models').click();
   act(seat('reviewer'), 'pick-remove-reviewer-gpt-6.1-sol').click();
   assert.deepEqual(await sent(w, () => act(ruled(w), 'pick-save').click()), [{ action: 'pick-models', args: ['reviewer', 'clear'], repo: 'sample' }], 'no model listed takes the list off');
   await settle();
@@ -188,7 +188,7 @@ test('Rules: Pick settings keeps the focus in the row after Remove, the last Add
   const w = boot({ tab: 'rules' });
   deliver(w, picked(LISTS));
   const at = () => w.document.activeElement.dataset.act;
-  act(rulesP(w), 'rules-set-picking').click();  // a control in a hidden group cannot take the focus
+  act(rulesP(w), 'rules-set-models').click();  // a control in a hidden group cannot take the focus
   act(seatOf(w, 'reviewer'), 'pick-remove-reviewer-gpt-6.1-sol').focus();
   act(seatOf(w, 'reviewer'), 'pick-remove-reviewer-gpt-6.1-sol').click();
   assert.equal(at(), 'pick-remove-reviewer-gpt-6-astra','Remove: the focus goes to the row that took its place');

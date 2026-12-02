@@ -421,7 +421,7 @@ command with `foreman.sh ask <project> testissue`, so the issue or the card is h
 host, or is another project of the Foreman's group. The same is true for the cards of a suite plan that the Foreman
 files with `foreman.sh ask <project> suite-plan file <id>`.
 
-When the Rules tab's **Foreman orders** (under **Cards with no GitHub issue**) is On, the Foreman starts a change that
+When the Rules tab's **Foreman orders** (under **Skip GitHub issues for**) is On, the Foreman starts a change that
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with
 no GitHub issue and says so, and `conveyor.sh control release <card id>` releases it after your yes. Off, the command
 files a fix issue and holds it, and it refuses a body with no `## Cause` section, as the filing check does for any fix

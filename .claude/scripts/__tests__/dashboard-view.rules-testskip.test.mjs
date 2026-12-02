@@ -19,16 +19,16 @@ const row = (w) => ruled(w).querySelector('[data-rule="testskip"]');
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 const REFUSED = 'testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests. Turn one of the two off first';
 
-// Bug this guards: the row was not in Capacity right after Only the Test step runs tests; it showed Off while the
+// Bug this guards: the row was not in Testing & checks beside the other Test step rules; it showed Off while the
 // record (and the engine's default) had testskip off, so cards looked untested when they were tested; a choice sent
 // the wrong word (On must turn testskip off, Off turn it on), or Undo did not put the earlier setting back; or the row
 // did not say that with Off a card's sessions keep their own test runs.
-test('Rules: the Run the Test step row is in Capacity after Only the Test step runs tests, On by default, and a choice sends testskip', async () => {
+test('Rules: the Run the Test step row is in Testing & checks before Test step, On by default, and a choice sends testskip', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.testskip;
   assert.equal(dflt, false, 'the rule starts off');
   const w = boot({ tab: 'rules' });
   deliver(w, data(dflt, false));
-  assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="teststeponly"] + [data-rule="testskip"]'), 'the row is in Capacity, right after Only the Test step runs tests');
+  assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="testskip"] + [data-rule="teststep"]'), 'the row is in Testing & checks, right before Test step');
   assert.equal(row(w).querySelector('.board-label').textContent, 'Run the Test step');
   // Bug this guards: the row was named "Test step", like the rules.teststep row in the same group, so the two rows' On
   // buttons had one accessible name while only one of them sets the Solo rule.

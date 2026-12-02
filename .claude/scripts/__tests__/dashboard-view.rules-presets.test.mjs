@@ -43,6 +43,10 @@ test('Presets: the preset picked lists the changes, a cleared box is skipped, an
   assert.equal(det().querySelector('.pre-title').textContent, 'Solo');
   const rows = Array.from(det().querySelectorAll('tbody tr[data-rule]'), (tr) => [tr.dataset.rule, tr.querySelector('.pre-now').textContent, tr.querySelector('.pre-after').textContent]);
   assert.deepEqual(rows, [['cap', '2', '1'], ['teststep', 'On', 'Off with 1 card'], ['pushCheck', "Pack's setting", 'On'], ['pushbatch', 'On', 'Off']]);
+  // Bug (#2535): Presets named its groups apart from the Rules tab's (Capacity and tests, Picking): each change is under
+  // the Rules tab's group and the heading of its part.
+  assert.deepEqual(Array.from(det().querySelectorAll('tbody tr.pre-group'), (tr) => [tr.textContent, tr.classList.contains('pre-part')]),
+    [['Belt & lanes', false], ['Belt concurrency', true], ['Testing & checks', false], ['Card checks', true], ['Landing & push', false], ['Pre-push verification', true]]);
   assert.match(det().textContent, new RegExp(`1 rule of the preset already has its value\\. ${41 - 5} rules not in the preset stay as they are\\.`), 'same, and not in it');
   const would = () => det().querySelector('.rules-would').textContent;
   assert.match(would(), /the fix card of a red main keeps its own.*linked test files run on main before a push/);
@@ -166,6 +170,13 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
   deliver(w, data());
   act(pp(w), 'preset-new').click();
   const ed = () => pp(w).querySelector('.pre-detail');
+  // Bug (#2535): the editor's groups were its own five, with no part headings: each is a group of the Rules tab, in its
+  // order, each rule under the heading of its part (the Tests seat, with no Rules row, under its group's first part).
+  assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, Array.from(g.querySelectorAll('h6'), (x) => x.textContent)]), [
+    ['queue', 'Queue & intake', ['Issue filtering', 'Where new issues start', 'Large issue splitting']],
+    ['models', 'Models & AI', ['Card seats', 'Automatic model routing']], ['belt', 'Belt & lanes', ['Belt concurrency']],
+    ['testing', 'Testing & checks', ['Card checks', 'Release test suite']], ['landing', 'Landing & push', ['Approvals & publishing', 'Pre-push verification']],
+    ['spend', 'Spend & limits', ['Usage guardrails', 'Dollar budgets']], ['automation', 'Automation & Foreman', ['Skip GitHub issues for', 'Self-heals & maintenance']]]);
   act(ed(), 'Cards at once-up').click();
   act(ed(), 'Cards at once-down').click();
   act(ed(), 'Cards at once-down').click();
@@ -207,10 +218,10 @@ test('Presets: the editor offers the seat the CLIs, models and efforts of the bu
 });
 
 // Bug this guards: the rule Test step had no row, or its choice sent a word the engine does not take.
-test('Rules: Test step is in Capacity, and Off with 1 card sends teststep=solo', async () => {
+test('Rules: Test step is in Testing & checks, and Off with 1 card sends teststep=solo', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });
   deliver(w, data());
-  assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="teststep"]'));
+  assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="teststep"]'));
   assert.equal(act(ruled(w), 'teststep-on').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(ruled(w), 'teststep-solo').click()), [{ action: 'rules', args: ['teststep=solo'], repo: 'sample' }]);
 });

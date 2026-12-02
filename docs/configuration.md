@@ -496,7 +496,7 @@ Two settings in the control record change the run:
 The rule needs a pack that can run one test file at a time: `test.fileCommand`, or a `test.list` form that gives the
 test command one file. If the pack cannot, Conveyor does not push, and the push line says why. The rule Push on
 landing must also be on. A `conveyor.sh run` that ends while the rule holds a push exits 1 and says so. The Rules
-tab's row in Landing and push sets the rule and both settings, as do `conveyor.sh control rules pushbatch=on` and
+tab's row in Landing & push sets the rule and both settings, as do `conveyor.sh control rules pushbatch=on` and
 `pushbatch=off`.
 
 The check of a bug card on main's code runs at most `test.cardFiles` test files (in `.conveyor/project.json`). If

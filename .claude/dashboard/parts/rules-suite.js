@@ -271,7 +271,7 @@
     const warn = known && !has && s && on.length ? h('span', 'warn-note', 'Serena rule on, but serena is not installed') : null;
     el.append(row('serena', 'Serena (code search in card sessions)', 'the card sessions that start with Serena, its web dashboard off', box, found, warn));
   }
-  // Push after a combined test run (Landing and push): the record's rules.pushbatch (`control rules pushbatch=on|off`).
+  // Push after a combined test run (Landing & push): the record's rules.pushbatch (`control rules pushbatch=on|off`).
   // Off (the default), each card is pushed when it lands; On, the cards that land wait until the run is due, then the
   // tests run on main and they are pushed together once those pass. When it starts is rules.pushbatchwhen: a number
   // of landings (After N landings) or a UTC time of day (At, HH:MM); which tests is rules.pushbatchtests: the files

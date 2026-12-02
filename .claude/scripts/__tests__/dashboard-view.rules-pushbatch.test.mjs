@@ -32,7 +32,7 @@ test('Rules: Push after a combined test run is in Landing and push after Test be
   assert.equal(DEFAULTS.pushbatch, false, 'the rule starts off');
   const w = boot({ tab: 'rules' });
   deliver(w, data());
-  assert.ok(ruled(w).querySelector('[data-set="landing"] [data-rule="push-check"] + [data-rule="pushbatch"]'), 'the row is in Landing and push, right after Test before a push');
+  assert.ok(ruled(w).querySelector('[data-set="landing"] [data-rule="push-check"] + [data-rule="pushbatch"]'), 'the row is in Landing & push, right after Test before a push');
   assert.match(row(w).textContent, /Push after a combined test run/);
   assert.equal(act(rulesP(w), 'pushbatch-off').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'pushbatch-on').click()), [{ action: 'rules', args: ['pushbatch=on'], repo: 'sample' }]);

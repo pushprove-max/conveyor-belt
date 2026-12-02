@@ -36,10 +36,10 @@ async function devboxShown(w, ok, record = DEVBOX) {
 
 // Bugs this guards: the owner could not choose where a release's suite runs from the Board; the row sat outside
 // Capacity; a choice showed the wrong machine's fields or another's texts; a choice sent another kind.
-test('Rules: Release suite runs on is in Capacity with three choices, the chosen one\'s texts, and a choice sends its kind', async () => {
+test('Rules: Release suite runs on is in Testing & checks with three choices, the chosen one\'s texts, and a choice sends its kind', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data(undefined));
-  assert.equal(row(w).closest('[data-set]').dataset.set, 'capacity', 'the row is in the Capacity group');
+  assert.equal(row(w).closest('[data-set]').dataset.set, 'testing', 'the row is in the Testing & checks group');
   assert.match(row(w).querySelector('.rules-key').textContent, /Release suite runs on.*the machine a release's full suite runs on/);
   assert.deepEqual(radios(w), [['This machine', true], ['Namespace Devbox', false], ['Linux box over ssh', false]]);
   const t = row(w).textContent;

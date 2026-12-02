@@ -165,7 +165,7 @@
   and says which landed. This is the same with the rule **Push on landing** on or off.
   `conveyor.sh parts <parent> <issue>...` attaches the issues as sub-issues of the parent. You can also attach them on
   GitHub. `conveyor.sh parts <parent> --new <title> <body> <title> <body>...` files each part as a held GitHub issue,
-  in the order given, also when the rule **Cards with no GitHub issue** is on for Foreman orders. Each part after the
+  in the order given, also when the rule **Skip GitHub issues for** is on for Foreman orders. Each part after the
   first gets a line `Depends on: #<the part before it>`, and all of them are attached to the parent. Each body needs a
   `## Cause` section, as a Foreman order's does, and a body with a `## What to build` section needs a `## Design`
   section. Each body also needs one `## Done when` section with a `- <item>` bullet. The command checks every body
@@ -241,7 +241,7 @@ Cards:
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
-  actions On (Cards with no GitHub issue) has no issue too. It shows as "Tests page: <file>". For these cards, use
+  actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
   `retry <card id>` and `shut <card id>`. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
 - `land-branch <branch>` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card

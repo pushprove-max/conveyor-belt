@@ -71,7 +71,7 @@ test('Setup: Copy from a project on another build machine fills each step with i
   const w = boot({ query: RULES_SAMPLE });
   deliver(w, snap('otherhost', { suiteMachine: { kind: 'ssh', target: 'box.example.com' } }));
   assert.ok(!box(w).hidden, 'the setup box is open');
-  assert.equal(pressed(w, 'rule-P3'), 'true', 'before the copy, Which issues to build shows its default: P3 on');
+  assert.equal(pressed(w, 'rule-P3'), 'true', 'before the copy, Queue & intake shows its default: P3 on');
   await settle();
   w.posts.splice(0);
   copy(w);
@@ -80,41 +80,43 @@ test('Setup: Copy from a project on another build machine fills each step with i
   // Each step shows widgetshop's values before its Next.
   const shown = {};
   const look = (x, name) => {
-    if (name === 'Which issues to build') shown[name] = [pressed(x, 'rule-P3'), pressed(x, 'split-doneWhen-3')];
-    if (name === 'Landing and push') shown[name] = [pressed(x, 'land-as-pr'), pressed(x, 'lint-off'), pressed(x, 'visible-on')];
-    if (name === 'Models') shown[name] = [pressed(x, 'judge-off')];
-    if (name === 'Limits') {
-      shown[name] = [box(x).querySelector('.rules-row[data-rule="cap"] .board-value').textContent, pressed(x, 'teststep-solo'), pressed(x, 'teststeponly-off'),
-        act(box(x), 'suite-local').checked, far(x) && far(x).textContent];
+    if (name === 'Queue & intake') shown[name] = [pressed(x, 'rule-P3'), pressed(x, 'split-doneWhen-3')];
+    if (name === 'Landing & push') shown[name] = [pressed(x, 'land-as-pr'), pressed(x, 'visible-on')];
+    if (name === 'Models & AI') shown[name] = [pressed(x, 'judge-off')];
+    if (name === 'Belt & lanes') shown[name] = [box(x).querySelector('.rules-row[data-rule="cap"] .board-value').textContent];
+    if (name === 'Testing & checks') {
+      shown[name] = [pressed(x, 'lint-off'), pressed(x, 'teststep-solo'), pressed(x, 'teststeponly-off'), act(box(x), 'suite-local').checked, far(x) && far(x).textContent];
     }
-    if (name === 'Done without asking') shown[name] = [pressed(x, 'standing-review-followup-on'), pressed(x, 'standing-asked-fix-off')];
+    if (name === 'Automation & Foreman') shown[name] = [pressed(x, 'standing-review-followup-on'), pressed(x, 'standing-asked-fix-off')];
   };
   const sends = await walk(w, null, look);
   assert.deepEqual(shown, {
-    'Which issues to build': ['false', 'true'],
+    'Queue & intake': ['false', 'true'],
     // Approve visible changes, a rule widgetshop's record lacks, shows the On this project's record holds, not its default Off.
-    'Landing and push': ['true', 'true', 'true'],
-    Models: ['true'],
-    Limits: ['4', 'true', 'true', true, 'Release suite runs on: the default, not copied. widgetshop is on another build machine.'],
-    'Done without asking': ['true', 'true'],
+    'Landing & push': ['true', 'true'],
+    'Models & AI': ['true'],
+    'Belt & lanes': ['4'],
+    'Testing & checks': ['true', 'true', 'true', true, 'Release suite runs on: the default, not copied. widgetshop is on another build machine.'],
+    'Automation & Foreman': ['true', 'true'],
   }, 'each step shows widgetshop\'s values (its P3, Done-when limit, Land as from its pack, Lint, Judge, cap, Test step rules and standing kinds), sample\'s default for the rule widgetshop lacks, and sample\'s own suite machine with the line that says why');
-  const build = rulesArgs(sends['Which issues to build']), land = sends['Landing and push'];
+  const build = rulesArgs(sends['Queue & intake']), land = sends['Landing & push'], belt = sends['Belt & lanes'], checks = sends['Testing & checks'];
   assert.ok(['P0=on', 'P3=off', 'followups=off', 'scope:infra=off'].every((a) => build.includes(a)) && !build.includes('area:infra=off'),
-    `Next sets Build and Never build as widgetshop has them, the label under sample's prefix: ${JSON.stringify(sends['Which issues to build'])}`);
-  assert.deepEqual(args(sends['Which issues to build'], 'split-limits'), [['doneWhen=3']], 'Next sets widgetshop\'s Done-when limit');
+    `Next sets Build and Never build as widgetshop has them, the label under sample's prefix: ${JSON.stringify(sends['Queue & intake'])}`);
+  assert.deepEqual(args(sends['Queue & intake'], 'split-limits'), [['doneWhen=3']], 'Next sets widgetshop\'s Done-when limit');
   assert.deepEqual(args(land, 'land-as'), [['pr']], 'Next sets Land as to widgetshop\'s, from its pack');
-  assert.ok(rulesArgs(land).includes('lint=off'), `Next sets Lint check off, as widgetshop has it: ${JSON.stringify(land)}`);
+  assert.ok(rulesArgs(checks).includes('lint=off'), `Next sets Lint check off, as widgetshop has it: ${JSON.stringify(checks)}`);
   assert.ok(!rulesArgs(land).some((a) => a.startsWith('visible=')), `Next keeps the value this project holds for the rule widgetshop lacks: ${JSON.stringify(land)}`);
-  assert.ok(args(sends.Models, 'judge').some((a) => a[0] === 'off'), `Next sets the Judge off, as widgetshop has it: ${JSON.stringify(sends.Models)}`);
-  assert.deepEqual(args(sends.Models, 'account'), [[]], 'the account of a project on another build machine is not copied: the default is sent');
-  assert.deepEqual(args(sends.Models, 'review-account'), [[]], 'nor its review account, though widgetshop names one');
-  assert.deepEqual(args(sends.Limits, 'cap'), [['4']], 'Next sets Cards at once to widgetshop\'s 4');
-  assert.deepEqual(args(sends.Limits, 'lanes'), [['[["issue"],["test"]]'], ['lend', 'on']], 'Next sets widgetshop\'s lanes');
-  assert.deepEqual(args(sends.Limits, 'suite-machine'), [], 'nor its suite machine: sample keeps its own');
-  const lim = rulesArgs(sends.Limits);
+  const models = sends['Models & AI'];
+  assert.ok(args(models, 'judge').some((a) => a[0] === 'off'), `Next sets the Judge off, as widgetshop has it: ${JSON.stringify(models)}`);
+  assert.deepEqual(args(models, 'account'), [[]], 'the account of a project on another build machine is not copied: the default is sent');
+  assert.deepEqual(args(models, 'review-account'), [[]], 'nor its review account, though widgetshop names one');
+  assert.deepEqual(args(belt, 'cap'), [['4']], 'Next sets Cards at once to widgetshop\'s 4');
+  assert.deepEqual(args(belt, 'lanes'), [['[["issue"],["test"]]'], ['lend', 'on']], 'Next sets widgetshop\'s lanes');
+  assert.deepEqual(args(checks, 'suite-machine'), [], 'nor its suite machine: sample keeps its own');
+  const lim = rulesArgs(checks);
   assert.ok(lim.indexOf('teststeponly=off') !== -1 && lim.indexOf('teststeponly=off') < lim.indexOf('teststep=solo'),
-    `Only the Test step runs tests goes off before The Test step goes solo: ${JSON.stringify(sends.Limits)}`);
-  assert.deepEqual(args(sends['Done without asking'], 'standing').sort(), [['asked-fix', 'off'], ['review-followup', 'on']], 'Next sets the standing kinds as widgetshop has them');
+    `Only the Test step runs tests goes off before The Test step goes solo: ${JSON.stringify(checks)}`);
+  assert.deepEqual(args(sends['Automation & Foreman'], 'standing').sort(), [['asked-fix', 'off'], ['review-followup', 'on']], 'Next sets the standing kinds as widgetshop has them');
   assert.equal(Object.values(sends).at(-1).at(-1).action, 'onboarded', 'Finish records the setup');
 });
 
@@ -125,11 +127,11 @@ test('Setup: Copy from a project on the same build machine copies its accounts a
   const w = boot({ query: RULES_SAMPLE });
   deliver(w, snap('buildhost'));
   copy(w);
-  const sends = await walk(w, 'Done without asking');
-  assert.deepEqual(args(sends.Models, 'account'), [['second']], 'the account of a project on the same build machine is copied');
-  assert.deepEqual(args(sends.Models, 'review-account'), [['second']], 'and its review account');
+  const sends = await walk(w, 'Automation & Foreman');
+  assert.deepEqual(args(sends['Models & AI'], 'account'), [['second']], 'the account of a project on the same build machine is copied');
+  assert.deepEqual(args(sends['Models & AI'], 'review-account'), [['second']], 'and its review account');
   assert.equal(Object.values(sends).some((p) => p.some((x) => x.action === 'suite-machine')), false,
-    `the same suite machine in both projects sends no suite-machine change: ${JSON.stringify(sends.Limits)}`);
+    `the same suite machine in both projects sends no suite-machine change: ${JSON.stringify(sends['Testing & checks'])}`);
   assert.equal(far(w), null, 'a project on the same build machine gets no line that says a rule is not copied');
 });
 
@@ -146,13 +148,13 @@ test('Setup: Copy from a project: a click in a copied row keeps its other values
   const build = rulesArgs(click);
   assert.ok(build.includes('followups=off') && build.at(-1) === 'P3=on', `a click on P3 sends the copied Build values, then P3 on: ${JSON.stringify(click)}`);
   assert.ok(!build.includes('P3=off'), `the copied P3 off, the value the click replaces, is not sent before it: ${JSON.stringify(click)}`);
-  const sends = await walk(w, 'Done without asking');
+  const sends = await walk(w, 'Automation & Foreman');
   await settle();
   // The Rules panel below the setup checks the machine once it is saved: only the sends before that count here.
   const all = Object.values(sends).flat().concat(w.posts.map((p) => p.body)), saved = all.findIndex((p) => p.action === 'suite-machine');
   assert.ok(saved >= 0, `Release suite runs on is confirmed: ${JSON.stringify(all)}`);
   assert.deepEqual(args(all.slice(0, saved), 'suite-machine-check'), [], 'the copied Devbox is shown with no check until Release suite runs on is confirmed');
-  assert.deepEqual(args(sends.Limits, 'suite-machine'), [['devbox']], 'Next on Limits confirms the copied Devbox');
+  assert.deepEqual(args(sends['Testing & checks'], 'suite-machine'), [['devbox']], 'Next on Testing & checks confirms the copied Devbox');
 });
 
 // Bugs: a default button sent the row's copied value before its default (Land as sent pr, then main); Pick settings
@@ -172,25 +174,28 @@ test('Setup: Copy from a project: a default button, Pick settings lists, Lanes a
   copy(w);
   await settle();
   w.posts.splice(0);
+  await walk(w, 'Models & AI');
   assert.equal(box(w).querySelector('.rules-pick-seat[data-seat="builder"] .rules-pick-now').textContent, 'claude-opus-5-5: low or higher',
     'Pick settings shows widgetshop\'s builder list, the model this project does not allow left out');
-  const build = await sent(w, () => act(box(w), 'onboard-next').click());
-  assert.ok(rulesArgs(build).includes('pick=shadow'), `Next sets Pick settings to widgetshop's Shadow: ${JSON.stringify(build)}`);
-  assert.deepEqual(args(build, 'pick-models'), [['builder', 'claude-opus-5-5=low-']], 'and its builder list, with only the models this project allows');
+  const models = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(rulesArgs(models).includes('pick=shadow'), `Next sets Pick settings to widgetshop's Shadow: ${JSON.stringify(models)}`);
+  assert.deepEqual(args(models, 'pick-models'), [['builder', 'claude-opus-5-5=low-']], 'and its builder list, with only the models this project allows');
+  assert.equal(step(w), 'Belt & lanes');
+  assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-grid .lanes-lane').length, 4, 'Lanes shows the 4 lanes of the copied Cards at once, not this project\'s 6');
+  const belt = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.deepEqual(args(belt, 'lanes'), [['[["issue"],["test"]]'], ['lend', 'off']], `Next sets widgetshop's lanes, lending off as its record has none: ${JSON.stringify(belt)}`);
+  assert.equal(step(w), 'Testing & checks');
+  assert.equal(act(box(w), 'suite-check').disabled, true, 'Check the box is off for the copied ssh machine: it would check the saved one');
+  const solo = await sent(w, () => act(box(w), 'teststep-solo').click());
+  assert.deepEqual(args(solo, 'rules'), [['teststeponly=off'], ['teststep=solo']], 'a click on the selected Off with 1 card turns Only the Test step runs tests off first');
+  await walk(w, 'Landing & push');
   // Land as is copied as Pull request (widgetshop's pack); its default here is the pack's Main, sent as default so
   // the record follows the pack.
   const dflt = await sent(w, () => act(box(w), 'onboard-default-land-as').click());
   assert.deepEqual(dflt.map((p) => [p.action, p.args]), [['land-as', ['default']]], 'the Land as default button sends the default alone, not the copied Pull request first');
-  await walk(w, 'Limits');
-  assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-grid .lanes-lane').length, 4, 'Lanes shows the 4 lanes of the copied Cards at once, not this project\'s 6');
-  assert.equal(act(box(w), 'suite-check').disabled, true, 'Check the box is off for the copied ssh machine: it would check the saved one');
-  const solo = await sent(w, () => act(box(w), 'teststep-solo').click());
-  assert.deepEqual(args(solo, 'rules'), [['teststeponly=off'], ['teststep=solo']], 'a click on the selected Off with 1 card turns Only the Test step runs tests off first');
-  const limits = await sent(w, () => act(box(w), 'onboard-next').click());
-  assert.deepEqual(args(limits, 'lanes'), [['[["issue"],["test"]]'], ['lend', 'off']], `Next sets widgetshop's lanes, lending off as its record has none: ${JSON.stringify(limits)}`);
 });
 
-// Bug: the Limits step has Only the Test step runs tests before The Test step (their order in the Rules group), and
+// Bug: the Testing & checks step has Only the Test step runs tests before The Test step (their order in the Rules group), and
 // Next sent them in that order: Only the Test step runs tests on while this project's The Test step is still solo,
 // which the engine refuses (solobad in conveyor/lib/control.sh). The Test step goes first when the other turns on.
 test('Setup: Copy from a project sends The Test step before Only the Test step runs tests turns on', async () => {
@@ -200,10 +205,10 @@ test('Setup: Copy from a project sends The Test step before Only the Test step r
   Object.assign(r.others.widgetshop.control.rules, { teststep: 'on', teststeponly: true });
   deliver(w, d);
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Testing & checks');
   const lim = rulesArgs(await sent(w, () => act(box(w), 'onboard-next').click()));
   assert.ok(lim.includes('teststep=on') && lim.indexOf('teststep=on') < lim.indexOf('teststeponly=on'),
-    `Next on Limits, solo and off here, on and on in widgetshop: The Test step goes on before Only the Test step runs tests: ${JSON.stringify(lim)}`);
+    `Next on Testing & checks, solo and off here, on and on in widgetshop: The Test step goes on before Only the Test step runs tests: ${JSON.stringify(lim)}`);
 });
 
 // Bug: Next sent the rows in the Rules group's order, so Push on landing went on before Send landed cards to was saved
@@ -220,15 +225,15 @@ test('Setup: Next saves Send landed cards to before Push on landing, and the dep
   d.panels.rules.data.others.widgetshop.control.rules.push = true;
   deliver(w, d);
   copy(w);
-  const sends = await walk(w, 'Models');
-  const pick = sends['Which issues to build'], land = sends['Landing and push'];
+  const sends = await walk(w, 'Spend & limits');
+  const pick = sends['Queue & intake'], land = sends['Landing & push'];
   const mine = pick.findIndex((p) => p.action === 'start' && p.args[0] !== 'collaborator');
   assert.ok(at(pick, 'dep-guard') !== -1 && mine !== -1 && at(pick, 'dep-guard') < mine,
-    `Next on Which issues to build sends dep-guard before start queue: ${JSON.stringify(pick)}`);
+    `Next on Queue & intake sends dep-guard before start queue: ${JSON.stringify(pick)}`);
   assert.ok(at(pick, 'start', 'collaborator') !== -1 && at(pick, 'dep-guard') < at(pick, 'start', 'collaborator'),
-    `Next on Which issues to build sends dep-guard before start collaborator queue: ${JSON.stringify(pick)}`);
+    `Next on Queue & intake sends dep-guard before start collaborator queue: ${JSON.stringify(pick)}`);
   assert.ok(at(land, 'land-as') !== -1 && at(land, 'land-as') < at(land, 'rules', 'push=on'),
-    `Next on Landing and push, push off and Main here, push on and Pull request in widgetshop, sends land-as pr before push=on: ${JSON.stringify(land)}`);
+    `Next on Landing & push, push off and Main here, push on and Pull request in widgetshop, sends land-as pr before push=on: ${JSON.stringify(land)}`);
 });
 
 // Bug: the rules that start work went last even when they stop it, so Push on landing went off after Send landed
@@ -244,11 +249,11 @@ test('Setup: Next saves Push on landing off before Send landed cards to and Push
   Object.assign(r.others.widgetshop.control.rules, { push: false, pushbatch: false });
   deliver(w, d);
   copy(w);
-  const land = (await walk(w, 'Models'))['Landing and push'], off = at(land, 'rules', 'push=off');
+  const land = (await walk(w, 'Spend & limits'))['Landing & push'], off = at(land, 'rules', 'push=off');
   assert.ok(off !== -1 && at(land, 'land-as') !== -1 && off < at(land, 'land-as'),
-    `Next on Landing and push, push on and Pull request here, push off and Main in widgetshop, sends push=off before land-as main: ${JSON.stringify(land)}`);
+    `Next on Landing & push, push on and Pull request here, push off and Main in widgetshop, sends push=off before land-as main: ${JSON.stringify(land)}`);
   assert.ok(at(land, 'rules', 'pushbatch=off') !== -1 && off < at(land, 'rules', 'pushbatch=off'),
-    `Next on Landing and push, pushbatch on here and off in widgetshop, sends push=off before pushbatch=off: ${JSON.stringify(land)}`);
+    `Next on Landing & push, pushbatch on here and off in widgetshop, sends push=off before pushbatch=off: ${JSON.stringify(land)}`);
 });
 
 // Bug: Your issues start in and Collaborators' issues start in went first in their step when they changed to Held.
@@ -262,12 +267,12 @@ test('Setup: Next saves the dependency guard on before Your issues and Collabora
   Object.assign(r.others.widgetshop.control, { depGuard: true, start: 'held', startCollaborator: 'held' });
   deliver(w, d);
   copy(w);
-  const pick = (await walk(w, 'Models'))['Which issues to build'], guard = at(pick, 'dep-guard', 'on');
+  const pick = (await walk(w, 'Models & AI'))['Queue & intake'], guard = at(pick, 'dep-guard', 'on');
   const mine = pick.findIndex((p) => p.action === 'start' && p.args[0] === 'held');
   assert.ok(guard !== -1 && mine !== -1 && guard < mine,
-    `Next on Which issues to build, guard off and queue here, guard on and held in widgetshop, sends dep-guard on before start held: ${JSON.stringify(pick)}`);
+    `Next on Queue & intake, guard off and queue here, guard on and held in widgetshop, sends dep-guard on before start held: ${JSON.stringify(pick)}`);
   assert.ok(at(pick, 'start', 'collaborator') !== -1 && guard < at(pick, 'start', 'collaborator'),
-    `Next on Which issues to build, guard off and queue here, guard on and held in widgetshop, sends dep-guard on before start collaborator held: ${JSON.stringify(pick)}`);
+    `Next on Queue & intake, guard off and queue here, guard on and held in widgetshop, sends dep-guard on before start collaborator held: ${JSON.stringify(pick)}`);
 });
 
 // Bug: a Review of new rules (Lanes and The Test step new, Cards at once and Only the Test step runs tests confirmed
@@ -280,10 +285,11 @@ test('Setup: Copy from a project in a Review changes no rule confirmed before', 
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Belt & lanes');
   assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-grid .lanes-lane').length, 6, 'Lanes shows the lanes for this project\'s Cards at once, 6, not the copied 4');
   const lanes = await sent(w, () => act(box(w), 'lanes-shape-open').click());
   assert.ok(lanes.length && args(lanes, 'cap').length === 0, `a click in Lanes sends no copied Cards at once, confirmed before: ${JSON.stringify(lanes)}`);
+  await walk(w, 'Testing & checks');
   // Bug: the box showed the copied Off with 1 card and Next sent teststep=solo alone, which the engine refuses while
   // Only the Test step runs tests, confirmed On before, stays on (solobad in conveyor/lib/control.sh).
   assert.equal(pressed(w, 'teststep-solo'), 'false', 'The Test step does not show the copied Off with 1 card, refused with Only the Test step runs tests on');
@@ -303,7 +309,7 @@ test('Setup: Copy from a project: Keep as shown on Lanes sends the copied Cards 
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Belt & lanes');
   const keep = await sent(w, () => act(box(w), 'onboard-keep-lanes').click());
   assert.deepEqual(args(keep, 'cap'), [['4', 'keep']], `Keep as shown on Lanes sets Cards at once to the copied 4, with keep: ${JSON.stringify(keep)}`);
   assert.equal(args(keep, 'lanes').length, 0, `and sends no lanes, the same here: ${JSON.stringify(keep)}`);
@@ -319,7 +325,7 @@ test('Setup: Copy from a project at a lower Cards at once keeps Card 3\'s Test f
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Belt & lanes');
   const input = 'cap 3 here, cap 2 in widgetshop, [[],[],["test"]] in both, GitHub issues on Card 1';
   assert.equal(box(w).querySelectorAll('.rules-row[data-rule="lanes"] .lanes-lane').length, 3, `Lanes (${input}) shows the three lanes in force`);
   act(box(w), 'lanes-kind-issue').click();
@@ -339,7 +345,7 @@ test('Setup: Copy from a project sends Skip the Test step off before Only the Te
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  const lim = rulesArgs((await walk(w, 'What needs your yes')).Limits);
+  const lim = rulesArgs((await walk(w, 'What needs your yes'))['Testing & checks']);
   assert.ok(lim.indexOf('testskip=off') !== -1 && lim.indexOf('testskip=off') < lim.indexOf('teststeponly=on'),
     `Skip the Test step goes off before Only the Test step runs tests goes on: ${JSON.stringify(lim)}`);
 });
@@ -354,7 +360,7 @@ test('Setup: Copy from a project: Keep as shown on Only the Test step runs tests
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Testing & checks');
   const keep = await sent(w, () => act(box(w), 'onboard-keep-teststeponly').click());
   assert.deepEqual(args(keep, 'rules'), [['testskip=off'], ['teststeponly=on']],
     `Keep as shown sends the copied Skip the Test step off, then Only the Test step runs tests on: ${JSON.stringify(keep)}`);
@@ -372,7 +378,7 @@ test('Setup: Copy from a project in a Review offers no Skip the Test step On ref
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Testing & checks');
   assert.equal(pressed(w, 'testskip-step-off'), 'false', 'Run the Test step does not show the copied Off (Skip the Test step on), refused with Only the Test step runs tests on');
   const next = await sent(w, () => act(box(w), 'onboard-next').click());
   assert.ok(!rulesArgs(next).includes('testskip=on') && !rulesArgs(next).includes('teststeponly=off'),
@@ -390,7 +396,7 @@ test('Setup: Copy from a project offers neither of a copied pair the engine refu
   deliver(w, d);
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   copy(w);
-  await walk(w, 'Limits');
+  await walk(w, 'Testing & checks');
   assert.equal(pressed(w, 'testskip-step-off'), 'false', 'Run the Test step does not show the copied Off (Skip the Test step on), refused with the copied Only the Test step runs tests On');
   assert.equal(pressed(w, 'teststeponly-on'), 'false', 'Only the Test step runs tests does not show the copied On, refused with the copied Skip the Test step On');
   const next = await sent(w, () => act(box(w), 'onboard-next').click());

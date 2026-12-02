@@ -102,7 +102,7 @@
       say(ok ? said(text) : typeof told === 'string' ? told : `Not done: ${S.ctx.refusal(text)}`);
     });
   }
-  // The Rules tab's Cards with no GitHub issue: Tests page actions (#1330, the control record's rules.testissues): with
+  // The Rules tab's Skip GitHub issues for: Tests page actions (#1330, the control record's rules.testissues): with
   // it On (rules.testissues off), an action that makes a card
   // (Optimize, Fix failures, Split it and the other fix actions) starts that card at once, with no GitHub issue: its
   // draft d is sent as it is (test-issue: `conveyor.sh testissue`, which starts the card when the rule is off), in place

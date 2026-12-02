@@ -18,14 +18,14 @@ const row = (w) => ruled(w).querySelector('[data-rule="teststeponly"]');
 const sent = async (w, fn) => { fn(); await settle(); return w.posts.splice(0).map((p) => p.body); };
 
 // Bug this guards: the Board had no switch for the rule, so the owner could not keep a card's sessions from running
-// tests; the row was outside the Capacity group beside the other test rules; the rule showed On while the record
+// tests; the row was outside the Testing & checks group beside the other test rules; the rule showed On while the record
 // (and the engine's default) had it off; a choice sent the wrong word, or Undo did not put the earlier setting back.
-test('Rules: Only the Test step runs tests is in Capacity beside the other test rule, Off by default, and a choice sends it', async () => {
+test('Rules: Only the Test step runs tests is in Testing & checks beside the other test rule, Off by default, and a choice sends it', async () => {
   const dflt = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8')).rules.teststeponly;
   assert.equal(dflt, false, 'the rule starts off');
   const w = boot({ tab: 'rules' });
   deliver(w, data(dflt));
-  assert.ok(ruled(w).querySelector('[data-set="capacity"] [data-rule="failfast"] + [data-rule="teststeponly"]'), 'the row is in Capacity, right after Stop a card\'s tests at the first failure');
+  assert.ok(ruled(w).querySelector('[data-set="testing"] [data-rule="teststep"] + [data-rule="teststeponly"]'), 'the row is in Testing & checks, right after Test step');
   assert.match(row(w).textContent, /Only the Test step runs tests/);
   assert.equal(act(rulesP(w), 'teststeponly-off').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(await sent(w, () => act(rulesP(w), 'teststeponly-on').click()), [{ action: 'rules', args: ['teststeponly=on'], repo: 'sample' }]);

@@ -94,7 +94,12 @@ test('Setup: each key of control-defaults.json is set by a Rules tab row or in N
 });
 
 const rowOf = (w, k) => box(w).querySelector(`.onboard-body .rules-row[data-rule="${k}"]`);
-const toLimits = async (w) => { while (!step(w).includes('Limits')) await sent(w, () => act(box(w), 'onboard-next').click()); };
+// Next on each step up to the step whose name holds name; at most one Next a step, so a step that is gone fails here.
+const toStep = async (w, name) => {
+  for (let i = 0; i < 9 && !step(w).includes(name); i += 1) await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(step(w).includes(name), `the setup reaches the step ${name}; it is on ${step(w)}`);
+};
+const toBelt = (w) => toStep(w, 'Belt & lanes');
 
 // Bugs: Setup drew the Lanes row for the default's Cards at once (6) while the record ran 8, so a kind given to Card 1
 // sent six lanes and dropped Card 8's kinds. A kind dropped on a lane was saved, but the box heard no drop, so Lanes
@@ -105,7 +110,7 @@ test('Setup: Lanes keeps the lanes past the default cap, and Next does not cut t
   Object.assign(d.panels.rules.data.control, { cap: 8, lanes: [[], [], [], [], [], [], [], ['test']] });
   const w = boot({ tab: 'rules' });
   deliver(w, d);
-  await toLimits(w);
+  await toBelt(w);
   const kind = () => act(box(w), 'lanes-kind-issue');
   kind().click(); kind().click();
   assert.equal(kind().getAttribute('aria-pressed'), 'false', 'a second click on lanes-kind-issue drops the pick');
@@ -138,7 +143,7 @@ for (const [shape, lanes, want] of [['Card 3 at Test fixes', [[], [], ['test']],
     pick.value = 'preset:careful';
     pick.dispatchEvent(new w.Event('change', { bubbles: true }));
     await settle();
-    await toLimits(w);
+    await toBelt(w);
     act(box(w), 'lanes-kind-issue').click();
     const posts = await sent(w, () => act(box(w), 'lane-1').click());
     assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify(want)]]],
@@ -162,7 +167,7 @@ test('Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved past i
   pick.dispatchEvent(new w.Event('change', { bubbles: true }));
   await settle();
   assert.equal(pick.value, 'preset:factory-default', 'Start from a preset or a project holds Factory default');
-  await toLimits(w);
+  await toBelt(w);
   act(box(w), 'lanes-kind-issue').click();
   const posts = await sent(w, () => act(box(w), 'lane-1').click());
   assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null])]]],
@@ -184,14 +189,14 @@ test('Setup: a preset\'s Cards at once 2 and a Lanes edit at cap 2 keep Card 3\'
   pick.value = 'preset:careful';
   pick.dispatchEvent(new w.Event('change', { bubbles: true }));
   await settle();
-  await toLimits(w);
+  await toBelt(w);
   act(box(w), 'lanes-kind-issue').click();
   const posts = await sent(w, () => act(box(w), 'lane-1').click());
   assert.deepEqual(posts.map((p) => [p.action, p.args]), [['lanes', ['edit', JSON.stringify([['issue'], null])]]],
     'Careful (cap 2), cap 2 and lanes [[],[],["test"]]: GitHub issues on Card 1 sends Card 1 alone of the two lanes drawn');
 });
 
-// Limits with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap). The
+// Belt & lanes with Lanes and Cards at once both unset, in a project with the lanes (lanes) and Cards at once (cap). The
 // record confirms Build alone and Review opens the setup, so Cards at once shows its default: a record that confirms
 // no rule keeps the Cards at once it holds (onbOwn; the case below).
 async function limits(cap, lanes, onboarded = { at: '2026-11-01T00:00:00Z', rules: ['build'] }) {
@@ -200,7 +205,7 @@ async function limits(cap, lanes, onboarded = { at: '2026-11-01T00:00:00Z', rule
   const w = boot({ tab: 'rules' });
   deliver(w, d);
   if (onboarded) act(w.document.getElementById('onboard-line'), 'onboard-open').click();
-  await toLimits(w);
+  await toBelt(w);
   return w;
 }
 
@@ -209,7 +214,7 @@ async function limits(cap, lanes, onboarded = { at: '2026-11-01T00:00:00Z', rule
 test('Setup: a record that confirms no rule keeps its Cards at once, and Next cuts no lane below it', async () => {
   const w = await limits(8, [[], [], [], [], [], [], [], ['test']], null);
   const nexts = await clickNext(w);
-  assert.ok(!capSent(nexts).length && !step(w).includes('Limits'),
+  assert.ok(!capSent(nexts).length && !step(w).includes('Belt & lanes'),
     `onboard-next with cap 8 held and Card 8 at Test fixes moves on and sends no cap change: ${JSON.stringify(nexts)}`);
 });
 const clickNext = (w) => sent(w, () => act(box(w), 'onboard-next').click());
@@ -220,24 +225,24 @@ const capSent = (posts) => posts.filter((p) => p.action === 'cap').map((p) => p.
 // row did not show (its default, 6). Next now sends nothing and stays, and says which lane it would cut; Keep as shown
 // on Lanes then sets both, and Next sends no cap change. The box once also said to set Cards at once, whose row shows
 // 6: its first step up saves 7 and cuts Card 8 too, so the box names Keep as shown on Lanes alone.
-test('Setup: Next on Limits does not cut a lane with kinds past the default cap', async () => {
+test('Setup: Next on Belt & lanes does not cut a lane with kinds past the default cap', async () => {
   const w = await limits(8, [[], [], [], [], [], [], [], ['test']]);
   assert.deepEqual(await clickNext(w), [], 'onboard-next with cap 8 and Card 8 at Test fixes sends nothing');
-  assert.match(step(w), /Limits/, 'onboard-next with cap 8 and Card 8 at Test fixes stays on Limits');
+  assert.match(step(w), /Belt & lanes/, 'onboard-next with cap 8 and Card 8 at Test fixes stays on Belt & lanes');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next with cap 8 and Card 8 at Test fixes does not set Lanes');
   assert.equal(box(w).querySelector('.rules-note').textContent,
     'Lanes: the default of Cards at once, 6, cuts the kinds of Card 8. Click Keep this value on Lanes first.',
     'onboard-next with cap 8 and Card 8 at Test fixes names Keep as shown on Lanes as the only way on');
   act(box(w), 'onboard-keep-lanes').click();
   const nexts = await clickNext(w);
-  assert.ok(nexts.length && !capSent(nexts).length && !step(w).includes('Limits'),
+  assert.ok(!capSent(nexts).length && !step(w).includes('Belt & lanes'),
     `onboard-next after onboard-keep-lanes moves on and sends no cap change: ${JSON.stringify(nexts)}`);
 });
 
 // Open lanes past the default's count lose nothing to cap off, listed or not: Next sends the default of Cards at once
 // whether the record stores no lanes or eight open ones (a fix that counted the list kept 8 for the second alone).
 for (const [shape, lanes] of [['no lanes listed', []], ['eight open lanes', [[], [], [], [], [], [], [], []]], ['two lanes', [['test'], []]]]) {
-  test(`Setup: Next on Limits sends the default cap with ${shape} at cap 8`, async () => {
+  test(`Setup: Next on Belt & lanes sends the default cap with ${shape} at cap 8`, async () => {
     const w = await limits(8, lanes);
     assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], `onboard-next with cap 8 and lanes ${JSON.stringify(lanes)} sends cap off keep`);
   });
@@ -246,11 +251,11 @@ for (const [shape, lanes] of [['no lanes listed', []], ['eight open lanes', [[],
 // Bug: Next checked the lanes of the snapshot only. A `control lanes` saved after it (Card 8 at Test fixes) was not in
 // the eight open lanes shown, so Next sent cap off, the host cut Card 8, and Next set Lanes. Next now sends
 // `cap off keep`, which the host refuses on the record it holds (t_capkeep): refused, the step stays and Lanes is not set.
-test('Setup: Next on Limits stays when the host refuses a cap that cuts lanes saved after the snapshot', async () => {
+test('Setup: Next on Belt & lanes stays when the host refuses a cap that cuts lanes saved after the snapshot', async () => {
   const w = await limits(8, [[], [], [], [], [], [], [], []]);
   w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap off keep: it would cut the kinds of Card 8 (control lanes); nothing changed') };
   assert.deepEqual(capSent(await clickNext(w)), [['off', 'keep']], 'onboard-next with cap 8 and eight open lanes shown sends cap off keep');
-  assert.match(step(w), /Limits/, 'onboard-next refused by the host stays on Limits');
+  assert.match(step(w), /Belt & lanes/, 'onboard-next refused by the host stays on Belt & lanes');
   assert.equal(rowOf(w, 'lanes').dataset.set, 'false', 'onboard-next refused by the host does not set Lanes');
   assert.match(box(w).querySelector('.rules-note').textContent, /Not done: .*Card 8/, 'onboard-next refused by the host names the lane it would cut');
 });
@@ -266,15 +271,21 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   const w = boot({ tab: 'rules' });
   deliver(w, d);
   const note = () => box(w).querySelector('.rules-note').textContent;
+  await toStep(w, 'Models & AI');
   const add = act(rowOf(w, 'pick'), 'pick-add-builder');
   add.value = add.options[1].value; add.dispatchEvent(new w.Event('change', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-pick').click()), [], 'onboard-keep-pick with a model added sends nothing');
   assert.equal(rowOf(w, 'pick').dataset.set, 'false', 'onboard-keep-pick with a model added does not set Pick settings');
   assert.match(note(), /Settings by card group: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with a model added sends nothing');
-  assert.equal(step(w), '1. Which issues to build', 'onboard-next with a model added stays on the step');
+  assert.equal(step(w), '2. Models & AI', 'onboard-next with a model added stays on the step');
   act(box(w), 'pick-cancel').click();
-  await toLimits(w);
+  await toBelt(w);
+  act(box(w), 'onboard-keep-lanes').click();
+  assert.equal(rowOf(w, 'cap').dataset.set, 'true', 'onboard-keep-lanes sets Cards at once, at the 8 the lanes were drawn for');
+  const belt = await sent(w, () => act(box(w), 'onboard-next').click());
+  assert.ok(!belt.some((p) => p.action === 'cap'), `onboard-next after onboard-keep-lanes sends no cap change: ${JSON.stringify(belt)}`);
+  await toStep(w, 'Testing & checks');
   // A real click: the box's redraw on a click took the radio out before its change fired, and the pick was lost.
   const radio = (k) => act(box(w), `suite-${k}`).click();
   radio('ssh');
@@ -283,12 +294,11 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with an ssh box typed sends nothing');
   assert.equal(rowOf(w, 'suite').dataset.set, 'false', 'onboard-keep-suite with an ssh box typed does not set Release suite runs on');
   assert.match(note(), /Release suite runs on: save or cancel the change on screen first/);
-  act(box(w), 'onboard-keep-lanes').click();
-  assert.equal(rowOf(w, 'cap').dataset.set, 'true', 'onboard-keep-lanes sets Cards at once, at the 8 the lanes were drawn for');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with an ssh box typed sends nothing');
   radio('local');
   const nexts = await sent(w, () => act(box(w), 'onboard-next').click());
-  assert.ok(nexts.length && !nexts.some((p) => p.action === 'cap' || p.action === 'suite-machine'), `onboard-next once the ssh box is cancelled sends the step's defaults, no cap change: ${JSON.stringify(nexts)}`);
+  assert.ok(!step(w).includes('Testing & checks') && !nexts.some((p) => p.action === 'suite-machine'),
+    `onboard-next once the ssh box is cancelled moves on and sends no suite machine: ${JSON.stringify(nexts)}`);
 });
 
 // Bug: a dollar amount typed in Other marked no draft, so Next set the dollar limit rows with the value saved and the
@@ -296,11 +306,12 @@ test('Setup: Keep as shown and Next wait while a row shows a change not saved', 
 test('Setup: Next waits while a dollar limit row has an amount typed in Other', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, snap(null));
+  await toStep(w, 'Spend & limits');
   act(rowOf(w, 'dayusd'), 'usd-other-dayusd').click();
   const field = act(rowOf(w, 'dayusd'), 'usd-field-dayusd');
   field.value = '37'; field.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with 37 typed in Other of dayusd sends nothing');
-  assert.equal(step(w), '1. Which issues to build', 'onboard-next with 37 typed in Other of dayusd stays on the step');
+  assert.equal(step(w), '6. Spend & limits', 'onboard-next with 37 typed in Other of dayusd stays on the step');
   assert.match(box(w).querySelector('.rules-note').textContent, /Project daily dollar limit: save or cancel the change on screen first/);
   assert.deepEqual(await sent(w, () => act(rowOf(w, 'dayusd'), 'usd-set-dayusd').click()), [{ action: 'rules', args: ['dayusd=37'], repo: 'sample', setup: true }], 'usd-set-dayusd with 37 typed sends it');
 });
@@ -314,17 +325,17 @@ test('Setup: a Serena box click sends, and an edit to a saved ssh box waits to b
   d.panels.rules.data.control.suiteMachine = { kind: 'ssh', target: 'ci@old.example.com' };
   const w = boot({ tab: 'rules' });
   deliver(w, d);
-  while (!step(w).includes('Models')) await sent(w, () => act(box(w), 'onboard-next').click());
+  await toStep(w, 'Models & AI');
   const posts = await sent(w, () => act(box(w), 'serena-build').closest('label').querySelector('span').click());
   assert.deepEqual(posts.map((p) => [p.action, p.args]), [['rules', ['serena=build']]], 'a click on the name of serena-build sends serena=build');
   assert.equal(rowOf(w, 'serena').dataset.set, 'true', 'the saved serena-build click sets Serena');
-  await toLimits(w);
+  await toStep(w, 'Testing & checks');
   const target = act(box(w), 'suite-ssh-target');
   target.value = 'ci@new.example.com'; target.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-keep-suite').click()), [], 'onboard-keep-suite with the saved ssh target edited sends nothing');
   assert.equal(rowOf(w, 'suite').dataset.set, 'false', 'onboard-keep-suite with the saved ssh target edited does not set Release suite runs on');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-next').click()), [], 'onboard-next with the saved ssh target edited sends nothing');
-  assert.equal(step(w), '4. Limits', 'onboard-next with the saved ssh target edited stays on the step');
+  assert.equal(step(w), '4. Testing & checks', 'onboard-next with the saved ssh target edited stays on the step');
 });
 
 // Bug: the setup draws every Rules tab row to read them and to show a step, and the Release suite row started its
@@ -340,6 +351,6 @@ test('Setup: the Release suite machine check starts only on the step that shows 
   act(w.document.getElementById('onboard-line'), 'onboard-open').click();
   const checks = (posts) => posts.filter((b) => b.action === 'suite-machine-check').length;
   const seen = [[step(w), checks(await sent(w, () => {}))]];
-  while (!step(w).includes('Limits')) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
+  for (let i = 0; i < 9 && !step(w).includes('Testing & checks'); i += 1) { const n = checks(await sent(w, () => act(box(w), 'onboard-next').click())); seen.push([step(w), n]); }
   assert.deepEqual(seen, seen.map(([s], i) => [s, i === 0 ? 1 : 0]), 'one suite-machine-check, the Rules panel\'s own as the tab shows');
 });

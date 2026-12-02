@@ -811,7 +811,7 @@ footer {
     <p>Large work fits better as a parent issue with smaller parts than as one huge card. Conveyor supports two ways to break up big issues:</p>
     <ul>
       <li>Attach existing smaller issues as GitHub sub-issues of a parent issue, or create held parts in order with <code>Depends on:</code> links between them. Conveyor never builds the parent issue and closes it automatically once all parts land or close.</li>
-      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Which issues to build</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. If a card's diff grows too wide during build, the judge can also keep the core change and split the rest into follow-up slices.</li>
+      <li>Keep <strong>Split large issues</strong> On (the default on the Rules tab under <strong>Queue &amp; intake</strong>). When an issue crosses a limit (Done-when items, Files named, Areas named or Characters, all set on the Rules tab), the judge keeps it whole or cuts it into 2 to 6 slices. Conveyor holds the original issue as an umbrella and closes it once every slice lands. If a card's diff grows too wide during build, the judge can also keep the core change and split the rest into follow-up slices.</li>
     </ul>
 
     <p>To attach existing issues as sub-issues of a parent issue, run:</p>
@@ -890,7 +890,7 @@ footer {
 
     <p>Every decision Auto makes is logged under <code>auto/</code> in the state folder with the question, choice, reason and reversibility. Auto never decides anything matching <code>auto.reserved</code> in your pack or your profile's hard lines. By default, <code>auto.reserved</code> protects production deploys, deletes, new feature flags, security and password settings, configured product values, and licence or consent questions. Auto also never touches visible-change approvals or main-red fix cards.</p>
 
-    <p>For routine steps you always approve even with Auto off, turn on individual standing approval switches on the Board's <strong>Rules</strong> tab under <strong>Done without asking</strong>:</p>
+    <p>For routine steps you always approve even with Auto off, turn on individual standing approval switches on the Board's <strong>Rules</strong> tab under <strong>Automation &amp; Foreman</strong>, <strong>Foreman acts without asking</strong>:</p>
 
     <div class="table-wrap">
       <table>
@@ -968,7 +968,7 @@ footer {
           </tr>
           <tr>
             <td><strong>Rules</strong></td>
-            <td>Holds everything you configure once: the initial repository setup wizard (until finished), <strong>Presets</strong> (save, diff, apply, export, import and undo rule sets), the <strong>Rules</strong> panel across five groups (<strong>Models</strong>, <strong>Limits</strong>, <strong>Which issues to build</strong>, <strong>Landing and push</strong>, <strong>Done without asking</strong>), <strong>Projects and Foremen</strong>, and <strong>Model prices</strong> (built-in prices, custom overrides, aliases and added models).</td>
+            <td>Holds everything you configure once: the initial repository setup wizard (until finished), <strong>Presets</strong> (save, diff, apply, export, import and undo rule sets), the <strong>Rules</strong> panel across seven groups (<strong>Queue &amp; intake</strong>, <strong>Models &amp; AI</strong>, <strong>Belt &amp; lanes</strong>, <strong>Testing &amp; checks</strong>, <strong>Landing &amp; push</strong>, <strong>Spend &amp; limits</strong>, <strong>Automation &amp; Foreman</strong>), <strong>Projects and Foremen</strong>, and <strong>Model prices</strong> (built-in prices, custom overrides, aliases and added models).</td>
           </tr>
           <tr>
             <td><strong>Tests</strong></td>
@@ -1007,7 +1007,7 @@ footer {
     <h2 id="rules-lanes-and-limits">Rules, lanes and cost limits</h2>
     <p>Each project keeps its own rules on the Board's <strong>Rules</strong> tab. The <strong>Presets</strong> panel above the rules lets you apply built-in or custom presets across projects, diff changes, export or import presets, and undo with one click. Inside the <strong>Rules</strong> panel, use the search box on the left to find any rule across all five groups, and click <strong>Undo</strong> at the top to revert your last change.</p>
 
-    <h3>The five Rules tab groups</h3>
+    <h3>The seven Rules tab groups</h3>
     <div class="table-wrap">
       <table>
         <thead>
@@ -1018,24 +1018,32 @@ footer {
         </thead>
         <tbody>
           <tr>
-            <td><strong>Models</strong></td>
-            <td>Pick the CLI (Claude Code, Codex, OpenCode or Antigravity), model and effort for <strong>Builder</strong>, <strong>Reviewer</strong> and <strong>Judge</strong>. Turn Judge On or Off, set <strong>May decline as a rare case</strong> (P0 to P3 switches) and <strong>Findings the Judge always accepts</strong>, assign separate Claude accounts (<strong>Account</strong> and <strong>Review account</strong>), and check which sessions start with <strong>Serena</strong> (Build, Fix, Test fix, Review, Judge).</td>
+            <td><strong>Queue &amp; intake</strong></td>
+            <td><strong>Issue filtering</strong>: <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Never build</strong> area labels, <strong>Wait for the issues it depends on</strong> and <strong>Follow-up depth</strong> (1 to 5, default 3). <strong>Where new issues start</strong>: <strong>Your issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> (always Held) and <strong>Flaky-test issues start held</strong>. <strong>Large issue splitting</strong>: <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits).</td>
           </tr>
           <tr>
-            <td><strong>Limits</strong></td>
-            <td>Set <strong>Cards at once</strong> (up to 100), configure <strong>Lanes</strong> (card kinds, starting shapes, idle lending and queue preview), set <strong>Pause at the weekly Claude limit</strong>, set <strong>Test files at once</strong> (parallel release limit, default 2), choose <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>), toggle the test step switches, and check <strong>Reserved cores</strong>.</td>
+            <td><strong>Models &amp; AI</strong></td>
+            <td><strong>Card seats</strong>: the CLI (Claude Code, Codex, OpenCode or Antigravity), model and effort for <strong>Builder</strong>, <strong>Reviewer</strong> and <strong>Judge</strong>, Judge On or Off, <strong>May decline as a rare case</strong> (P0 to P3 switches) and <strong>Findings the Judge always accepts</strong>. <strong>Automatic model routing</strong>: <strong>Settings by card group</strong> (Off, Shadow or On, so the judge picks models and runs challenger trials). <strong>Accounts &amp; code search</strong>: separate Claude accounts (<strong>Account</strong> and <strong>Review account</strong>) and the sessions that start with <strong>Serena</strong> (Build, Fix, Test fix, Review, Judge).</td>
           </tr>
           <tr>
-            <td><strong>Which issues to build</strong></td>
-            <td>Filter open issues with <strong>Build issues</strong> (P0 to P3 and Follow-ups), <strong>Follow-up depth</strong> (1 to 5, default 3), <strong>Never build</strong> area labels, and author start rules (<strong>Your issues start in</strong>, <strong>Collaborators' issues start in</strong>, <strong>Outside issues</strong> always Held). Set <strong>Wait for the issues it depends on</strong>, <strong>Split large issues</strong> (Off, Shadow or On, plus its four limits), <strong>Settings by card group</strong> (Off, Shadow or On, so the judge picks models and runs challenger trials), <strong>Self-heals expiry</strong>, <strong>Automatic docs sweeps</strong>, <strong>Harm batches</strong>, and the dollar limits (<strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong>, <strong>Project daily dollar limit</strong>).</td>
+            <td><strong>Belt &amp; lanes</strong></td>
+            <td><strong>Belt concurrency</strong>: <strong>Cards at once</strong> (up to 100) and <strong>Lanes</strong> (card kinds, starting shapes, idle lending and queue preview). <strong>Host resources</strong>: <strong>Reserved cores</strong>.</td>
           </tr>
           <tr>
-            <td><strong>Landing and push</strong></td>
-            <td>Set <strong>Push on landing</strong>, <strong>Send landed cards to</strong> (<strong>Main</strong> or <strong>Pull request</strong> on <code>conveyor/landing</code>), <strong>Merge PR</strong> (<strong>Button</strong>, <strong>Release</strong> or <strong>Idle</strong>), <strong>Test before a push</strong>, <strong>Push after a combined test run</strong> (<strong>After N landings</strong> or <strong>At (UTC)</strong>, with <strong>Linked files</strong> or <strong>All files</strong>), <strong>Lint check</strong>, and <strong>Approve visible changes</strong>.</td>
+            <td><strong>Testing &amp; checks</strong></td>
+            <td><strong>Card checks</strong>: <strong>Lint check</strong>, the test step switches and <strong>Mutation checks</strong>. <strong>Release test suite</strong>: <strong>Release suite mode</strong> (<strong>One by one</strong> or <strong>In parallel</strong>), <strong>Test files at once</strong> (parallel release limit, default 2) and <strong>Release suite runs on</strong> (<strong>This machine</strong>, <strong>Namespace Devbox</strong> or <strong>Linux box over ssh</strong>).</td>
           </tr>
           <tr>
-            <td><strong>Done without asking</strong></td>
-            <td>Toggle the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Review retry</strong>), the five <strong>Cards with no GitHub issue</strong> switches (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>), and <strong>Flaky-test issues start held</strong>.</td>
+            <td><strong>Landing &amp; push</strong></td>
+            <td><strong>Approvals &amp; publishing</strong>: <strong>Approve visible changes</strong>, <strong>Push on landing</strong>, <strong>Send landed cards to</strong> (<strong>Main</strong> or <strong>Pull request</strong> on <code>conveyor/landing</code>) and <strong>Merge PR</strong> (<strong>Button</strong>, <strong>Release</strong> or <strong>Idle</strong>). <strong>Pre-push verification</strong>: <strong>Test before a push</strong> and <strong>Push after a combined test run</strong> (<strong>After N landings</strong> or <strong>At (UTC)</strong>, with <strong>Linked files</strong> or <strong>All files</strong>).</td>
+          </tr>
+          <tr>
+            <td><strong>Spend &amp; limits</strong></td>
+            <td><strong>Usage guardrails</strong>: <strong>Pause at the weekly Claude limit</strong>. <strong>Dollar budgets</strong>: <strong>Card dollar limit</strong>, <strong>Issue dollar limit</strong> and <strong>Project daily dollar limit</strong>.</td>
+          </tr>
+          <tr>
+            <td><strong>Automation &amp; Foreman</strong></td>
+            <td><strong>Foreman acts without asking</strong>: the five standing approval switches (<strong>Requested fix</strong>, <strong>Review follow-up</strong>, <strong>Release check</strong>, <strong>Fixed block</strong>, <strong>Review retry</strong>). <strong>Skip GitHub issues for</strong>: five switches (<strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong>, <strong>Split parts</strong>). <strong>Self-heals &amp; maintenance</strong>: <strong>Self-heals expiry</strong>, <strong>Automatic docs sweeps</strong> and <strong>Harm batches</strong>.</td>
           </tr>
         </tbody>
       </table>
@@ -1044,7 +1052,7 @@ footer {
     <p>Below the Rules panel, <strong>Model prices</strong> shows per-million-token prices for every seat, models used in the last 30 days, and other models by provider family. You can override prices, map aliases with <strong>This is…</strong>, edit <code>:fast</code> prices, or add custom models. Changes save in your pack's <code>prices</code> field.</p>
 
     <h3>Lanes on the Rules tab</h3>
-    <p>When <strong>Cards at once</strong> is more than 1, each card slot becomes a lane (<strong>Card 1</strong>, <strong>Card 2</strong>, and so on, up to 100) under <strong>Limits</strong> on the Rules tab. With 1 card at once, the single lane stays open.</p>
+    <p>When <strong>Cards at once</strong> is more than 1, each card slot becomes a lane (<strong>Card 1</strong>, <strong>Card 2</strong>, and so on, up to 100) under <strong>Belt &amp; lanes</strong> on the Rules tab. With 1 card at once, the single lane stays open.</p>
 
     <p>Assign each lane the kinds of card it starts in priority order, or leave it open (no kinds set) to start any kind. By default, every lane is open. You can also apply a starting shape across the visible lanes.</p>
 
@@ -1058,7 +1066,7 @@ footer {
     </ul>
 
     <h3>Cost limits and the weekly Claude limit pause</h3>
-    <p>Conveyor gives you three dollar limits on the Rules tab (under <strong>Which issues to build</strong>) plus a weekly Claude usage pause (under <strong>Limits</strong>). Each dollar limit row offers <strong>Off</strong>, preset amounts, and <strong>Other</strong> for any whole dollar amount from 1 to 100000.</p>
+    <p>Conveyor gives you three dollar limits on the Rules tab (under <strong>Spend &amp; limits</strong>) plus a weekly Claude usage pause (in the same group). Each dollar limit row offers <strong>Off</strong>, preset amounts, and <strong>Other</strong> for any whole dollar amount from 1 to 100000.</p>
 
     <div class="table-wrap">
       <table>
@@ -1088,7 +1096,7 @@ footer {
           <tr>
             <td><strong>Pause at the weekly Claude limit</strong></td>
             <td>Off</td>
-            <td>Set in <strong>Limits</strong> as a percentage (with current weekly use beside it). When weekly Claude use reaches that percent, Conveyor starts no new card. <strong>Pause and stop</strong> on Overview shows the <strong>Weekly Claude limit used</strong> bar (or <code>no automatic pause set</code>). Roles routed only through a per-token API or proxy have no usage limit.</td>
+            <td>Set in <strong>Spend &amp; limits</strong> as a percentage (with current weekly use beside it). When weekly Claude use reaches that percent, Conveyor starts no new card. <strong>Pause and stop</strong> on Overview shows the <strong>Weekly Claude limit used</strong> bar (or <code>no automatic pause set</code>). Roles routed only through a per-token API or proxy have no usage limit.</td>
           </tr>
         </tbody>
       </table>
@@ -1129,7 +1137,7 @@ footer {
     </div>
 
     <h3>Cards with no GitHub issue</h3>
-    <p>On the Rules tab under <strong>Done without asking</strong>, <strong>Cards with no GitHub issue</strong> offers five switches so internal work runs without creating GitHub issues: <strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong> and <strong>Split parts</strong>. Held no-issue cards appear in <strong>Held and queued issues</strong> and <strong>Queue forecast</strong>. After a no-issue card lands, its row in <strong>Landed today</strong> keeps its title and <strong>Card text</strong>, and offers <strong>File on GitHub</strong> to file and immediately close a linked issue pointing to the commit. See <a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a> for dollar limits on cards, issues and project days.</p>
+    <p>On the Rules tab under <strong>Automation &amp; Foreman</strong>, <strong>Skip GitHub issues for</strong> offers five switches so internal work runs without creating GitHub issues: <strong>Tests page actions</strong>, <strong>Foreman orders</strong>, <strong>Review follow-ups</strong>, <strong>Release fix cards</strong> and <strong>Split parts</strong>. Held no-issue cards appear in <strong>Held and queued issues</strong> and <strong>Queue forecast</strong>. After a no-issue card lands, its row in <strong>Landed today</strong> keeps its title and <strong>Card text</strong>, and offers <strong>File on GitHub</strong> to file and immediately close a linked issue pointing to the commit. See <a href="#rules-lanes-and-limits">Rules, lanes and cost limits</a> for dollar limits on cards, issues and project days.</p>
 
     <h2 id="reviews-and-judge">Reviews, the judge, declined findings and follow-ups</h2>
     <p>A second model (Codex by default, or Claude if Codex is not configured) reviews every card for up to three rounds. One extra round runs after fixing a privacy hit on the last review, a P1 on the last review, or a lint finding at the landing gate.</p>
@@ -1193,7 +1201,7 @@ footer {
     <h3>Declined findings and follow-ups</h3>
     <p>Every declined finding appears in the <strong>Declined findings</strong> panel on Overview with who declined it and why. Click <strong>Build this finding (costs a build)</strong> twice to override a decline and file an issue, or click <strong>Dismiss all shown</strong> or <strong>Dismiss all</strong> twice to clear reviewed lines.</p>
 
-    <p>Open <code>harm</code> findings are grouped into follow-ups of up to 8 findings that share the same filing rule (held, standing-released or regular). A finding tagged <code>[cleanup]</code> produces a cleanup follow-up that skips the bug-card failing-test check. Follow-up chains stop at <strong>Follow-up depth</strong> (default 3, range 1 to 5, set on the Rules tab under <strong>Which issues to build</strong>). On a follow-up card, P2 and P3 findings go to the self-heals list instead of spawning endless chains. At the depth cap, only P0 and P1 findings spawn a fresh standalone card.</p>
+    <p>Open <code>harm</code> findings are grouped into follow-ups of up to 8 findings that share the same filing rule (held, standing-released or regular). A finding tagged <code>[cleanup]</code> produces a cleanup follow-up that skips the bug-card failing-test check. Follow-up chains stop at <strong>Follow-up depth</strong> (default 3, range 1 to 5, set on the Rules tab under <strong>Queue &amp; intake</strong>). On a follow-up card, P2 and P3 findings go to the self-heals list instead of spawning endless chains. At the depth cap, only P0 and P1 findings spawn a fresh standalone card.</p>
 
     <p>When a change requires a manual deployment step such as a migration or new environment variable, the reviewer writes a <code>ROLLOUT:</code> line. The builder can also add a <code>Rollout:</code> commit trailer. Rollout lines do not block the card and appear in the commit message and under <strong>Landed today</strong> on the Board.</p>
 
@@ -1242,11 +1250,11 @@ footer {
     <p>On a non-follow-up card, if every accepted finding in the review is non-harm, the review gives <code>GO</code> and routes the findings straight to their lists. If a <code>harm</code> finding appears beside them, the fix round fixes all of them together.</p>
 
     <h3>Areas, expiry and batching</h3>
-    <p>Each entry on the self-heals list or docs list gets an area from <code>labels.areaPaths</code> in your pack (falling back to the issue's area label or <strong>No area</strong>). Self-heals entries that nobody batches or sees again expire after <strong>Self-heals expiry</strong> (30 days by default, set on the Rules tab under <strong>Which issues to build</strong>) and move to <strong>Dropped entries</strong>. If a later review finds the same issue again, the clock resets. Entries of kind <code>harm</code> (shown under the <strong>Real bugs</strong> chip) and entries on the Docs list never expire.</p>
+    <p>Each entry on the self-heals list or docs list gets an area from <code>labels.areaPaths</code> in your pack (falling back to the issue's area label or <strong>No area</strong>). Self-heals entries that nobody batches or sees again expire after <strong>Self-heals expiry</strong> (30 days by default, set on the Rules tab under <strong>Automation &amp; Foreman</strong>) and move to <strong>Dropped entries</strong>. If a later review finds the same issue again, the clock resets. Entries of kind <code>harm</code> (shown under the <strong>Real bugs</strong> chip) and entries on the Docs list never expire.</p>
 
     <p>On the Board's <strong>Self-heals</strong> tab, areas with 10 or more entries show <strong>Ready to batch</strong>. Click <strong>Review batch</strong> on an area (or check rows and click <strong>File a batch card</strong>) to open the <strong>Batch sheet</strong>. You can uncheck items, edit the title, pick P2 or P3, promote an entry up to <code>harm</code> if it appeared in real logs, drop entries, and click <strong>File and queue</strong> or <strong>File held</strong>. Conveyor packs at most 10 entries per card, groups nearby lines in the same file (within 40 lines) and linked test files together, and merges duplicates. If you shut a batch card before it lands, its entries return to the list.</p>
 
-    <p>Turn on <strong>Automatic docs sweeps</strong> (at most one docs sweep per area every 24 hours) and <strong>Harm batches</strong> on the Rules tab under <strong>Which issues to build</strong> to let the loop file batch cards automatically. Two shell commands cover one-time maintenance that has no Board button (backfilling areas on existing entries and letting the judge sort existing follow-up and audit issues onto the self-heals list):</p>
+    <p>Turn on <strong>Automatic docs sweeps</strong> (at most one docs sweep per area every 24 hours) and <strong>Harm batches</strong> on the Rules tab under <strong>Automation &amp; Foreman</strong> to let the loop file batch cards automatically. Two shell commands cover one-time maintenance that has no Board button (backfilling areas on existing entries and letting the judge sort existing follow-up and audit issues onto the self-heals list):</p>
     <pre><code>conveyor.sh heals areas</code></pre>
     <pre><code>conveyor.sh heals sort</code></pre>
 
@@ -1309,7 +1317,7 @@ footer {
 
     <p>For a bug card that edits product code and tests, Conveyor proves the fix by running the new or changed tests against main's code without the fix. A test must fail there (and match the <code>Bug error:</code> line if the issue has one), or the card returns to Build.</p>
 
-    <p>Four switches in <strong>Limits</strong> on the Rules tab tune test speed and strictness:</p>
+    <p>Four switches in <strong>Testing &amp; checks</strong> on the Rules tab tune test speed and strictness:</p>
     <div class="table-wrap">
       <table>
         <thead>
@@ -1507,7 +1515,7 @@ footer {
     <h3>Cards during a release and fix cards for a failed suite</h3>
     <p>From the start of release preparation until the release finishes, cards keep building, reviewing and testing, but no card lands on <code>main</code> and no push runs. That keeps <code>main</code> steady while the suite runs. When the release finishes or stops, waiting cards land in their usual order.</p>
 
-    <p>If the release suite fails, file one fix card per failure with <code>Release fix: &lt;version&gt;</code> in its body (the Foreman does this automatically when <strong>Release check</strong> is On in Done without asking). While a failed release has open fix cards, unrelated queued issues wait (marked <code>waits for release &lt;version&gt;</code>). The loop builds only those fix cards, their follow-ups, and any main-red fix. Once every fix card lands and no card is on the belt, Conveyor restarts the release suite automatically.</p>
+    <p>If the release suite fails, file one fix card per failure with <code>Release fix: &lt;version&gt;</code> in its body (the Foreman does this automatically when <strong>Release check</strong> is On in Foreman acts without asking). While a failed release has open fix cards, unrelated queued issues wait (marked <code>waits for release &lt;version&gt;</code>). The loop builds only those fix cards, their follow-ups, and any main-red fix. Once every fix card lands and no card is on the belt, Conveyor restarts the release suite automatically.</p>
 
     <h3>Privacy override from a shell</h3>
     <p>If the privacy check flags a commit already pushed to <code>main</code> on GitHub and you choose not to rewrite history, allow that specific commit SHA explicitly from a shell:</p>

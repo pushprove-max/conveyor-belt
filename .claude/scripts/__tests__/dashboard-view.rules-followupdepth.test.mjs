@@ -27,7 +27,7 @@ test('Rules: Follow-up depth shows 1 to 5 with the cap in force pressed, and a p
   const btn = (n) => act(rulesP(w), `followupdepth-${n}`);
   const press = () => [1, 2, 3, 4, 5].map((n) => btn(n).getAttribute('aria-pressed'));
   assert.ok(r(), 'followupdepth is a row of the Rules tab');
-  assert.equal(r().closest('.rules-set').dataset.set, 'picking', 'the row is in Which issues to build');
+  assert.equal(r().closest('.rules-set').dataset.set, 'queue', 'the row is in Queue & intake');
   assert.equal(r().querySelector('.board-label').textContent, 'Follow-up depth');
   assert.match(r().querySelector('.rules-what').textContent, /files no new follow-up/, 'the row has its help text');
   assert.equal(r().dataset.keys, 'rules.followupdepth');

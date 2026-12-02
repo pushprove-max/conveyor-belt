@@ -23,9 +23,11 @@ const rulesText = (w) => `${ruled(w).textContent}\n${produced(w).textContent}`;
 test('Rules: one row a rule on the left, what the snapshot says they produce on the right', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, full());
-  assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['builder', 'reviewer', 'judge', 'judge-always', 'account', 'review-account', 'serena', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'suite', 'failfast', 'teststeponly', 'testskip', 'teststep', 'cores',
-    'build', 'followupdepth', 'never', 'start', 'start-collaborator', 'start-outside', 'dep-guard', 'split', 'pick', 'healsdays', 'docsweeps', 'harmbatch', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'lint', 'visible',
-    'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues', 'flakyheld']);
+  assert.deepEqual(Array.from(ruled(w).querySelectorAll('.rules-row'), (r) => r.dataset.rule), ['build', 'never', 'dep-guard', 'followupdepth', 'start', 'start-collaborator', 'start-outside', 'flakyheld', 'split',
+    'builder', 'reviewer', 'judge', 'judge-always', 'pick', 'account', 'review-account', 'serena', 'cap', 'lanes', 'cores',
+    'lint', 'testskip', 'teststep', 'teststeponly', 'failfast', 'suite-mode', 'atonce', 'suite', 'visible', 'push', 'land-as', 'pr-merge', 'push-check', 'pushbatch', 'guard',
+    'standing-asked-fix', 'standing-review-followup', 'standing-release-check', 'standing-fixed-block', 'standing-review-retry', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
+    'healsdays', 'docsweeps', 'harmbatch']);
   assert.deepEqual(['start-queue', 'start-held'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed')), ['true', 'false'], 'Your issues start in: Queue, the default');
   assert.match(ruled(w).querySelector('[data-rule="start"]').textContent, /Your issues start in/);
   for (const r of ruled(w).querySelectorAll('.rules-row')) assert.ok(r.querySelector('.rules-what').textContent, `${r.dataset.rule} says what it does`);
@@ -216,8 +218,8 @@ test('Rules: each rule sends its one change through POST control; the host\'s re
   await settle();
   assert.equal(w.posts.splice(0).length, 1);
   for (const b of H.rulesAll(w).filter(Boolean).flatMap((p) => Array.from(p.querySelectorAll('.rules button, .rules input, .rules select')))) {
-    assert.equal(b.disabled, !['rules-find', 'rules-set-models', 'rules-set-capacity', 'rules-set-picking', 'rules-set-landing',
-      'rules-set-standing'].includes(b.dataset.act),`${b.dataset.act} is ${b.disabled ? 'off' : 'on'} while the change is out`);
+    assert.equal(b.disabled, !['rules-find', 'rules-set-queue', 'rules-set-models', 'rules-set-belt', 'rules-set-testing', 'rules-set-landing',
+      'rules-set-spend', 'rules-set-automation'].includes(b.dataset.act),`${b.dataset.act} is ${b.disabled ? 'off' : 'on'} while the change is out`);
   }
   answer(JSON.stringify(CONTROL));
   await settle();
@@ -356,7 +358,7 @@ test('Rules: a control keeps the keyboard focus through the change it sends', as
   let answer;
   w.reply = { ok: true, status: 200, text: () => new Promise((r) => { answer = r; }) };
   // The panel shows one group at a time and a control in a hidden group cannot take the focus: open the toggle's group.
-  act(rulesP(w), 'rules-set-picking').click();
+  act(rulesP(w), 'rules-set-queue').click();
   act(rulesP(w), 'rule-P2').focus();
   act(rulesP(w), 'rule-P2').click();
   assert.equal(w.document.activeElement, act(rulesP(w), 'rule-P2'), 'armed for its second click, it keeps the focus');

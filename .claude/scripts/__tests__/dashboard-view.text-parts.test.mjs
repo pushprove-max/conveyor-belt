@@ -276,8 +276,8 @@ test("Rules and Setup: a rule's words of three sentences are one list item a sen
     'A card starts on such a lane before an open lane, and on an open lane before a lane that lends itself.'];
   const what = (root) => root.querySelector('[data-rule="lanes"] .lanes-queue .rules-what');
   assert.deepEqual(items(what(ruled(w))), want, 'the Rules tab');
-  // The setup's Limits step (the fourth) holds Lanes.
-  const box = w.document.getElementById('onboard');
-  for (let i = 0; i < 3; i += 1) { act(box, 'onboard-next').click(); await settle(); await settle(); }
+  // The setup's Belt & lanes step holds Lanes.
+  const box = w.document.getElementById('onboard'), at = () => box.querySelector('[aria-current="step"]').textContent;
+  for (let i = 0; i < 6 && !at().includes('Belt & lanes'); i += 1) { act(box, 'onboard-next').click(); await settle(); await settle(); }
   assert.deepEqual(items(what(box.querySelector('.onboard-body'))), want, 'the setup');
 });

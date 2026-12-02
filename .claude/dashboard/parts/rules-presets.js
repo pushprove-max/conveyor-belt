@@ -23,7 +23,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/rules.js and the parts before it, set when rules.js asks for the part.
-  let S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER;
+  let S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER;
   // id: the preset picked (null: none); q: the words of Find; f: the list's choice (all, built or saved); skip: the
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
@@ -45,39 +45,38 @@
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
     'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'healsdays', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
-  // Each rule: its key, name, what it does, its group in the editor, and its choices ([value, words]: the Rules tab's,
+  // Each rule: its key, name, what it does, its group in the editor (a key of SETS, panels/rules.js), and its choices ([value, words]: the Rules tab's,
   // with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels) or kinds
   // (kinds) have a control of their own, and Combined run is due a UTC time of day too, as on the Rules tab.
-  const G = { cap: 'Capacity and tests', pick: 'Picking', land: 'Landing and push', models: 'Models', noissue: 'Cards with no GitHub issue' };
   const RULES = [
-    ['cap', 'Cards at once', 'The most cards on the belt at one time.', 'cap', { step: [1, 100], from: 6, off: 'Off' }],
-    ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'cap', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
-    ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'cap', { step: [1, 999], from: 2 }],
-    ['suiteMode', 'Release suite mode', 'One by one or in parallel.', 'cap', [['serial', 'One by one'], ['parallel', 'In parallel']]],
-    ['teststep', 'Test step', "The step that runs a card's test files before it lands.", 'cap', [['on', 'On'], ['solo', 'Off with 1 card']]],
-    ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'cap', ON],
-    ['teststeponly', 'Only the Test step runs tests', 'A build or fix session runs no test command.', 'cap', ON],
-    ['testskip', 'Skip the Test step', "A card's Test step runs no tests.", 'cap', ON],
-    ['P0', 'Build P0 issues', 'P0 issues are picked.', 'pick', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'pick', ON],
-    ['P2', 'Build P2 issues', 'P2 issues are picked.', 'pick', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'pick', ON],
-    ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'pick', ON],
-    ['start', 'Your issues start in', 'Queue or Held.', 'pick', [['queue', 'Queue'], ['held', 'Held']]],
-    ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'pick', ON],
-    ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['pick', 'Settings by card group',"The judge picks each card's group and builder.", 'pick', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
-    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'pick', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
-    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'pick', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
-    ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list.', 'pick', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
-    ['push', 'Push on landing', 'The loop pushes each landing.', 'land', ON],
-    ['landAs', 'Send landed cards to','Main, or one pull request.', 'land', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
-    ['prMerge', 'Merge PR', 'Who merges the pull request.', 'land', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
-    ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'land', [[true, 'On'], [false, 'Off'], [null, PACK]]],
-    ['pushbatch', 'Push after a combined test run', 'Landings wait and are pushed together.', 'land', ON],
-    ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'land', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
-    ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'land', [['linked', 'Linked'], ['all', 'All']]],
-    ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'land', ON],
-    ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'land', ON],
+    ['cap', 'Cards at once', 'The most cards on the belt at one time.', 'belt', { step: [1, 100], from: 6, off: 'Off' }],
+    ['guard', 'Pause at the weekly Claude limit','The usage at which no new card starts.', 'spend', [[null, 'Off'], [90, '90%'], [95, '95%'], [98, '98%']]],
+    ['suiteAtOnce', 'Test files at once', 'In a parallel release suite.', 'testing', { step: [1, 999], from: 2 }],
+    ['suiteMode', 'Release suite mode', 'One by one or in parallel.', 'testing', [['serial', 'One by one'], ['parallel', 'In parallel']]],
+    ['teststep', 'Test step', "The step that runs a card's test files before it lands.", 'testing', [['on', 'On'], ['solo', 'Off with 1 card']]],
+    ['failfast', "Stop a card's tests at the first failure", 'The Test step ends at its first failed case.', 'testing', ON],
+    ['teststeponly', 'Only the Test step runs tests', 'A build or fix session runs no test command.', 'testing', ON],
+    ['testskip', 'Skip the Test step', "A card's Test step runs no tests.", 'testing', ON],
+    ['P0', 'Build P0 issues', 'P0 issues are picked.', 'queue', ON], ['P1', 'Build P1 issues', 'P1 issues are picked.', 'queue', ON],
+    ['P2', 'Build P2 issues', 'P2 issues are picked.', 'queue', ON], ['P3', 'Build P3 issues', 'P3 issues are picked.', 'queue', ON],
+    ['followups', 'Build follow-ups', 'Follow-up issues are picked.', 'queue', ON],
+    ['start', 'Your issues start in', 'Queue or Held.', 'queue', [['queue', 'Queue'], ['held', 'Held']]],
+    ['depGuard', 'Wait for the issues it depends on','An issue waits for the issues it depends on.', 'queue', ON],
+    ['split', 'Split large issues', 'A large issue becomes 2 or 3 slices.', 'queue', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
+    ['pick', 'Settings by card group',"The judge picks each card's group and builder.", 'models', [['off', 'Off'], ['shadow', 'Shadow'], ['on', 'On']]],
+    ['cardusd', 'Card dollar limit', 'The most one card can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
+    ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', [[0, 'Off'], [5, '$5'], [10, '$10'], [20, '$20'], [50, '$50'], [100, '$100']]],
+    ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
+    ['push', 'Push on landing', 'The loop pushes each landing.', 'landing', ON],
+    ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
+    ['prMerge', 'Merge PR', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]],
+    ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
+    ['pushbatch', 'Push after a combined test run', 'Landings wait and are pushed together.', 'landing', ON],
+    ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
+    ['pushbatchtests', 'Combined run tests', 'The linked test files, or all of them.', 'landing', [['linked', 'Linked'], ['all', 'All']]],
+    ['lint', 'Lint check', 'Lint runs before each review and at landing.', 'testing', ON],
+    ['visible', 'Approve visible changes', 'A visible change waits for your yes.', 'landing', ON],
     ['model', 'Builder', 'The CLI, model and effort that build each card.', 'models', 'seat'],
     ['reviewer', 'Reviewer', 'The CLI, model and effort that review each card.', 'models', 'seat'],
     ['judge', 'Judge seat', 'The CLI, model and effort of the judge.', 'models', 'seat'],
@@ -85,11 +84,11 @@
     ['judgeOn', 'Judge', 'A judge reads each review finding.', 'models', ON],
     ['judgeRare', 'May decline as a rare case', 'The levels at which the judge may decline a finding.', 'models', 'levels'],
     ['judgeAlways', 'Findings the Judge always accepts','The finding kinds the judge always accepts.', 'models', 'kinds'],
-    ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'noissue', ON],
-    ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'noissue', ON],
-    ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'noissue', ON],
-    ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'noissue', ON],
-    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'noissue', ON],
+    ['testissues', 'Tests page actions file an issue', 'A Tests page action files a GitHub issue for its card.', 'automation', ON],
+    ['foremanissues', 'Foreman orders file an issue', 'A Foreman order files a GitHub issue for its card.', 'automation', ON],
+    ['followupissues', 'Review follow-ups file an issue', 'A review follow-up files a GitHub issue for its card.', 'automation', ON],
+    ['releaseissues', 'Release fix cards file an issue', 'A release fix card files a GitHub issue for its card.', 'automation', ON],
+    ['splitissues', 'Split parts file an issue', 'A split part files a GitHub issue for its card.', 'automation', ON],
   ];
   const RULE = new Map(RULES.map((x) => [x[0], x]));
   // The Rules panel's rows (their data-rule) and the preset rules each shows.
@@ -99,6 +98,23 @@
     'pr-merge': ['prMerge'], 'push-check': ['pushCheck'], pushbatch: ['pushbatch', 'pushbatchwhen', 'pushbatchtests'], lint: ['lint'], visible: ['visible'],
     builder: ['model'], reviewer: ['reviewer'], judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'],
     testissues: ['testissues'], foremanissues: ['foremanissues'], followupissues: ['followupissues'], releaseissues: ['releaseissues'], splitissues: ['splitissues'] };
+  // The preset rule k in the editor's groups (SETS): [the part's heading (partOf, of the row that shows it), the row's
+  // place in SETS]; a rule no row shows (the Tests seat) takes the first row of its group's first part.
+  function placeOf(k) {
+    const rows = SETS.flatMap((s) => s[3].flatMap((p) => p.slice(2))), set = SETS.find((s) => s[0] === RULE.get(k)[3]);
+    const row = Object.keys(ROWS).find((r) => ROWS[r].includes(k)) || (set ? set[3][0][2] : null);
+    return row ? [partOf(row), rows.indexOf(row)] : [null, -1];
+  }
+  // The elements (el) of the rules of keys ks in group g, in the order of SETS, with a part's heading (head) before the
+  // first rule of each part.
+  function byPart(g, ks, el, head) {
+    let part = null;
+    return ks.filter((k) => RULE.has(k) && RULE.get(k)[3] === g).sort((a, b) => placeOf(a)[1] - placeOf(b)[1]).flatMap((k) => {
+      const [name] = placeOf(k), sub = name && name !== part ? [head(name)] : [];
+      part = name;
+      return sub.concat([el(k)]);
+    });
+  }
 
   const path = (k) => (UNDER.has(k) ? ['rules', k] : [k]);
   const at = (rec, k) => { const p = path(k); const o = p.length === 2 ? ((rec || {}).rules || {}) : (rec || {}); return o[p[p.length - 1]] === undefined ? null : o[p[p.length - 1]]; };
@@ -412,26 +428,28 @@
   function diffTable(d) {
     const h = S.ctx.h;
     if (!d.changes.length) { const r = h('p', 'pre-none'); r.append(S.ctx.chip('Same as now', 'ok'), ' ', h('span', 'board-from', 'This project already has every value of the preset.')); return r; }
-    const tbl = h('table', 'pre-table pre-diff'), thead = h('thead'), head = h('tr'), body = h('tbody'), grp = (k) => (RULE.has(k) ? RULE.get(k)[3] : null);
+    const tbl = h('table', 'pre-table pre-diff'), thead = h('thead'), head = h('tr'), body = h('tbody');
     ['Apply', 'Rule', 'Now', '', 'With the preset'].forEach((t) => head.append(h('th', null, t)));
     thead.append(head); tbl.append(thead, body);
-    Object.keys(G).concat([null]).forEach((g) => {
-      const rows = d.changes.filter((x) => grp(x.key) === g);
-      if (!rows.length) return;
-      const gr = h('tr', 'pre-group'), th = h('th', null, g ? G[g] : 'Other rules');
-      th.colSpan = 5; gr.append(th); body.append(gr);
-      rows.forEach((x) => {
-        const tr = h('tr'), td = (cls, ...kids) => { const c = h('td', cls); c.append(...kids); tr.append(c); }, box = h('input');
-        tr.dataset.rule = x.key; tr.dataset.skip = String(!!x.kept || P.skip.has(x.key));
-        box.type = 'checkbox'; box.checked = !x.kept && !P.skip.has(x.key); box.disabled = !!x.kept; box.dataset.act = `preset-row-${x.key}`;
-        box.setAttribute('aria-label', `Apply ${nameOf(x.key)}`);
-        box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
-        const hit = h('label', 'pre-hit'); hit.append(box);
-        td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
-        td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []));
-        body.append(tr);
-      });
+    // A heading row: a group's (pre-group) or a part's in it (pre-group pre-part).
+    const title = (t, cls) => { const gr = h('tr', cls), th = h('th', null, t); th.colSpan = 5; gr.append(th); return gr; };
+    const byKey = new Map(d.changes.map((x) => [x.key, x])), other = d.changes.filter((x) => !RULE.has(x.key));
+    SETS.forEach(([g, gname]) => {
+      const rows = byPart(g, d.changes.map((x) => x.key), (k) => diffRow(byKey.get(k)), (t) => title(t, 'pre-group pre-part'));
+      if (rows.length) body.append(title(gname, 'pre-group'), ...rows);
     });
+    if (other.length) body.append(title('Other rules', 'pre-group'), ...other.map(diffRow));
+    function diffRow(x) {
+      const tr = h('tr'), td = (cls, ...kids) => { const c = h('td', cls); c.append(...kids); tr.append(c); }, box = h('input');
+      tr.dataset.rule = x.key; tr.dataset.skip = String(!!x.kept || P.skip.has(x.key));
+      box.type = 'checkbox'; box.checked = !x.kept && !P.skip.has(x.key); box.disabled = !!x.kept; box.dataset.act = `preset-row-${x.key}`;
+      box.setAttribute('aria-label', `Apply ${nameOf(x.key)}`);
+      box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
+      const hit = h('label', 'pre-hit'); hit.append(box);
+      td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
+      td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []));
+      return tr;
+    }
     const scroll = h('div', 'pre-scroll'); scroll.append(tbl);
     return scroll;
   }
@@ -606,8 +624,9 @@
     main.push(h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
     if (P.skipped && P.skipped.length) main.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
     main.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
-    Object.entries(G).forEach(([g, gname]) => {
-      const grp = h('section', 'rules-group'); grp.append(h('h5', 'rules-group-name', gname), ...RULES.filter((x) => x[3] === g).map(([k]) => editRow(k))); main.push(grp);
+    SETS.forEach(([g, gname]) => {
+      const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
+      if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
     });
     // The set at the press: a seat's model typed in since the last draw counts.
     const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
@@ -643,7 +662,7 @@
   }
 
   window.DASH_APP.part('rules-presets', function (shared) {
-    ({ S, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER } = shared);
+    ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER } = shared);
     return { presetMarks, presetsPanel };
   });
 })();

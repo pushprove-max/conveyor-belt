@@ -205,7 +205,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Limits and test rules.** In Limits on the Rules tab, cap running cards and release test files, set the weekly Claude limit pause and pick where release suites run. Its test switches stop on the first failure, keep tests in the Test step or skip the Test step.
+**Limits and test rules.** In Belt & lanes, Testing & checks and Spend & limits on the Rules tab, cap running cards and release test files, set the weekly Claude limit pause and pick where release suites run. Its test switches stop on the first failure, keep tests in the Test step or skip the Test step.
 
 [Docs](docs/board.md#rules)
 
@@ -233,7 +233,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Which issues to build.** Filter which open issues enter the belt on the Rules tab by priority, follow-up depth, Never build labels and who opened the issue. You can also control dependency waits, large-issue splitting, settings by card group, docs sweeps and harm batches here.
+**Which issues to build.** Filter which open issues enter the belt on the Rules tab by priority, follow-up depth, Never build labels and who opened the issue. You can also control dependency waits, large-issue splitting and when new flaky-test issues start held in Queue & intake.
 
 [Docs](docs/board.md#rules)
 
@@ -247,7 +247,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Landing and push.** Choose on the Rules tab whether finished cards push automatically, wait for a combined test run or collect in one pull request. You can also require lint checks, pre-push tests and your approval for visible changes.
+**Landing and push.** Choose in Landing & push on the Rules tab whether finished cards push automatically, wait for a combined test run or collect in one pull request. You can also require pre-push tests and your approval for visible changes.
 
 [Docs](docs/board.md#rules)
 
@@ -261,7 +261,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <tr>
 <td width="50%" valign="middle">
 
-**Done without asking.** Turn on standing approvals on the Rules tab so the Foreman handles routine retries, follow-ups and release checks without asking. You can also start chosen card kinds without GitHub issues and hold new flaky-test issues until you release them.
+**Done without asking.** Turn on standing approvals on the Rules tab so the Foreman handles routine retries, follow-ups and release checks without asking. In Automation & Foreman, you can also start chosen card kinds without GitHub issues.
 
 [Docs](docs/board.md#rules)
 

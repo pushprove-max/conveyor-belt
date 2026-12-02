@@ -479,7 +479,7 @@
         : splitAt === 'off' ? offLine(false, 'no issue is checked') : null));
   }
   function rulesTestIssues(el, r) {
-    // The switches of Done without asking's group Cards with no GitHub issue (#1330, #1346, #1347): On starts the card
+    // The switches of Automation & Foreman's part Skip GitHub issues for (#1330, #1346, #1347): On starts the card
     // of that kind at once with no GitHub issue, the record's rule for it false; Off (the default, the rule true) files a
     // GitHub issue for it. The last (held), Flaky-test issues start held, is On for rules.flakyheld true. An engine whose
     // record has no such rule is sent neither choice for it.
@@ -642,7 +642,7 @@
       limitsLine()));
   }
   function rulesStanding(el) {
-    // Done without asking: one row a standing kind of routine yes, On or Off. Off (each kind's setting from setup)
+    // Foreman acts without asking: one row a standing kind of routine yes, On or Off. Off (each kind's setting from setup)
     // sends each such step to you. A Conveyor whose snapshot has no standing is sent neither choice.
     const standingOn = standingShown();
     STANDING.forEach(([k, name, what]) => {
@@ -655,7 +655,7 @@
   }
   function rulesIndexed(el) {
     const h = S.ctx.h;
-    // The five groups (SETS), each with its rows, and a group of rows inside one under its own name; the index and the
+    // The seven groups (SETS), each with its parts, a part's rows under its own heading (a .rules-group); the index and the
     // search pick which show (index()). The setup takes the rows by their rule from here, so a row stays a .rules-row
     // of its own.
     const byRule = new Map(Array.from(el.querySelectorAll(':scope > .rules-row'), (x) => [x.dataset.rule, x]));

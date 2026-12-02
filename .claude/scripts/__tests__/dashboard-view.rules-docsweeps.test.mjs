@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Rules tab's row "Automatic docs sweeps" in the group Picking: the control record's rules.docsweeps (whether
+// The Rules tab's row "Automatic docs sweeps" in the group Automation & Foreman: the control record's rules.docsweeps (whether
 // the loop files docs sweep cards, healssweep() in lib/heals.sh), sent as `control rules docsweeps=on|off`.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
@@ -17,15 +17,15 @@ function data(v) {
 }
 
 // Bugs this guards: rules.docsweeps had no row on the Board, so only `control rules docsweeps=on|off` could turn the
-// loop's docs sweeps on; or the row was not in Picking; or the default (false) showed On; or On sent nothing or
+// loop's docs sweeps on; or the row was not in Automation & Foreman; or the default (false) showed On; or On sent nothing or
 // another rule; or an engine before the rule was sent a choice it refuses.
-test('Rules: Automatic docs sweeps is a row of Picking, Off for docsweeps false, and On sends docsweeps=on', async () => {
+test('Rules: Automatic docs sweeps is a row of Automation & Foreman, Off for docsweeps false, and On sends docsweeps=on', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data(false));
   const r = () => rulesP(w).querySelector('[data-rule="docsweeps"]');
   const press = () => ['on', 'off'].map((o) => act(rulesP(w), `docsweeps-${o}`).getAttribute('aria-pressed'));
   assert.ok(r(), 'docsweeps is a row of the Rules tab');
-  assert.equal(r().closest('.rules-set').dataset.set, 'picking', 'the row is in Picking');
+  assert.equal(r().closest('.rules-set').dataset.set, 'automation', 'the row is in Automation & Foreman');
   assert.match(r().textContent, /Automatic docs sweeps/);
   assert.equal(r().dataset.keys, 'rules.docsweeps');
   assert.deepEqual(press(), ['false', 'true'], 'docsweeps false (the default) shows Off');

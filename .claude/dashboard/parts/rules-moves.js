@@ -67,7 +67,7 @@
   const seatWords = (a, action) => `${action === 'model' ? 'builder' : 'reviewer'} ${a[0] === 'default' ? 'back to the default' : a.join(' ')}`;
   const accountWords = (a, action) => `${action === 'account' ? 'account' : 'review account'} ${a.length ? a[0] : 'back to the default'}`;
   const RULE_WORDS = { followups: 'Follow-ups', push: 'Push on landing', visible: 'Approve visible changes', lint: 'Lint check', failfast: "Stop a card's tests at the first failure", teststeponly: 'Only the Test step runs tests', testskip: 'Skip the Test step', teststep: 'Test step', pushbatch: 'Push after a combined test run', flakyheld: 'Flaky-test issues start held', split: 'Split large issues', pick: 'Settings by card group', healsdays: 'Self-heals expiry days', followupdepth: 'Follow-up depth', docsweeps: 'Automatic docs sweeps', harmbatch: 'Harm batches', cardusd: 'Card dollar limit', issueusd: 'Issue dollar limit', dayusd: 'Project daily dollar limit' };
-  // The five switches of Cards with no GitHub issue (the record's rules.testissues, foremanissues, followupissues, releaseissues and
+  // The five switches of Skip GitHub issues for (the record's rules.testissues, foremanissues, followupissues, releaseissues and
   // splitissues): each kind is On while its rule is off.
   const NOISSUE_WORDS = { testissues: 'Tests page actions', foremanissues: 'Foreman orders', followupissues: 'Review follow-ups', releaseissues: 'Release fix cards', splitissues: 'Split parts' };
   // When the run of Push after a combined test run starts (rules.pushbatchwhen), and which tests it runs (rules.pushbatchtests).
@@ -301,7 +301,7 @@
   }
   // The keys of control-defaults.json each row (by its rule) sets, a key of the record's rules as rules.<key>. The
   // setup asks a row only when the record has one of its keys (an older engine's record lacks a newer rule). A row
-  // that sets no such key (Lanes, whose keys a record has only once set; the pack's Done without asking and Split
+  // that sets no such key (Lanes, whose keys a record has only once set; the pack's Foreman acts without asking and Split
   // limits; the machine's Reserved cores) names none. row() puts them on the row it draws, as its data-keys. Each key of
   // control-defaults.json is on a row the Rules tab draws or in the setup's NOT_ASKED (rules-setup.js), which its test
   // checks.

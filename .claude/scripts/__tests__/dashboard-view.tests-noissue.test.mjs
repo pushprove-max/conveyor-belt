@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The rule of the Tests page's cards with no GitHub issue (#1330, the control record's rules.testissues): its switch
-// Tests page actions in the Rules tab's Done without asking, group Cards with no GitHub issue (#1346: On is
+// Tests page actions in the Rules tab's Automation & Foreman, part Skip GitHub issues for (#1346: On is
 // testissues=off), sent as `control rules testissues=on|off`, and, with it On, the Tests page's actions that make a
 // card, which start the card at once (test-issue: `conveyor.sh testissue` starts a card of no issue when the rule is
 // off) in place of the issue preview. Shared setup: dashboard-view.helpers.mjs.
@@ -20,17 +20,17 @@ function rulesData(v) {
 const row = (w) => rulesP(w).querySelector('.rules-set [data-rule="testissues"]');
 const pressed = (w) => ['noissue-tests-on', 'noissue-tests-off'].map((a) => act(rulesP(w), a).getAttribute('aria-pressed'));
 
-// Bugs this guards (#1346 D3, D7): the switch stayed under Picking, or was not in Done without asking's group Cards
-// with no GitHub issue; its On kept the old meaning (files an issue), so a project that had set testissues=off saw it
+// Bugs this guards (#1346 D3, D7): the switch stayed under Picking, or was not in Automation & Foreman's part Skip
+// GitHub issues for; its On kept the old meaning (files an issue), so a project that had set testissues=off saw it
 // Off and one with the default saw it On; On or Off sent nothing or the opposite rule; the row did not say what Off
 // does; an engine before the rule was sent a rule it refuses.
-test('Rules: Tests page actions, under Done without asking in Cards with no GitHub issue, is On for testissues off and sends the rule turned', async () => {
+test('Rules: Tests page actions, under Automation & Foreman in Skip GitHub issues for, is On for testissues off and sends the rule turned', async () => {
   const w = boot({ tab: 'rules' });
   deliver(w, rulesData(true));
   const group = row(w).closest('.rules-group');
-  assert.equal(row(w).closest('.rules-set').dataset.set, 'standing', 'the switch is in Done without asking');
-  assert.equal(rulesP(w).querySelector('.rules-set[data-set="picking"] [data-rule="testissues"]'), null, 'the switch is no longer under Picking');
-  assert.ok(group && group.dataset.group === 'noissue' && group.querySelector('.rules-group-name').textContent === 'Cards with no GitHub issue', 'the switch is in its group');
+  assert.equal(row(w).closest('.rules-set').dataset.set, 'automation', 'the switch is in Automation & Foreman');
+  assert.equal(rulesP(w).querySelector('.rules-set[data-set="queue"] [data-rule="testissues"]'), null, 'the switch is not under Queue & intake');
+  assert.ok(group && group.dataset.group === 'noissue' && group.querySelector('.rules-group-name').textContent === 'Skip GitHub issues for', 'the switch is in its part');
   assert.match(row(w).textContent, /Tests page actions/);
   assert.deepEqual(pressed(w), ['false', 'true'], 'testissues true (the default: issues filed) shows Off');
   assert.match(row(w).textContent, /off: an action on the Tests page files a GitHub issue, and the belt builds that issue as a card/);
@@ -46,8 +46,8 @@ test('Rules: Tests page actions, under Done without asking in Cards with no GitH
 
 // Bugs this guards (#1347): a kind had no switch in the group, so its cards always filed an issue; or its On sent the rule
 // as it is (on) in place of off; or an engine before its rule was sent it. Each of the four kinds is a row of the group
-// Cards with no GitHub issue: its default (rule true) shows Off, a rule false shows On, and each press sends its rule turned.
-test('Rules: Foreman orders, Review follow-ups, Release fix cards and Split parts are switches of Cards with no GitHub issue, On for their rule off', async () => {
+// Skip GitHub issues for: its default (rule true) shows Off, a rule false shows On, and each press sends its rule turned.
+test('Rules: Foreman orders, Review follow-ups, Release fix cards and Split parts are switches of Skip GitHub issues for, On for their rule off', async () => {
   const kinds = [['foremanissues', 'foreman', /Foreman orders/], ['followupissues', 'followup', /Review follow-ups/], ['releaseissues', 'release', /Release fix cards/], ['splitissues', 'split', /Split parts/]];
   const data = (v) => { const d = full(), r = d.panels.rules.data; r.control = { ...r.control, rules: { ...r.control.rules, ...Object.fromEntries(kinds.map(([k]) => [k, v])) } }; if (v === 'none') for (const [k] of kinds) delete r.control.rules[k]; return d; };
   const w = boot({ tab: 'rules' });
@@ -55,7 +55,7 @@ test('Rules: Foreman orders, Review follow-ups, Release fix cards and Split part
   const press = (short) => ['on', 'off'].map((o) => act(rulesP(w), `noissue-${short}-${o}`).getAttribute('aria-pressed'));
   for (const [rule, short, name] of kinds) {
     const r = rulesP(w).querySelector(`.rules-group[data-group="noissue"] [data-rule="${rule}"]`);
-    assert.ok(r, `${rule} is a row of the group Cards with no GitHub issue, under Done without asking`);
+    assert.ok(r, `${rule} is a row of the part Skip GitHub issues for, under Automation & Foreman`);
     assert.match(r.textContent, name);
     assert.deepEqual(press(short), ['false', 'true'], `${rule} true (the default: issues filed) shows Off`);
     assert.deepEqual(await sent(w, () => act(rulesP(w), `noissue-${short}-on`).click()), [{ action: 'rules', args: [`${rule}=off`], repo: 'sample' }]);
@@ -72,14 +72,15 @@ test('Rules: Foreman orders, Review follow-ups, Release fix cards and Split part
 // Bugs this guards (#1790 D2): rules.flakyheld had no switch on the Board, so only the command line could hold
 // flaky-test issues; or its switch took the other switches' meaning (On for the rule false), so the default (false)
 // showed On and On sent flakyheld=off; or it sent nothing, or was sent to an engine before the rule.
-test('Rules: Flaky-test issues start held is a switch of Cards with no GitHub issue, On for flakyheld true, and sends flakyheld turned', async () => {
+// Bug (#2535): the switch sat under Cards with no GitHub issue, though it says where a new issue starts.
+test('Rules: Flaky-test issues start held is a switch of Where new issues start, On for flakyheld true, and sends flakyheld turned', async () => {
   const data = (v) => { const d = full(), r = d.panels.rules.data; r.control = { ...r.control, rules: { ...r.control.rules, ...(v === 'none' ? {} : { flakyheld: v }) } }; return d; };
   const w = boot({ tab: 'rules' });
   deliver(w, data(false));
-  const r = () => rulesP(w).querySelector('.rules-group[data-group="noissue"] [data-rule="flakyheld"]');
+  const r = () => rulesP(w).querySelector('.rules-group[data-group="start"] [data-rule="flakyheld"]');
   const press = () => ['on', 'off'].map((o) => act(rulesP(w), `noissue-flaky-${o}`).getAttribute('aria-pressed'));
-  assert.ok(r(), 'flakyheld is a row of the group Cards with no GitHub issue');
-  assert.equal(r().closest('.rules-set').dataset.set, 'standing', 'the switch is in Done without asking');
+  assert.ok(r(), 'flakyheld is a row of the part Where new issues start');
+  assert.equal(r().closest('.rules-set').dataset.set, 'queue', 'the switch is in Queue & intake');
   assert.match(r().textContent, /Flaky-test issues start held/);
   assert.deepEqual(press(), ['false', 'true'], 'flakyheld false (the default) shows Off');
   assert.match(r().textContent, /off: the loop can pick a flaky-test issue/);

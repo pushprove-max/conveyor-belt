@@ -63,10 +63,10 @@ const OVERVIEW = [
   ['#panel-release .btn', 'Run the full test suite', 'Run suite'], ['#panel-board-push .btn', 'Merge the pull request', 'Merge'],
 ];
 const RULES = [
-  ['#panel-rules .rules-index-item', 'Limits', 'Capacity'], ['#panel-rules .rules-set-name', 'Limits', 'Capacity'],
-  ['#panel-rules .rules-index-item', 'Which issues to build', 'Picking'], ['#panel-rules .rules-set-name', 'Which issues to build', 'Picking'],
+  ['#panel-rules .rules-index-item', 'Belt & lanes', 'Capacity'], ['#panel-rules .rules-set-name', 'Belt & lanes', 'Capacity'],
+  ['#panel-rules .rules-index-item', 'Queue & intake', 'Picking'], ['#panel-rules .rules-set-name', 'Queue & intake', 'Picking'],
   ['#panel-rules .rules-set-what', 'Three roles work on each card: Builder, Reviewer and Judge.', 'Three seats for each card.'],
-  ['#panel-rules .rules-set-what', 'How many cards and tests run at the same time.', 'Build slots and machine limits.'],
+  ['#panel-rules .rules-set-what', 'How many cards run at the same time, and on which cores.', 'Build slots and machine limits.'],
   ['#panel-rules .board-label', 'Pause at the weekly Claude limit', 'Weekly pause'],
   ['#panel-rules .rules-what', 'Conveyor starts no new card when your weekly Claude use reaches this percent.', 'pause when the weekly Claude limit reaches'],
   ['#panel-rules .board-label', 'Findings the Judge always accepts', 'Always accept'], ['#panel-rules .board-label', 'Settings by card group', 'Pick settings'],
@@ -101,15 +101,16 @@ test('Setup: the step names, Keep this value, Set up later, the rule names of it
   deliver(w, d);
   const box = w.document.getElementById('onboard');
   assert.ok(box && !box.hidden, 'a project with no onboarded opens the setup');
-  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-step'), own), ['1. Which issues to build', '2. Landing and push', '3. Models', '4. Limits']);
+  assert.deepEqual(Array.from(box.querySelectorAll('.onboard-step'), own), ['1. Queue & intake', '2. Models & AI', '3. Belt & lanes', '4. Landing & push', '5. Spend & limits']);
   assert.equal(own(act(box, 'onboard-later')), 'Set up later');
   const seen = { label: new Set(), what: new Set(), from: new Set(), keep: new Set() };
-  for (let i = 0; i < 4; i += 1) {
+  const steps = box.querySelectorAll('.onboard-step').length;
+  for (let i = 0; i < steps; i += 1) {
     owns(box, '.board-label').forEach((x) => seen.label.add(x));
     owns(box, '.rules-what').forEach((x) => seen.what.add(x));
     owns(box, '.board-from').forEach((x) => seen.from.add(x));
     owns(box, '.onboard-default').forEach((x) => seen.keep.add(x));
-    if (i < 3) { act(box, 'onboard-next').click(); await settle(); }
+    if (i < steps - 1) { act(box, 'onboard-next').click(); await settle(); }
   }
   for (const [now, was] of [['Pause at the weekly Claude limit', 'Weekly pause'], ['Findings the Judge always accepts', 'Always accept'],
     ['Settings by card group', 'Pick settings'], ['Wait for the issues it depends on', 'Dependency guard'], ['Send landed cards to', 'Land as'],
