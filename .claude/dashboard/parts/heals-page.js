@@ -138,8 +138,9 @@
   const TILE_SAID = { seen: `seen again, last ${LATELY} days`, leaving: `leave in ${SOON} days`, harm: `moved up to harm, last ${HARMED} days` };
   // A dropped entry's key: its entry and its drop (never an entry key alone, so it is never a list row's key).
   const goneKey = (e) => `${keyOf(e)}|${e.dropped.time}`;
-  // The harm tile's entries as rows (issue 2616): they left the list, so they have no days left and no check box.
-  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true }));
+  // The harm tile's entries as rows (issue 2616): they left the list, so they have no days left and no check box. Their
+  // time is the move up to harm, the time each row shows, so Newest and the Leaves soonest tie-break sort by it.
+  const harmRows = (m) => harmsOf(m).map((e) => ({ ...entryOf(e, { days: null }, m.now), key: goneKey(e), harm: true, time: Date.parse(e.dropped.time) || 0 }));
   // An area card's kind pill counts the entries of one project, area and kind: no area and kind not read are '' here.
   const pillId = (repo, area, kind) => `${repo}|${area || ''}|${kind || ''}`;
   // The rows shown: with the harm tile pressed, its entries, by the search and the sort only (all are harm).

@@ -216,3 +216,52 @@ test('Self-heals tiles: with no dropped entries, the harm tile shows the entry a
   assert.deepEqual(harmTitles(w), ['an old sighting']);
   assert.equal(q(w, '.sh-dropped-link'), null, 'no Dropped entries button with no dropped entries');
 });
+
+// Bugs (F1, F2 of the review of issue 2616): the harm rows sorted by when each entry was listed, not by the move up to
+// harm each row shows (list A, then B; move B, then A: B came first, with Leaves soonest and with Newest alike); and no
+// case changed the sort or picked a kind chip with the harm tile pressed, so a harm row list that kept one sort or
+// obeyed the kind chip passed.
+test('Self-heals tiles: harm rows sort by their move up to harm, follow the sort, and ignore the kind chip', () => {
+  const w = boot({ tab: 'selfheals' });
+  const d = data();
+  // A: listed first, moved up last, seen once, waits. B: listed after A, moved up before A, seen 3 times, runs again.
+  d.panels.declined.data.heals[0].dropped = [
+    entry('h00000000000dA', { time: iso(T0 - 9 * DAY), sightings: 1, effect: 'self-heals', why: 'w', heal: 'wait', finding: '[P2] a.js:1 listed first',
+      dropped: { time: iso(T0 - 2 * DAY), why: 'harm', filed: 820 } }),
+    entry('h00000000000dB', { time: iso(T0 - 5 * DAY), sightings: 3, effect: 'self-heals', why: 'w', heal: 'again', finding: '[P2] b.js:1 listed second',
+      dropped: { time: iso(T0 - 4 * DAY), why: 'harm', filed: 821 } }),
+  ];
+  d.panels.declined.data.heals[0].entries = ENTRIES.filter((e) => !/s3$/.test(e.id));
+  deliver(w, d);
+  tile(w, 'harm').click();
+  const BY_MOVE = ['listed first', 'listed second'];
+  assert.deepEqual(harmTitles(w), BY_MOVE, 'Leaves soonest: the latest move up to harm first, not the latest listing');
+  const sort = q(w, '.sh-sort'), sortBy = (k) => { sort.value = k; sort.dispatchEvent(new w.Event('change')); };
+  sortBy('newest');
+  assert.deepEqual(harmTitles(w), BY_MOVE, 'Newest: the latest move up to harm first, not the latest listing');
+  sortBy('seen');
+  assert.deepEqual(harmTitles(w), ['listed second', 'listed first'], 'Seen most reorders the harm rows: B is seen 3 times, A once');
+  q(w, '.sh-chip[data-kind="wait"]').click();
+  assert.deepEqual(harmTitles(w), ['listed second', 'listed first'], 'the Waits longer chip leaves both harm rows, B runs again');
+  q(w, '.sh-chip[data-kind="again"]').click();
+  assert.deepEqual(harmTitles(w), ['listed second', 'listed first'], 'the Runs again chip leaves both harm rows, A waits');
+  assert.deepEqual(pressed(w), ['harm']);
+});
+
+// Bug (F3 of the review of issue 2616): no case opened the Dropped entries with the harm tile pressed, so a list that
+// held only the harm moves then, or a close that cleared the tile, passed.
+test('Self-heals tiles: the Dropped entries opened and closed with the harm tile pressed hold every dropped entry and keep the tile', () => {
+  const w = open();
+  tile(w, 'harm').click();
+  q(w, '.sh-dropped-link').click();
+  assert.equal(q(w, '.sh-dropped-link').getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(qa(w, '.sh-dropped > li .sh-row-title').map((t) => t.textContent), ['seen in the logs', 'an old wait', 'moved up long ago'],
+    'every dropped entry, latest drop first: the expired one and the harm move of 40 days ago too');
+  assert.deepEqual(pressed(w), ['harm'], 'opening the Dropped entries keeps the harm tile pressed');
+  assert.deepEqual(harmTitles(w), ['seen in the logs', 'an old sighting'], 'and the harm rows stay');
+  q(w, '.sh-dropped-link').click();
+  assert.equal(q(w, '.sh-dropped'), null, 'a second click closes the Dropped entries');
+  assert.deepEqual(pressed(w), ['harm'], 'closing the Dropped entries keeps the harm tile pressed');
+  assert.deepEqual(harmTitles(w), ['seen in the logs', 'an old sighting']);
+  assert.equal(filterSaid(w), 'Showing: moved up to harm, last 30 days × clear');
+});
