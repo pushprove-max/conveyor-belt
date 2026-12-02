@@ -779,7 +779,7 @@ startnow() { # <{seat, cli, model, account}>
   [ "$a" != codex ] || m=$(PROXY_ROLE=$p codexmodel "$m") || return 1
   jq -c --arg c "$a" --arg m "$m" '{seat, cli: $c, model: $m, account: (if $c == "claude" then .account // "" else "" end)}' <<<"$1"
 }
-# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0).
+# A check session: the CLI, model and account startnow() gives, asked for one word in an empty folder, under 120 s, with no project settings, on its seat's route. Succeeds when it ends well (exit 0). OpenCode and agy run read-only as an ask does (askmodel()): ocrun(), its session then deleted (ocpurge()); agy's agyro() after agyready <folder> readonly, whose failure fails the check.
 startcheck() { # <{seat, cli, model, account}>
   local cli m a d rc
   jqget "$1" cli cli model m account a || return 1
@@ -790,8 +790,8 @@ startcheck() { # <{seat, cli, model, account}>
     claude) (cd "$d" && a=$(acctenv "$a") && proxyenv && cacheenv && acctrun "$a" \
       && exec timeout --kill-after=10 120 claude -p --model "$m" --tools "" --setting-sources "" --strict-mcp-config --no-session-persistence <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     codex) (cd "$d" && codexargs && exec timeout --kill-after=10 120 codex exec --skip-git-repo-check -s read-only "${CODEX_PX[@]}" -m "$m" - <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
-    opencode) (cd "$d" && OPENCODE_DISABLE_PROJECT_CONFIG=1 exec timeout --kill-after=10 120 opencode run --model "${m#opencode:}" <<<"Reply with the one word OK." >/dev/null 2>&1 8>&-) ;;
-    antigravity) (cd "$d" && exec timeout --kill-after=10 120 agy -p 'Reply with the one word OK.' --model "$m" --print-timeout 110s < /dev/null >"$d.out" 2>&1 8>&-) ;;
+    opencode) (REVIEW_TIMEOUT=120 ocrun "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-); rc=$?; ocpurge "$d"; (exit "$rc") ;;
+    antigravity) agyready "$d" readonly >/dev/null && (REVIEW_TIMEOUT=120 agyro "$d" "$m" "" <<<"Reply with the one word OK." >"$d.out" 2>&1 8>&-) ;;
     *) false ;;
   esac; rc=$?
   # Its login failed and the proxy is its role's fallback: checked again at once through the proxy.

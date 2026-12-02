@@ -42,12 +42,12 @@ AGYP='The task is in the message on stdin.'
 # would ask for a permission can stall agy's print mode with no output and no end. The guards run before each of its
 # tool calls: the hooks file agyready() wrote in that folder.
 AGYSETTINGS='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
-agyexec() { # <time limit, in seconds> <model> [effort] [flag ...]
-  local m e=() t=$1 md=$2; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
-  [ -z "${3:-}" ] || e=(--effort "$3")
+agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin())> [effort] [flag ...]
+  local m e=() mo=() t=$1; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
+  [ -z "$2" ] || mo=(--model "$2"); [ -z "${3:-}" ] || e=(--effort "$3")
   shift $(($# < 3 ? $# : 3))
   exec "${KEEP[@]}" timeout --kill-after=30 "$t" agy -p "$AGYP" --input-format stream-json --output-format stream-json \
-    --disable-slash-commands --settings "$AGYSETTINGS" --print-timeout "${t}s" --model "$md" "${e[@]}" "$@" <<<"$m"
+    --disable-slash-commands --settings "$AGYSETTINGS" --print-timeout "${t}s" "${mo[@]}" "${e[@]}" "$@" <<<"$m"
 }
 # One agy build, fix or rebase session (builder(), lib/session.sh), run as a Claude one is: in the worktree, its
 # events in <worktree>.out, under the step's time limit, buildTimeout, with the card's guards (agyready()). agy's own
@@ -177,8 +177,9 @@ agyfailed() { # <exit> <worktree>
 }
 # doctor's check of agy's sign-in, when agy is on PATH: a Gemini API key (agy's settings file sets modelProvider gemini,
 # and GEMINI_API_KEY is set: either alone does nothing), else the cached sign-in of an interactive agy session. agy
-# keeps that one in the system keyring, which no file shows, so one headless call with no tools asks: one that says
-# its sign-in is missing names the command that signs in. With modelProvider gemini and no GEMINI_API_KEY, agy runs
+# keeps that one in the system keyring, which no file shows, so one headless call asks, on agy's own model, read-only
+# as an ask runs (agyready <folder> readonly, then agyro()): one that says its sign-in is missing names the command
+# that signs in, and one whose hooks file could not be written is a warning that the sign-in was not checked. With modelProvider gemini and no GEMINI_API_KEY, agy runs
 # on no sign-in at all (it reports the key not set), so that is missing, with the command that sets the key; no call
 # is made. Prints one ok, missing or warning line; fails on missing.
 agysignin() {
@@ -189,8 +190,9 @@ agysignin() {
     echo "ok: antigravity (agy), signed in with the Gemini API key (GEMINI_API_KEY, and modelProvider gemini in $s)"; return 0
   fi
   d=$(mktemp -d) || { echo "warning: antigravity (agy): its sign-in was not checked (no folder for its call)"; return 0; }
+  o=$(agyready "$d" readonly) || { rm -rf "$d"; echo "warning: antigravity (agy): its sign-in was not checked (its read-only call could not be prepared: $o)"; return 0; }
   echo "conveyor: asking agy one question to check its sign-in (up to 60 s)..." >&2
-  o=$(cd "$d" && timeout --kill-after=10 60 agy -p 'Reply with the one word OK.' --output-format json --print-timeout 50s < /dev/null 2>&1 8>&-); rc=$?
+  o=$(REVIEW_TIMEOUT=60 agyro "$d" "" "" <<<"Reply with the one word OK." 2>&1 8>&-); rc=$?
   rm -rf "$d"
   if [ "$rc" = 0 ]; then echo "ok: antigravity (agy), signed in"
   elif grep -Eqi "$LOGINSAID" <<<"$o"; then

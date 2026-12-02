@@ -782,15 +782,15 @@ date.
 
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
-| `run`, the prompt on stdin | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
-| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR` and `CONVEYOR_GUARD_SETTINGS`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `startcheck()`, `ocrun()` | 2.4.1 | 2026-12-02 |
+| `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
+| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR` and `CONVEYOR_GUARD_SETTINGS`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `plugin: ["file://<the guard plugin>"]` in the config file | `lib/session.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
-| `--model` | `builder()`, `startcheck()` | 2.4.1 | 2026-12-02 |
+| `--model` | `builder()` | 2.4.1 | 2026-12-02 |
 | `-m <provider>/<model>#<variant>` (2.x) | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--format json` | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--agent conveyor-readonly` | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02: the call, asked to run a shell command, had no shell tool, and read the file with `read` |
 | `--session <id>`, and a run of an id OpenCode does not find that ends with no `text`, `tool_use` or `step_finish` event and no API error | `builder()`; `lib/claudelast.sh`: `fixlost()` | none | not run on a real OpenCode |
-| `opencode session delete <id>` | `lib/claudelast.sh`: `ocpurge()`, for `tidy()` | none | not run on a real OpenCode |
+| `opencode session delete <id>` | `lib/claudelast.sh`: `ocpurge()`, for `tidy()` and `startcheck()` | none | not run on a real OpenCode |
 | `sessionID` on each event | `lib/claudelast.sh`: `OCSESSID`, for `claudelast()`, `resumeid()` and `ocidkeep()` | none | not run on a real OpenCode |
 | `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
