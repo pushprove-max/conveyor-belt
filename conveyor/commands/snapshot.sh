@@ -119,14 +119,20 @@ snapask() { # <since> [nowait]
 # retry and stop take out every line of a card, so each other card's lines keep their count. quarantine() sets one
 # line of a card aside and keeps its others: when it was counted (the build's own check sets aside a bad line the count
 # took), that card's count is over its lines, and as many of its next lines are read only by their time.
+# A `watch` feed folder (feed) removed while the build ran (#2214) leaves the build with no GitHub answers read from it
+# (ghReached false): that build is not put in place, and fails (a writer then ends). The folder is checked once the build
+# ended: a removal begins with the folder's files and ends with the folder itself, so a folder still there was there
+# for each read.
 snapkeep() {
-  local n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g
   for a in "$KEPT".*.asked; do
     p=${a#"$KEPT".}; p=${p%.asked}
     [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -f -- "$a"
   done
   g=$(snapghsum)
-  : > "$KEPT.at" && SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapshot > "$n" && [ -s "$n" ] && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; rc=$?
+  : > "$KEPT.at" && SNAPCOUNTS=$c SNAPNOTES=$KEPT.notes snapshot > "$n" && [ -s "$n" ] \
+    && { [ -z "$feed" ] || [ -d "$feed" ] || { echo "conveyor: the watch feed folder $feed was removed during the snapshot build; it was not kept" >&2; false; }; } \
+    && touch -r "$KEPT.at" "$n" && mv -f "$n" "$KEPT"; rc=$?
   # A count that could not be taken leaves the last one, now older than the kept snapshot: recordsnow takes none.
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :
   if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; else rm -f "$n" "$c"; fi
@@ -150,6 +156,9 @@ snapwriter() {
         ! snapinputs && snapsame && touch -r "$KEPT.checked" "$KEPT.at" "$KEPT" && { [ -z "$r" ] || touch "$KEPTREAD"; exit 4; }
       fi
       s=$(($(p_mtimes "$KEPT" | cut -d' ' -f1) + SNAPGAP - $(date +%s))); [ "$s" -le 0 ] || sleep "$s"
+      # A `watch` feed folder removed since the writer began (#2214): a build from it reads no GitHub answer (ghReached
+      # false), so the writer ends unbuilt; a later call with no feed builds from SNAPGH.
+      [ -z "$GITHUB" ] || [ -d "$GITHUB" ] || exit 4
       snapkeep ) 9>>"$KEPT.lock"; rc=$?
     # Another writer holds the lock (it builds again for a change after its own build began), or the build failed.
     [ "$rc" = 0 ] || break
@@ -428,6 +437,9 @@ fi
 # shellcheck source=/dev/null # the engine's lib files SNAPLIBS names, in that order
 for l in $SNAPLIBS; do . "$HERE/lib/$l.sh" || exit 1; done
 names || exit 1
+# A `watch` feed folder that does not exist (removed with its watch, #2214) is no feed: this build asks GitHub into
+# SNAPGH and reads it, as a call with no feed does, not a missing ghreach as GitHub not reached.
+[ -z "$GITHUB" ] || [ -d "$GITHUB" ] || GITHUB=
 asked=$KEPT.$$.asked
 : > "$asked" && snapask "$asked" || { rm -f "$asked"; exit 1; }
 ( flock -w 600 9 || { echo "conveyor: another snapshot build held $KEPT.lock for 600 s" >&2; exit 1; }

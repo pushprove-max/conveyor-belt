@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of snapkept.test.sh, kept apart from it so the case file stays at 600 lines or fewer: the fixture of
-# every case and the stubs and waits its cases share.
+# Case helpers of snapkept.test.sh and snapfeed.test.sh, kept apart so each case file stays at 600 lines or fewer: the
+# fixture of every case and the stubs and waits their cases share.
 # shellcheck disable=SC2154 # these helpers read names that the case calling them sets
 
 # A line of the records: <card> <issue> <step> <result> <minute of 2026-11-17T10> [extra json]. Its repo is
@@ -26,6 +26,17 @@ snapkept_setup() {
   loop snapshot --fresh > /dev/null || fail "the first snapshot exited non-zero"
   [ -s "$ST/snapshot.json" ] || fail "the first snapshot was not kept: $(ls "$ST")"
 }
+# Every input of the kept snapshot dated in 2000, and the kept snapshot itself <s> seconds old: none changed since.
+# Its build-start file (snapshot.json.at) is dated the same, as a build that ended leaves it (snapkept_building).
+# GitHub's answers (snapgh/at) too: asked after the kept snapshot's build began, they are taken for a build to come.
+# Its build counted each card's lines of the records as they are now (snapshot.json.records, snapkeep): a line a case
+# wrote into them before this is one the kept snapshot holds.
+snapkept_quiet() { # <s>
+  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - $1))
+  touch -c -t 200001010000 "$ST/cards.jsonl" "$ST/retried.jsonl" "$ST/control.json" "$ST/snapgh/at" && mkdir -p "$T/$CASE/cards" && touch -t 200001010000 "$T/$CASE/cards" \
+    && touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" \
+    && jq -r .card "$ST/cards.jsonl" | sort | uniq -c | awk '{ print $1 "\t" $2 }' > "$ST/snapshot.json.records" || fail "the fixture's times could not be set"
+}
 # A new record line, of a card no earlier line names.
 snapkept_new() { snapkept_line c9 3 picked ok 06 '{"title": "three", "repo": "new"}' >> "$ST/cards.jsonl"; }
 # A python3 on PATH that runs <shell> before the real one when it runs pylib.cardruns (once a build).
@@ -48,4 +59,25 @@ if [ -p /dev/stdin ] || [ -f /dev/stdin ]; then s=\$(mktemp '$T/$CASE/tmp/s.XXXX
 exec $(type -P jq) "\${args[@]}"
 EOF
   chmod +x "$T/$CASE/bin/jq"
+}
+# The writers a reader starts in the background, waited for with no poll: a reader run with `7> $T/$CASE/<name>.pipe`
+# hands that write end to its writer (which keeps each descriptor of the reader but LOGFD and 8), and snapkept_ended
+# <name> reads the pipe to its end of file, which comes once every process that held it ended. snapkept_pipe <name>
+# makes the pipe and keeps its read end open, so a reader's open of it does not block.
+declare -gA SNAPKEPT_END=()
+snapkept_pipe() { # <name>
+  local p=$T/$CASE/$1.pipe rw r
+  rm -f "$p" && mkfifo "$p" && exec {rw}<> "$p" && exec {r}< "$p" && exec {rw}>&- || fail "the pipe $p could not be opened"
+  SNAPKEPT_END[$1]=$r
+}
+snapkept_ended() { # <name>
+  local r=${SNAPKEPT_END[$1]} rc
+  timeout "${WAIT_CEILING:-120}" cat <&"$r" > /dev/null; rc=$?; exec {r}<&-
+  [ "$rc" = 0 ] || fail "a writer given the pipe $1 had not ended after ${WAIT_CEILING:-120} s (exit $rc)"
+}
+# Shell text for a stub: its first run signals <event>_held and waits until the case signals <event>_go (ev_signal), 60 s
+# at most; a later run goes on at once. Each pipe is opened read-write, so neither open waits for the other side.
+snapkept_hold() { # <event>
+  local evp h g; ev_pipe "$1_held" && h=$evp && ev_pipe "$1_go" && g=$evp || fail "the pipes of $1 could not be made"
+  printf "! mkdir '%s' 2> /dev/null || { exec 3<> '%s' 4<> '%s'; echo held >&3; read -r -t 60 -u 4 _; }" "$T/$CASE/$1.first" "$h" "$g"
 }
