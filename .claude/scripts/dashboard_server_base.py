@@ -739,7 +739,8 @@ def part_script(args, conv):
 
 
 # The Tests page's suite plan (an admin's alone; conveyor/lib/suiteplan.sh checks each value again): suite-plan [--target
-# <min>] starts `testaction suite-plan`, suite-plan stop <id> stops it; suite-plan-apply <id> <setting>... sets the
+# <min>] starts `testaction suite-plan`, suite-plan stop <id> stops it (`testaction suite-plan stop`: testaction stop,
+# a member's, refuses a plan); suite-plan-apply <id> <setting>... sets the
 # plan's TOGGLE values of the settings checked (`suite-plan apply`: the values are the record's, never sent);
 # suite-plan-file <id> [--cards <n>,...] [--edit <n> <title> <body>]... files the cards selected, each edited one with
 # the title and text sent (`suite-plan file`). Its edited texts may pass MAX_CONTROL_BODY, up to SUITE_FILE_BODY, which
@@ -781,7 +782,7 @@ def suite_plan_script(action, args, conv, home):
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
     words = ' '.join(q(x) for x in args)
     if action == 'suite-plan':
-        return f'{conv} testaction stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
+        return f'{conv} testaction suite-plan stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
     if action == 'suite-plan-apply':
         return f'{conv} suite-plan apply {words}'
     return f'cd {q(home)} || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} suite-plan file {words}'

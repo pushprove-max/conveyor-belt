@@ -143,6 +143,16 @@ test('Tests actions: Stop posts the stop of that action alone; Copy puts the box
   assert.equal(said(w), 'Copied.');
 });
 
+// Bug it guards: a suite plan's Stop in Recent actions sent testaction stop, which a member may send and which the
+// engine now refuses for a plan; it sends the admin-only suite-plan stop.
+test('Tests actions: Stop of a suite plan in Recent actions posts the suite-plan stop', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, snap({ acts: [rec({ action: 'suite-plan', file: null })] }));
+  act(resultRow(w, ID1), 'stop').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'suite-plan', args: ['stop', ID1], repo: 'sample' } }]);
+});
+
 // Bug it guards: a result shown with no time, CLI, model or effort, a verdict lost, or a result gone at the next render.
 test('Tests actions: an ended judge shows its result with time, CLI, model, effort and verdict chip, and stays in Recent actions', () => {
   const w = boot({ tab: 'tests' });

@@ -331,6 +331,7 @@ Tests:
   cause of one case, each in a copy of main that it can change.
   `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
   the whole test suite run in the target time: settings to change and cards in waves.
+  `testaction suite-plan stop <id>` stops a suite plan. `testaction stop <id>` does not stop one.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.

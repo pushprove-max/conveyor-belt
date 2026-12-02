@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The Tests page's suite plan sends POST /control actions suite-plan (start with --target, or stop), suite-plan-apply
 # (the settings checked) and suite-plan-file (the cards chosen, each edited one's title and text): an admin's alone,
-# each run on the host as `conveyor.sh testaction suite-plan`, `testaction stop`, `suite-plan apply` and `suite-plan
+# each run on the host as `conveyor.sh testaction suite-plan`, `testaction suite-plan stop`, `suite-plan apply` and `suite-plan
 # file`. Bugs each case catches: a member or a caller with no login who starts a Tests seat session, changes the pack
 # or files issues; a shape that reaches the host's shell unchecked; an action that runs another command, or loses an
 # edited text on the way; a filing whose edited texts pass MAX_CONTROL_BODY refused as too large.
@@ -85,7 +85,8 @@ def calls():
 
 BIG = 'x' * (ds.MAX_CONTROL_BODY + 100) + '\n\n## Done when\n- once'  # an edited text past MAX_CONTROL_BODY, under SUITE_FILE_BODY
 SENT = (('suite-plan', ['--target', '10'], ['testaction', 'suite-plan', '--target', '10']),
-        ('suite-plan', ['stop', ID], ['testaction', 'stop', ID]),
+        # A plan's stop runs testaction suite-plan stop, which stops a plan alone: testaction stop, a member's, refuses one.
+        ('suite-plan', ['stop', ID], ['testaction', 'suite-plan', 'stop', ID]),
         ('suite-plan-apply', [ID, 'test.cache', 'suiteAtOnce'], ['suite-plan', 'apply', ID, 'test.cache', 'suiteAtOnce']),
         ('suite-plan-file', [ID, '--cards', '1,2', '--edit', '2', 'A title', BIG], ['suite-plan', 'file', ID, '--cards', '1,2', '--edit', '2', 'A title', BIG]))
 real_role, real_authed = ds.role_of, ds.Handler.authed

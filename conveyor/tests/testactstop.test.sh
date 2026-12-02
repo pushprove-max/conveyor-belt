@@ -31,6 +31,24 @@ t_tastop() {
   [ "$(tarec "$b" .verdict)" = null ] || fail "an explain has a verdict: $(cat "$ST/testactions/$b.json")"
 }
 
+# Bug this guards: a member stopped an admin's suite plan with testaction stop (the Board's Recent actions Stop), which
+# stopped any action whatever its kind. testaction stop refuses a plan; testaction suite-plan stop, the Board's
+# admin-only stop, stops a plan and refuses any other action. A queued record each: the kind check comes before the stop.
+t_tastopplan() {
+  setup '[]'; local p=0123456789ab j=ba9876543210 out
+  mkdir -p "$ST/testactions"
+  printf '{"id":"%s","action":"suite-plan","file":null,"state":"queued"}\n' "$p" > "$ST/testactions/$p.json"
+  printf '{"id":"%s","action":"judge","file":"tests/x.test.sh","state":"queued"}\n' "$j" > "$ST/testactions/$j.json"
+  out=$(loop testaction stop "$p" 2>&1); [ $? = 2 ] || fail "testaction stop $p did not refuse a suite plan: $out"
+  [ "$(tarec "$p" .state)" = queued ] || fail "testaction stop $p stopped a suite plan: $(cat "$ST/testactions/$p.json")"
+  out=$(loop testaction suite-plan stop "$j" 2>&1); [ $? = 2 ] || fail "testaction suite-plan stop $j did not refuse a judge: $out"
+  [ "$(tarec "$j" .state)" = queued ] || fail "testaction suite-plan stop $j stopped a judge: $(cat "$ST/testactions/$j.json")"
+  out=$(loop testaction suite-plan stop "$p" 2>&1) || fail "testaction suite-plan stop $p failed: $out"
+  [ "$(tarec "$p" .state)" = stopped ] || fail "testaction suite-plan stop $p did not stop the plan: $(cat "$ST/testactions/$p.json")"
+  out=$(loop testaction stop "$j" 2>&1) || fail "testaction stop $j failed: $out"
+  [ "$(tarec "$j" .state)" = stopped ] || fail "testaction stop $j did not stop the judge: $(cat "$ST/testactions/$j.json")"
+}
+
 # Bug this guards (issue 517): a stopped run went on, or kept its test slot from every card.
 t_tarunstop() {
   trsetup; local id out

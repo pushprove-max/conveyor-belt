@@ -2463,15 +2463,17 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
   `[{case, kind, at, reason}]`, `at` the file and line; a line that cannot be read is left out), `pid` while it runs,
   and `reason` for a failed one.
 
-`conveyor.sh testaction stop <id>` stops that one running action, and no other; its record says stopped. One time
+`conveyor.sh testaction stop <id>` stops that one running action, and no other; its record says stopped. It does not
+stop a suite plan (exit 2): `conveyor.sh testaction suite-plan stop <id>` stops a suite plan, and no other action.
+On the Board, only an admin can stop a suite plan. One time
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
 
 `conveyor.sh testaction suite-plan [--target <minutes>]` asks the Tests seat for a plan that makes the whole test
 suite run in the target time (the default of `suiteaudit.py`, below, when you give none). The target is a whole
 number of minutes from 1 to 1440. Any other value is refused (exit 2), and so is a Tests seat that is not set. It
-runs as a judge does: the same tools, copy of main, queue, time limit, text file and `testaction stop`. When it
-starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
+runs as a judge does: the same tools, copy of main, queue, time limit and text file. `testaction suite-plan stop
+<id>` stops it. When it starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
 gets the facts, the 5 slowest files, the cheapest file of one case and the worker pool to use (`poolAdvice`). When
 the session gives no toggle of `test.poolCommand`, the plan keeps the toggle of `poolAdvice`, so you can switch on
 the built-in worker. The session names each setting to change on

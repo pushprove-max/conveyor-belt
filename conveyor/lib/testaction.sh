@@ -380,11 +380,11 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     zone=$3 hours=$4; set -- explain "$5"
   fi
   case ${1:-}:$# in
-    stop:2) tastop "$2"; return ;;
+    stop:2) spstopok "$2" other && tastop "$2"; return ;; # spstopok(), lib/suiteplan.sh: a suite plan is refused
     run:2) tafile "$2"; return ;;
     debug:*) shift; tadebug "$@"; return ;;
     judge:2 | explain:2 | suite-plan:*) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction stop <id>" >&2; return 2 ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction stop <id>" >&2; return 2 ;;
   esac
   local how=$1 f=${2:-} c s cli model effort id out sha
   c=$(ctl) || return 1

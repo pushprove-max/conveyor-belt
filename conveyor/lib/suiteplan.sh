@@ -2,8 +2,8 @@
 # `conveyor.sh testaction suite-plan [--target <min>]` (README.md, Test actions): one headless session of the Tests seat
 # that plans how the project's whole test suite can run in <min> minutes. It is a test action as a judge is
 # (lib/testaction.sh): the seat read by testaction() (exit 2 with none set), queued and started by taqueue(), run by
-# tarun() with the judge's tools and read-only copy of main (tastart()), text file, time limit and stop (`testaction stop
-# <id>`). At its start (spfacts()) tools/suiteaudit.py writes the suite's facts to $TESTACTS/<id>.facts (not .json:
+# tarun() with the judge's tools and read-only copy of main (tastart()), text file, time limit and stop (tastop(),
+# by `testaction suite-plan stop <id>` alone: `testaction stop <id>` refuses a plan). At its start (spfacts()) tools/suiteaudit.py writes the suite's facts to $TESTACTS/<id>.facts (not .json:
 # each <id>.json is a record); the session is given them whole, the 5 slowest files (slowest), the smallest 1-case
 # file (floor) and the worker pool to recommend (poolAdvice). Its record ($TESTACTS/<id>.json) is a judge's with action
 # "suite-plan", file null, target (the minutes: --target, else the facts' default, target.minutes), accelerators (the
@@ -147,6 +147,19 @@ spparse() { # <text file> <the record>
     and (any(.toggles[]; .setting == $a.setting) | not) then .toggles += [$a] else . end' <<<"$plan"
 }
 
+# The kind check of a stop (tastop(), lib/testaction.sh, stops): a suite plan is an admin's, and the Board sends its
+# stop as the admin-only suite-plan action. So `testaction stop <id>` (other: a member may send it) refuses a suite plan,
+# and `testaction suite-plan stop <id>` (plan) refuses any other action, each with exit 2 and nothing stopped. An id
+# that is no test action's passes the other check: tastop() refuses it.
+spstopok() { # <id> <plan | other>
+  local a=''
+  [[ $1 =~ ^[0-9a-f]{12}$ ]] && a=$(jq -r 'objects | .action' "$TESTACTS/$1.json" 2>/dev/null)
+  case $2:$a in
+    other:suite-plan) echo "conveyor: the test action $1 is a suite plan, stopped with testaction suite-plan stop $1; nothing stopped" >&2; return 2 ;;
+    plan:suite-plan | other:*) return 0 ;;
+    *) echo "conveyor: there is no suite plan $1; nothing stopped" >&2; return 2 ;;
+  esac
+}
 # `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` (README.md, Test actions):
 # files the cards <n> (each, with no --cards) of the suite plan <id>, a record that ended done, in wave order (wave,
 # then n), card <n> of an --edit with that title and text in place of its own (the Board's edit; the record keeps its
