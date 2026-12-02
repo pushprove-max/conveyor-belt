@@ -569,6 +569,17 @@ t_mainredblamedbefore() {
   [ "$got" = "[\"$s\",[\"a.test: one\",null,null]]" ] \
     || fail "mainred c9 'a.test: one' a.test $s, the case failing on bad's parent too: not an entry with no landing and no links: $got"
 }
+# Bug it catches (no failure on the landing): blamed() named bad on a pass on its parent alone. The case passes on bad's
+# parent and on bad, and fails from main's later commit (ok.txt emptied, a page brokeby() reads past): no landing.
+t_mainredblamedafter() {
+  local s m got
+  blamesetup one one
+  printf '\n' > "$R/ok.txt" && git -C "$R" commit -qam later && m=$(git -C "$R" rev-parse HEAD) || fail "main's later commit could not be made"
+  eng "mainred c9 'a.test: one' a.test $m" || fail "mainred c9 'a.test: one' a.test $m failed"
+  got=$(jq -c '[.reds[] | .sha, (.cases[] | [.case, .landing, .links])]' "$ST/mainred.json" 2>&1)
+  [ "$got" = "[\"$m\",[\"a.test: one\",null,null]]" ] \
+    || fail "mainred c9 'a.test: one' a.test $m, the case passing on bad's parent and on bad: not an entry with no landing and no links: $got"
+}
 # Bug it catches: mainred() runs the case on bad's parent with the main-red record unlocked, so it must read the record
 # again after: one it read before the run wrote over card c8's entry, made while the run ran (here, by the run itself).
 t_mainredblamedjoin() {

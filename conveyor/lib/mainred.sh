@@ -38,7 +38,7 @@
 # each whose verdict is machine to the machine hold (machinehold()), and to no fix card.
 # The card's own TEST_WAIT, TEST_RUN and TEST_FREE are kept (testrec()).
 verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
-  local sha='' u um nt m=null mf=null mp='[]' k fst v c f b ls lc tf tk bb cmd='' hits='[]' ctl='[]' cf='[]' chg mc=() PROBEHOLD=''
+  local sha='' u um nt m=null mf=null mp='[]' k fst v c f b ls lc tf tk bb bc cmd='' hits='[]' ctl='[]' cf='[]' chg mc=() PROBEHOLD=''
   packget test.command cmd test.control ctl 2>/dev/null || { cmd=''; ctl='[]'; }
   # The units that still did not pass, each {file, case}: case null for a file that failed naming no case or ran out of
   # time (each file the time limit stopped: testfails() stopped; timeout names only the last). The test command itself
@@ -100,24 +100,24 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
   # case did not pass on main after it: brokeby() searches every commit of main after the older entry's landing, not
   # only its last TESTLINK_DEPTH (issue 1611: more landings than that after the case passed again left the first break
   # named), and when a landing there ran the case's file, so passed it, the case was fixed and broken again: the
-  # landing brokeby() finds after it is named; when it finds none, that case names none and the next entry is read (a
-  # case with no known cause does not hide another case's known one). A landing not in main's commit's history is not
+  # landing brokeby() finds after it is named once blamed() proves it; when it finds none or no run proves it, that case names
+  # none and the next entry is read (a case with no known cause does not hide another case's known one). A landing not in main's commit's history is not
   # searched from (the search would read most of main): its own landing stays named. An entry whose fix card landed or
   # closed is not read: its landing broke the case before, not on this commit (a case fixed and broken again).
   b=''
-  while IFS=$'\x1f' read -r c ls lc f tf tk; do
+  while IFS=$'\x1f' read -r c ls lc f tf tk bc; do
     if [ "$c" != $'\x1e' ]; then
       redopen "$c" || continue
       bb=''
       [ -z "$tf" ] || ! git merge-base --is-ancestor "$ls" "$sha" 2>/dev/null || bb=$(brokeby "$tf" "$sha" "$f" "$tk" "$ls" 2>/dev/null | jq -r '"\(.sha // "") \(.card // "")"' 2>/dev/null) || bb=''
-      case $bb in '') ;; ' ') continue ;; *) lc=${bb#* } ;; esac
+      case $bb in '') ;; ' ') continue ;; *) blamed "$1" "$bc" "$f" "$tk" "$sha" "${bb%% *}" "$tf" < /dev/null || continue; lc=${bb#* } ;; esac
     fi
     b=$lc; break
   done < <(jq -r --arg s "$sha" --slurpfile v <(printf '%s' "$v") '[$v[0][] | select(.verdict == "main") | .case] as $mc | (.reds // [])
     | (map(select(.sha == $s) | .card = "\u001e") + (map(select(.sha != $s)) | reverse))[] | .card as $c
     | .cases[]? | select(.case | IN($mc[])) | select(.landing.card? | strings) | (.file // "") as $f
     | [($c // ""), (.landing.sha | strings // ""), .landing.card, $f, (if ((.files | arrays | length) // 0) == 1 then .files[0] else "" end),
-       (.case | if $f != "" and startswith($f + ": ") then .[($f | length) + 2:] else "" end)] | join("\u001f")' "$MAINRED" 2>/dev/null)
+       (.case | if $f != "" and startswith($f + ": ") then .[($f | length) + 2:] else "" end), .case] | join("\u001f")' "$MAINRED" 2>/dev/null)
   jq -cn --slurpfile v <(printf '%s' "$v") --slurpfile m <(printf '%s' "$m") --arg b "$b" '$v[0] as $v | $m[0] as $m | {verdicts: [$v[] | {case, verdict} + if .why then {why} else {} end]} + if $m then {mainRun: $m} else {} end
     + if $b == "" then {} else {brokeMain: $b} end'
 }

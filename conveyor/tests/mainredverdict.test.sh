@@ -351,11 +351,13 @@ t_redrunnostart() {
 # named old, the landing of the first break.
 # E10 (review). Bug it catches: with no entry for the new break (mainred() adds none while cold is open), verdicts()
 # named old, though the case passed on main after old's landing and broke again: landings on main after old's are
-# fixed (its test line ran b.test, so passed it) and new (which did not run it). Again: brokeMain is new, as brokeby()
-# finds it, and the record still holds the old entry alone.
+# fixed (its test line ran b.test, so passed it) and new (which did not run it). Proved (b.test: flaky run alone
+# passes on fixed, new's parent, and fails on new: $STUB/pre): brokeMain is new, as brokeby() finds it, and the record
+# still holds the old entry alone. Again (follow-up of issue 2174). Bug it catches: verdicts() named brokeby()'s guess
+# new with no run, though the case fails on fixed, new's parent, too: brokeMain is none.
 # Issue 1611. Bug it catches (deep): brokeby() searched only the last TESTLINK_DEPTH commits of main, so with that
 # many landings after new (each changing nothing and running no test) it did not reach fixed, and verdicts() named
-# old, the first break's landing. brokeMain is new. Bug it catches (unknown): after fixed (which ran b.test, so passed
+# old, the first break's landing. brokeMain is new (b.test: flaky passes on fixed, as in proved). Bug it catches (unknown): after fixed (which ran b.test, so passed
 # it) no landing is on main, only a commit pushed by hand, and verdicts() named old. brokeMain is none: no landing
 # broke the case, and old's landing did not.
 # E1 (review). Bug it catches (two): old broke b.test: flaky and c.test: three (one entry, cold open), fixed ran
@@ -391,12 +393,13 @@ mrblame() { # <cold's last step> <brokeMain, as JSON> <entries the record then h
   [ "${4:-}" != newer ] || { jq -c '.reds += [{sha: "3333333333333333333333333333333333333333", card: "cnew", cases: [{case: "c.test: other", file: "c.test", by: "c2", files: ["c.test"], last: ""},
     {case: "b.test: flaky", file: "b.test", by: "c3", files: ["b.test"], last: "", landing: {sha: "4444444444444444444444444444444444444444", card: "new", issue: 2}}]}]' \
     "$ST/mainred.json" > "$ST/mainred.new" && mv "$ST/mainred.new" "$ST/mainred.json" && eng 'append "$(line cnew 0 picked ok)"'; } || fail "the newer entry could not be written"
-  case ${4:-} in again | deep | unknown | two)
+  case ${4:-} in again | proved | deep | unknown | two)
     { mrland old 1 && jq -c --arg s "$(git -C "$R" rev-parse HEAD)" '.reds[0].cases[].landing.sha = $s' "$ST/mainred.json" > "$ST/mainred.new" \
       && mv "$ST/mainred.new" "$ST/mainred.json" && mrland fixed 2 '{"b.test": 1}'; } || fail "the landings on main could not be made"
     case $4 in
       again) mrland new 3 ;;
-      deep) mrland new 3 && mrdeep ;;
+      proved | deep) printf '[ "$(git rev-parse HEAD 2>/dev/null)" != %s ] || n=fixed\n' "$(git -C "$R" rev-parse HEAD)" > "$STUB/pre" \
+        && mrland new 3 && { [ "$4" != deep ] || mrdeep; } ;;
       unknown | two) echo hand > "$R/hand.txt" && git -C "$R" add hand.txt && git -C "$R" commit -qm hand ;;
     esac || fail "the commits on main after fixed could not be made" ;;
   esac
@@ -410,7 +413,8 @@ t_mainredblameold() { mrblame closed null 2; }
 t_mainredblameopen() { mrblame picked '"old"' 1; }
 t_mainredblamehead() { mrblame picked '"old"' 2 head; }
 t_mainredblamenewer() { mrblame picked '"new"' 2 newer; }
-t_mainredblameagain() { mrblame picked '"new"' 1 again; }
+t_mainredblameagain() { mrblame picked null 1 again; }
+t_mainredblameproved() { mrblame picked '"new"' 1 proved; }
 t_mainredblamedeep() { mrblame picked '"new"' 1 deep; }
 t_mainredblameunknown() { mrblame picked null 1 unknown; }
 t_mainredblametwo() { mrblame picked '"old"' 1 two; }

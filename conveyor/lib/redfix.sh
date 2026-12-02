@@ -75,7 +75,7 @@ redwas() { # <card>
 }
 # The time limit of a run on main (mainprobe(), blamed()): the card's own (testTimeout), never none (issue 420).
 mainlim() { local lim=${TEST_TIMEOUT:-}; [[ $lim =~ ^[1-9][0-9]*$ ]] || { packget tunables.testTimeout lim 2>/dev/null && [[ $lim =~ ^[1-9][0-9]*$ ]]; } || lim=3600; echo "$lim"; }
-# Whether the landing brokeby() names broke <case> (mainred(), issue 2174): run alone (redrun()) under mainlim(), the case
+# Whether the landing brokeby() names broke <case> (mainred(), issue 2174; verdicts(), for brokeMain): run alone (redrun()) under mainlim(), the case
 # passes on the landing's parent commit, and fails on the landing itself when that is not <main's commit> (where it
 # failed already). Each run is in a worktree of its own of that commit ($CARDS/mainrun/<card>.blame), as bugproof.sh
 # redproof() runs a fix card's cases. Fails when the case fails on the parent (it was broken before: a flake or an
