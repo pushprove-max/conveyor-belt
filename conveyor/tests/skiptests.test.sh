@@ -216,6 +216,25 @@ t_skiptestslandmoved() {
   [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "the Test step ran the tests again on the moved main after skip-tests land: $(grep -c . "$STUB/tests") runs"
 }
 
+# Bug it catches: skip-tests land on the batch's run again on a moved main (rebatch() 3: a product check failed on the
+# batch's change there) was lost. cardtest() checked the owner's decision before that run only, so the card went to
+# cardfailed() with a failed exit. c7's batch with c8 has run (mates set); rebatch() asks for the run again, and the
+# owner's land ends it: the Test step ends as skipped by the owner, rc 0, and the land holds for c7's change.
+t_skiptestslandrebatch() {
+  setup '[]'; tune '.landBatch = 8'; skipend land
+  twocards 'echo seven >> a.txt' 'echo eight > c.txt'
+  echo '{}' > "$CARDS/c8-8.batch"
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  fx_in 'cd "$R" || exit 9; c=c7-7 n=7 wt=$CARDS/c7-7 issue="{}" sprompt="" br="" parsecheck="" tmain="" away="" apart="" me=$$ cmsg=x mates=(c7-7 c8-8) mainsec=0 waitsec=0
+    lintgate() { return 0; }; contractgate() { return 0; }; pushgate() { return 0; }; checks() { :; }; treecheck() { :; }; orderfix() { :; }; gather() { return 1; }
+    testedhere() { return 0; }; rebatch() { mates=(c7-7 c8-8); return 3; }
+    go=end; cardtest; echo "pass: go=$go rc=$rc $([ "$tskip" = "$TESTSKIPOWNER" ] && echo "skipped by the owner" || echo "tskip $tskip")"'
+  grep -qx 'pass: go= rc=0 skipped by the owner' "$T/$CASE/run.out" \
+    || fail "the Test step did not end as skipped by the owner after skip-tests land on the batch's run again: $(cat "$T/$CASE/run.out")"
+  [ "$(grep -c . "$STUB/tests")" = 1 ] || fail "the batch's run again that skip-tests land ended ran again: $(grep -c . "$STUB/tests") runs"
+  [ -s "$CARDS/c7-7.ownland" ] || fail "the owner's land does not hold for c7's change: no $CARDS/c7-7.ownland"
+}
+
 # Bug it catches: skip-tests fix on a run whose main moved meanwhile went onto main and ran again, not to a fix round,
 # and the failures of its first try (<worktree>.first: the run again took its logs) did not reach the fix round. c7's
 # run again ends on fix, with a.test.sh failed in its first try, and main has moved. cardfailed() records the fail line,

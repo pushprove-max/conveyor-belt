@@ -260,17 +260,18 @@ cardtest() {
     # A full run its own run refused (tests()) stays on the line its batch's run writes.
     rf=$TEST_REFUSED; [ -z "$out" ] || { t=$ran; ran=1; batch "$c" "$wt" $out; rc=$?; [ -z "$apart" ] || ran=$t; }; TEST_REFUSED=${TEST_REFUSED:-$rf}
   fi
-  # The owner's skip-tests ended its run or its batch's (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed().
-  [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; sec=$((SECONDS - sec)); stepwait end; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1
   # Main moved during its batch's run: the batch lands on that run when it still stands there (rebatch()). A
   # product check that fails on its change there is a red run: the batch is run again there, as batch() does one.
+  # Not after the owner's skip-tests ended a run (batch() then leaves no mate).
   back=''
-  if [ ${#mates[@]} != 0 ]; then
+  if [ ${#mates[@]} != 0 ] && [ -z "$TEST_OWNSKIP" ]; then
     rebatch "$c" "$wt"; t=$?
     [ $t != 2 ] || { block "$c" "$n" "$wt" "the engine fitted the batch of the card onto main, but it could not put the change of the card back in its worktree. Nothing landed. The change is in the patch $wt.bpatch"; return; }
     [ $t != 3 ] || { ran=1; batch "$c" "$wt" "${mates[@]}"; rc=$?; }
   fi
   sec=$((SECONDS - sec)); stepwait end # its own run's wait for a slot too, which a batch's run or norun() clears from TEST_WAIT
+  # The owner's skip-tests ended its run, its batch's or its batch's run again on a moved main (lib/skiptests.sh): land skips the step for this change (ownlandkeep(); cardlanding() writes the line), fix is a failed run for cardfailed().
+  [ "$TEST_OWNSKIP" != land ] || { ownlandkeep "$wt"; tskip=$TESTSKIPOWNER; TEST_OWNSKIP=''; rc=0; ran=''; own=''; go=''; return; }; [ "$TEST_OWNSKIP" != fix ] || rc=1
   # It broke its batch, or its patch did not apply on the cards before it there: the cards that passed land without it,
   # its landing turn ended (landmates(), lib/claim.sh).
   if { [ $rc != 0 ] || [ -n "$apart" ]; } && [ ${#mates[@]} != 0 ]; then
