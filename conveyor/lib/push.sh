@@ -1133,9 +1133,9 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # conflict marks, and the branch itself still holds that work. A worktree whose dependencies could not be linked
   # was made: a branch card's change is merged and staged in it by then, and is kept like any other. The worktree
   # goes only when its change is known to be in the patch, or known to be nothing: a change that cannot be staged
-  # (an index lock) or read stays with it.
+  # (an index lock) or read stays with it. A decision the card asked (ASKFILE, lib/decision.sh) is no work of it.
   if [[ $reason != worktree:* || $reason == "$NODEPS"* ]] && [ -d "$3" ]; then
-    git -C "$3" add -A 2>/dev/null && { git -C "$3" diff --cached --quiet 2>/dev/null; d=$?; } || d=2
+    rm -f "$3/$ASKFILE"; git -C "$3" add -A 2>/dev/null && { git -C "$3" diff --cached --quiet 2>/dev/null; d=$?; } || d=2
     [ $d = 2 ] || size=$(diffsize "$3")
     # A trial card blocked before its review flags the pipeline files of its kept change too (trialflag(), above).
     [ $d != 1 ] || trialflag "$3"

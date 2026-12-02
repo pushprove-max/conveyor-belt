@@ -15,8 +15,8 @@ def fails: type == "object" and (keys - ["stopped", "notRun", "ownLimit"]) == ["
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend"];
-def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend"];
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision"];
+def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
   elif $k == "tokens" then .tokens | type == "object" and keys == ["claude", "codex"] and all(type == "number")
@@ -240,6 +240,10 @@ def ok: . as $r | (keys - known) == need
         and ((.step == "amend") == (.amend != null))
         and (.amend == null or (.result == "ok" and (.amend | type == "object" and keys == ["card", "entry", "new", "old"] and (.entry | type == "string")
           and (.card == null or (.card | type == "string")) and ([.old, .new] | all(type == "array" and all(.[]; type == "string"))) and .new != [])))
+        # A build session's question to the owner (askowner(), lib/decision.sh): its question and 2 to 4 options.
+        and ((.step == "decision") == (.decision != null))
+        and (.decision == null or (.result == "ok" and (.decision | type == "object" and keys == ["options", "question"] and (.question | type == "string")
+          and (.options | type == "array" and length >= 2 and length <= 4 and all(.[]; type == "string")))))
         and (.plan == null or (.step == "start" and .of == "file" and (.plan | type == "object" and keys == ["cards", "split"]
           and (.cards | type == "boolean") and (.split | type == "object" and .verdict == "split" and (.slices | type == "array")))))
         and (.replaces == null or (.step == "start" and .of == "file" and (.replaces | type == "array"

@@ -376,6 +376,22 @@ pack, `.conveyor/project.json`). When the check session starts, for example afte
 the card goes back to the queue. This happens once for each issue. A card that
 stops again in the same way stays on Needs you until you retry it.
 
+### A decision the build asks you
+
+A Claude build session can ask you one question when the issue and the rules do not settle a product or design
+choice. It writes `.conveyor/decision.json` in its worktree, with a question and 2 to 4 options, and ends its turn.
+The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
+slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
+"waits for your decision". Answer with `conveyor.sh decide <card id> <option number>`: the same session goes on, on
+the model it asked from, with the option you chose as its next message, and the card shows its build step again.
+`conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
+card and its issue: when they are spent, the answer blocks the card.
+
+A card can ask 2 decisions. A third request blocks the card with the reason "asked more than 2 decisions". A
+decision file that is not in this form also blocks the card, and the reason says why. Only the build session can ask:
+the file that a fix or rebase session writes is removed, and the card does not wait. The decision file is never part
+of the card's change: the work that a blocked or shut card keeps does not have it.
+
 ## Lint
 
 When the pack has a `lint` field ([Lint](configuration.md#lint)) and the rule Lint check is on, the card's change goes

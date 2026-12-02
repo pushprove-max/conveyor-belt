@@ -387,11 +387,12 @@ recordsnow() { # <snapshotAt> [<counts>]
            | map(select(IN($loop.cards // [] | .[]) | not)) | unique | length),
          started: (([$s.belt | arrays | .[] | objects | .card | strings] | INDEX(.)) as $onbelt
            | [$new | group_by(.card)[] | select(any(.step == "picked") and $have[.[0].card] != null and $onbelt[.[0].card] == null and $ended[.[0].card] == null)
-             | (map(select(.step | IN("brief", "build", "fix", "rebase", "review", "test"))) | last) as $l
+             # A decision line: the card waits for the answer of the owner (lib/decision.sh); the build start line after the answer puts it in its build again.
+             | (map(select((.step | IN("brief", "build", "decision", "fix", "rebase", "review", "test")) or (.step == "start" and .of == "build"))) | last) as $l
              | (map(select(.step == "picked")) | last) as $p
              | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], title: $titles[.[0].card], lane: ($p.lane // null), cardKind: ($p.cardKind // null),
                 mainRed: ($p.mainRed // null), entry: ($p.entry // null),
-                step: (if $l == null then "brief" elif $l.step == "brief" then "build" elif $l.step | IN("build", "fix", "rebase") then "review"
+                step: (if $l == null then "brief" elif $l.step | IN("brief", "start") then "build" elif $l.step == "decision" then "decision" elif $l.step | IN("build", "fix", "rebase") then "review"
                   elif $l.step == "test" then (if $l.result == "fail" then "fix" else "landing" end)
                   elif $l.result == "GO" then "tests" elif $l.result == "NO-GO" then "fix" else "review" end),
                 stepAt: last.time, landed: false, fromRecords: true}]),

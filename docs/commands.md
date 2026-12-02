@@ -120,6 +120,12 @@
   that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
   too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
+- `conveyor.sh decide <card id> <option number>` answers a card that waits for your decision: its build session asked
+  a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
+  card's `decision` line in the card records holds the question and the options, in order from 1. The same build session
+  then goes on, with the option you chose as its next message. The command refuses a number that is not one of the
+  options, and a card that has an answer already. When it refuses, it changes nothing and exits 2. To stop the card
+  instead, use `conveyor.sh shut <card id>`.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.

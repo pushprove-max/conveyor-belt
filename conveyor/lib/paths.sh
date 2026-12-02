@@ -110,6 +110,10 @@ CTAG=${REPO//[^A-Za-z0-9]/-}
 # folder than the one its loop writes to, and health and watch would not see its live cards.
 CARDS=${CONVEYOR_CARDS:-$(dirname "$MAIN")/conveyor-cards}
 CARDSNAME=$ST/cards-folder
+# The decision file a build session writes in its worktree to ask the owner (rules/card-core.md, lib/decision.sh). It is
+# never part of a change: session() and block() (lib/push.sh) remove it.
+# shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh
+ASKFILE=.conveyor/decision.json
 # The name kept in the file $1, when it is a cards folder's name: anything else in the file is no name kept.
 keptcards() { local k; IFS= read -r k < "$1" && [[ $k =~ ^conveyor-cards(-[A-Za-z0-9._-]+)?$ ]] && printf '%s\n' "$k"; } 2>/dev/null
 # The name chosen when none is kept. Beside another record's checkout it is never a name that record keeps: a

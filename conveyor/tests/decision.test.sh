@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: a build session asks the owner one decision (lib/decision.sh), waits with its slot and worktree, and
+# goes on in the same session with the answer of `conveyor.sh decide <card> <option number>`.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline, usdcard: a card's worktree and its priced step lines
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/bugproof.sh" # nopush
+
+# Issue 7 (or the issues given) set up with each Claude session's stream naming session b1-2, with the context its
+# .claudelast needs (as warmfix() gives it), and $STUB/build set to <build>: the stub runs it in the worktree, with the
+# claude arguments in $*.
+asksetup() { # <build> [issues, a JSON array]
+  setup "${2:-[$(issue 7 2026-01-01)]}"
+  jq -cn '{type: "system", subtype: "init", session_id: "b1-2"},
+    {type: "assistant", session_id: "b1-2", message: {usage: {input_tokens: 10, cache_read_input_tokens: 990, cache_creation_input_tokens: 100, output_tokens: 5}}},
+    {type: "result", is_error: false, session_id: "b1-2", num_turns: 1, usage: {input_tokens: 10, cache_creation_input_tokens: 20, cache_read_input_tokens: 999, output_tokens: 5}}' > "$STUB/claude-usage"
+  printf '%s\n' "$1" > "$STUB/build"; printf '%s\n' "$ASKJSON" > "$STUB/ask.json"
+}
+ASKJSON='{"question": "Which line goes in a.txt?", "options": ["one", "two", "three"]}'
+askcard() { st 'select(.step == "decision") | .card' | head -n 1; }
+
+# Bug it catches: a card that meets a choice the issue does not settle could only stop or guess, and a new session
+# started from nothing. A build session that writes the decision file gets a decision line with its question and
+# options, keeps its worktree and its process while it waits, and `decide <card> 2` resumes that same session (--resume
+# of its id) with option 2 as its whole next message.
+t_decisionask() {
+  local c out
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree
+  asksetup 'case " $* " in *" --resume "*) cp "$STUB/brief" "$STUB/answer"; echo two >> a.txt ;; *) mkdir -p .conveyor && cp "$STUB/ask.json" .conveyor/decision.json ;; esac'
+  # decide with no card gives its usage, not an unset-variable error of `set -u` (decideanswer() reads $1).
+  out=$(loop decide 2>&1); [ $? = 2 ] && [[ $out == *'decide <card id>'* ]] && [[ $out != *'unbound'* ]] \
+    || fail "decide with no arguments did not print its usage and exit 2: $out"
+  # The build stage has no checkpoint before it: only the card's own process shows it holding its slot and worktree
+  # loop: while it waits, and taking the answer that another process (decide) gives it, then going on in its build.
+  watchturns; loop run --only 7 > "$T/$CASE/run.log" 2>&1 & local run=$!
+  wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.log'" || fail "the build session wrote the decision file and the card got no decision line"
+  c=$(askcard)
+  [ "$(st "select(.card == \"$c\" and .step == \"decision\") | .decision" | jq -c .)" = "$(jq -c . <<<"$ASKJSON")" ] \
+    || fail "the decision line of $c does not hold the question and the options: $(st "select(.card == \"$c\" and .step == \"decision\")")"
+  jq -c 'select(.step == "decision")' "$ST/cards.jsonl" > "$T/$CASE/decision.jsonl"; recok "$T/$CASE/decision.jsonl" "askowner()'s decision step"
+  # The card's own process (the pid of its worktree line, not the loop's) is alive, holds no mark that takes it off the
+  # cap (<worktree>.nocap, capmark()), and the loop still counts it against the cap turns after it asked.
+  local pid; pid=$(st "select(.card == \"$c\" and .step == \"worktree\") | .pid")
+  [ -d "$T/$CASE/cards/$c" ] && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ ! -e "$T/$CASE/cards/$c.nocap" ] \
+    || fail "card $c gave up its worktree, its process (${pid:-no pid}) or its slot while it waits for the decision"
+  turns 2; [ "$(loop health | jq -r .building)" = 1 ] \
+    || fail "the loop does not count card $c against the cap while it waits for the decision: $(loop health | jq -c '{building, waitingCount}')"
+  # The belt shows the card in step decision (rows.jq), which `foreman status` names "waits for your decision"
+  # (status-decision.test.sh).
+  [ "$(loop snapshot --fresh | jq -r --arg c "$c" '.belt[] | select(.card == $c) | .step')" = decision ] \
+    || fail "the snapshot's belt does not show card $c in step decision: $(loop snapshot --fresh | jq -c '.belt')"
+  local n
+  for n in 4 0 x; do
+    if out=$(loop decide "$c" "$n" 2>&1); then fail "decide $c $n, of a decision of 3 options, was accepted: $out"; fi
+    [[ $out == *"1 to 3"* ]] && [ -s "$T/$CASE/cards/$c/.conveyor/decision.json" ] || fail "decide $c $n did not name the options 1 to 3, or ended the wait: $out"
+  done
+  out=$(loop decide "$c" 2 2>&1) || fail "decide $c 2 failed: $out"
+  wait "$run" || fail "the loop run with card $c failed after its answer: $(cat "$T/$CASE/run.log")"
+  [ "$(grep -c . "$STUB/sessions")" -ge 2 ] && sed -n 2p "$STUB/sessions" | grep -q -- '--resume b1-2' \
+    || fail "decide $c 2 did not resume the build session b1-2: $(cat "$STUB/sessions")"
+  [ "$(head -n 1 "$STUB/answer")" = "# The owner's decision" ] && grep -qx 'The owner chose option 2: two' "$STUB/answer" \
+    && [ "$(wc -l < "$STUB/answer")" -le 4 ] \
+    || fail "the resumed session's next message is not option 2 alone: $(cat "$STUB/answer")"
+  # The build line prices both sessions: the one that asked is its first try.
+  [ "$(st "select(.card == \"$c\" and .step == \"build\") | .firstTry.reason")" = 'it asked the owner a decision' ] \
+    || fail "card $c's build line does not hold the session that asked as its first try: $(st "select(.card == \"$c\" and .step == \"build\")")"
+}
+
+# Bug it catches: a card that waits for the owner's decision could not be stopped, as its process waits with no time
+# limit. `conveyor.sh shut <card>` ends it as it ends any open card: closed by the owner, its process gone. And the
+# work the shut card keeps (block(), lib/push.sh) held the decision file as a change of its own.
+t_decisionshut() {
+  local c out
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree
+  asksetup 'mkdir -p .conveyor && cp "$STUB/ask.json" .conveyor/decision.json'
+  # loop: the shut ends the card's own process, which waits in the loop's run for the answer.
+  loop run --only 7 > "$T/$CASE/run.log" 2>&1 & local run=$!
+  wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.log'" || fail "the build session wrote the decision file and the card got no decision line"
+  c=$(askcard); out=$(loop shut "$c" 2>&1) || fail "shut $c of a card that waits for its decision failed: $out"
+  wait "$run"
+  [ "$(st "select(.card == \"$c\" and .step == \"closed\") | .reason")" = 'shut by the owner' ] \
+    || fail "shut $c did not close the card that waits for its decision as the owner's stop: $(st "select(.card == \"$c\") | .step + \" \" + .reason"): $out"
+  # The session changed no file but the decision file: the card keeps no patch.
+  [ ! -e "$ST/kept/$c/$c.patch" ] || fail "shut $c kept the decision file as the card's work: $(cat "$ST/kept/$c/$c.patch")"
+}
+
+# Bug it catches: the build session that a failed bug proof sends the card back to (cardbuild(), lib/card.sh) lost its
+# request: session() removed the decision file, as that build did not run through buildsession(). Main holds src/w.sh
+# and src/k.test.sh, which the issue names and which fails on w.sh's old word. The first build changes a.txt alone, so
+# the proof fails and sends the card back to build; that second session asks, and the card waits on its decision.
+t_decisionretry() {
+  local c
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree
+  asksetup 'if [ "$(wc -l < "$STUB/sessions")" = 1 ]; then echo two >> a.txt; else mkdir -p .conveyor && cp "$STUB/ask.json" .conveyor/decision.json; fi' \
+    "[$(issue 7 2026-01-01 bug | jq -c '.body = "body\n\n## Done when\nsrc/k.test.sh fails on main and passes with the fix."')]"
+  nopush; mkdir "$R/src"; printf '#!/usr/bin/env bash\n# an old word\n' > "$R/src/w.sh"; echo '! grep -q old src/w.sh' > "$R/src/k.test.sh"
+  git -C "$R" add src && git -C "$R" commit -qm 'a comment and its test' && git -C "$R" push -q origin main || fail "main's files"
+  echo 'bash src/k.test.sh' > "$STUB/mainrun-cmd"
+  # loop: only the card's own run takes it through the failed proof to the build that it sends the card back to.
+  loop run --only 7 > "$T/$CASE/run.log" 2>&1 & local run=$!
+  wait_until "[ -n \"\$(askcard)\" ] || ! kill -0 $run 2>/dev/null" "cat '$T/$CASE/run.log'" || fail "the loop run neither asked nor ended"
+  c=$(askcard)
+  [ -n "$c" ] && [ "$(grep -c . "$STUB/sessions")" = 2 ] \
+    || { wait "$run"; fail "the second build session, after the failed proof, wrote the decision file and the card got no decision line: $(st 'select(.issue == 7) | .step + " " + .reason')"; }
+  loop shut "$c" > /dev/null 2>&1 || fail "shut $c failed"
+  wait "$run"
+}
+
+# Bug it catches: a card picked after the kept snapshot was built, and that asked before the next build, showed as
+# building: the snapshot adds it to its belt from its records (fromRecords), which read no decision line. #1 waits on
+# its decision; #2 was answered (a build start line after its decision line) and builds again. The kept snapshot is
+# read with its lock held, so no build replaces it.
+t_decisionsnap() {
+  local s t lk now
+  setup "$(jq -cs . <(issue 1 2026-11-01) <(issue 2 2026-11-01))"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+  jq -cn --arg t "$now" '({issue: 1, card: "c20261117T100000-r-1", step: "picked"}, {issue: 1, card: "c20261117T100000-r-1", step: "start", of: "build"},
+      {issue: 1, card: "c20261117T100000-r-1", step: "decision"}, {issue: 2, card: "c20261117T100000-r-2", step: "picked"},
+      {issue: 2, card: "c20261117T100000-r-2", step: "decision"}, {issue: 2, card: "c20261117T100000-r-2", step: "start", of: "build"})
+    | {card} + . + {time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r", title: "t"}' >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  s=$(loop snapshot | jq -c '[.belt[] | select(.fromRecords) | [.issue, .step]] | sort')
+  exec {lk}>&-
+  [ "$s" = '[[1,"decision"],[2,"build"]]' ] \
+    || fail "the steps of the cards the kept snapshot adds to its belt: #1 that waits on its decision, #2 answered: $s"
+}
+
+# Bug it catches: a session could ask without end, holding its slot. Each answer resumes the session, which asks
+# again: the first two are asked, and the third request blocks the card with the reason "asked more than 2 decisions".
+t_decisionthird() {
+  local c i
+  # shellcheck disable=SC2016 # expanded by the stub, in the worktree
+  asksetup 'mkdir -p .conveyor && cp "$STUB/ask.json" .conveyor/decision.json'
+  # loop: the requests are the answers of one card's process to the owner's decide calls, in order.
+  loop run --only 7 > "$T/$CASE/run.log" 2>&1 & local run=$!
+  for i in 1 2; do
+    wait_until "[ \"\$(st 'select(.step == \"decision\") | .card' | grep -c .)\" = $i ]" "cat '$T/$CASE/run.log'" \
+      || fail "the build session's request $i got no decision line of its own"
+    c=$(askcard); loop decide "$c" "$i" > /dev/null 2>&1 || fail "decide $c $i failed"
+  done
+  wait "$run"
+  [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .reason")" = 'build: asked more than 2 decisions' ] \
+    || fail "card $c was not blocked for its third request: $(st "select(.card == \"$c\") | .step + \" \" + .reason")"
+  [ "$(st 'select(.step == "decision") | .card' | grep -c .)" = 2 ] || fail "the third request got a decision line of its own"
+}
+
+# askowner() as cardbuild() calls it, for card <card> of issue 7 (its worktree and picked line: usdcard): the build
+# session that asked, b1-2, ran on claude-opus-5-5 at effort medium (its .claudelast, as claudelast() writes it) and
+# spent $2 (usdline's price); `conveyor.sh decide <card> 1` answers it; block() when it fails. run.out ends with
+# "ask: <exit>". The case waits for the decision line: the wait is askowner()'s own, which only another process ends.
+askdirect() { # <card>
+  askstart "$1"; loop decide "$1" 1 > /dev/null 2>&1 || fail "decide $1 1 failed"
+  wait "$ASKPID"
+}
+# askdirect() up to the decision line: askowner() waits, in the background process ASKPID.
+askstart() { # <card>
+  local w=$CARDS/$1 p
+  mkdir -p "$w/.conveyor" && printf '%s\n' "$ASKJSON" > "$w/.conveyor/decision.json" \
+    && jq -cn '{id: "b1-2", end: 0, ctx: 1, model: "claude-opus-5-5", account: "", step: "build"}' > "$w.claudelast" \
+    || fail "the asking session's files could not be written"
+  # shellcheck disable=SC2034 # read by the commands fx_in runs
+  ASKC=$1 ASKF='{"model":"claude-opus-5-5","effort":"medium","sec":1,"tokens":{"claude":100000,"codex":0},"usage":{"input":0,"write":0,"write1h":0,"read":0,"output":100000},"ok":true}'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'SEATCARD=7; w=$CARDS/$ASKC; cd "$R" || exit 1
+    t=$(askowner "$ASKC" 7 "$w" "$ASKF"); rc=$?; [ $rc = 0 ] || block "$ASKC" 7 "$w" "build: $t"; echo "ask: $rc"' & p=$!
+  wait_until '[ -n "$(askcard)" ]' "cat '$T/$CASE/run.out'" || fail "askowner() wrote no decision line"
+  ASKPID=$p
+}
+
+# Bug it catches: decide made <worktree>.decided and wrote the number into it after, so a card that looked between the
+# two read an empty answer and blocked while decide said it went on. decide is held just before the answer takes its
+# name (its ln): the card's answer file is not there yet, and once decide goes on the card goes on with option 1.
+t_decisionanswer() {
+  local c=c20260101T000000-belt-7 b=$T/$CASE/bin d seen
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"
+  mkdir -p "$b" && mkfifo "$T/$CASE/go" \
+    && printf '#!/usr/bin/env bash\n: > %q; read -r -t 100 _ < %q; exec %q "$@"\n' "$T/$CASE/at" "$T/$CASE/go" "$(command -v ln)" > "$b/ln" \
+    && chmod +x "$b/ln" || fail "the ln that holds decide could not be written"
+  askstart "$c"
+  PATH=$b:$PATH loop decide "$c" 1 > "$T/$CASE/decide.out" 2>&1 & d=$!
+  wait_until "[ -e '$T/$CASE/at' ] || ! kill -0 $d 2>/dev/null" "cat '$T/$CASE/decide.out'" || fail "decide neither linked its answer nor ended"
+  [ -e "$T/$CASE/at" ] || { wait "$ASKPID"; fail "decide $c 1 wrote its answer in place, not by a link: $(cat "$T/$CASE/decide.out")"; }
+  seen=absent; [ ! -e "$CARDS/$c.decided" ] || seen="there, holding '$(cat "$CARDS/$c.decided")'"
+  echo go > "$T/$CASE/go"; wait "$d" || fail "decide $c 1 failed: $(cat "$T/$CASE/decide.out")"
+  [ "$seen" = absent ] || fail "the answer file of $c was $seen before decide gave it its whole answer"
+  wait "$ASKPID"
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the card did not go on with the answer decide gave: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the answer resumed a card past its dollar limit, as the session that asked was on no line yet. With
+# cardusd 5, $4 on the card's lines and $2 in the asking session, the resumed session does not start, the card blocks
+# at $6, and its blocked line keeps the asking session, so the card and its issue are charged for it.
+t_decisionusd() {
+  setup '[]'; echo "echo ran >> '$STUB/ran'" > "$STUB/build"
+  loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  usdcard 7 c20260101T000000-belt-7; usdline c20260101T000000-belt-7 7 build 4
+  askdirect c20260101T000000-belt-7
+  [ "$(st 'select(.card == "c20260101T000000-belt-7" and .step == "blocked") | .reason')" = 'build: stopped at the dollar limit of the card: it spent $6 of $5' ] && [ ! -e "$STUB/ran" ] \
+    || fail "an answer past the card's dollar limit (with the asking session's \$2) started the session, or did not block on the limit: $(cat "$T/$CASE/run.out") $(st 'select(.step == "blocked") | .reason')"
+  [ "$(st 'select(.card == "c20260101T000000-belt-7" and .step == "blocked") | .spent.usage.output')" = 100000 ] \
+    || fail "the blocked line does not keep the asking session's cost: $(st 'select(.step == "blocked") | .spent')"
+}
+
+# Bug it catches: the answer resumed the session on the builder's seat of the time of the answer, so a seat moved to
+# another model while the card waited started that session on it. And the belt still showed the card waiting once
+# the answer came, as no line marked its build again. The resume runs on claude-opus-5-5 though the seat is m now,
+# and a build start line follows the decision line.
+t_decisionseat() {
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"
+  usdcard 7 c20260101T000000-belt-7; loop control model claude m high >/dev/null || fail "control model claude m high was refused"
+  askdirect c20260101T000000-belt-7
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "askowner() failed: $(cat "$T/$CASE/run.out")"
+  grep -- '--resume b1-2' "$STUB/sessions" | grep -q -- '--model claude-opus-5-5 --effort medium' \
+    || fail "the answer did not resume b1-2 on the model it asked from (claude-opus-5-5, medium): $(cat "$STUB/sessions")"
+  [ "$(st 'select(.card == "c20260101T000000-belt-7") | .step + (.of // "" | if . == "" then "" else " " + . end)' | tail -n 2 | tr '\n' ,)" = 'decision,start build,' ] \
+    || fail "the answer did not mark the card's build again after its decision line: $(st 'select(.card == "c20260101T000000-belt-7") | .step' | tr '\n' ,)"
+}
+
+# Bug it catches: a fix (or rebase) session that wrote the decision file left it in the change, or made the card wait.
+# Only the build session that cardbuild() runs with ASKOK keeps the file for askowner(); session() removes any other's.
+t_decisionfix() {
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards"
+  echo 'mkdir -p .conveyor && echo "{\"question\": \"q\", \"options\": [\"a\", \"b\"]}" > .conveyor/decision.json' > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    session "$w" "the fix brief" fix fix > /dev/null || exit 4
+    [ ! -e "$w/$ASKFILE" ] || exit 5
+    ASKOK=1 session "$w" "the build brief" > /dev/null || exit 6
+    [ -s "$w/$ASKFILE" ] || exit 7'
+  [ "$RC" = 0 ] || fail "a fix session's decision file was kept (exit 5), or a build session's was not (exit 7): exit $RC: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a decision file of another shape was asked as it read, or blocked with no word of why. askread()
+# takes one object of a question and 2 to 4 options alone, each a text that is not blank nor over its limit.
+t_decisionread() {
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/cards/c7/.conveyor"
+  local long; long=$(printf 'x%.0s' $(seq 501))
+  jq -cn --arg l "$long" '
+    {q: "Which?", o: ["a", "b"], ok: true}, {q: "Which?", o: ["a", "b", "c", "d"], ok: true},
+    {q: "Which?", o: ["a"], ok: false}, {q: "Which?", o: ["a", "b", "c", "d", "e"], ok: false}, {q: "Which?", o: [], ok: false},
+    {q: " ", o: ["a", "b"], ok: false}, {q: "Which?", o: ["a", " "], ok: false}, {q: "Which?", o: ["a", 2], ok: false},
+    {q: "Which?", o: ["a", $l], ok: false}, {q: 7, o: ["a", "b"], ok: false}' > "$T/$CASE/shapes"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'w=$CONVEYOR_CARDS/c7; f=$w/$ASKFILE
+    while read -r s; do jq -c "{question: .q, options: .o}" <<<"$s" > "$f"
+      if askread "$w" > "$T/$CASE/got"; then r=true; else r=false; fi; echo "$r $s"
+    done < "$T/$CASE/shapes"
+    for x in "" "not json" "{\"question\": \"q\", \"options\": [\"a\", \"b\"]} {\"question\": \"q\", \"options\": [\"a\", \"b\"]}" \
+        "{\"question\": \"q\", \"options\": [\"a\", \"b\"], \"more\": 1}" "[\"q\", \"a\", \"b\"]"; do
+      printf "%s" "$x" > "$f"; if askread "$w" > "$T/$CASE/got"; then echo "true odd $x"; else echo "false odd $x $(cat "$T/$CASE/got")"; fi
+    done
+    rm -f "$f"; askread "$w" > /dev/null && echo "true odd missing"; :'
+  [ "$RC" = 0 ] || fail "askread could not be run: $(cat "$T/$CASE/run.out")"
+  local l
+  while IFS= read -r l; do
+    case $l in
+      'true odd'*) fail "askread took a decision file it does not understand: $l" ;;
+      'false odd'*) [[ $l == *"is not one JSON object of a question"* ]] || fail "askread refused a file without saying why: $l" ;;
+      true*|false*) [ "${l%% *}" = "$(jq -r .ok <<<"${l#* }")" ] || fail "askread answered ${l%% *} for $(jq -c '{q, o: (.o | map(tostring | .[0:8]))}' <<<"${l#* }")" ;;
+    esac
+  done < "$T/$CASE/run.out"
+  [ "$(grep -c '^false odd' "$T/$CASE/run.out")" = 5 ] && [ "$(grep -c '^true {' "$T/$CASE/run.out")" = 2 ] \
+    || fail "askread did not read each shape: $(cat "$T/$CASE/run.out")"
+}

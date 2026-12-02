@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: `health` and a card that waits in its test step for main to change (mainred.sh mainwait(),
-# redholdwait()): such a card is waiting, not stuck, however long its live record goes without an update.
+# redholdwait()), or for the owner's answer to a decision its build session asked (lib/decision.sh): such a card is
+# waiting, not stuck, however long it goes without an update.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -41,4 +42,22 @@ t_mainwaitstuck() {
     if [ -n "$c" ]; then waitlive c7-7 "$c"; else rm -f "$d/c7-7.live"; fi
     [ "$(stuck)" = "[[\"c7-7\",\"test\",\"$at\",true],[\"c8-8\",\"test\",\"$at\",true]]" ] || fail "a card past the stuck time with no wait for main (live record extra: ${c:-none}) is not stuck: $(stuck)"
   done
+}
+
+# Bug it catches: a card whose build session asked the owner a decision (its last line a decision step, askowner(),
+# lib/decision.sh) waits with no time limit, and health called it stuck once tunables.stuck had passed. Cards c7-7
+# (no process named) and c8-8 (its process gone) asked 1300 s ago, past the limit (1200 s): c7-7 waits, not stuck;
+# c8-8 is stuck at once, as nothing is left to take the answer. The records are written as the loop writes them.
+t_decisionstuck() {
+  local now at c; setup '[]'; tune '.tunables.stuck = 1200'; now=$(date +%s); at=$(jq -rn --argjson t "$((now - 1300))" '$t | todate')
+  mkdir -p "$ST" "$T/$CASE/cards"
+  for c in 7 8; do
+    jq -cn --arg c "c$c-$c" --argjson n "$c" --arg at "$at" \
+      '{card:$c,issue:$n,time:$at,tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""} as $l
+       | ($l + {step:"picked",title:"t",created:"2026-01-01T00:00:00Z"}),
+         ($l + {step:"worktree"} + (if $n == 8 then {pid:1,started:"Thu Jan  1 00:00:00 1970"} else {} end)),
+         ($l + {step:"start",of:"build"}), ($l + {step:"decision",decision:{question:"q",options:["a","b"]}})' >> "$ST/cards.jsonl"
+  done
+  local got; got=$(CONVEYOR_NOW=$now loop health | jq -c '.stuck | map([.card, .step, .since])')
+  [ "$got" = "[[\"c8-8\",\"decision\",\"$at\"]]" ] || fail "a card waiting 1300 s for the owner's decision is stuck, or one whose process is gone is not: $got"
 }

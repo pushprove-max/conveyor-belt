@@ -269,7 +269,7 @@ cards() {
 # to date each poll, and a session its `progress`: a file or commit of its worktree, watch(); a test run's, its start and
 # its cases beginning or ending; in its test step, its .test file and the run again of its failed tests on main,
 # testouts(); between two steps, its bug-card check's run on main's code, proofs()) for STUCK seconds, but never one
-# that waits in its test step for main to change (its live record's action says so: mainwait(), redholdwait());
+# that waits in its test step for main to change (its live record's action says so: mainwait(), redholdwait()), or for the owner's answer to the decision its build session asked (its last line a decision step: askowner(), lib/decision.sh), which has no time limit;
 # every open card running a step again after the engine ended the step before it for no progress (since: when its
 # progress stopped; did: "ended and retried", on any stuck entry of such a card); and at once every open
 # card whose process (the pid and start its worktree line names) is gone, as nothing is left to write its line (but for
@@ -724,7 +724,7 @@ health() {
            # (the pause before a step runs again, after a stall or a refusal of the model API, or the wait for its CLI).
            | (.last.step == "start" and (.last.of | IN("build", "fix", "rebase"))) as $ses | (.card | IN($gone[])) as $g
            | (.last.of as $o | $live[.card] | if $ses and . != null and .step == $o then . else {} end) as $sl
-           | ($g or (mainwaits | not) and $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
+           | ($g or (mainwaits or .last.step == "decision" | not) and $now - ([.since, ($sl.cpuAt | strings) // ""] | max | fromdate) >= (if $ses then [$stuck, $sstuck] | min else $stuck end)) as $late
            | select($late or $stopped.cards[.card])
          | ($live[.card].waits.on // null) as $h
          | {card, issue, step: (if $h then "waiting" else .last | if .step == "start" then .of else .step end end), since} + (if $h then {waitsOn: holder($h)} else {} end)
