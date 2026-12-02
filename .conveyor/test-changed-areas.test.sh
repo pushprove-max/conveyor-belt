@@ -10,58 +10,77 @@ HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
 # The scratch repo, ok/no, ran and part are in test-changed.lib.sh.
 . "$HERE/test-changed.lib.sh"
 
-# hold_parts: in this subshell, a part that reads $B/gate waits there until part first waits for a slot. That wait
-# first lists this shell's children in $T/alive (each part that has not ended is one child, and pgrep leaves itself
-# out), then lets the held parts go. Each part that may start before that wait reads the gate, so each one started
-# by then is still a child: a count made inside the parts could miss a part started past the cap, as the held parts
-# may end before it runs.
+# hold_parts <part>...: in this subshell, each named part calls held, which waits at the part's own gate until it is
+# let go. held first adds the part to $B/on (the parts started and not ended), writes how many are there to
+# $B/most, and says on $B/ready that it is held. Each time part waits for a slot, every part started so far has
+# first said it is held, then only the newest one not let go is let go: so no part ends before every part started
+# with it has counted it, and the largest count in $T/most is the most parts that ran at once, at every wait and
+# not only the first. As the newest part goes first, the parts end in an order that is not their start order.
 hold_parts() {
-  mkfifo "$T/gate" && exec {HOLD_FD}<> "$T/gate" || return 1
-  HOLD_ME=$BASHPID
-  read() {
-    if [ "$*" = "-r -u $PART_FD" ] && [ ! -e "$T/alive" ]; then
-      pgrep -P "$HOLD_ME" > "$T/alive"; let_go
-    fi
-    builtin read "$@"
-  }
+  mkfifo "$T/ready" && exec {HOLD_READY_FD}<> "$T/ready" && mkdir "$T/on" || return 1
+  declare -gA HOLD_FD=(); HOLD_SEEN=0; HOLD_FREED=" "; local p fd
+  for p in "$@"; do mkfifo "$T/gate-$p" && exec {fd}<> "$T/gate-$p" || return 1; HOLD_FD[$p]=$fd; done
+  read() { [ "$*" != "-r -u $PART_FD" ] || hold_next; builtin read "$@"; }
 }
-# let_go: lets the held parts go; after the parts start, it lets them go when part never waited for a slot, so the
-# check fails rather than waits for ever.
-let_go() { [ -n "${HOLD_GONE:-}" ] || { HOLD_GONE=1; printf 'go\n%.0s' 1 2 3 4 5 6 >&"$HOLD_FD"; }; }
-# part's cap (issue 2200): with CONVEYOR_TEST_PART_JOBS=2, part c3 waits for a slot while parts c1 and c2 run, and
-# then no more than those 2 have started. Bug it catches: a cap that started a part before it waited for a slot, or
-# a wait that missed a part that had ended (wait -n on a list of ids) and so never started the next one. results
-# prints the parts in the order they started and still fails a part that wrote no .end. This part starts real parts
-# because the cap is what part does when its jobs run: a call of one helper cannot show it.
+held() {
+  : > "$B/on/$1"; local on=("$B"/on/*); echo "${#on[@]}" >> "$B/most"
+  echo "$1" > "$B/ready"; builtin read -r _ < "$B/gate-$1"; rm -f "$B/on/$1"
+}
+# hold_ready: waits until each part started so far has said it is held; a part that stopped before it, or never
+# started, fails the case (in $T/most.err) rather than waits for ever.
+hold_ready() {
+  while [ "$HOLD_SEEN" -lt "${#PARTS[@]}" ]; do
+    builtin read -r -t "$(loadlimit 30)" -u "$HOLD_READY_FD" _ \
+      || { echo "only $HOLD_SEEN of the parts ${PARTS[*]} said they were held" >> "$T/most.err"; return 1; }
+    HOLD_SEEN=$((HOLD_SEEN + 1))
+  done
+}
+hold_free() { printf 'go\n' >&"${HOLD_FD[$1]}"; HOLD_FREED+="$1 "; }
+# hold_next: at a slot wait, lets the newest started part go, once every started part is held.
+hold_next() {
+  local i; hold_ready
+  for ((i = ${#PARTS[@]} - 1; i >= 0; i--)); do
+    [[ $HOLD_FREED == *" ${PARTS[i]} "* ]] || { hold_free "${PARTS[i]}"; return; }
+  done
+}
+# let_go: after the parts start, lets every part still held go, once each one is held: so a part that never waited
+# for a slot still counts every part it started with, and the check fails rather than waits for ever.
+let_go() { local p; hold_ready; for p in "${PARTS[@]}"; do [[ $HOLD_FREED == *" $p "* ]] || hold_free "$p"; done; }
+# most: the largest count of parts that ran at once, or the error that stopped the count.
+most() { [ ! -s "$T/most.err" ] && sort -n "$T/most" 2>&1 | tail -n 1 || cat "$T/most.err"; }
+# part's cap (issue 2200): with CONVEYOR_TEST_PART_JOBS=2, parts c3, c4 and c5 each wait for a slot, and no more than
+# 2 parts ever run at once. Bug it catches: a cap that started a part before it waited for a slot, a part that waited
+# once and then started the rest with no wait, or a wait that missed a part that had ended (wait -n on a list of ids)
+# and so never started the next one. The parts end c2, c3, c4, then c1 and c5 (hold_parts), so results must print
+# them in the order they started, not the order they ended, and still fail a part that wrote no .end. This part
+# starts real parts because the cap is what part does when its jobs run: a call of one helper cannot show it.
 p_partcap() {
-  (cp "$T/map" "$T/scratch.json" && hold_parts || exit 1
+  (cp "$T/map" "$T/scratch.json" && hold_parts c1 c2 c3 c4 c5 || exit 1
     # shellcheck disable=SC2034 # PARTS is read by results, in test-changed.lib.sh
     PARTS=(); export CONVEYOR_TEST_PART_JOBS=2
-    p_c1() { read -r _ < "$B/gate"; ok c1; }
-    p_c2() { read -r _ < "$B/gate"; ok c2; }
-    p_c3() { read -r _ < "$B/gate"; ok c3; }; p_c4() { ok c4; }; p_c5() { exit 3; }
+    p_c1() { held c1; ok c1; }; p_c2() { held c2; ok c2; }; p_c3() { held c3; ok c3; }
+    p_c4() { held c4; ok c4; }; p_c5() { held c5; exit 3; }
     for p in c1 c2 c3 c4 c5; do part "$p"; done; let_go
     # In this shell, not in $(): wait in a command substitution cannot wait for this shell's parts.
     results > "$T/cap.out"; rc=$?; out=$(cat "$T/cap.out")
     want=$(printf '%s\n' "ok 1 - c1" "ok 2 - c2" "ok 3 - c3" "ok 4 - c4" "not ok 5 - part c5 did not run to its end")
-    [ -e "$T/alive" ] && [ "$(wc -l < "$T/alive")" -eq 2 ] && ok "CONVEYOR_TEST_PART_JOBS=2: 2 parts ran when part c3 waited for a slot" \
-      || no "CONVEYOR_TEST_PART_JOBS=2: when part c3 waited for a slot, the parts that ran were: $(cat "$T/alive" 2>&1)"
+    [ "$(most)" = 2 ] && ok "CONVEYOR_TEST_PART_JOBS=2: at most 2 of 5 parts ran at once, at each slot wait" \
+      || no "CONVEYOR_TEST_PART_JOBS=2, parts c1 to c5: the most parts that ran at once: $(most)"
     [ "$out" = "$want" ] && [ "$rc" != 0 ] && ok "under the cap, results prints the parts in start order and fails one with no .end" \
       || no "under the cap, results printed (exit $rc): $out") || no "the cap's parts stopped before their checks (exit $?)"
 }
 # part's cap on odd input: CONVEYOR_TEST_PART_JOBS=0 is no count (the cap is 4, not 0 or 1), and slots copied from
 # the shell this subshell came from ($$, with its count of parts) are not this shell's: part opens its own.
 p_partcapodd() {
-  (cp "$T/map" "$T/scratch.json" && hold_parts || exit 1
+  (cp "$T/map" "$T/scratch.json" && hold_parts o1 o2 o3 o4 o5 || exit 1
     # shellcheck disable=SC2034 # PARTS, PART_OWN and PART_N are read by part and results, in test-changed.lib.sh
     PARTS=() PART_OWN=$$ PART_N=99; export CONVEYOR_TEST_PART_JOBS=0
-    p_o1() { read -r _ < "$B/gate"; ok o1; }; p_o2() { read -r _ < "$B/gate"; ok o2; }
-    p_o3() { read -r _ < "$B/gate"; ok o3; }; p_o4() { read -r _ < "$B/gate"; ok o4; }
-    p_o5() { read -r _ < "$B/gate"; ok o5; }
+    p_o1() { held o1; ok o1; }; p_o2() { held o2; ok o2; }; p_o3() { held o3; ok o3; }
+    p_o4() { held o4; ok o4; }; p_o5() { held o5; ok o5; }
     for p in o1 o2 o3 o4 o5; do part "$p"; done; let_go
     results > "$T/odd.out"; rc=$?
-    [ -e "$T/alive" ] && [ "$(wc -l < "$T/alive")" -eq 4 ] && ok "CONVEYOR_TEST_PART_JOBS=0 and copied slots: 4 parts ran when part o5 waited" \
-      || no "CONVEYOR_TEST_PART_JOBS=0, PART_OWN=\$\$, PART_N=99: when part o5 waited, the parts that ran were: $(cat "$T/alive" 2>&1)"
+    [ "$(most)" = 4 ] && ok "CONVEYOR_TEST_PART_JOBS=0 and copied slots: 4 of 5 parts ran at once, and o5 waited for a slot" \
+      || no "CONVEYOR_TEST_PART_JOBS=0, PART_OWN=\$\$, PART_N=99, parts o1 to o5: the most parts that ran at once: $(most)"
     [ "$rc" = 0 ] && [ "$(grep -c '^ok ' "$T/odd.out")" = 5 ] && ok "every odd-input part ran to its end" \
       || no "odd-input parts (exit $rc): $(cat "$T/odd.out")") || no "the odd-input parts stopped before their checks (exit $?)"
 }
