@@ -253,16 +253,11 @@ benefitlinecases() {
     115 held $'Write the file first.\n\nNo live case known. It is unclear whether this fix prevents data loss during a retry of a failed write without adding a new security risk.'
     116 free $'Write the file first.\n\nNo live case known.\nGuards: data loss on a worker\'s restart without adding a new security risk.'
     117 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a worker\'s crash without adding a new security risk.'
-    # Bug (review proof inputs): a wrapped line that starts with bold italic (125, 126) was read as a rule line, and one
-    # that reads like a label (127) as a new field, so the line break dropped the `not` and the risk released the issue.
-    125 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
-    126 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
-    127 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
-    # Bug (review proof inputs): a wrapped line that starts with bold italic (131, 132) was read as a rule line, and one
-    # that reads like a label (133) as a new field, so the line break dropped the `not` and the risk released the issue.
-    131 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
-    132 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
-    133 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
+    # Bug (review proof inputs): a wrapped line that starts with bold italic (136, 137) was read as a rule line, and one
+    # that reads like a label (138) as a new field, so the line break dropped the `not` and the risk released the issue.
+    136 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n***when security checks run***.'
+    137 held $'Speed up the cache.\n\nNo live case known. This change does not alter\n___when security checks run___.'
+    138 held $'Speed up the cache.\n\nNo live case known. This change does not alter the warning\nSecurity check failed: retry after signing in.'
     # Bug (121, a review's proof input; 122 the same gap): emphasis marks after `even` or `not` hid the word from the
     # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
     121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
@@ -285,6 +280,17 @@ benefitlinecases() {
     130 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss can occur. This fix adds the lock.'
     131 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security is being checked.'
     132 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during concurrent writes is possible. This fix adds the lock.'
+    # Bug (review proof inputs 133, 134): a fence after a list marker opened no fence, so a fenced heading (133) or
+    # bold label (134) was cut from the denial above it and its risk released the issue; 135 fails when a line
+    # indented less than the item's text does not end that fence, so its denial reaches the label after it.
+    133 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n  ## This change does not affect\n  security.\n  ~~~'
+    134 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n  This change does not alter the warning titled\n  **Security:** Check failed.\n  ~~~'
+    135 free $'Sync the file.\n\nBenefit: Not measured\n\n1. ```\n   This change does not alter\n**Guards:** This fix prevents data loss.'
+    # Bug (a review's proof inputs): a tab after the marker (139), a fence on a later line of the item, four spaces in
+    # (140), and a tab before a fenced line (141, which ended the fence early) each cut the heading from its denial.
+    139 held $'Speed up the cache.\n\nBenefit: Not measured\n\n-\t~~~\n    ## This change does not affect\n    security.\n    ~~~'
+    140 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- Example:\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~'
+    141 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n\t## This change does not affect\n\tsecurity.\n  ~~~'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
