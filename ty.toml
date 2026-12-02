@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# The config of ty, the pack's type check of the engine's Python modules (.conveyor/project.json, lint): ty's default
+# rules on conveyor/pylib, with each warning a finding too (ty ends a run of warnings alone in exit 0 without it).
+# Modules import pylib from conveyor/, as conveyor/unit/unit.sh runs them (PYTHONPATH), so that is ty's import root.
+[environment]
+root = ["conveyor"]
+
+[src]
+include = ["conveyor/pylib"]
+
+[terminal]
+error-on-warning = true
