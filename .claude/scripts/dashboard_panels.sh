@@ -524,6 +524,11 @@ PANELS_JQ='
            landedAfter: ([$R[].snap.cost.landedAfter | to_entries[]] | group_by(.key) | map({key: .[0].key, value: (map(.value) | add)}) | from_entries),
            perLandedUsd: ([$R[] | {n: (.snap.cost.landedAfter | add), usd: .snap.cost.perLanded} | select(.n > 0)]
              | if length == 0 or any(.usd == null) then null else (map(.usd * .n) | add) / (map(.n) | add) * 10000 | round / 10000 end),
+           # The share of reviewed landings whose first review was GO, the share of each project weighted by how many it is over;
+           # null with none (or only snapshots from before it was there).
+           firstGo: ([$R[].snap.cost | select((.firstGoOf | type) == "number" and .firstGoOf > 0 and (.firstGo | type) == "number")]
+             | if length == 0 then null else (map(.firstGo * .firstGoOf) | add) / (map(.firstGoOf) | add) * 1000 | round / 1000 end),
+           firstGoOf: ([$R[].snap.cost.firstGoOf | numbers] | add // 0),
            unpricedSteps: ([$R[].snap.cost.unpricedSteps] | add),
            # The figures above are the dollars of the priced steps: how many steps each leaves out, and which and why
            # (null from a snapshot from before it said so: there a figure with an unpriced step is null instead).
@@ -534,7 +539,7 @@ PANELS_JQ='
            # Per landed card counts only the projects its average holds (those with a reviewed landing), as above.
            perLandedEstimate: ([$R[].snap.cost | select((.landedAfter | add) > 0) | .perLandedEstimate | numbers] | add // 0),
            # The figures of each project on its own, shown in place of the sums when the page is filtered to one project.
-           byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, unpricedSteps,
+           byRepo: ($R | map({key: .repo, value: (.snap.cost | {todayUsd: .today, weekUsd: .week, perLandedUsd: .perLanded, landedAfter, firstGo: (.firstGo | numbers // null), firstGoOf: (.firstGoOf | numbers // 0), unpricedSteps,
              todayLeftOut: (.todayLeftOut | numbers // 0), weekLeftOut: (.weekLeftOut | numbers // 0), perLandedLeftOut: (.perLandedLeftOut | numbers // 0),
              todayEstimate: (.todayEstimate | numbers // 0), weekEstimate: (.weekEstimate | numbers // 0), perLandedEstimate: (.perLandedEstimate | numbers // 0)})}) | from_entries),
            unpriced: (if any($R[]; .snap.cost.unpriced | type != "array") then null

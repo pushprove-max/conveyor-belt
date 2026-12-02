@@ -970,7 +970,10 @@ changes" beside them. **Save** sends each seat that changed, and no other. **Can
 leave the tab, the changes stay until you save or cancel them. A seat with no model in its table shows **All models, any
 effort**, and **Save** removes its list
 ([The judge's choice of seats](configuration.md#the-judges-choice-of-seats)). A
-card shows its seats in one list ([Settings for one card](#settings-for-one-card)). The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
+card shows its seats in one list ([Settings for one card](#settings-for-one-card)). Under its figures, the **Cost** panel shows how
+many cards landed in the last 7 days after 1, 2, 3 or more reviews. Then it shows "First review GO: 50% of 4 reviewed cards that
+landed in the last 7 days": the share of those cards with a review whose first review was `GO`. With no such card, that line does not
+show. The **Cost** panel then shows **Cost by card group and builder model**: one row for each group and
 builder, with its cards, the spend per landed card, the share of cards that landed with no retry, the review rounds
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card

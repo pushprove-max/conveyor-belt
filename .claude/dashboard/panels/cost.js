@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Cost: today and the last 7 days, per card and in total, at list prices. Its part: {cards | null, cardsError,
-// sessions | null, sessionsError}. cards is {todayUsd, weekUsd, perLandedUsd, landedAfter, unpricedSteps, perCard: [each
+// sessions | null, sessionsError}. cards is {todayUsd, weekUsd, perLandedUsd, landedAfter, firstGo (the share of the
+// reviewed landings of the 7 days whose first review was GO, null with none), firstGoOf (how many), unpricedSteps, perCard: [each
 // card worked on in the 7 days, landed, blocked or still on the belt, with its todayUsd and weekUsd; a restarted card is
 // one row with runs, its dollars every run's] | null when the
 // host gave no such rows, todayLeftOut, weekLeftOut, perLandedLeftOut, todayEstimate, weekEstimate, perLandedEstimate
@@ -147,6 +148,13 @@ window.DASH_APP.panel({
       const after = Object.entries(c.landedAfter || {}).filter(([, n]) => n > 0)
         .map(([k, n]) => `${n} after ${k === 'more' ? 'more than 3' : k} ${k === '1' ? 'review' : 'reviews'}`);
       out.push(h('p', 'foot', after.length ? `Landed in the last 7 days: ${after.join(', ')}.` : 'No card landed in the last 7 days.'));
+      // firstGo: the share of the reviewed landings (firstGoOf of them) whose first review was GO; not shown with none.
+      if (typeof c.firstGo === 'number' && c.firstGoOf > 0) {
+        const p = h('p', 'foot');
+        p.dataset.figure = 'firstGo';
+        p.textContent = `First review GO: ${Math.round(c.firstGo * 100)}% of ${c.firstGoOf} reviewed ${c.firstGoOf === 1 ? 'card' : 'cards'} that landed in the last 7 days.`;
+        out.push(p);
+      }
       if (c.unpricedSteps && Array.isArray(c.unpriced)) {
         // The figures are the priced steps' dollars; the steps left out are named, each with why.
         const left = [['today', c.todayLeftOut], ['in 7 days', c.weekLeftOut], ['per landed card', c.perLandedLeftOut]]
