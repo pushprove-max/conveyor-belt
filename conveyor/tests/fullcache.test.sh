@@ -79,6 +79,10 @@ t_fullcachehit() {
   [ "$(ftl 'select(.kind == "run") | .state' | tail -n 1)" = '"passed"' ] || fail "the run with t/f4 kept off did not pass: $(cat "$ST/fulltest.jsonl")"
   [ "$(tail -n 1 "$ST/suites.jsonl" | jq -cS '.files')" = '{"t/f1.test.sh":"ok","t/f2.test.sh":"ok","t/f3.test.sh":"ok","t/f4.test.sh":"ok"}' ] \
     || fail "the suite's record does not hold t/f4 as passed, under its own name: $(cat "$ST/suites.jsonl")"
+  # Bug it catches: the run with t/f4 kept off by the cache gave a wall time, so the Suite speed box (suitetimed,
+  # lib/suiteplan.sh) took a run of some files as the newest full-suite run. Only fcsetup's run of every file is timed.
+  [ "$(jq -sc 'map(.wall | type)' "$ST/suiteruns.jsonl" 2>&1)" = '["number","null"]' ] \
+    || fail "the wall times of the full run and of the run with t/f4 kept off: want [number, null], got: $(cat "$ST/suiteruns.jsonl" 2>&1)"
   fcagain --no-cache
   [ "$got" = 't/f1.test.sh|t/f2.test.sh|t/f3.test.sh|t/f4.test.sh' ] || fail "full-test --no-cache: want each file run with no tracer, got '$got'"
   ! grep -q '(cached)' "$ST/fulltest.jsonl.log" || fail "full-test --no-cache kept a file off: $(cat "$ST/fulltest.jsonl.log")"
