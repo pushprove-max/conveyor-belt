@@ -339,8 +339,8 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
       runnernote "$RUNOFF" > "$1.test"; return 1
     fi
   fi
-  # Its ask (slot_ask), held until it ends, so no mutation check of any project runs beside it; a mutation check's own
-  # run (MUT_RUN, lib/mutate.sh mutone()) makes none.
+  # Its ask (slot_ask), held until it ends, so no mutation check of any project runs beside it; the run of a mutation
+  # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
   if [ -z "$SLOT_HOME" ]; then testslot "$1"; fi; TEST_SLOTS=$((${TEST_SLOTS:-0} + SECONDS - w))
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.

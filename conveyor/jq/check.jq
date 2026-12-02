@@ -12,10 +12,17 @@ def fails: type == "object" and (keys - ["stopped", "notRun", "ownLimit"]) == ["
   and (.notRun // [] | type == "array" and all(type == "string"))
   and (.files | type == "array" and all((.file | type == "string") and (.cases | type == "array" and all(type == "object" and (keys - ["actual", "expected"]) == ["line", "name"] and all(type == "string")))))
   and (.timeout | . == null or (type == "object" and keys == ["file", "sec"]));
+# A Test step's mutation check (mutgate(), lib/mutate.sh): each file checked, its seed, its counts, each mutant it did
+# not catch, and its score (null with why: no score).
+def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"]) == ["file", "killed", "noresult", "score", "seed", "survived", "tried"]
+  and (.file | type == "string") and ([.seed, .tried, .killed, .noresult] | all(type == "number"))
+  and (if .score == null then (.why | type == "string") else (.score | type == "number") and (has("why") | not) end)
+  and (.survived | type == "array" and all(.[]; type == "object" and keys == ["after", "before", "kind", "line", "source"]
+    and (.line | type == "number") and ([.after, .before, .kind, .source] | all(type == "string")))));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -162,6 +169,8 @@ def ok: . as $r | (keys - known) == need
         and (.ranWhole // [] | type == "array" and all(type == "string"))
         # A test line of a run the owner's skip-tests ended (lib/skiptests.sh): skipped "owner", on a skipped (land) or a failed (fix) line alone.
         and (.skipped == null or (.step == "test" and .skipped == "owner" and (.result | IN("skipped", "fail"))))
+        # The Test step's mutation check (mutgate(), lib/mutate.sh), on a test line alone.
+        and ((.mutation // null) == null or .step == "test") and (.mutation // [] | mutfiles)
         # A full run the test step refused (tests()): "refused full run: <why>".
         and (.refused // "refused full run: " | type == "string" and startswith("refused full run: "))
         # A picked line's slot beyond the cap (pick(): a main-red fix, issue 612, or an issue of the control record's now): why it took one.
@@ -327,7 +336,7 @@ def typed:
     and (.text | type == "string") and (.said | . == null or type == "string"))))
   and (.excerpts | alt(type == "array" and all(type == "object" and keys == ["at", "from", "lines", "side"] and (.at | type == "string")
     and (.from | type == "number") and (.side | IN("new", "old", "fix")) and (.lines | strs))))
-  and (.failures | alt(fails))
+  and (.failures | alt(fails)) and (.mutation | alt(mutfiles))
   and (.rerun | alt(type == "object" and (keys - ["tail"]) == ["exit", "failures"] and (.exit | type == "number") and (.failures | fails)
     and (.tail | alt(type == "string"))))
   and (.survived | alt(type == "array" and all(.[]; type == "object" and (.id | type == "string") and (.rounds | type == "number"))))

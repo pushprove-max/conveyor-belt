@@ -37,6 +37,8 @@
     "flakyheld": false,
     "docsweeps": false,
     "harmbatch": false,
+    "mutwhen": "off",
+    "mutmin": 70,
     "serena": [],
     "never": []
   },

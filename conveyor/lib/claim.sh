@@ -460,6 +460,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         # lib/contract.sh) after it, the same way: a batch lands a card with no turn at its landing gate. Then its push
         # checks (pushgatewait(), lib/contract.sh), the same way.
         { lintwait "$1" "$2" "$3" && contractwait "$1" "$3" && pushgatewait "$1" "$3"; } || { began "$1" "$2" "$5"; : > "$3.idle"; sleep "$LIVE"; continue; }
+        # shellcheck disable=SC2034 # MUTLINE and tmut are read by mutmark() (lib/mutate.sh) and cardlanding() (lib/cardland.sh)
+        MUTLINE='[]' MUTWHY='' tmut=''
         sec=$SECONDS; stepwait start; trc=''; TEST_OWNSKIP=''
         if ! out=$(checks "$3"); then
           trc=1; [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$(jq -r .base "$3.stack" 2>/dev/null)" ] || { block "$1" "$2" "$3" "a product check failed; nothing landed."$'\n'"$out"; return 1; }
@@ -479,10 +481,16 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
           readyput "$3" '. + {stackred: true}' || rm -f "$3.ready"
           trc=''; began "$1" "$2" "$5"; continue
         fi
+        # Its tests passed: the rule Mutation checks at Test step checks its changed test files here too (mutstep(),
+        # lib/mutate.sh), as a batch lands it with no Test step of its own. A file under the minimum fails its run (4,
+        # tmut: cardlanding() keeps the check's fields for cardfailed()); a check that could not run blocks it.
+        [ "$trc" != 0 ] || { mutstep "$3"; trc=$?; [ $trc != 2 ]; } || { block "$1" "$2" "$3" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return 1; }
+        # shellcheck disable=SC2034 # tmut is read by cardlanding() (lib/cardland.sh)
+        [ "$trc" != 1 ] || [ -z "$MUTWHY" ] || tmut=1
         [ "$trc" = 0 ] || { waitsec=$((wb + SECONDS - ws)); locked waitlap "$1" "$3" || :; return 4; }
         # Its test files' times go on its test line (testlist.sh slowtests()).
         trc=''; slowtests "$3" || :
-        record "$1" "$2" test pass "$(jq -cn --slurpfile x <(testrec "$3" 0 "$sec") --slurpfile r <(firstrun "$3" pass) --slurpfile s <(slowrec "$3") '$x[0] + $r[0] + $s[0]')"
+        record "$1" "$2" test pass "$(jq -cn --slurpfile x <(testrec "$3" 0 "$sec") --slurpfile r <(firstrun "$3" pass) --slurpfile s <(slowrec "$3") '$x[0] + $r[0] + $s[0]' | mutmark)"
         testrulespass > /dev/null
         tested "$3"; began "$1" "$2" "$5"; continue
       fi

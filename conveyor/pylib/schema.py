@@ -212,6 +212,28 @@ class Failures(Shape):
     notRun: AStrs = ABSENT
     ownLimit: Strs = ABSENT
 
+class MutantRec(Shape):
+    source: str
+    line: float
+    kind: str
+    before: str
+    after: str
+
+class MutationFile(Shape):
+    """A file of a Test step's mutation check (mutgate(), lib/mutate.sh): score null with why, else no why."""
+    file: str
+    seed: float
+    tried: float
+    killed: float
+    survived: list[MutantRec]
+    noresult: float
+    score: float | None
+    why: str = ABSENT
+
+
+def mutscored(v):
+    return all((m["score"] is None) == ("why" in m) for m in v)
+
 class Verdict(Shape):
     case: str
     verdict: Literal["card", "main", "machine", "flaky"]
@@ -482,6 +504,7 @@ class CardRecord(Shape):
     excerpts: Annotated[list[Excerpt], ALT] = ABSENT
     batch: AStrs = ABSENT
     failures: Annotated[Failures, ALT] = ABSENT
+    mutation: Annotated[list[MutationFile], ALT, mutscored] = ABSENT
     rerun: Annotated[Rerun, ALT] = ABSENT
     repo: AStr = ABSENT
     account: AStr = ABSENT
@@ -613,6 +636,7 @@ def card_rules(r):
         ("stop" in r) == ("pass" in r or "rounds" in r),
         g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
+        g("mutation") in (None, False) or step == "test",
         g("proofLines") is None or step == "review",
         g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
         g("amend") is None or result == "ok",

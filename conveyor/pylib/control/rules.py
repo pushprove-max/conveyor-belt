@@ -17,10 +17,10 @@ FORMS = (rf"({ONOFF})=(on|off)", "(split|pick)=(off|shadow|on)",
          "healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)", "followupdepth=[1-5]",
          "blockrun=(0|[1-9][0-9]?|100)", "(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)",
          "pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])", "pushbatchtests=(linked|all)",
-         "teststep=(on|solo)")
-NUMBERS = ("healsdays", "followupdepth", "blockrun", "pushbatchwhen")
+         "teststep=(on|solo)", "mutwhen=(off|test)", "mutmin=([1-9][0-9]?|100)")
+NUMBERS = ("healsdays", "followupdepth", "blockrun", "pushbatchwhen", "mutmin")
 USD = ("cardusd", "issueusd", "dayusd")
-WORDS = ("split", "pick", "pushbatchtests", "teststep")
+WORDS = ("split", "pick", "pushbatchtests", "teststep", "mutwhen")
 TESTRULES = ("teststep", "teststeponly", "testskip")
 
 
