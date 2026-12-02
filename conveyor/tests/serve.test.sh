@@ -104,6 +104,22 @@ t_followexec() {
     loopend $pid
   fi
 }
+# Bug (#2645): a loop on old code read the pick's program file (jq/upnext.jq) of a new commit with its old defs, so
+# every pick failed to compile, and a loop from its checkout, short of RESTARTGAP, picked on its stale code until that
+# wait ran out: no card started. Here the checkout's commit C adds a use of a def the loop on $A does not have: that
+# turn's pick logs the file and $A, and the same turn restarts on the checkout's new code. A second turn fails the case.
+t_followbroke() {
+  setup "[$(issue 9 2026-01-04)]"; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"; newloop; loop control rules mutmin=8 >/dev/null # $A's code reads no number over 8 there (coderepo())
+  out=$(serveeng "$D/conveyor" 'FOLLOW=serve RESTARTGAP=600; nojobs; BASH=$STUB/newloop
+    printf "\n| nosuchdef\n" >> "$D/conveyor/jq/upnext.jq" && git -C "$D" commit -qam C || echo "no commit"
+    eval "$(declare -f turnopen | sed "1s/^turnopen/realturnopen/")"; turnopen() { [ -z "${turned:-}" ] || { echo "a second turn"; exit 0; }; turned=1; realturnopen; }
+    sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || command sleep "$@"; }; run "" serve' 2>&1) # sleep: run()'s turn wait returns at once; any other the engine's own
+  ! grep -q '^no commit' <<<"$out" || fail "the commit with the new use was not made: $out"
+  grep -qF "upnext.jq does not compile on this loop's commit $A" <<<"$out" || fail "the pick that failed to compile did not name the program file and the loop's commit $A: $out"
+  ! grep -q '^a second turn' <<<"$out" && grep -qxF "conveyor: restarting on the new code; 0 cards in flight carry on on $A" <<<"$out" \
+    && [ "$(cat "$STUB/newloop.args" 2>&1)" = "$D/conveyor/conveyor.sh serve" ] || fail "the stale loop whose pick failed to compile did not restart on the checkout's new code at that turn: $out $(cat "$STUB/newloop.args" 2>&1)"
+}
 t_followdoctor() {
   # doctor warns of a running loop behind its checkout's HEAD, or, from an install, behind the pin; not of one on it.
   # It runs in main's checkout: from the case's folder, not a checkout, doctor stops before this check. Each doctor
