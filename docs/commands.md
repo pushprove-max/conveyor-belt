@@ -208,6 +208,10 @@ The loop:
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
   (`conveyor/README.md`, Why the machine is busy).
+- `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
+  It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
+  its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
+  such as `/tmp` in RAM or CPU mitigations off, is never checked by default. On Linux it reads the Linux settings too.
 - `bench drift [<engine commit>]` compares the cards that ran on an engine commit with the cards that ran on the
   commit before it: tokens, minutes, reviews to land, fix rounds, blocks and waits (the [drift watch](benchmarks.md#drift-watch)).
 - `bench swe <n>` runs the first n tasks of SWE-bench Verified through Conveyor, n from 1 to 500, and the official
