@@ -78,12 +78,13 @@ t_pretestnotrun() {
 }
 # Card c7 changes t_xone of t/x.test.sh; the links key t/*.test.sh gives each test file the case xtwo of t/x.test.sh
 # (as this repository links each engine case file to testcountrunner.test.sh#casefnclash), and the map gives the change
-# t/y.test.sh. A kept list (<worktree>.rerun, as resumeplan() copies it from a landing run) says t/y.test.sh's yone
-# failed. The run before the review (tests() pretest) then the Test step (tests()), each file's command a stub that runs
-# the cases CONVEYOR_TEST_CASES names of it (all its cases with none), less those its CONVEYOR_TEST_RERUN list names
-# `ok`. Bugs it catches: the run before the review ran t/y.test.sh again from the kept list (failsleft()); its pass of
-# xone alone was kept as a pass of all of t/x.test.sh, so the Test step never ran xtwo, which the link adds (#2169).
-t_pretestpartcase() {
+# t/y.test.sh. A kept list (<worktree>.rerun, as resumeplan() copies it from a landing run) holds <kept>, its lines
+# split by \n. The run before the review (tests() pretest) then the Test step (tests()), each file's command a stub
+# that, as the pack's runners do (lib/filerun.sh; .conveyor/test-changed.sh --file, its `again`), runs the cases its
+# CONVEYOR_TEST_RERUN list names `fail` of it in place of those CONVEYOR_TEST_CASES names (all its cases with none),
+# less those the list names `ok`. Each run of a case is a line `<file> <case>`: the pretest's in $T/$CASE/pre, the Test
+# step's in $T/$CASE/ran; the list the pretest left in $T/$CASE/kept.
+pretestpart() { # <kept>
   setup '[]'
   local w=$T/$CASE/cards/c7
   mkdir -p "$R/t" && printf 't_xone() {\n  :\n}\nt_xtwo() {\n  :\n}\n' > "$R/t/x.test.sh" && printf 't_yone() {\n  :\n}\n' > "$R/t/y.test.sh" \
@@ -92,18 +93,42 @@ t_pretestpartcase() {
   # shellcheck disable=SC2016 # expanded by each file's run
   printf '%s\n' 'cs=$(printf "%s\n" "${CONVEYOR_TEST_CASES:-}" | awk -F "\t" -v f="$1" '"'"'$1 == f { print $2 }'"'"')' \
     '[ -n "$cs" ] || cs=$(sed -n "s/^t_\([a-z]*\)() {.*/\1/p" "$1")' \
+    'fc=$(awk -F "\t" -v f="$1" '"'"'$1 == "fail" && $2 == f && $3 != "" { print $3 }'"'"' "${CONVEYOR_TEST_RERUN:-/dev/null}" 2>/dev/null); [ -z "$fc" ] || cs=$fc' \
     'for c in $cs; do grep -qxF "$(printf "ok\t%s\t%s" "$1" "$c")" "${CONVEYOR_TEST_RERUN:-/dev/null}" 2>/dev/null || echo "$1 $c" >> "$RAN"; done' > "$T/$CASE/each.sh"
   tune --arg c "RAN=$T/$CASE/ran bash $T/$CASE/each.sh" '.test.fileCommand = $c'
-  printf 't_xone() {\n  echo one\n}\nt_xtwo() {\n  :\n}\n' > "$w/t/x.test.sh" && git -C "$w" add -A && printf 'fail\tt/y.test.sh\tyone\n' > "$w.rerun" \
+  # The list's head is that of the same staged change on the same HEAD (tests()'s p, b and t), as the landing run of
+  # the kept patch left it, so the pretest keeps it as it is (testlist.sh rerunsince()).
+  printf 't_xone() {\n  echo one\n}\nt_xtwo() {\n  :\n}\n' > "$w/t/x.test.sh" && git -C "$w" add -A \
+    && printf 'change\t%s\nbase\t%s\ntree\t%s\n%b\n' "$(git -C "$w" diff --cached --binary --no-renames HEAD | git hash-object --stdin)" \
+      "$(git -C "$w" rev-parse HEAD)" "$(git -C "$w" write-tree)" "$1" > "$w.rerun" \
     || fail "the card's change could not be staged"
   # shellcheck disable=SC2016 # expanded in cachelistrun's shell
   LASTPASS='' cachelistrun 'testsel() { printf "%s\n" "{\"by\": \"map\"}" t/x.test.sh t/y.test.sh; }
     tests "$wt" "" pretest > /dev/null || echo "pretest failed"; mv "$T/$CASE/ran" "$T/$CASE/pre"; cp "$wt.rerun" "$T/$CASE/kept"
     tests "$wt" > /dev/null || echo "the Test step failed"'
+}
+# A kept failure of t/y.test.sh, a file the change does not own. Bugs it catches: the run before the review ran
+# t/y.test.sh again from the kept list (failsleft()); its pass of xone alone was kept as a pass of all of t/x.test.sh,
+# so the Test step never ran xtwo, which the link adds (#2169).
+t_pretestpartcase() {
+  pretestpart 'fail\tt/y.test.sh\tyone'
   [ "$(cat "$T/$CASE/pre" 2>&1)" = 't/x.test.sh xone' ] \
     || fail "the run before the review of a change to t_xone (kept list: fail t/y.test.sh yone) did not run xone alone: $(cat "$T/$CASE/pre" "$T/$CASE/run.out" 2>&1)"
   grep -qxF $'ok\tt/x.test.sh\txone' "$T/$CASE/kept" && ! grep -q $'^pass\tt/x.test.sh$' "$T/$CASE/kept" \
     || fail "the pass of xone alone before the review was not kept as xone's pass alone: $(cat "$T/$CASE/kept" 2>&1)"
   [ "$(sort "$T/$CASE/ran" 2>&1 | paste -sd , -)" = 't/x.test.sh xtwo,t/y.test.sh yone' ] \
     || fail "the Test step after the run of xone alone did not run xtwo (the link's case) and t/y.test.sh, and only those: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+}
+# The landing run failed xtwo, the link's case of the card's own t/x.test.sh (as casefnclash of testcountrunner.test.sh,
+# when a card edits only its t_testcountinner), and yone; the file passed whole before. Bug it catches: the run before
+# the review gave the runner the kept `fail` lines, so it ran xtwo in place of xone, the changed case, and the pretest
+# then kept xone as passed (partkept()) though it never ran.
+t_pretestkeptlink() {
+  pretestpart 'pass\tt/x.test.sh\nfail\tt/x.test.sh\txtwo\nfail\tt/y.test.sh\tyone'
+  [ "$(cat "$T/$CASE/pre" 2>&1)" = 't/x.test.sh xone' ] \
+    || fail "the run before the review of a change to t_xone (kept list: pass t/x.test.sh, fail t/x.test.sh xtwo, fail t/y.test.sh yone) did not run xone alone: $(cat "$T/$CASE/pre" "$T/$CASE/run.out" 2>&1)"
+  grep -qxF $'ok\tt/x.test.sh\txone' "$T/$CASE/kept" && ! grep -qE $'^(pass\tt/x.test.sh|ok\tt/x.test.sh\txtwo)$' "$T/$CASE/kept" \
+    || fail "the pretest's list did not keep xone's pass alone of t/x.test.sh: $(cat "$T/$CASE/kept" 2>&1)"
+  [ "$(sort "$T/$CASE/ran" 2>&1 | paste -sd , -)" = 't/x.test.sh xtwo,t/y.test.sh yone' ] \
+    || fail "the Test step after the run of xone alone did not run xtwo (the link's case, which failed at landing) and t/y.test.sh, and only those: $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
 }
