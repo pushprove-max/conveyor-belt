@@ -207,13 +207,12 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
     for k in "${todo[@]}"; do
       [ "$nocard" != true ] || jq -e --argjson e "$ed" '$e | has($k.n | tostring)' --argjson k "$k" -n > /dev/null || continue
       why=$(issueform "$(jq -r .body <<<"$k")") && continue
-      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (a line a card).
-      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="conveyor: the text of card $(jq -r .n <<<"$k") of the suite plan $id: ${why#Not run: }"$'\n'
+      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (one a card).
+      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="${u:+; }the text of card $(jq -r .n <<<"$k") of the suite plan $id: ${why#Not run: }" u=${u%.}
     done
-    [ -z "$out$u" ] || {
-      [ -z "$out" ] || echo "conveyor: the text of card $out of the suite plan $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs; nothing filed" >&2
-      [ -z "$u" ] || printf '%snothing filed\n' "$u" >&2
-      exec {lock}>&-; return 2; }
+    # All reasons and "nothing filed" on one line: the Board shows only the last line of a refusal (dashboard_server_handler.py).
+    [ -z "$out" ] || out="the text of card $out of the suite plan $id has no ## Done when section with an item, which $([ "$nocard" = true ] && echo 'a card' || echo 'an issue') needs"
+    [ -z "$out$u" ] || { echo "conveyor: $out${out:+${u:+; }}$u; nothing filed" >&2; exec {lock}>&-; return 2; }
   fi
   jq -r '.before[]' <<<"$plan"
   taheld "$c"
