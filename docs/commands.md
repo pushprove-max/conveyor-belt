@@ -505,7 +505,10 @@ Setup and the engine:
 Reading the belt:
 
 - `check` checks the pack and the card records.
-- `cards` and `health` print the cards and the health record.
+- `cards` and `health` print the cards and the health record. The record's stuck list names a card that writes no new
+  line and no output for the pack's `tunables.stuck`, or `tunables.sessionStuck` in a build, fix or rebase session.
+  The files of a card's mutation check, `<card>.mut` and `<card>.mut.*` in the cards folder, count as its output in
+  each step.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins` (see the Metrics

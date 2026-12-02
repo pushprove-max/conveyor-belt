@@ -343,6 +343,34 @@ t_mainrunout() {
     || fail "a card is not stuck since its main run's last line: $(stuckat "$((now + 1195))")"
 }
 
+# Issue 2590: a mutation check (mutgate(), lib/mutate.sh) writes its copy <card>.mut and its files <card>.mut.* beside
+# the card's worktree, after a build or fix session (its last line still starts that step) and in the test step. Health
+# read none of them, so it listed c7-7 stuck while its check ran. Their write times are the card's output.
+mutat() { local t; printf -v t '%(%Y%m%d%H%M.%S)T' "$1"; mkdir -p "$T/$CASE/cards" && touch -t "$t" "$T/$CASE/cards/$2"; } # <epoch seconds> <name>
+t_mutsession() {
+  local now h; setup "[$(issue 7 2026-01-01)]"; now=$(date +%s); c7at "$((now - 900))" picked worktree deps brief start:build
+  # Older than tunables.sessionStuck (600 s): stuck, since the log's write (it is read). A fresh file of card c7-70, and
+  # one whose card part holds a dot, are no output of c7-7.
+  mutat "$((now - 650))" c7-7.mut.log && mutat "$((now - 30))" c7-70.mut.log && mutat "$((now - 30))" c7-7.x.mut.log || fail "the check's files"
+  h=$(CONVEYOR_NOW=$now loop health | jq -c '.stuck | map([.issue, .step, .since])')
+  [ "$h" = "[[7,\"build\",\"$(jq -rn --argjson t "$((now - 650))" '$t | todate')\"]]" ] || fail "a build whose mutation check wrote nothing for 650 s is not stuck since its log: $h"
+  mutat "$((now - 30))" c7-7.mut.log || fail "the log's time"
+  h=$(CONVEYOR_NOW=$now loop health | jq -c .stuck); [ "$h" = '[]' ] || fail "a build whose mutation check wrote its log 30 s ago is stuck: $h"
+  # The check's copy alone, written 30 s ago, is output too.
+  mutat "$((now - 650))" c7-7.mut.log && mkdir "$T/$CASE/cards/c7-7.mut" && mutat "$((now - 30))" c7-7.mut || fail "the check's copy"
+  h=$(CONVEYOR_NOW=$now loop health | jq -c .stuck); [ "$h" = '[]' ] || fail "a build whose mutation check's copy was written 30 s ago is stuck: $h"
+}
+
+# The same in the test step: c7-7.mut.test (a .test name, which health read as card "c7-7.mut") written 30 s ago keeps
+# a card whose own .test file is older than tunables.stuck (1200 s) off the stuck list.
+t_muttest() {
+  local now h; setup "[$(issue 7 2026-01-01)]"; now=$(date +%s); c7at "$((now - 1300))" picked worktree deps brief start:build build start:review review:GO start:test
+  mutat "$((now - 1250))" c7-7.test || fail "the card's .test file"
+  h=$(CONVEYOR_NOW=$now loop health | jq -c '.stuck | map([.issue, .step])'); [ "$h" = '[[7,"test"]]' ] || fail "a test step silent for 1250 s is not stuck: $h"
+  mutat "$((now - 30))" c7-7.mut.test || fail "the check's test output"
+  h=$(CONVEYOR_NOW=$now loop health | jq -c .stuck); [ "$h" = '[]' ] || fail "a test step whose mutation check wrote 30 s ago is stuck: $h"
+}
+
 # Bug: a stalled session was still sent keep-alive bytes, lines with nothing in them, and each counted as output, so
 # the session was never silent for tunables.sessionStuck. Only a line that says something is output. The session here
 # calls one tool, then is sent an empty line every 0.1 s until $STUB/go: its last output stays the tool call, and it is

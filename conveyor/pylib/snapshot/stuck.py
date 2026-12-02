@@ -23,7 +23,7 @@ def outof(c, ls, live, proof, testout):
         out.append(_strs(_g(v, "last"), _g(v, "progress")))
     if p is not None and last.get("step") != "start":
         out.append(_strs(_g(p, "last"), _g(p, "progress")))
-    if t is not None and last.get("step") == "start" and last.get("of") == "test":
+    if t is not None and last.get("step") == "start":
         out.append(_strs(t))
     return _strs(*out)
 

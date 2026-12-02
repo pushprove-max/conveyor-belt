@@ -42,7 +42,8 @@ def proofs(cards):
 
 
 def testouts(cards):
-    """{<card>: the newest of its .test file's write time and its main run's live last and progress}, as UTC times."""
+    """{<card>: the newest of its .test file's, its mutation check's (<card>.mut, <card>.mut.*) write times and its
+    main run's live last and progress}, as UTC times."""
     acc = {}
     for p in sorted(glob.glob(os.path.join(glob.escape(cards), "mainrun", "*.live"))):
         c = os.path.basename(p)[:-5]
@@ -58,8 +59,10 @@ def testouts(cards):
             continue
         if isnum(t):
             acc.setdefault(c, []).append(t)
-    for p in glob.glob(os.path.join(glob.escape(cards), "*.test")):
-        c = os.path.basename(p)[:-5]
+    g = glob.escape(cards)
+    for p in glob.glob(os.path.join(g, "*.test")) + glob.glob(os.path.join(g, "*.mut")) + glob.glob(os.path.join(g, "*.mut.*")):
+        n = os.path.basename(p)
+        c = n.split(".mut", 1)[0] if n.endswith(".mut") or ".mut." in n else n[:-5]
         if "." in c:
             continue
         try:
