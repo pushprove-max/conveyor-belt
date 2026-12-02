@@ -124,8 +124,9 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
     hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
     trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
-    hour yet". The sections are, in this order: six tiles, the two trend charts, **Cost by step**, **Time in each step, per
-    landed card**, **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
+    hour yet". The sections are, in this order: six tiles, **Previous period** (each figure of the period beside the
+    same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
+    landed card** (with no card landed in the period, `Median: none · 90th percentile: none`), **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
     with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
     side-by-side table and **Recent cards** come under them. The panel's length counts only the rows of **Recent
     cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and

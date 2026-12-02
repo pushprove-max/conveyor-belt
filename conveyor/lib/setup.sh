@@ -374,17 +374,18 @@ heldstart() {
 }
 # `conveyor.sh setup desktop`: /units for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
 # folder's desktop/: a zip of manifest.json (written here), the plugin's desktop/units-mcp/server.py and view.html, and
-# its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit.
+# its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit, and the
+# Board's .claude/dashboard/parts/metrics-read.js, which the server puts in the view for its Metrics.
 # The manifest runs server.py with the python3 found here (3.11 or newer, as server.py needs), this PATH and the
 # XDG_DATA_HOME and XDG_CONFIG_HOME set here (the engine's folder, read by fetch_path() in server.py, and the host file,
 # read by hooks/units-fetch.sh), as a Desktop started from the Dock has none of them, and with its one user config value, the checkout, set to this project's main checkout, where
 # the server runs the fetch. On macOS it opens the bundle, so Claude Desktop asks to install it; elsewhere it prints
 # the path.
 desktopbundle() {
-  local src=$HERE/../desktop/units-mcp tsx=$HERE/../hooks/units.tsx d=$ST/desktop py v t rc
+  local src=$HERE/../desktop/units-mcp tsx=$HERE/../hooks/units.tsx part=$HERE/../.claude/dashboard/parts/metrics-read.js d=$ST/desktop py v t rc
   [ $# = 0 ] || { echo "usage: conveyor.sh setup desktop" >&2; return 2; }
   [ -f "$src/server.py" ] && [ -f "$src/view.html" ] || { echo "conveyor: $src has no server.py or view.html: the Desktop bundle is not built" >&2; return 1; }
-  [ -f "$tsx" ] || { echo "conveyor: $tsx is not there: the Desktop bundle is not built" >&2; return 1; }
+  [ -f "$tsx" ] && [ -f "$part" ] || { echo "conveyor: $tsx or $part is not there: the Desktop bundle is not built" >&2; return 1; }
   py=$(command -v python3) && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
     || { echo "conveyor: the Desktop bundle needs python3 3.11 or newer on PATH: the bundle is not built" >&2; return 1; }
   v=$(jq -er '.version | strings' "$HERE/../.claude-plugin/plugin.json") || { echo "conveyor: the plugin's version cannot be read: the Desktop bundle is not built" >&2; return 1; }
@@ -398,7 +399,7 @@ desktopbundle() {
     user_config: {checkout: {type: "directory", title: "Project checkout",
       description: "The main checkout of a project that Conveyor runs, where /units reads the board.", required: true, default: $main}},
     compatibility: {platforms: ["darwin", "win32", "linux"], runtimes: {python: ">=3.11"}}}' > "$t/manifest.json" \
-    && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html" "$tsx") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
+    && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html" "$tsx" "$part") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
   rm -rf "$t"
   [ "$rc" = 0 ] || { echo "conveyor: the Desktop bundle could not be written in $d" >&2; return 1; }
   if p_darwin; then

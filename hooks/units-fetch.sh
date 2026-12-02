@@ -286,12 +286,12 @@ fi
 # Each snapshot is cut, on the machine that makes it, to the parts /units and the pane draw (hooks/sources.ts parseRecord; the same
 # cut as units_snap in .claude/scripts/dashboard_stream.py, less its testMap: here the testmap line above gives it):
 # the rest, the Tests page's history above all, grows without end and made the fetch too slow and too big to read. A snapshot that jq cannot cut prints null, as a failed one does.
-# Of metrics it keeps rates.h24, rates.d7 and projection, each window (and its prev) less costly, stepSec and
-# totals.perLanded, and rates less heat: the METRICS lines draw none of those. Of control it keeps order, the pins that
-# put the follow-up cards to build next in pick order, and mode, which gives the Actions tab Pause, Resume and Stop now.
+# Of metrics it keeps rates.h24, rates.d7 and projection, each window (and its prev) less costly, and rates less heat:
+# the METRICS lines draw neither (they draw stepSec as the time in each step and totals.perLanded as by model). Of
+# control it keeps order, the pins that put the follow-up cards to build next in pick order, and mode, which gives the
+# Actions tab Pause, Resume and Stop now.
 # Of fullTest it keeps command and running, which give it Push landed and Run full test suite.
-view='def win: if type == "object" then del(.costly, .stepSec) | if (.totals | type) == "object" then .totals |= del(.perLanded) else . end
-    | if (.prev | type) == "object" then .prev |= win else . end else . end;
+view='def win: if type == "object" then del(.costly) | if (.prev | type) == "object" then .prev |= win else . end else . end;
   with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
   | if (.fullTest | type) == "object" then .fullTest |= with_entries(select(.key | IN("command", "running"))) else . end

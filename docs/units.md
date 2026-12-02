@@ -52,7 +52,17 @@ right-aligned and the title is what gives way.
     a line of its own.
   - The counts: cards landed, dollars, median cycle time, the share that passed the first review, and the share
     that blocked.
-  - The share of the dollars of each step that runs a model: build, review, judge and fix.
+  - The parts of the Board's Metrics panel, each on a line that starts with its name, with the same numbers as the
+    Board:
+    - `previous period`: the figures above for the 24 hours or the 7 days before, with its running hours.
+    - `cost by step`: for build, review, judge and fix, the dollars, the share of the dollars and the dollars per
+      landed card. In a period with no dollars, the share is `–`.
+    - `time in each step (median / 90th percentile)`: for each step, the median and the 90th percentile of its time
+      per landed card. With no card landed in the period, the line says `median none · 90th percentile none`.
+    - `by model, per landed card`: for each model, its steps in brackets, its dollars, its tokens and its share of
+      the dollars.
+    - `by project`: for each project of the host file, cards and cost per running hour, and dollars per landed card.
+      A project with no rates, or whose snapshot was not read, shows `–`.
   - In the 24-hour block only, `projection`: when the queue is empty, the day's spend at midnight, and the weekly
     limit at the reset (`projection  queue empty in about 6h 18m · day spend about $140.50 · weekly limit about 86% at
     the reset`). It uses the rates of the last 24 hours, and counts every hour to come as a running hour. When the
@@ -433,6 +443,14 @@ shows:
 - The first five cards that need you, then `and N more` when there are more.
 - Two buttons. Open the board shows the whole board in a large view, with the belt, the queue and the waiting issues.
   Read again reads the board again. The card also reads it again every 30 seconds while you can see it.
+- In its head, **⤢ Expand** and **Colours**. ⤢ Expand moves the card to full screen, and from full screen back to
+  where it was. Colours changes between the light and the dark theme. The card keeps your choice for the next time
+  it opens. Until you choose, it uses the theme of your system.
+- Out of the chat (in full screen), a **Metrics** section with the **24 hours** and **7 days** tabs (7 days shows
+  first): **Cost by step**, **Time in each step, per landed card** (median and 90th percentile), **Per landed card, by
+  model** (each model with its steps in brackets) and **By project**, with the same numbers as the Board's Metrics
+  panel. With no card landed in the period, the time in each step shows `Median: none · 90th percentile: none`. A
+  project whose snapshot was not read stays in By project, with `—` for its figures.
 - A foot line with the time of the read. When a read fails, the card keeps the last board, and the foot line gives
   the time of the last good read and why the read failed. When no read has worked yet, the card shows no board, and
   the foot line says `no read has worked yet:` with why the read failed.

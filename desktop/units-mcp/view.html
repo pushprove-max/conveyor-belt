@@ -2,7 +2,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!-- /units in Claude Desktop's Chat tab: the view server.py names ui://conveyor/units. It draws the units tool's
      structured content (each record's snapshot, as `conveyor.sh snapshot` gives it) and reads it again every 30 s while
-     it shows, and on Read again. It only reads. -->
+     it shows, and on Read again. It only reads. Out of inline it adds the Metrics section (the Board's Cost by step,
+     Time in each step, By model and By project, for 24 hours or 7 days); ⤢ Expand moves it to full screen and back,
+     and Colours picks the light or dark theme, kept in the view's own storage. -->
+
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -24,16 +27,15 @@
   --shadow: 0 1px 2px rgba(20, 23, 31, .06), 0 6px 20px rgba(20, 23, 31, .06);
   --p1: #c2410c; --series-2: #eb6834;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --bg: #0c0f15; --surface: #151922; --surface-2: #1e2430; --border: #343d4f;
-    --text: #e9ecf2; --muted: #aab2c2; --accent: #93abff; --on-accent: #0c0f15;
-    --ok: #74dfa3; --ok-bg: #12301f; --warn: #f3c46c; --warn-bg: #33270d; --bad: #ff9d95; --bad-bg: #3a1614;
-    --info: #93abff; --info-bg: #1a2547; --quiet: #aab2c2; --quiet-bg: #1e2430;
-    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .35);
-    --p1: #ffb08a; --series-2: #d95926;
-  }
+/* The dark theme: the Colours choice kept in the view's storage, else the system's (the script sets data-theme). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0c0f15; --surface: #151922; --surface-2: #1e2430; --border: #343d4f;
+  --text: #e9ecf2; --muted: #aab2c2; --accent: #93abff; --on-accent: #0c0f15;
+  --ok: #74dfa3; --ok-bg: #12301f; --warn: #f3c46c; --warn-bg: #33270d; --bad: #ff9d95; --bad-bg: #3a1614;
+  --info: #93abff; --info-bg: #1a2547; --quiet: #aab2c2; --quiet-bg: #1e2430;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px rgba(0, 0, 0, .35);
+  --p1: #ffb08a; --series-2: #d95926;
 }
 * { box-sizing: border-box; margin: 0; }
 html { font-size: 16px; line-height: 1.45; }
@@ -81,16 +83,32 @@ button { font: inherit; color: inherit; }
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
 .finding-at { margin: 2px 0 0; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.tools { display: flex; gap: var(--sp-1); }
+.btn-sm { min-height: 32px; padding: 0 var(--sp-2); font-size: var(--fs-xs); }
+/* Metrics: the Board's period switch and tables (parts/metrics-rates.js). */
+.metrics { display: grid; gap: var(--sp-3); }
+.metrics-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+.tabs { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.tab { min-height: 32px; padding: 0 var(--sp-3); border: 0; background: var(--surface); font-size: var(--fs-sm); cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--accent); color: var(--on-accent); font-weight: 650; }
+.mtable { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.mtable th, .mtable td { padding: 2px var(--sp-2); border-bottom: 1px solid var(--border); text-align: left; font-weight: 400; }
+.mtable thead th { font-size: var(--fs-xs); font-weight: 650; color: var(--muted); }
+.mtable .r { text-align: right; }
 </style>
 </head>
 <body>
 <div id="units"></div>
+<!-- server.py view_html() puts the Board's metrics read (.claude/dashboard/parts/metrics-read.js) here. -->
+<script data-part="metrics-read"></script>
 <script>
 (function () {
   'use strict';
   // data: the last good read (the units tool's structured content); failed: why the latest read failed, '' when it did not.
-  // timer: the 30 s refresh; closed: the host tore the view down.
-  const S = { data: null, failed: '', mode: 'inline', next: 1, pending: new Map(), timer: null, closed: false };
+  // timer: the 30 s refresh; closed: the host tore the view down. period: the Metrics period (h24 or d7, 7 days at
+  // first, as on the Board); back: the display mode Expand goes back to from full screen; theme: the Colours choice
+  // ('light' or 'dark'), null to follow the system.
+  const S = { data: null, failed: '', mode: 'inline', next: 1, pending: new Map(), timer: null, closed: false, period: 'd7', back: 'inline', theme: null };
   const REFRESH_MS = 30000, INLINE_ROWS = 5;
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -136,7 +154,31 @@ button { font: inherit; color: inherit; }
     draw();
   }
   const readAgain = () => rpc('tools/call', { name: 'units', arguments: {} }).then(take, (err) => { S.failed = err.message; draw(); });
-  const openBoard = () => rpc('ui/request-display-mode', { mode: 'fullscreen' }).then((r) => { S.mode = (r && r.mode) || S.mode; draw(); }, () => {});
+  const showIn = (mode) => rpc('ui/request-display-mode', { mode }).then((r) => { S.mode = (r && r.mode) || S.mode; draw(); }, () => {});
+  const openBoard = () => showIn('fullscreen');
+  // ⤢ Expand: from the side panel (or inline) to full screen, and from full screen back to the mode it came from.
+  function expand() {
+    if (S.mode === 'fullscreen') { showIn(S.back); return; }
+    S.back = S.mode;
+    showIn('fullscreen');
+  }
+
+  // ---- Colours: the theme picked here, kept in the view's own storage and read at load; with none, the system's ----
+  const THEME_KEY = 'conveyor-units-theme';
+  const system = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const themeOf = (v) => (v === 'light' || v === 'dark' ? v : null);
+  try { S.theme = themeOf(window.localStorage.getItem(THEME_KEY)); } catch { S.theme = null; }
+  const theme = () => S.theme || (system && system.matches ? 'dark' : 'light');
+  const paint = () => { document.documentElement.dataset.theme = theme(); };
+  function colours() {
+    S.theme = theme() === 'dark' ? 'light' : 'dark';
+    // A host that refuses the view storage keeps the choice until the view closes.
+    try { window.localStorage.setItem(THEME_KEY, S.theme); } catch { /* not kept */ }
+    paint();
+    draw();
+  }
+  if (system && typeof system.addEventListener === 'function') system.addEventListener('change', () => { if (!S.theme) { paint(); draw(); } });
+  paint();
 
   // ---- what the snapshots say, as /units counts it (hooks/sources.ts parseRecord, boardFrom) ----
   function board(c) {
@@ -212,24 +254,91 @@ button { font: inherit; color: inherit; }
       group('Waiting', b.waiting.length, b.waiting.map((x) => brief(x, `<span class="chip chip-quiet">after ${esc(x.waitsFor.map((n) => `#${n}`).join(', '))}</span>`))),
     ].join('');
   }
+  // ---- Metrics: the Board's Cost by step, Time in each step, By model and By project (parts/metrics-rates.js), for the
+  // period picked, from each snapshot's metrics.rates, read by the Board's own read (DASH_METRICS_READ, the script
+  // server.py puts before this one). A figure not measured is "—".
+  const PERIODS = { h24: '24 hours', d7: '7 days' }, NONE = '—', READ = window.DASH_METRICS_READ;
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const usd = (v, est) => (num(v) === null ? NONE : `${est ? '~' : ''}$${v.toFixed(2)}`);
+  const pct = (v) => (num(v) === null ? NONE : `${Math.round(v * 1000) / 10}%`);
+  const rate = (v) => (num(v) === null ? NONE : v.toFixed(2));
+  const tok = (v) => (num(v) === null ? NONE : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : String(v));
+  // A time as the Board writes it (app.js ago).
+  const dur = (sec) => {
+    if (num(sec) === null) return NONE;
+    const s = Math.max(0, Math.floor(sec)), m = Math.floor(s / 60), hr = Math.floor(m / 60);
+    return s < 60 ? 'under a minute' : m < 60 ? `${m} min` : hr < 24 ? `${hr} h ${String(m % 60).padStart(2, '0')} min` : `${Math.floor(hr / 24)} d ${hr % 24} h`;
+  };
+  // A snapshot's two windows, as the Board's panel takes them (metrics-rates.js has); null for an engine with none.
+  const ratesOf = (snap) => { const m = obj(snap.metrics), r = m && obj(m.rates); return r && obj(r.h24) && obj(r.d7) ? r : null; };
+  const table = (key, heads, rows) => `<table class="mtable" data-table="${key}"><thead><tr>${heads.map((x, i) => `<th${i ? ' class="r"' : ''}>${esc(x)}</th>`).join('')}</tr></thead>`
+    + `<tbody>${rows.map((cells) => `<tr>${cells.map((c, i) => (i ? `<td class="r">${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</tbody></table>`;
+  // By model: at most 6 rows, the most dollars first; past the fifth, one row "other"; each model's steps after its name.
+  function models(W) {
+    const rows = READ.models(W);
+    if (!rows.length) return `<p class="foot">${NONE} not enough cards yet</p>`;
+    // A model's name as /units gives it (hooks/elements.ts modelName): claude-opus-4-1 is Opus 4.1.
+    const name = (id) => id.replace(/^claude-([a-z]+)-(\d+)-(\d+)$/, (_, f, a, b) => `${f[0].toUpperCase()}${f.slice(1)} ${a}.${b}`);
+    return table('models', ['Model', 'Dollars', 'Tokens', 'Share'], rows.map((x) => [`${x.id === null ? 'other' : name(x.id)}${x.steps.length ? ` (${x.steps.join(', ')})` : ''}`,
+      usd(x.usd, x.estimate), tok(x.tokens), pct(x.share)]));
+  }
+  function parts(r, k, named) {
+    const W = r.rates[k];
+    const steps = table('steps', ['Step', 'Dollars', 'Share', 'Per landed card'], READ.stepCosts(W).map((x) => [x.name, usd(x.usd), pct(x.share), usd(x.per)]));
+    const rows = READ.stepTimes(W);
+    // A period with no landed card has no time per landed card: "none" for both, as the Board and /units say it.
+    const times = !(W.landed > 0) ? '<p class="foot" data-none="times">Median: none · 90th percentile: none</p>'
+      : rows.length ? table('times', ['Step', 'Median', '90th percentile'], rows.map((x) => [x.name, dur(x.p50), dur(x.p90)])) : `<p class="foot">${NONE} not enough cards yet</p>`;
+    return `${named ? `<p class="group-title">${esc(r.repo)}</p>` : ''}<p class="group-title">Cost by step</p>${steps}`
+      + `<p class="group-title">Time in each step, per landed card</p>${times}<p class="group-title">Per landed card, by model</p>${models(W)}`;
+  }
+  // recs: every record of the answer; one whose snapshot was not read keeps its By project row, with "—" for its figures.
+  function metricsPart(recs) {
+    const all = recs.map((r) => ({ repo: r.repo, rates: r.snapshot ? ratesOf(r.snapshot) : null })), have = all.filter((r) => r.rates), k = S.period;
+    if (!have.length) return '';
+    const tabs = Object.keys(PERIODS).map((p) => `<button class="tab" type="button" role="tab" data-period="${p}" aria-selected="${p === k}" tabindex="${p === k ? 0 : -1}">${PERIODS[p]}</button>`).join('');
+    const projects = table('projects', ['Project', 'Cards / run h', 'Cost / run h', 'Per card'], all.map((r) => {
+      const w = r.rates ? r.rates[k] : {};
+      return [r.repo, rate(w.cardsPerHour), usd(w.usdPerHour, w.estimate > 0), usd(w.perLandedUsd, w.estimate > 0)];
+    }));
+    return `<section class="metrics" id="metrics" aria-label="Metrics"><div class="metrics-head"><p class="group-title">Metrics</p>`
+      + `<div class="tabs" role="tablist" aria-label="Period">${tabs}</div></div>`
+      + `${have.map((r) => parts(r, k, have.length > 1)).join('')}<p class="group-title">By project</p>${projects}</section>`;
+  }
   function draw() {
     const inline = S.mode === 'inline', b = S.data ? board(S.data) : null;
     document.body.classList.toggle('is-panel', !inline);
+    document.body.classList.toggle('is-full', S.mode === 'fullscreen');
+    const dark = theme() === 'dark';
     const host = S.data && S.data.host ? S.data.host.name : '';
     const shown = b ? (inline ? b.needs.slice(0, INLINE_ROWS) : b.needs) : [];
     const more = b ? b.needs.length - shown.length : 0;
     document.getElementById('units').innerHTML = `<div class="ucard">
       <div class="ucard-head"><div class="brand"><span class="brand-label">/units</span><span>CONVEYOR</span>${host ? `<span class="brand-sub"><span class="dot"></span>${esc(host)}</span>` : ''}</div>
-        <div class="chips">${S.data ? foremanChip(S.data.foreman) : ''}</div></div>
+        <div class="chips">${S.data ? foremanChip(S.data.foreman) : ''}</div>
+        <div class="tools"><button class="btn btn-sm" type="button" id="expand" aria-pressed="${S.mode === 'fullscreen'}">⤢ Expand</button><button class="btn btn-sm" type="button" id="colours" role="switch" aria-checked="${dark}">Colours: ${dark ? 'dark' : 'light'}</button></div></div>
       ${b ? `<div class="stats" aria-label="The count band">${stat(b.onBelt, 'On belt')}${stat(b.ready.length, 'Ready')}${stat(b.waiting.length, 'Waiting')}${stat(b.needs.length, 'Needs you', 'is-you')}${stat(b.spend, 'Day spend', 'cost')}</div>
       ${shown.length ? `<ul class="rows" id="needs">${shown.map(row).join('')}</ul>` : '<p class="foot">Needs you: nothing</p>'}
       ${more > 0 ? `<p class="foot" id="more">and ${more} more</p>` : ''}
-      ${inline ? '' : panelParts(b)}` : ''}
+      ${inline ? '' : panelParts(b) + metricsPart(list(S.data.records))}` : ''}
       ${footLine(b)}
       <div class="ucard-actions"><button class="btn btn-primary" type="button" id="board">Open the board</button><button class="btn" type="button" id="again">Read again</button></div>
     </div>`;
     document.getElementById('board').addEventListener('click', openBoard);
     document.getElementById('again').addEventListener('click', readAgain);
+    document.getElementById('expand').addEventListener('click', expand);
+    document.getElementById('colours').addEventListener('click', colours);
+    const tabs = [...document.querySelectorAll('#metrics .tab')], keys = Object.keys(PERIODS);
+    const pick = (p) => { S.period = p; draw(); const t = document.querySelector(`#metrics .tab[data-period="${p}"]`); if (t) t.focus(); };
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => pick(t.dataset.period));
+      t.addEventListener('keydown', (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: keys.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        pick(keys[(to + keys.length) % keys.length]);
+      });
+    });
     // Inline there is no inner scroll: the host sizes the frame to the card.
     if (inline) notify('ui/notifications/size-changed', { height: document.documentElement.scrollHeight });
   }

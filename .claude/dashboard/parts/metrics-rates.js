@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Metrics panel's sections by running hour (#1774, the owner's mockup), for the period picked (24 hours or 7 days):
-// six tiles, the two trend charts, cost by step, time in each step, by model, by project, reviews to land, quality and
+// six tiles, the previous period, the two trend charts, cost by step, time in each step, by model, by project, reviews to land, quality and
 // rework, the 7 days by hour with today's slots, the projection and the most costly cards. They draw a record's
 // metrics.rates ({h24, d7, heat}: conveyor/jq/metrics.jq rates()), metrics.projection and toReset, and the machine's
 // limitProjection and limitHistory (.claude/scripts/dashboard_panels.sh). A running hour is a clock hour in which a
@@ -15,8 +15,10 @@
     h24: { tab: '24 hours', name: 'last 24 hours', prev: 'previous 24 hours', bucket: 'per running hour' },
     d7: { tab: '7 days', name: 'last 7 days', prev: 'previous 7 days', bucket: 'average per running hour, by day' },
   };
-  const STEPS = [['build', 'Build', 'fill-s1'], ['review', 'Review', 'fill-s2'], ['judge', 'Judge', 'fill-s3'], ['fix', 'Fix', 'fill-s4']];
-  const TIMES = [['slotWait', 'Slot wait'], ['build', 'Build'], ['review', 'Review'], ['fix', 'Fix'], ['tests', 'Tests'], ['landing', 'Landing'], ['toPush', 'To push']];
+  // The figures of Cost by step, Time in each step and By model: the read /units and the Desktop view share
+  // (parts/metrics-read.js, loaded before this part).
+  const READ = () => window.DASH_METRICS_READ;
+  const FILL = { build: 'fill-s1', review: 'fill-s2', judge: 'fill-s3', fix: 'fill-s4' };
   const IDLE = 'no running hour yet', IDLE_HOUR = 'idle, no step ran and no card landed';
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
@@ -125,6 +127,22 @@
     return box;
   }
 
+  // ---- Previous period: each figure of the period beside the same figure of the period before it (W.prev, the same
+  // window moved back by its own length). A figure that was not measured is "—".
+  function previous(W, P) {
+    const pv = obj(W.prev) || {}, T = obj(W.totals) || {}, PT = obj(pv.totals) || {};
+    const count = (v) => (num(v) ? String(v) : K.NONE), p50 = (t) => (obj(t.cycleSec) ? t.cycleSec.p50 : null);
+    const p90 = (t) => (obj(t.cycleSec) ? t.cycleSec.p90 : null);
+    // A period's dollars with steps left out are only part of its cost: said beside the figure, as the cost tile says it.
+    const usd = (w) => (v) => (num(v) ? `${money(v, w.estimate > 0)}${left(w.leftOut)}` : K.NONE), cap = (s) => `${s[0].toUpperCase()}${s.slice(1)}`;
+    const rows = [['Cards landed', W.landed, pv.landed, count, count], ['Running hours', W.runningHours, pv.runningHours, count, count],
+      ['Cards per running hour', W.cardsPerHour, pv.cardsPerHour, rate, rate], ['Dollars', W.usd, pv.usd, usd(W), usd(pv)],
+      ['Cost per running hour', W.usdPerHour, pv.usdPerHour, usd(W), usd(pv)], ['Cost per landed card', W.perLandedUsd, pv.perLandedUsd, usd(W), usd(pv)],
+      ['Cycle time, median', p50(T), p50(PT), dur, dur], ['Cycle time, 90th percentile', p90(T), p90(PT), dur, dur],
+      ['Passed first review', T.firstReviewPass, PT.firstReviewPass, K.pct, K.pct], ['Block rate', T.blockRate, PT.blockRate, K.pct, K.pct]];
+    return figure('previous', 'Previous period', table(['Figure', cap(P.name), cap(P.prev)], rows.map(([name, now, was, f, pf]) => [name, f(now), pf(was)])));
+  }
+
   // ---- 2. The two trend charts ----
   const nice = (max) => { const p = 10 ** Math.floor(Math.log10(max)), m = max / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 4 ? 4 : m <= 5 ? 5 : 10) * p; };
   // A rate per running hour, bucket by bucket: bars (cards) or an area (cost) for this period, a dashed step line for
@@ -175,19 +193,18 @@
 
   // ---- 3. Cost by step ----
   function bySteps(W, P) {
-    const by = obj(W.byStep) || {}, pby = obj(obj(W.prev) && W.prev.byStep) || {}, total = num(W.usd) && W.usd > 0 ? W.usd : null;
-    const rows = STEPS.map(([k, name, cls]) => [name, cls, obj(by[k]) || {}, obj(pby[k]) || {}]);
-    const share = (v) => (total !== null && num(v) ? K.pct(v / total) : K.NONE);
-    const bar = segbar(rows.map(([name, cls, x]) => [cls, num(x.usd) ? x.usd : 0, `${name}: ${money(x.usd)}`]), rows.map(([name, , x]) => `${name} ${share(x.usd)}`).join(', '));
+    const rows = READ().stepCosts(W).map((x) => [x.name, FILL[x.key], x]);
+    const share = (x) => (x.share === null ? K.NONE : K.pct(x.share));
+    const bar = segbar(rows.map(([name, cls, x]) => [cls, num(x.usd) ? x.usd : 0, `${name}: ${money(x.usd)}`]), rows.map(([name, , x]) => `${name} ${share(x)}`).join(', '));
     const t = h('table', 'metrics-table'), head = h('tr'), body = h('tbody'), thead = h('thead');
     ['Step', 'Dollars', 'Share', 'Per landed card', `vs ${P.prev}`].forEach((x, i) => head.append(h('th', i ? 'r' : null, x)));
     thead.append(head);
-    rows.forEach(([name, cls, x, p]) => {
+    rows.forEach(([name, cls, x]) => {
       const tr = h('tr'), th = h('th'), sw = h('span', `swatch ${cls}`);
       sw.setAttribute('aria-hidden', 'true');
       th.append(sw, name);
-      const now = x.perLandedUsd, was = p.perLandedUsd, diff = num(now) && num(was) ? now - was : null;
-      tr.append(th, h('td', 'r', money(x.usd)), h('td', 'r', share(x.usd)), h('td', 'r', money(now)),
+      const now = x.per, was = x.prevPer, diff = num(now) && num(was) ? now - was : null;
+      tr.append(th, h('td', 'r', money(x.usd)), h('td', 'r', share(x)), h('td', 'r', money(now)),
         diff === null ? h('td', 'r delta unknown', K.NONE) : Math.abs(diff) < 1e-9 ? h('td', 'r delta', '= same')
           : h('td', `r delta ${diff > 0 ? 'bad' : 'good'}`, `${diff > 0 ? '▲' : '▼'} ${C.money(Math.abs(diff))}`));
       body.append(tr);
@@ -198,11 +215,13 @@
 
   // ---- 4. Time in each step, per landed card ----
   function times(W) {
-    const ss = obj(W.stepSec) || {}, rows = TIMES.map(([k, name]) => [name, obj(ss[k]) || {}]).filter(([, x]) => num(x.p50));
+    const ss = obj(W.stepSec) || {}, rows = READ().stepTimes(W).map((x) => [x.name, x]);
     const title = 'Time in each step, per landed card';
     const q = obj(ss.queue) && num(ss.queue.p50) ? ss.queue.p50 : null;
     const foot = h('p', 'foot', q === null ? `${K.NONE}: no landed card yet to give the time in the queue.`
       : `Before the pick-up, an issue waited ${C.dur(q)} in the queue (median). Lead time is the queue and the cycle together.`);
+    // A period with no landed card has no time per landed card: "none" for both, as /units and the Desktop view say it.
+    if (!(W.landed > 0)) return figure('times', title, [h('p', 'metric-none unknown', 'Median: none · 90th percentile: none'), foot]);
     if (!rows.length) return figure('times', title, [none('not enough cards yet'), foot]);
     const most = Math.max(1, ...rows.map(([, x]) => Math.max(x.p50, num(x.p90) ? x.p90 : 0)));
     const box = h('div', 'hbars');
@@ -233,18 +252,12 @@
   }
   // ---- 5. Per landed card, by model: at most 6 rows, the most dollars first; past the fifth, one row "other" ----
   function models(W) {
-    const T = obj(W.totals) || {}, title = 'Per landed card, by model';
-    const m = Object.entries(obj(obj(T.perLanded) && T.perLanded.byModel) || {}).filter(([, x]) => obj(x) && num(x.usd)).sort((a, b) => b[1].usd - a[1].usd);
-    if (!m.length) return figure('models', title, none('not enough cards yet'));
-    const steps = (x) => (Array.isArray(x.steps) ? x.steps.filter((s) => typeof s === 'string') : []);
-    const rows = m.length > 6 ? [...m.slice(0, 5).map(([k, x]) => [C.modelName(k), x]), ['other', m.slice(5).reduce((a, [, x]) => ({
-      usd: a.usd + x.usd, tokens: num(a.tokens) && num(x.tokens) ? a.tokens + x.tokens : null, estimate: a.estimate + (x.estimate > 0 ? 1 : 0),
-      steps: [...new Set([...a.steps, ...steps(x)])].sort() }), { usd: 0, tokens: 0, estimate: 0, steps: [] })]] : m.map(([k, x]) => [C.modelName(k), x]);
-    const all = m.reduce((a, [, x]) => a + x.usd, 0);
-    return figure('models', title, table(['Model', 'Dollars', 'Tokens', 'Share'], rows.map(([name, x]) => {
+    const title = 'Per landed card, by model', rows = READ().models(W);
+    if (!rows.length) return figure('models', title, none('not enough cards yet'));
+    return figure('models', title, table(['Model', 'Dollars', 'Tokens', 'Share'], rows.map((x) => {
       const th = document.createDocumentFragment();
-      th.append(name, h('br'), h('span', 'tile-sub', steps(x).join(', ') || K.NONE));
-      return [th, money(x.usd, x.estimate > 0), K.tokens(x.tokens), all > 0 ? K.pct(x.usd / all) : K.NONE];
+      th.append(x.id === null ? 'other' : C.modelName(x.id), h('br'), h('span', 'tile-sub', x.steps.join(', ') || K.NONE));
+      return [th, money(x.usd, x.estimate), K.tokens(x.tokens), x.share === null ? K.NONE : K.pct(x.share)];
     })));
   }
   // ---- 6. By project: each Conveyor of the machine ----
@@ -462,7 +475,7 @@
     const side = h('figure', 'chart');
     side.dataset.chart = 'heat';
     side.append(...heat(rec.rates), ...slots(rec));
-    return [tiles(W, P),
+    return [tiles(W, P), previous(W, P),
       grid('two',trend('cards', W, P, pkey, 'cardsPerHour', 'bars', rate,`Cards landed, ${P.bucket}`), trend('usd', W, P, pkey, 'usdPerHour', 'area', C.money, `Cost, ${P.bucket}`)),
       grid('two',bySteps(W, P), times(W)),
       grid('three', models(W), projects(recs, pkey), after(W)),

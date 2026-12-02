@@ -14,7 +14,7 @@
 desktopcheck() { # <the command's output>
   local b=$ST/desktop/conveyor-units.mcpb names m
   names=$(python3 -I -c 'import sys, zipfile; print(" ".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))' "$b" 2>&1) \
-    && [ "$names" = 'manifest.json server.py units.tsx view.html' ] || fail "setup desktop did not build a zip of manifest.json, server.py, units.tsx and view.html at $b: $names; its output: $1"
+    && [ "$names" = 'manifest.json metrics-read.js server.py units.tsx view.html' ] || fail "setup desktop did not build a zip of manifest.json, metrics-read.js, server.py, units.tsx and view.html at $b: $names; its output: $1"
   m=$(python3 -I -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("manifest.json").decode())' "$b")
   jq -e --arg r "$R" '.server.type == "python" and .server.entry_point == "server.py" and (.user_config | keys) == ["checkout"]
     and .user_config.checkout.default == $r and (.server.mcp_config.args | index("${user_config.checkout}") != null)' <<<"$m" >/dev/null \
@@ -64,6 +64,13 @@ s = importlib.util.spec_from_file_location("server", sys.argv[1]); m = importlib
 print(m.read_limit(sys.argv[2]))' "$x/server.py" "$R" 2>&1)
   [ "$got" = "{'pct': 42.6, 'resetsAt': datetime.datetime(2999, 1, 1, 0, 0, tzinfo=datetime.timezone.utc)}" ] \
     || fail "the server extracted from the bundle at $x did not read the weekly limit in $board/limit.json for the checkout $R: read_limit gave $got"
+  # Bug: the bundle held no metrics-read.js, and the extracted server looked for it only in the plugin's .claude/, so
+  # resources/read failed (-32603) and Desktop drew no view.
+  got=$(cd "$x" && python3 -I -c 'import importlib.util, sys
+s = importlib.util.spec_from_file_location("server", sys.argv[1]); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+r = m.answer({"method": "resources/read", "params": {"uri": m.URI}}, sys.argv[2])
+print("DASH_METRICS_READ" in r["contents"][0]["text"] if isinstance(r, dict) else r)' "$x/server.py" "$R" 2>&1)
+  [ "$got" = True ] || fail "the server extracted from the bundle at $x did not give its view with the metrics read on resources/read of ui://conveyor/units for the checkout $R: it gave $got"
 }
 
 # Bug: the manifest gave the server only PATH, so a Desktop started from the Dock (with no shell variables) looked for

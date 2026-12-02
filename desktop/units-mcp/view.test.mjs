@@ -4,14 +4,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
+import { RATES } from '../../hooks/fixtures/metrics-rates.mjs'
 
 process.env.TZ = 'UTC'
 const HERE = dirname(fileURLToPath(import.meta.url))
-const HTML = readFileSync(join(HERE, 'view.html'), 'utf8')
 // server.py's units() for the fixture answer read at 19:12 UTC with a weekly limit of 42.6% that resets 3d 5h 30m on,
 // for a fetch that did not run, and for the answer with gadgetlab's snapshot not read (the fetch's null): the function,
 // not the server, as the stdio session is server.test.py's.
@@ -22,16 +21,19 @@ now = datetime.datetime(2026, 11, 26, 19, 12, tzinfo=datetime.timezone.utc)
 text = open(sys.argv[2]).read()
 limit = {'pct': 42.6, 'resetsAt': now + datetime.timedelta(days=3, hours=5, minutes=30)}
 partial = re.sub(r'^gadgetlab\\t.*$', 'gadgetlab\\tnull', text, flags=re.M)
-print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit)]))`, join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt')], { encoding: 'utf8' }))
-const [GOOD, FAILED, PARTIAL] = RESULTS
+print(json.dumps([s.units(text, now, limit), s.units(None, now), s.units(partial, now, limit), s.view_html()]))`, join(HERE, 'server.py'), join(HERE, 'fixtures', 'units-answer.txt')], { encoding: 'utf8' }))
+// HTML: the view as server.py gives it, with the Board's metrics read in it (view_html).
+const [GOOD, FAILED, PARTIAL, HTML] = RESULTS
 
 // The view with a host that answers each request with answer(method, params); sent: every message the view posted;
-// tick: the view's 30 s refresh, run now.
-function open(answer) {
+// tick: the view's 30 s refresh, run now. stored: the view's own storage before it loads (the Colours choice).
+function open(answer, stored = {}) {
   const sent = [], timers = []
   const dom = new JSDOM(HTML, {
     runScripts: 'dangerously',
+    url: 'https://view.example.com/',
     beforeParse(win) {
+      Object.entries(stored).forEach(([k, v]) => win.localStorage.setItem(k, v))
       win.setInterval = (fn, ms) => timers.push({ fn, ms })
       const reply = (m) => setTimeout(() => win.dispatchEvent(new win.MessageEvent('message', { data: { jsonrpc: '2.0', id: m.id, result: answer(m.method, m.params) } })))
       Object.defineProperty(win, 'parent', { value: { postMessage: (m) => { sent.push(m); if (m.id !== undefined) reply(m) } } })
@@ -43,8 +45,9 @@ function open(answer) {
   return { win, doc, sent, push, tick }
 }
 const settle = () => new Promise(r => setTimeout(r, 5))
-const host = (tool) => (method) => (method === 'ui/initialize' ? { hostContext: { displayMode: 'inline' } }
-  : method === 'tools/call' ? tool : method === 'ui/request-display-mode' ? { mode: 'fullscreen' } : {})
+// The host starts the view in mode and gives each display mode the view asks for.
+const host = (tool, mode = 'inline') => (method, params) => (method === 'ui/initialize' ? { hostContext: { displayMode: mode } }
+  : method === 'tools/call' ? tool : method === 'ui/request-display-mode' ? { mode: params.mode } : {})
 const figures = (doc) => [...doc.querySelectorAll('.stats .stat')].map(s => `${s.querySelector('.stat-label').textContent} ${s.querySelector('.stat-fig').textContent}`)
 const rows = (doc) => [...doc.querySelectorAll('#needs > li .issue')].map(x => x.textContent)
 
@@ -134,4 +137,92 @@ test('Read again calls the units tool, and Open the board asks for full screen a
   assert.ok(v.sent.some(m => m.method === 'ui/request-display-mode' && m.params.mode === 'fullscreen'), 'Open the board did not ask for full screen')
   assert.equal(rows(v.doc).length, 7, 'needs-you rows in full screen for units-answer.txt')
   assert.equal(v.doc.getElementById('more'), null)
+})
+
+// units-answer.txt with bakery's snapshot holding the shared metrics fixture (hooks/fixtures/metrics-rates.mjs), the
+// one the Board's and /units' tests draw; gadgetlab's has no rates.
+function withRates(edit = (r) => r) {
+  const data = structuredClone(GOOD)
+  data.structuredContent.records[0].snapshot.metrics = { rates: edit(structuredClone(RATES)) }
+  return data
+}
+const tableOf = (doc, key) => [...doc.querySelectorAll(`#metrics [data-table="${key}"] tbody tr`)].map(tr => [...tr.children].map(c => c.textContent))
+const tabs = (doc) => [...doc.querySelectorAll('#metrics .tab')].map(t => `${t.textContent}${t.getAttribute('aria-selected') === 'true' ? ' (open)' : ''}`)
+
+test('out of inline the view has the Metrics section with the 24 hours / 7 days switch and the Board\'s numbers', async () => {
+  // Bug it catches (#2045): the Desktop view had no Metrics; or its switch drew the other period's window; or its
+  // figures differ from the Board's for the same snapshot (dashboard-view.metrics-rates.test.mjs, the shared fixture).
+  const data = withRates()
+  const v = open(host(data, 'fullscreen'))
+  await settle()
+  v.push(data)
+  await settle()
+  assert.deepEqual(tabs(v.doc), ['24 hours', '7 days (open)'], '7 days is open at first, as on the Board')
+  assert.deepEqual(tableOf(v.doc, 'steps'), [['Build', '$72.00', '60%', '$2.40'], ['Review', '$24.00', '20%', '$0.80'], ['Judge', '$12.00', '10%', '$0.40'], ['Fix', '$12.00', '10%', '$0.40']], 'Cost by step, 7 days')
+  assert.deepEqual(tableOf(v.doc, 'projects'), [['bakery', '0.75', '$3.00', '$4.00'], ['gadgetlab', '—', '—', '—']], 'By project, 7 days: gadgetlab has no rates')
+  v.doc.querySelector('#metrics .tab[data-period="h24"]').click()
+  assert.deepEqual(tabs(v.doc), ['24 hours (open)', '7 days'])
+  assert.deepEqual(tableOf(v.doc, 'steps'), [['Build', '$12.00', '60%', '$3.00'], ['Review', '$4.00', '20%', '$1.00'], ['Judge', '$2.00', '10%', '$0.50'], ['Fix', '$2.00', '10%', '$0.50']], 'Cost by step, 24 hours')
+  assert.deepEqual(tableOf(v.doc, 'times').slice(0, 2), [['Slot wait', '2 min', '10 min'], ['Build', '15 min', '30 min']], 'Time in each step, Median and 90th percentile, 24 hours')
+  // Each model with its steps, as the Board's By model gives them (the shared read, parts/metrics-read.js).
+  assert.deepEqual(tableOf(v.doc, 'models'), [['Opus 4.1 (build, fix)', '$4.00', '1.5M', '80%'], ['gpt-5-codex (review)', '$1.00', '400k', '20%']], 'By model, 24 hours')
+  assert.deepEqual(tableOf(v.doc, 'projects'), [['bakery', '0.50', '$2.50', '$5.00'], ['gadgetlab', '—', '—', '—']], 'By project, 24 hours')
+  // A period with no landed card: none for both, as on the Board and in /units.
+  v.push(withRates((r) => ({ ...r, h24: { ...r.h24, landed: 0 } })))
+  await settle()
+  assert.equal(v.doc.querySelector('#metrics [data-none="times"]')?.textContent, 'Median: none · 90th percentile: none', 'h24 with landed: 0')
+})
+
+test('By project keeps a project whose snapshot was not read, with no figures', async () => {
+  // Bug it catches: Metrics took only the snapshots read, so a project whose read failed left By project with no row
+  // and no sign it was missing.
+  const data = structuredClone(PARTIAL)
+  data.structuredContent.records[0].snapshot.metrics = { rates: structuredClone(RATES) }
+  const v = open(host(data, 'fullscreen'))
+  await settle()
+  v.push(data)
+  await settle()
+  assert.equal(data.structuredContent.records[1].snapshot, null, 'the fixture has gadgetlab not read')
+  assert.deepEqual(tableOf(v.doc, 'projects'), [['bakery', '0.75', '$3.00', '$4.00'], ['gadgetlab', '—', '—', '—']], 'By project, 7 days, gadgetlab not read')
+})
+
+test('⤢ Expand moves the view to full screen and back, and the inline card has no Metrics', async () => {
+  // Bug it catches (#2045): the view had no way to full screen but Open the board, or none back from it; and the
+  // inline card grew by the Metrics section.
+  const data = withRates()
+  const v = open(host(data))
+  await settle()
+  v.push(data)
+  await settle()
+  const expand = () => v.doc.getElementById('expand')
+  assert.equal(v.doc.getElementById('metrics'), null, 'no Metrics in the inline card')
+  assert.equal(expand().textContent, '⤢ Expand')
+  expand().click()
+  await settle()
+  assert.equal(v.sent.filter(m => m.method === 'ui/request-display-mode').at(-1)?.params.mode, 'fullscreen', 'Expand asked for full screen')
+  assert.ok(v.doc.body.classList.contains('is-full') && expand().getAttribute('aria-pressed') === 'true', 'the full-screen state after Expand')
+  assert.ok(v.doc.getElementById('metrics'), 'Metrics in full screen')
+  expand().click()
+  await settle()
+  assert.equal(v.sent.filter(m => m.method === 'ui/request-display-mode').at(-1)?.params.mode, 'inline', 'Expand in full screen asked for the mode before it')
+  assert.ok(!v.doc.body.classList.contains('is-full') && expand().getAttribute('aria-pressed') === 'false', 'out of the full-screen state after Expand again')
+})
+
+test('the Colours switch changes the theme and keeps it in the view\'s storage, read at load', async () => {
+  // Bug it catches (#2045): the view had one theme, the system's, with no switch; or the choice was lost at the next load.
+  const v = open(host(GOOD), { 'conveyor-units-theme': 'dark' })
+  await settle()
+  const root = v.doc.documentElement, sw = () => v.doc.getElementById('colours')
+  assert.equal(root.dataset.theme, 'dark', 'the stored choice dark, read at load')
+  assert.equal(sw().getAttribute('aria-checked'), 'true')
+  sw().click()
+  assert.deepEqual([root.dataset.theme, sw().textContent, v.win.localStorage.getItem('conveyor-units-theme')], ['light', 'Colours: light', 'light'], 'Colours from dark')
+  sw().click()
+  assert.deepEqual([root.dataset.theme, sw().textContent, v.win.localStorage.getItem('conveyor-units-theme')], ['dark', 'Colours: dark', 'dark'], 'Colours from light')
+  // With no choice stored (or one not of the two), the system's theme: jsdom has no dark system theme, so light.
+  for (const stored of [{}, { 'conveyor-units-theme': 'purple' }]) {
+    const u = open(host(GOOD), stored)
+    await settle()
+    assert.equal(u.doc.documentElement.dataset.theme, 'light', `the system theme with storage ${JSON.stringify(stored)}`)
+  }
 })

@@ -164,13 +164,11 @@ TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', '
 
 
 def rate_window(w):
-    """One window of metrics.rates (h24, d7, or its prev) less what the METRICS lines draw none of: costly, stepSec and
-    totals.perLanded. The same cut as win in hooks/units-fetch.sh."""
+    """One window of metrics.rates (h24, d7, or its prev) less what the METRICS lines draw none of: costly. The same cut
+    as win in hooks/units-fetch.sh."""
     if not isinstance(w, dict):
         return w
-    out = {k: v for k, v in w.items() if k not in ('costly', 'stepSec')}
-    if isinstance(out.get('totals'), dict):
-        out['totals'] = {k: v for k, v in out['totals'].items() if k != 'perLanded'}
+    out = {k: v for k, v in w.items() if k != 'costly'}
     if isinstance(out.get('prev'), dict):
         out['prev'] = rate_window(out['prev'])
     return out

@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import { boardOf, paneModel, parseFetch, parseLimit, tableText } from './sources'
 import type { State } from './sources'
 import { plain } from './elements'
+import { RATES } from './fixtures/metrics-rates.mjs'
 
 // The METRICS lines of /units (#1774): the snapshot's metrics.rates and metrics.projection, and the limit file's
 // projection, as two blocks under the head and above NEEDS YOU. The texts fed here are what the fetch prints.
@@ -35,7 +36,11 @@ const BLOCK24 = [
   '  cost/h     $5.71  ▼ 5%   ▁▃▆█▁ ▆█▁▃▆█▁▃▆█▁▃▆█▁▃▆█',
   '  per card   $4.00  ▼ 20%   ▁▃▆█▁ ▆█▁▃▆█▁▃▆█▁▃▆█▁▃▆█',
   '  30 landed · $120.00 · cycle 1h 20m · first review 62.5% · blocked 4%',
-  '  build 50% · review 30% · judge 10% · fix 10% of the cost',
+  '  previous period · 1.30 cards/h · $6.00 cost/h · $5.00 per card · – h running · – landed · – · cycle – · first review –',
+  '  blocked –',
+  '  cost by step · build $60.00, 50%, – per card · review $36.00, 30%, – per card · judge $12.00, 10%, – per card',
+  '  fix $12.00, 10%, – per card',
+  '  by project · bookstore 1.43 cards/h, $5.71 cost/h, $4.00 per card',
   '  projection  queue empty in about 6h 18m · day spend about $140.50 · weekly limit about 86% at the reset',
 ]
 const BLOCK7 = [
@@ -44,7 +49,11 @@ const BLOCK7 = [
   '  cost/h    ~$4.67+   ▄▄▄▄▄▄▄',
   '  per card  ~$3.50+   ▄▄▄▄▄▄▄',
   '  200 landed · ~$700.00+ · cycle – · first review – · blocked –',
-  '  build 50% · review – · judge – · fix – of the cost',
+  '  previous period · – cards/h · – cost/h · – per card · – h running · – landed · – · cycle – · first review –',
+  '  blocked –',
+  '  cost by step · build $350.00, 50%, – per card · review –, –, – per card · judge –, –, – per card',
+  '  fix –, –, – per card',
+  '  by project · bookstore 1.33 cards/h, ~$4.67+ cost/h, ~$3.50+ per card',
 ]
 
 // Bug (#1774): /units showed no rate per running hour, no cost per running hour and no trend. The two blocks come
@@ -74,7 +83,8 @@ test('the projection line leaves out the weekly limit when the limit file gives 
   const idle = { ...H24, runningHours: 0, cardsPerHour: null, usdPerHour: null, perLandedUsd: null, buckets: [] }
   const none = lines(state([['bookstore', snapshot({ metrics: { rates: { h24: idle, d7: D7 }, projection: { queueEmptyHours: null, dayUsdAtMidnight: null } } })]], null), 120)
   const at = none.indexOf('METRICS  24h · per running hour · 0 of 24 h running · vs previous 24 hours')
-  expect(none.slice(at + 1, at + 3)).toEqual(['  no running hours', '  projection  no running hours'])
+  expect(none.slice(at + 1, at + 2)).toEqual(['  no running hours'])
+  expect(none.filter(x => x.startsWith('  projection'))).toEqual(['  projection  no running hours'])
 })
 
 // A sparkline is never cut: where it does not fit beside its figure, it goes on a line of its own. Bug: at 40 columns
@@ -115,4 +125,53 @@ test('no METRICS lines for a snapshot with no metrics.rates, and none in the pan
   }
   const pane = paneModel(state([['bookstore', snapshot({ metrics: METRICS })]]), 100, 0).map(plain)
   expect(pane.filter(x => x.includes('METRICS') || x.includes('cards/h'))).toEqual([])
+})
+
+// The Board's parts in /units (#2045), for the fixture the Board's test draws (hooks/fixtures/metrics-rates.mjs): the
+// same numbers as its Previous period, Cost by step, Time in each step, By model and By project
+// (.claude/scripts/__tests__/dashboard-view.metrics-rates.test.mjs). Bug it catches: /units gave only the rates per
+// running hour, with no figure of the period before, no dollars by step, no time in each step, no model and no project.
+// bakery has no rates: By project names it with no figures, as the Board does.
+const PARTS = /^ {2}(previous period|cost by step|time in each step|by model|by project)\b/
+test('the METRICS lines hold the Board\'s Previous period, Cost by step, Time in each step, By model and By project', () => {
+  const l = lines(state([['bakery', snapshot()], ['bookstore', snapshot({ metrics: { rates: RATES } })]]), 240)
+  const project = '  by project · bakery – cards/h, – cost/h, – per card'
+  expect(l.filter(x => PARTS.test(x))).toEqual([
+    '  previous period · 0.33 cards/h · $2.33 cost/h · $7.00 per card · 6 h running · 2 landed · $14.00 · cycle 1h 10m · first review 50% · blocked 33.3%',
+    '  cost by step · build $12.00, 60%, $3.00 per card · review $4.00, 20%, $1.00 per card · judge $2.00, 10%, $0.50 per card · fix $2.00, 10%, $0.50 per card',
+    '  time in each step (median / 90th percentile) · slot wait 2m / 10m · build 15m / 30m · review 8m / 16m · fix 5m / 20m · tests 6m / 12m · landing 1m / 5m · to push 3m / 10m',
+    '  by model, per landed card · Opus 4.1 (build, fix) $4.00, 1.5M tokens, 80% · gpt-5-codex (review) $1.00, 400k tokens, 20%',
+    `${project} · bookstore 0.50 cards/h, $2.50 cost/h, $5.00 per card`,
+    '  previous period · 0.67 cards/h · $3.00 cost/h · $4.50 per card · 36 h running · 24 landed · $108.00 · cycle 50m · first review 60% · blocked 12%',
+    '  cost by step · build $72.00, 60%, $2.40 per card · review $24.00, 20%, $0.80 per card · judge $12.00, 10%, $0.40 per card · fix $12.00, 10%, $0.40 per card',
+    '  time in each step (median / 90th percentile) · slot wait 3m / 12m · build 20m / 40m · review 10m / 20m · fix 7m / 25m · tests 6m / 15m · landing 2m / 6m · to push 4m / 12m',
+    '  by model, per landed card · Opus 4.1 (build, fix) $3.00, 1.2M tokens, 75% · gpt-5-codex (review) $1.00, 300k tokens, 25%',
+    `${project} · bookstore 0.75 cards/h, $3.00 cost/h, $4.00 per card`,
+  ])
+  expect(l.filter(x => x.startsWith('  30 landed') || x.startsWith('  4 landed'))).toEqual([
+    '  4 landed · $20.00 · cycle 50m · first review 75% · blocked 20%', '  30 landed · $120.00 · cycle 45m · first review 70% · blocked 9%'])
+})
+
+// Bug it catches (#2045): a window with no landed card gave no time in each step, or a time of 0, where the Board and
+// the Desktop view say none for the median and the 90th percentile.
+// Bug it catches: a window whose dollars are 0 (an idle snapshot gives `usd: 0` and step costs of 0) lost its cost by
+// step line, where the Board and the Desktop view show each step's $0.00 with no share.
+test('a window that cost nothing keeps its cost by step, with no share', () => {
+  const zero = { usd: 0, perLandedUsd: 0 }
+  const h24 = { ...RATES.h24, usd: 0, byStep: { build: zero, review: zero, judge: zero, fix: zero } }
+  const l = lines(state([['bookstore', snapshot({ metrics: { rates: { ...RATES, h24 } } })]]), 240)
+  expect(l.filter(x => x.startsWith('  cost by step'))[0]).toBe('  cost by step · build $0.00, –, $0.00 per card · review $0.00, –, $0.00 per card · judge $0.00, –, $0.00 per card · fix $0.00, –, $0.00 per card')
+})
+
+// Bug it catches: by project left out a project whose snapshot was not read, so it gave no sign that a project was
+// missing; the Board and the Desktop view keep its row with no figures.
+test('by project keeps a project whose snapshot was not read', () => {
+  const l = lines(state([['bookstore', snapshot({ metrics: { rates: RATES } })], ['bakery', 'null']]), 240)
+  expect(l.filter(x => x.startsWith('  by project'))[0]).toBe('  by project · bookstore 0.50 cards/h, $2.50 cost/h, $5.00 per card · bakery – cards/h, – cost/h, – per card')
+})
+
+test('a window with no landed card shows none for the median and the 90th percentile', () => {
+  const l = lines(state([['bookstore', snapshot({ metrics: { rates: { ...RATES, h24: { ...RATES.h24, landed: 0 } } } })]]), 240)
+  expect(l.filter(x => x.startsWith('  time in each step'))).toEqual(['  time in each step · median none · 90th percentile none',
+    '  time in each step (median / 90th percentile) · slot wait 3m / 12m · build 20m / 40m · review 10m / 20m · fix 7m / 25m · tests 6m / 15m · landing 2m / 6m · to push 4m / 12m'])
 })
