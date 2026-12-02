@@ -114,13 +114,27 @@ t_judgeschema() {
     {n: 3, decision: "OUTSIDE", effect: "harm", reason: "harm: b.txt is older than the change"},
     {n: 4.5, decision: "DECLINE", decline_kind: "other", reason: "no such finding"}]}}' > "$STUB/judge-extra"
   CONVEYOR_CLAUDESCHEMA=1 judgeone 7 "$STUB/review"
-  # The schema the claude was given (its last argument) must allow each decision judged() reads and refuse an ACCEPT
-  # with no cost, which judged() cannot read. No JSON Schema validator is on the host: the jq below checks the parts
-  # of an anyOf of object shapes that this schema uses (required, the allowed keys, enums).
-  local sch; sch=$(sed -n 's/.* --json-schema //p' "$STUB/judges")
-  [ "$(jq -c --argjson x "[$(jq -c '.structured_output.decisions[:3][]' "$STUB/judge-extra" | paste -sd ,),"'{"n":1,"decision":"ACCEPT","effect":"cleanup","reason":"the name misleads"}]' \
-    '[$x[] as $d | any(.properties.decisions.items.anyOf[]?; (.required | all(. as $k | $d | has($k))) and (.properties as $p | $d | keys | all(. as $k | $p | has($k) and (($p[$k].enum // [$d[$k]]) | index([$d[$k]]) != null))))]' <<<"$sch" 2>&1)" = '[true,true,true,false]' ] \
+  # The schema the claude was given (its last argument) must allow each decision judged() reads, as the whole answer
+  # {decisions: [<it>]}, and refuse an ACCEPT with no cost, which judged() cannot read. No JSON Schema validator is on
+  # the host: ok() below checks a value against the keywords it lists, from the schema's root down, and fails on a
+  # schema that uses any other keyword (or an additionalProperties that is not false), so no rule goes unchecked.
+  local sch ok x; sch=$(sed -n 's/.* --json-schema //p' "$STUB/judges")
+  ok='def is($t): $t == type or ($t == "integer" and type == "number" and . == floor);
+    def ok($s): . as $v
+      | ($s | keys - ["description", "type", "required", "additionalProperties", "properties", "items", "anyOf", "enum", "minimum", "pattern"]) as $u
+      | if $u != [] or ($s | has("additionalProperties") and .additionalProperties != false) then error("ok() does not check the keywords \($u | tojson) or an additionalProperties that is not false: \($s | tojson)")
+        else ($s.type == null or is($s.type)) and ($s.enum == null or any($s.enum[]; . == $v))
+          and ($s.minimum == null or type != "number" or . >= $s.minimum) and ($s.pattern == null or type != "string" or test($s.pattern))
+          and ($s.anyOf == null or any($s.anyOf[]; . as $a | $v | ok($a))) and (type != "array" or $s.items == null or all(.[]; ok($s.items)))
+          and (type != "object" or (all(($s.required // [])[]; . as $k | $v | has($k))
+            and all(keys[]; . as $k | if $s.properties[$k] != null then $v[$k] | ok($s.properties[$k]) else $s.additionalProperties != false end))) end;'
+  x="[$(jq -c '.structured_output.decisions[:3][]' "$STUB/judge-extra" | paste -sd ,),"'{"n":1,"decision":"ACCEPT","effect":"cleanup","reason":"the name misleads"}]'
+  [ "$(jq -c --argjson x "$x" "$ok"'. as $s | [$x[] | {decisions: [.]} | ok($s)]' <<<"$sch" 2>&1)" = '[true,true,true,false]' ] \
     || fail "the schema a Claude judge whose claude takes --json-schema was given ($sch) does not allow the three readable decisions of judge-extra and refuse an ACCEPT with no cost: $(cat "$STUB/judges")"
+  # Bug: the check read only decisions.items.anyOf, so a schema whose decisions is a string, which refuses every
+  # judge answer, still passed. ok() must refuse each decision under that schema.
+  [ "$(jq -c --argjson x "$x" "$ok"'(.properties.decisions.type = "string") as $s | [$x[] | {decisions: [.]} | ok($s)]' <<<"$sch" 2>&1)" = '[false,false,false,false]' ] \
+    || fail "ok() allowed a judge decision under the schema given ($sch) with decisions made a string, which refuses every answer: $(jq -c --argjson x "$x" "$ok"'(.properties.decisions.type = "string") as $s | [$x[] | {decisions: [.]} | ok($s)]' <<<"$sch" 2>&1)"
   [ "$(jf 7 '.judge | [(.accepted | map([.n, .reason, .cost, .effect])), (.declined | map([.n, .reason, .kind])), (.outside | map([.n, .reason, .effect]))] | tojson')" \
     = '[[[1,"the word is wrong","none","harm"],[4,"the judge gave no line for this finding that could be read",null,null]],[[2,"claim wrong: the line says otherwise","claim wrong"]],[[3,"b.txt is older than the change","harm"]]]' ] \
     || fail "the judge's structured_output (judge-extra: $(cat "$STUB/judge-extra")) was not read as its decision lines: $(jf 7 '.judge | tojson')"
