@@ -164,12 +164,15 @@ t_kepttidyhold() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt ':' k.txt kept
   : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; echo 'a patch' > "$FXWT.patch"; echo 'a base' > "$FXWT.base"
   printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"; mkdir -p "$FXWT.deps" && echo 'F a.txt' > "$FXWT.deps/a.test.sh"
+  # .settings and .claudelast too: an inline comment on block()'s hold line once turned its whole cleanup into comment text.
+  echo '{}' > "$FXWT.settings"; echo '{"id":"s1"}' > "$FXWT.claudelast"
   mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
   st 'select(.step == "blocked") | .reason' | grep -qF "it is left at $FXWT.patch]" \
     || fail "block c7 with no change, a .patch and the kept folder's place taken did not take the hold branch: $(st 'select(.step == "blocked") | .reason')"
   [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] && [ ! -e "$FXWT.deps" ] \
-    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit or .deps beside its worktree: $(ls "$(dirname "$FXWT")")"
+    && [ ! -e "$FXWT.settings" ] && [ ! -e "$FXWT.claudelast" ] \
+    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit, .deps, .settings or .claudelast beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.
