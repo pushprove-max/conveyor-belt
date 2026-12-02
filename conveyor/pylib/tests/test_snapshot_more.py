@@ -67,6 +67,13 @@ BODIES = [
     "## Benefit\nNo live case is known. The gain was not measured.\nBenefit approved: yes",
     "## Benefit\n```\nNo live case is known. The gain was not measured.\n```\n> No live case is known.",
     "## Benefit\nA live case: #12 failed twice. Measured: 40% faster.",
+    # The port read `_` as a word edge or as the apostrophe of `n't` other than the jq does: a name such as
+    # `.metadata_never_index` or `region_t` is no denial, `__never__` emphasis is one, and `region_t` in a `that`
+    # clause is no `n't` either.
+    "## Benefit\nNo live case known. Handling .metadata_never_index prevents data loss.",
+    "## Benefit\nNo live case known. Checking each region_t prevents data loss.",
+    "## Benefit\nNo live case known. This change renames the option __never__ because security checks run.",
+    "## Benefit\nNo live case known. Data loss that region_t sees does not matter.",
     "", None,
 ]
 

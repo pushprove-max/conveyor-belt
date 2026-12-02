@@ -288,6 +288,10 @@ benefitlinecases() {
     # found inside `__not__` or `__never__`, no denial carried into the reason part and the risk released the issue.
     163 held $'Rename the option.\n\nNo live case known. This change renames the option __not__ because security checks run.'
     164 held $'Rename the option.\n\nNo live case known. This change renames the option __never__ because security checks run.'
+    # Bug (review proof inputs): `_` read as a word edge or as the `'` of `n't`, so a name (`.metadata_never_index`, `region_t`) denied the guarded data loss and held the issue (167, 168), and `region_t` in a `that` clause hid its real `does not matter` (169).
+    167 free $'Skip the index.\n\nNo live case known. Handling .metadata_never_index prevents data loss.'
+    168 free $'Check the region.\n\nNo live case known. Checking each region_t prevents data loss.'
+    169 held $'Check the region.\n\nNo live case known. Data loss that region_t sees does not matter.'
     # Bug (review proof inputs): a comma near `but because` decided whether it starts a new claim, so a new claim with
     # no comma in it kept the guarded risk denied (123, and 127 with no comma before `but`), and a denial with
     # `, as designed` after it (124) or a comma before `but` (126) named the denied risk. Only a main clause after the
