@@ -108,6 +108,22 @@ t_turnstale() {
     || fail "a turn that found the code stale after its first start, with no install of the pinned commit (due left empty), did not stop there with status 2: started $(started), picks and due: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
   [ "$(turnend)" = "stale " ] || fail "the turn that stopped on a stale pick did not write one turn line with end stale: ends $(turnend)"
 }
+# Bug (issue 2565): a `serve` from an install (FOLLOW empty) whose code went stale during a turn, with its pinned
+# commit's install there and verified (installed() and machined() say yes), ended the turn as a loop with no install
+# does; the next turn then picked on the same stale code. turndue() sets due to the pin's conveyor.sh, and turnpicked()
+# picks again in the same turn: with cap 3 and #1 in flight, the turn starts #2 and #3. Catches a turnpicked() that
+# retries only for a loop from its checkout (FOLLOW set).
+t_turnstalepin() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 3
+  local pin=0123456789012345678901234567890123456789
+  turnrun 'stale() { [ -e "$T/$CASE/stale" ]; }; FOLLOW=""; enginepin() { printf -v "$1" %s '"$pin"'; }
+    installed() { [ "$1" = '"$pin"' ] && [ "$2" = ro ]; }; machined() { [ "$1" = "$VERSIONS/'"$pin"'/conveyor/conveyor.sh" ]; }
+    eval "$(declare -f turndue | sed "1s/^turndue /realturndue /")"; turndue() { realturndue; echo "due [$due]" >> "$T/$CASE/picks"; }
+    eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
+    turnpick() { local r; echo pick >> "$T/$CASE/picks"; realturnpick; r=$?; : > "$T/$CASE/stale"; return $r; }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] && grep -qx "due \[/.*/$pin/conveyor/conveyor\.sh\]" "$T/$CASE/picks" \
+    || fail "a serve from an install whose code went stale after the turn's first start, with the pinned commit installed and verified, did not start #3 in the same turn on the pin's conveyor.sh: started $(started), picks and due: $(tr '\n' ' ' < "$T/$CASE/picks" 2>&1); $(cat "$T/$CASE/run.out")"
+}
 # Bug (issue 2565): engine code that landed in the checkout of a `serve` loop run from it (FOLLOW) during a turn made
 # the turn's next pick answer stale and end the turn; the next turn then set due and picked on the same stale code
 # anyway, after its start-up (85 to 145 s more for the free slots). The checkout's HEAD moves to a commit that changes
