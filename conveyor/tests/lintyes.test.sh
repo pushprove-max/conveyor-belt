@@ -383,8 +383,10 @@ t_lintyesfastfit() {
     || fail "the fast resolver did not merge the card's .lintrc with main's: exit $RC: $(cat "$T/$CASE/run.out")"
   [ "$(tail -n 1 "$T/$CASE/run.out")" = 'settle: 1' ] && [ "$(st 'select(.card == "c7" and .step == "blocked") | .reason')" = "lint policy: needs Dana's yes: it changes lint policy: .lintrc" ] \
     || fail "the merged policy change did not stop for Dana's yes: $(tail -n 1 "$T/$CASE/run.out"), $(st 'select(.card == "c7") | "\(.step) \(.reason)"' | paste -sd,)"
-  jq -e --arg h "$ph" '(.policy | type) == "string" and .policy != $h' "$ST/kept/c7/c7.body" > /dev/null \
-    || fail "the stop's kept body does not hold the merged diff's hash, apart from the approved $ph: $(cat "$ST/kept/c7/c7.body" 2>&1)"
+  # Bug (review of #1853, F3): the body held no visible yeses, so a yes to this stop for lint policy alone counted as a
+  # yes to a visible change of the retry (vislines()): it keeps the issue's approval lines, none, as its visible yeses.
+  jq -e --arg h "$ph" '(.policy | type) == "string" and .policy != $h and .visiblelines == []' "$ST/kept/c7/c7.body" > /dev/null \
+    || fail "the stop's kept body does not hold the merged diff's hash, apart from the approved $ph, and no visiblelines: $(cat "$ST/kept/c7/c7.body" 2>&1)"
 }
 # Bug (self-heal follow-up): the fast merge's new stop saved the hash at the approved width (ph's), not the width the
 # merged diff needs. The card edits the first of two `# Limits` lines (width 1 tells them apart); main renames that
@@ -540,7 +542,7 @@ t_lintyeskeepbody() {
     echo "{" > "$STUB/bad.body"; from=bad; keepbody "$STUB/c10" "$i"; echo "no json: $(jq -c "del(.body)" "$STUB/c10.body")"
     jq -cn "{body: \"body of 7\"}" > "$STUB/plain.body"; from=plain; keepbody "$STUB/c11" "$i"; echo "no policy: $(jq -c "del(.body)" "$STUB/c11.body")"
     jq -cn "{body: \"body of 7\", policy: \"abc {}\", policyyes: \"0\"}" > "$STUB/str.body"; lintyes "$i" "$STUB/str.body" "abc {}" && echo "string count: covered" || echo "string count: refused"'
-  local want; want=$(printf '%s\n' 'kept: 0 {"policy":"abc {}","policyyes":0,"visibleyes":0}' 'twice: 0 {"policy":"abc {}","policyyes":0,"visibleyes":0}' \
+  local want; want=$(printf '%s\n' 'kept: 0 {"policy":"abc {}","policyyes":0,"visiblelines":[]}' 'twice: 0 {"policy":"abc {}","policyyes":0,"visiblelines":[]}' \
     'other hash: 1' 'none: {}' 'no json: {}' 'no policy: {}' 'string count: refused')
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
     || fail "keepbody() and lintyes() on the kept bodies of a yes to the policy hash 'abc {}' (one approval line on #7) gave, exit $RC:"$'\n'"$(cat "$T/$CASE/run.out")"$'\n'"not:"$'\n'"$want"

@@ -435,7 +435,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # 3 when a batch landed it, 4 when its own tests failed while it waited or it broke a batch's tests (card()'s trc
 # and sec say how), else 0. Each merge here (a clean three-way one, a union one, or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
-settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph
+settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph and vl
   local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp out id mt cf tf ix docs dp onto stk rd rt
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
@@ -624,7 +624,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         { packget lint lp && t=$(lintpolicy "$3" "$(git -C "$3" rev-parse HEAD)" "$lp" "$(pw=${ph:-}; printf '%s' "${pw#* }")"); } || { block "$1" "$2" "$3" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
         if [ -n "$t" ] && [ "${t%%$'\n'*}" != "${ph:-}" ]; then
           { t=$(lintpolicy "$3" "$(git -C "$3" rev-parse HEAD)" "$lp") && [ -n "$t" ]; } || { block "$1" "$2" "$3" "lint: the engine could not read the lint policy files that the change changes, so nothing landed"; return 1; }
-          jq -c --arg p "${t%%$'\n'*}" '{body, policy: $p}' <<<"$6" > "$3.body"
+          # Its body keeps the visible-change yeses as cardready()'s stop does (lintstopbody(), lib/lint.sh): bug: with no count kept, a yes to this stop counted as a yes to a visible change too.
+          lintstopbody "$6" "${t%%$'\n'*}" "${vl:-null}" > "$3.body"
           block "$1" "$2" "$3" "${LINTYES}it changes lint policy: $(tail -n +2 <<<"$t" | jq -Rrs 'split("\n") | map(select(. != "")) | join(", ")')" post; return 1
         fi
       fi
