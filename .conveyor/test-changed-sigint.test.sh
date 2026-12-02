@@ -3,7 +3,8 @@
 # test-changed.sh told to end by a Ctrl-C (INT) or a HUP once its engine case files run exits with that signal's
 # status, as it does before they start: 130 for INT, 129 for HUP. Bug it catches: the trap of eend() (the end of the
 # running case files) ended the run with 143, the TERM status, for INT and HUP too, so a Ctrl-C of
-# `bash .conveyor/test-changed.sh` read as a timeout's TERM.
+# `bash .conveyor/test-changed.sh` read as a timeout's TERM. The run must also have stopped its case file's runner
+# (eend ran), as the default action of the signal gives the same status.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
@@ -54,6 +55,13 @@ sigrun() {
   kill -"$1" "$p"; wait "$p"; rc=$?
   kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
   [ "$rc" = "$2" ] || no "bash .conveyor/test-changed.sh told $1 as its case file ran (stub pid $pid): its exit was $rc ($2 wanted): $(head -c 1000 "$d.out")"
+  # The status alone does not show the trap ran: with INT and HUP at their default, a run with no trap for them ends
+  # by the signal with the same 130 or 129. Bug it catches: eend not run, so the case file's runner (the stub) is left
+  # running once the run has ended.
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -KILL -- "-$p" 2>/dev/null
+    no "bash .conveyor/test-changed.sh told $1 as its case file ran ended ($rc), but its runner stub (pid $pid) still ran: eend did not stop it: $(head -c 1000 "$d.out")"
+  fi
 }
 sigrun INT 130
 sigrun HUP 129
