@@ -8,6 +8,7 @@
 {"outside": "conveyor/pylib/tests/"}
 {"outside": "conveyor/bench/swe_harness.test.py"}
 {"outside": "conveyor/tools/suiteaudit.test.py"}
+{"outside": "conveyor/tools/reporters/conveyor_node_worker.test.mjs"}
 {"area": "core", "tests": "all"}
 {"area": "core", "file": "conveyor/conveyor.sh"}
 {"area": "core", "file": "conveyor/conveyor.slowest"}
@@ -1058,6 +1059,7 @@
 {"area": "setup", "file": "conveyor/tools/reporters/vitest.mjs"}
 {"area": "setup", "file": "conveyor/tools/reporters/jest.cjs"}
 {"area": "setup", "file": "conveyor/tools/reporters/conveyor_pytest.py"}
+{"area": "setup", "file": "conveyor/tools/reporters/conveyor_node_worker.mjs"}
 {"area": "setup", "test": "reserve.test.sh"}
 {"area": "setup", "file": "conveyor/lib/setup.sh"}
 {"area": "setup", "test": "antigravity.test.sh"}
