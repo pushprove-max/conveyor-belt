@@ -95,6 +95,32 @@ t_servicerelrun() {
   service_start; fakeloops
   relrace systemctl "--user daemon-reload" "systemctl --user restart conveyor-machine.service" "$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service"
 }
+# Bug: with a record of the host file mistyped ("engine": "checkuot"), projects() refuses the whole list and the
+# machine leaves that record's loop, and its release suite, running; install-service on a newer pin read the list
+# with its error dropped (relanywhere(), lib/install.sh), found no release run and restarted the service, which ended
+# that suite. A list that does not read now holds the restart: nothing is restarted or rewritten, and it says why.
+t_servicelistbad() {
+  service_start; fakeloops
+  bash "$D/conveyor/conveyor.sh" install "$B" >/dev/null || fail "install of $B failed"
+  "$STUB/fakeloop" "$A"; tune --arg c "$B" '.plugin.commit = $c'
+  local f=$XDG_CONFIG_HOME/systemd/user/conveyor-machine.service out
+  mkdir -p "${f%/*}" && printf 'the file as it was\n' > "$f" && jq -n --arg m "$T/$CASE/beta" '{records: [{repo: "beta", main: $m, engine: "checkuot"}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file with a mistyped record was not written"
+  out=$(cd "$R" && bash "$SRC/conveyor.sh" install-service 2>&1) && fail "install-service exited 0 with the host file's records not read: $out"
+  ! grep -qs "conveyor-machine" "$STUB/svc" && [ "$(cat "$f")" = "the file as it was" ] \
+    && grep -qF "the records of $XDG_CONFIG_HOME/conveyor/host.json do not read, so a release run of one of their projects may be under way" <<<"$out" \
+    || fail "install-service (cd $R; conveyor.sh install-service, a host record's engine \"checkuot\") restarted or rewrote the machine's service while the project list did not read, or did not say why: $out $(cat "$STUB/svc" 2>&1) $(cat "$f")"
+  # The other two restarts that read relanywhere(), called as setup and take call them on an old service and Board
+  # (servedhere() and boardold() faked, as they cannot read this list): servicerenew's install-service refuses as
+  # above, and boardrenew holds the Board's restart; each says why.
+  fx_in "servedhere() { :; }; machinecommit() { echo $A; }; boardold() { printf '1\t%s\t%s\n' $A $B; }
+    board() { echo board >> \"\$STUB/svc\"; }; servicerenew; echo \"servicerenew \$?\"; boardrenew; echo \"boardrenew \$?\""
+  out=$(cat "$T/$CASE/run.out")
+  ! grep -qs -e board -e conveyor-machine "$STUB/svc" && grep -qx "servicerenew [1-9]" <<<"$out" && grep -qx "boardrenew 0" <<<"$out" \
+    && grep -qF "the records of $XDG_CONFIG_HOME/conveyor/host.json do not read, so a release run of one of their projects may be under way" <<<"$out" \
+    && grep -qF "the Board runs Conveyor commit $A, older than this project's $B, but a restart could end a release run of a project of $XDG_CONFIG_HOME/conveyor/host.json, whose records do not read" <<<"$out" \
+    || fail "servicerenew or boardrenew, with a host record's engine \"checkuot\", restarted the service or the Board, or did not say why: $out $(cat "$STUB/svc" 2>&1)"
+}
 # The same on macOS: the agent is booted out and bootstrapped under the lock.
 t_servicerelrunmac() {
   service_start; fakeloops; macpath

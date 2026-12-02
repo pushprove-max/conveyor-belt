@@ -722,16 +722,16 @@ servicecheck() { # <commit>
 # cards folder: this one's CARDS; another record's (projects(), lib/machine.sh) as its own commands find it, by the
 # name its state folder keeps); fails when none is. The machine's service and the Board serve every record, so a
 # restart of either ends the run of any project, not only of this one. A record whose cards folder has no name kept
-# made no folder, so no lock.
+# made no folder, so no lock. Fails with 2 when the records do not read (projects() says why): a run may be on.
 relanywhere() {
-  local r m me st k
+  local r m me st k recs
   relunder && { echo "$REPO"; return 0; }
-  me=$(cd "$MAIN" 2>/dev/null && pwd -P) || me=$MAIN
+  recs=$(projects) || return 2; me=$(cd "$MAIN" 2>/dev/null && pwd -P) || me=$MAIN
   while IFS=$'\t' read -r r m _; do
-    [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] || continue
+    [ -n "$r" ] && [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] || continue
     st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) && k=$(keptcards "$st/cards-folder") || continue
     CARDS=$(dirname "$m")/$k relunder && { echo "$r"; return 0; }
-  done < <(projects 2>/dev/null)
+  done <<<"$recs"
   return 1
 }
 # Whether the machine's Conveyor serves this project: a record of the host file names its main checkout.
@@ -782,7 +782,7 @@ boardold() {
 # A Board that runs older Conveyor than the project's (boardold), with its feed, started again on the project's
 # install: board() rewrites its service and restarts it, and an old loop still running after that (one no service
 # runs, started by hand) is stopped. Run by setup, install-service and take. Nothing when no Board is old. Not while
-# a release run of any project of the machine is under way (relanywhere()): a run started from the Board ends with
+# a release run of any project of the machine is under way, or may be (relanywhere()): a run started from the Board ends with
 # its service; it says what to run once the run ends.
 boardrenew() {
   local old pid c p r
@@ -791,7 +791,7 @@ boardrenew() {
   if r=$(relanywhere); then
     echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a release run of $r is under way and a restart would end it: once it ends, run conveyor.sh board in $MAIN to start it on $p" >&2
     return 0
-  fi
+  elif [ $? = 2 ]; then echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p, but a restart could end a release run of a project of $HOST, whose records do not read: correct them, then run conveyor.sh board in $MAIN to start it on $p" >&2; return 0; fi
   echo "conveyor: the Board runs Conveyor commit $c, older than this project's $p: starting it again on $p"
   CALLED=$MAIN board </dev/null || { echo "conveyor: the Board could not be started again on $p: run conveyor.sh board in the project's checkout" >&2; return 1; }
   while IFS=$'\t' read -r pid c _; do

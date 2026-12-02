@@ -384,7 +384,8 @@ restartbusy() {
 }
 # <command...>: install-service's write and restart of the machine's service on a newer commit (installservice(),
 # lib/install.sh), run under the machine's lock (mlocked()), or fails with 2 when a release run of any project it serves is under way
-# (relanywhere(), lib/install.sh): the restart would end the run's suite. What must stay true: no restart ends a
+# (relanywhere(), lib/install.sh), or when the host file's records do not read, so such a run cannot be ruled out:
+# the restart would end the run's suite. What must stay true: no restart ends a
 # release run. The other writer is a loop's relfixes() (lib/fulltest.sh), which marks and starts a run in one hold of
 # the same lock, also while the machine is paused, as for an upgrade (docs/setup.md, Run): so a run is seen here, or
 # starts only after the restart. A loop on an older pin marks a run with no hold of that lock: a mark the restart left
@@ -393,6 +394,9 @@ servicego() {
   local r
   if r=$(relanywhere); then
     echo "conveyor: a release run of $r is under way and a restart of the machine's Conveyor would end it: once it ends, run conveyor.sh install-service in $MAIN again" >&2
+    return 2
+  elif [ $? = 2 ]; then
+    echo "conveyor: the records of $HOST do not read, so a release run of one of their projects may be under way, and a restart of the machine's Conveyor would end it: correct them, then run conveyor.sh install-service in $MAIN again" >&2
     return 2
   fi
   "$@"; r=$?; relrelost # a loop on an older pin marks with no hold of this lock: its mark the restart left
