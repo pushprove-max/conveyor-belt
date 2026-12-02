@@ -13,7 +13,8 @@ SIGTERM or SIGINT; the socket file is removed then. A path it is given (the fold
 module checks with mine()) must be absolute, and not under /dev or /proc: it has not the caller's working folder or
 files.
 
-Modules (MODULES): state, the state database (pylib/state.py: see its usage). A module is added with one call of
+Modules (MODULES): state, the state database (pylib/state.py: see its usage); control, the control record's core
+actions (pylib/control/: see its usage), which reads no stdin. A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
 call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
 """
@@ -217,6 +218,15 @@ def staterun(folder, args):
 
 # Only append and rewrite read stdin: another call answers without waiting for its end.
 register("state", staterun, lambda args: args[:1] in (["append"], ["rewrite"]), statesetup)
+
+
+def controlrun(folder, args):
+    """The exit of the control module (pylib/control/) on args: each path it is given is checked with mine()."""
+    from . import control
+    return control.run(folder, args, mine)
+
+
+register("control", controlrun)
 
 
 if __name__ == "__main__":

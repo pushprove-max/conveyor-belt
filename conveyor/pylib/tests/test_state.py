@@ -263,10 +263,10 @@ class Daemon(Folder):
         it serves, and writes nothing. Only the 'M' frame is sent: a socket closed with frames left unread is reset,
         and its answer lost."""
         daemon.start()
-        for name in (b"control", b""):
+        for name in (b"routes", b""):
             rc, out, err = self.rpc((b"M", name))
             self.assertEqual((rc, out), (2, ""), f"module {name!r}: {err}")
-            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: state", err)
+            self.assertIn(f"the daemon serves no module {name.decode()!r}, only: control state", err)
         self.assertEqual(os.listdir(self.folder), [])
 
     def test_serves_a_module_a_later_card_registers(self):

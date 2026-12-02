@@ -96,6 +96,35 @@ sys.stdout.write(repr(b))' "$d/sock" > "$d/order.out" 2>&1
   return 0
 }
 
+# control() (lib/control.sh) of a core action, its record in the folder $3 (the builtins' loader $1, the engine
+# folder $2), with its reads of GitHub and its side effects stubbed: once as CONVEYOR_STDB_SOCK has it, once with
+# CONVEYOR_STDB_DIRECT=1. Each python3 started is logged to $3.calls.
+# shellcheck disable=SC2016 # the script is run by bash -c, with its own args
+STDBD_CONTROL='. "$1"; [ "$(type -t stdb_rpc)" = builtin ] || exit 99
+  HERE=$2 CODE=$2 STATE=$3/cards.jsonl CONTROL=$3/control.json HOLDLOG=$3/holds-dropped.jsonl
+  eval "$(sed -n "/^PYMOD=/,/^import runpy/p" "$2/lib/records.sh")"; eval "$(grep "^CAP0=" "$2/lib/paths.sh")"
+  . "$2/lib/control.sh" || exit 98
+  names() { :; }; openissues() { echo "[]"; }; endedrecs() { :; }; turncards() { :; }; movedlocked() { :; }; blockclear() { :; }
+  wakeloop() { :; }; signinback() { :; }; splitunnote() { :; }; stdb() { :; }
+  CALLS=$3.calls; python3() { echo "python3 $*" >> "$CALLS"; command python3 "$@"; }
+  control guard 40 > /dev/null; echo "daemon=$? guard=$(jq .guard "$CONTROL") started=$(cat "$CALLS" 2> /dev/null | grep -c pylib.control)"
+  CONVEYOR_STDB_DIRECT=1 control guard 41 > /dev/null; echo "direct=$? guard=$(jq .guard "$CONTROL") started=$(grep -c pylib.control "$CALLS")"'
+
+# Bugs caught: control() starts a python3 for a core action (control guard) while CONVEYOR_STDB_SOCK names a live
+# daemon, in place of asking that daemon's module control through stdb_rpc -m; or asks the daemon with
+# CONVEYOR_STDB_DIRECT set; or the daemon's change is not the one written to control.json.
+t_stdbdaemonctl() {
+  shaccel_host || return 0
+  local d=$T/$CASE pid out
+  mkdir -p "$d/s" && mkfifo "$d/ready" || fail "the fixture could not be made"
+  PYTHONPATH="$SRC" python3 -S -m pylib.state --daemon "$d/sock" > "$d/ready" 2> "$d/daemon.err" & pid=$!
+  read -r out < "$d/ready"; [ "$out" = ready ] || { kill "$pid"; fail "the daemon did not start: $(cat "$d/daemon.err")"; }
+  out=$(shaccel_env XDG_CACHE_HOME="$T/shaccel-cache" CONVEYOR_STDB_SOCK="$d/sock" bash -c "$STDBD_CONTROL" _ "$SRC/tools/sh-accel/load.sh" "$SRC" "$d/s" 2>&1)
+  kill "$pid"; wait "$pid" 2> /dev/null
+  [ "$out" = $'daemon=0 guard=40 started=0\ndirect=0 guard=41 started=1' ] \
+    || fail "control guard 40 with CONVEYOR_STDB_SOCK set to a live daemon, then control guard 41 with CONVEYOR_STDB_DIRECT=1: not 40 written by the daemon with no python3 started, then 41 by one python3: $out; $(cat "$d/s.calls" 2> /dev/null | head -c 300); $(head -c 300 "$d/daemon.err")"
+}
+
 # Bugs caught: the daemon's databases in memory grow past 32 state folders (a long run serves a new folder for each
 # test case), drop the folder used most lately instead of the one used least lately, or drop one a request is using.
 t_stdbdaemonlru() {

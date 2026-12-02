@@ -1464,7 +1464,7 @@ setupkept() { # <c>
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz top=0 p='' open='' lw=() rl=()
+  local c a=${1:-} f=. new x o ag es bx sz by vr=0 top=0 p='' open='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
@@ -1819,18 +1819,12 @@ control() { # [action [arguments]]
       fi ;;
     *) bad; return ;;
   esac
-  new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" --argjson c0 "$CAP0" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
-  # A rules command that names a test rule is checked whole, so `testskip=on` onto a pair an older engine saved is
-  # refused too; any other command passes that pair (testrulesbad() with the record as read).
-  o=$c; [ "$a" != rules ] || for x; do [[ ! $x =~ ^(teststep|teststeponly|testskip)= ]] || o=''; done
-  x=$(testrulesbad "$new" "$o"); [ -z "$x" ] || { echo "conveyor: control $a: $x; nothing changed" >&2; return 2; }
-  # The span a Queue of the hooks closed (none of a collaborator's: ownstart, lib/paths.sh), and the issues opened
-  # since the mark it or `filing off` clears.
-  [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s
-    | ([$o[] | select(ownstart($ow) and .number > $s.from and .number <= $s.to or ($c.filing != null and .number > $c.filing)) | .number] - .startSeen) as $h
-    | .held = (.held + $h | unique) | .startSeen = (.startSeen + $h | unique)' <<<"$new") && [ -n "$new" ]; } || return 1
   # A hold this drops is logged as the release's (holdlog), now's too: CONVEYOR_RELEASEBY's, else the owner's.
-  ctlput "$c" "$new" "$([[ $a =~ ^(release|now)$ ]] && echo "${CONVEYOR_RELEASEBY:-owner}" || echo "control $a")" || return 1
+  by=$([[ $a =~ ^(release|now)$ ]] && echo "${CONVEYOR_RELEASEBY:-owner}" || echo "control $a")
+  # vr: 3 when CONVEYOR_PY_VERIFY found the two writers differ after ctljq() wrote: the action ends, then exits 1.
+  if [[ $a =~ $CTLPY ]]; then new=$(ctlboth "$by" "$@") || { vr=$?; [ "$vr" = 3 ] || return "$vr"; }; else new=$(ctljq "$by" "$@") || return; fi
+  # On disk, changed or not, as ctlput() syncs it (CTLSYNC).
+  [ -z "${CTLSYNC:-}" ] || ! [[ $a =~ $CTLPY ]] || ctlsync || return 1
   # A hold of a slice that a withdrawal held is no longer the withdrawal's (splitunnote()), but the withdrawal's own
   # (CONVEYOR_HOLDBY=withdrawal: splitfence(), lib/grow.sh), nor unblock's before its retry is taken
   # (CONVEYOR_HOLDBY=unblock: commands/unblock.sh takes the note away then). Bugs: an owner's hold of such a slice was
@@ -1857,6 +1851,68 @@ control() { # [action [arguments]]
   # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
   [ "$a" != resume ] || signinback
   printf '%s\n' "$new"
+  [ "$vr" != 3 ] || return 1
+}
+# control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its
+# test rules, the span and issues of open added, and written (ctlput(), its dropped holds logged as <by>'s). Prints the
+# record as it now stands. It reads control()'s locals (a, c, f, p, top, open).
+ctljq() { # <by> [args]
+  local new o x by=$1; shift
+  new=$(jq -c --arg a "$a" --arg p "$p" --argjson n "$top" --argjson c0 "$CAP0" "\$ARGS.positional as \$v | $f" --args "$@" <<<"$c") && [ -n "$new" ] || return 1
+  # A rules command that names a test rule is checked whole, so `testskip=on` onto a pair an older engine saved is
+  # refused too; any other command passes that pair (testrulesbad() with the record as read).
+  o=$c; [ "$a" != rules ] || for x; do [[ ! $x =~ ^(teststep|teststeponly|testskip)= ]] || o=''; done
+  x=$(testrulesbad "$new" "$o"); [ -z "$x" ] || { echo "conveyor: control $a: $x; nothing changed" >&2; return 2; }
+  # The span a Queue of the hooks closed (none of a collaborator's: ownstart, lib/paths.sh), and the issues opened
+  # since the mark it or `filing off` clears.
+  [ -z "$open" ] || { new=$(jq -c --argjson o "$open" --argjson c "$c" --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'(if $c.start != .start then .startHeld[-1] else {from: 0, to: 0} end) as $s
+    | ([$o[] | select(ownstart($ow) and .number > $s.from and .number <= $s.to or ($c.filing != null and .number > $c.filing)) | .number] - .startSeen) as $h
+    | .held = (.held + $h | unique) | .startSeen = (.startSeen + $h | unique)' <<<"$new") && [ -n "$new" ]; } || return 1
+  ctlput "$c" "$new" "$by" || return 1
+  printf '%s\n' "$new"
+}
+# The actions control() has pylib.control make (pylib/control/, part 1 of its port to Python): it reads and checks the
+# record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
+# control() makes (ctlsync()).
+CTLPY='^(pause|resume|stop|cap|guard|hold|release|now|order|unpin|rules)$'
+# pylib.control's write of control()'s action to <file> (CONTROL, or a copy of it), each hold it drops logged to
+# <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
+# release or now, the area prefix for rules) and o (now's open issues, nowrefuse()).
+# With CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that
+# socket (its module control, pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own.
+# Else it runs the package by its __main__ (python3 -m pylib.control runs the same), as the release closure
+# (tools/closure.sh) follows a module run by name to its file.
+ctlpy() { # <file> <hold log> <by> [args]
+  local k=() run=(python3 -S -c "$PYMOD" pylib.control.__main__)
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m control "$CONVEYOR_STDB_SOCK")
+  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;; esac
+  PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" apply "$1" "$CODE/lib/control-defaults.json" \
+    cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
+    holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
+    -- "$a" "${@:4}" < /dev/null
+}
+# control()'s write of a CTLPY action (ctlpy()). With CONVEYOR_PY_VERIFY set, both make it, on one clock (CONVEYOR_NOW,
+# else this second): pylib.control on a copy of the record (its holds logged in the copy's folder), then ctljq() on
+# the record. Their exit codes, the bytes they print and the files they leave must be the same; else stderr says how
+# they differ. Prints ctljq()'s record and exits with its code; 3 when they differ and ctljq() wrote (its write stands,
+# and control() ends its action, then exits 1), 1 when they differ and ctljq() did not.
+ctlboth() { # <by> [args]
+  local d n rc j jrc w=''
+  [ -n "${CONVEYOR_PY_VERIFY:-}" ] || { ctlpy "$CONTROL" "$HOLDLOG" "$@"; return; }
+  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS}
+  d=$(mktemp -d) || return 1
+  [ ! -e "$CONTROL" ] || cp -p "$CONTROL" "$d/control.json" || { rm -rf "$d"; return 1; }
+  # Each with a last "." that the substitution keeps, so a last newline is compared too.
+  n=$(ctlpy "$d/control.json" "$d/holds" "$@" 2>/dev/null; r=$?; echo .; exit "$r"); rc=$?
+  j=$(ctljq "$@"; r=$?; echo .; exit "$r"); jrc=$?
+  [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
+  [ "$n" = "$j" ] || w+="${w:+; }it printed ${n:0:300}, not ${j:0:300}"
+  { [ ! -e "$CONTROL" ] && [ ! -e "$d/control.json" ]; } || cmp -s "$CONTROL" "$d/control.json" \
+    || w+="${w:+; }its control.json is $(head -c 300 "$d/control.json" 2>&1), not $(head -c 300 "$CONTROL" 2>&1)"
+  rm -rf "$d"
+  printf '%s' "${j%.}"
+  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's control $a is not lib/control.sh's: $w" >&2; [ "$jrc" = 0 ] && return 3; return 1; }
+  return "$jrc"
 }
 # The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
@@ -1959,7 +2015,8 @@ depends() ( # <issue> <add|remove> <issue>...
 # With CTLSYNC set (a split's hold of its umbrella: splitcheck(), lib/slices.sh, and revive(), lib/run.sh), the record
 # is on disk (state.py sync) before it returns, changed or not: a hold an earlier write left unsynced is synced too; one
 # that cannot be synced fails (1). Bug: the split line was on disk and the hold not, so a power cut could lose the hold,
-# and the pick built the umbrella whole beside its slices.
+# and the pick built the umbrella whole beside its slices. control() syncs a CTLPY action's write (that hold's too) the
+# same way, after pylib.control writes it.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
   local d
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }

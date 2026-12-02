@@ -1,0 +1,338 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The control record's read and write, as lib/control.sh's ctlread(), ctlcheck() and ctlput() make them, byte for
+byte: the record read is the defaults' keys under the file's (jq's `*`), each field of its type (load_control(),
+pylib/controlrecord.py, read from pylib/schema.py) and checked whole (unwhole(), checks.py), and printed as jq -c
+prints it (dump()); a record changed is written whole beside the file and moved into place, and each hold it drops
+gets a line in the hold log. A record with no file, or an empty one, is the defaults.
+
+The reader is an allowlist. A number is kept when it is at most 2^53 either way, and either has at most 15
+significant digits or is a value a double holds exactly (a smaller one but 0 is not kept). Such a number written with
+a fraction or an exponent, or -0, is kept with its text as jq writes it back (Num: 50.0, 5E+1); with those bounds, jq's
+tests of it and Python's agree. A record that holds any other number is refused, with the place of that number named.
+Text that is not UTF-8, a lone surrogate, and anything ctlcheck() refuses, are refused too.
+
+The write runs under the caller's records' lock (locked(), lib/records.sh), as ctlput() does: it takes no lock of its
+own, since a second flock of that file from the same caller would wait for ever. ctlput()'s sync (CTLSYNC) stays the
+caller's (ctlsync(), lib/control.sh).
+"""
+import json
+import math
+import os
+import re
+import time
+from decimal import Decimal
+
+from ..schema import SchemaError, load_control
+from .checks import isnum, unwhole
+
+# The most a number of the record may be, either way: past it jq compares two numbers as the same double.
+BIG = 2**53
+# The most significant digits of a number a double does not hold exactly (DBL_DIG): two such numbers, and such a
+# number and a whole one, compare as doubles as they do as decimals. The least such a number but 0 may be.
+DIGITS = 15
+LEAST = Decimal("1e-300")
+
+
+class Refused(Exception):
+    """A record or an action this module does not take: the line for stderr, and the exit (1: a record that does not
+    read or cannot be written; 2: a bad action or argument, which changes nothing)."""
+
+    def __init__(self, msg, code=1):
+        super().__init__(msg)
+        self.code = code
+
+
+class Odd:
+    """A number of a shape the reader does not keep (see the module's usage), with its text as written."""
+
+    def __init__(self, text):
+        self.text = text
+
+
+class Num(float):
+    """A number written with a fraction or an exponent, or -0, kept (number()): its value, and its text as jq 1.7 and
+    later write it back while it is not changed (decNumber's, which Decimal's str is: 50.0, 5E+1, 1.00 for 100e-2)."""
+    text: str
+
+    def __new__(cls, d):
+        n = super().__new__(cls, float(d))
+        n.text = str(d)
+        return n
+
+    def __repr__(self):
+        return self.text
+
+    __str__ = __repr__
+
+
+def number(text):
+    """A JSON number as this reader keeps it (the module's usage): an int when it is written as one, else a Num; Odd
+    for any other."""
+    if re.fullmatch("-?[0-9]+", text) and text != "-0":
+        return int(text) if abs(int(text)) <= BIG else Odd(text)
+    d = Decimal(text)
+    exact = d == 0 or (abs(d) >= LEAST and (len(d.normalize().as_tuple().digits) <= DIGITS or Decimal(float(d)) == d))
+    return Num(d) if abs(d) <= BIG and exact else Odd(text)
+
+
+def where(path):
+    """A place in the record as jq names it: .rules.P1, .held[2]; . for the record."""
+    return "".join(f"[{p}]" if isinstance(p, int) else f".{p}" for p in path) or "."
+
+
+def plain(v, path=()):
+    """v, or Refused naming the first place in it that holds an Odd number or a string with a lone surrogate."""
+    if isinstance(v, Odd):
+        raise Refused(f"{where(path)} is {v.text}: this reader keeps a number only of at most 2^53 either way, with at most "
+                      f"{DIGITS} significant digits or a value a double holds exactly")
+    if isinstance(v, str):
+        try:
+            v.encode("utf-8")
+        except UnicodeEncodeError as e:
+            raise Refused(f"{where(path)} holds a lone surrogate, which is not text") from e
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            plain(k, path)
+            plain(x, (*path, k))
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            plain(x, (*path, i))
+    return v
+
+
+def load(text):
+    """The JSON value of text, read as plain() keeps it; Refused when it is not one whole JSON value."""
+    try:
+        v = json.loads(text, parse_int=number, parse_float=number, parse_constant=Odd)
+    except ValueError as e:
+        raise Refused(f"it is not one JSON value: {e}") from e
+    return plain(v)
+
+
+def dump(v):
+    """v as jq -c prints it: compact, the keys in their order, text as UTF-8, DEL written as \\u007f as jq writes it, a
+    Num as its text, and a double worked out here (nowAsked + 1) as jq prints one: whole, with no fraction."""
+    if isinstance(v, dict):
+        return "{" + ",".join(f"{dump(k)}:{dump(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, list):
+        return "[" + ",".join(dump(x) for x in v) + "]"
+    if isinstance(v, Num):
+        return v.text
+    if type(v) is float:
+        return str(int(v)) if v.is_integer() and abs(v) <= BIG else repr(v)
+    return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def merge(a, b):
+    """jq's a * b: b's keys over a's, a value that is an object in both merged the same way, a's keys first."""
+    out = dict(a)
+    for k, v in b.items():
+        out[k] = merge(out[k], v) if isinstance(out.get(k), dict) and isinstance(v, dict) else v
+    return out
+
+
+def readfile(path):
+    """The bytes of the file at path; b"" when it is not there."""
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except FileNotFoundError:
+        return b""
+
+
+def defaults(path):
+    """The defaults (control-defaults.json), which ctlread() reads as CTL0."""
+    try:
+        d = load(readfile(path).decode("utf-8"))
+    except (OSError, UnicodeDecodeError, Refused) as e:
+        raise Refused(f"conveyor: the control record's defaults, {path}, cannot be read: {e}") from e
+    if not isinstance(d, dict):
+        raise Refused(f"conveyor: the control record's defaults, {path}, are not a JSON object")
+    return d
+
+
+def read(path, d, facts):
+    """(the record at path as ctlread() reads it, the held list of the file's own text, which ctlput() counts the holds
+    it drops from), d the defaults; Refused naming what does not read. facts: the engine's (checks.py)."""
+    try:
+        raw = readfile(path)
+    except OSError as e:
+        raise Refused(f"conveyor: {path} cannot be read: {e}") from e
+    if not raw:
+        return d, []
+    try:
+        r = load(raw.decode("utf-8"))
+        if not isinstance(r, dict):
+            raise Refused("it is not a JSON object")
+        c = merge(d, r)
+        load_control(c)
+        why = unwhole(c, facts)
+        if why:
+            raise Refused(why)
+    except SchemaError as e:
+        raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: {e}") from e
+    except UnicodeDecodeError as e:
+        raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: it is not UTF-8: {e}") from e
+    except Refused as e:
+        raise Refused(f"conveyor: {path} is not a whole control record; nothing is picked while it stands: {e}") from e
+    return c, r.get("held") or []
+
+
+def clock(raw):
+    """Now as jq's todate writes it: the whole seconds of raw (CONVEYOR_NOW) when it is a number, else of the time."""
+    t = float(raw) if re.fullmatch(r"-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?", raw or "") else time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(math.floor(t)))
+
+
+def holdlog(path, dropped, by, at, err):
+    """holdlog(), lib/control.sh: a line {at, issue, by} in the hold log at path for each issue in dropped. One that
+    cannot be written is said on err; the record is written already, so it does not fail."""
+    try:
+        with open(path, "ab") as f:
+            f.write("".join(dump({"at": at, "issue": n, "by": by}) + "\n" for n in dropped).encode("utf-8"))
+    except OSError:
+        holds = ", ".join(f"#{n}" for n in dropped)
+        print(f"conveyor: cannot write {path}; the hold of {holds} was dropped by {by} with no line there", file=err)
+
+
+def write(path, old, rec, held, log, err):
+    """ctlput(), lib/control.sh, but its sync: the record rec at path, printed by dump(), unless that is old, the
+    record as read (dump()). held: the file's own held list (read()); each issue of it rec does not hold is logged
+    (holdlog()), log being (its path, by, at). Returns the record printed; Refused when it cannot be written, and the
+    record is then unchanged."""
+    new = dump(rec)
+    if new == old:
+        return new
+    keep = rec.get("held") or []
+    dropped = [n for n in held if isnum(n) and n not in keep]
+    try:
+        with open(path + ".new", "wb") as f:
+            f.write(new.encode("utf-8") + b"\n")
+        os.replace(path + ".new", path)
+    except OSError as e:
+        raise Refused(f"conveyor: cannot write {path}; the control record is unchanged") from e
+    if dropped:
+        holdlog(log[0], dropped, log[1], log[2], err)
+    return new
+
+
+# The actions: each one changes the record c as control() does, given its name a, its args and the caller's options o
+# (pylib/control/__init__.py), or is Refused with 2 and changes nothing.
+ISSUE = re.compile("[1-9][0-9]{0,8}")
+PERCENT = re.compile("100|[1-9][0-9]?|off")
+
+
+def bad(a, args):
+    raise Refused(f"conveyor: control {a} {' '.join(args)}: not an action with arguments it takes (conveyor.sh control "
+                  "shows them); nothing changed", 2)
+
+
+def issues(a, args):
+    """args as issue numbers; Refused when there are none, or one is not an issue number."""
+    if not args or not all(ISSUE.fullmatch(x) for x in args):
+        bad(a, args)
+    return [int(x) for x in args]
+
+
+def mode(c, a, args, o):
+    """pause, resume or stop; a resume clears the sign-in pause too."""
+    if args:
+        bad(a, args)
+    c["mode"] = {"pause": "pause", "resume": "run", "stop": "stop"}[a]
+    if a == "resume":
+        c["signin"] = None
+
+
+def cap(c, a, args, o):
+    """cap <1-100|off> [keep]: a lower cap drops the lanes past it; with keep, a cap that would drop a lane with kinds
+    is refused."""
+    if len(args) not in (1, 2) or args[1:] not in ([], ["keep"]) or not PERCENT.fullmatch(args[0]):
+        bad(a, args)
+    n = o["cap0"] if args[0] == "off" else int(args[0])
+    cut = [f"Card {i + 1}" for i, lane in enumerate(c.get("lanes") or []) if i >= n and lane]
+    if args[1:] and cut:
+        raise Refused(f"conveyor: control cap {args[0]} keep: it would cut the kinds of {', '.join(cut)} (control lanes); nothing changed", 2)
+    c["cap"] = None if args[0] == "off" else n
+    if c.get("lanes") is not None:
+        c["lanes"] = c["lanes"][:n]
+
+
+def guard(c, a, args, o):
+    if len(args) != 1 or not PERCENT.fullmatch(args[0]):
+        bad(a, args)
+    c["guard"] = None if args[0] == "off" else int(args[0])
+
+
+def hold(c, a, args, o):
+    """The issues held; their entries of released go."""
+    c["held"] = sorted({*c["held"], *issues(a, args)})
+    c["released"] = {k: x for k, x in c["released"].items() if k not in args}
+
+
+def dated(c, v, o):
+    """The owner's release: each issue of v the record holds (each of v when o's unlabeled is set) dated in released,
+    with the sum of its body (o's sums, relsums()) when it has one."""
+    if o.get("sums") is None:
+        raise Refused("conveyor: control release: the owner's release needs the sums of the bodies it dates (sums=); nothing changed", 2)
+    t = clock(o.get("clock"))
+    add = {}
+    for n in v:
+        if n in c["held"] or o.get("unlabeled"):
+            s = o["sums"].get(str(n))
+            add[str(n)] = t if s is None else {"at": t, "sum": s}
+    c["released"] = {**c["released"], **add}
+
+
+def nowlist(c, v, o):
+    """control now: the issue joins now, which keeps only its open issues (o's open), asked once more."""
+    if o.get("open") is None:
+        raise Refused("conveyor: control now needs the open issues (open=); nothing changed", 2)
+    c["now"] = sorted({*(x for x in c["now"] if x in o["open"]), *v})
+    c["nowAsked"] = (c.get("nowAsked") or 0) + 1
+    at = {k: x for k, x in (c.get("nowAt") or {}).items() if int(k) in c["now"]}
+    c["nowAt"] = {**at, **{str(n): c["nowAsked"] for n in v}}
+
+
+def release(c, a, args, o):
+    """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen."""
+    v = issues(a, args)
+    if a == "now" and len(v) != 1:
+        bad(a, args)
+    if not o.get("releaseby"):
+        dated(c, v, o)
+    c["held"] = [x for x in c["held"] if x not in v]
+    c["startSeen"] = sorted({*c["startSeen"], *v})
+    if a == "now":
+        nowlist(c, v, o)
+
+
+def was(c, text):
+    """order --was <pins>: Refused unless the record's order is the JSON list of pins text (each a string)."""
+    try:
+        w = json.loads(text)
+    except ValueError:
+        w = None
+    if type(w) is not list or not all(type(x) is str for x in w):
+        raise Refused(f'conveyor: control order --was: "{text}" is not a JSON list of pins; nothing changed', 2)
+    if [x if type(x) is str else str(x) for x in c["order"]] != w:
+        raise Refused("conveyor: control order: the pins changed since this order was worked out; nothing changed", 2)
+
+
+def order(c, a, args, o):
+    """order [--was <pins>] <issue | card id>...: the whole order, each once; unpin <issue | card id>...: those out."""
+    if a == "order" and args[:1] == ["--was"]:
+        if len(args) < 3:
+            bad(a, args)
+        was(c, args[1])
+        args = args[2:]
+    if not args:
+        bad(a, args)
+    pins = []
+    for x in args:
+        if not ISSUE.fullmatch(x) and ("\n" in x or not re.search(o["cardidre"], x)):
+            raise Refused(f'conveyor: control {a}: "{x}" is not an issue number or a card id; nothing changed', 2)
+        pins.append(int(x) if ISSUE.fullmatch(x) else x)
+    if a == "unpin":
+        c["order"] = [x for x in c["order"] if x not in pins]
+    else:
+        c["order"] = [x for i, x in enumerate(pins) if x not in pins[:i]]
