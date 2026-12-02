@@ -216,6 +216,15 @@ adds an issue, it removes the closed issues from `now`. The Board's **Start now*
 open issue and that `control force` did not send past it. The Board shows a refusal's message, and says when Pause all
 projects, a paused loop or project or the daily dollar limit stops the pick.
 
+`conveyor.sh control now <card id>` adds a card with no GitHub issue (a review follow-up, a split part) to `now` by its
+card id, as `control release <card id>` names it. It releases a held card and wakes the loop. The next pick starts the
+card before the pinned cards and the queue order, beyond the cap when all slots are full. A card id takes one of the 3
+places in `now`, and the record and the snapshot's `control.now` show it by its id. It leaves `now` when its card is
+picked, when you shut it, or when it leaves the queue. `control now` refuses (exit 2), and changes nothing, a card id
+that names no waiting card, a card already picked (running or ended), a card that waits on an open issue or on a card
+in its `Depends on:` lines, and a card that a rule keeps out (a label set to never build, or the rule followups off for
+a review follow-up). The message says which.
+
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files linked to the
 landings since the last push run before a push (`pushCheck` in the record). A record that does not set it, as a new
 one does not, takes the pack's `push.check` (on by default). Off, a push runs no test first, unless the rule Push

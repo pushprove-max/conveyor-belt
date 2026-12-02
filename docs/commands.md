@@ -37,6 +37,13 @@
   your yes. It also refuses a fourth open issue while 3 open issues are in `now`. A refusal changes nothing, and its
   message says why. On the Board, **Start now** on a card of Held or Queue sends `control now` for that issue after a
   second click ([Held issues and dependencies](board.md#held-issues-and-dependencies)).
+- `conveyor.sh control now <card id>` does the same for a card with no GitHub issue, such as a review follow-up. Name
+  the card as `control release <card id>` does. It releases a held card, adds the card id to `now` and wakes the loop.
+  The next pick starts the card before the pinned cards and the queue order, beyond the cap when all slots are full. A
+  card id takes one of the 3 places in `now`. It leaves `now` when its card is picked, when you shut it, or when it
+  leaves the queue. `control now` refuses a card id that names no waiting card, a card already picked (running or
+  ended), a card that waits on an open issue or on a card in its `Depends on:` lines, and a card that a rule keeps out.
+  A refusal changes nothing, and its message says why.
 - A `Depends on: #N` line in an issue's body (several numbers, comma separated) makes the issue wait while #N is open,
   and while a follow-up filed from #N is open. When the card of #N (or of a follow-up) lands, #N (or that follow-up) stops
   holding the issue, also with push off: the issue is built on top of the landed change. Any other open issue it waits

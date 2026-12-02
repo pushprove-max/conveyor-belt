@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The control record, whole: the file's keys over CTL0's, so a record written before a key existed still reads.
-# mode is run, pause or stop; cap and guard are a number or null; held is issue numbers, order issue numbers and card ids (a card id is a string, CARDIDRE); now (`control now`) is at most NOWMAX issue numbers, and nowAsked null or how many `control now` asks it took, and nowAt null or each issue of now's nowAsked at its latest ask (adopted()); rules.never is
+# mode is run, pause or stop; cap and guard are a number or null; held is issue numbers, order issue numbers and card ids (a card id is a string, CARDIDRE); now (`control now`) is at most NOWMAX issue numbers and card ids of cards with no GitHub issue (a string, CARDIDRE that ends in -0), and nowAsked null or how many `control now` asks it took, and nowAt null or each issue of now's nowAsked at its latest ask (adopted()); rules.never is
 # the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.followupdepth the rule Follow-up depth, the follow-up depth cap (MAX_DEPTH: fudepthcap(), lib/paths.sh; a whole number from 1 to 5, 3 at first), rules.blockrun how many cards blocked in a row pause the loop's picks (blockhold(), lib/blockrun.sh; a whole number from 0, off, to 100, 3 at first), rules.mutwhen the rule Mutation checks, off or test (mutgate(), lib/mutate.sh; off at first) and rules.mutmin its minimum score (a whole number from 1 to 100, 70 at first),rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first; usdraise, absent at first, maps an issue to the whole dollars from 1 to 100000 that replace both for it: usdraise() in commands/retry.sh, `retry <issue> --usd`),rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
 # needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.harmbatch whether the loop files a harm batch card for each area of the self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh; false at first: only `conveyor.sh heals batch <area>` files one),rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh), picks the owner's decision on each group's trial challenger ({"<small|medium> <docs|code>": {decision: promote, keep, drop, add or next, at, challenger and promoted: {model, effort}, when the owner's next set them}}) and on the reviewer and judge seats ({"reviewer" or "judge": {decision: promote, at, choice: {model, effort}}}, `control pick`) and pickBack null or {at, reason}, the rule's own return to shadow (pickback()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
 # CLI that runs the seat (claude, codex, opencode or antigravity), model, effort (null: the seed's)}, cli left out of one that names
@@ -96,7 +96,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
       and (.usdraise == null or (.usdraise | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . <= 100000 and . == floor))))
       and (.guard == null or (.guard | type == "number" and . >= 1 and . <= 100))
       and (.held | type == "array" and all(type == "number"))
-      and (.now | type == "array" and length <= $nm and all(type == "number" and . >= 1 and . == floor) and length == (unique | length))
+      and (.now | type == "array" and length <= $nm and all((type == "number" and . >= 1 and . == floor) or (type == "string" and test($cid) and endswith("-0"))) and length == (unique | length))
       and (.nowAsked == null or (.nowAsked | type == "number" and . >= 1 and . == floor))
       and (.nowAt == null or (.nowAt | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . == floor))))
       and (.order | type == "array" and all(type == "number" or (type == "string" and test($cid))))
@@ -1534,7 +1534,7 @@ control() { # [action [arguments]]
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules mutwhen=<off|test> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules mutwhen=<off|test> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1684,9 +1684,20 @@ control() { # [action [arguments]]
     # now <issue> (the owner's): the issue goes in the record's now list, which the loop's next pick takes first, beyond
     # the cap when no slot is free (turnpick(), lib/run.sh), and it is released as release releases it (below, with its
     # date and its log line), and the loop is woken. A refusal (nowrefuse()) changes nothing.
-    now) [ $# = 1 ] && nums "$1" || { bad; return; }
-      o=$(nowrefuse "$c" "$1") || return ;&
-    release) [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
+    # now <card id> (a card with no GitHub issue, named by its entry's id or its card, as `control release <card id>`
+    # names it): the card id goes in now, which the now pick takes first (testpick(), lib/testaction.sh), and a held
+    # card is released as `control release <card id>` releases it (testcardact(), its line on stderr; the owner's
+    # release clears the count of the cards blocked in a row, blockclear(), as commands/control.sh does for it); no
+    # issue changes.
+    now) [ $# = 1 ] && { nums "$1" || [[ $1 =~ $CARDIDRE && $1 == *-0 ]]; } || { bad; return; }
+      o=$(nowrefuse "$c" "$1") || return
+      [[ $1 != c* ]] || ! jq -e --arg c "$1" 'any(.cards[]?; (.id == $c or .card == $c) and .held == true)' "$TACARDS" >/dev/null 2>&1 \
+        || { testcardact release "$1" >&2 && { [ -n "${CONVEYOR_RELEASEBY:-}" ] || blockclear; }; } || return ;&
+    release) if [ "$a" = now ] && [[ $1 == c* ]]; then
+        f='.now = ([.now[] | select(IN('"$o"'[]))] + $v | unique) | .nowAsked = ((.nowAsked // 0) + 1)
+          | .now as $n | .nowAt = ((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[]))))'
+      else
+      [ "${1:-}" != --plain ] || { shift; [ $# != 0 ] && nums "$@" || { bad; return; }
         x=$(jq -r '.held as $h | (.released // {}) as $r | [$ARGS.positional[] | select((tonumber | IN($h[]))
           and (($r[.] | type) != "object" or $r[.].changed == null))] | join(" ")' --args "$@" <<<"$c") || return 1
         read -r -a rl <<<"$x"; [ ${#rl[@]} != 0 ] || { printf '%s\n' "$c"; return 0; }; set -- "${rl[@]}"; }
@@ -1699,9 +1710,10 @@ control() { # [action [arguments]]
         f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h | ($p | fromjson) as $s
          | .released += ([$v[] | tonumber | select(IN($h[]) or ($ENV.CONVEYOR_UNLABELED // "") != "")]
            | map({key: tostring, value: ($s[tostring] | if . == null then $t else {at: $t, sum: .} end)}) | from_entries) | '"$f"; }
-      # A now drops the closed issues of now (o: the open ones nowrefuse() read), so they hold no place of NOWMAX.
+      # A now drops the closed issues of now and the card ids of shut cards (o: the open ones and the card ids that
+      # count, nowrefuse()), so they hold no place of NOWMAX.
       [ "$a" != now ] || f="$f"' | .now = ([.now[] | select(IN('"$o"'[]))] + ($v | map(tonumber)) | unique) | .nowAsked = ((.nowAsked // 0) + 1)
-        | .now as $n | .nowAsked as $k | .nowAt = (((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[])))) + ($v | map({key: (tonumber | tostring), value: $k}) | from_entries))' ;;
+        | .now as $n | .nowAsked as $k | .nowAt = (((.nowAt // {}) | with_entries(select(.key | tonumber | IN($n[])))) + ($v | map({key: (tonumber | tostring), value: $k}) | from_entries))'; fi ;;
     # order and unpin take issue numbers and card ids (CARDIDRE); a card id stays a string in the record. order sets
     # the whole list, so an order with none is refused: it would clear the list (`control` alone prints it).
     # order --was <pins> (each order the Board sends, and its Undo: parts/app-pins.js): the whole list the order was worked out from, a JSON
@@ -1908,7 +1920,7 @@ control() { # [action [arguments]]
   fi
   # A release (a now too) dates only the issues the record held; an adopt, or the filing hooks' Queue, only those it held now.
   case $a in hold) movedlocked movedhold hold "$new" "$@" ;; adopt | start | filing) x=$(jq -r --argjson c "$c" '.held - $c.held | .[]' <<<"$new")
-    [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release | now) x=$(jq -r '.held as $h | $ARGS.positional[] | select(tonumber | IN($h[]))' --args "$@" <<<"$c")
+    [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release | now) x=$(jq -r '.held as $h | $ARGS.positional[] | select(tonumber? // "" | IN($h[]))' --args "$@" <<<"$c")
     [ -z "$x" ] || movedlocked movedhold release "$new" $x ;; esac
   # A resume, and the owner's release (not the engine's: CONVEYOR_RELEASEBY), set the count of the cards blocked in a
   # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on at its next turn.
@@ -1976,8 +1988,9 @@ pysame() { # <what> <py> <sh> [args]
 }
 # pylib.control's write of control()'s action to <file> (CONTROL, or a copy of it), each hold it drops logged to
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
-# release or now, the area prefix for rules), o (now's open issues, nowrefuse()), hc (the host's report, hostclis(),
-# for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for a card's seat set to a model).
+# release or now, the area prefix for rules), o (now's open issues and the card ids of now that count, nowrefuse()),
+# hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for
+# a card's seat set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=()
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
@@ -2273,14 +2286,17 @@ adopt() { # <open issues json> [<seen: the control record read before the list w
 # turn's: pick() and nowclosed()). One asked after that read stays, whether it joined now then or was in now already
 # (reopened since the list was read), and whatever other issue was asked: the owner may have put it there after the
 # list. One with no nowAt (put there before nowAt was kept) counts as asked before every read. One a card was picked for
-# left it then (pickedput()). With no <seen>, or one that is not a record, none leaves. The landed issues
+# left it then (pickedput()). With no <seen>, or one that is not a record, none leaves. A card id of now (`control now
+# <card id>`) leaves it when no entry of TACARDS names it (its id, card or a card given back, was): the card was shut,
+# or its entry left the queue; one picked left it then (nowpicked()). With TACARDS unknown or unreadable, each stays. The landed issues
 # are read only while forced or order lists one (landedissues). When they cannot be read, forced and order keep every
 # issue they list, and stderr says so.
 adopted() { # <control record> <open issues json> [<seen: the control record read before the list was asked for>]
-  local l='' ok=true
+  local l='' ok=true tc
   [[ $1 == *'"forced":[]'* && $1 == *'"order":[]'* ]] || l=$(landedissues 2>/dev/null) \
     || { ok=false; echo "conveyor: the landed issues cannot be read from the card records; forced and order keep every issue they list until they can" >&2; }
-  jq -c --argjson c "$1" --arg seen "${3:-}" --arg fu "$FOLLOWUP" --argjson ok "$ok" --argjson ow "${PACKOWNERS:-[]}" --slurpfile landed <(printf '%s' "$l") "$OPENEDBY"'[.[] | select((.number | IN($c.startSeen[]) | not)
+  tc=$(nowcards "$1")
+  jq -c --argjson c "$1" --arg seen "${3:-}" --arg fu "$FOLLOWUP" --argjson ok "$ok" --argjson tc "$tc" --argjson ow "${PACKOWNERS:-[]}" --slurpfile landed <(printf '%s' "$l") "$OPENEDBY"'[.[] | select((.number | IN($c.startSeen[]) | not)
       and (((.labels // [] | any(.name == $fu) | not) and ownstart($ow) and (.number as $i | $c.startHeld | any($i > .from and (.to == null or $i <= .to))))
         or ($c.filing != null and .number > $c.filing)
         or (.authorAssociation | type == "string") and heldnew($ow; $c))) | .number] as $n
@@ -2289,8 +2305,20 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
     | if $ok then .forced |= map(select(IN($open[]) and (IN($landed[]) | not)))
         | .order |= map(select(type == "string" or ((IN($open[]) or . > $top) and (IN($landed[]) | not)))) else . end
     | ((try ($seen | fromjson) catch null) | objects // null) as $s
-    | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(IN($open[]) or ($at[tostring] // 0) > $cut))
-        | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end' <<<"$2"
+    | if $s == null then . else ($s.nowAsked // 0) as $cut | (.nowAt // {}) as $at | .now |= map(select(type == "string" or IN($open[]) or ($at[tostring] // 0) > $cut))
+        | .now as $n | if .nowAt == null then . else .nowAt |= with_entries(select(.key | tonumber | IN($n[]))) end end
+    | if $tc == null then . else .now |= map(select(type != "string" or IN($tc[]))) end' <<<"$2"
+}
+# The names (each entry's id, card and cards given back, was) of the entries of TACARDS, a JSON list, while <the
+# control record>'s now lists a card id: a card id of now that it does not name was shut or left the queue (adopted(),
+# nowrefuse()). null when now lists no card id, TACARDS is unset or it cannot be read (each card id stays); [] when
+# there is no TACARDS file.
+nowcards() { # <control record>
+  local tc=null
+  if [[ $(nowof "$1") == *'"'* ]] && [ -n "${TACARDS:-}" ]; then
+    if [ -e "$TACARDS" ]; then tc=$(jq -ce '[.cards[]? | .id, .card, (.was // [])[] | strings]' "$TACARDS" 2>/dev/null) || tc=null; else tc='[]'; fi
+  fi
+  printf '%s\n' "$tc"
 }
 # The refusal of `control now <issue>` (control()), under the lock, before the record changes: a line on stderr and 2
 # when the issue is the umbrella of a split (splitrefuse()), when the queue would not pick it once released (the one
@@ -2299,64 +2327,107 @@ adopted() { # <control record> <open issues json> [<seen: the control record rea
 # issues, the queue or the card records cannot be read. The line names why the queue leaves the issue out: not open,
 # the parent of GitHub sub-issues, a card of it in the card records or the ended list, a label, a rule (jq/upnext.jq:
 # a `Depends on:` line that is not a list of #N too), its open dependencies (each one named), or the owner's yes to a
-# visible change. Each of these would keep the issue in now with no pick. Else prints the open issues' numbers, a
-# JSON array, read now.
-nowrefuse() { # <control record> <issue>
-  local o q x
+# visible change. Each of these would keep the issue in now with no pick. Of a card id (`control now <card id>`), the
+# line says why nowcardwhy() gives. A card id of now counts toward NOWMAX while an entry of TACARDS names it
+# (nowcards()): a shut card's does not. A repeat of an issue or card id in now needs no new place. Else prints the open
+# issues' numbers, read now, and the card ids of now that count, a JSON array: the ones control() keeps in now.
+nowrefuse() { # <control record> <issue | card id>
+  local o q x w="#$2"
+  [[ $2 != c* ]] || w=$2
   # names() here, not in the read's subshell: upnext() reads the pack's labels it sets (BUILT, FOLLOWUP...).
   names && o=$(openissues "$FIELDS" 2>/dev/null) && jq -e 'arrays' <<<"$o" >/dev/null \
-    || { echo "conveyor: control now: cannot read the open issues, so whether #$2 is open and ready is not known; nothing changed" >&2; return 1; }
-  splitrefuse "$1" "$2" || return
-  q=$(upnext "$o" '' all "$(jq -c --argjson n "$2" '.held -= [$n] | .startSeen = (.startSeen + [$n] | unique)' <<<"$1")") \
-    || { echo "conveyor: control now: cannot read the queue, so whether #$2 is ready is not known; nothing changed" >&2; return 1; }
-  # The queue goes in as a file, not an argument: with a few hundred open issues it is over the kernel's limit for one
-  # argument ("Argument list too long"), and control now failed.
-  x=$(jq -r --argjson n "$2" --slurpfile qs <(printf '%s\n' "$q") '$qs[0] as $q | first(.[] | select(.number == $n)) // null | . as $i | (first($q[] | select(.number == $n)) // null)
-    | if $i == null then "is not an open issue"
-      elif ($i.parts // []) != [] then "is the parent of GitHub sub-issues (\($i.parts | map(.ref) | join(", "))), which are built in its place"
-      elif . == null then "-"
-      elif .rule != null then "is left out of the pick: \(.rule)"
-      elif .waits != [] and (.forced | not) then "depends on open issues: \(.waits | map(if type == "number" then "#\(.)" else . end) | join(", "))"
-      elif .before then "is a visible change that waits for the owner'"'"'s yes"
-      else empty end' <<<"$o") || return 1
-  # Left out of the queue with no rule: a card of it (live, or in the ended list: endedrecs()), else a label.
-  [ "$x" != - ] || x=$({ endedrecs && turncards; } | jq -Rrn --argjson n "$2" '[inputs | fromjson? | objects | select(.issue == $n) | .card | strings] | unique
-      | if . == [] then "is kept off the belt by a label" else "already has a card (\(join(", "))), so the pick does not take it again" end') \
-    || { echo "conveyor: control now: cannot read the card records, so why the queue leaves #$2 out is not known; nothing changed" >&2; return 1; }
-  [ -z "$x" ] || { echo "conveyor: control now: #$2 $x; nothing changed" >&2; return 2; }
-  o=$(jq -c 'map(.number)' <<<"$o") || return 1
-  x=$(jq -r --argjson n "$2" --argjson m "$NOWMAX" --argjson o "$o" '[.now[] | select(IN($o[]))] | select((IN($n) | not) and length >= $m) | map("#\(.)") | join(", ")' <<<"$1") || return 1
-  [ -z "$x" ] || { echo "conveyor: control now: $NOWMAX issues are in now already ($x); nothing changed" >&2; return 2; }
+    || { echo "conveyor: control now: cannot read the open issues, so whether $w is open and ready is not known; nothing changed" >&2; return 1; }
+  if [[ $2 == c* ]]; then
+    x=$(nowcardwhy "$2" "$o" "$1") || return 1
+  else
+    splitrefuse "$1" "$2" || return
+    q=$(upnext "$o" '' all "$(jq -c --argjson n "$2" '.held -= [$n] | .startSeen = (.startSeen + [$n] | unique)' <<<"$1")") \
+      || { echo "conveyor: control now: cannot read the queue, so whether #$2 is ready is not known; nothing changed" >&2; return 1; }
+    # The queue goes in as a file, not an argument: with a few hundred open issues it is over the kernel's limit for one
+    # argument ("Argument list too long"), and control now failed.
+    x=$(jq -r --argjson n "$2" --slurpfile qs <(printf '%s\n' "$q") '$qs[0] as $q | first(.[] | select(.number == $n)) // null | . as $i | (first($q[] | select(.number == $n)) // null)
+      | if $i == null then "is not an open issue"
+        elif ($i.parts // []) != [] then "is the parent of GitHub sub-issues (\($i.parts | map(.ref) | join(", "))), which are built in its place"
+        elif . == null then "-"
+        elif .rule != null then "is left out of the pick: \(.rule)"
+        elif .waits != [] and (.forced | not) then "depends on open issues: \(.waits | map(if type == "number" then "#\(.)" else . end) | join(", "))"
+        elif .before then "is a visible change that waits for the owner'"'"'s yes"
+        else empty end' <<<"$o") || return 1
+    # Left out of the queue with no rule: a card of it (live, or in the ended list: endedrecs()), else a label.
+    [ "$x" != - ] || x=$({ endedrecs && turncards; } | jq -Rrn --argjson n "$2" '[inputs | fromjson? | objects | select(.issue == $n) | .card | strings] | unique
+        | if . == [] then "is kept off the belt by a label" else "already has a card (\(join(", "))), so the pick does not take it again" end') \
+      || { echo "conveyor: control now: cannot read the card records, so why the queue leaves #$2 out is not known; nothing changed" >&2; return 1; }
+  fi
+  [ -z "$x" ] || { echo "conveyor: control now: $w $x; nothing changed" >&2; return 2; }
+  o=$(jq -c --argjson c "$1" --argjson tc "$(nowcards "$1")" 'map(.number) + [$c.now[] | strings | select($tc == null or IN($tc[]))]' <<<"$o") || return 1
+  x=$(jq -r --arg n "$2" --argjson m "$NOWMAX" --argjson o "$o" '($n | tonumber? // $n) as $n | [.now[] | select(IN($o[]))]
+    | select((any(.[]; . == $n) | not) and length >= $m) | map(if type == "string" then . else "#\(.)" end) | join(", ")' <<<"$1") || return 1
+  [ -z "$x" ] || { echo "conveyor: control now: $NOWMAX $([[ $x == *c[0-9]* ]] && echo 'issues and cards' || echo issues) are in now already ($x); nothing changed" >&2; return 2; }
   printf '%s\n' "$o"
 }
+# Why the pick would not take the card with no GitHub issue <card id> once it is released (nowrefuse()), or nothing:
+# no entry of TACARDS names it (by its id or its card, as `control release <card id>` names one), and no card of it
+# has a line; its card was picked already (a line of that card in the card records or the ended list: live or ended,
+# an entry trimmed after its card landed too); or the pick does not list it as ready: testpick(), looking only (TCPROBE,
+# with no retry and no write: LOCKHELD unset) at a copy of the record with the entry not held, as control() releases
+# it. Then the line names the labels the owner set to never build that it has (rules.never), the rule followups when
+# it is off for a review follow-up, else what its `Depends on:` lines name, read as the pick reads them (DEPS,
+# lib/prompts.sh): the open issues of this repository (#N), each issue of another repository (owner/repo#N) and the card ids; else that it
+# waits on its parent issue's lines. A card has no `control force`, so what it waits on always keeps it out. With
+# <control record>, the record control() read. Fails, with a line on stderr, when a record cannot be read.
+nowcardwhy() { # <card id> <open issues json> <control record>
+  local rec='[]' have i c d rows=''
+  [ ! -e "$TACARDS" ] || rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
+    || { echo "conveyor: control now: cannot read the record of the cards with no GitHub issue, so whether $1 is ready is not known; nothing changed" >&2; return 1; }
+  have=$(stdb ask issue cards 0 && echo && endedrecs) \
+    || { echo "conveyor: control now: cannot read the card records, so whether $1 was picked is not known; nothing changed" >&2; return 1; }
+  i=$(jq -r --arg c "$1" 'first(to_entries[] | select(.value.id == $c or .value.card == $c) | .key) // ""' <<<"$rec") || return 1
+  c=$(jq -r --arg c "$1" --argjson i "${i:-null}" 'if $i == null then $c else .[$i].card // "" end' <<<"$rec") || return 1
+  if [ -n "$c" ] && jq -Rne --arg c "$c" 'any(inputs | fromjson? | objects; .card == $c)' <<<"$have" >/dev/null; then
+    echo "was picked already (card $c), so the pick does not take it again"; return 0
+  fi
+  [ -n "$i" ] || { echo "is no card with no GitHub issue that waits to be picked"; return 0; }
+  d=$(mktemp -d) || return 1
+  jq -c --argjson i "$i" '{cards: (.[$i] |= del(.held))}' <<<"$rec" > "$d/cards.json" \
+    && rows=$(TACARDS=$d/cards.json TCPROBE=1 TCKEEP=1 LOCKHELD='' testpick "$2" 2>/dev/null)
+  rm -rf "$d"
+  # testpick()'s reading (TCKEEP): its key, the order and the record, then a line "<index> <place> <kind>" for each ready card.
+  [ -n "$rows" ] || { echo "conveyor: control now: cannot read the queue, so whether $1 is ready is not known; nothing changed" >&2; return 1; }
+  ! awk -v i="$i" 'NR > 3 && $1 == i { f = 1 } END { exit !f }' <<<"$rows" || return 0
+  jq -r --argjson i "$i" --argjson c "$3" --arg fu "$FOLLOWUP" --argjson open "$(jq -c 'map(.number)' <<<"$2")" "$DEPS"'.[$i] | (.labels // []) as $l | ($c.rules.never // []) as $nv
+    | if any($l[]; IN($nv[])) then "has a label you set to never build (\([$l[] | select(IN($nv[]))] | join(", ")))"
+      elif $c.rules.followups == false and ($l | index($fu)) != null then "is a review follow-up, and the rule followups is off"
+      else [(needs[] | select(IN($open[])) | "#\(.)"), farneeds[], (.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+"))] | unique
+        | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$rec"
+}
 # Whether the loop's turn picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue
-# there, the cap is above 0, and a slot under the cap is free or fewer than NOWMAX of the loop's own cards in progress
+# or a card id there, the cap is above 0, and a slot under the cap is free or fewer than NOWMAX of the loop's own cards in progress
 # took a slot beyond it for control now (their picked lines' beyond): the other cards beyond the cap (a main-red fix)
 # take none of NOWMAX. The record is read in bash with no jq at every turn; the card records only at the cap.
 nowroom() { # <control record> <cards counted against the cap> <cap> <the loop's own cards in progress, card ids one a line>
   local n
-  [[ $1 == *'"now":['[1-9]* ]] && [ "$3" -gt 0 ] || return 1
+  [[ $1 == *'"now":['[1-9]* || $1 == *'"now":["'* ]] && [ "$3" -gt 0 ] || return 1
   [ "$2" -ge "$3" ] || return 0
   n=$(turncards | jq -Rn --arg own "${4:-}" '($own | [splits("\n") | select(. != "")]) as $o
     | [inputs | fromjson? | objects | select(.step == "picked" and .beyond == "control now" and (.card | IN($o[]))) | .card] | unique | length') || return 1
   [ "$n" -lt "$NOWMAX" ]
 }
 # For a turn of the running loop that asks for no pick (turnask(), lib/run.sh: the NOWMAX now cards beyond the cap run,
-# nowroom()): while <the control record> the turn read lists an issue in now, the open issues are read (asked(), so the
+# nowroom()): while <the control record> the turn read lists an issue or a card id in now, the open issues are read (asked(), so the
 # minute's sample reads them too) and adopted under the lock with that record as seen (adopted()), so an issue of its
-# now list they do not list leaves now, unless `control now` asked for it since. Only a pick did that, so an issue closed while
+# now list they do not list leaves now, unless `control now` asked for it since, as does a card id no entry of TACARDS names. Only a pick did that, so an issue closed while
 # the now slots were full kept its now priority if it was opened again. A read or adopt that fails changes nothing, and
 # stderr says so.
 nowclosed() { # <control record>
   local i
-  [[ $1 == *'"now":['[1-9]* ]] || return 0
+  [[ $1 == *'"now":['[1-9]* || $1 == *'"now":["'* ]] || return 0
   i=$(asked) && lockedfor "the now list's adopt" adopt "$i" "$1" \
     || echo "conveyor: the open issues could not be read or adopted, so a closed issue of the control record's now list stays there until a later turn" >&2
 }
 # The now list of a control record (ctl() prints it whole on one line), a JSON array: [] for none, or for no record.
-# Read in bash with no jq, as the loop reads it at each pick.
+# Read in bash with no jq, as the loop reads it at each pick: issue numbers and card ids, none with a "]".
 nowof() { # <control record>
-  if [[ $1 =~ \"now\":(\[[0-9,]*\]) ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; else echo '[]'; fi
+  if [[ $1 =~ \"now\":(\[[^]]*\]) ]]; then printf '%s\n' "${BASH_REMATCH[1]}"; else echo '[]'; fi
 }
 # Whether an issue joined <the control record>'s now list (read by pick() under the lock) since the loop's turn read
 # its own (NOWSEEN: nowof() of it, given by turnpick() in lib/run.sh to its pick below the cap; unset for any other
@@ -2378,6 +2449,14 @@ pickedput() { # <picked line> <issue> <card>
   c=$(ctl) && n=$(nowof "$c") && { [[ ,${n:1:-1}, != *",$2,"* ]] \
     || { new=$(jq -c --argjson n "$2" '.now -= [$n]' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new"; }; } \
     || echo "conveyor: #$2 stays in the control record's now list, though card $3 of it was picked" >&2
+}
+# Under the lock, as pickedput() for an issue: once testpick() (lib/testaction.sh) picked the card of an entry of
+# TACARDS, by the now pick or any other, each of <names> (the entry's id, its cards before and the new card) leaves the
+# record's now list. A now list it cannot write is said on stderr.
+nowpicked() { # <names, a JSON list> <card>
+  local c new
+  c=$(ctl) && { [[ $(nowof "$c") != *'"'* ]] || { new=$(jq -c --argjson k "$1" '.now -= $k' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new"; }; } \
+    || echo "conveyor: card $2 stays in the control record's now list, though it was picked" >&2
 }
 # For the owner's `control release`: {"<issue>": the sha256 of its body} for each issue the release dates (one the
 # record holds, or each one named under CONVEYOR_UNLABELED) that is open and not the owner's (openedby, lib/paths.sh),

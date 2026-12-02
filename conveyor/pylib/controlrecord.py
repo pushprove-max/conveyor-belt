@@ -150,7 +150,7 @@ class ControlRecord(Shape):
     guard: float | None = ABSENT
     held: list[float] = ABSENT
     order: list[float | str] = ABSENT
-    now: list[float] = ABSENT
+    now: list[float | str] = ABSENT
     nowAsked: float | None = ABSENT
     nowAt: dict[str, float] | None = ABSENT
     rules: Rules = ABSENT

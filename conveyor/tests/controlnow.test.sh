@@ -28,7 +28,7 @@ t_controlnowbeyond() {
     || fail "control now 5 did not put #5 in now and release its hold: $(cat "$C")"
   fx_in 'cd "$R" || exit 8; append "$(line c1 1 picked ok "{}")" || exit 8
     cardrun() { echo "started: issue $2"; }
-    declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+    declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=$(ctl)
     left=5 pct= serve=1 pusher= started=0
     turnask >/dev/null 2>&1; echo "asking: $asking"
     turnpick; wait'
@@ -53,7 +53,7 @@ t_controlnowfull() {
     jq -cn --arg c "${c%%:*}" --argjson m "${c#*:}" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + $m' >> "$ST/cards.jsonl"
   done
   fx_in 'cd "$R" || exit 8
-    declare -A shuts=() mine=([101]="c1 1" [102]="c2 2" [103]="c3 3" [104]="c4 4"); cap=1 building=4 now=running inuse=4 running=4 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
+    declare -A shuts=() mine=([101]="c1 1" [102]="c2 2" [103]="c3 3" [104]="c4 4") took=(); cap=1 building=4 now=running inuse=4 running=4 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
     ctl=$(ctl | jq -c ".now = [7] | .nowAsked = 1 | .nowAt = {\"7\": 1}"); turnask >/dev/null 2>&1; echo "asking: ${asking:-no}"; echo "now: $(ctl | jq -c .now)"
     asked() { echo "asked" >&2; return 1; }; nowclosed "{\"now\":[]}" 2>&1; echo "empty: $?"; nowclosed "{\"now\":[8]}" 2>&1; echo "now: $(ctl | jq -c .now)"'
   [ "$(cat "$T/$CASE/run.out")" = 'asking: no
@@ -81,7 +81,7 @@ t_controlnowreask() {
     jq -cn --arg c "${c%%:*}" --argjson m "${c#*:}" '{card: $c, issue: 0, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + $m' >> "$ST/cards.jsonl"
   done
   fx_in 'cd "$R" || exit 8
-    declare -A shuts=() mine=([101]="c1 1" [102]="c2 2" [103]="c3 3" [104]="c4 4"); cap=1 building=4 now=running inuse=4 running=4 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
+    declare -A shuts=() mine=([101]="c1 1" [102]="c2 2" [103]="c3 3" [104]="c4 4") took=(); cap=1 building=4 now=running inuse=4 running=4 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
     shut7() { jq -c "map(select(.number != 7))" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }
     open7() { jq -c ". + [.[0] | .number = 7]" "$STUB/issues.json" > "$STUB/i.new" && mv "$STUB/i.new" "$STUB/issues.json"; }
     eval "readopen() $(declare -f openissues | tail -n +2)"
@@ -199,7 +199,7 @@ t_controlnowrace() {
   fx_in 'cd "$R" || exit 8; append "$(line c1 1 picked ok "{}")" || exit 8
     cardrun() { echo "started: issue $2"; }
     overlap() { bash "$SRC/conveyor.sh" control now 5 >/dev/null 2>&1 || echo "control now 5 was refused"; OVL=$1 OVLREL=- OVLN=${4:-1}; }
-    declare -A shuts=() mine=(); cap=2 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
+    declare -A shuts=() mine=() took=(); cap=2 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= left=5 pct= serve=1 pusher= started=0
     for t in 1 2; do echo "turn $t"; ctl=$(ctl); turnask >/dev/null 2>&1; turnpick 2>/dev/null; wait; done'
   [ "$(cat "$T/$CASE/run.out")" = $'turn 1\nturn 2\nstarted: issue 5' ] \
     || fail "with control now 5 run during the same-file check of turn 1 (cap 2, c1 on the belt, #6 queued), the turns started: $(cat "$T/$CASE/run.out")"
