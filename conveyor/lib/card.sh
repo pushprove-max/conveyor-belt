@@ -5,7 +5,7 @@
 # and uncommitted, in place of a session's work. Issue 0 is a branch that names no issue: branchissue() stands in.
 # Once the worktree is made and holds no stray staged change (cardtree()), the rule Split large issues checks the card's issue (splitcheck(), lib/slices.sh): an issue it splits ends its card there, closed, its slices filed, its worktree removed.
 # Then the rule Pick settings records the card's group and builder choice on each of its lines from there on, and with the rule On sets a trial card's builder (modelpick(), lib/modelpick.sh).
-. "$HERE/lib/slices.sh" || exit 1
+. "$HERE/lib/slices.sh" && . "$HERE/lib/willcheck.sh" || exit 1 # willcheck(), the section `# What the review will check` of the build's and the fix's prompts
 . "$HERE/lib/modelpick.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
 . "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" && . "$HERE/lib/mutate.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup()); mutate.sh: the Test step's mutation check (mutstep())
@@ -447,7 +447,7 @@ cardbuild() {
     # whose cases all pass on main, in each of the flaky rule's runs (bugproof.sh redgreen()), closes as already done before its build session starts, as redproof() closes one after it. Not with the rule Skip the Test step on (testskip(), lib/testrun.sh): its cases do not run.
     if jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 && ! testskip "$c" && redgreen "$c" "$wt"; then greenclose "$c" "$n" "$wt"; return; fi
     more+=$(startbrief "$wt" "$issue" 2>/dev/null) || :; began "$c" "$n" build # startbrief() gives its own blank line, or nothing
-    redbrief "$c" "$n" "$br"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh)
+    redbrief "$c" "$n" "$br"; t=$(willcheck "$c" "$issue") || { block "$c" "$n" "$wt" "build: the engine could not make the section What the review will check: the card records or the review prompt's rules could not be read"; return; }; [ -z "$t" ] || more+=$'\n\n'"$t"; t=$(buildsession "$c" "$n" "$wt" "$sprompt$more") || { BLOCKCLASS=$(failclass "$t") block "$c" "$n" "$wt" "build: $t"; return; } # buildsession(): it may ask the owner (lib/decision.sh); more holds the build's own section (willcheck(), lib/willcheck.sh), so a rebuild's prompt below has it too: never sprompt, which the review, the judge and every other session read
     t=$(mutsession "$c" "$n" "$wt" "$sprompt$more" build builder "$t") || { block "$c" "$n" "$wt" "build: $t"; return; }; causekept "$wt" "$issue"; checked "$c" "$n" "$wt" "$issue" "$sprompt" build "$t" || return
     # A bug card (the pack's type label): the tests it adds or changes must fail on main's code without the fix
     # (bugproof.sh bugproof(); a change that selects no test of its own is proved by the test files its issue's Done-when names,
@@ -619,7 +619,7 @@ cardfix() {
     # (a MINOR line, minor()), or a rollout action (a ROLLOUT line, no defect), is not its to fix. Each finding it is told is led by its id (donewhen.sh numbered(), fixlines()).
     # It runs on the fix seat (seat(): the builder's unless the control record sets fix). Its round's number is one no round in the folder has (roundno()), and its entry in the attempts record, which the next fix prompt and a retry's brief show (fixattempt(), lib/attempts.sh), is written when it ends, with its reply: checked() can run a session that replaces that reply, and can block the card.
     ids=$(numbered "$wt") && fl=$(fixlines "$wt" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not give the review's findings their ids"; return; }; bugunlock "$wt" "$ids" # an accepted finding at a proved test unlocks it (bugproof.sh bugunlock())
-    local fp; redbrief "$c" "$n" "$br"; fp=$(fixprompt "$sprompt" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); t=$(session "$wt" "$fp" fix fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
+    local fp; redbrief "$c" "$n" "$br"; fp=$(willcheck "$c" "$issue" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not make the section What the review will check: the card records or the review prompt's rules could not be read"; return; }; [ -z "$fp" ] || fp=$'\n\n'$fp; fp=$(fixprompt "$sprompt$fp" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl"); t=$(session "$wt" "$fp" fix fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); local fr; fr=$(roundno "$wt" "$((pass + rounds))"); fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$(lastreply "$wt.out")" "$ids" "$rl" || :
     t=$(mutsession "$c" "$n" "$wt" "$fp" fix fix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; }; checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
     # This fix round's findings, with their ids, and the diff it made, for the review after it (donewhen.sh repeats(), rereview()).

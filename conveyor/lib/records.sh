@@ -178,8 +178,9 @@ olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask
 # a gzip member appended to it. archrecs prints them, oldest month first and each file's members in order; allrecs
 # prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
 # history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
-# lib/pitfalls.sh) read allrecs, never a step under the card records' lock: every other reader
-# reads the live records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
+# lib/pitfalls.sh) read allrecs, never a step under the card records' lock; the section of past review findings
+# (willcheck(), lib/willcheck.sh) reads its window's months alone (archsince()): every other reader reads the live
+# records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
 # under the lock an archive run writes them under (snapcopy(), lib/snapshot.sh), it prints those files to those sizes
 # only: a gzip member appended after the copy holds lines the copy holds too.
 ARCHIVE=${STATE%/*}/archive
@@ -192,6 +193,16 @@ archrecs() { # [<the archive files' keys>]
   for f in "$ARCHIVE"/cards-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || return 1; done
 }
 allrecs() { archrecs && recs; }
+# The archive's lines of <kind> (cards: the card records', or retried) in its files of month <YYYY-MM> and later,
+# oldest month first. A card's lines go to the month of its last line, so a line of that month or later is in one of
+# them: a reader of the last days (willcheck(), lib/willcheck.sh) reads no older file.
+archsince() { # <cards|retried> <YYYY-MM>
+  local f m
+  for f in "$ARCHIVE/$1"-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do
+    m=${f##*/"$1"-}; m=${m%.jsonl.gz}
+    [ ! -e "$f" ] || [[ $m < $2 ]] || gzip -dc -- "$f" || return 1
+  done
+}
 # The landed list: one line a landed card, `<card> TAB <issue> TAB <sha> TAB <time>`, kept live when the card's lines
 # go to the archive. landedall prints it (nothing when there is none). The pick (upnext(), lib/pick.sh) and adopted()
 # (landedissues(), lib/control.sh) read it beside the live records' landed lines, so an archived issue stays landed.

@@ -229,6 +229,17 @@ that ast-grep reads, such as shell (Bats too), Java, JavaScript and Python. It f
 and a JavaScript arrow function, which a text search misses. It does not list a file that names the function only in
 a comment or a string. Other files, and every file without ast-grep, come from a text search.
 
+The brief of a build session has a `# What the review will check` section. For each kind of Done-when item (test,
+docs or behaviour), it gives the rule that the review applies, in the words of the review's own instructions, and
+names the items of that kind by number: `D1` is the first item of the issue's Done when. It then lists up to 5 review
+findings from the last 30 days on files that the issue names in its title or body. These are findings that the judge
+accepted, or that the judge made no ruling on. A path such as `lib/a.sh` names that file, and also the one file
+on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one shows as `file:line` and its first sentence, newest first.
+The section stays under 2,000 characters: findings that do not fit are left out. The fix session of review findings
+gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
+The review, the judge and the other sessions do not get it. A card with no Done-when item and no such finding gets
+no section.
+
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
