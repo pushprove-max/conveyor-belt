@@ -502,16 +502,16 @@
     top.append(h('p', 'output-count', `${fails.length} ${fails.length === 1 ? 'failure' : 'failures'}`), list);
     det.append(top);
   }
-  // The Copy button of a text drawn as rows: the raw text is reachable only through it. It puts text (a string, or a
-  // function that gives it at the press) on the clipboard as plain text, and its note says if it did. label: its words.
+  // The Copy button of a text drawn as rows: the raw text is reachable only through it. It puts text (a string, or a function that gives it at the
+  // press) on the clipboard, and the note beside the button clicked says if it did (patch may keep an older button and note). label: its words.
   function copyActs(text, label) {
     const acts = h('div', 'output-acts'), copy = h('button', 'btn btn-quiet output-copy', label), note = h('span', 'output-note');
     copy.type = 'button';
     note.setAttribute('aria-live', 'polite');
-    copy.addEventListener('click', () => {
-      const s = typeof text === 'function' ? text() : text, clip = window.navigator.clipboard;
+    copy.addEventListener('click', (e) => {
+      const shown = e.currentTarget.parentNode, said = (shown && shown.querySelector('.output-note')) || note, s = typeof text === 'function' ? text() : text, clip = window.navigator.clipboard;
       (clip && clip.writeText ? clip.writeText(s) : Promise.reject(new Error('no clipboard')))
-        .then(() => { note.textContent = 'Copied.'; }, () => { note.textContent = 'Not copied: the browser gave no clipboard.'; });
+        .then(() => { said.textContent = 'Copied.'; }, () => { said.textContent = 'Not copied: the browser gave no clipboard.'; });
     });
     acts.append(copy, note);
     return acts;

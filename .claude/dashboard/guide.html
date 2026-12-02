@@ -960,7 +960,7 @@ footer {
         <tbody>
           <tr>
             <td><strong>Overview</strong></td>
-            <td>The live control page. Its 14 panels are <strong>Pause and stop</strong>, <strong>Needs you</strong>, <strong>Health</strong> (system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside, Work now), <strong>On the belt</strong> (active cards, lane tags, steps, model and effort, Done-when progress), <strong>Lanes</strong>, <strong>Held and queued issues</strong> (drag ordering, parent progress bars, <code>Depends on</code> editor), <strong>All open issues</strong>, <strong>Push and tests</strong> (Push landed, Push now, Run full test suite, Merge PR, live push log), <strong>Metrics</strong>, <strong>Cost</strong> (spend by card group, Judge replay), <strong>Landed today</strong> (commits, rollout lines, File on GitHub), <strong>Release</strong>, <strong>Declined findings</strong>, and <strong>Queue forecast</strong>.</td>
+            <td>The live control page. Its 14 panels are <strong>Pause and stop</strong>, <strong>Needs you</strong>, <strong>Health</strong> (a <strong>Status</strong> tab with system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside and Work now, and a <strong>Machine tuning</strong> tab), <strong>On the belt</strong> (active cards, lane tags, steps, model and effort, Done-when progress), <strong>Lanes</strong>, <strong>Held and queued issues</strong> (drag ordering, parent progress bars, <code>Depends on</code> editor), <strong>All open issues</strong>, <strong>Push and tests</strong> (Push landed, Push now, Run full test suite, Merge PR, live push log), <strong>Metrics</strong>, <strong>Cost</strong> (spend by card group, Judge replay), <strong>Landed today</strong> (commits, rollout lines, File on GitHub), <strong>Release</strong>, <strong>Declined findings</strong>, and <strong>Queue forecast</strong>.</td>
           </tr>
           <tr>
             <td><strong>3D View</strong></td>
@@ -1588,6 +1588,14 @@ footer {
 
     <p>When your computer feels slow or a stray test process lingers, open <strong>Work now</strong> at the foot of <strong>Health</strong> on Overview to see CPU use by card and step and any leftover processes. To trace a specific PID from a shell, run:</p>
     <pre><code>conveyor.sh why &lt;pid&gt;</code></pre>
+
+    <p>To find the settings of a machine that slow down tools, hooks and tests, open the <strong>Machine tuning</strong> tab of <strong>Health</strong>. The Board reads the machine when you open the tab, when you first pick a machine, and when you click <strong>Check again</strong>. The reading makes no model call, so it costs nothing (<strong>Mechanical · $0</strong>). When the host file names a build machine, pick <strong>Build machine</strong> or <strong>This machine</strong>. If the build machine gives no reading, you can still pick <strong>This machine</strong>. Each item shows what the check found (<strong>Found</strong>), what the change gives (<strong>Benefit</strong>) and what it can cost (<strong>Risk</strong>). Badges show when the change needs sudo or a reboot, or when it touches security or battery life.</p>
+    <ul>
+      <li>The items under <strong>Ready to fix</strong> are checked at the start. The items under <strong>Opt-in</strong> have a trade-off and are not checked. Check one only when you accept its risk.</li>
+      <li><strong>Safe defaults</strong> checks the Ready to fix items again. <strong>Select all</strong> checks every item. <strong>Clear</strong> clears every item.</li>
+      <li><strong>Copy agent prompt</strong> copies a prompt for your coding agent with only the items you checked. The prompt tells the agent to back up each file, to write each file atomically and never to restart <code>conveyor-machine.service</code> while cards run. It lists each item you did not check under "Do not apply". It also tells the agent to run the same <code>conveyor.sh tuning --json</code> command as the Board, for the same checkout, before and after the changes and to compare the two readings. If a new reading changes the steps or the risk of an item, the Board drops your choice for it and shows its default again.</li>
+      <li>Open <strong>Preview prompt</strong> to read the prompt before you copy it.</li>
+    </ul>
 
     <p>Three other blocks resolve quickly once spotted:</p>
     <ul>

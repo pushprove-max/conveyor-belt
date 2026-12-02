@@ -49,11 +49,16 @@ got=$(dash --tuning) || fail "--tuning with a build machine exited non-zero"
 [ "$(jq -c "$KEEP" <<<"$got")" = '["host",true,"devbox","linux",1,812,1,2,false]' ] || fail "--tuning gave the wrong host reading: $got"
 [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/main' bash '/srv/main/conveyor/conveyor.sh' tuning --json" "$T/ssh-calls" \
   && [ ! -e "$T/local-calls" ] || fail "--tuning did not ask the build machine once, for the first record: $(cat "$T/ssh-calls" 2>&1)"
+# Bug: the agent prompt's before and after scan, with no CONVEYOR_MAIN, read the engine checkout, not the one scanned.
+[ "$(jq -r .command <<<"$got")" = "CONVEYOR_MAIN='/srv/main' bash '/srv/main/conveyor/conveyor.sh' tuning --json" ] \
+  || fail "--tuning did not give the command it ran on the build machine: $got"
 clear
 got=$(dash --tuning --local) || fail "--tuning --local exited non-zero"
 [ "$(jq -c "$KEEP" <<<"$got")" = '["local",true,"laptop","macos",1,812,1,2,false]' ] || fail "--tuning --local gave the wrong reading: $got"
 [ ! -e "$T/ssh-calls" ] && [ "$(cat "$T/local-calls")" = "CONVEYOR_MAIN=$MAIN tuning --json" ] \
   || fail "--tuning --local did not run this machine's conveyor.sh alone: ssh $(cat "$T/ssh-calls" 2>&1), here $(cat "$T/local-calls" 2>&1)"
+[ "$(jq -r .command <<<"$got")" = "CONVEYOR_MAIN='$MAIN' bash '$CO/conveyor/conveyor.sh' tuning --json" ] \
+  || fail "--tuning --local did not give the command it ran here: $got"
 # A host that fails, one that answers with no reading, and a reading of another shape: no reply, the reason on stderr.
 clear; echo 'ssh: connect to host devbox port 22: Connection refused' > "$T/ssh-err"; echo 255 > "$T/ssh-rc"
 got=$(dash --tuning 2>"$T/err") && fail "--tuning passed off a host it could not reach: $got"

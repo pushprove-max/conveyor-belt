@@ -552,6 +552,16 @@ is.
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows **closed: left over**, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
+- Health has two tabs. **Status** shows the checks above and **Work now**. **Machine tuning** shows the settings of a
+  machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
+  when you open the tab, when you first pick a machine, and when you click **Check again**. When the host file names a
+  build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick
+  **This machine**. Each item shows **Found**, **Benefit** and **Risk**, and badges for sudo, a reboot,
+  security and battery. The items under **Ready to fix** are checked at the start. The items under **Opt-in** have a
+  trade-off and are not checked. If a new reading changes the steps or the risk of an item, the Board drops your
+  choice for it and shows its default again. **Copy agent prompt** copies a prompt for your coding agent with only the items you
+  checked, the safety rules, and each item you did not check under "Do not apply". **Preview prompt** shows the same
+  prompt.
 - The cache-write alert, which wakes the Foreman, shows where the cache writes of the last 24 hours came from. It
   names up to five card steps that wrote the most cache in that time, the largest first. Each shows the issue, the
   step (build, fix, rebase, review, judge or test), the model, and its 5-minute and 1-hour cache write tokens. A step

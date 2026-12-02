@@ -398,6 +398,13 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       w.workAsks = (w.workAsks || 0) + 1;
       return Promise.resolve(w.workReply || { ok: false, status: 404, text: () => Promise.resolve('no work reading') });
     }
+    // The Health panel's Machine tuning (GET tuning[?target=local]): w.tuningReplies[url] is the server's answer
+    // ({ok, status, json, text}); w.tuningAsks lists the addresses asked.
+    if (/^tuning(\?|$)/.test(url)) {
+      assert.equal(opt, undefined, 'the machine tuning is read with a plain GET');
+      (w.tuningAsks = w.tuningAsks || []).push(url);
+      return Promise.resolve((w.tuningReplies && w.tuningReplies[url]) || { ok: false, status: 404, text: () => Promise.resolve('no tuning reading') });
+    }
     // The Tests page's older runs of a file (GET older?repo=…&file=…): w.olderReply is the server's answer; with none,
     // a file with no older run or edit. w.olderAsks lists the addresses asked.
     if (/^older\?/.test(url)) {

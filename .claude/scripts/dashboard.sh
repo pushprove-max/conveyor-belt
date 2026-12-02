@@ -593,8 +593,8 @@ history() {
 # each at GET /work or GET /tuning only when the page asks; no cycle and no live feed runs either, and neither is kept.
 # --work: what keeps the Conveyor host busy now, as {host, groups, other}: every record's busy cards (its groups), the
 # heaviest first, and the busy processes no record's card owns, each command cut to 200 characters. --tuning: Machine
-# tuning (lib/tuning.sh), or with --local the Board's own machine (this checkout's conveyor.sh), as {target (host or
-# local), localAvailable (true only when the host file names a build machine), host, os, summary, scannedMs, items, fine}.
+# tuning (lib/tuning.sh), or with --local the Board's own machine (this checkout's conveyor.sh), as {target (host or local),
+# localAvailable (true only when the host file names a build machine), host, os, summary, scannedMs, command (the scan as run), items, fine}.
 firstread() {
   local host main engine target recs why remote cmd a=false t=host e=${HERE%/*/*}/conveyor/conveyor.sh
   hostof || { echo "dashboard: no $1 reading: $why" >&2; return 1; }
@@ -605,12 +605,12 @@ firstread() {
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/$1" 2>"$RUN/err-$1" \
     || { echo "dashboard: $host gave no $1 reading: $(tail -n 1 "$RUN/err-$1" | tr -d '\r' | cut -c1-200)" >&2; return 1; }
-  jq -ce --arg h "$host" --arg t "$t" --argjson a "$a" "$3" "$RUN/$1" 2>"$RUN/err-$1" || { echo "dashboard: $host gave no $1 reading" >&2; return 1; }
+  jq -ce --arg h "$host" --arg t "$t" --arg c "$cmd" --argjson a "$a" "$3" "$RUN/$1" 2>"$RUN/err-$1" || { echo "dashboard: $host gave no $1 reading" >&2; return 1; }
 }
 work() { firstread work 0 '{host: $h, groups: (.groups | sort_by(-.cpu) | map(.processes |= map(.command |= .[:200]))), other: (.other | map(.command |= .[:200]))}'; }
 tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
   firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
-  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, items, fine}'; }
+  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, command: $c, items, fine}'; }
 # --older <repo> <test file>: the older runs and test edits of one test file of a record, which the snapshot leaves
 # out: its `conveyor.sh history test <file>` and its origin's address, in one command to the host (hostof, onhost), as
 # {file, olderRuns, olderEdits}, each run tagged with its card's issue and that issue's url as the Tests part's runs
