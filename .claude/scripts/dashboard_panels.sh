@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the jq program that cuts the page's
-# parts (PANELS_JQ) and the builds of data.js (render, publish, republish).
+# parts (PANELS_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
 #
 # The data contract: {updatedAt, panels}. panels holds one part per panel of the page, under the panel's id, and a
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
@@ -769,3 +769,22 @@ kept_parts() {
         lanes: {records: null}, foremen: {foremen: null}}[$k] + {error: $e}' > "$RUN/$k.json" || return 1
   done
 }
+# The Health panel's reads of dashboard.sh's --work, --tuning and --perf, each by its firstread (what the first two
+# print is told there). --perf --range <range> [--local]: the Performance tab's readings of that range, one of
+# PERF_RANGES in this checkout's lib/perf.sh (perf_range refuses any other, and names them, with exit 2), as
+# `conveyor.sh perf --range <range> --json` of the host file's main (its state keeps the samples), or with --local of
+# the Board's own machine, as that object with target, localAvailable and command as --tuning's and host (the host's
+# name, or "this machine").
+work() { firstread work 0 '{host: $h, groups: (.groups | sort_by(-.cpu) | map(.processes |= map(.command |= .[:200]))), other: (.other | map(.command |= .[:200]))}'; }
+tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
+  firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
+  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, command: $c, items, fine}'; }
+perf() { local l=0 p=${HERE%/*/*}/conveyor/lib/perf.sh
+  { [ "${1-}" = --range ] && [ $# -ge 2 ] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --local ] && l=1; }; }; } \
+    || { echo "usage: dashboard.sh --perf --range <range> [--local]" >&2; return 2; }
+  # shellcheck source=conveyor/lib/perf.sh
+  . "$p" || { echo "dashboard: no perf reading: $p could not be read" >&2; return 1; }
+  perf_range "$2" > /dev/null || return 2
+  firstread perf "$l" 'objects | select(.range == "'"$2"'" and (.time | type) == "string" and (.ai | type) == "object"
+    and (.pipeline | type) == "object" and (.trend | type) == "object")
+  | {target: $t, localAvailable: $a, host: $h, command: $c} + .' "--range $2" main; }

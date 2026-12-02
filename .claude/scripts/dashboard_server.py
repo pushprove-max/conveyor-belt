@@ -37,6 +37,9 @@ ETag is that of the copy built for the ledger key: an If-None-Match that names i
 panel asks for it when the owner opens Work now or reads it again.
 `GET /tuning[?target=host|local]`, behind the login too, gives the Machine tuning of the Conveyor host, or of the
 Board's own machine with target=local (dashboard.sh --tuning [--local]); only when the page asks, never in a cycle.
+`GET /perf[?range=<range>][&target=host|local]`, behind the login too, gives the Performance readings of that range
+(5m when none; one of PERF_RANGES in conveyor/lib/perf.sh, else 400) of the Conveyor host, or of the Board's own
+machine with target=local (dashboard.sh --perf --range <range> [--local]); only when the page asks, never in a cycle.
 `GET /older?repo=<repo>&file=<test file>`, behind the login too, gives the older runs and test edits of one test file
 that data.js no longer carries (dashboard.sh --older): the Tests page asks for it when that file's Timeline is opened.
 `GET /donewhen?repo=<repo>&card=<card id>`, behind the login too, gives a card's last Done-when check item by item,

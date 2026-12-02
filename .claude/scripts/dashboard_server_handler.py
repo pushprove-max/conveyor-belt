@@ -155,6 +155,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.work()
         if path == '/tuning':
             return self.tuning()
+        if path == '/perf':
+            return self.perf()
         if path == '/older':
             return self.older()
         if path == '/donewhen':
@@ -408,9 +410,29 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.reply(400, 'target is host or local')
         self.health_read(['--tuning'] + (['--local'] if targets == ['local'] else []), globals()['TUNING_LIMIT'], 'tuning')
 
-    def health_read(self, args, limit, what):
+    def perf(self):
+        """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
+        JSON of that range (5m when none), of the Conveyor host, or with target=local of the Board's own machine
+        (--perf --range <range> --local), read afresh on each ask and only then: no cycle or live feed runs it. 400 for
+        any other target, or more than one range or target, and for a range that is not one of PERF_RANGES
+        (lib/perf.sh): dashboard.sh refuses it by perf_range, before it reads anything, and the reply is its reason.
+        502 with the reason when it gives none."""
+        if not self.authed():
+            return self.reply(401, 'log in to see the performance readings')
+        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        q = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True)
+        ranges, targets = q.get('range', ['5m']), q.get('target', ['host'])
+        if len(ranges) != 1:
+            return self.reply(400, 'give one range')
+        if targets not in (['host'], ['local']):
+            return self.reply(400, 'target is host or local')
+        self.health_read(['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
+                         globals()['PERF_LIMIT'], 'performance', refused=True)
+
+    def health_read(self, args, limit, what, refused=False):
         """The reply of one of the Health panel's reads, dashboard.sh <args>: its JSON, or 502 with the reason (the
-        last line it wrote, or the time limit it did not answer in)."""
+        last line it wrote, or the time limit it did not answer in). With refused, dashboard.sh's exit 2 (it refused
+        the arguments) is a 400 with that reason."""
         try:
             g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
             run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit)
@@ -419,7 +441,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         except OSError as e:
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
-            return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
+            return self.reply(400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1])
         body = run.stdout.encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
