@@ -137,7 +137,9 @@ sentence can wrap onto the next line and stays one sentence. A blank line, a lis
 a code fence, a rule or a line that starts with a label such as `Guards:` or `**Guards:**` starts a new one. The
 line under a heading also starts a new one. Bold text that goes on past its colon, such as `**Security: Check
 failed**`, is no label, so it stays in the sentence above. Inside a code fence, no line is a heading, a label or a
-list item, so the lines in the fence stay one text. A line that starts with
+list item, so the lines in the fence stay one text. When the fence has a blank line, Conveyor reads the
+fence text two ways: as one text, and as one text for each part between blank lines. A risk in the fence counts only
+when both ways name it, so a `not` before the blank line still keeps the issue held. A line that starts with
 emphasis, such as `*when security checks run*.`, does not. A quote or a code span can wrap onto the next line, also
 before a label, but it stops at a blank line, a list item, a heading, a line that starts with `>`, a table row, a code fence or a rule. In a quote or a
 code span, only a risk word counts, and none counts when the quote says no to it, as in `"No data loss"`. No other word or mark

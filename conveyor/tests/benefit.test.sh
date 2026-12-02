@@ -192,7 +192,7 @@ benefitcases() {
   benefitquotecases
   benefitclausecases
 }
-# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108, 129, 130, 134, 135 and 142-145).
+# The cases of a `that` clause with its own subject or an adverb, added to benefitcases' list (103-108, 142-145 and 148-151).
 benefitclausecases() {
   cases+=(
     103 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause.'
@@ -202,13 +202,13 @@ benefitclausecases() {
     107 held $'Speed up the cache.\n\nNo live case known. The security check that runs daily is not affected.'
     108 free $'Fix the write order.\n\nNo live case known. Data loss on disks that the cache does not flush worsens.'
     # Bugs, review proof inputs: an adverb after the verb of a clause with its own subject cut the risk out of the
-    # denial (129), and `prevents` there read as part of the subject, so `can recur` became the clause's verb (130).
-    129 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause today.'
-    130 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache prevents can recur.'
+    # denial (148), and `prevents` there read as part of the subject, so `can recur` became the clause's verb (149).
+    148 held $'Speed up the cache.\n\nNo live case known. This cache change does not address latency and data loss that the old write order can cause today.'
+    149 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache prevents can recur.'
     # Bugs, review proof inputs: a main verb the rule does not list after such a clause joined it, so the separate
-    # claim stayed denied (134); a guard verb that is no helping verb (`stops`) read as part of the subject (135).
-    134 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused worsens.'
-    135 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache stops can recur.'
+    # claim stayed denied (150); a guard verb that is no helping verb (`stops`) read as part of the subject (151).
+    150 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the old write order caused worsens.'
+    151 free $'Fix the write order.\n\nNo live case known. This fix does not affect security and data loss that the cache stops can recur.'
     # Bug, a review's proof input (142): the subject check took `the worker runs` for a subject with no verb, so the
     # main clause's `does not affect` counted as the clause's own denial and the issue went free. The rule cannot tell
     # a noun from a verb, so a denial after a subject longer than a pronoun, or a determiner and one word, keeps it
@@ -238,14 +238,14 @@ benefitquotecases() {
     100 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says `Write failed.\nRetry: log the error.`'
     101 free $'Stop the retry.\n\nNo live case known. This fix does not retry writes that fail because retrying can cause data loss after the log says "Write failed.\nRetry: log the error."'
     102 held $'Speed up the cache.\n\nNo live case known. The log says "No data loss".'
-    # Bug: a quote (123) or code span (124) whose risk is said to be unchanged kept only its risk word, so the
+    # Bug: a quote (144) or code span (145) whose risk is said to be unchanged kept only its risk word, so the
     # `is unchanged` denial was lost and the issue was released.
-    123 held $'Speed up the cache.\n\nNo live case known. The audit says "Security is unchanged".'
-    124 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
-    # Bug: an `unchanged` said of something else in a quote (128) or code span (129) dropped the risk the pair names,
+    144 held $'Speed up the cache.\n\nNo live case known. The audit says "Security is unchanged".'
+    145 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
+    # Bug: an `unchanged` said of something else in a quote (146) or code span (147) dropped the risk the pair names,
     # so an issue that guards data loss was held.
-    128 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
-    129 free $'Write the file first.\n\nNo live case known. The audit says `prevents data loss and keeps the API unchanged`.'
+    146 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
+    147 free $'Write the file first.\n\nNo live case known. The audit says `prevents data loss and keeps the API unchanged`.'
     94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
   )
 }
@@ -303,6 +303,14 @@ benefitlinecases() {
     139 held $'Speed up the cache.\n\nBenefit: Not measured\n\n-\t~~~\n    ## This change does not affect\n    security.\n    ~~~'
     140 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- Example:\n\n    ~~~\n    ## This change does not affect\n    security.\n    ~~~'
     141 held $'Speed up the cache.\n\nBenefit: Not measured\n\n- ~~~\n\t## This change does not affect\n\tsecurity.\n  ~~~'
+    # Bug (review proof inputs): a blank line inside a fence did not end the part, so `are unchanged` joined the
+    # part whose denial ends at `use` and hid it, and the risk released the issue (142); a blank line of spaces and a
+    # tab (143); ending the part there instead cut `security` from the `not` before the blank line, so only a risk
+    # that both readings name may release the issue (152); a guard both readings name still releases it (153).
+    142 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nSecurity checks that the worker does not use\n\nare unchanged.\n~~~'
+    143 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```\nSecurity checks that the worker does not use\n  \t\nare unchanged.\n```'
+    152 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not affect\n\nsecurity.\n~~~'
+    153 free $'Sync the file.\n\nBenefit: Not measured\n\n~~~\nNotes:\n\nThis fix prevents data loss.\n~~~'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
