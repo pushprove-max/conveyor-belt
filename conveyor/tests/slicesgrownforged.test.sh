@@ -111,13 +111,17 @@ closedsibling() {
 
 # Then the owner closes #100102, as an owner may before a retry. Bug caught (review): growresume() read only the open
 # slices for each one's place in c8's plan, so #100103 took place 1 (src/s2.sh), and c9 left it without #100101's
-# hold. c9 hands the hold to #100103.
+# hold. 1,000 newer closed issues (#200000 to #200999) fill the first page of growshut()'s list of all issues, so
+# #100102 is on the second. Bug caught (review): a read of the first page alone missed #100102, and c9 again left
+# #100103 without the hold. c9 hands the hold to #100103.
 t_slicesgrownclosedsibling() {
-  closedsibling; echo 100102 >> "$STUB/closed"
+  closedsibling; echo 100102 >> "$STUB/closed"; seq 200000 200999 >> "$STUB/closed"
+  jq -c '. + [range(200000; 201000) | {number: ., title: "other", body: "", labels: []}]' "$STUB/issues.json" > "$STUB/issues.new" \
+    && mv "$STUB/issues.new" "$STUB/issues.json" || fail "the 1,000 newer issues could not be opened"
   fx_in 'splitcheck c9 7'
   [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100103) != null' "$ST/control.json")" = true ] \
     && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
-    || fail "splitcheck c9 7, with #100102 (c8's place 1, src/s2.sh) closed, did not hand the hold of #100101 to #100103 (c8's place 2, src/s1.sh) (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+    || fail "splitcheck c9 7, with #100102 (c8's place 1, src/s2.sh) closed behind 1,000 newer closed issues, did not hand the hold of #100101 to #100103 (c8's place 2, src/s1.sh) (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
 
 # Then an outside author opens #100100 with the note of #100102, and it is closed; the owner edits the open #100102 to

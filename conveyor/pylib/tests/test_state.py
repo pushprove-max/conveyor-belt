@@ -63,7 +63,7 @@ GOOD = [
     line("decision", decision={"question": "q", "options": ["a", "b"]}),
     line("build", mutationResumes=2, mutation=[{"file": "a", "seed": 1, "tried": 3, "killed": 2, "noresult": 0, "score": 66,
                                                 "survived": [{"source": "s", "line": 3, "kind": "k", "before": "b", "after": "c"}]}]),
-    line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"]}],
+    line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"], "open": True}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
     line("start", of="test", before="review"),
