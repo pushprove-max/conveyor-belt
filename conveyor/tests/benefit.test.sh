@@ -350,7 +350,18 @@ t_benefithold() {
 # does the read of every open issue fail on a later owner save after that (#26: a typo fix of the title line); two
 # new lines the owner puts in place of a collaborator's line give a yes (#28), as does one in place of a
 # collaborator's `Benefit: No live case known.` (#30), and taking out one of two copies the owner and the account gh
-# is signed in as each added leaves the other its yes (#31); a fix of two typos in one save, one of them in the word
+# is signed in as each added leaves the other its yes (#31), but taking out one of two copies, one the owner's yes and
+# one their typo fix of a collaborator's line, and then the line saved beside the typo fix, leaves none (#50: the copy
+# came out of the typo fix's group, so the yes stayed, and a new date in place of the copy left then kept it), also
+# when the line beside the typo fix is a typo fix too (#51: `2026-11-29` as well as `2026-11-27` can be the owner's fix
+# of `2026-11-26`, so either copy cost one yes, and the tie took the copy out of the older group), also when the owner
+# fixes two of a collaborator's dates in two saves, adds a new date and a copy of one fix, then takes out the copy and
+# the new date (#53: either copy cost one yes, so the gate could not tell which one went); and taking out a fixed line
+# and the line saved beside it under one heading leaves the owner's copy of the fixed line under another heading its
+# yes (#52: the copy came out of the other heading's group, as that cost one yes), as does moving the owner's line
+# under another heading (#54: a line taken out at one place and put in at another is no line taken out), but taking
+# out the owner's copy of a collaborator's line under its own heading and moving the collaborator's heading leaves
+# none (#55: the most lines kept in order paired the copy left with the owner's, so the yes stayed); a fix of two typos in one save, one of them in the word
 # `Benefit` of a line that so was no approval line before, gives no yes (#29), nor does a fix of a typo in a line
 # whose first two words a collaborator wrote as one (#34), nor a fix that takes two extra letters out of one word,
 # repeats (#35) or not (#38: a typo fix was one letter at most, so two made a new yes); an approval line the owner
@@ -465,9 +476,19 @@ t_benefitowner() {
      {number: 48, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: aaowner, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
       body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
      {number: 49, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 2 mmss per run."), v("o"; "\($a)\n\nBenefit approved: Saves 2 ms per run.")],
-      body: "\($a)\n\nBenefit approved: Saves 2 ms per run."}]
+      body: "\($a)\n\nBenefit approved: Saves 2 ms per run."},
+     ([["2026-11-26", "owneer, 2026-11-27"], ["2026-11-27", "owneer, 2026-11-27", "2026-11-10"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10", "2026-11-27"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10"],
+      ["2026-11-27", "owner, 2026-11-27"], ["2026-11-28", "owner, 2026-11-27"]] | map([$a, "", (.[] | "Benefit approved: \(.)")] | join("\n")) | (50, 51) as $n | map(if $n == 51 then sub("2026-11-10"; "2026-11-29") else . end) | {number: $n, held: true, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]}),
+     (([52, false, [["## First", "2026-11-26", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second", "2026-11-27"], ["## First", "", "## Second", "2026-11-27"]]],
+      [53, true, [["2026-11-26", "2026-11-28"], ["2026-11-27", "2026-11-28", "2026-11-29"], ["2026-11-27", "2026-11-25", "2026-11-29", "2026-11-27"], ["2026-11-27", "2026-11-25"]]],
+      [54, false, [["## First", "2026-11-26", "## Second"], ["## First", "2026-11-27", "2026-12-31", "## Second"], ["## First", "2026-11-27", "## Second", "2026-12-31"]]],
+      [55, true, [["Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Owner", "2026-11-27", "Note one.", "Note two.", "## Collaborator", "2026-11-27"], ["## Collaborator", "2026-11-27", "Note one.", "Note two."]]]) as [$n, $h, $vs] | $vs
+      | map([$a, "", (.[] | if test("^20") then "Benefit approved: \(.)" else . end)] | join("\n")) | {number: $n, held: $h, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]})]
     | map($base + {title: "title \(.number)", body: $b, authorAssociation: ({o: "OWNER", m: "MEMBER", c: "COLLABORATOR"}[.author])} + .
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
+  benefitpicked
+}
+benefitpicked() { # Picks the stub's issues as a pick reads them; fails on each issue whose held state is not its `held`.
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'
   local bad
   bad=$(jq -r --slurpfile o "$T/$CASE/run.out" '.[] | (.number as $n | [$o[0][] | select(.[0] == $n) | .[1]] | if . == [] then "missing" else .[0] end) as $got | select($got != .held)
