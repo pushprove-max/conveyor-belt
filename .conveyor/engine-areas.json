@@ -920,6 +920,7 @@
 {"area": "card", "test": "releasehold.test.sh"}
 {"area": "card", "test": "testcards.test.sh"}
 {"area": "card", "test": "decision.test.sh"}
+{"area": "card", "test": "dwmut.test.sh"}
 {"area": "card", "file": "conveyor/lib/card.sh"}
 {"area": "card", "test": "switchlight.test.sh"}
 {"area": "card", "file": "conveyor/lib/cardland.sh"}

@@ -18,3 +18,23 @@ withdrawnpart() { # <issue json>
   jq -r "${DWGONE[@]}" --arg w "$WITHDRAWN" "$DWITEMS"'(.body // "") as $b | dwtexts as $t | [$t | dwgone($b)[] | $t[. - 1]]
     | select(. != []) | "\n\n\($w)\n" + (map("- " + .) | join("\n"))' <<<"$1"
 }
+# The reason of a card closed before its build step (cardbuild(), lib/card.sh) when the rule withdraws each of its items.
+GONECLOSE='every Done-when item asks for a mutation result, and the rule Mutation checks is off'
+# 0 when the issue <issue json> (a card's with no GitHub issue too: its text, as the brief reads it) has Done-when items
+# and the rule withdraws each one: no session could do anything for it. 1 with no item, or with one item kept.
+dwallgone() { # <issue json>
+  local -a DWGONE; dwgoneargs
+  jq -e "${DWGONE[@]}" "$DWITEMS"'(.body // "") as $b | dwtexts as $t | $t != [] and ($t | dwgone($b) | length) == ($t | length)' <<<"$1" > /dev/null 2>&1
+}
+# Under the lock: closes card <card> of issue <number> with the reason GONECLOSE, as closed() (lib/followups.sh) closes a
+# card already done on main: its GitHub issue (none for issue 0) is closed with the reason as its comment, then the
+# closed line is written, which counts a split part as done for its parent (TADONE, lib/testaction.sh). Prints the
+# reason when it fails.
+goneclose() { # <card> <issue number>
+  local l err
+  l=$(line "$1" "$2" closed ok "$(jq -cn --arg r "$GONECLOSE" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") \
+    || { echo "the engine cannot make the closed line, so it did not close the issue"; return 1; }
+  [ "$2" = 0 ] || err=$(gh_write issue close "$2" --comment "Conveyor card $1 closed this issue before its build step: $GONECLOSE." 2>&1 >/dev/null) \
+    || { echo "$GONECLOSE, so the card closes. The engine could not close the issue: ${err:0:400}"; return 1; }
+  append "$l" || { echo "the engine closed the issue, but it could not write the closed line"; return 1; }
+}
