@@ -182,6 +182,17 @@ test('Queue forecast: Next up shows a ready card pinned by its id before an olde
   assert.deepEqual(rows, [b, a], `cards [${a}, ${b}] with order [${b}]: Next up's cards`);
 });
 
+// Bug it catches: Builds next listed a card the snapshot marks to wait for a release (release, conveyor/lib/snapshot.sh),
+// which pick passes over and Queue leaves out: the forecast's ready rule did not check release.
+test('Queue forecast: Builds next leaves out a card that waits for a release, as Queue does', () => {
+  const w = boot();
+  const d = full(), a = 'c20261101T000000-sample-0', b = 'c20261101T000001-sample-0';
+  d.panels.rules.data.cards = [a, b].map((card, i) => ({ card, title: `Card ${i}`, kind: 'Card', priority: null, created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null, ...(card === b ? { release: '1.2.0' } : {}) }));
+  deliver(w, d);
+  const rows = Array.from(expand(w, 'rules-produce').querySelectorAll('.rules-produce .rules-next[data-card]'), (x) => x.dataset.card);
+  assert.deepEqual(rows, [a], `cards [${a}, ${b}] with ${b} waiting for release 1.2.0: Builds next's cards`);
+});
+
 // Bugs: an On/Off rule's state was not the pressed part of one control, or it waited for a Save; a seat's pick was sent
 // before its Save, or the seat said its model again beside the selects that show it.
 test('Rules: an On/Off rule is one control with its state pressed and saves at once; a seat saves only on its Save', async () => {
