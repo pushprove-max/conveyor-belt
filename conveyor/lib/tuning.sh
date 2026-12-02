@@ -107,8 +107,9 @@ tn_tilde() { if [[ $1 == "$HOME"/* ]]; then printf '%s/%s' \~ "${1#"$HOME"/}"; e
 tn_qpath() { # <path>: as tn_tilde, quoted for a shell command (a space, a quote), in TN
   if [[ $1 == "$HOME"/* ]]; then printf -v TN '%s/%q' \~ "${1#"$HOME"/}"; else printf -v TN %q "$1"; fi
 }
-tn_path() { # <word of a command>: the path it names, in TN
+tn_path() { # <word of a command>: the path it names, in TN (${HOME-...} and ${HOME:-...} are $HOME, which is set)
   TN=$1; [[ $TN != \~/* ]] || TN=$HOME/${TN:2}
+  while [[ $TN =~ \$\{HOME:?-[^}]*\} ]]; do TN=${TN/"${BASH_REMATCH[0]}"/$HOME}; done
   TN=${TN//'${HOME}'/$HOME}; TN=${TN//'$HOME'/$HOME}; TN=${TN//'${CLAUDE_CONFIG_DIR}'/$TNC}; TN=${TN//'$CLAUDE_CONFIG_DIR'/$TNC}
 }
 tn_hostport() { # <url> <default port>: its host in TNH and port in TNP (TNH empty when it cannot be read)

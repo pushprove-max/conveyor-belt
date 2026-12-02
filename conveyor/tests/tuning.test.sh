@@ -94,6 +94,8 @@ tnslow() {
   tnput "$h/.claude/hooks/g.sh" $'#!/usr/bin/env bash\n# date and uname in a comment only\necho "$EPOCHSECONDS"'
   tnput "$h/.claude/hooks/h.sh" $'#!/usr/bin/env bash\nos=$(uname)'
   tnput "$h/.claude/hooks/i.py" 'import sys'
+  tnput "$h/.orca/agent-hooks/claude-hook.sh" $'#!/bin/sh\nnow=$(date +%s)'
+  tnput "$h/.claude/hooks/k.sh" $'#!/usr/bin/env bash\nos=$(uname)'
   tnput "$h/.claude/settings.json" '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4999"},
     "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/a.py"},
@@ -101,7 +103,9 @@ tnslow() {
       {"type": "command", "command": "python3 ~/.claude/hooks/d.py"}, {"type": "command", "command": "bash ~/.claude/hooks/e.sh"}]}],
      "Stop": [{"hooks": [{"type": "command", "command": "~/.claude/hooks/f.sh"}, {"type": "command", "command": "~/.claude/hooks/g.sh"},
       {"type": "command", "command": "if [ -x ~/.claude/hooks/h.sh ]; then ~/.claude/hooks/h.sh; fi"},
-      {"type": "command", "command": "[ -f ~/.claude/hooks/c.py ] && X=1 python3 ~/.claude/hooks/i.py || true"}]}]}}'
+      {"type": "command", "command": "[ -f ~/.claude/hooks/c.py ] && X=1 python3 ~/.claude/hooks/i.py || true"},
+      {"type": "command", "command": "/bin/sh \"${HOME-}/.orca/agent-hooks/claude-hook.sh\""},
+      {"type": "command", "command": "bash \"${HOME:-/nonexistent}/.claude/hooks/k.sh\""}]}]}}'
   tnput "$h/.claude.json" '{"mcpServers": {"x": {"command": "npx", "args": ["-y", "x"]}, "y": {"command": "/usr/local/bin/uvx"}, "z": {"command": "node"}}}'
   tnrepo "$T/$CASE/main" 2001
   F_ENV=(HTTPS_PROXY=http://127.0.0.1:9 all_proxy=socks5://localhost:9 no_proxy=example.com)
@@ -112,7 +116,8 @@ tnslow() {
 # Bugs it catches: a check that does not report a setting that needs a change, a trade-off item (tmpfs /tmp,
 # mitigations, crashkernel, unused services, systemd-oomd) checked by default, an item with a field missing, empty or
 # of the wrong type or with a badge not in the list, a list cut to its first entry or with an entry twice in place of
-# another, a hook in a shell condition (`if ...; then`, `[ ... ] &&`) not read, the MCP servers of the default login
+# another, a hook in a shell condition (`if ...; then`, `[ ... ] &&`) not read, a hook path through `${HOME-}` or
+# `${HOME:-...}` not read, the MCP servers of the default login
 # not read when CLAUDE_CONFIG_DIR names ~/.claude, an entry reported that does not need the change (a hook with -S, one
 # that needs site-packages, a fork in a comment, an MCP server not through npx or uvx, an ext4 mount with noatime, an
 # NVMe disk on none), the same disk named twice, and a file written by the scan.
@@ -143,7 +148,7 @@ t_tuninglinux() {
     'the badges must be the ones of each change'
   tnhas '[.items[] | {key: .id, value: .found}] | from_entries
     | (.["python-hooks-S"] | contains("~/.claude/hooks/a.py") and contains("~/.claude/hooks/b.py") and contains("~/.claude/hooks/i.py") and (contains("c.py") or contains("d.py") | not))
-    and (.["shell-hook-forks"] | contains("e.sh") and contains("f.sh") and contains("h.sh") and (contains("g.sh") | not))
+    and (.["shell-hook-forks"] | contains("e.sh") and contains("f.sh") and contains("h.sh") and contains("~/.orca/agent-hooks/claude-hook.sh") and contains("k.sh") and (contains("g.sh") | not))
     and (.["mcp-npx-uvx"] | capture(": (?<l>.*)\\.$").l | split(", ") | sort == ["x", "y"])
     and (.["proxy-env"] | contains("HTTPS_PROXY (127.0.0.1:9)") and contains("all_proxy (localhost:9)"))
     and (.["telemetry-port"] | contains("127.0.0.1:4999"))
