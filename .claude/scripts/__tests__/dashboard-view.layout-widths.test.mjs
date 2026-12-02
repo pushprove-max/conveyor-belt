@@ -9,9 +9,11 @@ import { boot, cssAt, deliver, full, cases } from './dashboard-view.helpers.mjs'
 
 const test = cases(import.meta.url);
 
-function page(width, tab) {
-  const w = boot({ width, tab });
-  deliver(w, full());
+// edit(d) changes the snapshot before it is sent; open names the closed panels to draw.
+function page(width, tab, edit = () => {}, open = []) {
+  const w = boot({ width, tab, open }), d = full();
+  edit(d);
+  deliver(w, d);
   const st = w.document.createElement('style'); st.textContent = cssAt(width); w.document.head.append(st);
   return w;
 }
@@ -69,6 +71,67 @@ test('at 1440px the head line stays one line, and at 390px the times and Menu st
   const phone = page(390, 'overview');
   assert.deepEqual([style(phone, '.top-actions').gridRow, style(phone, '.top-actions').gridColumn], ['2', '4'], '390px: Menu on line 2');
   assert.equal(style(phone, '.top-meta').display, 'contents', '390px: the times are cells of the head');
+});
+
+// The long paths of the three cases below: no space, so only a break anywhere keeps them inside a panel. jsdom lays
+// nothing out, so each case draws its panel from a snapshot and reads the computed styles that break or scroll it.
+const LONG = '.claude/scripts/__tests__/dashboard-view.rules-followupdepth.test.mjs';
+const LONG_SH = 'conveyor/lib/a-very-long-file-name-with-no-space-in-it.sh';
+// Each long-path part is set to break anywhere, to shrink in a flex or grid row and never be wider than its row.
+function breaks(w, el, what) {
+  assert.ok(el, `${what} is drawn`);
+  const s = w.getComputedStyle(el);
+  assert.deepEqual([s.overflowWrap, s.minWidth, s.maxWidth], ['anywhere', '0px', '100%'], `${what} breaks inside its panel`);
+}
+
+// Bug it catches: at 1440px a Health row's file path (.finding-file, .why-code) ran past its Small panel, and its
+// head's text (.finding-text) was held to one cut line by white-space: nowrap, so overflow-wrap could not break it.
+test('at 1440px a long path in a Health row breaks onto more lines inside the panel', () => {
+  const w = page(1440, 'overview', (d) => {
+    // Its repository on GitHub, so the file is drawn as a link (.finding-file).
+    Object.assign(d.panels.health.data.records[0], { repoUrl: 'https://github.com/example/sample',
+      flaky: [{ case: `${LONG}: one`, count: 2, cards: 0, issue: null, files: [LONG] }] });
+  });
+  const text = Array.from(w.document.querySelectorAll('#panel-health .finding-text')).find((el) => el.textContent === LONG);
+  assert.ok(text, `the Health row names ${LONG}`);
+  assert.deepEqual([w.getComputedStyle(text).whiteSpace, w.getComputedStyle(text).overflowWrap], ['normal', 'anywhere'], `the row of ${LONG} wraps`);
+  breaks(w, text.querySelector('.finding-file'), `the file link of ${LONG}`);
+  breaks(w, text.querySelector('.finding-file .why-code'), `the code span of ${LONG}`);
+});
+
+// Bug it catches: at 1440px a Self-heals row's title (.sh-row-title) was one line cut by white-space: nowrap, and its
+// finding line (.declined-line), code span and place (.sh-at) ran past the panel.
+test('at 1440px a long path in a Self-heals row breaks onto more lines inside the panel', () => {
+  const finding = `[P2] ${LONG_SH}:170 \`${LONG_SH}\` misses a card. Proof: ${LONG_SH}:170 reads the list first`;
+  const w = page(1440, 'selfheals', (d) => {
+    d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [],
+      entries: [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', id: 'h0000000000a1', card: 'c3-a1', issue: 63, url: null,
+        from: 'review', seen: null, sightings: null, time: null, area: 'area:board', effect: 'self-heals', why: 'w', heal: 'again', finding }],
+      docs: { areas: [], entries: [] }, dropped: [] }];
+  });
+  const title = w.document.querySelector('#panel-selfheals .sh-entries .sh-row .sh-row-title');
+  assert.ok(title, 'the Self-heals row is drawn');
+  assert.deepEqual([w.getComputedStyle(title).whiteSpace, w.getComputedStyle(title).overflowWrap], ['normal', 'anywhere'], `the title of ${finding} wraps`);
+  breaks(w, title.querySelector('.declined-line'), `the finding line of ${finding}`);
+  breaks(w, title.querySelector('.why-code'), `the code span of ${finding}`);
+  const at = title.closest('.sh-row').querySelector('.sh-at'), s = w.getComputedStyle(at);
+  assert.deepEqual([s.overflowWrap, s.minWidth], ['anywhere', '0px'], `the place of ${finding} breaks inside its flex row`);
+});
+
+// Bug it catches: at 1440px Cost's table of 8 columns (.tests-table.picks) was wider than a Small panel: its cells did
+// not break and the table had no box that scrolls it in its panel.
+test('at 1440px the Cost picks table breaks its cells and scrolls inside its panel', () => {
+  const w = page(1440, 'overview', (d) => {
+    d.panels.cost.data.cards.picks = [{ repo: 'sample', group: LONG_SH, model: 'claude-sonnet-5-5', effort: 'medium', cards: 2, landed: 1, usd: null, firstTry: 1, reviews: 1, open: 1 }];
+  }, ['cost']);
+  const table = w.document.querySelector('#panel-cost table.tests-table.picks');
+  assert.ok(table, 'the Cost panel draws its picks table');
+  assert.ok(table.parentElement.classList.contains('tests-scroll'), 'the panel draws the table in its scroll box');
+  assert.equal(w.getComputedStyle(table.parentElement).overflowX, 'auto', 'the picks table scrolls in its panel, not the page');
+  for (const cell of [table.querySelector('th'), table.querySelector(`tr[data-group="${LONG_SH}"] td:nth-child(2)`)]) {
+    assert.ok(cell, 'the picks table has a head and a row');
+    assert.equal(w.getComputedStyle(cell).overflowWrap, 'anywhere', `the cell "${cell.textContent}" breaks inside the panel`);
+  }
 });
 
 // Bug it catches: the open issues' rows wider than a phone pushed the page sideways; the panel's body scrolls instead.

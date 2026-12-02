@@ -515,7 +515,10 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .finding-fold > summary.finding-head::before { content: "▸"; color: var(--muted); flex: none; }
 .finding-fold[open] > summary.finding-head::before { content: "▾"; }
 .finding-head > .chip { flex: none; }
-.finding-head > .finding-text { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.finding-head > .finding-text { flex: 1 1 auto; }
+/* Only a fold's summary is cut to one line: a row's head with no fold to open (a Health row, a Show output row) wraps,
+   so a long file path in it stays whole inside its panel. */
+.finding-fold > summary.finding-head > .finding-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .finding-head > .finding-at { flex: none; margin: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finding-parts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--sp-1) var(--sp-3); margin: var(--sp-2) 0 0; }
 .finding-part { display: contents; }
@@ -633,6 +636,9 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 /* Code and file paths, in a reason and in a finding: monospace, italic and in the accent colour of the theme. */
 .why-code { padding: 0 3px; border-radius: 3px; background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-sm);
   font-style: italic; font-weight: 500; color: var(--accent); }
+/* A long file path, command or finding line with no space breaks inside its panel, not past it, in any row
+   (a Self-heals title, fact or Fix line, a Health row and its reason): a flex or grid row does not set it for them. */
+.declined-line, .why-code, .finding-file { overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 /* A declined finding: a head line (the level as a coloured badge, the file and line), the claim in bold on its own
    line, then the proof under a small label, a sentence a line. Its own class names: the review rows of Show output
    and Health use .finding-head, .finding-at, .finding-proof-label and .finding-proof-text. */
@@ -1338,6 +1344,8 @@ strong.text-pill { font-weight: 700; }
 .tests-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .tests-table th { text-align: left; font-size: var(--fs-xs); font-weight: 600; color: var(--muted); padding: var(--sp-1) var(--sp-2); }
 .tests-table td { padding: var(--sp-1) var(--sp-2); border-top: 1px solid var(--surface-2); vertical-align: middle; }
+/* Cost's Pick settings table has 8 columns of long heads and values: its cells break anywhere, so it fits a Small panel. */
+.tests-table.picks th, .tests-table.picks td { overflow-wrap: anywhere; }
 /* A column heading is a button that sorts the table: it reads as the heading it replaces. */
 .tests-sort { min-height: 32px; padding: 0; border-color: transparent; font: inherit; color: inherit; white-space: nowrap; }
 .tests-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -2162,11 +2170,12 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-row.is-selected { border-color: var(--accent); background: var(--info-bg); }
 .sh-row-main { flex: 1; min-width: 0; }
 .sh-open { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
-.sh-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+/* A row's title wraps, a long path broken anywhere: one clipped line would hide a second place or the end of a path. */
+.sh-row-title { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 /* A title or Fix line is drawn as the Declined panel draws a finding (code spans), its sentences on one line. */
 .sh-row-title .declined-line, .sh-detail-title .declined-line, .sh-fix .declined-line { display: inline; }
 .sh-row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); margin-top: 2px; font-size: var(--fs-xs); color: var(--muted); }
-.sh-at { font-family: var(--mono); }
+.sh-at { min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
 .sh-seen { color: var(--ok); font-weight: 650; }
 .sh-left { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; font-size: var(--fs-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
 .sh-left.is-soon, .sh-leaves.is-soon { color: var(--warn); }
@@ -2204,9 +2213,6 @@ button.sh-kind { border: 0; font-family: inherit; cursor: pointer; }
 .sh-sheet-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-2); }
 .sh-sheet-n { margin-right: auto; }
 .sh-sheet-row { cursor: default; }
-/* A sheet row, and a row of Add from other areas, has no detail panel to open, so its title wraps: one clipped line
-   would hide a second place on a phone. */
-.sh-sheet-row .sh-row-title, .sh-sheet-more .sh-row-title { white-space: normal; overflow-wrap: anywhere; }
 /* A left-out row is marked by its edge, ground and title colour, never by opacity: opacity blends each tag's text
    into its badge, under the 4.5:1 that small text must meet (--muted on --surface-2 is held to it). */
 .sh-sheet-row.is-out { border-style: dashed; background: var(--surface-2); }

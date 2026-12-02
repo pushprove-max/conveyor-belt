@@ -66,7 +66,9 @@ tabs.
 
 The page is never wider than the window. On a tablet, the status and the times go to a second line under the head, and
 the buttons go to a third line. On a phone, the panels are in one column, the head's buttons are in **Menu**, and each
-button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel.
+button, tab, field and fold is large enough to tap with a finger. A wide table scrolls sideways in its panel. A long
+file path or command breaks onto the next line in its panel, for example in a Self-heals row, a Health row or a cell of
+the Cost panel's **Cost by card group and builder model** table.
 
 **User Guide**, to the right of **Customize** in the head, opens the Conveyor user guide in a new browser tab.
 
