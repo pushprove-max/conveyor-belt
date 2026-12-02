@@ -26,7 +26,7 @@ test('Landed today: File on GitHub on a landed card with no issue sends card-iss
   deliver(w, withCard({}));
   const row = rowOf(w);
   assert.ok(row, 'the card with no issue has its row');
-  assert.equal(row.querySelector('.row-body-text').textContent, 'Make it cheaper.', 'its record keeps its text');
+  assert.equal(row.querySelector('.row-body .tests-md').textContent, 'Make it cheaper.', 'its record keeps its text');
   assert.equal(Array.from(panel(w, 'landed').querySelectorAll('[data-act="card-issue"]')).length, 1, 'only the card with no issue offers File on GitHub');
   w.reply = TA.reply(URL);
   act(row, 'card-issue').click();
@@ -58,7 +58,7 @@ test('Landed today: a card with no issue closed as already fixed keeps its text 
   deliver(w, withCard({ step: 'closed', sha: null }));
   const row = rowOf(w);
   assert.ok(row && /Already fixed/.test(row.textContent), 'the closed card has its row, marked Already fixed');
-  assert.equal(row.querySelector('.row-body-text').textContent, 'Make it cheaper.', 'its record keeps its text');
+  assert.equal(row.querySelector('.row-body .tests-md').textContent, 'Make it cheaper.', 'its record keeps its text');
   assert.equal(act(row, 'card-issue'), null, `the closed card offers no File on GitHub: ${row.innerHTML}`);
 });
 
@@ -70,4 +70,39 @@ test('Landed today: a split part shut as done on main shows Already on main and 
   const row = rowOf(w);
   assert.ok(row && /Already on main/.test(row.textContent) && !/Landed and pushed/.test(row.textContent), `the part's row says Already on main, not pushed: ${row && row.textContent}`);
   assert.equal(act(row, 'card-issue'), null, `the part shut as done offers no File on GitHub: ${row.innerHTML}`);
+});
+
+// Bug this guards (#2580): Card text put the body in one paragraph as plain text, so its headings, lists and code ran
+// on as one block; a `#` heading line also showed with its marks, as the formatter had no heading rule.
+test('Landed today: Card text shows the body formatted, with headings, list items, code spans and code blocks', () => {
+  const body = ['## Findings', '', '### F1 the `lock` is held', 'It fails:', '- first **point**', '- second point', '',
+    '```', 'run --now', '```', '', '## Done when', '- D1 holds'].join('\n');
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  deliver(w, withCard({ body }));
+  const fold = rowOf(w).querySelector('details.row-body'), text = fold.querySelector('.tests-md');
+  assert.ok(text, `Card text is drawn formatted for body ${JSON.stringify(body)}: ${fold.innerHTML}`);
+  assert.deepEqual(Array.from(text.querySelectorAll('.board-head')).map((e) => e.textContent), ['Findings', 'F1 the lock is held', 'Done when'],
+    `each heading is a board-head, without its marks: ${fold.innerHTML}`);
+  assert.deepEqual(Array.from(text.querySelectorAll('li')).map((e) => e.textContent), ['first point', 'second point', 'D1 holds'], `each list item is an li: ${fold.innerHTML}`);
+  assert.equal(text.querySelector('.board-head code')?.textContent, 'lock', 'a code span in a heading is a code element');
+  assert.equal(text.querySelector('li strong')?.textContent, 'point', 'bold in a list item is a strong element');
+  assert.equal(text.querySelector('pre code')?.textContent, 'run --now', 'the ``` block is a pre');
+  assert.ok(!text.textContent.includes('#'), `no heading marks are left: ${text.textContent}`);
+});
+
+// Bug this guards (#2580): the body is the card's own words; drawn as HTML, its markup would become elements.
+test('Landed today: Card text shows markup in the body as typed', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  deliver(w, withCard({ body: 'Keep <b>x</b> here.' }));
+  const fold = rowOf(w).querySelector('details.row-body');
+  assert.equal(fold.querySelector('b'), null, `no b element is drawn from body "Keep <b>x</b> here.": ${fold.innerHTML}`);
+  assert.equal(fold.querySelector('.tests-md').textContent, 'Keep <b>x</b> here.', 'the markup shows as typed');
+});
+
+// Bug this guards (#2580): a blank body drawn through the formatter left an empty fold, not the words no text.
+test('Landed today: Card text of a blank body says no text', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  deliver(w, withCard({ body: '  \n' }));
+  const fold = rowOf(w).querySelector('details.row-body');
+  assert.equal(fold.querySelector('.row-body-text')?.textContent, 'no text', `body "  \\n" keeps the words no text: ${fold.innerHTML}`);
 });

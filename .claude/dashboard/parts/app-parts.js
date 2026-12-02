@@ -392,6 +392,57 @@
   // of the same value too, makes the browser work out that part's style again (#1972). setText: the node's text.
   // setAttr: one attribute, taken off with null or undefined. setHidden: hidden when on is true, else shown. setStyle:
   // one style property, '' (or null) takes it off. setData: one dataset key, taken off with null or undefined.
+  // Text as formatted text (#74), for panels as ctx.md: the Tests tab's judge and explain texts and Debug report, and
+  // Landed today's Card text. Paragraphs, headings ("# " to "###### ", drawn as .board-head), **bold**, `code`, lists
+  // ("- ", "* ", "1. ") and ``` code blocks. It builds nodes and never sets HTML from the text: any other markup shows
+  // as typed.
+  function inline(s) {
+    const out = [], re = /\*\*(\S(?:[^*\n]*?\S)?)\*\*|`([^`\n]+)`/g;
+    let at = 0, m;
+    while ((m = re.exec(s))) {
+      if (m.index > at) out.push(document.createTextNode(s.slice(at, m.index)));
+      if (m[1] !== undefined) { const b = h('strong'); b.append(...inline(m[1])); out.push(b); } else out.push(h('code', null, m[2]));
+      at = re.lastIndex;
+    }
+    if (at < s.length) out.push(document.createTextNode(s.slice(at)));
+    return out;
+  }
+  function md(text) {
+    const el = h('div', 'tests-md'), lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+    let para = [], ul = null;
+    const flush = () => {
+      if (!para.length) return;
+      const p = h('p');
+      para.forEach((l, i) => { if (i) p.append(h('br')); p.append(...inline(l)); });
+      el.append(p); para = [];
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      const l = lines[i], item = /^\s*([-*]|(\d{1,4})[.)])\s+(.*)$/.exec(l), head = /^#{1,6} (.*)$/.exec(l);
+      if (/^\s*```/.test(l)) {
+        flush(); ul = null;
+        const code = [];
+        for (i += 1; i < lines.length && !/^\s*```/.test(lines[i]); i += 1) code.push(lines[i]);
+        const pre = h('pre', 'tests-md-code');
+        pre.append(h('code', null, code.join('\n')));
+        el.append(pre);
+      } else if (head) {
+        flush(); ul = null;
+        const p = h('p', 'board-head'); p.append(...inline(head[1].trim())); el.append(p);
+      } else if (item) {
+        flush();
+        const kind = item[2] === undefined ? 'ul' : 'ol';
+        if (!ul || ul.tagName.toLowerCase() !== kind) {
+          ul = h(kind); el.append(ul);
+          if (kind === 'ol' && Number(item[2]) !== 1) ul.start = Number(item[2]);
+        }
+        const li = h('li'); li.append(...inline(item[3])); ul.append(li);
+      } else if (!l.trim()) { flush(); ul = null; } else if (ul && /^\s+\S/.test(l)) {
+        ul.lastChild.append(document.createTextNode(' '), ...inline(l.trim()));  // a list item's next line
+      } else { ul = null; para.push(l.trim()); }
+    }
+    flush();
+    return el;
+  }
   function setText(node, s) { const t = String(s ?? ''); if (node.textContent !== t) node.textContent = t; }
   function setAttr(node, k, v) {
     if (v === null || v === undefined) { if (node.hasAttribute(k)) node.removeAttribute(k); return; }
@@ -409,6 +460,6 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { textParts, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
+    return { md, textParts, tagged, markChips, levelChip, earlierLine, marked, renew, patch, patchRow, refill, helpLine, setText, setAttr, setHidden, setStyle, setData };
   });
 })();

@@ -8,7 +8,7 @@
   let PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
     section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING, ta,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
-    actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
+    actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
     anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control;
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
@@ -133,7 +133,7 @@
         const d = h('details', 'tests-bar-text');
         d.open = S.barText.has(x.id);
         d.addEventListener('toggle', () => { if (d.open) S.barText.add(x.id); else S.barText.delete(x.id); });
-        d.append(h('summary', null, 'Its text'), x.action === 'run' ? h('pre', 'tests-out', text) : md(text));
+        d.append(h('summary', null, 'Its text'), x.action === 'run' ? h('pre', 'tests-out', text) : S.ctx.md(text));
         li.append(d);
       }
     } else if (a.kind === 'mutate' && l.ok && f) li.append(`${l.file}: ${a.what}: `, ...mutNow(f));
@@ -548,7 +548,7 @@
     ({ PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
       section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
-      copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
+      copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress };

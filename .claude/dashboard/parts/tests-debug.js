@@ -22,7 +22,7 @@
 (() => {
   'use strict';
   // What this part uses of panels/tests.js and its parts, set when tests.js asks for the part (DASH_APP.part, at the end).
-  let S, list, obj, num, button, field, say, send, progress, md, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
+  let S, list, obj, num, button, field, say, send, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
     ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw;
   const CLIS = ['claude', 'codex'];  // the CLIs a debugger runs on (tadebug(), conveyor/lib/testdebug.sh)
   // The limits of a debug run, as the engine's start command reads them (the snapshot's testActions.debug: TADEBUGMAX
@@ -181,12 +181,12 @@
     // Running: the time it has run of its limit (its record's, TADEBUGLIMIT), and a bar of that share (progress caps it).
     if (a.state === 'running') el.append(wrap('div', 'tests-box-btns', progress(`Debugging: ${r.case}`, used(a), limitOf(a)), h('span', 'board-from', `running ${mmss(used(a))} of ${mmss(limitOf(a))}`)));
     if (live(a) && !Object.keys(rep).length) el.append(h('p', 'board-from tests-debug-none', 'No report yet. The report shows here when the debugger ends.'));
-    if (rep.Cause) el.append(h('p', 'board-head', 'Cause'), md(rep.Cause));
+    if (rep.Cause) el.append(h('p', 'board-head', 'Cause'), S.ctx.md(rep.Cause));
     el.append(...colEvidence(a, d, rep));
     if (!live(a)) HEADS.filter((k) => !(k in rep)).forEach((k) => el.append(wrap('p', 'tests-debug-gap', chip(`the report has no ${k}`, 'warn'))));
     if (!live(a)) el.append(...colFix(a, d));
     const full = !live(a) && S.debugFull.has(a.id);
-    if (full) el.append(md(text || 'No report.'), h('pre', 'tests-box-text', d && typeof d.diff === 'string' ? d.diff : 'No diff.'));
+    if (full) el.append(S.ctx.md(text || 'No report.'), h('pre', 'tests-box-text', d && typeof d.diff === 'string' ? d.diff : 'No diff.'));
     el.append(colButtons(r, a, d, rep, full));
     return el;
   }
@@ -216,7 +216,7 @@
   // part as written.
   function colEvidence(a, d, rep) {
     const h = S.ctx.h, ev = d ? list(d.evidence).filter((x) => obj(x) && typeof x.path === 'string') : [];
-    if (!ev.length) return rep.Evidence ? [h('p', 'board-head', 'Evidence'), md(rep.Evidence)] : [];
+    if (!ev.length) return rep.Evidence ? [h('p', 'board-head', 'Evidence'), S.ctx.md(rep.Evidence)] : [];
     const ul = h('ul', 'tests-runs tests-debug-evidence'), lines = String(rep.Evidence || '').split('\n'), taken = new Set();
     ul.setAttribute('aria-label', `Evidence of ${a.cli} · ${a.model}`);
     ev.forEach((x) => {
@@ -225,7 +225,7 @@
       const i = lines.findIndex((l, k) => !taken.has(k) && l.split(at).slice(1).some((rest) => !/^[0-9]/.test(rest)));
       if (i >= 0) taken.add(i);
       const said = i >= 0 ? lines[i].replace(/^\s*(?:[-*]|\d{1,4}[.)])\s+/, '').trim() : '';
-      ul.append(wrap('li', 'tests-debug-ev', S.ctx.chip(w, t), ' ', said ? md(said) : h('code', null, at)));
+      ul.append(wrap('li', 'tests-debug-ev', S.ctx.chip(w, t), ' ', said ? S.ctx.md(said) : h('code', null, at)));
     });
     return [h('p', 'board-head', 'Evidence'), ul];
   }
@@ -279,7 +279,7 @@
   }
 
   window.DASH_APP.part('tests-debug', function (shared) {
-    ({ S, list, obj, num, button, field, say, send, progress, md, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
+    ({ S, list, obj, num, button, field, say, send, progress, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
       ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw } = shared);
     Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFix: new Set(), debugFiled: new Map() });
     return { COUNT, debugBtn, debugBox, debugRun };

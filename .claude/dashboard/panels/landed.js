@@ -65,12 +65,12 @@ window.DASH_APP.panel({
     // as issues (split.filed) or made cards with no issue (split.cards), which still have to land; not already fixed.
     const split = (c) => c.step === 'closed' && Boolean(c.split) && c.split.result === 'split'
       && [c.split.filed, c.split.cards].some((x) => Array.isArray(x) && x.length > 0);
-    // The record of a card with no GitHub issue (body: the words it came from): its text, folded, and File on GitHub,
-    // which files an issue with its title and body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
+    // The record of a card with no GitHub issue (body: the words it came from): its text, folded and formatted (ctx.md:
+    // headings, lists, bold, code), and File on GitHub, which files an issue with its title and raw body (`conveyor.sh cardissue`, closed at once: the work is on main), or,
     // once one is filed, its link. What the build machine answered shows under it (FILING) until a new part has the link.
     const record = (c) => {
       const box = h('div', 'row-record'), text = h('details', 'row-body'), f = FILING.get(keyOf(c));
-      text.append(h('summary', null, 'Card text'), h('p', 'row-body-text', c.body || 'no text'));
+      text.append(h('summary', null, 'Card text'), typeof c.body === 'string' && c.body.trim() ? ctx.md(c.body) : h('p', 'row-body-text', 'no text'));
       box.append(text);
       // A card closed as already fixed landed nothing, nor did a split part shut as done on main (`shut <card> --done`:
       // a landed line with no commit), and `cardissue` files only for a card that landed a commit: no button.
