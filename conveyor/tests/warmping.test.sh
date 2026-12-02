@@ -18,8 +18,9 @@
 # $STUB/pingtools, its --mcp-config value to $STUB/pingmcp and its route, ANTHROPIC_BASE_URL or subscription, to
 # $STUB/pingroutes), it
 # signals the case's event pinged when that pipe is made (ev_pipe, tests/lib.sh), and it answers as that session, in a
-# stream: one answer of context 60043 and its result; with $STUB/claude-ping-lost, the error of a session the CLI does
-# not find (no turns).
+# stream: one answer of context 60043 (60000 of it a cache read) and its result; with $STUB/claude-ping-miss, the same
+# answer with no cache read (all 60040 a cache write: the cache had gone cold); with $STUB/claude-ping-lost, the error
+# of a session the CLI does not find (no turns).
 pingstub() {
   mv "$STUB/claude" "$STUB/claude.shared" || return 1
   # stub: the shared claude answers a call with no tools as no session (no session id, no usage); a ping resumes one
@@ -30,7 +31,8 @@ cat > /dev/null; echo "$*" >> "$STUB/pings"; echo "${ANTHROPIC_BASE_URL:-subscri
 id='' p=''; for a in "$@"; do [ "$p" != --resume ] || id=$a; [ "$p" != --settings ] || printf '%s\n' "$a" >> "$STUB/pingsettings"
   [ "$p" != --disallowedTools ] || printf '%s\n' "$a" >> "$STUB/pingtools"; [ "$p" != --mcp-config ] || printf '%s\n' "$a" >> "$STUB/pingmcp"; p=$a; done
 [ ! -f "$STUB/claude-ping-lost" ] || { jq -cn --arg id "$id" '{type: "result", is_error: true, subtype: "error_during_execution", num_turns: 0, session_id: $id}'; exit 1; }
-jq -cn --arg id "$id" '{input_tokens: 3, cache_read_input_tokens: 60000, cache_creation_input_tokens: 40, output_tokens: 1} as $u
+rd=60000 wr=40; [ ! -f "$STUB/claude-ping-miss" ] || { rd=0; wr=60040; }
+jq -cn --arg id "$id" --argjson rd "$rd" --argjson wr "$wr" '{input_tokens: 3, cache_read_input_tokens: $rd, cache_creation_input_tokens: $wr, output_tokens: 1} as $u
   | {type: "system", subtype: "init", session_id: $id}, {type: "assistant", session_id: $id, message: {id: "msg-ping", model: "m", usage: $u}},
     {type: "result", is_error: false, subtype: "success", result: "OK", num_turns: 1, session_id: $id, usage: $u}'
 EOF
@@ -38,7 +40,7 @@ EOF
 }
 
 # Bug it catches: a review that ran past FIXWARMPING left the build's session to go cold, so the fix after the review
-# started fresh (no ping, or a ping that did not move .end); or the ping was not one --resume of that session with
+# started fresh (no ping, or a ping whose answer read 60000 of the session's cache that did not move .end); or the ping was not one --resume of that session with
 # --max-turns 1 and the build's tools, ran more than once, left its files, or its usage was not on the card's records; or
 # cardreview() did not start the ping while its review ran, or did not end and record it before the next step; or the
 # ping loaded the card's hooks (a Stop hook that runs the project's lint again); or spent() (cardsteps(), both its
@@ -170,6 +172,28 @@ EOF
   jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
   [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | length > 0)' "$T/$CASE/warmrec" > /dev/null \
     || fail "a ping that found no session was not recorded as one warm line, result failed, with its reason: $(cat "$T/$CASE/warmrec")"
+  recok "$T/$CASE/warmrec" "warmstop()"
+}
+
+# Bug it catches: a ping whose answer read none of the session's cache (cache_read_input_tokens 0, the whole context
+# a cache write: the cache had gone cold) moved .end as if it kept the cache warm, so the fix resumed a cold session
+# past FIXRESUMEAGE; or it was recorded ok, or with no reason; or keepwarm() pinged again, paying a second full write.
+# FIXWARMPING 1: a second ping would be due 1 s after the first.
+t_warmpingmiss() {
+  setup "[$(issue 7 2026-01-01)]"; pingstub || fail "the ping stub could not be put in $STUB"; : > "$STUB/claude-ping-miss"
+  fx_in "$(cat <<'EOF'
+    w=$T/$CASE/wt; mkdir -p "$w"
+    jq -cn --argjson e "$((EPOCHSECONDS - 250))" '{id: "b1-2", agent: "claude", end: $e, ctx: 60000, compacted: false, model: "m", account: "", step: "build", told: "", disallowed: "Agent", mcp: null, proxyNow: false}' > "$w.claudelast"
+    cp "$w.claudelast" "$T/$CASE/before"
+    FIXWARMPING=1; keepwarm "$w" & kwp=$!; wait "$kwp"; warmstop c7 7 "$w" "$kwp"
+EOF
+)"
+  [ "$RC" = 0 ] || fail "keepwarm() exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/pings")" = 1 ] || fail "keepwarm <worktree> with FIXWARMPING 1 pinged again after a ping that read no cache (cache read 0, write 60040): $(cat "$STUB/pings")"
+  cmp -s "$T/$CASE/before" "$T/$CASE/wt.claudelast" || fail "a ping that read no cache (cache read 0, write 60040) changed <worktree>.claudelast: before $(cat "$T/$CASE/before"), after $(cat "$T/$CASE/wt.claudelast")"
+  jq -c 'select(.card == "c7" and .step == "warm")' "$ST/cards.jsonl" > "$T/$CASE/warmrec"
+  [ "$(wc -l < "$T/$CASE/warmrec")" = 1 ] && jq -e '.result == "failed" and (.reason | test("cache"))' "$T/$CASE/warmrec" > /dev/null \
+    || fail "a ping that read no cache (cache read 0, write 60040) was not recorded as one warm line, result failed, with a reason that names the cache: $(cat "$T/$CASE/warmrec")"
   recok "$T/$CASE/warmrec" "warmstop()"
 }
 

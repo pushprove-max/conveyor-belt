@@ -659,8 +659,9 @@ and route as the session had, so that it uses the same prompt cache. It runs wit
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
 It sends two at most in one review. Each request shows in the card's steps as a `warm` line. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.
-After an answer, the time limit for a fix that continues the session starts again. A request that gets no answer
-shows `failed`, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
+After an answer that reads the session's prompt cache, the time limit for a fix that continues the session starts
+again. A request that gets no answer, or whose answer reads none of that cache, shows `failed` with its reason, the
+time limit does not start again, and Conveyor sends no more requests in that review. Set `tunables.fixWarmPing` to 0 to send none. An
 OpenCode, Codex or Antigravity session gets no such request.
 
 A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
