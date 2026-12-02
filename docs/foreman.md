@@ -281,6 +281,9 @@ it up:
   while its process runs.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
+- The loop picks no card because cards in a row ended blocked: the wake names their issues, for example
+  `3 cards in a row blocked: #7, #8, #9`. `conveyor.sh control resume` starts the picks again
+  ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is

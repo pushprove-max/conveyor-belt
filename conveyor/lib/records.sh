@@ -195,6 +195,8 @@ cardall() { # <card>
 . "$HERE/lib/attempts.sh" || exit 1
 # A card with no GitHub issue that waits on a sibling shut without landing (partshut(), testpick(); partback(), retry()).
 . "$HERE/lib/partwait.sh" || exit 1
+# The count of the cards blocked in a row, which append() keeps, and the pause of the loop's picks it makes.
+. "$HERE/lib/blockrun.sh" || exit 1
 # The findings the judge ruled OUTSIDE on the cards of an issue (and on a card), from their review lines: the
 # judge.outside ones, and the judge.selfheals ones marked outside (an OUTSIDE ruling whose effect sends it to the
 # self-heals list), the last 50, each with its effect and reason, as the judge is given them (judged(): a repeat of one
@@ -252,7 +254,10 @@ linesum() { # <records file> <kept> <to> <filter>
 # the line is on disk before the append returns, else it fails with 3 (state.py append ... sync).
 append() { # <line>
   printf '%s\n' "$1" | stdb append cards ${RECSYNC:+sync} || return
-  [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":-?[0-9]+,\"step\":\"([^\"]+)\" ]] && [ "${BASH_REMATCH[2]}" != start ] && rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
+  [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":(-?[0-9]+),\"step\":\"([^\"]+)\" ]] || return 0
+  [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
+  # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh).
+  case ${BASH_REMATCH[3]} in landed | closed | blocked) blockstep "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$1" ;; esac
   return 0
 }
 # The pick a card's own lines hold (the newest), for a line written outside card(), which holds none: a card stopped

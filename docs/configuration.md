@@ -642,6 +642,25 @@ part. Health and `foreman status` show `paused by daily limit: today's spend $9 
 limit`. A card that is already in flight goes on with its sessions and can land. Picks start again the next day, or
 when you raise the limit or set it to `off`.
 
+## Blocked cards in a row
+
+When a number of cards in a row end blocked, Conveyor starts no new card. A fault that blocks every card, such as a
+broken rule, prompt or tool, then does not block the whole queue and spend the day's money. The rule `blockrun` sets
+the number. It is a whole number from 0 to 100. At first it is 3, and `0` turns the pause off.
+`conveyor.sh control rules blockrun=<0-100>` sets it.
+
+A card shut by you does not count, and a card that waits for your yes to a visible change or to a lint policy change
+does not count. A split part that waits on a shut part does not count. A card that lands sets the count back to zero. A blocked card that you give back with
+`conveyor.sh retry` leaves the count.
+
+While the pause stands, cards already in flight go on. The loop log says
+`picks paused: 3 cards in a row blocked: #7, #8, #9`, and the Foreman gets a wake with the same reason.
+`conveyor.sh health` shows the reason as `blockPause`, also when no loop runs. A loop that you start again does not
+pick a card while the pause stands. To start the
+picks again, find and fix the cause of the blocks, and then run `conveyor.sh control resume`. A
+`conveyor.sh control release` of an issue or of a card that you run also sets the count back to zero. When Conveyor
+cannot read the count, the picks also stop, and `conveyor.sh control resume` starts the count again.
+
 ## Split large issues
 
 The rule **Split large issues** on the Rules tab sets what Conveyor does with a large issue before it builds it. It
