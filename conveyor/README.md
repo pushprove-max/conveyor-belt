@@ -1165,13 +1165,14 @@ failure gets a verdict:
   no result for a case, the card is blocked, and the reason names the case. The output of each run is kept with the
   card's kept work, as `<card>.redrun-without.out` and `<card>.redrun-with.out`. When a run gives no result, or its
   worktree cannot be made (then the file is `<card>.redrun-setup.out`), the reason names that file and quotes its
-  last 40 lines. When its build session makes no change,
+  last 40 lines. When its build session makes no change, or its change no longer applies to main and the session
+  that brings it onto main makes no change (main can already hold the same fix, from another card),
   its cases run again on main as it is now. When they all pass, the card closes as not needed, and its `closed`
   line says so; main is no longer red. When they do not all pass (a case fails, or a run gives no result) and newer
   main-red fix cards hold each of its cases, it closes, and its `closed` line names those cards and gives the result
   on main. A newer card on the belt counts for each case it holds. A newer card that landed counts only for a case
-  that passes in each of its runs on main, and only while main is still the commit of those runs. A card that keeps
-  a reviewed change from a rebuild after a landing conflict does not close this way. Otherwise it is blocked, and the reason gives the result on main.
+  that passes in each of its runs on main, and only while main is still the commit of those runs. A card whose build
+  session makes no change, and that keeps a reviewed change from a rebuild after a landing conflict, does not close this way. Otherwise it is blocked, and the reason gives the result on main.
   A card blocked this way closes later, at a turn of the loop, when newer main-red fix cards on the belt hold each of
   its cases, so it leaves Needs you with no step from you. An
   `ALREADY-DONE` line in the session's reply does not change this.

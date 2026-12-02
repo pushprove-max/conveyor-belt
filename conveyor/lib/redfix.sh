@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The fix card of a red main commit or a blocked push: its entry made for a push block (pushred()), its title (REDTITLE,
-# redtitles()), what stands in for its issue (redissue()) and the run that proves the landing its entry names (blamed()). Sourced by lib/mainred.sh, and by commands/heals.sh
+# redtitles()), what stands in for its issue (redissue()), the run that proves the landing its entry names (blamed()) and its check of main when a session left no change (rednochange()). Sourced by lib/mainred.sh, and by commands/heals.sh
 # (healsred(), lib/heals.sh).
 # A push that failed its check (kind check: pushone(), lib/push.sh) holds every landing back until main moves
 # (checkheld()), as a red main does: main's commit holds a change the check refuses. Its fix card is made as a main-red one
@@ -106,6 +106,30 @@ redtitles() {
 # Whether <card> is a Tests page card ($TACARDS; one that cannot be read names none) about the file of a case on its
 # input, one a line (`<file>: <name>`, or a file): the fix a Foreman files for main, so the case is its own to fix
 # (mainred.sh redhere(), cardland.sh redelse()).
+# A session of a main-red fix card (issue 0, its entry in the main-red record, no push block) that left no change:
+# its build session (followups.sh nochange()) or the session that brought its change onto main (claim.sh settle(),
+# issue 2623). Its cases run again on main as it is now (bugproof.sh redproof(), issue 323; a push block's, with or
+# without cases: pushred(), goes as any card, as its cases passing does not make the push check pass): when every case
+# passes there, main is no longer red for them, and the card closes as not needed, its closed line saying so; so too
+# when the pack's test command cannot run them alone (no test.fileCommand: #1275), as then nothing shows main red the
+# pack's way. When newer fix cards hold each of its cases (bugproof.sh redreplaced(), issue 1666), it closes as
+# replaced, naming them, unless keep is given (a rebuild's reviewed change, which block() keeps). Else it is blocked
+# with <reason> (its first sentence) and the result of that run, which names each case that still fails, then <words>
+# (followups.sh ncblock()). Returns 1, doing nothing, for any other card.
+rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
+  local c=$1 n=$2 wt=$3 t=${4%.} why=$5 res err=''
+  [ "$n" = 0 ] && jq -e --arg c "$c" 'any(.reds[]?; .card == $c and .push == null)' "$MAINRED" >/dev/null 2>&1 || return 1
+  [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] && err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
+    || { ncblock "$c" "$n" "$wt" "$t. The engine could not run its cases again on main: the worktree is not clean or could not be moved to main. ${err:0:400}" "$why"; return 0; }
+  redproof "$c" "$wt"
+  [ $? = 3 ] || { t+=".$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
+    [ -n "${6:-}" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return 0; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return 0; }
+  res="Not needed: the session made no change, and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
+  # Written only while its entry holds no case that did not run and no push block (bugproof.sh redclosed()): one that joined it then keeps it open, its reason not "Not needed".
+  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$c" "$res") \
+    || { t+=".$NCRED$(head -n 1 "$wt.unfixed")"; t=${t/, so the card closes as already done/}; ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }
+  clean "$wt"
+}
 redtacard() { # <the card's id>; the cases on its input
   [ -s "${TACARDS:-}" ] && jq -Rne --arg c "$1" --slurpfile t "$TACARDS" '[inputs | index(": ") as $i | if $i then .[:$i] else . end] as $f | any($t[0].cards[]? | objects; .card == $c and (.file | strings | IN($f[])))' >/dev/null 2>&1
 }

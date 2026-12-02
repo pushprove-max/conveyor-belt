@@ -584,7 +584,11 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       else "stacked on card \($s), which changes the same files: the change was brought onto main with that card'"'"'s change" end)}' <<<"$t")
     if [ -n "$mt" ] && git -C "$3" add -A 2>/dev/null && inconflicts "$3" "$mt" "$cf"; then record "$1" "$2" fix ok "$t"
     else rm -f "$3.rerun"; echo 'merge in doubt: the session that brought the change onto main edited it outside the conflicts' > "$3.whole"; checked "$1" "$2" "$3" "$6" "$4" fix "$t" || return 1; fi
-    git -C "$3" add -A && ! git -C "$3" diff --cached --quiet || { block "$1" "$2" "$3" "fix: the session that brought the card's change onto main left no change"; return 1; }
+    # A main-red fix card whose session left no change (main may already hold its fix, from another card) closes when
+    # its cases pass on main, or blocks naming those that fail (redfix.sh rednochange(), issue 2623); its patch is
+    # no change on main, so a newer fix card that holds its cases replaces it.
+    git -C "$3" add -A && ! git -C "$3" diff --cached --quiet || { t="fix: the session that brought the card's change onto main left no change"
+      rednochange "$1" "$2" "$3" "$t" '' || block "$1" "$2" "$3" "$t"; return 1; }
     parsecheck=1; rm -f "$3.base"
     # A clash in documentation alone (a README), and a session that changed nothing outside it: the card's review and
     # its test pass stand once its push checks pass on its new change (docstested()), so only its product checks run
