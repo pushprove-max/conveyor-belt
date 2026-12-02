@@ -52,7 +52,7 @@ suiteplan() { # <cli> <model> <effort> [--target <min>]
 spfacts() { # <id>
   local f=$TESTACTS/$1 tg out
   tg=$(jq -r '.target | numbers' <<<"$r")
-  out=$(python3 "$HERE/tools/suiteaudit.py" --repo "$MAIN" --state "${STATE%/*}" ${tg:+--target "$tg"} --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
+  out=$(python3 "$CODE/tools/suiteaudit.py" --repo "$MAIN" --state "${STATE%/*}" ${tg:+--target "$tg"} --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
     || { tafail "$1" "the facts of the suite could not be made: ${out:0:300}"; return 1; }
   r=$(jq -ce --slurpfile x "$f.facts" '$x[0] as $x | ($x.accelerators | objects) as $a | ($x.target.minutes | numbers) as $m
     | .target = (if $m == ($m | floor) then $m | floor else $m end) | .accelerators = $a | .poolAdvice = $x.poolAdvice' <<<"$r" 2>/dev/null) \

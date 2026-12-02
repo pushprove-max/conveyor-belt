@@ -125,8 +125,11 @@ cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) 
 # hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of RAN's files
 # and the checkout's), so the card runs one commit's code from its start, and its records name that commit (RAN and
 # CODESEEN: its worktree line and its start lines, which cardcode() reads, so a restart hands it on with that commit).
-# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder and Python files
-# (.claude/scripts/dashboard_limit*.py) at <worktree>.code and reads its Python files from there (CODE, lib/paths.sh).
+# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder, Python files
+# (.claude/scripts/dashboard_limit*.py), guard hooks (.claude/hooks but its tests) and the scripts those hooks run
+# (.claude/scripts/decision.sh and approval.sh) at <worktree>.code and reads its Python, jq, JSON, schema, .mjs,
+# tools/ and hook files from there (CODE, lib/paths.sh, and the paths paths.sh makes from it, which its load sets:
+# codediff() with the copy; the card settings' hooks, cardsettings() in lib/prompts.sh).
 # The copy goes when the card takes the checkout's code (switchcode(), lib/card.sh) or ends (record(), lib/records.sh),
 # and at a loop start when its card is not in flight (codesweep(), below). <worktree>.code.pid names the card's process
 # (its pid and p_started), made before the copy's folder is, so the sweep knows a copy whose card died before its worktree line.
@@ -134,10 +137,11 @@ cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) 
 cardload() { # <commit> <card>
   local tmp old code=$CARDS/$2.code py me=$BASHPID s
   tmp=$(mktemp -d) || return 1; old=$tmp/old; rm -rf "$code" "$code.pid"
-  mapfile -t py < <(git -C "${HERE%/*}" ls-tree -r --name-only "$1" -- .claude/scripts 2>/dev/null | grep -E '^\.claude/scripts/dashboard_limit[^/]*\.py$')
+  mapfile -t py < <(git -C "${HERE%/*}" ls-tree -r --name-only "$1" -- .claude/scripts .claude/hooks 2>/dev/null \
+    | grep -E '^\.claude/(scripts/(dashboard_limit[^/]*\.py|decision\.sh|approval\.sh)|hooks/(lib/)?[^/]+)$')
   if s=$(p_started "$me") && ln -s "$me"$'\t'"$s" "$code.pid" && mkdir "$old" "$code" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" \
     && git -C "${HERE%/*}" archive -o "$tmp/code.tar" "$1" -- conveyor "${py[@]}" ':(exclude)conveyor/tests' && tar -xf "$tmp/code.tar" -C "$code" \
-    && ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$HERE" ) > "$tmp/load" 2>/dev/null && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
+    && ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$HERE" "$code/conveyor" ) > "$tmp/load" 2>/dev/null && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
     rm -rf "$tmp"; RAN=$1; CODESEEN=$1; CODE=$code/conveyor
   else rm -rf "$tmp" "$code" "$code.pid"; return 1; fi
 }

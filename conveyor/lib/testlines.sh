@@ -98,7 +98,7 @@ lineshit() { # <worktree> <rows> [<tree>]
       d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
     else d+='!'$'\n'; fi
   done < <(cut -f2,3 <<<"$2" | LC_ALL=C sort -u)
-  jq -Rrn --rawfile d <(printf '%s' "$d") -f "$HERE/jq/ranlines.jq" <<<"$2" 2>/dev/null || cut -f1 <<<"$2"
+  jq -Rrn --rawfile d <(printf '%s' "$d") -f "$CODE/jq/ranlines.jq" <<<"$2" 2>/dev/null || cut -f1 <<<"$2"
 }
 # Of the files named on stdin (one a line) that differ between <tree a> and <tree b> in <worktree>, those whose change
 # is of comments or whitespace alone (#2140), one a line: a .sh, .js, .mjs or .py file on both trees, not the same on

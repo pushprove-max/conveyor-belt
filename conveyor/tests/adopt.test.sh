@@ -450,6 +450,36 @@ t_codecopy() {
   grep -qxF "c-8 loaded" <<<"$out" && grep -qxF "left c-8.code,c-8.code.pid" <<<"$out" || fail "a loop start did not keep only the copy of c-8, the card in flight: $out"
 }
 
+# Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) read its jq and JSON
+# files from the checkout, which a later commit on main moves on. Here commit D moves pylib/state.py, jq/check.jq and
+# card-settings.json while c-5 runs: its build line must still be written and read back (stdb(), state.py), with the
+# line the last check called unknown (line 2, $STATE.checked) left out as skipunknown() does with $B's check.jq; read
+# from the checkout, check.jq is gone and the unknown line comes back. Its card settings are made from $B's file, and
+# their guard hooks (.claude/hooks/git-safety.sh, run through guard-dispatch.sh) are $B's too, which D also moves: run
+# from the checkout, the card's next tool call finds no hook and is refused. $B here holds real hook files, not the
+# code repo's link to this checkout's .claude, so the card's copy has them.
+t_codemove() {
+  local out f
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; adoptrec c-5 5 picked; adoptrec c-5 5 nextstep
+  rm "$D/.claude" && mkdir "$D/.claude" && for f in "$SRC/../.claude"/*; do [ "${f##*/}" = hooks ] || ln -s "$f" "$D/.claude/${f##*/}" || break; done \
+    && cp -a "$SRC/../.claude/hooks" "$D/.claude/hooks" && rm -rf "$D/.claude/hooks/__tests__" && git -C "$D" add -A && git -C "$D" commit -qm B2 \
+    && B=$(git -C "$D" rev-parse HEAD) || fail "the commit with real hook files was not made"
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" c-5 && began c-5 5 build || exit 9
+    printf "x\n{\"check\":\"%s\",\"unknown\":{\"count\":1,\"newest\":null,\"lines\":[2]}}\n" "$(cksum < "$CODE/jq/check.jq")" > "$STATE.checked"
+    git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/jq/check.jq conveyor/jq/moved.jq \
+      && git -C "$D" mv conveyor/card-settings.json conveyor/moved.json && git -C "$D" mv conveyor/guard-dispatch.sh conveyor/moved.sh \
+      && git -C "$D" mv .claude/hooks/git-safety.sh .claude/hooks/moved.sh && git -C "$D" commit -qm D || exit 9
+    record c-5 5 build ok && recs | jq -r "select(.card == \"c-5\") | .step" | paste -sd, | sed "s/^/steps /"
+    cardsettings "$T/$CASE/settings" && echo "settings made"
+    for p in $(jq -r "[.. | .command? | strings] | join(\" \")" "$T/$CASE/settings" | tr -d "\\\\\047" | grep -oE "/[^ ]*/(guard-dispatch|git-safety)\.sh" | sort -u); do
+      [ -f "$p" ] && echo "runs ${p##*/}"; done' 2>&1)
+  grep -qxF "steps picked,start,build" <<<"$out" \
+    || fail "c-5, loaded on $B, did not record and read its steps from its own copy once commit D moved state.py and check.jq: $out"
+  grep -qxF "settings made" <<<"$out" || fail "c-5 made no card settings once commit D moved card-settings.json: $out"
+  grep -qxF "runs guard-dispatch.sh" <<<"$out" && grep -qxF "runs git-safety.sh" <<<"$out" \
+    || fail "c-5's card settings run a guard hook or its dispatcher from the checkout, which commit D moved: $out"
+}
+
 # Bug: a card on installed $B ignored a pin rolled back to $A, an older commit: its next step kept $B's hooks and rules.
 # issue and vrule stand for card()'s own, as in t_switchstale.
 t_switchback() {

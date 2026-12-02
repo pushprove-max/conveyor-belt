@@ -56,8 +56,9 @@ Some pack settings that this site names:
   engine code; the loop goes on without a restart". Until a `serve` loop restarts on a new commit, it goes on picking
   cards into its free slots. Each of these cards goes on with the code it started with, and the restarted loop keeps
   it. A loop that runs from a checkout starts each of these cards on the checkout's new code. Such a card keeps a copy
-  of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs its Python files from
-  it, so a later commit of the checkout does not change them. The copy goes when the card ends or takes newer code. While a release run is in progress, the loop does not restart:
+  of that commit's engine files beside its worktree, `<card>.code` in the cards folder, and runs all of that commit's files
+  from it: its Python, jq, JSON, schema and tools files and its guard hooks. A later commit of the checkout does not
+  change them, even when it moves or removes one. The copy goes when the card ends or takes newer code. While a release run is in progress, the loop does not restart:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,

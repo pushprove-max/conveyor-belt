@@ -282,7 +282,7 @@ t_perfringlock() {
 # cards folder is $T/$CASE/cards, the state folder (its kept folder) $T/$CASE/state, Codex's home $T/$CASE/codex, and
 # $HOME (the hooks' fire log) $T/$CASE. In perffn's subshell.
 rangefix() {
-  export HERE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl CARDS=$T/$CASE/cards CODEX_HOME=$T/$CASE/codex HOME=$T/$CASE PERF_LOOK=0
+  export HERE=$SRC CODE=$SRC ST=$T/$CASE/state STATE=$T/$CASE/state/cards.jsonl CARDS=$T/$CASE/cards CODEX_HOME=$T/$CASE/codex HOME=$T/$CASE PERF_LOOK=0
   . "$SRC/lib/session.sh" || return 1
   recs() { cat "$T/$CASE/recs"; }; stdb() { cat "$T/$CASE/samples"; }
   slot_pool() { export SLOT_N=4; }; slot_used() { echo 2; }; busy_table() { return 1; }

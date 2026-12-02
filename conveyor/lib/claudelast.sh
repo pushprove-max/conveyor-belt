@@ -183,7 +183,7 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
     && ttl=$(cacheenv && printf '%s' "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}") && [[ $ttl =~ ^([1-9][0-9]{0,3})([mh])$ ]] || { printf '%s\n' "$1"; return 0; }
   ttl=$((BASH_REMATCH[1] * 60)); [ "${BASH_REMATCH[2]}" = m ] || ttl=$((ttl * 60))
   ids=$(jq -cRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.id? | strings] | unique' "$2" 2>/dev/null) \
-    && m=$(jq -cRn --argjson ttl "$ttl" --argjson ids "$ids" -f "$HERE/jq/misses.jq" "$t" 2>/dev/null) && [ -n "$m" ] \
+    && m=$(jq -cRn --argjson ttl "$ttl" --argjson ids "$ids" -f "$CODE/jq/misses.jq" "$t" 2>/dev/null) && [ -n "$m" ] \
     && jq -ce --argjson m "$m" '. + {misses: $m}' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
 }
 # `conveyor.sh history misses [<card>]` (commands/history.sh): the misses fields (cachemisses() above) of the card

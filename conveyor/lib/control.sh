@@ -67,11 +67,11 @@ CTL_K=()
 # setupAt, when the box's .conveyor/test-machine.sh last ran there, as each run reads it from the box: hostsetup()). Empty when
 # the file cannot be read, or there is no jq (doctor says so): then no record is read.
 # testsFrom (null: every run counts) is the test history's start, a UTC time (`control tests-from`, `test-settings history-start`).
-CTL0=$(jq -c . "$HERE/lib/control-defaults.json" 2>/dev/null) || CTL0=
+CTL0=$(jq -c . "$CODE/lib/control-defaults.json" 2>/dev/null) || CTL0=
 ctl() { local CTL_V; ctlread || return 1; printf '%s\n' "$CTL_V"; }
 ctlread() { # sets CTL_V to the control record, as ctl prints it
   local t a=''
-  [ -n "$CTL0" ] || { echo "conveyor: the control record's defaults, $HERE/lib/control-defaults.json, cannot be read" >&2; return 1; }
+  [ -n "$CTL0" ] || { echo "conveyor: the control record's defaults, $CODE/lib/control-defaults.json, cannot be read" >&2; return 1; }
   [ -s "$CONTROL" ] || { CTL_V=$CTL0; return; }
   { IFS= read -r -d '' t; a=$?; } 2>/dev/null <"$CONTROL"
   [ "$a" = 1 ] && [ "${#CTL_K[@]}" = 2 ] && [ "${CTL_K[0]}" = "$t" ] && { CTL_V=${CTL_K[1]}; return 0; }

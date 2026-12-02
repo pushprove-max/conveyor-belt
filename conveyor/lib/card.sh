@@ -74,24 +74,24 @@ switchcode() { # <card> <the step it begins>
   if [ -n "$why" ]; then echo "conveyor: card $1: Conveyor took commit $p; the card goes on with its old code, commit $RAN: $why"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
 }
-# The engine files of an engine folder, loaded into this shell as `serve` loads them (conveyor.sh, commands/serve.sh).
-# shellcheck disable=SC1090 # the engine folder is named at run time
-codeload() { # <engine folder>
-  local f
+# The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder>.
+# shellcheck disable=SC1090,SC2034 # the engine folder is named at run time; CONVEYOR_CODE is read by paths.sh
+codeload() { # <engine folder> [<code folder>]
+  local f CONVEYOR_CODE=${2:-$1}
   HERE=$1; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" serve && . "$1/lib/records.sh" serve || return 1
   for f in $(sed -n 's/^\. "\$HERE\/\(lib\/[a-z]*\.sh\)" || exit 1$/\1/p' "$1/commands/serve.sh"); do . "$1/$f" serve || return 1; done
 }
 # In a subshell of the card: the declarations, to load with `.`, of what the new folder's engine files load other than
 # the old folder's do: the variables named in capitals (the engine's own; the rest are the shell's or a function's)
-# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function.
-codediff() { # <old engine folder> <new engine folder>
+# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function. <code folder>: codeload()'s.
+codediff() { # <old engine folder> <new engine folder> [<code folder>]
   local n d wd=$PWD sh='BASH.*|EPOCH.*|S?RANDOM|SECONDS|LINENO|PIPESTATUS|FUNCNAME|PWD|OLDPWD|OPTIND|OPTARG|PPID|UID|EUID|GROUPS|DIRSTACK|HISTCMD|SHLVL|COLUMNS|LINES|IFS'
   local -A snap=() # snap: the old folder's declarations; not `was`, card()'s string, which shellcheck takes for this array
   # Both from the card's folder: records.sh moves into the main checkout, and paths.sh and records.sh read where they start.
   codeload "$1" >/dev/null 2>&1 && cd "$wd" || return 1
   for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do snap[v$n]=$(declare -p "$n" 2>/dev/null); done
   for n in $(compgen -A function); do snap[f$n]=$(declare -f "$n"); done
-  codeload "$2" >/dev/null 2>&1 || return 1
+  codeload "$2" "${3:-}" >/dev/null 2>&1 || return 1
   for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do
     d=$(declare -p "$n" 2>/dev/null) && [ "$d" != "${snap[v$n]-}" ] && [[ ! $d =~ ^declare\ -[a-zA-Z]*r ]] || continue
     case $d in "declare -- "*) printf '%s\n' "declare -g ${d#declare -- }" ;; *) printf '%s\n' "declare -g${d#declare -}" ;; esac

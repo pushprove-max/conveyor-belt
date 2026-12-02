@@ -175,7 +175,7 @@ runnerfiles() {
 TUNABLES='poll idle stuck sessionStuck caseStuck waitLimitMin sample live closeWait pushRetry pushTimeout buildTimeout reviewTimeout testTimeout limitTtl limitOld reviewPause apiPause testActionTimeout'
 tunables() {
   local t
-  packget tunables TUNED && t=$(jq -r --slurpfile s "$HERE/schema/pack.schema.json" --arg k "$TUNABLES" \
+  packget tunables TUNED && t=$(jq -r --slurpfile s "$CODE/schema/pack.schema.json" --arg k "$TUNABLES" \
       '(($s[0].properties.tunables.properties | map_values(.default)) + .) as $t | $k | split(" ") | map($t[.] | tostring) | join(" ")' <<<"$TUNED") \
     && read -r POLL IDLE STUCK SESSION_STUCK CASE_STUCK WAIT_LIMIT SAMPLE LIVE CLOSE_WAIT PUSH_RETRY PUSH_TIMEOUT BUILD_TIMEOUT REVIEW_TIMEOUT TEST_TIMEOUT LIMIT_TTL LIMIT_OLD REVIEW_PAUSE API_PAUSE TESTACTION_TIMEOUT <<<"$t"
 }
@@ -243,9 +243,9 @@ cardrules() { # <issue json>
 # The card's settings file (plan section 10), written to <file>: the generic card settings, with the hooks of the
 # pack's .conveyor/hooks.json (Claude Code's hooks.json shape, {"hooks": {<event>: [<matcher group>...]}}) after the
 # generic ones of each event. A pack adds hooks, never removes or changes one: nothing else of its file is read, and a
-# file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from their pinned path, the
-# engine's own checkout: a generic command starting "$CLAUDE_PROJECT_DIR" starts with that checkout instead, so a
-# project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
+# file of another shape fails. A pack with no hooks.json adds none. The generic hooks run from the engine's code (CODE:
+# its checkout, or a card's copy of an older commit, cardload() in lib/install.sh, which a later landing does not
+# move): a generic command starting "$CLAUDE_PROJECT_DIR" starts with that folder instead, so a project without those hook files still runs them. The pack's hooks are the project's own and stay as written.
 # Then the command hooks marked `onFailure: block`, the generic ones and the pack's, run so that a hook that fails to run refuses the
 # call naming itself and why, and a second failure blocks the card: each Stop one behind guardrun.sh, `bash <runner> <its timeout> <its
 # command, quoted>`, and those of each PreToolUse matcher group as one hook, at the first one's place, behind guard-dispatch.sh, `bash <dispatcher>
@@ -253,7 +253,7 @@ cardrules() { # <issue json>
 cardsettings() { # <file>; its env.BASH_MAX_TIMEOUT_MS is bashcap() of the card settings' cache lifetime, as cacheenv()'s
   local h=$MAIN/.conveyor/hooks.json p='{"hooks":{}}'
   [ ! -e "$h" ] || p=$(cat "$h") || return 1
-  jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${HERE%/*}" --arg run "$HERE/guardrun.sh" --arg disp "$HERE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
+  jq -e --argjson p "$p" --arg cap "$(bashcap "$(cardttl)")" --arg root "${CODE%/*}" --arg run "$CODE/guardrun.sh" --arg disp "$CODE/guard-dispatch.sh" 'if $p | type == "object" and keys == ["hooks"] and (.hooks | type == "object" and all(.[]; type == "array"))
     then .hooks |= ((. // {}) | map_values(map(.hooks |= map(if .type == "command"
           then .command |= (if startswith("\"$CLAUDE_PROJECT_DIR\"") then "\u0027\($root | gsub("\u0027"; "\u0027\\\u0027\u0027"))\u0027" + ltrimstr("\"$CLAUDE_PROJECT_DIR\"") else . end)
           else . end))))

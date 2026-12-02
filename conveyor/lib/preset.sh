@@ -16,7 +16,7 @@
 #   Put back puts back), and in was the value before of each rule
 #   the apply changed (the set's shape), with the preset in force before it (was.preset), for Undo.
 # A preset is a copy source, never a live link: no save, edit, delete or release changes a project's rules.
-PRESETS0=$HERE/lib/presets.json
+PRESETS0=$CODE/lib/presets.json
 PRESETS=${HOST%/*}/presets.json
 PRESETVERSIONS=20 # the versions kept of one preset of yours, the one in force included
 PRESETTOP='["cap","guard","suiteAtOnce","suiteMode","pushCheck","model","reviewer","judge","tests","judgeOn","judgeRare","judgeAlways","start","depGuard","landAs","prMerge"]'

@@ -896,7 +896,7 @@ progressrel() {
 # reportercopy <file> <runner>: Conveyor's reporter tools/reporters/<file> copied to the project's .conveyor/reporters/,
 # when it is not there or differs.
 reportercopy() {
-  local s=$HERE/tools/reporters/$1 d=$MAIN/.conveyor/reporters/$1
+  local s=$CODE/tools/reporters/$1 d=$MAIN/.conveyor/reporters/$1
   cmp -s "$s" "$d" && return 0
   mkdir -p "${d%/*}" && cp "$s" "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; echo "conveyor: $d could not be written" >&2; return 1; }
   echo "conveyor: wrote .conveyor/reporters/$1, Conveyor's $2 reporter that gives cards their case progress (pack-commit commits it with the pack)"

@@ -333,7 +333,7 @@ reported() { # <worktree> <the run's start, epoch seconds>
   packget test.report.format f test.report.path p test.report.env e test.report.args a 2>/dev/null && [ -n "$f" ] || return 0
   if [[ $e$a == *'<file>'* ]]; then p=$1.report; elif [ -z "$p" ]; then p=$1.test; elif [[ $p != /* ]]; then p=$1/$p; fi
   ps=("$p"); [ "$p" != "$1.report" ] || for e in "$1".report.[0-9]*; do [ ! -e "$e" ] || ps+=("$e"); done
-  python3 -I "$HERE/tools/testreport.py" "$f" "$1" "$2" "${ps[@]}" > "$1.reported" 2>/dev/null || rm -f "$1.reported"
+  python3 -I "$CODE/tools/testreport.py" "$f" "$1" "$2" "${ps[@]}" > "$1.reported" 2>/dev/null || rm -f "$1.reported"
 }
 # The changed lines no test reached, from the coverage report a card's run already writes (the pack's
 # test.coverage: format and path, a file or folder from the worktree; conveyor/README.md, Changed lines no test
@@ -348,7 +348,7 @@ uncovered() { # <worktree> <the run's start, epoch seconds>
   [[ $p == /* ]] || p=$1/$p
   ps=("$p"); [ ! -d "$1.covfirst" ] || ps+=("$1.covfirst")
   git -C "$1" -c core.quotePath=false diff --cached -U0 --no-renames --no-color HEAD -- 2>/dev/null \
-    | python3 -I "$HERE/tools/uncovered.py" "$f" "$1" "$2" "${ps[@]}" > "$1.uncovered" 2>/dev/null \
+    | python3 -I "$CODE/tools/uncovered.py" "$f" "$1" "$2" "${ps[@]}" > "$1.uncovered" 2>/dev/null \
     || printf '{"unknown":"the coverage report could not be read"}\n' > "$1.uncovered"
 }
 # A card's run that runs again (tests()): its first run's coverage report, which the run again may write over at the
@@ -679,7 +679,7 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # cachewhole() allows. Prints nothing when the file cannot be read.
 linkslive() { # <worktree>
   jq -c --rawfile t <(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u) \
-    -f "$HERE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
+    -f "$CODE/jq/linkslive.jq" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
 # there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,

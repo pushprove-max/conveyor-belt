@@ -139,11 +139,11 @@ checkedunknown() { # <checked file> <sum>
 skipunknown() {
   local m all pick nums drop
   m=$({ { read -r _; read -r m; echo "$m"; } < "$STATE.checked"; } 2>/dev/null) && [[ $m =~ $CHECKEDMETA ]] && m=${BASH_REMATCH[4]} && [ -n "$m" ] \
-    && [ "$(cksum < "$HERE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
+    && [ "$(cksum < "$CODE/jq/check.jq")" = "${BASH_REMATCH[1]}" ] || { cat 2>/dev/null; return; }
   all=$(cat; echo .) || return 1; all=${all%.}
   pick='BEGIN { split(l, a, ","); for (i in a) s[a[i]] } FNR in s'
   nums=$(printf '%s' "$all" | awk -v l="$m" "$pick { print FNR }") \
-    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$HERE/jq/check.jq" \
+    && drop=$(printf '%s' "$all" | awk -v l="$m" "$pick" | jq -Rrn -f "$CODE/jq/check.jq" \
       | awk -F'\t' 'NR == FNR { n[FNR] = $1; next } $3 == "unknown" { print n[$1] }' <(printf '%s\n' "$nums") -) || return 1
   # Both writers stay silent when the reader stops early (stdb, above): the 2>/dev/null at the end is awk's only.
   { printf '%s' "$all"; } 2>/dev/null | awk 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$drop") - 2>/dev/null

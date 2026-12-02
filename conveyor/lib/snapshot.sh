@@ -324,7 +324,7 @@
 # (snapcopy): health, the rows and the queue cannot differ by a line written, or a card retried, while it is built (a
 # card that landed between two reads was in landed but not in health's unpushed, so it showed as pushed). The copy
 # and the rows are files in a folder of the snapshot's own, removed however it ends (it runs in a subshell).
-TRACK=$(<"$HERE/jq/track.jq")
+TRACK=$(<"$CODE/jq/track.jq")
 SNAPKEEP=20 PUSHKEEP=100
 # The measurements of each card, as `metrics` on every card the snapshot shows, and their totals. A card's:
 # queueSec (its issue opened to picked), slotSec (of that time, the seconds every slot was taken, from the samples;
@@ -365,7 +365,7 @@ SNAPKEEP=20 PUSHKEEP=100
 # hour ahead a running hour: queued (the issues of queue.order), queueEmptyHours and queueEmptyAt, dayUsd (cost.today),
 # dayUsdAtMidnight, yesterdayUsd (the priced steps of yesterday) and limitPts24h (the weekly limit points the cards that
 # ended in the 24 hours used, a card with none read left out); a figure whose rate is null is null.
-METRICS=$(<"$HERE/jq/metrics.jq")
+METRICS=$(<"$CODE/jq/metrics.jq")
 # CARDRUNS (after METRICS; cardruns.py runs it on the cards of the issues that changed): given cards, every card of
 # each issue among them, it prints for each, in their order, the card with its metrics and its runs' sums, then its
 # waits ($waits in the snapshot) of the first kind, then of the second (arrays). It reads, past the cards of the card's
@@ -715,7 +715,7 @@ reviewerrates() { # <declined list> <review lines>...
 }
 snaprows() { # <records file> <kept> <to> [<lineage> <size>]
   # The key is the same for both files of one snapshot: worked out once, in the snapshot's shell (SNAPROWS_K).
-  [ -n "${SNAPROWS_K:-}" ] || SNAPROWS_K=$({ cksum < "$HERE/jq/rows.jq" && printf '%s\n' "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT"; } | cksum) || return 1
+  [ -n "${SNAPROWS_K:-}" ] || SNAPROWS_K=$({ cksum < "$CODE/jq/rows.jq" && printf '%s\n' "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT"; } | cksum) || return 1
   local k=$SNAPROWS_K r cs size h1 h2 o s n=-1 g=${4:-} rf=$3.rows skip=0
   # With a lineage, the caller gives the copy's size; else the file's sum and size come from one cksum: a file not
   # grown since the summary needs no other program to check it.

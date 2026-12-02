@@ -167,7 +167,7 @@ upread() { # <open issues json> [retried] [all] [the control record, when the ca
     | {card: .[0], issue: (.[1] | tonumber), step: "landed", sha: (.[2] // ""), time: (.[3] // "")}' <<<"$tsv")$'\n'$cards || return 1
   jq -c --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$old") --arg mode "${2:-}" --arg built "$BUILT" --argjson only "${ONLY:-null}" --argjson sh "$sh" \
     --argjson ctl "$c" --argjson ow "${PACKOWNERS:-[]}" --arg all "${3:-}" --arg fu "$FOLLOWUP" --argjson prio "$PRIOS" --arg area "$AREA" --argjson np "$NONPRODUCT" --argjson guarded "$gd" --arg nobenefit "$NOBENEFIT" \
-    "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY$(<"$HERE/jq/upnext.jq")" <<<"$1"
+    "$DEPS$SEE$BENEFIT$LEVEL$OPENEDBY$(<"$CODE/jq/upnext.jq")" <<<"$1"
 }
 # One Conveyor per machine (docs/setup.md, Run): the machine's settings are the host file's, over every project's loop.
 # cap is the most cards building, reviewing or testing at once on this machine across every project (each project's
@@ -598,7 +598,7 @@ drypick() { # <open issues file> <state folder>
   # Only the records' whole lines are read (check() says why), straight from the file: a copy would be a write.
   # A line the check refuses is left out, as the loop sets it aside (check(), views.sh) before it picks.
   w=$(($(wc -l < "$READ"))) || return 1
-  bad=$(head -n "$w" "$READ" | jq -Rrn -f "$HERE/jq/check.jq") || return 1
+  bad=$(head -n "$w" "$READ" | jq -Rrn -f "$CODE/jq/check.jq") || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
   [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1

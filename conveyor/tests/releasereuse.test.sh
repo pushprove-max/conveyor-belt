@@ -129,7 +129,7 @@ t_suitekeepbox() {
     && printf 'TESTRUN files=1\n-- ok f1\n' > "$T/$CASE/wt.test" || fail "the fixture could not be made"
   A=$(git -C "$g" rev-parse HEAD~1) B=$(git -C "$g" rev-parse HEAD)
   # clock (lib/control.sh, which needs the whole engine's setup to load) only dates the line.
-  got=$(cd "$g" && export STATE=$T/$CASE/cards.jsonl HERE=$SRC && . "$SRC/lib/session.sh" && . "$SRC/lib/fulltest.sh" && clock() { echo t2; } \
+  got=$(cd "$g" && export STATE=$T/$CASE/cards.jsonl HERE=$SRC CODE=$SRC && . "$SRC/lib/session.sh" && . "$SRC/lib/fulltest.sh" && clock() { echo t2; } \
     && suitekeep "$T/$CASE/wt" "$B" 0 release-prep "$(jq -cn --arg a "$A" '{sha: $a, time: "t1", by: "release-prep", machine: "ssh", files: {f1: "fail", f2: "ok"}}')" | jq -c '{machine, kept}')
   [ "$got" = '{"machine":"ssh","kept":1}' ] && jq -e --arg b "$B" '.sha == $b and .machine == "ssh" and .files == {f1: "ok", f2: "ok"}' "$T/$CASE/suites.jsonl" > /dev/null \
     || fail "suitekeep of a rerun of f1 on B over the box's line on A did not name the box: printed '$got', suites: $(cat "$T/$CASE/suites.jsonl" 2>&1)"
@@ -147,7 +147,7 @@ t_suitekeepmixed() {
     && printf 'TESTRUN files=1\n-- ok f1\n' > "$T/$CASE/wt.test" || fail "the fixture could not be made"
   A=$(git -C "$g" rev-parse HEAD~2) B=$(git -C "$g" rev-parse HEAD~1) C=$(git -C "$g" rev-parse HEAD)
   # clock (lib/control.sh, which needs the whole engine's setup to load) only dates the line.
-  got=$(cd "$g" && export STATE=$T/$CASE/cards.jsonl HERE=$SRC && . "$SRC/lib/session.sh" && . "$SRC/lib/fulltest.sh" && clock() { echo t2; } \
+  got=$(cd "$g" && export STATE=$T/$CASE/cards.jsonl HERE=$SRC CODE=$SRC && . "$SRC/lib/session.sh" && . "$SRC/lib/fulltest.sh" && clock() { echo t2; } \
     && SH_KIND=ssh suitekeep "$T/$CASE/wt" "$B" 0 release-prep "$(jq -cn --arg a "$A" '{sha: $a, time: "t1", by: "release-prep", machine: "local", files: {f1: "ok", f2: "ok"}}')" > /dev/null \
     && suitekeep "$T/$CASE/wt" "$C" 0 release-prep "$(jq -c --arg b "$B" 'select(.sha == $b)' "$T/$CASE/suites.jsonl")" > /dev/null \
     && CONVEYOR_RELEASE_MACHINE=local suitebase "$C" | jq -r .sha)

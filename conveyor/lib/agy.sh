@@ -11,7 +11,7 @@
 AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | ((.input_tokens | numbers) // 0) as $i | {input: (if $i >= $r then $i - $r else $i end), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)}; def agysum: {input: (map(.input) | add), write: 0, write1h: 0, read: (map(.read) | add), output: (map(.output) | add)};'
 # AGYREAD: the fields of an agy session's line, from its output (agyread.jq), as OPENCODEREAD gives an OpenCode one's.
 # shellcheck disable=SC2034 # read by session1() in lib/session.sh, which sources this file
-AGYREAD=$AGYUSE$(<"$HERE/jq/agyread.jq")
+AGYREAD=$AGYUSE$(<"$CODE/jq/agyread.jq")
 # AGYSTEPS: the usage of an agy session or review whose result gives no whole usage (agystopped(), below), from its output: the usage of each step that ended (state DONE), summed as watch() sums it, in AGYREAD's form ({tokens,
 # usage}); nothing when no step that ended gives a usage.
 AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects | agyuse]
@@ -145,7 +145,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
 agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <effort>
   local p js=()
   p=$(agyready "$1" readonly) || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
-  [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$HERE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
+  [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
@@ -157,7 +157,7 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
     && jq -Rrn '[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
-      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$(<"$HERE/jq/judgelines.jq")"' | select(. != "")' \
+      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$(<"$CODE/jq/judgelines.jq")"' | select(. != "")' \
       "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
   f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)

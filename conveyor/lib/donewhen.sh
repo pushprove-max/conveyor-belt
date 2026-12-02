@@ -371,7 +371,7 @@ exdetail() { # <card>
 revdetail() { # <card>
   # judged($rv; $i): the judge record of review $i, or of the review it reuses (reused: that one's time, reusable(),
   # lib/review.sh; a reuse of a reuse is followed back), as a reused review runs no judge and its line has none.
-  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$HERE/jq/rows.jq")"'
+  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" "$(sed -n '/^def loopend:/p' "$CODE/jq/rows.jq")"'
     def judged($rv; $i): $rv[$i] as $x | if ($x.judge | type) == "object" then $x.judge
       elif ($x.reused | type) == "string" then ([range($i) | select($rv[.].time == $x.reused)] | last) as $k
         | if $k == null then null else judged($rv; $k) end
