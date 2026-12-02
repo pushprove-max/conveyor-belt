@@ -116,7 +116,8 @@ t_fullred() {
   [ "$(grep -c " alone$" "$STUB/fulls")" = 14 ] && [ "$(grep -c "^$O0 alone$" "$STUB/fulls")" = 2 ] || fail "the cases were not run alone as asked: $(cat "$STUB/fulls")"
   # A fix card only for the case a landed commit plausibly broke, at P1, with the failure, the runs alone and the cause.
   # Bug (#2524): old.test, which fails alone at origin's commit too, also got a fix card, though no landing caused it.
-  [ "$(jq -cs 'map([.number, .title, (.labels | map(.name))])' "$STUB/filed")" = '[[100101,"Full test suite fails: code.test: breaks",["bug","P1"]]]' ] \
+  # The pack has no test map and no area map, so the case's area is other (fullarea()).
+  [ "$(jq -cs 'map([.number, .title, (.labels | map(.name))])' "$STUB/filed")" = "[[100101,\"Full test suite fails: 1 cases in other at ${A:0:12}\",[\"bug\",\"P1\"]]]" ] \
     || fail "an issue was filed for a case no landed commit plausibly caused, or none for the one a landing broke: $(cat "$STUB/filed" 2>&1)"
   c=$(git -C "$R" log -1 --format=%h "$A")
   jq -se --arg c "$c" '.[0].body | contains("Failure: FAIL [breaks]: a.txt holds two") and contains("Runs alone at") and contains("failed, failed, failed")
@@ -161,13 +162,14 @@ EOF
   [ "$(jq -c '[.entries[] | .case]' "$ST/flaky.json")" = '["flaky.test: flips"]' ] || fail "the case is not on the flaky-test record: $(cat "$ST/flaky.json" 2>&1)"
 }
 # <id> <commit>: a red run's line at <commit> (its id given), with t_fullred's cases, its fix cases filed as 100101 and
-# 100102. Unlike t_fullred, old.test is a fix case here (a card filed for it before): t_fullredagain checks that an
-# unconfirmed case's open card gets no comment. Each case's why is null, so it is not the line t_fullred writes: there fulljudge() gives the
+# 100102. Unlike t_fullred, old.test is a fix case here (a card filed for it before), with no area, as a line written
+# before fix issues were batched by area: t_fullredagain checks that such a case's open card gets no comment. code.test's
+# card is of the area other. Each case's why is null, so it is not the line t_fullred writes: there fulljudge() gives the
 # flaky and the declined case a why. t_fullredagain and t_fullanyway check no why.
 ftredline() {
   jq -cn --arg i "$1" --arg s "$2" '{time: "2026-11-01T00:00:00Z", id: $i, kind: "run", push: true, sha: $s, state: "failed", exit: 1, pushed: null, reused: null,
-    cases: [["code.test: breaks", "fix", 100101, "failed"], ["flaky.test: flips", "flaky", null, "passed"], ["net.test: fetch", "declined", null, "failed"], ["old.test: old", "fix", 100102, "failed"]]
-      | map({case: .[0], line: null, runs: [.[3], .[3], .[3]], verdict: .[1], why: null, issue: .[2], reused: false})}' >> "$ST/fulltest.jsonl"
+    cases: [["code.test: breaks", "fix", 100101, "failed", "other"], ["flaky.test: flips", "flaky", null, "passed"], ["net.test: fetch", "declined", null, "failed"], ["old.test: old", "fix", 100102, "failed", "old"]]
+      | map({case: .[0], line: null, runs: [.[3], .[3], .[3]], verdict: .[1], why: null, issue: .[2], reused: false} + (if .[4] then {area: .[4]} else {} end))}' >> "$ST/fulltest.jsonl"
 }
 
 # Bug this guards: a case that failed again got a second fix card. The run before is a red run with t_fullred's cases (ftredline).
@@ -175,8 +177,8 @@ t_fullredagain() {
   setup "[$(issue 7 2026-01-01)]"
   tune '.test.full = ". \"$STUB/full-cmd\""'; ftsuite
   ftland; ftredline 0123456789ab "$(ftmain)"
-  # Red again: the open fix card is reused with a comment. old.test fails at origin's commit too, so it is not
-  # confirmed as a code bug: its card (100102) gets no comment.
+  # Red again: the open fix card of code.test's area (other) is reused with a comment. old.test fails at origin's
+  # commit too, so it is not confirmed as a code bug: its card (100102, of the area old) gets no comment.
   echo OPEN > "$STUB/state.100101"; echo OPEN > "$STUB/state.100102"
   # ftended polls: `loop full-test` returns once it has started the run in the background (lib/fulltest.sh), and only
   # the run's own line and its removed .running file show that it has ended; no call returns at its end.
@@ -186,9 +188,9 @@ t_fullredagain() {
     || fail "an open fix card was not reused, or an unconfirmed case's card was commented: $(cat "$STUB/filed" "$STUB/comments" 2>&1) $(jq -sc '.[1].cases' "$ST/fulltest.jsonl")"
   # One whose state GitHub does not give is not filed again either.
   : > "$STUB/state.100101"
-  fx_in 'fullfix "code.test: breaks" "It fails."'
-  [ ! -e "$STUB/filed" ] && [ "$(jq -c '[.issue, .reused]' "$T/$CASE/run.out")" = '[100101,true]' ] \
-    || fail "fullfix of code.test: breaks, whose card 100101 GitHub said nothing of, filed a second one: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
+  fx_in 'jq -cn '\''{case: "code.test: breaks", line: "x", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix 0123456789abcdef "$STUB/fix"'
+  [ ! -e "$STUB/filed" ] && [ "$(jq -c '[.[] | [.issue, .reused]]' "$T/$CASE/run.out")" = '[[100101,true]]' ] \
+    || fail "fullfix of code.test: breaks, whose area's card 100101 GitHub said nothing of, filed a second one: $(cat "$T/$CASE/run.out" "$STUB/filed" 2>&1)"
 }
 
 # Bug this guards (#2524): a machine with no node made 30 test files fail alone with "node: command not found", and
@@ -234,7 +236,7 @@ EOF
 t_fullmixed() {
   setup "[$(issue 7 2026-01-01)]"
   fx_in "fullquiet() { :; }; fullcause() { echo 'a landed commit plausibly caused it: abc'; }
-    fullfix() { echo \"\$1\" >> '$STUB/fixed'; echo '{\"issue\": 1, \"reused\": false}'; }
+    fullfix() { cat \"\$2\" >> '$STUB/fixed'; echo '[]'; }
     fullalone() { local k; k=\$((\$(cat \"\$1.n\" 2>/dev/null || echo 0) + 1)); echo \$k > \"\$1.n\"
       case \$k in 2) echo 'read ECONNRESET' > \"\$1.test\" ;; *) : > \"\$1.test\" ;; esac
       [ \$k = 5 ] && echo passed || echo failed; }

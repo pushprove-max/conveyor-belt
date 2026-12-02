@@ -27,20 +27,22 @@ blockledger() {
 # landing (waitsOn: partshut(), lib/partwait.sh, which partfree() gives back once the sibling lands). So no block that
 # counts is written by a pick itself: pick() reads the count under the records' lock before it picks, and every other
 # writer appends under that lock, so no card starts after the block that reaches the rule. A count that does not read
-# starts again from this line. A count that cannot be written is said; the line stays written.
+# starts again from this line. A count that cannot be written returns 1, its temp file removed, and append() says it;
+# the line stays written. Each write first removes the temp files (blockrun.json.<pid>) left over 1 hour old, never
+# the lock, in the state folder whether or not it is a symbolic link.
 blockstep() { # <card> <issue> <step> <the line>
-  local sh=''
+  local sh='' tmp="$BLOCKRUNF.$BASHPID"
   [ ! -e "$CARDS/$1.shut" ] || sh=1
   ( flock 7 || exit 1
+    find -H "${BLOCKRUNF%/*}" -maxdepth 1 -type f -name "${BLOCKRUNF##*/}.*" ! -name "${BLOCKRUNF##*/}.lock" -mmin +60 -exec rm -f {} + 2>/dev/null
     b=$(blockledger) || b='[]'
     jq -c --argjson b "$b" --arg c "$1" --argjson n "$2" --arg s "$3" --arg sh "$sh" --arg yes "$YES" --arg lintyes "$LINTYES" --arg shut "$OWNSHUT" \
       '((.reason | strings) // "") as $r | ((.waitsOn | type) == "string") as $w
        | if $s == "landed" then [] else $b | map(select(.card != $c))
          + (if $s == "blocked" and $sh == "" and ($w | not) and ($r | startswith($yes) or startswith($lintyes) or startswith($shut) | not)
-            then [{card: $c, show: (if $n > 0 then $n else $c end)}] else [] end) end' <<<"$4" > "$BLOCKRUNF.$BASHPID" \
-      && mv -f "$BLOCKRUNF.$BASHPID" "$BLOCKRUNF" ) 7>>"$BLOCKRUNF.lock" \
-    || { rm -f "$BLOCKRUNF.$BASHPID"; echo "conveyor: card $1: the count of the cards blocked in a row could not be written to $BLOCKRUNF" >&2; }
-  return 0
+            then [{card: $c, show: (if $n > 0 then $n else $c end)}] else [] end) end' <<<"$4" > "$tmp" \
+      && mv -f "$tmp" "$BLOCKRUNF" ) 7>>"$BLOCKRUNF.lock" \
+    || { rm -f "$tmp"; return 1; }
 }
 
 # A resume and the owner's release (control(), lib/control.sh; commands/control.sh for the release of a card of no

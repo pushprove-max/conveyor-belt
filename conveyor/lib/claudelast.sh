@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # The card's last Claude, OpenCode, Codex or agy session, so that a fix session (a review fix, seat fix, or a test fix, seat
-# testFix) resumes it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh
+# testFix), or a session resumed by the rule Mutation checks (mutsession(), lib/mutate.sh), resumes it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh
 # does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
 # SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread(); an agy session's conversation id,
 # AGYCONVID), agent (claude, opencode, codex or antigravity),

@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY=''
+  local s fs=() by fc pc rn='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -304,15 +304,28 @@ alsoin() { # <worktree>
   mapfile -t ALSOOFF < <(printf '%s\n' "${cs[@]}" | grep -vxF -f <(printf '%s\n' "${CAPFILES[@]}"))
   ALSOCAP=${ALSOCHOSE/'<all>'/${#cs[@]}}; ALSOCAP=${ALSOCAP/'<max>'/${#CAPFILES[@]}}
 }
+# covwhy <why file> <list file>: the lines the changed-tests command wrote to CONVEYOR_TEST_WHY (testlist.sh
+# selfirst()), the first for each test file, each `<test file><TAB><function>`: the function of the change that selected
+# that file, for listreasons()'s cov:<fn>. It accepts only that shape, of a file on the command's list (<list file>,
+# its CONVEYOR_TEST_LIST), and with any other line (an empty one, a third field, a function name with a space, a file
+# not on the list) it prints nothing and fails, naming the line: a reason it cannot read is not given.
+covwhy() { # <why file> <list file>
+  awk -F'\t' 'FILENAME == ARGV[1] { if ($0 != "") l[$0] = 1; next }
+    NF != 2 || $1 == "" || $2 !~ /^[^[:space:]]+$/ { printf "covwhy: %s line %d: no <test file><TAB><function> line: %s\n", FILENAME, FNR, $0 > "/dev/stderr"; bad = 1; exit 1 }
+    !($1 in l) { printf "covwhy: %s line %d: %s is not on the command'"'"'s list\n", FILENAME, FNR, $1 > "/dev/stderr"; bad = 1; exit 1 }
+    { w[++n] = $0 } END { if (!bad) for (i = 1; i <= n; i++) { split(w[i], p, "\t"); if (!s[p[1]]++) print w[i] } }' "$2" "$1"
+}
 # listreasons <worktree>: why each file of the list (fs, listcmd()'s) is on it, the list's reasons, {<file>: <reason>},
 # the first of these that holds: own, a test file of the change's own (own); rerun:<case>, the first case of it that
 # failed in the last run (RERUNWHY, testlist.sh failsleft()); link:<key>, the key of
 # .conveyor/test-links.json that links it, or one of its cases, to a file the change touches (linksto()), or main:<file>
 # to a file main changed (mainlinks(), MAINFROM); reader:<src>, its last pass read <src>, a file the change touches
 # (READADD, readersin()): the first file of the change that selects it as readersin() does (cachereaders()); also, the changed-tests
-# command named it (ALSOFILES, alsoin()); else cov:<src>, the selection of the change (testsel(), selfirst()) gave it:
+# command named it (ALSOFILES, alsoin()); else cov:<fn>, the function the changed-tests command says selected it
+# (COVWHY, covwhy()); else cov:<src>, the selection of the change (testsel(), selfirst()) gave it:
 # the first changed file the test map gives it to, else the first changed file that is no test file. Bug it fixes: the
-# list gave only a count of files, so a list that ran more than it should could not be read for why.
+# list gave only a count of files, so a list that ran more than it should could not be read for why; and a file the
+# coverage map selected for a change to the body of flaky() was given cov:conveyor/lib/flaky.sh, not cov:flaky.
 listreasons() { # <worktree>
   local ch c l r rr='' n=0
   local -A rw=()
@@ -335,14 +348,15 @@ listreasons() { # <worktree>
   jq -cn --slurpfile tm <(mapread "$1" 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile fs <(printf '%s\n' "${fs[@]}") --rawfile own <(printf '%s\n' "${own[@]}") \
     --rawfile ch <(printf '%s\n' "$ch") --rawfile ct <(testpaths <<<"$ch") --rawfile rd <(printf '%s\n' "${READADD[@]}") --rawfile al <(printf '%s\n' "${ALSOFILES[@]}") \
     --rawfile lk <(linksto "$1" '' key <<<"$ch"; [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM" key) \
-    --rawfile tc <(printf '%s' "$rr") --rawfile rr <(printf '%s' "${RERUNWHY:-}") \
+    --rawfile tc <(printf '%s' "$rr") --rawfile rr <(printf '%s' "${RERUNWHY:-}") --rawfile cw <(printf '%s' "${COVWHY:-}") \
     'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
     | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al
     | (reduce ($lk | ls[] | split("\t")) as $l ({}; .[$l[0] | split("#")[0]] //= "link:" + $l[1])) as $lk
     | (reduce ($tc | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $tc
     | (reduce ($rr | ls[] | split("\t")) as $r ({}; .[$r[0]] = $r[1])) as $rr
+    | (reduce ($cw | ls[] | split("\t")) as $r ({}; .[$r[0]] //= $r[1])) as $cw
     | [$fs | ls[] | . as $f | {key: $f, value: (if $own[$f] then "own" elif $rr[$f] then $rr[$f] elif $lk[$f] then $lk[$f]
         elif $rd[$f] then "reader:" + ($tc[$f] // $ch[0])
-        elif $al[$f] then "also"
+        elif $al[$f] then "also" elif $cw[$f] then "cov:" + $cw[$f]
         else "cov:" + ([$ch[] | select(($tm.sources[.] // []) | index([$f]))] + [$ch[] | select($ct[.] | not)] + $ch)[0] end)}] | from_entries'
 }

@@ -20,7 +20,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   clock, releaseby, unlabeled                          CONVEYOR_NOW, CONVEYOR_RELEASEBY and CONVEYOR_UNLABELED
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
-  open                                                 for now: the open issues' numbers (nowrefuse()), a JSON list
+  open                                                 for now: the open issues' numbers and the card ids of now
+                                                       that count (nowrefuse()), a JSON list
   prefix                                               for rules: the pack's area prefix (labels.areaPrefix)
   clinames, efforts                                    for a seat set to a CLI, and a card's seat set to a model:
                                                        CLINAMES (words) and EFFORTS (lib/paths.sh)
@@ -84,7 +85,7 @@ def value(k, v):
         except ValueError:
             return None
         ok = {"lanekinds": lambda: type(x) is list and all(type(i) is str for i in x),
-              "open": lambda: type(x) is list and all(type(i) is int for i in x),
+              "open": lambda: type(x) is list and all(type(i) in (int, str) for i in x),
               "sums": lambda: type(x) is dict and all(core.ISSUE.fullmatch(i) and type(s) is str and re.fullmatch("[0-9a-f]{64}", s)
                                                      for i, s in x.items()),
               "efforts": lambda: type(x) is dict and all(type(e) is list and all(type(i) is str for i in e) for e in x.values()),
@@ -110,6 +111,10 @@ def options(words, needed=NEEDED):
             raise Refused(f"pylib.control: {k}={v} is not of the shape the key {k} takes", 2)
     if any(k not in o for k in needed):
         raise Refused(f"pylib.control: each of {' '.join(needed)} is needed", 2)
+    # open's strings are card ids of cards with no GitHub issue (cardidre, ending in -0), as the record's now takes.
+    for x in o.get("open") or []:
+        if type(x) is str and ("\n" in x or not re.search(o["cardidre"], x) or not x.endswith("-0")):
+            raise Refused(f"pylib.control: open= lists {json.dumps(x)}, not a card id of a card with no GitHub issue", 2)
     return o
 
 

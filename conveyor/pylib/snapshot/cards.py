@@ -1,0 +1,393 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The card parts of the snapshot (lib/snapshot.sh, snapshot()), each as its jq there makes it:
+
+  queue(upall, rw, area, fu)    queue's order, holding, skipped and waiting, of the whole pick list (upnext ... all)
+  waitson(q, ...)               q with waitsOn on each waiting issue: the state of each issue it waits on (depstate)
+  tcqueue(e, ...), queuecards   queue's cards: each card with no GitHub issue waiting to be picked (TCQUEUE), then
+                                its release and its part
+  nextup(upall, rw)             next: the first 10 issues pick would take
+  built(issues, label, since)   built: the open issues with the built label
+  places(rows, every, tid)      where each split part is in its split; partof() gives a row its part: {n, of}
+  inflight(rows)                inFlight: each open card with the accounts it started on
+  seatsof(row)                  a card row's seats: the seats its pick set, each with who set it (by)
+  accounts(host)                accounts: the names of the host file's accounts (acctnames(), lib/paths.sh)
+
+rw is the release limit ({issues, cards, version}, or None while it is off); area the pack's labels.areaPrefix; fu the
+follow-up label (FOLLOWUP); rows the snapshot's rows ($c), every the rows and the retried ones ($all[0]), tid the
+cards' record by entry id ({<id>: {card, all}}: snapshot()'s $tid); e the record of the cards with no GitHub issue
+($tt[0].queued), iss and issues the open issues (None while not listed), cf and cp queuedfar()'s and queuedparents()'s
+answers, shuts [SHUT, OWNSHUT, ENGSHUT], rules the control record's rules, prio the pack's priority labels."""
+import re
+
+from ..control.jq import Fails
+from ..control.routes import readjson
+from ..rowsview import JqError, alt, each, g, isnum, jadd, jtype, text, truth, unique
+from ..views import enc
+
+RELEASE = re.compile(r"(^|\n)[ \t]*Release fix:[ \t]*\S")
+PART = re.compile(r"^Split part of #([1-9][0-9]*)$")
+# DEPS (lib/prompts.sh): a `Depends on:` line, the #N it names (owner/repo#N, repo #N), a near form of the line, a line
+# of one card id, and the card ids a line names; FROMLINE: fromline (OPENEDBY, lib/paths.sh).
+DEPREPO = r"(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[ \t]+"
+DEPREF = re.compile(rf"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)|{DEPREPO})?#([0-9]+)(?![A-Za-z0-9_])")
+DEPLINE = re.compile(r"^\s*Depends on:")
+NEARDEP = re.compile(r"^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*depends\s+on\b", re.IGNORECASE)
+CARDDEP = re.compile(r"^Depends on:\s*c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+\s*$")
+CARDID = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
+CARDNUM = re.compile(r"-([1-9][0-9]*)$")
+FROMLINE = re.compile(r"^From: ([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?), who opened the issue this follows up\.$", re.MULTILINE)
+HEAL = "Conveyor's self-heals list holds the findings"
+
+
+def tostring(v):
+    return v if isinstance(v, str) else enc(v)
+
+
+def labels(x):
+    return [y.get("name") if isinstance(y, dict) else y for y in each(alt(x.get("labels"), []))]
+
+
+def cardkind(x, fu):
+    """CARDKIND (lib/cardlanes.sh): the lane kind of an issue, a queued card or a picked line x."""
+    k = tostring(x.get("label") if truth(x.get("label")) else "")
+    b = tostring(x.get("body") if truth(x.get("body")) else "")
+    if k.startswith("Self-heals batch") or b.startswith(HEAL):
+        return "heal"
+    if isinstance(x.get("branch"), str) or k.startswith("Branch: "):
+        return "hand"
+    if RELEASE.search(b):
+        return "release"
+    if isinstance(x.get("mainRed"), str):
+        return "red"
+    if isinstance(x.get("file"), str) or isinstance(x.get("testFile"), str) \
+            or tostring(x.get("title") if truth(x.get("title")) else "").startswith("Flaky test: "):
+        return "test"
+    if x.get("number") is None and fu in labels(x) and not k.startswith("Split part of"):
+        return "followup"
+    return "issue"
+
+
+def title(x):
+    t = x.get("title") if truth(x.get("title")) else ""
+    if not isinstance(t, str):
+        raise JqError(f"issue {x.get('number')}: cannot slice {jtype(t)} title")
+    return t[:200]
+
+
+def pickable(x):
+    """Whether pick would take x now: none holds it, no rule skips it, it waits on nothing (or is forced past it) and
+    waits for no yes before its build."""
+    return not truth(x.get("hold")) and x.get("rule") is None and (x.get("waits") == [] or truth(x.get("forced"))) \
+        and not truth(x.get("before"))
+
+
+def relwait(o, rw):
+    """relwait: the release an issue waits for, while the release limit keeps it off the belt."""
+    if rw is not None and o["issue"] not in each(rw.get("issues")):
+        o["release"] = rw.get("version")
+    return o
+
+
+def entry(x, area, fu):
+    """An issue of the pick list as each list of queue starts from it."""
+    names = [n for n in (g(y, "name") for y in each(x.get("labels"))) if isinstance(n, str) and n.startswith(area)]
+    return {"issue": x.get("number"), "title": title(x), "priority": x.get("p"), "followup": not truth(x.get("later")),
+            "retried": x.get("again"), "created": x.get("createdAt"), "areas": sorted(names), "cardKind": cardkind(x, fu),
+            "hold": x.get("hold"), "rule": x.get("rule"), "waits": x.get("waits"), "before": x.get("before"), "forced": x.get("forced")}
+
+
+def drop(o, *ks):
+    return {k: v for k, v in o.items() if k not in ks}
+
+
+def queue(upall, rw, area, fu):
+    """queue's order, holding, skipped and waiting (snapshot()), of the pick list upall; None for none."""
+    if upall is None:
+        return None
+    es = [entry(x, area, fu) for x in upall]
+    order = [relwait(drop({**e, "waitsFor": e["waits"]} if truth(e["forced"]) else drop(e, "forced"), "hold", "rule", "waits", "before"), rw)
+             for e in es if pickable(e)]
+    holding = [drop({**e, "waitsFor": e["waits"]} if truth(e["forced"]) else drop({**e, "waitsFor": e["waits"]}, "forced"),
+                    "hold", "rule", "waits", "areas", "before") for e in es if truth(e["hold"])]
+    skipped = [{"issue": e["issue"], "title": e["title"], "rule": e["rule"]} for e in es if e["rule"] is not None]
+    waiting = [drop({**drop(e, "hold", "rule", "areas", "before"), "waitsFor": e["waits"]}, "waits") for e in es
+               if e["waits"] != [] and not truth(e["hold"]) and e["rule"] is None and not truth(e["before"])]
+    return {"order": order, "holding": holding, "skipped": skipped, "waiting": waiting}
+
+
+def depstate(n, k, e, d):
+    """depstate($n): why the open issue n that others wait on does not move. k: its newest card row, e: its entry of
+    the pick list, d: the facts waitson() reads once."""
+    if k is not None and k.get("result") == "":
+        return "building"
+    if k is not None and k.get("step") == "closed" and k.get("reason") in d["shuts"][1:]:
+        return "shut"
+    if n in d["held"]:
+        return "held"
+    if k is not None and k.get("step") == "blocked":
+        return "waiting for a yes" if text(alt(k.get("reason"), "")).startswith((d["yes"], d["lintyes"])) else "blocked"
+    if any(x.get("number") == n and any(g(y, "name") == d["builtl"] for y in each(x.get("labels"))) for x in d["open"]):
+        return "held"
+    if g(e, "rule") is not None:
+        return "skipped by a rule"
+    if truth(g(e, "before")):
+        return "waiting for a yes"
+    w = alt(g(e, "waits"), [])
+    if w != [] and not truth(g(e, "forced")):
+        return "waiting for " + ", ".join(f"#{enc(y)}" if isnum(y) else tostring(y) for y in each(w))
+    return "queued" if n in d["order"] else "open, no card"
+
+
+def waitson(q, rows, upall, ctl, issues, builtl, shuts, yes, lintyes):
+    """q (queue()) with waitsOn on each waiting issue: {issue, state: depstate} of each issue number it waits on."""
+    if q is None or q.get("waiting") is None:
+        return q
+    d = {"shuts": shuts, "held": each(alt(g(alt(ctl, {}), "held"), [])), "yes": yes, "lintyes": lintyes, "builtl": builtl,
+         "open": each(alt(issues, [])), "order": [g(x, "issue") for x in each(alt(q.get("order"), []))]}
+
+    def state(n):
+        k = ([r for r in rows if r.get("issue") == n] or [None])[-1]
+        return depstate(n, k, next((x for x in alt(upall, []) if x.get("number") == n), None), d)
+    return {**q, "waiting": [{**w, "waitsOn": [{"issue": n, "state": state(n)} for n in each(w["waitsFor"]) if isnum(n)]}
+                             for w in q["waiting"]]}
+
+
+def deplines(body, line=DEPLINE):
+    return [y for y in re.split(r"\r?\n", text(alt(body, ""))) if line.search(y)]
+
+
+def needs(body):
+    """needs and farneeds (DEPS): the issues of this repository the `Depends on:` lines of body name, and those of
+    other repositories, as "owner/repo#N" or "repo #N"."""
+    rs = [m.groups() for y in deplines(body) for m in DEPREF.finditer(y)]
+    return unique([int(n) for a, b, n in rs if a is None and b is None]), \
+        unique([f"{a}#{int(n)}" if a is not None else f"{b} #{int(n)}" for a, b, n in rs if a is not None or b is not None])
+
+
+def badrule(body):
+    """cardbaddeps | badrule (DEPS): the rule that names the first `Depends on:` line, or near form of one, that is
+    no list of #N nor one card id; None for none."""
+    for y in (re.sub(r"^\s+", "", y) for y in deplines(body, NEARDEP)):
+        rest = y[len("Depends on:"):] if y.startswith("Depends on:") else None
+        bad = re.search("#[0-9]", y) is None or re.search("[0-9#]", DEPREF.sub("", rest)) if rest is not None else re.search("#[0-9]", y)
+        if bad and not CARDDEP.search(y):
+            return f'the line "{y[:200]}", not a list of issues in the form #N'
+    return None
+
+
+def ups(fc, o):
+    """ups($cards; $o) (DEPS): the issues o with the follow-ups filed from them, and theirs, the whole chain."""
+    s, n = None, unique(o)
+    while n != s:
+        s, n = n, unique(n + [f for x in fc if x["issue"] in n for f in each(x["followups"])])
+    return s
+
+
+def landed(rows):
+    """landed($cards) (DEPS): the issues whose newest card has a landed or pushed line."""
+    acc = {}
+    for r in (r for r in rows if isnum(r.get("issue"))):
+        c, done = r.get("card"), r.get("step") in ("landed", "pushed")
+        o = acc.setdefault(enc(r["issue"]), {"n": r["issue"]})
+        if o.get("card") == c:
+            o["done"] = truth(o.get("done")) or done
+        elif c not in each(alt(o.get("seen"), [])):
+            o.update(card=c, done=done, seen=[*each(alt(o.get("seen"), [])), c])
+    return [o["n"] for o in acc.values() if o.get("done")]
+
+
+def depwaits(body, d):
+    """What body's `Depends on:` lines wait on: its open issues here, with their follow-ups, not landed, then the
+    issues of other repositories not read as closed."""
+    here, far = needs(body)
+    return [n for n in ups(d["fc"], here) if (d["open"] is None or n in d["open"]) and n not in d["done"]] \
+        + [r for r in far if g(d["far"], r, "open") is not False]
+
+
+def pins(x, iss):
+    """pins: the entry's ids, its parent and the parent's umbrellas among the open issues."""
+    out = [y for y in (x.get("id"), x.get("card"), *each(alt(x.get("was"), []))) if isinstance(y, str)]
+    p = x.get("parent")
+    if isnum(p):
+        out.append(p)
+        for i in each(alt(iss, [])):
+            if any(g(y, "number") == p for y in each(alt(i.get("parts"), []))):
+                out.append(i.get("number"))
+            if i.get("number") == p and isnum(i.get("umbrella")):
+                out.append(i["umbrella"])
+    return unique(out)
+
+
+def tcrule(x, lb, d):
+    """rule: the area label never built, "follow-ups", or the `Depends on:` line that is no list of #N."""
+    never = unique([y for y in each(lb) if y in each(alt(g(d["rules"], "never"), []))])
+    fu = "follow-ups" if g(d["rules"], "followups") is False and d["fu"] in each(lb) else None
+    return alt(alt(never[0] if never else None, fu), badrule(x.get("body")))
+
+
+def tcentry(x, d):
+    """One card of tcqueue."""
+    lb = alt(x.get("labels"), [d["prio"][-1]])
+    pk, cp = tostring(x.get("parent")), alt(d["cp"], {})
+    has = isinstance(x.get("label"), str) and x["label"].startswith("Review follow-up of ") and pk in cp
+    pu = has and not isinstance(cp[pk], str)
+    pw = depwaits(cp[pk] if has and not pu else None, d)
+    # ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed.
+    own = [y for line in deplines(x.get("body")) for y in CARDID.findall(line) if alt(next((
+        e.get("card") for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None), y) not in d["ended"]]
+    own = [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in own]
+    lv = next((i for i, p in enumerate(d["prio"]) if p in each(lb)), len(d["prio"]))  # level($l; $prio), LEVEL in lib/prompts.sh
+    o = {"card": x.get("id"), "title": title(x), "kind": alt(x.get("label"), "Tests page" if x.get("file") is not None else "Card"),
+         "cardKind": cardkind(x, d["fu"]), "priority": "P3" if lv == len(d["prio"]) else f"P{min(lv, 3)}", "created": x.get("time"), "held": x.get("held") is True,
+         "file": x["file"] if isinstance(x.get("file"), str) else None, "pins": pins(x, d["iss"]),
+         "waitsFor": unique(depwaits(x.get("body"), d) + own + pw + ([x.get("parent")] if pu else [])), "rule": tcrule(x, lb, d)}
+    m = FROMLINE.search(text(alt(x.get("body"), "")))
+    if m:
+        o["from"] = m.group(1)
+    if pu:
+        o["fromParent"] = {"parent": x.get("parent"), "waitsFor": [], "unread": True}
+    elif pw:
+        o["fromParent"] = {"parent": x.get("parent"), "waitsFor": unique(pw)}
+    return o
+
+
+def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio):
+    """tcqueue (TCQUEUE): each card of e with no GitHub issue that waits to be picked, in record order; None for no
+    record."""
+    if e is None:
+        return None
+    far = {}
+    for f in [alt(x.get("far"), {}) for x in each(alt(iss, []))] + [alt(cf, {})]:
+        far = jadd(far, f)
+    d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows),
+         "open": None if iss is None else [x.get("number") for x in each(iss)],
+         "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))],
+         "ended": {r.get("card") for r in rows if r.get("step") == "landed"
+                   or (r.get("step") == "closed" and alt(r.get("reason"), "") not in shuts)}}
+    have = {r.get("card") for r in rows}
+    return [tcentry(x, d) for x in d["e"] if x.get("card") is None or x.get("card") not in have]
+
+
+def queuecards(tc, rw, place):
+    """queue's cards: tcqueue's, each with the release it waits for while the release limit keeps it off the belt (no
+    pin of it is one of the release's cards) and its part of a split."""
+    def rel(o):
+        return o if rw is None or any(isinstance(p, str) and p in each(rw.get("cards")) for p in o["pins"]) else {**o, "release": rw.get("version")}
+    return None if tc is None else [{**rel(o), **partof(o, o["kind"], place)} for o in tc]
+
+
+def nextup(upall, rw):
+    """next: the first 10 issues of upall that pick would take, in its order; None while the pick list is not read."""
+    if upall is None:
+        return None
+    out = []
+    for x in [x for x in upall if pickable(x)][:10]:
+        o = {"issue": x.get("number"), "title": title(x), "priority": x.get("p"), "followup": not truth(x.get("later")),
+             "retried": x.get("again")}
+        if truth(x.get("forced")):
+            o.update(forced=True, waitsFor=x.get("waits"))
+        out.append(relwait(o, rw))
+    return out
+
+
+def built(issues, label, since):
+    """built: each open issue labelled label, {issue, title, since: when it got the label (since, by issue)}, by number."""
+    out = sorted(({"issue": x.get("number"), "title": title(x)} for x in issues
+                  if any(g(y, "name") == label for y in each(x.get("labels")))), key=lambda o: o["issue"])
+    return [{**o, "since": alt(since.get(tostring(o["issue"])), None)} for o in out]
+
+
+def cardsof(tid, d, none):
+    """$tid[0][$d].all // none: the card ids of the entry d (itself, the card it has now and those `retry` gave back)."""
+    return each(alt(g(g(tid, d), "all"), none))
+
+
+def splitgrown(ids, grown, tid):
+    """SPLITGROWN (lib/grow.sh): the entry ids with the cards each one's grown change was cut into, theirs in turn."""
+    while True:
+        k = [c for d in ids for c in [d, *cardsof(tid, d, [])]]
+        n = list(ids)
+        for c in (c for x in grown if x["card"] in k for c in each(x["cards"])):
+            if c not in n:
+                n.append(c)
+        if len(n) == len(ids):
+            return ids
+        ids = n
+
+
+def places(rows, every, tid):
+    """$places: "<split issue> <card>" to {n, of}, the place of the card's entry in that issue's slice cards."""
+    grown = [{"card": r.get("card"), "cards": y["grown"]["cards"]} for r in every for y in each(g(r, "x", "log"), optional=True)
+             if isinstance(g(y, "grown", "cards"), list)]
+    last = {}
+    for r in rows:
+        sc = g(r, "x", "split", "cards")
+        if isinstance(sc, list) and sc != []:
+            last[r.get("issue")] = sc
+    out = {}
+    for issue, sc in last.items():
+        ids = splitgrown(sc, grown, tid)
+        for i, d in enumerate(ids):
+            for c in cardsof(tid, d, [d]):
+                out[f"{tostring(issue)} {tostring(c)}"] = {"n": i + 1, "of": len(ids)}
+    return out
+
+
+def partof(row, label, place):
+    """partof($label): {part: {n, of}} for a row labelled "Split part of #<n>" whose card the split of #<n> names, else {}."""
+    m = PART.match(label) if isinstance(label, str) else None
+    p = place.get(f"{m.group(1)} {row['card']}") if m and isinstance(row.get("card"), str) else None
+    return {} if p is None else {"part": p}
+
+
+def inflight(rows):
+    """inFlight: each open card on the belt with the accounts its worktree line names."""
+    return [{"card": r.get("card"), "issue": r.get("issue"), "step": g(r, "x", "at"), **g(r, "x", "accounts")}
+            for r in rows if r.get("result") == "" and g(r, "x", "accounts") is not None]
+
+
+def me(v, by):
+    return {"model": v.get("model"), "effort": v.get("effort"), "by": by}
+
+
+def seat(p, a, k, on):
+    """The reviewer's or the judge's seat of seatsof."""
+    if p.get("trial") is True:
+        return None
+    if isinstance(g(p, "seats", k, "model"), str):
+        return me(p["seats"][k], "promoted")
+    return me(a[k], "judge") if on and isinstance(g(a, k, "model"), str) else None
+
+
+def builder(p, a, c, on):
+    """The builder's seat of seatsof, of the pick's choice c."""
+    b = a.get("builder")
+    if p.get("by") == "owner" or p.get("promoted") is True and p.get("trial") is not True:
+        return {**c, "by": "card" if p.get("by") == "owner" else "promoted"}
+    if p.get("trial") is True:
+        return {**c, "effort": alt(p.get("trialEffort"), c["effort"]), "by": "trial"}
+    if on and (p.get("judged") is True or (p.get("judged") is None and {**c, "by": 0} == (me(b, 0) if isinstance(b, dict) else None))):
+        return {**c, "by": "judge"}
+    return None
+
+
+def seatsof(row):
+    """seatsof: the seats of a card row, the Judge's asked of its pick with the pick's mode and the seats it runs on
+    that the rule set, each {model, effort, by}; None with no such pick or no builder chosen (jq's empty $c). A row
+    whose x or pick seats is no object stops it, as it stops the jq (JqError)."""
+    p = g(row, "x", "pick")
+    a, c = (p.get("asked"), p.get("choice")) if isinstance(p, dict) else (None, None)
+    if not isinstance(a, dict) or not isinstance(c, dict) or not isinstance(c.get("model"), str):
+        return None
+    on = p.get("mode") == "on" and not isinstance(a.get("failed"), str) and not isinstance(a.get("guard"), str)
+    c = {"model": c["model"], "effort": c.get("effort")}
+    run = {"builder": builder(p, a, c, on), "reviewer": seat(p, a, "reviewer", on), "judge": seat(p, a, "judge", on)}
+    return {**a, "mode": p.get("mode"), "run": run}
+
+
+def accounts(host):
+    """acctnames(): the names of the host file's accounts; [] when it does not read."""
+    try:
+        return [y["name"] for y in each(alt(g(readjson(host), "accounts"), [])) if isinstance(y, dict) and isinstance(y.get("name"), str)]
+    except (Fails, JqError):
+        return []

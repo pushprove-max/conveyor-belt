@@ -1,0 +1,483 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's builders (pylib/snapshot/): each part on fixtures, against the part the jq of lib/snapshot.sh and
+lib/views.sh made of the same fixtures (EXPECT, written as jq -c writes it), so the Board, watch.py and `foreman status`
+read the same fields, in the same order, when the snapshot takes them from Python. Run by conveyor/unit/unit.sh when a
+module named below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_parts.py."""
+# unit: conveyor/pylib/snapshot/__init__.py
+# unit: conveyor/pylib/snapshot/cards.py
+# unit: conveyor/pylib/snapshot/health.py
+import calendar
+import importlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+snap = importlib.import_module("pylib.snapshot")
+cards = importlib.import_module("pylib.snapshot.cards")
+health = importlib.import_module("pylib.snapshot.health")
+views = importlib.import_module("pylib.views")
+control = importlib.import_module("pylib.control")
+enc = views.enc
+
+NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
+DAY0 = "2026-11-10T"
+YES, LINTYES = "needs yes:", "lint yes:"
+
+
+def up(n, **kw):
+    """An issue of the pick list (upnext.jq ... all) that pick would take, kw over it."""
+    return {"number": n, "title": f"issue {n}", "p": "P2", "later": True, "again": False, "createdAt": "2026-11-01T00:00:00Z",
+            "labels": [], "hold": False, "rule": None, "waits": [], "before": False, "forced": False, **kw}
+
+
+# Each kind of entry of the pick list: taken (a title past 200 characters, area labels out of order), forced past its
+# wait, held, skipped by a rule, waiting, waiting for a yes, a release fix with no title; then 8 more taken, so next cuts at 10.
+UPALL = [up(10, title="t" * 250, p="P1", labels=[{"name": "area:x"}, {"name": "bug"}, {"name": "area:a"}]),
+         up(11, later=False, waits=[3], forced=True, labels=[{"name": "follow-up"}]),
+         up(12, hold=True, waits=[4]), up(13, rule="area:old"), up(14, waits=[5]), up(15, before=True),
+         up(16, title=None, body="x\n  Release fix: 1.2", again=True)] + [up(n) for n in range(20, 28)]
+RW = {"issues": [10], "cards": [], "version": "1.4.0"}
+ISSUES = [{"number": 3, "title": "b", "labels": [{"name": "built"}]}, {"number": 1, "title": "a", "labels": [{"name": "built"}, {"name": "x"}]},
+          {"number": 2, "title": "c", "labels": []}]
+SINCE = {"3": "2026-11-02T00:00:00Z"}
+# A split of #50 recorded twice (the last line counts), entry e2 given back once (p2old), whose grown change was cut into e4.
+TID = {"e1": {"card": "p1", "all": ["e1", "p1"]}, "e2": {"card": "p2", "all": ["e2", "p2", "p2old"]}, "e3": {"card": None, "all": ["e3"]},
+       "e4": {"card": "p4", "all": ["e4", "p4"]}}
+ROWS = [{"card": "u0", "issue": 50, "x": {"split": {"cards": ["e1"]}}}, {"card": "u1", "issue": 50, "x": {"split": {"cards": ["e1", "e2", "e3"]}}},
+        {"card": "u2", "issue": 60, "x": {"split": {"cards": []}}}, {"card": "p1", "issue": 0, "x": {"log": []}}]
+EVERY = [*ROWS, {"card": "p2old", "issue": 0, "x": {"log": [{"step": "start"}, {"step": "grown", "grown": {"cards": ["e4", "e4"]}}]}}]
+PARTS = [({"card": "p2"}, "Split part of #50"), ({"card": "p2old"}, "Split part of #50"), ({"card": "p4"}, "Split part of #50"),
+         ({"card": "p9"}, "Split part of #50"), ({"card": "p1"}, "Split part of #51"), ({"card": "p1"}, None), ({"card": 7}, "Split part of #50")]
+INROWS = [{"card": "a", "issue": 1, "result": "", "x": {"at": "build", "accounts": {"account": None, "reviewAccount": "r"}}},
+          {"card": "b", "issue": 2, "result": "", "x": {"at": "review", "accounts": None}},
+          {"card": "c", "issue": 3, "result": "landed", "x": {"at": "push", "accounts": {"account": "w", "reviewAccount": None}}}]
+
+
+def ln(card, issue, step, at, **kw):
+    """A line as health reads it (HEALTHLINE)."""
+    return {"card": card, "issue": issue, "step": step, "of": None, "time": f"{DAY0}{at}Z", "result": "ok", "followups": None, **kw}
+
+
+# Card records: cA landed and not pushed, its lint skipped, and two failed pushes after it, the last a failed check whose
+# fix is cE; cB blocked for a yes; cC blocked by its review, given back by review-retry (in OLD); cD blocked, then landed;
+# cH blocked, then a pushed line (no block: rows.jq's closing line);
+# cE a main-red fix building; cF a Tests page card; tests refused and run untimed; two cards the split rule checked; pushes
+# into pull requests.
+REC = [ln("cA", 1, "picked", "01:00:00"), ln("cA", 1, "lint", "01:30:00", skipped=True), ln("cA", 1, "landed", "02:00:00", sha="s1"),
+       ln("cA", 1, "push", "02:10:00", result="fail", sha="s1", reason="r1", kind=None, check=None, log=None),
+       ln("cA", 1, "push", "02:20:00", result="fail", sha="s1", reason="r2", kind="check", check="lint", log="/l"),
+       ln("cB", 2, "blocked", "03:00:00", reason="needs yes: a visible change"),
+       ln("cC", 3, "blocked", "04:00:00", reason="the fix for [P1] x did not hold after 3 rounds"),
+       ln("cD", 4, "blocked", "05:00:00", reason="x"), ln("cD", 4, "landed", "06:00:00", sha="s0"),
+       ln("cE", 0, "picked", "07:00:00", mainRed="abcdef0123456789"), ln("cE", 0, "start", "07:01:00", of="build"),
+       ln("cF", 0, "picked", "07:10:00", testFile="t/x.test.sh"),
+       ln("cG", 5, "test", "08:00:00", refused="too big"), {**ln("cG", 5, "test", "x", refused="old"), "time": "2026-11-08T08:00:00Z"},
+       ln("cG", 5, "test", "08:30:00", result="pass", times=None), ln("cG", 5, "test", "08:40:00", result="fail", selected={"files": 2}),
+       ln("cG", 5, "test", "08:50:00", result="pass", selected={"files": 0}),
+       ln("cS", 9, "split", "09:00:00", result="kept"), ln("cS", 9, "worktree", "09:01:00"),
+       ln("cS", 9, "review", "09:30:00", result="NO-GO", accepted=0), ln("cS", 9, "fix", "09:40:00"),
+       ln("cT", 10, "split", "09:50:00", result="split"),
+       ln("cA", 1, "pushed", "10:00:00", pr=40, flaky={"files": ["a.test.sh"], "issues": [7, 8]}),
+       ln("cD", 4, "pushed", "10:10:00", pr=41), ln("cX", 6, "pushed", "10:20:00", pr=39),
+       ln("cH", 7, "blocked", "11:00:00", reason="z"), ln("cH", 7, "pushed", "11:05:00")]
+OLD = [ln("cC0", 3, "blocked", "00:30:00", reason="y", retriedAt="2026-11-10T03:30:00Z", retriedBy="review-retry"),
+       ln("cF0", 0, "picked", "00:10:00", noIssue="Card: tidy")]
+AHEAD = {"s1"}
+CTL = {"held": [8], "rules": {"push": True}}
+RED = [{"check": "lint", "card": "cE"}, {"check": "other", "card": None}]
+# The fix of the failed check not picked yet, while the loop is paused: the owner must act.
+RED2 = [{"check": "lint", "card": None}]
+CTX = {"loop": True, "state": "running", "ctl": CTL}
+LP = {"number": 41, "url": "u", "merge": "m", "carried": ["cZ", "cD"]}
+LM = {"number": 40, "merged": "2026-11-10T10:30:00Z", "carried": ["cD"]}
+STOPTEXT = "100\t\t1793000000\n100\tcA\t1793000000\n200\tcA\t1793000100\n300\tcB\t1793000200\n"
+TREES = {"100": [100, 101], "200": [200, 201], "300": [300]}
+
+SHUTS = ["the issue was closed by hand while the card was blocked", "shut by the owner", "shut by the engine"]
+PRIO = ["P0", "P1", "P2", "P3"]
+TCROWS = [{"card": "cL", "issue": 7, "step": "landed", "result": "landed", "reason": "", "x": {"followups": [9]}},
+          {"card": "c20261101T000000-sample-3", "issue": 3, "step": "landed", "result": "landed", "reason": "", "x": {}},
+          {"card": "cX", "issue": 31, "step": "closed", "result": "closed", "reason": "shut by the owner", "x": {}},
+          {"card": "p9", "issue": 0, "step": "build", "result": "", "reason": "", "x": {}}]
+TCISS = [{"number": 2, "parts": [{"number": 30}]}, {"number": 8, "umbrella": 1}, {"number": 9},
+         {"number": 11, "far": {"o/r#5": {"open": False}}}]
+TCCF = {"o/r#6": {"open": True}}
+TCCP = {"8": "Depends on: #9", "12": None}
+TCRULES = {"never": ["area:infra", "area:a"], "followups": False}
+# The cards with no GitHub issue: a held Foreman order; a review follow-up that waits on two card ids (one landed) and on
+# its parent's lines, with a From line; a split part that waits on #7 (landed: its open follow-up #9 counts), on other
+# repositories (one read closed) and on a named repo, over two lines; a skipped area; a Tests page card the release
+# takes; a follow-up whose parent's lines do not read, skipped by follow-ups off; a near form of the Depends on line; a
+# card already on the belt (left out); one waiting on a card id with no issue number and on a line of no #N.
+TCE = [{"id": "c20261102T000001-sample-0", "card": None, "title": "Held one", "time": "2026-11-02T00:00:01Z", "body": "b", "held": True, "label": "Foreman order"},
+       {"id": "c20261102T000002-sample-0", "card": None, "title": "Waits on a card", "time": "2026-11-02T00:00:02Z", "labels": ["P1"],
+        "body": "b\nDepends on: c20261101T000000-sample-3 c20261101T000001-sample-4\nFrom: some-one, who opened the issue this follows up.",
+        "label": "Review follow-up of #8", "parent": 8},
+       {"id": "e1", "card": None, "title": "Waits on an issue", "time": "2026-11-02T00:00:03Z", "label": "Split part of #50", "parent": 30,
+        "body": "Depends on: #7 o/r#5 o/r#6\r\nDepends on: tools #2, #7"},
+       {"id": "c20261102T000004-sample-0", "card": None, "title": "Skipped", "time": "t4", "body": "b", "label": "Docs sweep: area:infra", "labels": ["area:infra", "area:a"]},
+       {"id": "c20261102T000005-sample-0", "card": "cW2", "was": ["cW"], "title": "Ready", "time": "t5", "body": None, "file": "f.test.sh"},
+       {"id": "c20261102T000006-sample-0", "card": None, "title": "t" * 210, "time": "t6", "body": "", "label": "Review follow-up of #12", "parent": 12, "labels": ["follow-up"]},
+       {"id": "c20261102T000007-sample-0", "card": None, "title": "Bad", "time": "t7", "body": "x\n  - depends on: #4\nDepends on: #12 13", "labels": []},
+       {"id": "c20261102T000008-sample-0", "card": "p9", "title": "On the belt", "time": "t8", "body": "b"},
+       {"id": "c20261102T000009-sample-0", "card": None, "title": "Card dep", "time": "t9", "body": "Depends on: c20261101T000000-sample-0\nDepends on: cX"}]
+TCRW = {"issues": [], "cards": ["cW"], "version": "2.0"}
+# waitsOn: an issue that waits on an issue of each state (building, shut, held by the control record, blocked for a yes,
+# for a lint yes, blocked, closed by hand, built, open, a rule, a yes before its build, its own wait, a forced wait,
+# queued, no card), on a far issue (no state) and on none.
+WROWS = [{"card": "cR", "issue": 4, "step": "build", "result": "", "reason": ""},
+         {"card": "cO", "issue": 6, "step": "closed", "result": "closed", "reason": "shut by the owner"},
+         {"card": "cB", "issue": 5, "step": "blocked", "result": "blocked", "reason": "needs yes: x"},
+         {"card": "cB0", "issue": 21, "step": "blocked", "result": "blocked", "reason": "lint yes: y"},
+         {"card": "cB1", "issue": 22, "step": "blocked", "result": "blocked", "reason": "z"},
+         {"card": "cP", "issue": 23, "step": "closed", "result": "closed", "reason": SHUTS[0]}]
+WUP = [{"number": 13, "rule": "area:old"}, {"number": 15, "rule": None, "before": True}, {"number": 14, "rule": None, "waits": [5, "o/r#2"], "forced": False},
+       {"number": 16, "rule": None, "waits": [5], "forced": True}, {"number": 10, "rule": None}]
+WOPEN = [{"number": 8, "labels": [{"name": "built"}]}, {"number": 9, "labels": [{"name": "x"}]}]
+WQ = {"order": [{"issue": 10}], "holding": [], "skipped": [], "waiting": [
+    {"issue": 1, "waitsFor": [4, 6, 20, 5, 21, 22, 23, 8, 9, 13, 15, 14, 16, 10, 99, "o/r#1"]}, {"issue": 2, "waitsFor": []}]}
+
+
+def pick(**kw):
+    """A card row whose pick asked the Judge, kw over the pick."""
+    return {"card": "s", "x": {"pick": {"asked": {"builder": {"model": "m1", "effort": "high"}, "reviewer": {"model": "r1"}, "mode": "x"},
+                                        "mode": "on", "choice": {"model": "m2", "effort": "medium", "other": 1}, **kw}}}
+
+
+# The seats of each kind of pick: the owner's builder (with a promoted judge), a trial at its own effort and at the
+# choice's, a promoted builder, the Judge's own choice with judged unset, judged, not judged, the rule off, a choice the
+# Judge did not make, a failed pick, a promoted reviewer with the rule off; then the rows with no seats: no pick, no
+# asked, no choice, a choice with no model.
+SEATROWS = [pick(by="owner", seats={"judge": {"model": "jp", "effort": "x"}}), pick(trial=True, trialEffort="low"), pick(trial=True),
+            pick(promoted=True), pick(choice={"model": "m1", "effort": "high"}), pick(judged=True), pick(judged=False),
+            pick(mode="off"), pick(), pick(choice={"model": "m1", "effort": "high"}, asked={"builder": {"model": "m1", "effort": "high"}, "failed": "x"}),
+            pick(seats={"reviewer": {"model": "rp"}}, mode="off"), {"card": "n", "x": {}}, pick(asked=None), pick(choice=None),
+            pick(choice={"effort": "x"})]
+
+# What the jq of lib/snapshot.sh and lib/views.sh gave on the fixtures above (jq 1.8.1); T200 stands for the 200
+# characters the long title is cut to.
+EXPECT = {
+    "queue": ('{"order":[{"issue":10,"title":"T200","priority":"P1","followup":false,"retried":false,"created":"2026-11-01T'
+        '00:00:00Z","areas":["area:a","area:x"],"cardKind":"issue"},{"issue":11,"title":"issue 11","priority":"P2","f'
+        'ollowup":true,"retried":false,"created":"2026-11-01T00:00:00Z","areas":[],"cardKind":"issue","forced":true,"'
+        'waitsFor":[3],"release":"1.4.0"},{"issue":16,"title":"","priority":"P2","followup":false,"retried":true,"cre'
+        'ated":"2026-11-01T00:00:00Z","areas":[],"cardKind":"release","release":"1.4.0"},{"issue":20,"title":"issue 2'
+        '0","priority":"P2","followup":false,"retried":false,"created":"2026-11-01T00:00:00Z","areas":[],"cardKind":"'
+        'issue","release":"1.4.0"},{"issue":21,"title":"issue 21","priority":"P2","followup":false,"retried":false,"c'
+        'reated":"2026-11-01T00:00:00Z","areas":[],"cardKind":"issue","release":"1.4.0"},{"issue":22,"title":"issue 2'
+        '2","priority":"P2","followup":false,"retried":false,"created":"2026-11-01T00:00:00Z","areas":[],"cardKind":"'
+        'issue","release":"1.4.0"},{"issue":23,"title":"issue 23","priority":"P2","followup":false,"retried":false,"c'
+        'reated":"2026-11-01T00:00:00Z","areas":[],"cardKind":"issue","release":"1.4.0"},{"issue":24,"title":"issue 2'
+        '4","priority":"P2","followup":false,"retried":false,"created":"2026-11-01T00:00:00Z","areas":[],"cardKind":"'
+        'issue","release":"1.4.0"},{"issue":25,"title":"issue 25","priority":"P2","followup":false,"retried":false,"c'
+        'reated":"2026-11-01T00:00:00Z","areas":[],"cardKind":"issue","release":"1.4.0"},{"issue":26,"title":"issue 2'
+        '6","priority":"P2","followup":false,"retried":false,"created":"2026-11-01T00:00:00Z","areas":[],"cardKind":"'
+        'issue","release":"1.4.0"},{"issue":27,"title":"issue 27","priority":"P2","followup":false,"retried":false,"c'
+        'reated":"2026-11-01T00:00:00Z","areas":[],"cardKind":"issue","release":"1.4.0"}],"holding":[{"issue":12,"tit'
+        'le":"issue 12","priority":"P2","followup":false,"retried":false,"created":"2026-11-01T00:00:00Z","cardKind":'
+        '"issue","waitsFor":[4]}],"skipped":[{"issue":13,"title":"issue 13","rule":"area:old"}],"waiting":[{"issue":1'
+        '1,"title":"issue 11","priority":"P2","followup":true,"retried":false,"created":"2026-11-01T00:00:00Z","cardK'
+        'ind":"issue","forced":true,"waitsFor":[3]},{"issue":14,"title":"issue 14","priority":"P2","followup":false,"'
+        'retried":false,"created":"2026-11-01T00:00:00Z","cardKind":"issue","forced":false,"waitsFor":[5]}]}'),
+    "next": ('[{"issue":10,"title":"T200","priority":"P1","followup":false,"retried":false},{"issue":11,"title":"issue 11"'
+        ',"priority":"P2","followup":true,"retried":false,"forced":true,"waitsFor":[3],"release":"1.4.0"},{"issue":16'
+        ',"title":"","priority":"P2","followup":false,"retried":true,"release":"1.4.0"},{"issue":20,"title":"issue 20'
+        '","priority":"P2","followup":false,"retried":false,"release":"1.4.0"},{"issue":21,"title":"issue 21","priori'
+        'ty":"P2","followup":false,"retried":false,"release":"1.4.0"},{"issue":22,"title":"issue 22","priority":"P2",'
+        '"followup":false,"retried":false,"release":"1.4.0"},{"issue":23,"title":"issue 23","priority":"P2","followup'
+        '":false,"retried":false,"release":"1.4.0"},{"issue":24,"title":"issue 24","priority":"P2","followup":false,"'
+        'retried":false,"release":"1.4.0"},{"issue":25,"title":"issue 25","priority":"P2","followup":false,"retried":'
+        'false,"release":"1.4.0"},{"issue":26,"title":"issue 26","priority":"P2","followup":false,"retried":false,"re'
+        'lease":"1.4.0"}]'),
+    "nextoff": ('[{"issue":10,"title":"T200","priority":"P1","followup":false,"retried":false},{"issue":11,"title":"issue 11"'
+        ',"priority":"P2","followup":true,"retried":false,"forced":true,"waitsFor":[3]},{"issue":16,"title":"","prior'
+        'ity":"P2","followup":false,"retried":true},{"issue":20,"title":"issue 20","priority":"P2","followup":false,"'
+        'retried":false},{"issue":21,"title":"issue 21","priority":"P2","followup":false,"retried":false},{"issue":22'
+        ',"title":"issue 22","priority":"P2","followup":false,"retried":false},{"issue":23,"title":"issue 23","priori'
+        'ty":"P2","followup":false,"retried":false},{"issue":24,"title":"issue 24","priority":"P2","followup":false,"'
+        'retried":false},{"issue":25,"title":"issue 25","priority":"P2","followup":false,"retried":false},{"issue":26'
+        ',"title":"issue 26","priority":"P2","followup":false,"retried":false}]'),
+    "built": '[{"issue":1,"title":"a","since":null},{"issue":3,"title":"b","since":"2026-11-02T00:00:00Z"}]',
+    "part": '[{"part":{"n":2,"of":4}},{"part":{"n":2,"of":4}},{"part":{"n":4,"of":4}},{},{},{},{}]',
+    "inflight": '[{"card":"a","issue":1,"step":"build","account":null,"reviewAccount":"r"}]',
+    "lineparts": ('{"blocked":[{"card":"cC","issue":3,"reason":"the fix for [P1] x did not hold after 3 rounds","since":"2026-1'
+        '1-10T04:00:00Z","reviewRetried":true}],"waiting":[{"card":"cB","issue":2,"reason":"needs yes: a visible chan'
+        'ge","since":"2026-11-10T03:00:00Z"}],"unpushed":[{"card":"cA","issue":1,"sha":"s1","since":"2026-11-10T02:00'
+        ':00Z"}],"pushFailingSince":"2026-11-10T02:10:00Z","pushFails":2,"pushFlaky":{"time":"2026-11-10T10:00:00Z","'
+        'card":"cA","issue":1,"files":["a.test.sh"],"issues":[7,8],"held":[8]},"refused":[{"card":"cG","issue":5,"rea'
+        'son":"too big","since":"2026-11-10T08:00:00Z"}],"untimed":2,"split":{"kept":{"cards":1,"reviewed":1,"go":1,"'
+        'fixes":1},"wouldSplit":{"cards":0,"reviewed":0,"go":0,"fixes":0},"split":1},"unchecked":1}'),
+    "lineparts0": ('{"blocked":[],"waiting":[],"unpushed":[],"pushFailingSince":null,"pushFails":0,"pushFlaky":null,"refused":[]'
+        ',"untimed":0,"split":null,"unchecked":0}'),
+    "pusherror": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
+        '"log":"/l","fix":{"card":"cE","issue":0,"state":"build","needsYou":false}}'),
+    "pusherror2": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
+        '"log":"/l","fix":{"card":null,"state":"queued","needsYou":true}}'),
+    "landing": ('[{"number":41,"url":"u","merge":"m","carried":["cZ","cD"],"cards":2},{"number":40,"merged":"2026-11-10T10:30'
+        ':00Z","issues":[1,4,6]}]'),
+    "names": '[{"card":"cE","x":[{"card":"cF0","name":"Card: tidy"}],"name":"Main is red (abcdef012345)"},{"card":"cA"}]',
+    "stopped": ('{"engine":{"pid":100,"since":"2026-10-26T07:33:20Z","pids":[100,101]},"cards":{"cA":{"pid":100,"of":"engine"'
+        ',"since":"2026-10-26T07:33:20Z","own":{"pid":200,"since":"2026-10-26T07:35:00Z","pids":[200,201]}},"cB":{"pi'
+        'd":300,"of":"card","since":"2026-10-26T07:36:40Z","pids":[300]}}}'),
+    "cores": ('[{"reserved":[2,3],"slots":6,"unavailable":null},{"reserved":[],"slots":null,"unavailable":"taskset (util-li'
+        'nux) is not installed"},{"used":1,"of":4},null]'),
+    "queuecards": ('[{"card":"c20261102T000001-sample-0","title":"Held one","kind":"Foreman order","cardKind":"issue","priority"'
+        ':"P3","created":"2026-11-02T00:00:01Z","held":true,"file":null,"pins":["c20261102T000001-sample-0"],"waitsFo'
+        'r":[],"rule":null,"release":"2.0"},{"card":"c20261102T000002-sample-0","title":"Waits on a card","kind":"Rev'
+        'iew follow-up of #8","cardKind":"issue","priority":"P1","created":"2026-11-02T00:00:02Z","held":false,"file"'
+        ':null,"pins":[1,8,"c20261102T000002-sample-0"],"waitsFor":[4,9],"rule":"the line \\"Depends on: c20261101T000'
+        '000-sample-3 c20261101T000001-sample-4\\", not a list of issues in the form #N","from":"some-one","fromParent'
+        '":{"parent":8,"waitsFor":[9]},"release":"2.0"},{"card":"e1","title":"Waits on an issue","kind":"Split part o'
+        'f #50","cardKind":"issue","priority":"P3","created":"2026-11-02T00:00:03Z","held":false,"file":null,"pins":['
+        '2,30,"e1"],"waitsFor":[9,"o/r#6","tools #2"],"rule":null,"release":"2.0","part":{"n":1,"of":4}},{"card":"c20'
+        '261102T000004-sample-0","title":"Skipped","kind":"Docs sweep: area:infra","cardKind":"issue","priority":"P3"'
+        ',"created":"t4","held":false,"file":null,"pins":["c20261102T000004-sample-0"],"waitsFor":[],"rule":"area:a",'
+        '"release":"2.0"},{"card":"c20261102T000005-sample-0","title":"Ready","kind":"Tests page","cardKind":"test","'
+        'priority":"P3","created":"t5","held":false,"file":"f.test.sh","pins":["c20261102T000005-sample-0","cW","cW2"'
+        '],"waitsFor":[],"rule":null},{"card":"c20261102T000006-sample-0","title":"T200","kind":"Review follow-up of '
+        '#12","cardKind":"followup","priority":"P3","created":"t6","held":false,"file":null,"pins":[12,"c20261102T000'
+        '006-sample-0"],"waitsFor":[12],"rule":"follow-ups","fromParent":{"parent":12,"waitsFor":[],"unread":true},"r'
+        'elease":"2.0"},{"card":"c20261102T000007-sample-0","title":"Bad","kind":"Card","cardKind":"issue","priority"'
+        ':"P3","created":"t7","held":false,"file":null,"pins":["c20261102T000007-sample-0"],"waitsFor":[],"rule":"the'
+        ' line \\"- depends on: #4\\", not a list of issues in the form #N","release":"2.0"},{"card":"c20261102T000009-'
+        'sample-0","title":"Card dep","kind":"Card","cardKind":"issue","priority":"P3","created":"t9","held":false,"f'
+        'ile":null,"pins":["c20261102T000009-sample-0"],"waitsFor":["c20261101T000000-sample-0"],"rule":"the line \\"D'
+        'epends on: cX\\", not a list of issues in the form #N","release":"2.0"}]'),
+    # Of each card, with the open issues not listed: [waitsFor, pins, fromParent, rule].
+    "tcnoiss": ('[[[],["c20261102T000001-sample-0"],null,null],[[4],[8,"c20261102T000002-sample-0"],null,"the line \\"Depends '
+        'on: c20261101T000000-sample-3 c20261101T000001-sample-4\\", not a list of issues in the form #N"],[[9,"o/r#5"'
+        ',"o/r#6","tools #2"],[30,"e1"],null,null],[[],["c20261102T000004-sample-0"],null,null],[[],["c20261102T00000'
+        '5-sample-0","cW","cW2"],null,null],[[],[12,"c20261102T000006-sample-0"],null,null],[[12],["c20261102T000007-'
+        'sample-0"],null,"the line \\"- depends on: #4\\", not a list of issues in the form #N"],[["c20261101T000000-sa'
+        'mple-0"],["c20261102T000009-sample-0"],null,"the line \\"Depends on: cX\\", not a list of issues in the form #'
+        'N"]]'),
+    "waitson": ('{"order":[{"issue":10}],"holding":[],"skipped":[],"waiting":[{"issue":1,"waitsFor":[4,6,20,5,21,22,23,8,9,13'
+        ',15,14,16,10,99,"o/r#1"],"waitsOn":[{"issue":4,"state":"building"},{"issue":6,"state":"shut"},{"issue":20,"s'
+        'tate":"held"},{"issue":5,"state":"waiting for a yes"},{"issue":21,"state":"waiting for a yes"},{"issue":22,"'
+        'state":"blocked"},{"issue":23,"state":"open, no card"},{"issue":8,"state":"held"},{"issue":9,"state":"open, '
+        'no card"},{"issue":13,"state":"skipped by a rule"},{"issue":15,"state":"waiting for a yes"},{"issue":14,"sta'
+        'te":"waiting for #5, o/r#2"},{"issue":16,"state":"open, no card"},{"issue":10,"state":"queued"},{"issue":99,'
+        '"state":"open, no card"}]},{"issue":2,"waitsFor":[],"waitsOn":[]}]}'),
+    # The states of the same waitsOn with no pick list, no control record, no open issues and no order.
+    "waitsonnull": ('["building","shut","open, no card","waiting for a yes","waiting for a yes","blocked","open, no card","open, '
+        'no card","open, no card","open, no card","open, no card","open, no card","open, no card","open, no card","op'
+        'en, no card"]'),
+    "seats": ('[{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"'
+        'm2","effort":"medium","by":"card"},"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":{"model":"jp'
+        '","effort":"x","by":"promoted"}}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode"'
+        ':"on","run":{"builder":{"model":"m2","effort":"low","by":"trial"},"reviewer":null,"judge":null}},{"builder":'
+        '{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{"builder":{"model":"m2","effort"'
+        ':"medium","by":"trial"},"reviewer":null,"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":'
+        '{"model":"r1"},"mode":"on","run":{"builder":{"model":"m2","effort":"medium","by":"promoted"},"reviewer":{"mo'
+        'del":"r1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"'
+        'model":"r1"},"mode":"on","run":{"builder":{"model":"m1","effort":"high","by":"judge"},"reviewer":{"model":"r'
+        '1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":'
+        '"r1"},"mode":"on","run":{"builder":{"model":"m2","effort":"medium","by":"judge"},"reviewer":{"model":"r1","e'
+        'ffort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"}'
+        ',"mode":"on","run":{"builder":null,"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"bui'
+        'lder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"off","run":{"builder":null,"reviewer"'
+        ':null,"judge":null}},{"builder":{"model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"on","run":{'
+        '"builder":null,"reviewer":{"model":"r1","effort":null,"by":"judge"},"judge":null}},{"builder":{"model":"m1",'
+        '"effort":"high"},"failed":"x","mode":"on","run":{"builder":null,"reviewer":null,"judge":null}},{"builder":{"'
+        'model":"m1","effort":"high"},"reviewer":{"model":"r1"},"mode":"off","run":{"builder":null,"reviewer":{"model'
+        '":"rp","effort":null,"by":"promoted"},"judge":null}},null,null,null,null]'),
+}
+EXPECT = {k: v.replace("T200", "t" * 200) for k, v in EXPECT.items()}
+
+
+class Cards(unittest.TestCase):
+    def test_queue(self):
+        """queue's four lists keep each field and its order: a forced issue's waitsFor, a held one's waitsFor, the
+        release only on order, areas sorted, the title cut at 200 characters (bug: a field moved or dropped is a schema
+        drift the Board reads as missing)."""
+        self.assertEqual(enc(cards.queue(UPALL, RW, "area:", "follow-up")), EXPECT["queue"])
+        self.assertIsNone(cards.queue(None, RW, "area:", "follow-up"))
+
+    def test_next(self):
+        """next holds the first 10 issues pick would take, a forced one with forced and waitsFor (bug: a cap or a
+        field off from upnext's order)."""
+        self.assertEqual(enc(cards.nextup(UPALL, RW)), EXPECT["next"])
+        self.assertEqual(enc(cards.nextup(UPALL, None)), EXPECT["nextoff"])
+        self.assertEqual(cards.nextup([], None), [])
+
+    def test_next_unread(self):
+        """With the pick list not read (the snapshot's null), next is None (bug: nextup(None) stopped the snapshot
+        with a TypeError, where the shell leaves queue.next null)."""
+        self.assertIsNone(cards.nextup(None, RW))
+        self.assertIsNone(cards.nextup(None, None))
+
+    def test_queue_cards(self):
+        """queue.cards lists each card with no GitHub issue that waits to be picked, field for field: a held one, one
+        waiting on a card or on an issue, one a rule skips, the Tests page card the release takes, one whose parent's
+        lines do not read, each with its release and split part; none on the belt; None with no record (bug: the
+        port left these cards out of the queue)."""
+        place = cards.places(ROWS, EVERY, TID)
+        tc = cards.tcqueue(TCE, TCROWS, TCISS, TCCF, TCCP, SHUTS, "follow-up", TCRULES, PRIO)
+        self.assertEqual(enc(cards.queuecards(tc, TCRW, place)), EXPECT["queuecards"])
+        off = cards.queuecards(tc, None, place)
+        self.assertEqual([("release" in o, o.get("part")) for o in off], [(False, {"n": 1, "of": 4} if o["card"] == "e1" else None) for o in tc])
+        self.assertIsNone(cards.tcqueue(None, [], None, None, None, SHUTS, "follow-up", {}, PRIO))
+        self.assertIsNone(cards.queuecards(None, TCRW, place))
+
+    def test_queue_cards_unlisted(self):
+        """With the open issues not listed, an issue a card waits on counts as open and no parent's lines are read
+        (bug: a card shown ready while what it waits on was never read)."""
+        tc = cards.tcqueue(TCE, TCROWS, None, None, None, SHUTS, "follow-up", {}, PRIO)
+        self.assertEqual(enc([[o["waitsFor"], o["pins"], o.get("fromParent"), o["rule"]] for o in tc]), EXPECT["tcnoiss"])
+
+    def test_waitson(self):
+        """Each waiting issue says why each issue it waits on does not move (waitsOn), one of every state; with no pick
+        list, control record, open issues or order only the card states remain (bug: the port left waitsOn out)."""
+        self.assertEqual(enc(cards.waitson(WQ, WROWS, WUP, {"held": [20]}, WOPEN, "built", SHUTS, YES, LINTYES)), EXPECT["waitson"])
+        bare = cards.waitson({**WQ, "order": None}, WROWS, None, None, None, "built", SHUTS, YES, LINTYES)
+        self.assertEqual(enc([x["state"] for x in bare["waiting"][0]["waitsOn"]]), EXPECT["waitsonnull"])
+        self.assertIsNone(cards.waitson(None, WROWS, WUP, None, WOPEN, "built", SHUTS, YES, LINTYES))
+        self.assertEqual(cards.waitson({**WQ, "waiting": None}, WROWS, WUP, None, WOPEN, "built", SHUTS, YES, LINTYES), {**WQ, "waiting": None})
+
+    def test_seats(self):
+        """A card row's seats name each seat the rule set and who set it: card for the owner's builder, trial, promoted
+        and judge; None with no pick, asked or chosen builder; a row the jq stops on stops the builder (bug: the port
+        had no seats, so the Board lost who chose a card's builder)."""
+        self.assertEqual(enc([cards.seatsof(r) for r in SEATROWS]), EXPECT["seats"])
+        for r in (pick(seats="x"), {"card": "y", "x": "s"}):
+            with self.assertRaises(snap.JqError, msg=r):
+                cards.seatsof(r)
+
+    def test_built(self):
+        """built lists only the labelled issues, by number, each with the time it got the label or null."""
+        self.assertEqual(enc(cards.built(ISSUES, "built", SINCE)), EXPECT["built"])
+        self.assertEqual(cards.built([], "built", SINCE), [])
+
+    def test_part(self):
+        """part: {n, of} counts the slices of the split's last line with the cards a grown part was cut into, and finds
+        a part by the card `retry` gave back too; a card no split names, another issue's label, no label or a card that
+        is no text get none (bug: a part shown in the wrong place, or out of the grown cards)."""
+        place = cards.places(ROWS, EVERY, TID)
+        self.assertEqual(enc([cards.partof(r, label, place) for r, label in PARTS]), EXPECT["part"])
+        self.assertEqual(cards.places([], [], {}), {})
+
+    def test_inflight(self):
+        """inFlight names only the open cards whose worktree line names its accounts, with those accounts."""
+        self.assertEqual(enc(cards.inflight(INROWS)), EXPECT["inflight"])
+
+    def test_accounts(self):
+        """accounts: the host file's account names; [] for a file that is missing or whose accounts is no list."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        host = os.path.join(d, "host.json")
+        self.assertEqual(cards.accounts(host), [])
+        for text, want in (('{"accounts":[{"name":"one"},{"name":2},"x",{"name":"two"}]}', ["one", "two"]),
+                           ('{"accounts":"x"}', []), ('[]', []), ('{}', []), ("{", [])):
+            with open(host, "w", encoding="utf-8") as f:
+                f.write(text)
+            self.assertEqual(cards.accounts(host), want, text)
+
+
+class Health(unittest.TestCase):
+    def test_lineparts(self):
+        """The parts of health made of the card lines: a block for a yes apart from the others, review-retry's give-back
+        read from the retried lines, a block a landing followed left out, the unpushed landing and the failed pushes
+        after it, the refusals and flaky pushes of the 24 hours alone, untimed, split and unchecked."""
+        self.assertEqual(enc(health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES)), EXPECT["lineparts"])
+
+    def test_lineparts_empty(self):
+        """No card lines: every list empty, split null (bug: a builder that reads the first line of none)."""
+        self.assertEqual(enc(health.lineparts([], [], set(), NOW, None, YES, LINTYES)), EXPECT["lineparts0"])
+
+    def test_pusherror(self):
+        """pushError names the last failed push and, for a failed check, the main-red card that fixes it (building: the
+        loop acts) or that it is queued while the loop is paused (the owner must act); none while every landing is pushed."""
+        self.assertEqual(enc(health.pusherror(REC, OLD, AHEAD, RED, CTX)), EXPECT["pusherror"])
+        self.assertEqual(enc(health.pusherror(REC, OLD, AHEAD, RED2, {**CTX, "state": "paused"})), EXPECT["pusherror2"])
+        self.assertIsNone(health.pusherror(REC, OLD, set(), RED, CTX))
+
+    def test_landing(self):
+        """landingPr counts its cards once each, its pushes and those it carries; landingMerged closes the issues of the
+        pushes up to it and of the cards it carried."""
+        self.assertEqual(enc([health.landingpr(REC, LP), health.landingmerged(REC, LM)]), EXPECT["landing"])
+        self.assertEqual([health.landingpr(REC, None), health.landingmerged(REC, None)], [None, None])
+
+    def test_names(self):
+        """A card with no issue is named from its picked line, the retried lines' too, on every object that names it."""
+        nm = health.names(REC, OLD)
+        self.assertEqual(enc(health.withnames([{"card": "cE", "x": [{"card": "cF0", "name": "old"}]}, {"card": "cA"}], nm)), EXPECT["names"])
+
+    def test_stopped(self):
+        """The stopped engine, a card under it with its own process stopped too, and a card stopped alone, each with the
+        stopped processes under it; none stopped is the empty record."""
+        self.assertEqual(enc(health.stopped(STOPTEXT, "100", TREES)), EXPECT["stopped"])
+        self.assertEqual(enc(health.stopped("", "", {})), '{"engine":null,"cards":{}}')
+
+    def test_cores_and_slots(self):
+        """cores and testSlots, read or not."""
+        self.assertEqual(enc([health.cores(["2", "3", ""], 6, ""), health.cores([], None, "taskset (util-linux) is not installed"),
+                              health.testslots(1, 4), health.testslots(None, None)]), EXPECT["cores"])
+
+
+class Loaders(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+
+    def put(self, name, text):
+        with open(os.path.join(self.dir, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_healthlines(self):
+        """The card records and the retried lines are read from the state database in this process, as health reads
+        them; a table with no file is no lines (bug: the builders read the records through jq again)."""
+        line = '{"card":"c1","issue":5,"step":"%s","time":"2026-11-01T06:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"%s","reason":"","repo":"r"}\n'
+        self.put("cards.jsonl", line % ("picked", "") + line % ("landed", "abc"))
+        rec, old = snap.healthlines(self.dir)
+        self.assertEqual([x["step"] for x in rec], ["picked", "landed"])
+        self.assertEqual(rec[1]["sha"], "abc")
+        self.assertEqual(old, [])
+        self.put("retried.jsonl", line % ("blocked", ""))
+        self.assertEqual([x["step"] for x in snap.healthlines(self.dir)[1]], ["blocked"])
+
+    def test_control(self):
+        """The control record as ctlread() reads it, the defaults under it; None for one that does not read."""
+        facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$", "serena=build"], needed=())
+        dpath = os.path.join(CONVEYOR, "lib", "control-defaults.json")
+        self.put("control.json", '{"held": [3]}')
+        self.assertEqual(snap.control(os.path.join(self.dir, "control.json"), dpath, facts)["held"], [3])
+        self.put("control.json", "{")
+        self.assertIsNone(snap.control(os.path.join(self.dir, "control.json"), dpath, facts))
+
+    def test_no_program(self):
+        """Every builder and reader runs in this process: one that starts a program (jq) fails here (bug: a builder
+        or reader left on jq, which this test did not call)."""
+        def refuse(*_a, **_k):
+            raise AssertionError("a builder started a program")
+        self.put("cards.jsonl", "")
+        self.put("control.json", '{"held": [3]}')
+        self.put("host.json", '{"accounts": [{"name": "one"}]}')
+        facts = control.options(["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c.*$", "serena=build"], needed=())
+        dpath = os.path.join(CONVEYOR, "lib", "control-defaults.json")
+        with mock.patch.object(subprocess.Popen, "__init__", refuse), mock.patch.object(os, "system", refuse), \
+                mock.patch.object(os, "posix_spawn", refuse), mock.patch.object(os, "posix_spawnp", refuse), mock.patch.object(os, "fork", refuse):
+            calls = [lambda: snap.healthlines(self.dir), lambda: snap.control(os.path.join(self.dir, "control.json"), dpath, facts),
+                     lambda: cards.queue(UPALL, RW, "area:", "follow-up"), lambda: cards.nextup(UPALL, RW),
+                     lambda: cards.waitson(WQ, WROWS, WUP, {"held": [20]}, WOPEN, "built", SHUTS, YES, LINTYES),
+                     lambda: cards.queuecards(cards.tcqueue(TCE, TCROWS, TCISS, TCCF, TCCP, SHUTS, "follow-up", TCRULES, PRIO), TCRW,
+                                              cards.places(ROWS, EVERY, TID)),
+                     lambda: cards.built(ISSUES, "built", SINCE), lambda: [cards.partof(r, label, {}) for r, label in PARTS],
+                     lambda: cards.inflight(INROWS), lambda: [cards.seatsof(r) for r in SEATROWS],
+                     lambda: cards.accounts(os.path.join(self.dir, "host.json")),
+                     lambda: health.lineparts(REC, OLD, AHEAD, NOW, CTL, YES, LINTYES), lambda: health.pusherror(REC, OLD, AHEAD, RED, CTX),
+                     lambda: health.landingpr(REC, LP), lambda: health.landingmerged(REC, LM),
+                     lambda: health.withnames([{"card": "cE"}], health.names(REC, OLD)), lambda: health.stopped(STOPTEXT, "100", TREES),
+                     lambda: health.cores(["2"], 6, ""), lambda: health.testslots(1, 4)]
+            got = [f() for f in calls]
+        self.assertTrue(all(x is not None for x in got), got)
+
+
+if __name__ == "__main__":
+    unittest.main()

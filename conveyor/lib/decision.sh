@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # A build session's question to the owner (rules/card-core.md): it writes ASKFILE (lib/paths.sh) in its worktree,
 # {"question": "<text>", "options": ["<text>", ...]} with 2 to 4 options, and ends its turn. Only the card's own build
-# session on Claude Code asks: each build session of cardbuild() (lib/card.sh) runs through buildsession(), and
+# session on Claude Code asks: each build session of cardbuild() (lib/card.sh) runs through buildsession(), a build's
+# resume by the rule Mutation checks too (mutsession(), lib/mutate.sh), and
 # session() removes the file that any other session leaves, unread; one of another CLI has no session to resume, so its
 # request blocks the card. askowner() records a decision step with the question and options; the card keeps its slot and its
 # worktree and waits, with no time limit, for `conveyor.sh decide <card> <option number>` (decideanswer()), or for
 # `conveyor.sh shut`, which ends its process. The answer resumes the same Claude session (the id of its
 # <worktree>.claudelast) with the chosen option as its next message. A card asks ASKMAX times at most: one more request
 # blocks it. Sourced by lib/card.sh.
-ASKMAX=2 ASKQMAX=2000 ASKOMAX=500
+# ASKOMAX: the ledger's 500 characters an option (decision.sh add --options) less the "4. " its number takes there
+# (askcards(), lib/needsask.sh), so every option askread() takes shows whole in the ledger.
+ASKMAX=2 ASKQMAX=2000 ASKOMAX=497
 # The decision file of <worktree> as one compact {question, options}: one JSON object of those two keys alone, the
 # question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank. Any
 # other shape prints why and fails.
@@ -20,12 +23,19 @@ askread() { # <worktree>
     && [ -n "$r" ] || { echo "its decision file $ASKFILE is not one JSON object of a question (up to $ASKQMAX characters) and 2 to 4 options (up to $ASKOMAX characters each), so the engine did not ask the owner"; return 1; }
   printf '%s\n' "$r"
 }
-# One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askowner() for each
-# request it leaves, until the session ends with none. Prints the fields of the step's line; fails with the reason the
-# card is blocked with.
+# One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
+# the fields of the step's line; fails with the reason the card is blocked with.
 buildsession() { # <card> <issue> <worktree> <prompt>
   local t
   t=$(ASKOK=1 session "$3" "$4") || { printf '%s\n' "$t"; return 1; }
+  askall "$1" "$2" "$3" "$t"
+}
+# askowner() for each request a build session of <card> left in <worktree>, until the resumed session ends with none.
+# <fields> are those of every session of the step not yet on a line, folded (BOTHTRIES, lib/review.sh): askowner()
+# gives them to the dollar limits before the answer's session starts, and charges them to the blocked line when it
+# fails. Prints the step's fields; fails with the reason the card is blocked with.
+askall() { # <card> <issue> <worktree> <fields>
+  local t=$4
   while [ -e "$3/$ASKFILE" ]; do t=$(askowner "$1" "$2" "$3" "$t") || { printf '%s\n' "$t"; return 1; }; done
   printf '%s\n' "$t"
 }
@@ -66,12 +76,13 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
 }
 # The asking session's fields (askowner()) in <worktree>.spent, which block() (lib/push.sh) puts on the blocked line's
 # spent, so the card and its issue are charged for it: folded (BOTHTRIES) into what a failed resumed session left there,
-# else a build step of their own.
-askspent() { # <worktree> <the asking session's fields>
+# else a build step of their own. [reason] and [step] name another session a failed resume follows (mutsession(),
+# lib/mutate.sh).
+askspent() { # <worktree> <the asking session's fields> [reason] [step: build (the default) or fix]
   local f s
-  f=$(jq -c '{reason: "it asked the owner a decision", spent: del(.ok)}' <<<"$2") || return 0
+  f=$(jq -c --arg r "${3:-it asked the owner a decision}" '{reason: $r, spent: del(.ok)}' <<<"$2") || return 0
   if [ -s "$1.spent" ] && s=$(jq -ce --argjson f "$f" "$BOTHTRIES" "$1.spent" 2>/dev/null); then printf '%s\n' "$s" > "$1.spent"
-  else jq -c '{step: "build"} + del(.ok)' <<<"$2" > "$1.spent"; fi
+  else jq -c --arg s "${4:-build}" '{step: $s} + del(.ok)' <<<"$2" > "$1.spent"; fi
 }
 # `conveyor.sh decide <card> <option number> [--asked <time>]`: the owner's answer to the decision <card> waits on (its last line a
 # decision step, and ASKFILE still in its worktree), an option number of that step. The number goes to
@@ -88,9 +99,9 @@ decideanswer() { # <card> <option number> [--asked <time>]
   local wt=$CARDS/${1:-} q o d at='' # ${1:-}: with no card, the usage of carddecide() is printed (exit 3), not an unset-variable error
   if [ $# = 4 ] && [ "$3" = --asked ]; then
     at=$4
-    [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
+    [[ $1 =~ $CARDIDRE ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
   else
-    [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 3
+    [ $# = 2 ] && [[ $1 =~ $CARDIDRE ]] || return 3 # CARDIDRE: lib/control.sh, which testaction.sh sources
   fi
   q=$(stdb ask card "$1" 2>/dev/null | jq -cs --arg c "$1" 'map(select(.card == $c)) | last | select(.step == "decision" and (.decision | type) == "object") | {at: .time, d: .decision}' 2>/dev/null)
   if [ -n "$at" ]; then

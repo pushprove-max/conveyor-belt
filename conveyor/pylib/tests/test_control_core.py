@@ -239,7 +239,9 @@ class Calls(Base):
         tail = [f"holdlog={self.log}", "by=x"]
         for argv in (base + FACTS + tail + ["--"], base + FACTS + tail + ["--", "lanes", "[]"], base + FACTS + tail + ["x=1", "--", "pause"],
                      base + FACTS + tail + ["by=y", "--", "pause"], base + FACTS + ["--", "pause"], base + FACTS[1:] + tail + ["--", "pause"],
-                     base + FACTS + tail + ["open=[1.5]", "--", "pause"]):
+                     base + FACTS + tail + ["open=[1.5]", "--", "pause"],
+                     # open's card ids are only those of cards with no GitHub issue: an issue's card id is refused.
+                     base + FACTS + tail + ['open=["c20261101T000001-cb-5"]', "--", "pause"]):
             with self.subTest(argv=argv[5:]), mock.patch.object(sys, "stderr", io.StringIO()):
                 self.assertEqual(control.main(argv), 2)
         self.assertFalse(os.path.exists(self.path))

@@ -41,16 +41,21 @@
   // and can still be held by you, so it is not picked once the issue it waits on closes.
   const movesOf = (item, col) => ({ mine: col === 'held' && kinds(item).includes('you') && !slicesOf(item).length && !splitHold(item),
     ordered: col === 'queue' && !waiting(item), heldWait: col === 'held' && waitsOnly(item) });
-  // Start now (`control now <issue>`), on each card of Held and Queue: Conveyor releases the issue and builds it at the next pick, ahead of the order
+  // Start now (`control now <issue>`, or `control now <card id>` for a card with no GitHub issue), on each card of Held
+  // and Queue: Conveyor releases the card and builds it at the next pick, ahead of the order
   // and beyond the cap when no slot is free. It spends a card's cost, so it acts on the second click (guarded). Not on
   // a split's umbrella (never built itself) or a card that waits on an open issue it depends on, unless control force
   // sent it past them (the engine's own test, nowrefuse in lib/control.sh), nor once Depends on… added an issue, until
   // a snapshot shows what it waits on (depSaid): the engine refuses those, and its refusal of any other shows on the
-  // panel's line.
+  // panel's line. A card with no issue comes here as the Board's filter shapes it (shape): its card id in place of a number.
   const startable = (item) => !slicesOf(item).length && !splitHold(item) && (!waitsOf(item).length || item.forced === true)
     && !(S.depSaid.get(item.issue) || {}).adds;
+  // How Start now names what it starts: an issue by #N, a card with no issue by its card id.
+  const nowName = (n) => (/^[0-9]+$/.test(String(n)) ? `#${n}` : String(n));
+  // Start now on an issue-less card's row (Held's and Queue's groups of them), or null where startable() says no.
+  const startOn = (item) => (startable(item) ? startNow(item) : null);
   function startNow(item) {
-    const n = String(item.issue), t = `#${n}`;
+    const n = String(item.issue), t = nowName(n);
     return guarded(`now:${S.d.repo}:${n}`, 'spend', 'Start now', `Click again to start ${t} now`, 'now',
       `Start ${t} now: Conveyor builds it at the next pick, beyond the cap when no slot is free`, () => send('now', [n]));
   }
@@ -81,7 +86,7 @@
   // still stop the pick, so the line says which ones stop it now.
   function nowSaid(n) {
     const all = S.ctx.machineState() === 'paused' ? S.ctx.pausedSaid('paused', null, null) : null;
-    const t = `#${n}`, stop = S.d.loop === false ? `Conveyor's loop does not run for ${S.d.repo}.` : [all, pickState().why].filter(Boolean).join(' ');
+    const t = nowName(n), stop = S.d.loop === false ? `Conveyor's loop does not run for ${S.d.repo}.` : [all, pickState().why].filter(Boolean).join(' ');
     return stop ? `${t} does not start yet. ${stop} Then ${t} starts at the next pick.`
       : `${t} starts at the next pick, beyond the cap when no slot is free. The Board shows it in about a minute.`;
   }
@@ -612,8 +617,8 @@
   }
   // A card on the belt that let another land first: "Waiting behind #N", or behind the other card's name when that card
   // has no issue (the snapshot's gaveWay is then its name: a code span for text in backticks), and what it does
-  // meanwhile on hover and tap; a main-red fix the loop started with the cap reached: the slot beyond the cap it takes,
-  // and why. Gives el back.
+  // meanwhile on hover and tap; a main-red fix the loop started with the cap reached, or a card Start now started: the
+  // slot beyond the cap it takes, and why. Gives el back.
   function beltNote(el, item, ctx) {
     const h = ctx.h, named = typeof item.gaveWay === 'string' && item.gaveWay.trim() !== '';
     if (named || num(item.gaveWay) !== null) {
@@ -624,7 +629,9 @@
         `It let ${named ? item.gaveWay.replace(/`/g, '') : `#${item.gaveWay}`} land first. While it waits, it ${item.gaveWayFixing ? 'fixes its failed tests' : 'fits its change onto main'}.`));
       el.append(p);
     }
-    if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}`, 'warn'));
+    // Start now on a card with no issue: the mark names it by its card id, as `control now <card id>` took it.
+    const byId = item.beyond === 'control now' && !(num(item.issue) > 0) && typeof item.card === 'string' && item.card ? ` ${item.card}` : '';
+    if (typeof item.beyond === 'string' && item.beyond) el.append(ctx.chip(`beyond the cap: ${item.beyond}${byId}`, 'warn'));
     return el;
   }
   // After each draw of this part: when what the rows' lines are drawn from changed (a card's check, step or time, its
@@ -748,6 +755,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, unshaped,
       draw, guarded } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn };
   });
 })();

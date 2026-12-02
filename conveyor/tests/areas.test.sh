@@ -133,13 +133,16 @@ t_areamainred() {
   fx_in 'jq -cn '\''{reds: [{sha: "abc", card: "cred", cases: [{case: "lib/tests/x.test.sh: t_one", files: ["lib/tests/x.test.sh"], by: "c1", last: ""}]}]}'\'' > "$MAINRED" && redissue cred | jq -c "[.labels[].name]"'
   grep -qxF '["bug","P0","area:tests"]' "$T/$CASE/run.out" || fail "redissue of a case of lib/tests/x.test.sh gave the labels: $(cat "$T/$CASE/run.out")"
 }
-# The full test suite's fix card of a case (fullfix(), lib/fulltest.sh): the area of the case's file; a case
-# `<file>: <case>` that no file defines, <file>. Bug (review of #1693): a runner's case (`lib/run.test.sh: one`, as
-# `conveyor/conveyor.test.sh: slotcaseterm`) took the runner's area, not that of lib/tests/x.test.sh, which defines it.
+# The full test suite's fix cards of a run's cases (fullfix(), lib/fulltest.sh): batched by, titled and labelled with
+# the area of each case's file; a case `<file>: <case>` that no file defines, <file>. Bug (review of #1693): a runner's
+# case (`lib/run.test.sh: one`, as `conveyor/conveyor.test.sh: slotcaseterm`) took the runner's area, not that of
+# lib/tests/x.test.sh, which defines it.
 t_areafullfix() {
-  amap; mainfile; fx_in 'fullfix "lib/run.test.sh: one" "It fails.$AREADW" && fullfix "docs/y.test.sh: two" "It fails.$AREADW"'
-  [ "$(labels 1)" = '["bug","P1","area:tests"]' ] && [ "$(labels 2)" = '["bug","P1","area:docs"]' ] \
-    || fail "fullfix of 'lib/run.test.sh: one' (t_one of lib/tests/x.test.sh) and of 'docs/y.test.sh: two' filed the labels $(labels 1) and $(labels 2): $(cat "$T/$CASE/run.out")"
+  amap; mainfile
+  fx_in 'jq -cn '\''{case: "lib/run.test.sh: one", line: "x", runs: ["failed"], cause: "c"}, {case: "docs/y.test.sh: two", line: "y", runs: ["failed"], cause: "c"}'\'' > "$STUB/fix" && fullfix 0123456789abcdef "$STUB/fix"'
+  [ "$(jq -sc 'map([.title, (.labels | map(.name))])' "$STUB/filed" 2>&1)" \
+    = '[["Full test suite fails: 1 cases in area:docs at 0123456789ab",["bug","P1","area:docs"]],["Full test suite fails: 1 cases in area:tests at 0123456789ab",["bug","P1","area:tests"]]]' ] \
+    || fail "fullfix of 'lib/run.test.sh: one' (t_one of lib/tests/x.test.sh) and of 'docs/y.test.sh: two' filed: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 # A release fix (`card --release`, cardnew()): the area of the file its body names.
 t_areacardrelease() {

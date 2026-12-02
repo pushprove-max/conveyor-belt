@@ -513,9 +513,12 @@ t_setupgitspeed() {
   local h=$T/$CASE/home k v g
   setup '[]'; mkdir -p "$h" && printf '[user]\n\tname = t\n' > "$h/.gitconfig" && git -C "$R" config --local core.commitGraph false \
     && g=$(git -C "$R" rev-parse --path-format=absolute --git-common-dir) && [ ! -e "$g/objects/info/commit-graph" ] || fail "the fixture's main or home"
-  ( export HOME=$h MAIN=$R; . "$SRC/lib/setup.sh" || exit 9; gitspeed > "$T/$CASE/out1" 2>&1 || exit 8
+  # The Test step's testgit() exports GIT_CONFIG_GLOBAL, so git would write --global keys there, not in $h/.gitconfig:
+  # unset it, and exit 6 unless git's global file is now the case's own, so the ~/.gitconfig check below sees each write.
+  ( unset GIT_CONFIG_GLOBAL; export HOME=$h MAIN=$R; [ "$(git config --global --show-origin --get user.name)" = "file:$h/.gitconfig	t" ] || exit 6
+    . "$SRC/lib/setup.sh" || exit 9; gitspeed > "$T/$CASE/out1" 2>&1 || exit 8
     git -C "$R" config --local core.commitGraph true && gitspeed > "$T/$CASE/out2" 2>&1 && gitspeed > "$T/$CASE/out3" 2>&1 || exit 8
-    git -C "$R" worktree add -q --detach "$T/$CASE/wt" && MAIN=$T/$CASE/wt && gitgraph || exit 7 ) || fail "gitspeed failed ($?): $(cat "$T/$CASE"/out* 2>&1)"
+    git -C "$R" worktree add -q --detach "$T/$CASE/wt" && MAIN=$T/$CASE/wt && gitgraph || exit 7 ) || fail "gitspeed failed ($?; 6: git's global file is not $h/.gitconfig): $(cat "$T/$CASE"/out* 2>&1)"
   for k in gc.writeCommitGraph fetch.writeCommitGraph core.preloadIndex core.untrackedCache; do
     v=$(git -C "$R" config --local "$k"); [ "$v" = true ] || fail "gitspeed did not set $k to true in the local config of $R (it is '$v'): $(cat "$T/$CASE/out1")"
   done

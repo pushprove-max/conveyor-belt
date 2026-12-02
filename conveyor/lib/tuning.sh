@@ -9,7 +9,7 @@
 # change, or had nothing to measure. group: shared (each OS), linux (Linux only) or macos (macOS only). A trade-off
 # item (tmpfs /tmp, mitigations, crashkernel, unused services, systemd-oomd, App Nap, Developer Mode, sleep on power)
 # always has defaultChecked false.
-# Fixture hooks, for tests: CONVEYOR_TUNING_ROOT goes in front of each /proc, /sys and /etc path read, and
+# Fixture hooks, for tests: CONVEYOR_TUNING_ROOT goes in front of each /proc, /sys, /etc and /Library path read, and
 # CONVEYOR_TUNING_API_HOST is the host of the IPv4 and IPv6 connect timing (api.anthropic.com). The probes that start a
 # program (uname, tn_has, tn_bashicms, tn_shellncc, tn_connect, tn_listens, tn_unitnofile, tn_active, tn_nofilesoft,
 # tn_bashes, tn_appsleep, tn_devtools, tn_pmsetac, tn_kb, tn_usedpct) are functions that a test defines again after it
@@ -79,16 +79,19 @@ tn_bashes() { # each bash on the caller's PATH (the one before p_path, lib/porta
 }
 tn_appsleep() { timeout 2 defaults read -g NSAppSleepDisabled 2> /dev/null; } # NSAppSleepDisabled: 1 when App Nap is off
 # The Developer Tools setting (System Settings > Privacy & Security > Developer Tools) of the terminal app that runs this
-# scan (__CFBundleIdentifier, which macOS sets for an app's processes), from a TCC database it can read: its auth_value
-# (2: allowed), `none` when the app is not in the list, nothing when no database can be read.
+# scan (__CFBundleIdentifier, which macOS sets for an app's processes), from the per-user TCC database and then the
+# system one, the first row found: its auth_value (2: allowed), `none` when no database read has the app, nothing when
+# no database can be read.
 tn_devtools() {
-  local b=${__CFBundleIdentifier-} db v
+  local b=${__CFBundleIdentifier-} db v read=
   [[ $b =~ ^[A-Za-z0-9.-]+$ ]] && tn_has sqlite3 || return 0
-  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "${TNR-}/Library/Application Support/com.apple.TCC/TCC.db"; do
     [ -r "$db" ] || continue
-    v=$(timeout 1 sqlite3 -readonly "$db" "SELECT auth_value FROM access WHERE service = 'kTCCServiceDeveloperTool' AND client = '$b';" 2> /dev/null) || continue
-    echo "${v:-none}"; return 0
+    # -init /dev/null: sqlite3 runs ~/.sqliterc otherwise, and a `.output <file>` line there writes a file
+    v=$(timeout 1 sqlite3 -init /dev/null -readonly "$db" "SELECT auth_value FROM access WHERE service = 'kTCCServiceDeveloperTool' AND client = '$b';" 2> /dev/null) || continue
+    read=1; [ -z "$v" ] || { echo "$v"; return 0; }
   done
+  [ -z "$read" ] || echo none
 }
 tn_pmsetac() { # the minutes of no input before the Mac sleeps on power (0: never)
   timeout 2 pmset -g custom 2> /dev/null | awk '/^AC Power:/ { a = 1; next } /^[^[:space:]]/ { a = 0 } a && $1 == "sleep" && !d { print $2; d = 1 }'
@@ -107,8 +110,9 @@ tn_tilde() { if [[ $1 == "$HOME"/* ]]; then printf '%s/%s' \~ "${1#"$HOME"/}"; e
 tn_qpath() { # <path>: as tn_tilde, quoted for a shell command (a space, a quote), in TN
   if [[ $1 == "$HOME"/* ]]; then printf -v TN '%s/%q' \~ "${1#"$HOME"/}"; else printf -v TN %q "$1"; fi
 }
-tn_path() { # <word of a command>: the path it names, in TN
+tn_path() { # <word of a command>: the path it names, in TN (${HOME-...} and ${HOME:-...} are $HOME, which is set)
   TN=$1; [[ $TN != \~/* ]] || TN=$HOME/${TN:2}
+  while [[ $TN =~ \$\{HOME:?-[^}]*\} ]]; do TN=${TN/"${BASH_REMATCH[0]}"/$HOME}; done
   TN=${TN//'${HOME}'/$HOME}; TN=${TN//'$HOME'/$HOME}; TN=${TN//'${CLAUDE_CONFIG_DIR}'/$TNC}; TN=${TN//'$CLAUDE_CONFIG_DIR'/$TNC}
 }
 tn_hostport() { # <url> <default port>: its host in TNH and port in TNP (TNH empty when it cannot be read)

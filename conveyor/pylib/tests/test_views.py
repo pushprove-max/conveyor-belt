@@ -178,10 +178,13 @@ class Health(unittest.TestCase):
         split = {"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 1, "doneWhen": 1, "files": 1}, "verdict": "split", "why": "w",
                  "slices": [{"covers": [1], "dependsOn": [3], "doneWhen": ["d"], "title": "t"}], "filed": [4]}
         data = "\n".join([line("landed", sha="abc", newerField=1), line("review", judge={"accepted": [1, 2]}),
-                          line("split", split=split), line("split", split=None)])
+                          line("split", split=split), line("split", split=None),
+                          line("decision", decision={"question": "Which line?", "options": ["one", "two"]})])
         base = '{"card":"c1","issue":5,"step":"%s","of":null,"time":"2026-11-01T06:00:00Z","result":"ok","followups":null,'
+        # A decision line keeps its question (#2541): health's asks name the card that waits on it, with the question.
         self.assertEqual(run("health", data=data), (0, (base % "landed") + '"sha":"abc"}\n' + (base % "review") + '"accepted":2}\n'
-                                                       + (base % "split") + '"split":{"resumed":null,"filed":[4],"cards":false,"slices":[{"dependsOn":[3]}]}}\n', ""))
+                                                       + (base % "split") + '"split":{"resumed":null,"filed":[4],"cards":false,"slices":[{"dependsOn":[3]}]}}\n'
+                                                       + (base % "decision") + '"decision":{"question":"Which line?"}}\n', ""))
 
     def test_wrong_type_fails_naming_the_field(self):
         """Bug caught: a known field of the wrong type passes into health's summary as jq read it."""

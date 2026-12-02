@@ -11,6 +11,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/turnstarts.sh"
 
 DAYNOW=1796040000 DAYTZ=EST5 # 2026-11-30T12:00:00Z; EST5: 5 hours behind UTC, no summer time
 dayline() { # <card> <issue> <dollars> <time> [<records file>]: a build line (usdline) that cost <dollars> and ended at <time>
@@ -109,6 +110,51 @@ t_dayusdday() {
     turnopen; wait; echo "now: $now"'
   [ "$(grep -c 'conveyor: 1 step of today has no price: the daily dollar limit counts only the priced ones' "$T/$CASE/run.out")" = 1 ] && grep -qx 'now: paused by daily limit' "$T/$CASE/run.out" \
     || fail "the loop's turn with dayusd 4, \$4 spent and one unpriced step did not note the unpriced step once and pause: $(cat "$T/$CASE/run.out")"
+}
+
+# The stub of the view day (pyview(), lib/records.sh) for fx_in: each read is a line of dayread, then the real view runs.
+# shellcheck disable=SC2016 # expanded by fx_in's eval
+DAYCOUNT='eval "dayview() $(declare -f pyview | tail -n +2)"; pyview() { [ "$1" != day ] || echo read >> "$T/$CASE/dayread"; dayview "$@"; }'
+# The loop's turn (turnopen()) with run()'s variables of a turn that takes no job beside the cards.
+DAYOPEN='serve= nopack=1 IDLE=0 atried=-1000000 asker= pusher= taker= fixer= rtried=0 ttook=0 htold= mhold= told= lim=; turnopen; wait; echo "now: $now"'
+dayreads() { cat "$T/$CASE/dayread" 2>/dev/null | grep -c . || :; } # the reads the stub counted (0 for none)
+# A turn with dayusd <dollars|off>, $1 spent, cap 3 and #1 in flight: turnopen() and its picks. With mid, its same-file
+# check's command sets dayusd 10 as it runs.
+dayturn() { # <dayusd> [mid]
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 3
+  [ -z "${2:-}" ] || export CONVEYOR_OVERLAP_CMD="cat > /dev/null; jq -c '.rules.dayusd = 10' '$ST/control.json' > '$ST/control.mid' && mv '$ST/control.mid' '$ST/control.json'; echo NONE"
+  loop control rules "dayusd=$1" >/dev/null || fail "dayusd=$1 was refused"
+  dayline c20261130T100000-main-9 9 1 2026-11-30T11:00:00Z
+  CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ turnrun "$DAYCOUNT; $DAYOPEN"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] \
+    || fail "the turn with \$1 spent did not start #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: each pick of a turn priced the day's steps again (state() in pick(), lib/pick.sh), though turnopen() (lib/run.sh)
+# had just read them: the turn's two picks read the spend once in all.
+t_dayusdturn() {
+  dayturn 10
+  grep -qx 'now: running' "$T/$CASE/run.out" && [ "$(dayreads)" = 1 ] || fail "the turn with dayusd 10 and two picks read the day's spend $(dayreads) times, not once: $(cat "$T/$CASE/run.out")"
+  # Bug: the turn read the spend before its state found the loop stopped, where no card can start.
+  rm -f "$T/$CASE/dayread"; loop control stop >/dev/null || fail "control stop was refused"
+  CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in "$DAYCOUNT; $DAYOPEN"
+  grep -qx 'now: stopped' "$T/$CASE/run.out" && [ "$(dayreads)" = 0 ] || fail "the stopped turn with dayusd 10 read the day's spend $(dayreads) times: $(cat "$T/$CASE/run.out")"
+  # Bug: a reading in the turn's file was read again, or one that failed ("-") was read again or paused the pick; an
+  # empty file is read once ($1 here), and the reading kept for the next call.
+  # shellcheck disable=SC2016 # expanded by fx_in's eval
+  CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in "$DAYCOUNT"'; f=$T/$CASE/day.turn
+    echo "{\"usd\":9,\"unpriced\":0}" > "$f"; DAYSPENT=$f daywhy "{\"rules\":{\"dayusd\":10}}"; echo "rc $?"
+    echo - > "$f"; DAYSPENT=$f dayspent; echo "rc $?"; DAYSPENT=$f daywhy "{\"rules\":{\"dayusd\":1}}"; echo "rc $?"
+    : > "$f"; DAYSPENT=$f dayspent; DAYSPENT=$f dayspent; cat "$f"'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' "today's spend \$9 is 90% or more of the \$10 daily limit" 'rc 0' 'rc 1' 'rc 1' '{"usd":1,"unpriced":0}' '{"usd":1,"unpriced":0}' '{"usd":1,"unpriced":0}')" ] && [ "$(dayreads)" = 1 ] \
+    || fail "the turn's file with \$9 (dayusd 10), with - (\$1 spent, dayusd 1) and empty did not give \$9, fail, and \$1 read once and kept: $(dayreads) reads; $(cat "$T/$CASE/run.out")"
+}
+# Bug: with dayusd off as the turn began and set while its same-file check ran (the check's command sets it: the
+# weak point between turnopen()'s read of the record and the picks'), each pick read the spend again: they read it once.
+t_dayusdmidturn() {
+  dayturn off mid
+  [ "$(jq -c .rules.dayusd "$ST/control.json")" = 10 ] && [ "$(dayreads)" = 1 ] \
+    || fail "the turn whose same-file check set dayusd 10 read the day's spend $(dayreads) times, not once: $(jq -c .rules "$ST/control.json"); $(cat "$T/$CASE/run.out")"
 }
 
 # D4. Bugs: `control rules dayusd=<n>` keeps another number, off is not kept as 0, or 0, 100001 or 1.5 is written or

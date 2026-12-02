@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The engine's needs-you items as open decisions in the owner's decision ledger (.claude/scripts/decision.sh), and the
-# step an answer names, sourced by the loop (commands/run.sh). Two kinds: a card blocked with its work kept (needsask()),
-# and a held issue of the nightly whole test (needsmain(), below); and the auto pass that answers them while auto is on
+# step an answer names, sourced by the loop (commands/run.sh). Three kinds: a card blocked with its work kept (needsask()),
+# a card that waits on the owner's answer to its decision (askcards(), which needsask() runs), and a held issue of the
+# nightly whole test (needsmain(), below); and the auto pass that answers them while auto is on
 # (needsauto(), at the end), with the standing review-retry (needsretry()) and the landing of a card blocked by its
 # review again (needsland()), and, when the host file names a webhook, one notice for each card that waits for the
 # owner (needsnotify(), below). The loop runs them as one job (needsjob()).
@@ -59,6 +60,7 @@ needsask() {
   # retried file), shut or landed is not here. Not a card of a main-red fix (issue 0), nor one stopped for the owner's yes,
   # nor one blocked to be shut for a privacy hit (PRIVSHUT, privshut()): this job can read it before the shut, and nothing waits for the owner there.
   cs=$(stdb ask lines cards) && old=$(stdb ask lines retried) || { echo "conveyor: the card records could not be read; no blocked card was put to the owner" >&2; return 1; }
+  askcards "$cs" || :
   [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read" >&2; return 1; }
   while IFS=$'\t' read -r c n k r r1; do
     [ -s "$ST/$k/$c.patch" ] && issue[$c]=$n || continue
@@ -115,6 +117,67 @@ needsask() {
       esac
     fi
   done <<<"$lines"
+  return 0
+}
+# askcards <card records>, in each pass of needsask(): a card whose build session asked the owner a decision and waits
+# on it (askowner(), lib/decision.sh), its last line a decision step (the Board's needsYou.asks, lib/snapshot.sh).
+#   - Each asking (the card and the time of its decision line) gets one decision, id `ask-<card>`, once: the card's
+#     question, its options in order, and as its recommended option the one the session marked "(Recommended)" at its
+#     end, as AskUserQuestion's picker marks one (recindex and unmarked, .claude/hooks/lib/decision-id.jq), the
+#     marker cut from the options; with no marked option, "none", so auto decide leaves it to the owner. Each option
+#     goes to the ledger as "<its number>. <its text>", each character the ledger refuses (a tab, a line break) made a
+#     space, whole (askread()'s ASKOMAX leaves room for the number under the ledger's limit): so every question
+#     askread() takes is put, with each option's full text, and each answer names one option,
+#     even of two options that read the same once the marker is cut. The card's second asking is
+#     put under the same id again. The decision's source names the asking's time: the check that each asking is put
+#     once. Only a decision with an id of a card's form and such a source is the engine's: a picker's `ask-<day>`
+#     decision (decision-id.jq) is never read here.
+#   - Answered with one of its options while the card still waits on that asking, the pass runs `conveyor.sh decide
+#     <card> <option number> --asked <time>`, as the Board's button does, unless the card has an answer already.
+#     Answered with other text (the Board's answer field takes any), it is opened again: the card still waits.
+#   - An open decision whose card no longer waits on that asking (answered on the Board, shut or blocked) is answered
+#     NEEDSASK_ASKGONE.
+# Test seam: CONVEYOR_LEDGER (decision.sh's).
+NEEDSASK_ASKGONE='Closed: the card no longer waits on this decision'
+askcards() {
+  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
+  local rows='[]' a c t e row id ans k
+  local -A at=()
+  [ ! -e "$led" ] || rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read; no card's decision was put to the owner" >&2; return 1; }
+  while IFS= read -r a; do
+    [ -n "$a" ] || continue
+    c=$(jq -r .card <<<"$a") t=$(jq -r .time <<<"$a"); at[$c]=$t
+    jq -e --arg id "ask-$c" --arg s "conveyor engine: card $c asked at $t" 'any(.[]; .id == $id and (.source == $s or (.source | startswith($s + ";"))))' <<<"$rows" >/dev/null && continue
+    e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "ask-$c" "$(jq -r .question <<<"$a")" "$(jq -r .default <<<"$a")" "conveyor engine: card $c asked at $t" \
+      --options "$(jq -c .options <<<"$a")" --reask "card $c asked at $t" 2>&1 >/dev/null) \
+      && echo "conveyor: card $c asks the owner a decision: put to the owner as decision ask-$c" >&2 \
+      || echo "conveyor: decision ask-$c could not be put to the owner: ${e//$'\n'/ }" >&2
+  done < <(jq -cs -L "$HERE/../.claude/hooks/lib" 'include "decision-id";
+    group_by(.card)[] | last | select(.step == "decision" and (.decision | type) == "object" and (.decision.options | type) == "array" and all(.decision.options[]; type == "string"))
+    | (.decision.options | recindex) as $r
+    | (.decision.options | unmarked | to_entries | map("\(.key + 1). \(.value | gsub("[\\p{C}\\p{Z}]"; " "))")) as $o
+    | {card, time, question: "Card \(.card) (#\(.issue)) asks: \(.decision.question)",
+       default: (if $r == null then "none" else $o[$r] end), options: $o}' <<<"$1")
+  [ -e "$led" ] || return 0
+  rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) || { echo "conveyor: the decision ledger $led could not be read; no card's decision is read in this pass" >&2; return 1; }
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    id=$(jq -r .id <<<"$row") ans=$(jq -r '.answer // ""' <<<"$row"); c=${id#ask-}
+    if [ -n "${at[$c]:-}" ] && jq -e --arg s "conveyor engine: card $c asked at ${at[$c]}" '.source == $s or (.source | startswith($s + ";"))' <<<"$row" >/dev/null; then
+      [ -n "$ans" ] && [ -e "$CARDS/$c/$ASKFILE" ] && [ ! -e "$CARDS/$c.decided" ] || continue
+      k=$(jq -r --arg a "$ans" '.options // [] | index($a) // empty | . + 1' <<<"$row")
+      [ -n "$k" ] || {
+        CONVEYOR_MAIN=$MAIN bash "$dec" reopen "$id" >/dev/null 2>&1 \
+          && echo "conveyor: decision $id is open again: its answer \"$ans\" is none of its options, and card $c still waits" >&2 \
+          || echo "conveyor: decision $id is answered \"$ans\", which is none of its options, and could not be opened again: card $c waits for the owner" >&2
+        continue; }
+      echo "conveyor: decision $id is answered \"$ans\": decide $c $k" >&2
+      bash "$HERE/conveyor.sh" decide "$c" "$k" --asked "${at[$c]}" < /dev/null >&2
+    elif [ -z "$ans" ]; then
+      CONVEYOR_MAIN=$MAIN bash "$dec" answer "$id" "$NEEDSASK_ASKGONE" --asked-at "$(jq -r .askedAt <<<"$row")" >/dev/null 2>&1 \
+        && echo "conveyor: decision $id is closed: card $c no longer waits on it" >&2
+    fi
+  done < <(jq -c --arg re "$CARDIDRE" '.[] | .id as $i | select(($i | startswith("ask-")) and ($i[4:] | test($re)) and (.source | startswith("conveyor engine: card " + $i[4:] + " asked at ")))' <<<"$rows") # CARDIDRE: lib/control.sh
   return 0
 }
 # rlreopen <id> <card> <issue>, under the records' lock: decision <id>, closed RLCLOSED, is reopened when <card>'s last

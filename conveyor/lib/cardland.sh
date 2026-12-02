@@ -523,9 +523,9 @@ cardfailed() {
     [ "$route" != block ] || { testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$((${tfix:-0} + 1))" "$rc" "${out:-null}" || :; keepbody "$wt" "$issue"; block "$c" "$n" "$wt" "the changed tests failed again after their $tfix fix rounds (exit $rc$(jq -r '.notRun // [] | if . == [] then empty else "; the run stopped at its first failure, so these files did not run: " + join(", ") end' <<<"${out:-null}" 2>/dev/null)); nothing landed."$'\n'"$(tail -n 60 "$wt.test" 2>/dev/null | tr -d '\000')"; return; }
     tfix=$((${tfix:-0} + 1)); lintfixed=''; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix
     # On the testFix seat (seat(): the builder's unless the control record sets testFix), at the effort of that seat, as every fix session of the card. Its prompt holds the earlier entries of the attempts record; this failure's entry is written after it, as the prompt gives its output (testattempt(), lib/attempts.sh). The failure after the last fix round (block, above) has its entry too, before the block's.
-    redbrief "$c" "$n" "$br"; t=$(testfixprompt "$sprompt" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")"); testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$t" fix testFix) \
+    local tp; redbrief "$c" "$n" "$br"; tp=$(testfixprompt "$sprompt" "$wt" "$rc" "$out" "$(attemptkey "$n" "$c")"); testattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$tfix" "$rc" "${out:-null}" || :; t=$(session "$wt" "$tp" fix testFix) \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
-    fixed=$((fixed + 1))
+    fixed=$((fixed + 1)); t=$(mutsession "$c" "$n" "$wt" "$tp" fix testFix "$t") || { block "$c" "$n" "$wt" "fix: $t"; return; } # mutsession(): the rule Mutation checks at build or both (lib/mutate.sh)
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
     go=next; return
   fi

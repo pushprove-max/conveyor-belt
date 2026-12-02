@@ -13,11 +13,14 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Bugs caught: a state folder of the profiler's own guess, not the engine's (no timing read); a suite of the files the
 # records timed, not the project's test files (an untimed file left out, so the suite fits); the runner the pack's
-# test.wholeCommands names counted beside the files it runs. Main has a timed file, an untimed one and a timed runner.
+# test.wholeCommands names counted beside the files it runs; a helper function the runner does not select as a case
+# (t_keep_one, its name not of a-z and 0-9 only) counted as a case, by a case scan of the profiler's own, not the
+# engine's (CASESCAN, lib/testfiles.sh), so a file of one case is no floor. Main has a timed file with one case and
+# such a helper, an untimed one and a timed runner.
 t_suiteaudit() {
   local st f=$T/$CASE/facts.json
   setup '[]'; tune '.test.wholeCommands = ["run.test.sh"]'
-  printf 't_a() {\n  true\n}\n' > "$R/a.test.sh"; : > "$R/b.test.sh"; : > "$R/run.test.sh"
+  printf 't_a() {\n  t_keep_one\n}\nt_keep_one() {\n  true\n}\n' > "$R/a.test.sh"; : > "$R/b.test.sh"; : > "$R/run.test.sh"
   git -C "$R" add -A && git -C "$R" commit -qm tests || fail "main's test files"
   st=$(loop state-dir) && [ -d "$st" ] || fail "no state folder: $st"
   printf '%s\n' '{"time": "2026-01-01T00:00:00Z", "files": {"a.test.sh": {"sec": 1, "cpu": 0.5}, "run.test.sh": {"sec": 9, "cpu": 900}}}' \
@@ -26,7 +29,7 @@ t_suiteaudit() {
     || fail "suiteaudit.py --repo $R failed: $(cat "$T/$CASE/out")"
   jq -e --arg st "$st" '.sources.state == $st and .sources.suiteRuns == 1 and .sources.notSuite == 1
     and (.target.untimed | index("b.test.sh") != null and index("a.test.sh") == null and index("run.test.sh") == null)
-    and .target.fits == null and ([.slowest[].file] | index("a.test.sh") != null)
+    and .target.fits == null and ([.slowest[] | select(.file == "a.test.sh") | .cases] == [1])
     and .accelerators.suiteAtOnce.mode == "serial"' "$f" > /dev/null \
-    || fail "suiteaudit.py --repo $R: not the engine's state folder $st, suite and control record: $(jq -c '{sources, target, suiteAtOnce: .accelerators.suiteAtOnce}' "$f")"
+    || fail "suiteaudit.py --repo $R: not the engine's state folder $st, suite and control record: $(jq -c '{sources, target, slowest, suiteAtOnce: .accelerators.suiteAtOnce}' "$f")"
 }

@@ -3,7 +3,7 @@
 // queued follow-up cards with no GitHub issue in Queue's two groups, and their split line under the line of open
 // issues (parts/board-followups.js). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, boot, deliver, next, settle, full, act, record, panel, board, column, cases } from './dashboard-view.helpers.mjs';
+import { T0, boot, deliver, next, settle, full, act, record, note, panel, board, column, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -152,4 +152,38 @@ test('follow-ups: with none open, no chip, group or split line', () => {
   assert.deepEqual(chipsIn(column(w, 'queue').querySelector('.board-head')), [], 'no chip on the Queue head');
   assert.equal(groups(w).length, 0, 'no group');
   assert.equal(splits(w).length, 1, 'the line of open issues alone');
+});
+
+// Bugs it catches: a card with no GitHub issue had no Start now in Held or Queue, so only `conveyor.sh control now
+// <card id>` on the host could start it; Start now on such a card that waits on an open issue (the engine refuses it);
+// its line or the belt's "beyond the cap: control now" mark named no card (a "#" with no number).
+test('follow-ups: Start now on a card with no issue in Held and Queue sends now with its card id, and the belt names it', async () => {
+  const w = boot({ tab: 'control' }), d = snapshot(), b = d.panels.board.data;
+  b.cards.push(fu('c9-q', '[P2] q.sh:1 Held and waiting.', { held: true, waitsFor: [20] }));
+  // c9-a (no issue) and c9-41 (#41) took a slot beyond the cap by Start now: in the belt's rows, of the project shown,
+  // and in the Board's building and review, which draw their lines (foot).
+  const belt = d.panels.belt.data.cards;
+  [...belt, ...b.building, ...b.review].filter((c) => c.card === 'c9-a' || c.card === 'c9-41').forEach((c) => Object.assign(c, { repo: 'sample', beyond: 'control now' }));
+  deliver(w, d);
+  const held = column(w, 'held'), queue = column(w, 'queue');
+  const start = (col, card) => act(col.querySelector(`li[data-card="${card}"]`), 'now');
+  assert.ok(start(held, 'c9-z'), 'Start now on held card c9-z in Held');
+  assert.ok(start(queue, 'c9-x'), 'Start now on card c9-x in Queue');
+  assert.equal(start(held, 'c9-q'), null, 'no Start now on held card c9-q, waiting on #20');
+  start(queue, 'c9-x').click();
+  await settle();
+  assert.deepEqual(w.posts, [], 'one click on Start now of c9-x sends nothing');
+  assert.equal(start(queue, 'c9-x').textContent, 'Click again to start c9-x now');
+  w.reply = record({ held: [], mode: 'run' });
+  start(queue, 'c9-x').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['c9-x'], repo: 'sample' } }], 'the second click on Start now of c9-x sends now c9-x');
+  assert.match(note(w), /^c9-x starts at the next pick, beyond the cap when no slot is free\./, 'the line names the card by its id');
+  start(held, 'c9-z').click();
+  start(held, 'c9-z').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0), [{ url: 'control', body: { action: 'now', args: ['c9-z'], repo: 'sample' } }], 'two clicks on Start now of held c9-z in Held send now c9-z');
+  const row = (key) => panel(w, 'belt').querySelector(`li[data-key="${key}"]`).textContent;
+  assert.ok(row('sample:c9-a').includes('beyond the cap: control now c9-a'), `c9-a, no issue, beyond "control now": ${row('sample:c9-a')}`);
+  assert.ok(/beyond the cap: control now(?! c9)/.test(row('sample:c9-41')), `c9-41, issue #41, beyond "control now": ${row('sample:c9-41')}`);
 });

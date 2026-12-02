@@ -94,6 +94,8 @@ tnslow() {
   tnput "$h/.claude/hooks/g.sh" $'#!/usr/bin/env bash\n# date and uname in a comment only\necho "$EPOCHSECONDS"'
   tnput "$h/.claude/hooks/h.sh" $'#!/usr/bin/env bash\nos=$(uname)'
   tnput "$h/.claude/hooks/i.py" 'import sys'
+  tnput "$h/.orca/agent-hooks/claude-hook.sh" $'#!/bin/sh\nnow=$(date +%s)'
+  tnput "$h/.claude/hooks/k.sh" $'#!/usr/bin/env bash\nos=$(uname)'
   tnput "$h/.claude/settings.json" '{"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp",
     "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:4999"},
     "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/a.py"},
@@ -101,7 +103,9 @@ tnslow() {
       {"type": "command", "command": "python3 ~/.claude/hooks/d.py"}, {"type": "command", "command": "bash ~/.claude/hooks/e.sh"}]}],
      "Stop": [{"hooks": [{"type": "command", "command": "~/.claude/hooks/f.sh"}, {"type": "command", "command": "~/.claude/hooks/g.sh"},
       {"type": "command", "command": "if [ -x ~/.claude/hooks/h.sh ]; then ~/.claude/hooks/h.sh; fi"},
-      {"type": "command", "command": "[ -f ~/.claude/hooks/c.py ] && X=1 python3 ~/.claude/hooks/i.py || true"}]}]}}'
+      {"type": "command", "command": "[ -f ~/.claude/hooks/c.py ] && X=1 python3 ~/.claude/hooks/i.py || true"},
+      {"type": "command", "command": "/bin/sh \"${HOME-}/.orca/agent-hooks/claude-hook.sh\""},
+      {"type": "command", "command": "bash \"${HOME:-/nonexistent}/.claude/hooks/k.sh\""}]}]}}'
   tnput "$h/.claude.json" '{"mcpServers": {"x": {"command": "npx", "args": ["-y", "x"]}, "y": {"command": "/usr/local/bin/uvx"}, "z": {"command": "node"}}}'
   tnrepo "$T/$CASE/main" 2001
   F_ENV=(HTTPS_PROXY=http://127.0.0.1:9 all_proxy=socks5://localhost:9 no_proxy=example.com)
@@ -112,7 +116,8 @@ tnslow() {
 # Bugs it catches: a check that does not report a setting that needs a change, a trade-off item (tmpfs /tmp,
 # mitigations, crashkernel, unused services, systemd-oomd) checked by default, an item with a field missing, empty or
 # of the wrong type or with a badge not in the list, a list cut to its first entry or with an entry twice in place of
-# another, a hook in a shell condition (`if ...; then`, `[ ... ] &&`) not read, the MCP servers of the default login
+# another, a hook in a shell condition (`if ...; then`, `[ ... ] &&`) not read, a hook path through `${HOME-}` or
+# `${HOME:-...}` not read, the MCP servers of the default login
 # not read when CLAUDE_CONFIG_DIR names ~/.claude, an entry reported that does not need the change (a hook with -S, one
 # that needs site-packages, a fork in a comment, an MCP server not through npx or uvx, an ext4 mount with noatime, an
 # NVMe disk on none), the same disk named twice, and a file written by the scan.
@@ -143,7 +148,7 @@ t_tuninglinux() {
     'the badges must be the ones of each change'
   tnhas '[.items[] | {key: .id, value: .found}] | from_entries
     | (.["python-hooks-S"] | contains("~/.claude/hooks/a.py") and contains("~/.claude/hooks/b.py") and contains("~/.claude/hooks/i.py") and (contains("c.py") or contains("d.py") | not))
-    and (.["shell-hook-forks"] | contains("e.sh") and contains("f.sh") and contains("h.sh") and (contains("g.sh") | not))
+    and (.["shell-hook-forks"] | contains("e.sh") and contains("f.sh") and contains("h.sh") and contains("~/.orca/agent-hooks/claude-hook.sh") and contains("k.sh") and (contains("g.sh") | not))
     and (.["mcp-npx-uvx"] | capture(": (?<l>.*)\\.$").l | split(", ") | sort == ["x", "y"])
     and (.["proxy-env"] | contains("HTTPS_PROXY (127.0.0.1:9)") and contains("all_proxy (localhost:9)"))
     and (.["telemetry-port"] | contains("127.0.0.1:4999"))
@@ -260,14 +265,21 @@ t_tuningmacos() {
 }
 
 # Bugs it catches: the probes of the macOS checks read the wrong thing: the AC sleep read from the Battery Power part of
-# `pmset -g custom`, the Developer Tools setting of another app (or of none) taken as the terminal app's, and the Bash
-# order read from the PATH that p_path (lib/portable.sh) puts Homebrew's bin folder first on, not the caller's PATH.
-# The probes run the programs they read, so each one is a small script on the fixture PATH.
+# `pmset -g custom`, the Developer Tools setting of another app (or of none) taken as the terminal app's, `none` when
+# the per-user TCC database has no row and the system one has it, a `.output` line of ~/.sqliterc that writes a file
+# during the scan, and the Bash order read from the PATH that p_path (lib/portable.sh) puts Homebrew's bin folder first
+# on, not the caller's PATH. The probes run the programs they read, so each one is a small script on the fixture PATH.
 t_tuningprobes() {
-  local b=$T/$CASE/bin old=$T/$CASE/old new=$T/$CASE/new br=$T/$CASE/brew h=$T/$CASE/home p
+  local b=$T/$CASE/bin old=$T/$CASE/old new=$T/$CASE/new br=$T/$CASE/brew h=$T/$CASE/home r=$T/$CASE/root p
   tnput "$b/pmset" $'#!/bin/sh\n[ "$*" = "-g custom" ] || exit 1\nprintf \'Battery Power:\\n displaysleep 2\\n %s 5\\nAC Power:\\n displaysleep 10\\n %s 30\\n womp 1\\n\' sleep sleep'
-  tnput "$b/sqlite3" $'#!/bin/sh\ncase "$*" in *"$HOME/Library/"*"service = \'kTCCServiceDeveloperTool\' AND client = \'com.example.term\'"*) echo 2 ;; esac'
+  # As sqlite3: it runs ~/.sqliterc unless -init names another file, and a `.output <file>` line there opens that
+  # file. The row is only in the system database, as on a Mac where the per-user one has no Developer Tools row.
+  tnput "$b/sqlite3" "#!/bin/sh
+case \" \$* \" in *' -init /dev/null '*) ;; *) sed -n 's/^\\.output //p' \"\$HOME/.sqliterc\" | while read -r f; do : > \"\$f\"; done ;; esac
+case \"\$*\" in *\"$r/Library/\"*\"service = 'kTCCServiceDeveloperTool' AND client = 'com.example.term'\"*) echo 2 ;; esac"
+  tnput "$h/.sqliterc" ".output $h/sqlite.log"
   tnput "$h/Library/Application Support/com.apple.TCC/TCC.db" ''
+  tnput "$r/Library/Application Support/com.apple.TCC/TCC.db" ''
   tnput "$old/bash" $'#!/bin/sh\necho 3'
   tnput "$new/bash" $'#!/bin/sh\necho 5'
   tnput "$br/bin/bash" $'#!/bin/sh\necho 5'
@@ -276,6 +288,7 @@ t_tuningprobes() {
     unset P_CALLERPATH
     export HOME=$h PATH=$b:$PATH __CFBundleIdentifier=com.example.term
     . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    export TNR=$r # the fixture root that tn_devtools reads the system TCC database under
     echo "pmset $(tn_pmsetac)"
     echo "devtools $(tn_devtools)"
     __CFBundleIdentifier=com.example.other; echo "other $(tn_devtools)"
@@ -284,7 +297,8 @@ t_tuningprobes() {
     p=$(tn_bashes); echo "bash ${p%%$'\n'*}"
   ) > "$T/$CASE/out" 2>&1
   [ "$(cat "$T/$CASE/out")" = "pmset 30"$'\n'"devtools 2"$'\n'"other none"$'\n'"bash $old/bash"$'\t'3 ] \
-    || fail "the probes read the wrong thing: the AC Power minutes (30), Developer Tools 2 for com.example.term and none for another app, and the first bash on the caller's PATH $old/bash (Bash 3) are wanted; got: $(cat "$T/$CASE/out")"
+    || fail "the probes read the wrong thing: the AC Power minutes (30), Developer Tools 2 for com.example.term (from the system database, as the per-user one has no row) and none for another app, and the first bash on the caller's PATH $old/bash (Bash 3) are wanted; got: $(cat "$T/$CASE/out")"
+  [ ! -e "$h/sqlite.log" ] || fail "the Developer Tools probe let ~/.sqliterc (.output $h/sqlite.log) write a file"
 }
 
 # Bugs it catches: a macOS check that reports a change on a Mac already tuned (a soft limit of 257, core.fsmonitor

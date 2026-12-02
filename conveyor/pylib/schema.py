@@ -505,6 +505,7 @@ class CardRecord(Shape):
     batch: AStrs = ABSENT
     failures: Annotated[Failures, ALT] = ABSENT
     mutation: Annotated[list[MutationFile], ALT, mutscored] = ABSENT
+    mutationResumes: ANum = ABSENT
     rerun: Annotated[Rerun, ALT] = ABSENT
     repo: AStr = ABSENT
     account: AStr = ABSENT
@@ -552,6 +553,7 @@ class CardRecord(Shape):
     beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
     lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
+    lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     entry: AStr = ABSENT
     speed: Speed | None = ABSENT
     testedits: Annotated[list[TestEdit], ALT] = ABSENT
@@ -627,6 +629,7 @@ def card_rules(r):
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),
         (g("reused") is None or isinstance(g("reused"), bool)) if step == "test" else g("reused") in (None, False) or isinstance(g("reused"), str),
         "waits" not in r or step != "start",
+        "lockSec" not in r or step == "picked",
         g("brokeMain") is None or step == "test",
         g("class") is None or step == "blocked",
         g("waitsOn") is None or step == "blocked",
@@ -636,7 +639,9 @@ def card_rules(r):
         ("stop" in r) == ("pass" in r or "rounds" in r),
         g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),
-        g("mutation") in (None, False) or step == "test",
+        g("mutation") in (None, False) or step in ("test", "build", "fix"),
+        g("mutationResumes") is None or g("mutationResumes") is False or (step in ("build", "fix") and g("mutation") not in (None, False)
+                                         and g("mutationResumes") >= 0 and g("mutationResumes") == int(g("mutationResumes"))),
         g("proofLines") is None or step == "review",
         g("split") is None or (result in ("kept", "split") and (g("split")["verdict"] == "split") == (result == "split")),
         g("amend") is None or result == "ok",

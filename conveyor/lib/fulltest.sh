@@ -31,13 +31,14 @@
 #   network or a missing program (FULL_OUTSIDE): outside the code, a line of the declined list (declined(), by code)
 #   with that reason.
 # - it failed alone FULL_ALONE of FULL_ALONE times, no run's output matches FULL_OUTSIDE, and a landed commit plausibly
-#   caused it (fullcause()): confirmed in the code, a fix card, an issue of the pack's second priority (P1) that names
-#   the case, its failure line, its runs alone and the cause. When the commit tested holds landed commits origin lacks,
+#   caused it (fullcause()): confirmed in the code, a fix card. The confirmed cases of a run are batched by the area of
+#   their test file (fullfix()): an issue of the pack's second priority (P1) for each FULL_BATCH cases of an area, that
+#   names each case, its failure line, its runs alone and the cause. When the commit tested holds landed commits origin lacks,
 #   the case is run alone once more at the commit origin has ($CARDS/fulltest/base): failing there too, it was already
 #   failing before them; passing there, the landed commit that plausibly caused it is the newest of them that changed
 #   the case's file, else the newest of them. With none, it was already failing before them. The issue filed last for
-#   the same case, while it is open, is reused (the same text as a comment), never a second; one GitHub says nothing
-#   of files nothing.
+#   the same area, while it is open, is reused (the area's first batch as a comment), never a second; one GitHub says
+#   nothing of files nothing for that area.
 # - else (it also passed alone, matched FULL_OUTSIDE in some runs only, or was already failing before the landed
 #   commits): unconfirmed, with why; no issue is filed (#2524).
 # A run that cannot start (its worktree, its test slots) tested nothing: its line says why (state error).
@@ -46,7 +47,7 @@
 # push (asked to push), sha (the commit run or pushed), state (passed, flaky, failed or error, with reason), exit, cases (a red
 # run's: each {case, line, runs: each run alone, passed, failed, timeout or killed, together: false (a release's
 # rerun only: true when it passed as the failed cases ran again together), verdict: flaky, fix, declined or
-# unconfirmed, why, issue, reused}; an anyway line's: those of the red run it pushed over), pushed ({ok, reason}; null:
+# unconfirmed, why, issue, reused, and a fix case's area}; an anyway line's: those of the red run it pushed over), pushed ({ok, reason}; null:
 # nothing was to be pushed), by (who pushed anyway), reused (a run's: null for a whole suite, else {sha, time, ran,
 # kept, machine}: the run reused, the files rerun, none when nothing ran, the passes kept, and the reused line's
 # machine: ssh or devbox when that run ran on a box over ssh or a devbox, or kept passes of one (suitekeep()), else
@@ -58,7 +59,7 @@
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached()
 FULLTEST=${STATE%/*}/fulltest.jsonl
-FULL_ALONE=3
+FULL_ALONE=3 FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
 # lock is free (a run removes that file before its lock goes, so its process was killed, or the machine stopped). Its
 # time is when the run last wrote that file, so the snapshot (suites()), which shows it before the next ask records
@@ -441,7 +442,7 @@ fullagain() { # <worktree> <testfails() of the run> <units>
 # commands/release-prep.sh), so the snapshot shows that pass's progress, not the suite's counts (suites(), lib/snapshot.sh).
 # The record names no pass while the logs in the worktree are another's: before each pass and at the end, rerun is null.
 fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
-  local wt=$1 sha=$2 u us name r runs outside code why cause body x v issue reused out=() run="the full test suite" pass=0 n judged=0 again=null together
+  local wt=$1 sha=$2 u us name r runs outside code why cause x v issue reused out=() fix=() run="the full test suite" pass=0 n judged=0 again=null together
   [ -z "${5:-}" ] || run="the suite run of $5"
   us=$(jq -c --arg cmd "$3" '(.files | map(.file)) as $fs
     | [(.files[] | .file as $f | if .cases == [] then {file: $f, case: null, line: (if .at then "the file failed naming no case (at \(.at))" else null end)}
@@ -501,23 +502,17 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
     elif cause=$(fullcause "$sha" "$4" "$u"); [[ $cause != "a landed commit plausibly caused it"* ]]; then
       v=unconfirmed; why=$cause
     else
-      v=fix
-      body="The full test suite (the pack's test.full) failed at ${sha:0:12}, and this case fails alone too: the failure is in the code.
-
-Case: $name
-Failure: $(jq -r '.line // "the file failed naming no case"' <<<"$u")
-Runs alone at ${sha:0:12}: $(printf '%s\n' "${runs[@]}" | paste -sd, - | sed 's/,/, /g')
-Cause: $cause
-
-## Done when
-- The cases named above pass on main, and a test covers their cause."
-      x=$(fullfix "$name" "$body"); issue=$(jq -c '.issue' <<<"$x"); reused=$(jq -c '.reused' <<<"$x"); why=$(jq -r '.why // ""' <<<"$x")
+      # Filed after the loop, batched by area with the run's other confirmed cases (fullfix()).
+      v=fix; fix+=("$(jq -c --arg c "$cause" '{case: .name, line: (.line // "the file failed naming no case"), runs: $ARGS.positional, cause: $c}' --args "${runs[@]}" <<<"$u")")
     fi
     out+=("$(jq -c --arg v "$v" --arg why "$why" --argjson i "${issue:-null}" --argjson re "${reused:-false}" --argjson tg "$([ "$together" = 1 ] && echo true || echo false)" \
       '{case: .name, line, runs: $ARGS.positional, together: $tg, verdict: $v, why: (if $why == "" then null else $why end), issue: $i, reused: $re}' --args "${runs[@]}" <<<"$u")")
   done <<<"$us"
   [ -z "${5:-}" ] || relrec '.rerun = null'
-  printf '%s\n' "${out[@]}" | jq -cs '.'
+  # Each fix case takes its area, issue, reused and why from its batch; one fullfix() gave nothing for files no issue.
+  x='[]'; [ ${#fix[@]} = 0 ] || { printf '%s\n' "${fix[@]}" > "$wt.fix" && x=$(fullfix "$sha" "$wt.fix") && jq -e arrays <<<"$x" > /dev/null || x='[]'; }
+  printf '%s\n' "${out[@]}" | jq -cs --slurpfile f <(printf '%s' "$x") '($f[0] | INDEX(.case)) as $i
+    | map(if .verdict == "fix" then . + (($i[.case] // {area: null, issue: null, reused: false, why: "its issue could not be filed"}) | {area, issue, reused, why}) else . end)'
 }
 # Why a case that fails alone in the code fails (fulljudge()): a landed commit origin lacks that plausibly caused it, or
 # that it was already failing before them.
@@ -541,29 +536,62 @@ fullcause() { # <commit> <testfails() of the run> <unit>
   read -r a c n <<<"$t"
   echo "a landed commit plausibly caused it (it passes alone at origin's ${base:0:12}, before them): $(git log -1 --format='%h %s' "$a" 2>/dev/null) (card $c, #$n), $x"
 }
-# The fix card of a case: the issue filed last for it while it is open (a comment of <body>), else a new one. Prints
-# {issue, reused, why}.
-fullfix() { # <case> <body>
-  local n state out prio a
-  n=$(jq -rs --arg c "$1" '[.[] | .cases[]? | select(.case == $c and (.issue | type) == "number") | .issue] | last // empty' "$FULLTEST" 2>/dev/null)
-  if [ -n "$n" ]; then
-    state=$(timeout 20 gh issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
-    case $state in
-      OPEN) if gh_write issue comment "$n" --body "It fails again.
-
-$2" >/dev/null 2>&1; then jq -cn --argjson n "$n" '{issue: $n, reused: true}'
-          else jq -cn --argjson n "$n" '{issue: $n, reused: true, why: "the comment could not be added to it"}'; fi
-        return ;;
-      CLOSED) ;;
-      *) jq -cn --argjson n "$n" '{issue: $n, reused: true, why: "GitHub did not say whether it is still open, so no second issue was filed"}'; return ;;
-    esac
-  fi
+# The area fullfix() batches <test file> (casefile(), lib/flaky.sh) under at <commit>: the area the pack's test.map
+# gives it there, when that map is lines of areas that can be read (mapread(), lib/testmap.sh: its areas); else the area
+# label of the pack's labels.areaPaths (filearea(), lib/areas.sh); else other.
+fullarea() { # <commit> <test file>
+  local m a=''
+  packget test.map m 2> /dev/null || m=''
+  [[ $m == '' || $m == off ]] || a=$(mapread . <(git show "$1:$m" 2> /dev/null) "$1" 2> /dev/null | jq -r --arg f "$2" '.areas[$f] // empty' 2> /dev/null) || a=''
+  [ -n "$a" ] || a=$(filearea "" "$2") || a=''
+  printf '%s\n' "${a:-other}"
+}
+# The fix issues of a run's confirmed cases at <commit> (fulljudge()), from <file> (a JSON object a line: {case, line,
+# runs, cause}). The cases are grouped by area (fullarea()), and each FULL_BATCH cases of an area go to one issue titled
+# "Full test suite fails: <n> cases in <area> at <sha12>", whose body gives each case's failure line, runs alone and
+# cause, then a Done-when line for each. The issues $FULLTEST records for an area's cases (a case recorded with no area
+# takes its file's area now) are asked of GitHub, newest first, past closed ones: the first open one takes each batch of
+# the area as a comment ("It fails again." and the batch's body), and no issue is filed for the area; when GitHub does
+# not say, none is filed either. An issue's labels are the pack's type, its second priority and the area label of its
+# first case's file (filearea(), lib/areas.sh). Prints [{case, area, issue, reused, why}], one a case.
+fullfix() { # <commit> <file>
+  local sha=$1 c f b a n x state out prio body r open hold; local -A at=()
   prio=$(jq -r '.[[1, length - 1] | min]' <<<"$PRIOS")
-  a=$(filearea "" "$(casefile "$1")") || a='' # the area label of the case's test file (casefile(), lib/flaky.sh; lib/areas.sh)
-  out=$(gh_write issue create --title "$(jq -rn --arg c "$1" '"Full test suite fails: " + $c | .[0:200]')" --label "$TYPE" --label "$prio" ${a:+--label "$a"} --body "$2" 2>&1) \
-    && n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && n=${n##*/} && [ -n "$n" ] \
-    || { jq -cn --arg r "${out:0:300}" '{issue: null, reused: false, why: ("its issue could not be filed: " + $r)}'; return; }
-  jq -cn --argjson n "$n" '{issue: $n, reused: false}'
+  while IFS= read -r c; do
+    f=$(casefile "$(jq -r .case <<<"$c")"); [ -n "${at[k$f]+x}" ] || at[k$f]=$(fullarea "$sha" "$f")
+    jq -c --arg a "${at[k$f]}" --arg l "$(filearea "" "$f" || :)" '. + {area: $a, label: $l}' <<<"$c"
+  done < <(jq -c 'objects | select((.case | type) == "string")' "$2") > "$2.areas"
+  # Each earlier issue, newest first, once: "<area>\t<issue>" a line. Read by \x1f: read passes over an empty tab field.
+  while IFS=$'\x1f' read -r x n c; do
+    [ -n "$x" ] || { f=$(casefile "$c"); [ -n "${at[k$f]+x}" ] || at[k$f]=$(fullarea "$sha" "$f"); x=${at[k$f]}; }
+    printf '%s\t%s\n' "$x" "$n"
+  done < <(jq -rs '[.[] | objects | .cases | arrays | .[] | objects | select((.issue | type) == "number" and (.case | type) == "string")]
+    | reverse | reduce .[] as $c ([]; if any(.[]; .issue == $c.issue) then . else . + [$c] end) | .[] | "\(.area | strings // "")\u001f\(.issue)\u001f\(.case)"' "$FULLTEST" 2>/dev/null) > "$2.past"
+  while IFS= read -r b; do
+    a=$(jq -r .area <<<"$b"); r=''
+    body=$(jq -r --arg s "${sha:0:12}" '"The full test suite (the pack'\''s test.full) failed at \($s), and each case below fails alone too: the failure is in the code.\n\n"
+      + ([.cases[] | "Case: \(.case)\nFailure: \(.line)\nRuns alone at \($s): \(.runs | join(", "))\nCause: \(.cause)"] | join("\n\n"))
+      + "\n\n## Done when\n" + ([.cases[] | "- \(.case) passes on main, and a test covers its cause."] | join("\n"))' <<<"$b")
+    if [ "$(jq -r .first <<<"$b")" = true ]; then open='' hold=''
+      while IFS=$'\t' read -r x n; do
+        [ "$x" = "$a" ] || continue; state=$(timeout 20 gh issue view "$n" --json state 2>/dev/null | jq -r '.state // ""' 2>/dev/null) || state=''
+        case $state in OPEN) open=$n; break ;; CLOSED) ;; *) hold=$n; break ;; esac
+      done < "$2.past"
+    fi
+    if [ -n "$open" ]; then
+      if gh_write issue comment "$open" --body $'It fails again.\n\n'"$body" >/dev/null 2>&1; then r=$(jq -cn --argjson n "$open" '{issue: $n, reused: true, why: null}')
+      else r=$(jq -cn --argjson n "$open" '{issue: $n, reused: true, why: "the comment could not be added to it"}'); fi
+    elif [ -n "$hold" ]; then r=$(jq -cn --argjson n "$hold" '{issue: $n, reused: true, why: "GitHub did not say whether the open issue of its area is still open, so no second issue was filed"}')
+    else
+      f=$(jq -r '.cases[0].label' <<<"$b")
+      out=$(gh_write issue create --title "$(jq -r --arg s "${sha:0:12}" '"Full test suite fails: \(.cases | length) cases in \(.area) at \($s)" | .[0:200]' <<<"$b")" \
+        --label "$TYPE" --label "$prio" ${f:+--label "$f"} --body "$body" 2>&1) \
+        && n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && n=${n##*/} && [ -n "$n" ] \
+        && r=$(jq -cn --argjson n "$n" '{issue: $n, reused: false, why: null}') \
+        || r=$(jq -cn --arg r "${out:0:300}" '{issue: null, reused: false, why: ("its issue could not be filed: " + $r)}')
+    fi
+    jq -c --argjson r "$r" '.cases[] | {case, area} + $r' <<<"$b"
+  done < <(jq -cs --argjson k "$FULL_BATCH" 'group_by(.area)[] | . as $g | range(0; length; $k) as $i | {area: $g[0].area, first: ($i == 0), cases: $g[$i:$i + $k]}' "$2.areas") | jq -cs .
 }
 # The names of <commit>'s README.md sections ("## " headings), one a line: the only headings a notes draft may have. A
 # heading is no line the trace (reltrace(), commands/release-prep.sh) checks, so a heading of the model's own could carry

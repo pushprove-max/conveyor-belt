@@ -179,6 +179,8 @@ see only that project. It shows:
   picks resume.
 - the pinned order that `control order` sets, first to last, as `pinned: #6 c20261101T000001-alpha-0`: an issue
   by its number, a card with no GitHub issue by its card ID
+- the issues and cards that `control now` adds, which the next pick starts before the pinned order, as
+  `now: #9 c20261101T000002-alpha-0`
 - with `laneLend` off, each kind of queued card that no lane takes, as `no lane takes test cards: 2 queued (Rules,
   Lanes)`. To start them, give a lane that kind on the Rules tab (**Lanes**), or turn `laneLend` on. With `laneLend`
   on, a lane starts a card of another kind only while the queue has no card of its own kinds, so the line goes away
@@ -483,7 +485,10 @@ blocked card as `not yet reported`, or names it in its own first wake (`<project
 <why>`), the Foreman cannot end its turn until it takes a step on that card: it logs an act
 for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
 that you open, while `foreman status` names a card `not yet reported`, also when the build host is down and the
-status shows the last snapshot. The act or the question
+status shows the last snapshot. A card that has waited two minutes or more for your answer to the decision its build
+session asked is named too, as `not yet reported: asks #N (card <id>)`, on any turn. The Foreman cannot end the turn
+until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
+An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
 names the card by its id. A card that the wake names by its issue can also be named by its project and issue
 together, as `alpha #7`, or by the project's GitHub repository and the issue, as `example/alpha#7` or the issue's
 link. The repository is the one the build host's checkout has, so an issue of your fork names no card. A card's

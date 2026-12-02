@@ -694,9 +694,9 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # which its self-heals list entries keep.
   fu=$(jq -r '[.body // "" | match("(?:^|\n)Follow-up depth: ([0-9]{1,3})[ \t\r]*(?=\n|$)") | .captures[0].string | tonumber][0] // 0 | if . > 0 then "1" else "" end' <<<"${6:-null}" 2>/dev/null) || fu=''
   area=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"${6:-null}" 2>/dev/null) || area=''
-  # The findings already declined on this issue's cards, the last 50, each with its decline's kind (none on a line that
-  # has no kind): one raised again with nothing new is declined again only after a kind JUDGE allows. readat: its time.
-  readat=$(clock); before=$(stdb ask lines declined 2>/dev/null | jq -rR --arg c "$1" --argjson n "$2" --arg repo "$REPO" 'fromjson? | objects | select(.card == $c or (.issue == $n and $n != 0 and .repo == $repo))
+  # The findings already declined on this issue's cards (`ask declined`: the list is never read whole), the last 50, each with its
+  # decline's kind (none on a line that has no kind): one raised again with nothing new is declined again only after a kind JUDGE allows. readat: its time.
+  readat=$(clock); before=$(stdb ask declined "$1" "$2" "$REPO" 2>/dev/null | jq -rR 'fromjson? | objects
     | "- \(.finding) (declined: \(.why)) [kind: \(.kind // "none")]"' 2>/dev/null | awk '!seen[$0]++' | tail -n 50)
   back=$(fixedbefore "$wt"); [ -z "$back" ] || back+=$'\n\n'; outside=$(outsideruled "$1" "$2"); [ -z "$outside" ] || outside+=$'\n\n'
   if ! { judgemarks "$wt" "$ja" > "$wt.judge.marks" && jq -e 'length > 0' "$wt.judge.marks" > /dev/null; } 2>/dev/null; then
@@ -751,10 +751,9 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   else
     # A finding this round does not send to a list leaves it, as an earlier round put it there (healsunput()).
     healsunput "$1" "$wt.judge.said" || echo "conveyor: cannot take the findings of $1 that the judge no longer sorts for a list off that list" >&2; healsseenput "$1" "$2" "$wt.judge.said" || echo "conveyor: cannot tell the self-heals list which of the findings of $1 were seen again" >&2
-    # Each declined finding goes to the declined list (declined()), with its kind when its reason starts with one.
-    while IFS=$'\t' read -r why f kind; do
-      declined "$1" "$2" judge "$why" "$f" ${kind:+"$kind"} || echo "conveyor: cannot write the declined findings of $1 to the declined list" >&2
-    done < <(jq -r '.d[] | select((.accept or .outside) | not) | [.reason, .finding, .kind // ""] | map(gsub("[[:space:]]+"; " ")) | join("\t")' "$wt.judge.said")
+    # The declined findings go to the declined list (declined()) in one write, each with its kind when its reason starts with one.
+    jq -r '.d[] | select((.accept or .outside) | not) | [.reason, .finding, .kind // ""] | map(gsub("[[:space:]]+"; " ")) | join("\t")' "$wt.judge.said" \
+      | declined "$1" "$2" judge - || echo "conveyor: cannot write the declined findings of $1 to the declined list" >&2
     # Each outside finding goes to <worktree>.outside, {finding, reason, effect} a line, once a finding: the card files them when it lands.
     # This round's ruling of a finding replaces an earlier round's: one this round sends to the list, or finds in the
     # change, leaves the file, so it is never both on the list and filed (tofile(), lib/followups.sh). One a batch card

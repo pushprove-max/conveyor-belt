@@ -46,8 +46,12 @@ FILES = {
     # the runner the pack's test.wholeCommands names (as ./run.test.sh): it runs the other files again
     'run.test.sh': 'for f in t/*.test.sh; do bash "$f"; done\n',
 }
-# The suite as the snapshot lists it: every file above, and gone.test.sh, which this checkout no longer has.
-SUITE_FILES = sorted(FILES) + ['gone.test.sh']
+# The suite as fromsnapshot() gives it: every file above, and gone.test.sh, which this checkout no longer has, each with
+# its cases as the engine's snapshot names them ([] for a file with none, None for a runner the engine reads none of).
+CASENAMES = {'t/one.test.sh': ['one'], 't/two.test.sh': ['a', 'b'], 't/pair.test.sh': ['c', 'd'],
+             'web/a.test.mjs': ['a'], 'py/b.test.py': ['test_b'], 'go/c_test.go': ['TestC'], 'rs/d.rs': None,
+             'rb/e_test.rb': None}
+SUITE_FILES = {f: CASENAMES.get(f, []) for f in sorted(FILES) + ['gone.test.sh']}
 SUITE = [
     # an older run: its time of t/one.test.sh is replaced by the newer run's
     {'time': '2026-01-01T00:00:00Z', 'files': {'t/one.test.sh': {'sec': 9.0, 'cpu': 9.0}}},
@@ -102,7 +106,7 @@ def fixture(root, pack=None, host=None, suite=SUITE, cards=CARDS, extra='', file
 
 def toggles(d, pack=None, host=None, control=CONTROL, mach=MACHINE):
     """The accelerators that are off for one pack, host file and control record, on a checkout with no times."""
-    return A.audit(*fixture(d, pack=pack, host=host, suite=[], cards=[]), 10, mach, [], control)['disabled']
+    return A.audit(*fixture(d, pack=pack, host=host, suite=[], cards=[]), 10, mach, {}, control)['disabled']
 
 
 class Audit(unittest.TestCase):
@@ -246,7 +250,7 @@ class Audit(unittest.TestCase):
         self.assertEqual((three['files'], three['on']), (3, True))
         # testSlots of the host file, at most the cores, sizes the pool the audit passes on.
         with tempfile.TemporaryDirectory() as d:
-            f = A.audit(*fixture(d, host={'testSlots': 1}, suite=[], cards=[]), 10, MACHINE, [], ctl)
+            f = A.audit(*fixture(d, host={'testSlots': 1}, suite=[], cards=[]), 10, MACHINE, {}, ctl)
         self.assertEqual((f['host']['pool'], f['accelerators']['suiteAtOnce']['on']), (1, False))
 
     def test_wall_only_and_top(self):
@@ -257,7 +261,7 @@ class Audit(unittest.TestCase):
         suite = [{'files': {n: {'sec': 1.0 + i, 'cpu': None} for i, n in enumerate(names)}}]
         with tempfile.TemporaryDirectory() as d:
             f = A.audit(*fixture(d, host={'reserveCores': 2}, suite=suite, cards=[], files={n: '' for n in names}),
-                        10, dict(MACHINE, taskset=False), names, CONTROL)
+                        10, dict(MACHINE, taskset=False), dict.fromkeys(names), CONTROL)
         t = f['target']
         self.assertEqual((t['cores'], t['cpuBudget']), (8, 8 * 10 * 60))
         self.assertEqual((t['cpuTotal'], t['fits'], t['noCpu'], t['untimed']), (None, None, 22, []))
@@ -270,8 +274,8 @@ class Audit(unittest.TestCase):
         # Bug caught: a suite file no run timed left out of the totals, so the suite was said to fit: on a checkout
         # with no history at all, cpuTotal 0 and fits true. One file is timed, one is not.
         with tempfile.TemporaryDirectory() as d:
-            f = A.audit(*fixture(d, suite=SUITE[1:2], cards=[]), 10, MACHINE, ['t/one.test.sh', 'arc/ended.test.py'],
-                        CONTROL)
+            f = A.audit(*fixture(d, suite=SUITE[1:2], cards=[]), 10, MACHINE,
+                        {'t/one.test.sh': ['one'], 'arc/ended.test.py': []}, CONTROL)
         t = f['target']
         self.assertEqual((t['cpuTotal'], t['wallTotal'], t['fits'], t['noCpu'], t['untimed']),
                          (None, None, None, 1, ['arc/ended.test.py']))
@@ -279,14 +283,22 @@ class Audit(unittest.TestCase):
 
     def test_snapshot_shape(self):
         # Bug caught: a removed file taken into the suite, or a snapshot of another shape read as an empty suite
-        # (which fits): each is refused, naming the part.
+        # (which fits): each is refused, naming the part. A file's cases are the engine's (its case scan leaves out a
+        # helper such as t_keep_one, so a copy of the scan here counted it), and an entry with no cases list, or one
+        # that is not of names, is refused rather than read as a file of no cases.
         files, ctl = A.fromsnapshot(json.dumps({'control': CONTROL, 'tests': {'files': [
-            {'file': 'a.test.sh'}, {'file': 'b.test.sh', 'removed': True}, {'file': 'c.test.sh', 'removed': False}]}}))
-        self.assertEqual((files, ctl), (['a.test.sh', 'c.test.sh'], CONTROL))
+            {'file': 'a.test.sh', 'cases': ['one']}, {'file': 'b.test.sh', 'removed': True, 'cases': []},
+            {'file': 'c.test.sh', 'removed': False, 'cases': []}, {'file': 'd.rs', 'cases': None}]}}))
+        self.assertEqual((files, ctl), ({'a.test.sh': ['one'], 'c.test.sh': [], 'd.rs': None}, CONTROL))
         for text, part in (('', 'not JSON'), ('[]', 'control'), ('{"control": {}}', 'tests.files'),
                            ('{"control": {}, "tests": {"files": {}}}', 'tests.files'),
-                           ('{"control": {}, "tests": {"files": [{"file": "a"}, {"file": ""}]}}', 'tests.files[1]'),
-                           ('{"control": {}, "tests": {"files": [{"file": "a", "removed": "yes"}]}}', 'tests.files[0]')):
+                           ('{"control": {}, "tests": {"files": [{"file": "a", "cases": []}, {"file": "", "cases": []}]}}',
+                            'tests.files[1]'),
+                           ('{"control": {}, "tests": {"files": [{"file": "a", "removed": "yes", "cases": []}]}}',
+                            'tests.files[0]'),
+                           ('{"control": {}, "tests": {"files": [{"file": "a"}]}}', 'tests.files[0]'),
+                           ('{"control": {}, "tests": {"files": [{"file": "a", "cases": 2}]}}', 'tests.files[0]'),
+                           ('{"control": {}, "tests": {"files": [{"file": "a", "cases": ["x", 1]}]}}', 'tests.files[0]')):
             with self.assertRaisesRegex((ValueError, TypeError), part.replace('[', r'\['), msg=text):
                 A.fromsnapshot(text)
 
@@ -313,7 +325,7 @@ class Audit(unittest.TestCase):
             self.assertIsNone(A.machine(os.path.join(d, 'none'))['shm'])
             repo, state, host = fixture(os.path.join(d, 'x'), suite=SUITE[1:], cards=[])
             out = os.path.join(d, 'facts.json')
-            snap = json.dumps({'control': CONTROL, 'tests': {'files': [{'file': 't/one.test.sh'}]}})
+            snap = json.dumps({'control': CONTROL, 'tests': {'files': [{'file': 't/one.test.sh', 'cases': ['one']}]}})
             argv = ['--repo', repo, '--state', state, '--host', host, '--shm', d, '--out', out]
             with mock.patch.object(A.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, snap, '')):
                 self.assertEqual(A.main(argv), 0)
@@ -453,10 +465,10 @@ class PoolAdvice(unittest.TestCase):
                 write(os.path.join(d, f), 'def test_a():\n    pass\n')
             write(os.path.join(d, 'pyproject.toml'), PYPKG['pyproject.toml'])
             os.makedirs(os.path.join(d, 'state'))
-            got = A.audit(d, os.path.join(d, 'state'), os.path.join(d, 'host.json'), 10, MACHINE, PY, CONTROL)
+            got = A.audit(d, os.path.join(d, 'state'), os.path.join(d, 'host.json'), 10, MACHINE, {f: ['test_a'] for f in PY}, CONTROL)
             self.assertEqual(got['poolAdvice']['runner'], 'python')
             write(os.path.join(d, '.conveyor', 'project.json'), json.dumps({'test': {'poolCommand': 'pool'}}))
-            got = A.audit(d, os.path.join(d, 'state'), os.path.join(d, 'host.json'), 10, MACHINE, PY, CONTROL)
+            got = A.audit(d, os.path.join(d, 'state'), os.path.join(d, 'host.json'), 10, MACHINE, {f: ['test_a'] for f in PY}, CONTROL)
             self.assertIsNone(got['poolAdvice'])
 
 

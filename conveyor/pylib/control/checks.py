@@ -46,7 +46,9 @@ def counts(v, lo, hi=None):
 
 
 def now(v, f):
-    return len(v) <= f["nowmax"] and all(within(x, 1, step=True) for x in v) and len(v) == len(set(v))
+    """Issue numbers and card ids of cards with no GitHub issue (cardidre, ending in -0), each once, NOWMAX at most."""
+    return (len(v) <= f["nowmax"] and all(within(x, 1, step=True) or (test(f["cardidre"], x) and x.endswith("-0")) for x in v)
+            and len(v) == len(set(v)))
 
 
 def startheld(c):

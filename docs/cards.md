@@ -410,6 +410,11 @@ slot and its worktree, and it waits for your answer with no time limit. `conveyo
 ([Needs you](board.md#needs-you)). Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
 same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
 its build step again and leaves Needs you.
+The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
+it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
+"(Recommended)" is its recommended option. With no such option, it has none, and
+`auto decide` leaves it to you. An answer in the ledger goes to the card in the same way as a button. When the card
+no longer waits on the question, the decision closes.
 `conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
 card and its issue: when they are spent, the answer blocks the card.
 

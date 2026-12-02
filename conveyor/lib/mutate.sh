@@ -2,7 +2,8 @@
 # Mutation checks of test files (README.md, Mutation checks): does a test file fail when the code it tests is changed?
 # `conveyor.sh mutate <test file>` checks one file now; the loop's idle job (mutnext(), started by `serve`) checks the
 # files of its queue one after another while the machine is idle. A card's own steps run one only under the rule
-# Mutation checks (rules.mutwhen test: mutgate(), the card's Test step).
+# Mutation checks (rules.mutwhen test or both: mutgate(), the card's Test step; build or both: mutsession(), after
+# each build session, review fix and test fix).
 # One check: the source files the test file covers (mutsources()), up to MUTMAX mutants of them, one line each
 # (jq/mutants.jq), picked at random with a seed it records (mutsample()), each applied in a worktree of main's commit
 # ($CARDS/mutate/<id>, removed when the check stops or ends) and the test file run alone there through the pack's
@@ -113,11 +114,16 @@ mutapply() { # <worktree> <file> <mutant json>
   git -C "$1" show "HEAD:$s" > "$1/$s"
 }
 # The rule Mutation checks (README.md, Mutation checks): rules.mutwhen of the control record the card started on
-# (CARDCTL, else the one in force), test or off; rules.mutmin, the minimum score, a whole number from 1 to 100.
+# (CARDCTL, else the one in force), off, test, build or both; rules.mutmin, the minimum score, a whole number from 1
+# to 100.
 mutwhen() { jq -r '.rules.mutwhen' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null; }
+# 0 when the rule runs a check at <step>: test (the Test step, mutstep()) at test or both; build (a build session, a
+# review fix or a test fix, mutsession()) at build or both.
+mutin() { [[ $(mutwhen) =~ ^($1|both)$ ]]; } # <test|build>
 # The end of a Test step's skipped reason when the rule Skip the Test step skips the step's mutation check too.
-mutskipped() { [ "$(mutwhen)" != test ] || printf '%s' '; the rule Mutation checks is at Test step, and its mutation check did not run either'; }
-# The Test step's mutation check of a card (rules.mutwhen test), in <the card's worktree>: each test file the card adds
+mutskipped() { ! mutin test || printf '%s' '; the rule Mutation checks is at Test step, and its mutation check did not run either'; }
+# The mutation check of a card at <step> (test, the default: the Test step; build: mutsession()), when the rule runs
+# one there (mutin()), in <the card's worktree>: each test file the card adds
 # or changes against its base (HEAD; a test file as mutfile() takes one) is checked in a worktree of the card's
 # current commit (its staged change, committed on HEAD) at <worktree>.mut, removed when the check ends. A file: its
 # sources (mutsources()), up to MUTMAX mutants of them from a seed it records (mutsample()), its run with no mutant,
@@ -126,13 +132,13 @@ mutskipped() { [ "$(mutwhen)" != test ] || printf '%s' '; the rule Mutation chec
 # with no result left out. A file with no source of a kind the rules read, no mutant, a run with no mutant that does
 # not pass, or no mutant with a result has no score (null, and why says why) and passes.
 # Sets MUTLINE, the test line's mutation field ([{file, seed, tried, killed, survived (each as mutants has it),
-# noresult, score, why when score is null}], [] when no file was checked), and MUTWHY. 0: the rule is off, no test
-# file changed, or each file passed; 1: a file scored under rules.mutmin (MUTWHY names each such file, its score and
-# each mutant it did not catch: source:line, before -> after); 2: the check could not run (MUTWHY says why).
-mutgate() { # <the card's worktree>
+# noresult, score, why when score is null}], [] when no file was checked), and MUTWHY. 0: the rule runs no check at
+# <step>, no test file changed, or each file passed; 1: a file scored under rules.mutmin (MUTWHY names each such file,
+# its score and each mutant it did not catch: source:line, before -> after); 2: the check could not run (MUTWHY says why).
+mutgate() { # <the card's worktree> [step: test or build]
   local wt=$1.mut min sha out f s k x i n m t=() fl=() src=() sv tried killed noresult why rc=0
   MUTLINE='[]' MUTWHY=''
-  [ "$(mutwhen)" = test ] || return 0
+  mutin "${2:-test}" || return 0
   min=$(jq -r '.rules.mutmin' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)
   [[ $min =~ ^([1-9][0-9]?|100)$ ]] || { MUTWHY="its minimum score (rules.mutmin) is not a whole number from 1 to 100: ${min:0:40}"; return 2; }
   sha=$(git -C "$1" rev-parse -q --verify HEAD 2>&1) && sha=$(cd "$1" && git commit-tree "$(git write-tree)" -p "$sha" -m "conveyor mutation check" 2>&1) \
@@ -193,6 +199,49 @@ mutstep() { # <worktree>
 # A test line's JSON (on the input) with the check's mutation field (MUTLINE, when a file was checked) and, when the
 # check failed (MUTWHY), its reason.
 mutmark() { jq -c --argjson m "${MUTLINE:-[]}" --arg w "${MUTWHY:-}" '(if $m == [] then . else . + {mutation: $m} end) + if $w == "" then {} else {reason: $w} end'; }
+# The most times mutsession() resumes one session.
+MUTRESUMES=2
+# What mutsession() tells a session whose changed test files scored under the minimum when it resumes it, after the
+# brief (as the fix texts of lib/prompts.sh are given); the check's reason (MUTWHY) follows it.
+MUTFIX='# The mutation check of your changed test files failed: make your tests catch these mutants
+The engine changed one line at a time of the code your changed test files cover (a mutant) and ran each file on each
+mutant. The mutants below did not make the file fail, so its tests would miss that bug. Change the tests so that each
+file fails on each mutant named, and do not change the code to suit the mutants. Then end your reply as the brief asks,
+with every part it asks for. The check runs again on your change.'
+# The rule Mutation checks at build or both (mutin build), after a build session, a review fix or a test fix of
+# <card> (cardbuild() and its review fix round, lib/card.sh; the test-fix round, lib/cardland.sh), before checked()
+# (lib/donewhen.sh) writes its line: mutgate() at build on <worktree>, its whole change staged first. A fix that
+# changed nothing (the worktree's tree is the one session() kept before it, <worktree>.before) is not checked; a build
+# that changed nothing changes no test file, so mutgate() checks nothing. While
+# a file scores under rules.mutmin, the session is resumed on <step> and <seat> (MUTRESUME: session1(), lib/session.sh,
+# resumes the card's warm session through fixresume(), else starts a fresh one), told the sessions' prompt, MUTFIX
+# (above) and the check's reason, and the check runs again: MUTRESUMES times at most. The dollar limits read
+# the sessions before a resume as one more <step> line (SPENTMORE, made by line(), lib/records.sh). A score still under the
+# minimum, or a check that could not run (why goes to stderr, the log), does not fail the step. A build's resume may
+# ask the owner a decision (ASKOK; askall(), lib/decision.sh, as buildsession() does), given every session of the step
+# folded, so the dollar limits read them all before the answer's session starts. Prints the session's
+# fields, each resumed session's folded in (BOTHTRIES, lib/review.sh) so the line prices all of them, and, once a file
+# was checked or the session resumed, mutation (the last check's MUTLINE, as a test line has it) and mutationResumes
+# (how many times it was resumed). Fails, printing why, when a resumed session or a decision it asked failed: the
+# fields of the step's sessions are folded into <worktree>.spent (askspent(), lib/decision.sh), so the blocked line
+# prices them.
+mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build or fix> <seat: builder, fix or testFix> <the session's fields>
+  local f=$7 t b x r=0 ask='' why='its changed test files scored under the mutation check'"'"'s minimum (rule Mutation checks)'
+  mutin build || { printf '%s\n' "$f"; return 0; }
+  [ "$5" = build ] || ! b=$(cat "$3.before" 2>/dev/null) || [ "$(treeof "$3" 2>/dev/null)" != "$b" ] || { printf '%s\n' "$f"; return 0; }
+  [ "$5" != build ] || ask=1 # a build's resume may ask the owner, as buildsession() lets (lib/decision.sh)
+  while :; do
+    git -C "$3" add -A 2>/dev/null; mutgate "$3" build; x=$?
+    [ $x != 2 ] || echo "conveyor: card $1: its mutation check (rule Mutation checks) could not run, and the $5 step goes on: $MUTWHY" >&2
+    [ $x = 1 ] && [ $r -lt $MUTRESUMES ] || break
+    r=$((r + 1))
+    t=$(MUTRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
+    f=$(jq -c --argjson f "$(jq -c --arg r "$why" '{reason: $r, spent: del(.ok)}' <<<"$f")" "$BOTHTRIES" <<<"$t")
+    f=$(askall "$1" "$2" "$3" "$f") || { printf '%s\n' "$f"; return 1; } # f folds every session of the step, so the dollar limits and a blocked line read them all
+  done
+  [ "$MUTLINE" != '[]' ] || [ $r != 0 ] || { printf '%s\n' "$f"; return 0; }
+  jq -c --argjson m "$MUTLINE" --argjson r "$r" '. + {mutation: $m, mutationResumes: $r}' <<<"$f"
+}
 mutrecs() { # every check's record, a JSON list
   local fs=()
   [ ! -d "$MUTS" ] || fs=("$MUTS"/*.json)

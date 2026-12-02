@@ -686,7 +686,7 @@ redpick() {
     w=$(stdb ask lines retried | jq -sc --arg s "$s" 'map(select(.step == "picked" and .mainRed == $s) | .card | strings | select(. != ""))') && jq -c --arg s "$s" --arg c "$card" --argjson w "$w" '{reds: map(if .sha == $s then .was = ((.was // []) + $w + [.card | strings | select(. != "")] | reduce .[] as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)) | (if .was == [] then del(.was) else . end) | .card = $c else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
       && l=$(line "$card" 0 picked ok "$(jq -c --arg s "$s" --arg b "${BEYOND:-}" --argjson of "${LANEOF:-null}" "$REDTITLE"'.[] | select(.sha == $s) | {title: redtitle, mainRed: $s}
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
-      && append "$l" || { exec {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
+      && append "$(lockstamp "$l")" || { exec {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
     exec {lock}>&-; echo "$card 0 false"; return 0
   done < <(jq -r --arg o "${REDONLY:-}" '.[] | select($o == "" or .sha == $o) | [.sha, .push != null, .card // ""] | @tsv' <<<"$rec")
   exec {lock}>&-

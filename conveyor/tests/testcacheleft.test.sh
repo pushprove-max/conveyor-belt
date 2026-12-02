@@ -126,3 +126,31 @@ t_alsoleftownonly() {
   [ "$(cat "$T/$CASE/drop" 2>&1)" = '|0|0' ] \
     || fail "selfirst with fs and own both o.test.sh and the command listing only x.test.sh, not narrowed: fs|SELN|SELALL is '$(cat "$T/$CASE/drop" 2>&1)', want '|0|0': $(head -c 600 "$T/$CASE/run.out")"
 }
+# Card c7 changes only the body of flaky() in flaky.sh, to which the test map gives l0.test.sh; the changed-tests
+# command keeps it, adds failfast.test.sh (a case file its coverage map selects for flaky()), says it narrowed the list,
+# and names flaky as the function that selected failfast.test.sh (CONVEYOR_TEST_WHY; its second line for that file, a
+# later function, is not read). failfast.test.sh's reason is cov:flaky; l0.test.sh, which the command gives no
+# function, keeps cov:flaky.sh. Bug it catches: the list gave failfast.test.sh cov:flaky.sh, the changed file, not
+# the function that selected it (listreasons(), lib/cardlist.sh). A why file with a line of another shape (a function
+# name with a space, an empty line) or of a file not on the command's list is refused, naming the line, and no file
+# gets a function as its reason (covwhy()).
+t_covwhyreason() {
+  setup '[]'
+  printf 'flaky() {\n  :\n}\n' > "$R/flaky.sh"; echo x > "$R/l0.test.sh"; echo x > "$R/failfast.test.sh"
+  printf '%s\n' '{ cat "$CONVEYOR_TEST_FILELIST"; echo failfast.test.sh; } > "$CONVEYOR_TEST_LIST"' \
+    '[ -z "${CONVEYOR_TEST_NARROWED:-}" ] || : > "$CONVEYOR_TEST_NARROWED"' '[ -z "${CONVEYOR_TEST_WHY:-}" ] || cp why.in "$CONVEYOR_TEST_WHY"' > "$R/sel.sh"
+  tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh"'; cachelistsetup flaky.sh l0.test.sh failfast.test.sh sel.sh
+  printf 'flaky() {\n  echo flaky\n}\n' > "$T/$CASE/cards/c7/flaky.sh" && git -C "$T/$CASE/cards/c7" add flaky.sh || fail "the card's change could not be staged"
+  local why in
+  for why in $'failfast.test.sh\tflaky\nfailfast.test.sh\tother' $'failfast.test.sh\tfl aky' $'failfast.test.sh\tflaky\n' $'nope.test.sh\tflaky'; do
+    printf '%s\n' "$why" > "$T/$CASE/why.in"; in=$(sed -n l "$T/$CASE/why.in" | paste -sd ' ' -)
+    LASTPASS=$'z.test.sh\tz.txt' cachelistrun 'cp "$T/$CASE/why.in" "$wt/why.in"; testsel() { printf "%s\n" "{\"by\": \"map\"}" l0.test.sh; }
+      listcmd "$wt" && jq -c .reasons "$wt.testlist" > "$T/$CASE/got"'
+    case $why in
+      *other) [ "$(cat "$T/$CASE/got" 2>&1)" = '{"l0.test.sh":"cov:flaky.sh","failfast.test.sh":"cov:flaky"}' ] \
+        || fail "flaky()'s body changed, the command adds failfast.test.sh and its why file is '$in': reasons $(cat "$T/$CASE/got" 2>&1), want failfast.test.sh cov:flaky and l0.test.sh cov:flaky.sh: $(head -c 600 "$T/$CASE/run.out")" ;;
+      *) [ "$(cat "$T/$CASE/got" 2>&1)" = '{"l0.test.sh":"cov:flaky.sh","failfast.test.sh":"cov:flaky.sh"}' ] && grep -q 'covwhy: .* line [12]: ' "$T/$CASE/run.out" \
+        || fail "flaky()'s body changed, the command adds failfast.test.sh and its why file is '$in': reasons $(cat "$T/$CASE/got" 2>&1), want each cov:flaky.sh and an error naming the line: $(head -c 600 "$T/$CASE/run.out")" ;;
+    esac
+  done
+}

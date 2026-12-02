@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The parts of health (lib/views.sh, health()) made of the card lines, and the machine parts of the snapshot, each as
+its jq there makes it. rec and old are the card records and the retried lines as health reads them (healthlines()).
+
+  lineparts(rec, old, ahead, now, ctl, yes, lintyes)
+                          blocked, waiting, unpushed, pushFailingSince, pushFails, pushFlaky, refused, untimed, split
+                          and unchecked; ahead: the commits main has that the remote lacks; now: epoch seconds
+  pusherror(rec, old, ahead, red, ctx)
+                          pushError, its fix card's holder too (red: the main-red record's push entries)
+  landingpr(rec, lp), landingmerged(rec, lm)
+                          landingPr and landingMerged, of the landing pull request records (LANDPR)
+  names(rec, old), withnames(v, names)
+                          the name of each card with no issue, and v with name on each object whose card has one
+                          (health's walk)
+  stopped(text, engine, trees)
+                          the stopped processes (stopsince()'s lines), each with the stopped processes under it
+  cores(kept, n, why), testslots(used, n)
+                          health's cores and the snapshot's testSlots, of the slot pool (lib/slots.sh)"""
+import re
+
+from ..control.core import clock
+from ..control.jq import canon
+from ..rowsview import JqError, alt, each, fromdate, g, jcmp, truth
+
+ISSUE = re.compile(r"-([0-9]+)$")
+DAY = 86400
+
+
+def jqmax(xs):
+    """[xs] | max // "": the greatest of the times xs (null the least), "" for none."""
+    s = [x for x in xs if isinstance(x, str)]
+    return max(s) if s else ""
+
+
+def bycard(rec):
+    """group_by(.card): the lines of each card, the cards in jq's order."""
+    out = {}
+    for x in rec:
+        out.setdefault(x.get("card"), []).append(x)
+    return [out[k] for k in sorted(out, key=lambda k: (k is not None, k or ""))]
+
+
+def ending(ls):
+    """A card's closing line as rows.jq names it: a blocked line that a later landed, closed or pushed line follows does
+    not count, nor a pushed line."""
+    e = [x for x in ls if x.get("step") in ("landed", "closed", "blocked", "pushed")]
+    ok = [x for i, x in enumerate(e) if x.get("step") != "pushed"
+          and (x.get("step") != "blocked" or all(y.get("step") == "blocked" for y in e[i + 1:]))]
+    return ok[-1] if ok else None
+
+
+def cards(rec):
+    """$c of health: each card that has a line other than a push, {card, issue, last, end}."""
+    out = []
+    for ls in bycard(rec):
+        ls = [x for x in ls if x.get("step") != "push"]
+        if ls:
+            out.append({"card": ls[0].get("card"), "issue": ls[0].get("issue"), "last": ls[-1], "end": ending(ls)})
+    return out
+
+
+def reviewretried(n, ls):
+    """reviewretried($n; $l) (REVIEWAGAIN, lib/views.sh): the blocked line review-retry last gave back of issue n."""
+    land = jqmax(x.get("time") for x in ls if x.get("issue") == n and x.get("step") in ("landed", "pushed"))
+    r = [x for x in ls if x.get("issue") == n and x.get("step") == "blocked" and isinstance(x.get("retriedAt"), str)
+         and x["retriedAt"] > land]
+    own = jqmax(x["retriedAt"] for x in r if x.get("retriedBy") == "owner")
+    r = [x for x in r if x["retriedAt"] > own and x.get("retriedBy") == "review-retry"]
+    return max(reversed(r), key=lambda x: x["retriedAt"]) if r else None
+
+
+def blocks(cs, rec, old):
+    """$b: each card whose closing line is a block, {card, issue, reason, since[, reviewRetried]}."""
+    ls = [x for x in rec + old if x.get("step") in ("blocked", "landed", "pushed")]
+    out = []
+    for c in cs:
+        if g(c["end"], "step") != "blocked":
+            continue
+        n = c["issue"]
+        if not isinstance(n, (int, float)) or isinstance(n, bool):
+            continue
+        o = {"card": c["card"], "issue": n, "reason": c["end"].get("reason"), "since": c["end"].get("time")}
+        if n > 0 and reviewretried(n, ls) is not None:
+            o["reviewRetried"] = True
+        out.append(o)
+    return out
+
+
+def names(rec, old):
+    """$names: the name of each card with no issue of its own, from its picked line."""
+    out = {}
+    for x in rec + old:
+        if x.get("step") != "picked":
+            continue
+        if isinstance(x.get("mainRed"), str):
+            out[x.get("card")] = f"Main is red ({x['mainRed'][:12]})"
+        elif isinstance(x.get("testFile"), str):
+            out[x.get("card")] = f"Tests page: {x['testFile']}"
+        elif isinstance(x.get("noIssue"), str):
+            out[x.get("card")] = x["noIssue"]
+        elif x.get("issue") == 0 and isinstance(x.get("branch"), str):
+            out[x.get("card")] = f"Branch: {x['branch']}"
+    return out
+
+
+def withnames(v, nm):
+    """walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] end)."""
+    if isinstance(v, list):
+        return [withnames(x, nm) for x in v]
+    if not isinstance(v, dict):
+        return v
+    o = {k: withnames(x, nm) for k, x in v.items()}
+    if isinstance(o.get("card"), str) and truth(nm.get(o["card"])):
+        o["name"] = nm[o["card"]]
+    return o
+
+
+def untimed(rec):
+    """untimed (UNTIMED, lib/views.sh): of the last 5 card test runs that ran tests, how many, when none recorded times."""
+    runs = [x for x in rec if x.get("step") == "test" and x.get("result") in ("pass", "fail") and x.get("reused") is not True
+            and not isinstance(x.get("refused"), str) and x.get("ended") != "nothing selected"
+            and jcmp(alt(g(x.get("selected"), "files"), 1), 0) > 0][-5:]
+    return len(runs) if runs and all(not isinstance(x.get("times"), dict) for x in runs) else 0
+
+
+def ownverdict(r, accepted):
+    """ownverdict (jq/metrics.jq): a NO-GO whose findings the judge accepted none of is GO."""
+    if r == "NO-GO" and isinstance(accepted, (int, float)) and not isinstance(accepted, bool):
+        return "GO" if accepted == 0 else "NO-GO"
+    return r
+
+
+def splitm(every):
+    """split (SPLITM, lib/views.sh): the cards the rule Split large issues checked; None when it checked none."""
+    cs = []
+    for ls in bycard(every):
+        sp = [x for x in ls if x.get("step") == "split"]
+        if not sp:
+            continue
+        rv = [x for x in ls if x.get("step") == "review" and x.get("result") in ("GO", "NO-GO")]
+        cs.append({"r": sp[-1].get("result"), "built": any(x.get("step") == "worktree" for x in ls),
+                   "first": ownverdict(rv[0].get("result"), rv[0].get("accepted")) if rv else None,
+                   "fixes": sum(x.get("step") == "fix" for x in ls)})
+    if not cs:
+        return None
+
+    def m(xs):
+        r = [x for x in xs if x["first"] is not None]
+        return {"cards": len(xs), "reviewed": len(r), "go": sum(x["first"] == "GO" for x in xs), "fixes": sum(x["fixes"] for x in r)}
+    return {"kept": m([x for x in cs if x["r"] == "kept"]), "wouldSplit": m([x for x in cs if x["r"] == "split" and x["built"]]),
+            "split": sum(x["r"] == "split" and not x["built"] for x in cs)}
+
+
+def recent(rec, step, now, f):
+    """The lines of step that f takes, of the 24 hours to now."""
+    return [x for x in rec if x.get("step") == step and f(x) and now - fromdate(x.get("time")) < DAY]
+
+
+def flaky(rec, now, ctl):
+    """pushFlaky: the last pushed line of the 24 hours whose run before the push found flaky tests, else None."""
+    p = recent(rec, "pushed", now, lambda x: isinstance(x.get("flaky"), dict))
+    if not p:
+        return None
+    x, held = p[-1], g(ctl, "held") if isinstance(ctl, dict) else None
+    iss = x["flaky"].get("issues")
+    return {"time": x.get("time"), "card": x.get("card"), "issue": x.get("issue"), "files": x["flaky"].get("files"), "issues": iss,
+            "held": [i for i in (iss if isinstance(iss, list) else []) if isinstance(held, list) and canon(i) in map(canon, held)]}
+
+
+def unpushed(rec, ahead):
+    """$un: each landed card whose commit main has and the remote lacks."""
+    return [{"card": x.get("card"), "issue": x.get("issue"), "sha": x.get("sha"), "since": x.get("time")}
+            for x in rec if x.get("step") == "landed" and x.get("sha") in ahead]
+
+
+def fails(rec, un):
+    """$fail: the failed pushes since the first landing not pushed."""
+    if not un:
+        return []
+    return [x for x in rec if x.get("step") == "push" and x.get("result") == "fail" and (x.get("time") or "") >= un[0]["since"]]
+
+
+def foryes(x, yes, lintyes):
+    """Whether the block x waits for the owner's yes: its reason starts with one of the two yes reasons."""
+    r = x["reason"]
+    if not isinstance(r, str):
+        raise JqError(f"the blocked line of {x['card']}: its reason is no text, so startswith() stops")
+    return r.startswith((yes, lintyes))
+
+
+def unchecked(rec):
+    """unchecked: the landed cards whose last lint line says it was skipped."""
+    n = 0
+    for ls in bycard(rec):
+        lint = [y for y in ls if y.get("step") == "lint"]
+        n += any(y.get("step") == "landed" for y in ls) and bool(lint) and lint[-1].get("skipped") is True
+    return n
+
+
+def lineparts(rec, old, ahead, now, ctl, yes, lintyes):
+    """The parts of health made of the card lines alone, by their health names, in health's order."""
+    b, un = blocks(cards(rec), rec, old), unpushed(rec, ahead)
+    f = fails(rec, un)
+    return {"blocked": [x for x in b if not foryes(x, yes, lintyes)], "waiting": [x for x in b if foryes(x, yes, lintyes)],
+            "unpushed": un, "pushFailingSince": f[0].get("time") if f else None, "pushFails": len(f),
+            "pushFlaky": flaky(rec, now, ctl),
+            "refused": [{"card": x.get("card"), "issue": x.get("issue"), "reason": x["refused"], "since": x.get("time")}
+                        for x in recent(rec, "test", now, lambda x: isinstance(x.get("refused"), str))],
+            "untimed": untimed(rec), "split": splitm(rec + old), "unchecked": unchecked(rec)}
+
+
+def holder(h, cs, old):
+    """holder($h): the card h, its issue and where it is."""
+    r = next((c for c in cs if c["card"] == h), None)
+    o = next((x for x in old if x.get("card") == h), None)
+    m = ISSUE.search(h) if isinstance(h, str) else None
+    issue = next((v for v in (g(r, "issue"), g(o, "issue"), int(m.group(1)) if m else None) if truth(v)), None)
+    if r is not None:
+        st = r["end"]["step"] if truth(r["end"]) else (r["last"].get("of") if r["last"].get("step") == "start" else r["last"].get("step"))
+    else:
+        st = "queued" if truth(o) else "gone"
+    return {"card": h, "issue": issue, "state": st}
+
+
+def fixof(k, red, cs, old, ctx):
+    """pushError.fix: the main-red fix card of the failed check k, with needsYou."""
+    x = ([e for e in each(red, optional=True) if g(e, "check") == k] or [None])[-1]
+    if x is None:
+        return None
+    h = {"card": None, "state": "queued"} if x.get("card") is None else holder(x["card"], cs, old)
+    s = h["state"]
+    return {**h, "needsYou": ctx["loop"] is not True or s in ("blocked", "closed", "gone") or (s == "queued" and ctx["state"] != "running")
+            or (s == "landed" and g(g(ctx["ctl"], "rules"), "push") is False)}
+
+
+def pusherror(rec, old, ahead, red, ctx):
+    """pushError: the last failed push since the first landing not pushed, else None. ctx: {loop, state, ctl}."""
+    f = fails(rec, unpushed(rec, ahead))
+    if not f:
+        return None
+    x = f[-1]
+    o = {"time": x.get("time"), "sha": x.get("sha"), "reason": x.get("reason"), "kind": alt(x.get("kind"), None),
+         "check": alt(x.get("check"), None), "card": x.get("card"), "issue": x.get("issue")}
+    if truth(x.get("log")):
+        o["log"] = x["log"]
+    if x.get("kind") == "check":
+        o["fix"] = fixof(x.get("check"), red, cards(rec), old, ctx)
+    return o
+
+
+def pushedpr(rec):
+    return [x for x in rec if x.get("step") == "pushed" and isinstance(x.get("pr"), (int, float)) and not isinstance(x.get("pr"), bool)]
+
+
+def landingpr(rec, lp):
+    """landingPr: the open landing pull request lp, with cards: how many cards it carries; None for none."""
+    if lp is None:
+        return None
+    ks = {canon(v) for v in [x.get("card") for x in pushedpr(rec) if x["pr"] == lp.get("number")] + list(each(lp.get("carried")))}
+    return {**lp, "cards": len(ks)}
+
+
+def landingmerged(rec, lm):
+    """landingMerged: the last merged landing pull request lm, with issues: those its pushes and carried cards close."""
+    if lm is None:
+        return None
+    carried = list(each(lm.get("carried"), optional=True))
+    mi = {x["issue"] for x in pushedpr(rec) if (x["pr"] <= lm["number"] or x.get("card") in carried)
+          and isinstance(x.get("issue"), (int, float)) and not isinstance(x.get("issue"), bool)}
+    return {**{k: v for k, v in lm.items() if k != "carried"}, "issues": sorted(mi)}
+
+
+def stopped(text, engine, trees):
+    """The stopped processes: {engine: {pid, since, pids} or None, cards: {<card>: {pid, of, since[, own][, pids]}}}, of
+    stopsince()'s "<pid> TAB <card> TAB <epoch>" lines (card "" for the engine), engine the engine's pid and trees the
+    stopped processes under each ({"<pid>": [pids]}, p_stoppedtree)."""
+    ps = [{"pid": int(a), "card": c, "since": clock(str(int(t)))} for a, c, t in (s.split("\t") for s in text.split("\n") if s != "")]
+    if not ps:
+        return {"engine": None, "cards": {}}
+
+    def tree(p):
+        return {**p, "pids": [p["pid"]] + [x for x in trees.get(str(p["pid"]), []) if x != p["pid"]]}
+    eng = next(({"pid": p["pid"], "since": p["since"]} for p in ps if p["card"] == ""), None)
+    out = {}
+    for c in sorted({p["card"] for p in ps if p["card"] != ""}):
+        mine = [p for p in ps if p["card"] == c]
+        gp = [p for p in mine if str(p["pid"]) == engine]
+        op = [{"pid": p["pid"], "since": p["since"]} for p in mine if str(p["pid"]) != engine]
+        if gp:
+            out[c] = {"pid": gp[0]["pid"], "of": "engine", "since": gp[0]["since"], **({"own": tree(op[0])} if op else {})}
+        else:
+            out[c] = tree({"pid": op[0]["pid"], "of": "card", "since": op[0]["since"]})
+    return {"engine": tree(eng) if eng else None, "cards": out}
+
+
+def cores(kept, n, why):
+    """health's cores: the cores kept for the user, the pool's size on the cores left (None unread), why none can be kept."""
+    return {"reserved": [int(x) for x in kept if x != ""], "slots": n, "unavailable": why or None}
+
+
+def testslots(used, n):
+    """testSlots: {used, of} of the slot pool; None when the pool was not read."""
+    return None if used is None or n is None else {"used": used, "of": n}

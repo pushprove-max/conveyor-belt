@@ -6,6 +6,8 @@
   'use strict';
   // What this part uses of panels/board.js, set when board.js asks for the part (DASH_APP.part, at the end).
   let KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG;
+  // What board.js shares, read at draw time: startOn comes from a part asked for after this one (parts/board-cards.js).
+  let later;
   // ---- every column filtered by priority, area and label, and sorted, the choice kept in the address ----
   // A card's priority and labels are its own, else its open issue's (open.issues). A card whose issue is closed
   // (landed) has neither, and the Board cannot say what they were: it matches no filter, so a filter hides it. Time in a
@@ -151,14 +153,16 @@
     return det;
   }
   // The held cards with no GitHub issue that the filter keeps (cards: heldCardsOf()), one more group of Held: they have
-  // no issue to drag or queue, so each shows its kind and title. Null when the filter keeps none.
+  // no issue to drag or queue, so each shows its kind and title, and Start now by its card id (startOn). Null when the
+  // filter keeps none.
   function heldCards(cards) {
     const h = S.ctx.h, T = window.DASH_APP.text, xs = cards.shown, of = cards.all.length;
     if (!xs.length) return null;
     return group('cards', 'board-group', 'Held cards with no GitHub issue', xs.length === of ? String(of) : `${xs.length} of ${of}`, xs.map((x) => {
       const li = h('li', 'bcard'), title = x.title || 'untitled';
       li.dataset.card = String(x.card);
-      li.append(S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'));
+      li.append(S.ctx.issueLink({ name: x.kind }), T.fill(h('p', 'board-title'), title, S.d.repoUrl, new Set(T.pathsIn(title)), 'declined'),
+        ...[later.startOn(x)].filter(Boolean));
       return li;
     }), xs.length <= LONG);
   }
@@ -177,6 +181,7 @@
   }
   window.DASH_APP.part('board-filters', function (shared) {
     ({ KINDS, S, num, issues, lanes, notPushed, PART, elOf, button, draw, relength, LONG } = shared);
+    later = shared;
     return { filtering, shape, clearFilters, viewParts, EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf,
       groupTitle, groupRank, unmatched, heldCardsOf, heldCards, built };
   });

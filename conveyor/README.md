@@ -161,8 +161,9 @@ its own, and the Board's Rules tab sets them in its Judge row.
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
   100; `0` turns the pause off (`conveyor.sh control rules blockrun=<0-100>`; [Blocked cards in a row](../docs/configuration.md#blocked-cards-in-a-row)).
-- `mutwhen` and `mutmin`: the rule Mutation checks, `off` or `test`, and its minimum score, a whole number from 1 to
-  100 (`conveyor.sh control rules mutwhen=<off|test>` and `mutmin=<1-100>`; [Mutation checks](#mutation-checks)).
+- `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
+  number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
+  [Mutation checks](#mutation-checks)).
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
   (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)).
@@ -215,6 +216,15 @@ adds an issue, it removes the closed issues from `now`. The Board's **Start now*
 `control now` for the issue on its second click. It is not on the umbrella of a split, or on an issue that waits on an
 open issue and that `control force` did not send past it. The Board shows a refusal's message, and says when Pause all
 projects, a paused loop or project or the daily dollar limit stops the pick.
+
+`conveyor.sh control now <card id>` adds a card with no GitHub issue (a review follow-up, a split part) to `now` by its
+card id, as `control release <card id>` names it. It releases a held card and wakes the loop. The next pick starts the
+card before the pinned cards and the queue order, beyond the cap when all slots are full. A card id takes one of the 3
+places in `now`, and the record and the snapshot's `control.now` show it by its id. It leaves `now` when its card is
+picked, when you shut it, or when it leaves the queue. `control now` refuses (exit 2), and changes nothing, a card id
+that names no waiting card, a card already picked (running or ended), a card that waits on an open issue or on a card
+in its `Depends on:` lines, and a card that a rule keeps out (a label set to never build, or the rule followups off for
+a review follow-up). The message says which.
 
 `conveyor.sh control push-check on|off|default` (the Rules tab's Test before a push; `default` clears it) sets whether the test files linked to the
 landings since the last push run before a push (`pushCheck` in the record). A record that does not set it, as a new
@@ -277,7 +287,8 @@ A pick holds the card records' lock, and while it holds the lock, no card can wr
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
-`conveyor: the snapshot's adopt ran out of time`.
+`conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
+seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
 A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
 their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
@@ -956,7 +967,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 - `refused`: `refused full run: <the reason seen>`, when the step refused to run the whole selection (below, When a
   full test run is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
-  `test` and the check ran (below, Mutation checks).
+  `test` or `both` and the check ran (below, Mutation checks).
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
   file that failed with no case line has `output`: the last lines that the file printed, up to 1500 characters. Only
   the first 20 such files of a run can have it, and a file that printed nothing has none.
@@ -1316,6 +1327,10 @@ test files to run, also when the list holds 5 files or fewer: a line `<file>` fo
 `<file><TAB><case>` for each case to run. Of these files, a cap chooses at most `test.cardFiles`, those that
 failed most recently first, and `left` counts each of the others that no other rule runs. The note of the list says how
 many files the cap chose, and of how many that the command named.
+When the pack sets `test.changed`, the command also gets the file `CONVEYOR_TEST_WHY`. In it, the command can write a
+line `<file><TAB><function>` for a file on its list: the function of the change that selected that file. Conveyor
+reads the first line of each file. A line of another shape, or a line of a file that is not on the command's list,
+gives an error that names the line, and then no file gets a function as its reason.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
@@ -1323,7 +1338,8 @@ line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map" or "
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
 reason it is on the list. The reason is `own` (a test file of the change), `link:<key>` (the key in
 `.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
-`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<src>`
+`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<function>`
+(`test.command` wrote in the file `CONVEYOR_TEST_WHY` that this function of the change selected it), `cov:<src>`
 (the test map gives it to `<src>`; with no map entry, `<src>` is the first changed file that is not a test file) or
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
 given. The Board shows it with the test step (`changed: 7 files (map)
@@ -1479,7 +1495,8 @@ times. Release the card when you agree.
 **The suite's facts.** `python3 conveyor/tools/suiteaudit.py [--target <minutes>] [--out <file>]`, run in the
 checkout, prints the facts of the whole test suite as JSON. It runs no test. The facts are the CPU seconds the
 machine has in the target time (default 10 minutes), the recorded CPU and clock seconds by runner and by folder, the
-20 slowest files and the cheapest file of one case of each runner. They also show the files that mostly wait, the
+20 slowest files and the cheapest file of one case of each runner. The cases of a file are the cases the Board's
+test list shows for it: a file with no cases there has no count. They also show the files that mostly wait, the
 test speed-ups that are off (`testTmpfs`, `test.poolCommand`, `test.cache`, `test.shellAccel`, `suiteAtOnce`) and the
 sleeps and process starts in each file. The suite is the project's test files, less the runners in `test.wholeCommands`.
 When a suite file has no recorded time, `fits` is `null` and `untimed` names the file. `poolAdvice` names the worker
@@ -2356,9 +2373,14 @@ does not make it skip the file in the next run alone. The verdicts:
   outside the code, recorded as declined with that reason.
 - confirmed as a code bug: it failed alone 3 of 3, no run's output has those words, and a landed commit plausibly
   caused it (the case is run alone once more at the commit origin has: when it passes there, the newest landed commit
-  that changed the case's file, else the newest landed commit). It gets a fix card, an issue at the pack's second
-  priority (P1) with the failure line, its runs alone and that commit. While the issue filed for the same case is open
-  it is reused, with a comment, never a second one.
+  that changed the case's file, else the newest landed commit). It gets a fix card. The confirmed cases of one run are
+  grouped by the area of their test file: the first area that the pack's `test.map` names the file in, when that map
+  is a file of lines of areas (as `.conveyor/engine-areas.json`) that the engine can read, else the area label from
+  the pack's `labels.areaPaths`, else `other`. Each area gets one issue for each 10 of its cases, at the pack's second priority
+  (P1), titled "Full test suite fails: <n> cases in <area> at <commit>". The issue lists each case with its failure
+  line, its runs alone and that commit, then has one Done-when line for each case. While an issue that the judge filed
+  for the same area is open, a later run adds all its new cases of that area to the newest such issue as comments, and
+  files no new issue for that area.
 - any other failure (it failed alone and also passed alone, it failed with words outside the code in some runs only,
   or it was already failing before the landed commits: it fails alone at origin's commit too, or no landed commit is
   unpushed) is not confirmed as a code bug, and no issue is filed.
@@ -2458,7 +2480,8 @@ The cards are numbered from 1 in the order of their `CARD` lines. A card depends
 When the session ends, its record (`action` suite-plan, `file` null) holds `target`, `accelerators` (the speed-ups
 in the facts, on or off, as they were at its start), `poolAdvice`, `toggles` (`[{setting, value, reason}]`), `cards`
 (`[{n, title, wave, depends, saves, body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read
-goes in `skipped`, with its line in the text and the reason. A block that has no `END CARD`, a bad field or no text
+goes in `skipped`, with its line in the text and the reason. A `TOGGLE` line whose value its setting does not take
+(the values of `suite-plan apply`, below) is not kept as a toggle. A block that has no `END CARD`, a bad field or no text
 is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
 not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null. It
 also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
@@ -2616,6 +2639,17 @@ line keeps the check as `mutation`: for each file, `file`, `seed`, `tried`, `kil
 and `why` when it has no score. With the rule Skip the Test step on, the check does not run, and the skipped test
 line says so. Each mutant adds one run of the test file to the card's Test step, so the rule costs up to 21 runs of
 each changed test file.
+
+With the rule at `build` (`conveyor.sh control rules mutwhen=build`), the same check runs after each build session,
+and after each review fix or test fix session that changed the card, before the session's Done-when check. When a
+file scores under `mutmin`, the session is resumed (the card's warm session, as a fix resumes it, else a new one with
+the brief) and told the check's reason: each mutant its tests did not catch, and to make its tests catch them. Then
+the check runs again, at most 2 resumes for each session. A score still under the minimum does not fail the step. The
+build or fix line keeps the last check as `mutation` and the number of resumes as `mutationResumes`. The rule costs up
+to 3 checks (each up to 21 runs of each changed test file) and 2 more sessions for each session. With the rule at
+`both`, the build and fix sessions get this check and the Test step gets its check too, which fails under the minimum:
+the cost of the two together. With the rule at `off` (`mutwhen=off`), or for a card that changes no test file, no step
+starts a mutation run.
 
 `conveyor.sh mutate <test file>` checks one test file of main now. A path that is not a test file of main (a file
 whose own name has `.test.` or `.spec.` in it, or a file the pack's own `tests.patterns` match) is refused (exit 2), and so is a second check while one runs. One

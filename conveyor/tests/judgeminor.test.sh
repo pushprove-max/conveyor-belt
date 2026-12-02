@@ -414,3 +414,63 @@ t_judgesummaryline() {
   [ "$(jf 7 '.judge | [(.accepted | map(.n) | join(",")), (.outside | map(.n) | join(",")), (.declined | map(.n) | join(",")), .decided, (.failed != null)] | map(tostring) | join(" ")')" = "3,4 1 2 2 true" ] \
     || fail "the judge's line does not hold F3 and F4 accepted, F1 outside, F2 declined, decided 2 and failed: $(jf 7 '.judge | tojson')"
 }
+
+# The judge's lookups of the earlier rulings ask the state database by card and issue (outsideruled(): `ask card`,
+# `ask issue`; judged(): `ask declined`), never for a whole history file: each review read every line of the card
+# records, the retried lines and the declined list, and grew with the history. A stub stdb fails any whole read of
+# the three, so a lookup that still makes one gives the judge an empty list. Two recorded reviews of c7 (issue 7) are
+# judged over recorded history: the lists the judge is given, its rulings and the declined list after are the ones the
+# whole-file readers gave. The history holds lines of the card, of the issue in this repo, of the issue in another
+# repo, of another issue, a line with no repo, a line that is not JSON and a repeat. Bug caught: a lookup that reads a
+# whole file, or that drops or adds a line the whole-file filter kept or left out.
+# shellcheck disable=SC2059 # o and dl are the formats of a review line's judge field and of a declined line
+t_judgelookups() {
+  local c='{"step":"review","time":"2026-01-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"GO","sha":"","reason":""' r n got want x
+  local o='{"outside":[{"n":1,"finding":"[P2] b.txt:%s","place":"outside","reason":"old"}]}' JUDGEWRAP
+  local dl='{"id":"%s","time":"2026-01-01T00:00:00Z","card":"%s","issue":%s,"finding":"[P2] a.txt:%s","by":"judge","why":"old"%s}\n'
+  judging "[$(issue 7 2026-01-01)]"
+  r=$( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && printf '%s' "$REPO" ) && [ -n "$r" ] || fail "the engine's repo name could not be read"
+  printf "%s\n" "$c,\"card\":\"c-old\",\"issue\":7,\"repo\":\"$r\",\"judge\":$(printf "$o" '1 sibling')}" "$c,\"card\":\"c-far\",\"issue\":7,\"repo\":\"other\",\"judge\":$(printf "$o" '2 other repo')}" \
+    "$c,\"card\":\"c8\",\"issue\":8,\"repo\":\"$r\",\"judge\":$(printf "$o" '3 other issue')}" "$c,\"card\":\"c7\",\"issue\":7,\"repo\":\"$r\",\"judge\":$(printf "$o" '4 own card')}" \
+    "$c,\"card\":\"c-again\",\"issue\":7,\"repo\":\"$r\",\"judge\":$(printf "$o" '1 sibling')}" >> "$ST/cards.jsonl"
+  printf "%s\n" "$c,\"card\":\"c-retried\",\"issue\":7,\"repo\":\"$r\",\"judge\":$(printf "$o" '5 retried')}" \
+    "$c,\"card\":\"c-zero\",\"issue\":0,\"repo\":\"$r\",\"judge\":$(printf "$o" '6 no issue')}" 'not json' >> "$ST/retried.jsonl"
+  printf "$dl" d01 c7 7 '1 own earlier' ",\"repo\":\"$r\"" d02 c-old 7 '2 sibling' ",\"repo\":\"$r\"" d03 c-far 7 '3 other repo' ',"repo":"other"' \
+    d04 c8 8 '4 other issue' ",\"repo\":\"$r\"" d05 c7 7 '5 own, no repo' '' d06 c-old2 7 '6 sibling, no repo' '' \
+    d07 c-again 7 '2 sibling' ",\"repo\":\"$r\"" d08 c-zero 0 '7 no issue' ",\"repo\":\"$r\"" > "$T/$CASE/declined"
+  cat "$T/$CASE/declined" >> "$ST/declined.jsonl"
+  printf '%s\n' '[P2] b.txt:1 the pane cuts the note' '[P2] b.txt:2 two cards at once' '[P1] b.txt:3 the sum drops a line' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review1"
+  printf '%s\n' 'F1 OUTSIDE: harm: b.txt:1 again' 'F2 DECLINE: rare case: two cards seldom meet' 'F3 ACCEPT: real. Cost to every card: none' > "$STUB/judge.1"
+  printf '%s\n' '[P2] b.txt:2 two cards at once' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review2"; echo 'F1 DECLINE: rare case: as before' > "$STUB/judge.2"
+  # stub: stdb logs and fails a whole read of the card records, the retried lines or the declined list, but the
+  # declined list's own writer's (declined(): it rewrites the list whole)
+  # shellcheck disable=SC2034 # JUDGEWRAP: judgeone() runs it
+  JUDGEWRAP='eval "wholestdb$(declare -f stdb | tail -n +2 | sed "1s/^/() /")"; stdb() { case "$*:${FUNCNAME[*]}" in "ask lines declined:"*" declined "*) ;; "ask lines cards:"*|"ask lines retried:"*|"ask lines declined:"*)
+    echo "$* (${FUNCNAME[*]})" >> "$STUB/whole"; return 1 ;; esac; wholestdb "$@"; }'
+  # What the whole-file readers gave on this history: the lists the judge is given, then its rulings, by round.
+  want=('# Findings already declined on the cards of this issue
+- [P2] a.txt:1 own earlier (declined: old) [kind: none]
+- [P2] a.txt:2 sibling (declined: old) [kind: none]
+- [P2] a.txt:5 own, no repo (declined: old) [kind: none]' '- [P2] b.txt:2 two cards at once (declined: rare case: two cards seldom meet) [kind: rare case]')
+  x='
+# Findings ruled OUTSIDE on the cards of this issue
+- [P2] b.txt:1 sibling (ruled OUTSIDE: old)
+- [P2] b.txt:4 own card (ruled OUTSIDE: old)
+- [P2] b.txt:5 retried (ruled OUTSIDE: old)
+'
+  want=("${want[0]}
+$x
+"'[[{"n":3,"finding":"[P1] b.txt:3 the sum drops a line","reason":"real"}],[{"n":2,"finding":"[P2] b.txt:2 two cards at once","reason":"rare case: two cards seldom meet"}],[{"n":1,"finding":"[P2] b.txt:1 the pane cuts the note","reason":"b.txt:1 again"}]]'
+    "${want[0]}
+${want[1]}
+$x
+"'[[],[{"n":1,"finding":"[P2] b.txt:2 two cards at once","reason":"rare case: as before"}],[]]')
+  for n in 1 2; do
+    CONVEYOR_NOW=$((1767225600 + n * 60)) judgeone 7 "$STUB/review$n"
+    got=$(sed -n '/^# Findings already declined/,/^$/p;/^# Findings ruled OUTSIDE/,/^$/p' "$STUB/judge-asked"; jf 7 '.judge | [.accepted, .declined, .outside] | map(map({n, finding, reason})) | tojson')
+    [ "$got" = "${want[n - 1]}" ] || fail "round $n: the judge was given other earlier rulings, or ruled otherwise, than with the whole-file readers: $got"
+  done
+  [ ! -s "$STUB/whole" ] || fail "a judge's lookup read a whole history file: $(cat "$STUB/whole")"
+  printf '{"id":"d3abb29932356","time":"2026-01-01T00:01:00Z","card":"c7","issue":7,"finding":"[P2] b.txt:2 two cards at once","by":"judge","why":"rare case: two cards seldom meet","kind":"rare case","repo":"%s"}\n' "$r" >> "$T/$CASE/declined"
+  cmp -s "$ST/declined.jsonl" "$T/$CASE/declined" || fail "the declined list is not the one the whole-file readers left: $(diff "$T/$CASE/declined" "$ST/declined.jsonl")"
+}

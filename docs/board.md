@@ -1150,6 +1150,11 @@ refuses the issue, the line above the Held and Queue columns shows its message. 
 stopped project, a loop that does not run, the weekly-limit guard and the daily dollar limit still stop the pick. In that case the line says
 which one stops it and how to start the picks again.
 
+A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
+follow-up groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
+control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
+beyond **Cards at once**, its row in On the belt shows "beyond the cap: control now" and the card id.
+
 ## Settings for one card
 
 Each card in the Held and Queue columns shows the builder, reviewer and judge that it runs on. So does each card of
@@ -1199,8 +1204,10 @@ the project's full test suite, the `test.full` of the pack (the project's settin
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,
 it runs each failed case alone and judges it. Only an engine case or a case of a node test file runs by itself: a Python
 or other shell test file runs whole, and after a suite that timed out the whole suite runs. A case that passes alone
-goes on the flaky-test record. A case that fails alone each time, with a landed commit as its likely cause, becomes a
-P1 fix card. A case whose every failed run fails for the machine, the network or a missing program is declined, with
+goes on the flaky-test record. A case that fails alone each time, with a landed commit as its likely cause, is
+confirmed. The confirmed cases are grouped by the area of their test file, and each area gets a P1 fix issue for each
+10 of its cases. When the area already has an open issue from an earlier run, all its new cases go to that issue as
+comments, and no new issue is filed for that area. A case whose every failed run fails for the machine, the network or a missing program is declined, with
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes alone, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full

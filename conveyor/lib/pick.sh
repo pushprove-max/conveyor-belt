@@ -544,14 +544,14 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   # before it; with none, the issue starts before these cards, which the loop would otherwise start pick after pick
   # ahead of it. testpick() finds the issue's place in the order it reads itself: adopt() above may have taken pins out of the
   # order since $c was read, and a place from $c would then let a card jump the issue. With the lanes, that issue is the
-  # first one a free lane starts: one no free lane starts holds back no card. The now pick (NOWONLY) takes only the ready issues of now, in queue order.
-  if [ -z "${1:-}" ] && [ -s "${TACARDS:-}" ] && [ -z "${NOWONLY:-}" ]; then
-    if jq -e '.order != []' <<<"$c" >/dev/null; then
+  # first one a free lane starts: one no free lane starts holds back no card. The now pick (NOWONLY) takes only the ready cards with no GitHub issue of now (`control now <card id>`: testpick() given NOWCARDS, ahead of the pins and the queue), then the ready issues of now, in queue order.
+  if [ -z "${1:-}" ] && [ -s "${TACARDS:-}" ] && { [ -z "${NOWONLY:-}" ] || [[ $(nowof "$c") == *'"'* ]]; }; then
+    if [ -z "${NOWONLY:-}" ] && jq -e '.order != []' <<<"$c" >/dev/null; then
       u=$(upnext "$issues" "" | jq -r '.[] | "\(.number) \(.again)"') || return 1
       m=${u%%$'\n'*}; m=${m%% *}
       [ -z "$LANEON" ] || m=$(while read -r m _; do [ -n "$m" ] && [[ $LANETAKE == *" ${ik[$m]:-issue} "* ]] && { echo "$m"; break; }; done <<<"$u")
     fi
-    if n=$(testpick "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
+    if n=$(NOWCARDS=${NOWONLY:+$(nowof "$c")} testpick "$issues" "$m") && [ -n "$n" ]; then echo "$n"; return 0; fi
   fi
   [ -n "${u+x}" ] || u=$(upnext "$issues" "${1:-}" | jq -r --arg w "${NOWONLY:+$c}" '($w | if . == "" then null else fromjson.now end) as $w | .[] | select($w == null or (.number | IN($w[]))) | "\(.number) \(.again)"') || return 1
   # The first issue whose fields for its picked line read as JSON: one that does not is named in the log and skipped,

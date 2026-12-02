@@ -22,7 +22,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 t_spparse() {
   local d=$T/$CASE out rec='{"accelerators": {"testTmpfs": {"on": false}, "test.cache": {"on": false}}}'
   mkdir -p "$d" || fail "no case folder"
-  printf '%s\n' 'Plan below.' '- TOGGLE: `testTmpfs` | on | the suite writes to disk' 'TOGGLE: test.cache | on |' 'TOGGLE: nope | on | no such' \
+  printf '%s\n' 'Plan below.' '- TOGGLE: `testTmpfs` | auto | the suite writes to disk' 'TOGGLE: test.cache | on |' 'TOGGLE: nope | on | no such' \
     'TOGGLE: testTmpfs | off | a second' 'WAVE: 1' \
     'CARD: Share one fixture' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 120 s' '' 'Make the fixture once.' '' '## Done when' '- x' '' 'END CARD' \
     '**CARD: Pool the runner**' 'WAVE: 2' 'DEPENDS: 1' 'SAVES: 60.5' 'Pool it.' '## Done when' '- pooled' 'END CARD' \
@@ -34,7 +34,7 @@ t_spparse() {
     'CARD: No Done when' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 5' 'v' '```' '## Done when' '- fenced' '```' 'END CARD' \
     'CARD: Needs no Done when' 'WAVE: 2' 'DEPENDS: 8' 'SAVES: 5' 'u' '## Done when' '- u' 'END CARD' > "$d/plan.txt"
   out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/plan.txt" "$rec")
-  [ "$out" = '{"toggles":[{"setting":"testTmpfs","value":"on","reason":"the suite writes to disk"}],"cards":[{"n":1,"title":"Share one fixture","wave":1,"depends":[],"saves":120,"body":"Make the fixture once.\n\n## Done when\n- x"},{"n":2,"title":"Pool the runner","wave":2,"depends":[1],"saves":60.5,"body":"Pool it.\n## Done when\n- pooled"}],"skipped":[{"line":3,"why":"TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>"},{"line":4,"why":"TOGGLE names nope, no accelerator of the facts"},{"line":5,"why":"a second TOGGLE of testTmpfs"},{"line":6,"why":"WAVE is outside a CARD block"},{"line":27,"why":"CARD 3: WAVE is not a whole number from 1"},{"line":32,"why":"CARD 4 depends on 3: no card of an earlier wave"},{"line":38,"why":"CARD 5 depends on 1: no card of an earlier wave"},{"line":44,"why":"CARD 6 has no text"},{"line":49,"why":"CARD 7 has no END CARD line"},{"line":54,"why":"CARD 8 has no ## Done when section with an item"},{"line":64,"why":"CARD 9 depends on 8: no card of an earlier wave"}]}' ] \
+  [ "$out" = '{"toggles":[{"setting":"testTmpfs","value":"auto","reason":"the suite writes to disk"}],"cards":[{"n":1,"title":"Share one fixture","wave":1,"depends":[],"saves":120,"body":"Make the fixture once.\n\n## Done when\n- x"},{"n":2,"title":"Pool the runner","wave":2,"depends":[1],"saves":60.5,"body":"Pool it.\n## Done when\n- pooled"}],"skipped":[{"line":3,"why":"TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>"},{"line":4,"why":"TOGGLE names nope, no accelerator of the facts"},{"line":5,"why":"a second TOGGLE of testTmpfs"},{"line":6,"why":"WAVE is outside a CARD block"},{"line":27,"why":"CARD 3: WAVE is not a whole number from 1"},{"line":32,"why":"CARD 4 depends on 3: no card of an earlier wave"},{"line":38,"why":"CARD 5 depends on 1: no card of an earlier wave"},{"line":44,"why":"CARD 6 has no text"},{"line":49,"why":"CARD 7 has no END CARD line"},{"line":54,"why":"CARD 8 has no ## Done when section with an item"},{"line":64,"why":"CARD 9 depends on 8: no card of an earlier wave"}]}' ] \
     || fail "the plan of $d/plan.txt is not its two cards in waves and its one toggle, with each other line named in skipped (card 8's Done when is only in a fenced block, which gh_write() refuses to file): $out"
   # Odd data: an empty text is an empty plan; a record with no accelerators keeps no toggle.
   : > "$d/empty.txt"
@@ -42,6 +42,15 @@ t_spparse() {
   out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/plan.txt" '{}' | jq -c '[.toggles, (.skipped[0:2] | map(.why))]')
   [ "$out" = '[[],["TOGGLE names testTmpfs, no accelerator of the facts","TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>"]]' ] \
     || fail "a record with no accelerators kept a toggle of $d/plan.txt: $out"
+  # Bug caught: a TOGGLE kept with a value its setting does not take (testTmpfs on, which testtmpfs() refuses, so a
+  # plan that follows it runs no tests); a refused one blocks the next TOGGLE of its setting, which is kept.
+  rec='{"accelerators": {"testTmpfs": {}, "test.cache": {}, "test.shellAccel": {}, "test.poolCommand": {}, "suiteAtOnce": {}, "other": {}}}'
+  printf '%s\n' 'TOGGLE: testTmpfs | on | the files write to disk' 'TOGGLE: testTmpfs | false | the disk is fast' 'TOGGLE: test.cache | on | x' \
+    'TOGGLE: test.cache | manifest | x' 'TOGGLE: test.shellAccel | yes | x' 'TOGGLE: suiteAtOnce | 0 | x' 'TOGGLE: suiteAtOnce | 1000 | x' \
+    'TOGGLE: suiteAtOnce | 6 | x' 'TOGGLE: other | on | x' 'TOGGLE: test.poolCommand | node pool.js | x' 'TOGGLE: testTmpfs | /tmp/t | x' > "$d/values.txt"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/values.txt" "$rec" | jq -c '[(.toggles | map("\(.setting)=\(.value)")), (.skipped | map("\(.line) \(.why)"))]')
+  [ "$out" = '[["testTmpfs=false","test.cache=manifest","suiteAtOnce=6","test.poolCommand=node pool.js"],["1 TOGGLE sets testTmpfs to \"on\": it must be auto, false or the path of a folder from /","3 TOGGLE sets test.cache to \"on\": it must be manifest or off","5 TOGGLE sets test.shellAccel to \"yes\": it must be true or false","6 TOGGLE sets suiteAtOnce to \"0\": it must be a whole number from 1 to 999","7 TOGGLE sets suiteAtOnce to \"1000\": it must be a whole number from 1 to 999","9 TOGGLE sets other to \"on\": the engine sets no such setting","11 a second TOGGLE of testTmpfs"]]' ] \
+    || fail "the plan of $d/values.txt with record $rec kept a toggle whose value its setting does not take, or refused one it takes: $out"
   # Bug caught: a card with two Done-when headings, each with a bullet, was skipped as having no Done-when section,
   # which drops issueform()'s reason and tells the owner to add a section that is there.
   printf '%s\n' 'CARD: Two' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 5' 't' '## Done when' '- a' '## Done when' '- b' 'END CARD' > "$d/two.txt"
@@ -52,8 +61,8 @@ t_spparse() {
 
 # Bugs caught: the built-in worker pool toggle of the facts (the record's poolAdvice.toggle, tools/suiteaudit.py) lost
 # when the session's text leaves it out, so the plan has no toggle to switch it on; a second test.poolCommand toggle
-# kept beside the session's own; a toggle of another shape (a field with a |, no reason) or of a setting that is no
-# accelerator of the record kept. Read as tarun() reads a session's text at its end (spparse()).
+# kept beside the session's own; a toggle of another shape (a field with a |, no reason), of a setting that is no
+# accelerator of the record or of a value its setting does not take (sptakes()) kept. Read as tarun() reads a session's text at its end (spparse()).
 t_spadvice() {
   local d=$T/$CASE out rec bad
   mkdir -p "$d" || fail "no case folder"
@@ -66,7 +75,8 @@ t_spadvice() {
     || fail "the plan of $d/none.txt with record $rec does not keep the facts' pool toggle: $out"
   out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/own.txt" "$rec" | jq -c '[.toggles[].value]')
   [ "$out" = '["python3 /x/conveyor_pytest_worker.py -q"]' ] || fail "the plan of $d/own.txt with record $rec is not the session's one pool toggle: $out"
-  for bad in '.poolAdvice.toggle.value = "a | b"' 'del(.poolAdvice.toggle.reason)' '.poolAdvice.toggle = "x"' '.accelerators = {}' 'del(.poolAdvice)'; do
+  for bad in '.poolAdvice.toggle.value = "a | b"' 'del(.poolAdvice.toggle.reason)' '.poolAdvice.toggle = "x"' '.accelerators = {}' 'del(.poolAdvice)' \
+    '.accelerators["test.cache"] = {} | .poolAdvice.toggle.setting = "test.cache"'; do
     out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/none.txt" "$(jq -c "$bad" <<<"$rec")" | jq -c .toggles)
     [ "$out" = '[]' ] || fail "the plan of $d/none.txt with the record changed by $bad kept a toggle: $out"
   done
@@ -99,13 +109,13 @@ t_spsession() {
   out=$(loop testaction suite-plan --target 0 2>&1); [ $? = 2 ] && grep -q 'not "0"' <<<"$out" || fail "testaction suite-plan --target 0 was not refused: $out"
   out=$(loop testaction suite-plan --target 2>&1); [ $? = 2 ] && grep -q 'usage: conveyor.sh testaction suite-plan' <<<"$out" || fail "testaction suite-plan --target with no minutes was not refused: $out"
   [ ! -d "$ST/testactions" ] || fail "a refused suite plan made a record: $(ls "$ST/testactions")"
-  printf '%s\n' 'TOGGLE: testTmpfs | on | the files write to disk' 'CARD: Share one fixture' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 30' 'Make it once.' '## Done when' '- once' 'END CARD' \
+  printf '%s\n' 'TOGGLE: testTmpfs | auto | the files write to disk' 'CARD: Share one fixture' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 30' 'Make it once.' '## Done when' '- once' 'END CARD' \
     'CARD: Pool the runner' 'WAVE: 2' 'DEPENDS: 1' 'SAVES: 10' 'Pool it.' '## Done when' '- pooled' 'END CARD' > "$STUB/ta-last"
   : > "$STUB/ta-go"
   id=$(loop testaction suite-plan --target 7 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "testaction suite-plan --target 7 did not start: $id"
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the suite plan $id did not end done"
   [ "$(tarec "$id" '[.action, .file, .target, .model, (.accelerators | has("testTmpfs")), .toggles[0], ([.cards[] | [.n, .wave, .depends]]), .skipped] | tojson')" \
-    = '["suite-plan",null,7,"m-tests",true,{"setting":"testTmpfs","value":"on","reason":"the files write to disk"},[[1,1,[]],[2,2,[1]]],[]]' ] \
+    = '["suite-plan",null,7,"m-tests",true,{"setting":"testTmpfs","value":"auto","reason":"the files write to disk"},[[1,1,[]],[2,2,[1]]],[]]' ] \
     || fail "the record of the suite plan does not hold its target, accelerators, toggle and cards in waves: $(cat "$ST/testactions/$id.json")"
   f=$ST/testactions/$id.facts
   # Bug caught: the facts' built-in worker toggle (poolAdvice.toggle) not in the finished plan when the session's text

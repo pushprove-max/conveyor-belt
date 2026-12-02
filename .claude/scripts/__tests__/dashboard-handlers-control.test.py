@@ -22,6 +22,7 @@ from dashboard_handlers import HM, OM, F, U, act, calls, ds, fresh_control
 # (serena=<roles>|off) was refused. Bug: antigravity as the builder, reviewer, judge or Tests seat was refused.
 # #1789: the setup's save of every rule it asks, over 40, was refused. A card id in the pinned order was refused, so the
 # Board could not move or unpin it; the Undo of a pin change sends the pins it was worked out from (order --was).
+# Bug: Start now on a card with no GitHub issue (now <card id>, as `conveyor.sh control now` takes it) was refused.
 ACTIONS = (
     'rules P1=off followups=on area:infra=on', 'rules P3=off', 'rules P3=on', 'rules team/billing=off', 'rules visible=off',
     'rules visible=on', 'rules lint=off', 'rules lint=on', 'rules split=shadow', 'rules split=on', 'rules pick=shadow',
@@ -33,6 +34,7 @@ ACTIONS = (
     'judge always security data', 'judge always', 'judge rare P2 P3', 'judge rare none', 'rules serena=build,fix,testfix',
     'rules serena=review', 'rules serena=off', 'account second', 'account default', 'account', 'review-account first',
     'review-account', 'dep-guard off', 'dep-guard on', 'push-check off', 'push-check on', 'push-check default', 'force 12', 'now 12',
+    'now c20261115T120000-sample-0', 'now c20261115T120000-sample-12',
     'land-as pr', 'land-as main', 'land-as default', 'pr-merge idle', 'pr-merge release', 'pr-merge button', 'pr-merge default',
     'onboarded build review-account dep-guard', 'onboarded ' + ' '.join(f'r{i}' for i in range(1, 61)),
     'pause', 'resume', 'stop', 'cap 3', 'cap 9', 'cap 100', 'cap off', 'guard 90', 'guard off', 'atonce 3', 'atonce 999',
@@ -67,7 +69,9 @@ BAD = (
     act('judge', 'rare', 'p3'), act('judge', 'rare', 'none', 'P3'), act('judge', 'rare', 'P3;id'), act('judge', 'claude', 'm', 'bogus'),
     act('account', 'a', 'b'), act('account', 'a;id'), act('account', '-x'), act('review-account', ''), act('dep-guard'),
     act('dep-guard', 'maybe'), act('dep-guard', 'on', 'off'), act('push-check'), act('push-check', 'maybe'), act('push-check', 'on', 'off'),
-    act('force'), act('force', 'x'), act('force', '12', '13'), act('force', '12;id'), act('now'), act('now', 'x'), act('now', '012'), act('now', '12', '13'), act('now', '12;id'), act('land-as'), act('land-as', 'branch'),
+    act('force'), act('force', 'x'), act('force', '12', '13'), act('force', '12;id'), act('now'), act('now', 'x'), act('now', '012'), act('now', '12', '13'), act('now', '12;id'),
+    act('now', 'c20261115T120000-sample-0;id'), act('now', 'c20261115T120000-'), act('now', 'c20261115T120000-sample-0', 'c20261115T120000-sample-1'),
+    act('now', '12', 'c20261115T120000-sample-0'), act('force', 'c20261115T120000-sample-0'), act('land-as'), act('land-as', 'branch'),
     act('land-as', 'main', 'pr'), act('pr-merge'), act('pr-merge', 'never'), act('pr-merge', 'idle', 'button'), act('onboarded'),
     act('onboarded', 'Build'), act('onboarded', 'build;id'), act('onboarded', '-x'), act('onboarded', *(f'r{i}' for i in range(1, 102))),
     act('approve'), act('approve', '12', 'a', 'b'), act('retry', 'x'), act('retry', '12', '13'), act('retry', 'x', '--fresh'),

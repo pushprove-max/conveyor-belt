@@ -266,7 +266,8 @@ cards() {
 # checkout's loop lock; asking takes that lock for an instant); commit (the Conveyor commit that loop started on, as
 # its loop.json names it; null with no loop, or one that names none); newest (the time of the last line in the records);
 # blocked (card, issue, reason, since; reviewRetried: true on a card that came after review-retry gave its issue back) and, apart from those, waiting: the cards blocked for the owner's yes to a visible
-# change or a lint policy change; stuck (card, issue, step: the last one recorded or begun, since): every open card with neither a new line
+# change or a lint policy change; asks (card, issue, question, since: when it asked): every open card whose last line is
+# the decision step its build session asked the owner (askowner(), lib/decision.sh), as the snapshot's needsYou.asks; stuck (card, issue, step: the last one recorded or begun, since): every open card with neither a new line
 # nor, from the step it is running, any output (its live record's `last`, which a card waiting at its claim brings up
 # to date each poll, and a session its `progress`: a file or commit of its worktree, watch(); a test run's, its start and
 # its cases beginning or ending; in its test step, its .test file and the run again of its failed tests on main,
@@ -467,7 +468,7 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # is that view's bash form, which CONVEYOR_PY_VERIFY=1 holds it against.
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
-    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
+    elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "decision" then {decision: (.decision | if type == "object" then {question} else null end)} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}
     else {} end'
 # Who gave a blocked card back is kept as its line's retriedBy (retry(), lib/issues.sh): `conveyor.sh retry` sets it
 # (commands/retry.sh), review-retry for the standing review-retry's (needsretry(), lib/needsask.sh, and the Foreman's
@@ -722,6 +723,7 @@ health() {
     {time: ($now | todate), repo: $repo, loop: $loop, room: $room, machine: $machine, cores: $cores, commit: $commit, state: $state, reason: (if $why == "" then null else $why end),
        guard: {at: $ctl.guard, reading: $r.pct, readAt: $r.time, missing: ($ctl.guard != null and $r == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
        blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) | not))), waiting: ($b | map(select(.reason | startswith($yes) or startswith($lintyes)))),
+       asks: [$c[] | select(.end == null and .last.step == "decision" and (.last.decision | type) == "object") | {card, issue, question: .last.decision.question, since: .last.time}],
        stuck: ($c | map(select(.end == null) | . + {since: ([.last.time, .out // ""] | max)}
            # A session (build, fix, rebase) that says nothing is listed after SESSION_STUCK, when that is sooner, and only
            # while it uses no CPU either: its live record of the step ($sl) has cpuAt, its last CPU use the watch of the

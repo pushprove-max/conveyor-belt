@@ -34,7 +34,7 @@ def line(step, result="ok", **kw):
 
 # One whole line of each record kind check.jq checks, each with the fields that kind carries.
 GOOD = [
-    line("picked", repo="r", lane=2, cardKind="issue", entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
+    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
          beyond="control now", pick={
              "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "trial": False, "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
@@ -61,6 +61,8 @@ GOOD = [
                                  "slices": [{"title": "t", "dependsOn": [], "doneWhen": [], "files": ["a"]}]}),
     line("amend", amend={"card": None, "entry": "e", "old": ["a"], "new": ["b"]}),
     line("decision", decision={"question": "q", "options": ["a", "b"]}),
+    line("build", mutationResumes=2, mutation=[{"file": "a", "seed": 1, "tried": 3, "killed": 2, "noresult": 0, "score": 66,
+                                                "survived": [{"source": "s", "line": 3, "kind": "k", "before": "b", "after": "c"}]}]),
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"]}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn"),
@@ -117,7 +119,11 @@ def fixtures():
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
                     json.dumps(line("picked", newField=1)), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
                     json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
-                    json.dumps(line("picked", lane=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]})]
+                    json.dumps(line("picked", lane=1.5)),
+                    # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
+                    json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
+                    json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+                    json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
 
 
 class Folder(unittest.TestCase):
@@ -192,6 +198,10 @@ class Check(Folder):
         self.assertEqual(out.splitlines(), jq, f"state.py check of {len(texts)} fixture lines: {err}")
         refused = {int(x.split("\t")[0]) for x in jq}
         self.assertFalse(refused & set(range(1, len(GOOD) + 1)), f"check.jq refused a GOOD fixture line: {jq[:3]}")
+        # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
+        # agreement alone passes when both checks take them, so each must be refused (bug: a lockSec off a picked line).
+        lock = set(range(len(texts) - 2, len(texts) + 1))
+        self.assertEqual(lock - refused, set(), f"check.jq took a bad lockSec fixture line: {[texts[i - 1] for i in sorted(lock - refused)]}")
         self.assertEqual({x.split("\t")[2] for x in jq}, {"unknown", "bad"})
         self.assertEqual(rc, 1)
 
@@ -215,6 +225,22 @@ class Check(Folder):
         jq = subprocess.run(["jq", "-Rrn", "-f", os.path.join(CONVEYOR, "jq", "check.jq")], input="".join(t + "\n" for t in texts),
                             capture_output=True, text=True, check=True).stdout
         self.assertEqual(jq, "1\tstep\tbad\n2\tstep\tunknown\n", f"check.jq of {texts}")
+
+
+class Declined(Folder):
+    def test_answers_a_cards_declines_alone_on_issue_0_and_refuses_a_bad_ask(self):
+        """`ask declined` on a card with no issue (0): the card's lines alone, not those of the other no-issue cards of
+        the repo (issue 0 is no issue to share). A missing list is no line; an issue that is not a number, or a
+        missing argument, is refused, named. Bug caught: the issue part matched issue 0, and a no-issue card's judge
+        was given every no-issue card's declines."""
+        self.assertEqual(self.call("ask", "declined", "c1", "0", "r"), (0, "", ""))
+        mine, other = json.dumps({"card": "c1", "issue": 0, "repo": "r"}), json.dumps({"card": "c2", "issue": 0, "repo": "r"})
+        self.assertEqual(self.call("append", "declined", data=f"{other}\n{mine}\nnot json\n".encode())[0], 0)
+        self.assertEqual(self.call("ask", "declined", "c1", "0", "r"), (0, mine + "\n", ""))
+        for bad in (("c1", "x", "r"), ("c1", "-1", "r"), ("c1", "0")):
+            rc, _, err = self.call("ask", "declined", *bad)
+            self.assertEqual(rc, 2, f"ask declined {bad}")
+            self.assertIn(" ".join(bad), err, f"ask declined {bad}")
 
 
 class Daemon(Folder):

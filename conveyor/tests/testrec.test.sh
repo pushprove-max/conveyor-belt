@@ -220,6 +220,23 @@ t_testrecreusedwhy() {
   e=$(refused "$l"); [ -z "$e" ] || fail "$e"
 }
 
+# The test line of a card that reuses its pass and then runs its mutation check (cardtest(), lib/cardland.sh: the
+# step's wait ended at 3 seconds by stepwait() before the check; mutstep() then adds the check's 12 seconds of slot
+# waits to sec and TEST_STEPWAIT; cardlanding() writes reusedrec() | mutmark). mutgate() is a stand-in that grows
+# TEST_SLOTS and bash's clock by 12 seconds. Bug it catches: reusedrec() wrote no slotWait, so the Pipeline chart
+# (jq/rows.jq) counted the check's waits for a slot as running time.
+t_testrecreusedwait() {
+  local w=$T/$CASE/wt l e
+  setup '[]'; git -C "$R" worktree add -q --detach "$w" && echo '{"issue": 7}' > "$w.ready" || fail "the worktree"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'mutgate() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 12)); SECONDS=$((SECONDS + 12)); return 0; }
+    sec=5 TEST_SLOTS=10 TEST_STEPWAIT=3; mutstep '"'$w'"' && reusedrec '"'$w'"' "$sec" | mutmark'
+  l=$(sed -n '$p' "$T/$CASE/run.out" | jq -c '{card: "c1", issue: 7, step: "test", result: "pass", reason: "", sha: "", time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}} + .')
+  jq -e '.reused == true and .slotWait == 15 and .sec >= 17' <<<"$l" > /dev/null \
+    || fail "a reused pass whose step waited 3 seconds and whose mutation check waited 12 more for a slot: its line does not say slotWait 15 within its sec: $l ($(cat "$T/$CASE/run.out"))"
+  e=$(refused "$l"); [ -z "$e" ] || fail "$e"
+}
+
 # What a reused pass names of a file passed before the run that passed last (keptadd(), through the real tests()):
 # a.txt's change runs a.test.sh and b.test.sh (per file, setup's file-cmd); b.test.sh fails once, so tests()'s run
 # again runs it alone. Then tests() runs again on the same change and HEAD, as the Test step after the run before the

@@ -54,7 +54,7 @@ class Rules(Shape):
     pushbatchwhen: float | str = ABSENT
     pushbatchtests: Literal["linked", "all"] = ABSENT
     teststep: Literal["on", "solo"] = ABSENT
-    mutwhen: Literal["off", "test"] = ABSENT
+    mutwhen: Literal["off", "test", "build", "both"] = ABSENT
     mutmin: float = ABSENT
     serena: list[Literal["build", "fix", "testfix", "review", "judge"]] = ABSENT
 
@@ -150,7 +150,7 @@ class ControlRecord(Shape):
     guard: float | None = ABSENT
     held: list[float] = ABSENT
     order: list[float | str] = ABSENT
-    now: list[float] = ABSENT
+    now: list[float | str] = ABSENT
     nowAsked: float | None = ABSENT
     nowAt: dict[str, float] | None = ABSENT
     rules: Rules = ABSENT
