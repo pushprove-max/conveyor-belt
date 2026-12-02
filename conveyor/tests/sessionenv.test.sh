@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: what each Claude session a card starts is launched with: the tools a builder is not given, and no
-# auto memory in any session; --exclude-dynamic-system-prompt-sections when the installed Claude Code has it.
+# auto memory in any session; --exclude-dynamic-system-prompt-sections and the other headless flags when the installed
+# Claude Code has them; a build's --max-budget-usd, the card's dollars left.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/warmfix.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # usdline, usdcard, usdsession: a card's priced step lines and its session
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -143,7 +145,7 @@ dynlaunch() { # <the help text> [the CONVEYOR_CLAUDEDYN the engine shell starts 
 cat > /dev/null
 [ "$1" != --help ] || { echo help >> "$STUB/calls"; cat "$STUB/help"; exit 0; }
 echo "$*" >> "$STUB/calls"
-for f in --exclude-dynamic-system-prompt-sections --disable-slash-commands --no-chrome --permission-prompts; do
+for f in --exclude-dynamic-system-prompt-sections --disable-slash-commands --no-chrome --permission-prompts --max-budget-usd; do
   [[ " $* " != *" $f "* ]] || grep -q -- "$f " "$STUB/help" || { echo "error: unknown option '$f'" >&2; exit 1; }
 done
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
@@ -153,6 +155,8 @@ EOF
     export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards
     . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
     w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && echo two >> "$w/a.txt" && git -C "$w" add a.txt || exit 1
+    # shellcheck disable=SC2034 # read by builder(), lib/session.sh
+    USDLEFT=3.25 # the card's dollars left, as usdstop() (lib/records.sh) keeps them, for every launcher: only the build may pass them on
     claudereview "$w" brief instructions m medium
     CALLSEAT='{"agent":"claude","model":"m","effort":"low"}' judgecall "$w" judge "F1 a finding"
     mkdir -p "$CARDS/ta" "$TESTACTS" && tarun '{"id": "ta1", "cli": "claude", "model": "m", "effort": "low", "action": "explain"}' "$CARDS/ta" question
@@ -186,9 +190,10 @@ t_sessiondynold() {
 # Bugs it catches: a build, Claude review, Claude judge, Claude test action or askmodel() ran headless without
 # --disable-slash-commands and --no-chrome on a Claude Code that lists them; a Claude review or judge got no
 # --permission-prompts none beside --permission-mode default, or another session got it; or a stale kept answer (here
-# a CONVEYOR_CLAUDEHEADLESS of two digits, with CONVEYOR_CLAUDEDYN kept) did not read the help again.
+# a CONVEYOR_CLAUDEHEADLESS of two digits, with CONVEYOR_CLAUDEDYN kept) did not read the help again; or the build
+# was not given --max-budget-usd with the card's dollars left on a Claude Code that lists it, or another session was.
 t_sessionheadless() {
-  dynlaunch $'Options:\n  --disable-slash-commands  Disable all skills\n  --no-chrome  Disable Chrome\n  --permission-prompts <mode>  How to ask' 0 11
+  dynlaunch $'Options:\n  --disable-slash-commands  Disable all skills\n  --no-chrome  Disable Chrome\n  --permission-prompts <mode>  How to ask\n  --max-budget-usd <amount>  Stop at' 0 11
   [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 5 ] \
     || fail "dynlaunch with CONVEYOR_CLAUDEHEADLESS=11: the help was not read once or the 5 sessions (review, judge, test action, askmodel, build) did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
   [ "$(grep -c -- ' --disable-slash-commands\( \|$\)' "$STUB/calls")" = 5 ] && [ "$(grep -c -- ' --no-chrome\( \|$\)' "$STUB/calls")" = 5 ] \
@@ -196,16 +201,92 @@ t_sessionheadless() {
   [ "$(grep -c -- '--permission-prompts' "$STUB/calls")" = 2 ] && [ "$(grep -c -- '--permission-mode default --permission-prompts none ' "$STUB/calls")" = 2 ] \
     && sed -n 2,3p "$STUB/calls" | grep -q -- '--permission-prompts none' \
     || fail "with a claude whose --help lists --permission-prompts, the review and the judge (sessions 1 and 2) alone were not given --permission-prompts none after --permission-mode default: $(cat "$STUB/calls")"
+  [ "$(grep -c -- '--max-budget-usd' "$STUB/calls")" = 1 ] && tail -n 1 "$STUB/calls" | grep -q -- ' --max-budget-usd 3.25\( \|$\)' \
+    || fail "with a claude whose --help lists --max-budget-usd and USDLEFT 3.25, the build (the last session) alone was not given --max-budget-usd 3.25: $(cat "$STUB/calls")"
 }
 
 # Bug it catches: an older Claude Code, whose --help lists only longer flags that start with these names, was given
-# --disable-slash-commands, --no-chrome or --permission-prompts, and each session failed on an unknown option.
+# --disable-slash-commands, --no-chrome, --permission-prompts or (a build with card dollars left) --max-budget-usd,
+# and each session failed on an unknown option.
 t_sessionheadlessold() {
-  dynlaunch $'Options:\n  --disable-slash-commands-all  Another\n  --no-chromes  Another\n  --permission-prompts-all  Another' 0 ''
+  dynlaunch $'Options:\n  --disable-slash-commands-all  Another\n  --no-chromes  Another\n  --permission-prompts-all  Another\n  --max-budget-usd-all  Another' 0 ''
   [ "$(grep -cx help "$STUB/calls" 2>/dev/null)" = 1 ] && [ "$(grep -cvx help "$STUB/calls")" = 5 ] \
     || fail "with a claude whose --help lacks the flags, the help was not read once or the 5 sessions did not all start: $(cat "$STUB/calls" 2>&1) $(cat "$T/$CASE/out")"
-  ! grep -q -- '--disable-slash-commands \|--no-chrome \|--permission-prompts ' "$STUB/calls" && ! grep -q 'unknown option' "$T/$CASE/out" \
+  ! grep -q -- '--disable-slash-commands \|--no-chrome \|--permission-prompts \|--max-budget-usd ' "$STUB/calls" && ! grep -q 'unknown option' "$T/$CASE/out" \
     || fail "with a claude whose --help lacks the flags, a session was given one: $(cat "$STUB/calls") $(cat "$T/$CASE/out")"
+}
+
+# The --max-budget-usd of a build: card c7-7 of #7 runs its build through session() as card() starts it (usdstop(),
+# lib/records.sh, then builder()), on a claude that takes the flag (CONVEYOR_CLAUDEHEADLESS's fourth digit), under the
+# rules given and with the step lines the case wrote; the shared stub keeps the session's arguments in $STUB/sessions.
+# Prints the flag's value, or nothing when the build was not given it; fails when no session started.
+budgetbuild() { # <control rules ...>
+  loop control rules "$@" >/dev/null || fail "the rules $* could not be set"
+  CONVEYOR_CLAUDEHEADLESS=0001 usdsession 7 c7-7 build
+  [ "$(grep -c . "$STUB/sessions" 2>/dev/null)" = 1 ] || fail "under $*, the build of c7-7 did not start one session: $(cat "$T/$CASE/run.out" 2>&1)"
+  sed -n 's/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions"
+}
+
+# Bugs it catches: a build with cardusd on and no spend yet was given no cap, or not the whole limit; or the steps of
+# another card of the same issue ($9 here) were taken from the card's dollars left.
+t_budgetfull() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-8 7 build 9
+  b=$(budgetbuild cardusd=5 issueusd=off) || exit 1
+  [ "$b" = 5 ] || fail "cardusd 5, c7-7 spent nothing (c7-8 of #7 spent \$9): the build got --max-budget-usd '$b', not 5: $(cat "$STUB/sessions")"
+}
+
+# Bug it catches: the card's dollars left were not the limit less the sum of all its recorded steps (here two).
+t_budgetleft() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1.5; usdline c7-7 7 review 0.25
+  b=$(budgetbuild cardusd=5 issueusd=off) || exit 1
+  [ "$b" = 3.25 ] || fail "cardusd 5, c7-7 spent \$1.50 + \$0.25: the build got --max-budget-usd '$b', not 3.25: $(cat "$STUB/sessions")"
+}
+
+# Bug it catches: a card a few cents under its limit gave its build a cap too small to start a session (USDLEFTMIN).
+t_budgetfloor() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 4.8
+  b=$(budgetbuild cardusd=5 issueusd=off) || exit 1
+  [ "$b" = 0.5 ] || fail "cardusd 5, c7-7 spent \$4.80: the build got --max-budget-usd '$b', not the floor 0.5: $(cat "$STUB/sessions")"
+}
+
+# Bug it catches: an issue the owner raised the limit of (usdraise, `retry <issue> --usd`) had its build capped at the
+# project rule cardusd (on here, at $10) in place of the raise.
+t_budgetraise() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1
+  jq -c '.usdraise = {"7": 4}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" || fail "the raise could not be written"
+  b=$(budgetbuild cardusd=10 issueusd=off) || exit 1
+  [ "$b" = 3 ] || fail "cardusd 10, #7 raised to \$4, c7-7 spent \$1: the build got --max-budget-usd '$b', not 3: $(cat "$STUB/sessions")"
+}
+
+# Bug it catches: a card one of whose steps has no price (its total not known) gave its build the whole limit, as if the
+# steps that have a price ($4 here) had spent nothing.
+t_budgetunpriced() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 4; USDMODEL=no-such-model usdline c7-7 7 review 1
+  b=$(budgetbuild cardusd=5 issueusd=off) || exit 1
+  [ "$b" = 1 ] || fail "cardusd 5, c7-7 spent \$4 priced and a review with no price: the build got --max-budget-usd '$b', not 1: $(cat "$STUB/sessions")"
+}
+
+# Bug it catches: a build try after one the model API refused got the cap the first try had, so it could spend again
+# what the refused try spent ($2 here). Through session() and apitries(), as a card's build step runs its tries.
+t_budgetretry() {
+  local s; setup '[]'; usdcard 7 c7-7; tune '.tunables.apiPause = 0.02 | .prices = {m: {input: 0, output: 20, cacheRead: 0}}'
+  # stub: the first try is refused after 100000 output tokens of model m ($2), with no session id, so the next try starts from nothing.
+  cat > "$STUB/build" <<'EOT'
+echo x >> "$STUB/calls"
+[ "$(wc -l < "$STUB/calls")" != 1 ] || { echo '{"type":"result","is_error":true,"result":"Failed to authenticate. API Error: 403 Attention Required! | Cloudflare","usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":100000}}'; exit 1; }
+echo two >> a.txt
+EOT
+  loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  CONVEYOR_CLAUDEHEADLESS=0001 usdsession 7 c7-7 build
+  s=$(sed -n 's/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions" 2>/dev/null | paste -sd ' ')
+  [ "$s" = '5 3' ] || fail "cardusd 5, a first try refused after \$2: the two tries got --max-budget-usd '$s', not '5 3': $(cat "$STUB/sessions" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a build with cardusd off (an issue limit alone on) was given a cap.
+t_budgetoff() {
+  local b; setup '[]'; usdcard 7 c7-7; usdline c7-7 7 build 1
+  b=$(budgetbuild cardusd=off issueusd=8) || exit 1
+  [ -z "$b" ] || fail "cardusd off, issueusd 8: the build got --max-budget-usd '$b', not none: $(cat "$STUB/sessions")"
 }
 
 # Bug it catches: a build step whose first try the model API refused read claude --help again for its second try, as

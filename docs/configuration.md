@@ -613,9 +613,14 @@ issue has no issue limit.
 
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
-spent $12 of $10`. A step that runs is never ended, so a card can pass a limit by one step. To let the card go on,
+spent $12 of $10`. Conveyor does not end a step that runs, so a card can pass a limit by one step. A Claude Code
+build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd`: Conveyor gives it the dollars
+the card has left under `cardusd`, or under the raised limit of its issue, never less than 50 cents, and Claude Code
+stops the session at that amount. When the model API refuses a try and Conveyor tries again, the next try gets that
+amount less what the refused tries spent. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
-not known and the limits are not checked: the session starts, and the log of the loop says so.
+not known and the limits are not checked: the session starts, and the log of the loop says so. The dollars a Claude Code
+session gets then count only the steps that have a price.
 
 To let one issue go on without a change to the limits of the other cards, run `conveyor.sh retry <issue> --usd
 <dollars>`. The value is a whole number of dollars from 1 to 100000. For that issue, it replaces both `cardusd` and
