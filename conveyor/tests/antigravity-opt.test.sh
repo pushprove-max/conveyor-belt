@@ -369,14 +369,17 @@ EOF
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   # sec: the start judgecall() sets before it calls agyjudge().
   fx_in 'j() { cp "$STUB/answer$1" "$STUB/agy-answer" && sec=$SECONDS CALLSTEP=$2 agyjudge "$FXWT" instructions findings gem-1 ""; echo "rc=$rc"; cat "$FXWT.judge"; }
-    j 1 review; j 2 review; j 3 review; j 2 heals'
+    j 1 review; j 2 review; j 3 review; j 2 replay; j 2 sort; j 2 fix; j 2 build'
+  # The steps after review are each caller's CALLSTEP: replay (lib/replay.sh), sort (lib/heals.sh), fix (lib/claim.sh)
+  # and build (lib/speedproof.sh). replay reads the judge's form; sort, fix and build each keep their own answer form.
   want="rc=0"$'\n'"F1 DECLINE: rare case: only on a cold start"$'\n'"F2 ACCEPT: harm: the count is wrong. Cost to every card: none"
-  want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"
+  want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"$'\n'"rc=0"$'\n'"F1 OUTSIDE: harm: y"
+  for _ in replay sort fix build; do want+=$'\n'"rc=0"$'\n'"F1 DECLINE: rare case: x"; done
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
-    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the step heals: judge files not $want: $(cat "$T/$CASE/run.out")"
+    || fail "agyjudge on answers $(cat "$STUB/answer1" "$STUB/answer2" "$STUB/answer3"), then answer 2 at the steps replay, sort, fix and build: judge files not $want: $(cat "$T/$CASE/run.out")"
   want=$(tr -d '\n' < "$SRC/schema/judge.schema.json")
-  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'none ] \
-    || fail "agyjudge at the step review three times, then heals: agy not given --json-schema <schema/judge.schema.json> each review time and none at heals: $(cat "$STUB/agy-schema")"
+  [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'"$want"$'\n'none$'\n'none$'\n'none ] \
+    || fail "agyjudge at the step review three times, then replay, sort, fix and build: agy not given --json-schema <schema/judge.schema.json> at each review and the replay, or given one at sort, fix or build: $(cat "$STUB/agy-schema")"
 }
 
 # Runs stdin's shell, which prints agy's events (`agy -p --output-format stream-json`), under the engine's watch() as
