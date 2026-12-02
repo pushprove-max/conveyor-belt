@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/turnstarts.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/releaseboard.sh" # runsetup() and relwait(): the release fixture
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
@@ -96,15 +97,67 @@ t_restartmarklost() {
   jq -e '.state == "failed" and .restarted == null' "$MRRED" > /dev/null || fail "beta's red run, marked restarted as the restart ended its loop on an older pin, kept the mark no loop starts again: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug it catches: the mark taken off a run that its release-run prep had already taken up would let the next loop
-# start that run a second time. Here the mark is made and the release lock taken as the service restarts: the record
-# keeps its mark.
+# start that run a second time. Here the mark is made and the release lock taken once the restart lets the release
+# locks go (relthaw()), before relrelost() looks (a run cannot take the lock during the restart, as
+# t_restartrelrefused shows): the record keeps its mark.
 t_restartmarkrun() {
   mrred
   mrrun "$MARKRED"'
-    onkick() { markred; exec 7>>"${MRRED%/*}/lock"; flock -n 7; }
+    eval "heldgo() $(declare -f relthaw | tail -n +2)"
+    relthaw() { heldgo; markred; exec 7>>"${MRRED%/*}/lock"; flock -n 7; }
     machinerestart'
   [ "$RC" = 0 ] || fail "machine-restart with no card failed (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -e '.restarted == "2026-11-01T02:00:00Z"' "$MRRED" > /dev/null || fail "the mark of beta's red run was taken off while its release-run prep held the release lock: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
+}
+# The release fixture (runsetup, helpers/releaseboard.sh) with a host file of no records key, so the machine serves
+# this project alone (projects()), and a red release-prep record in its cards folder, as a loop on an older pin starts
+# that run again (relfixes(), lib/fulltest.sh). relnow(), run in fx_in, is the real release-run prep 1.1.0,
+# as a loop on an older pin starts it (relfixes(), lib/fulltest.sh): in a process of its own, with no hold of the
+# machine's lock; its output and exit code go to during.out and during.rc.
+RELNOW='relnow() { bash "$SRC/conveyor.sh" release-run prep 1.1.0 > "$T/$CASE/during.out" 2>&1; echo $? > "$T/$CASE/during.rc"; }'
+relred() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+  runsetup ''
+  mkdir -p "${RUN%/*}" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-01T00:00:00Z", state: "failed", ended: "2026-11-01T01:00:00Z", restarted: null}' > "$RUN" \
+    || fail "the red release record"
+}
+# relafter <restart>: release-run prep, started during the restart, was refused by the release lock and ran no suite;
+# once the restart ended, release-run prep starts and its run's process runs the suite to a pass. The second half
+# catches a restart's hold of the release locks that, by its name, took the place of the release hold release-run's
+# process takes (relhold(), lib/push.sh): that process then exited before the suite.
+relafter() {
+  local out
+  [ "$(cat "$T/$CASE/during.rc" 2>/dev/null)" = 2 ] && grep -qF 'release-prep or release is already running' "$T/$CASE/during.out" \
+    || fail "$1: release-run prep, started as the service restarted, was not refused by the release lock (the restart ends its suite): exit $(cat "$T/$CASE/during.rc" 2>&1), $(cat "$T/$CASE/during.out" "$T/$CASE/run.out" 2>&1)"
+  [ ! -e "$STUB/full-at" ] || fail "$1: the release suite started during the restart"
+  out=$(loop release-run prep 1.1.0 2>&1) || fail "$1: release-run prep after the restart did not start the run: $out"
+  # relwait: release-run starts the run in the background and returns; only its record shows when the run has ended.
+  relwait "$1: the release run started after the restart did not end" '.ended != null and .ended != "2026-11-01T01:00:00Z"'
+  jq -e '.state == "passed"' "$RUN" > /dev/null && [ -s "$STUB/full-at" ] \
+    || fail "$1: release-run prep after the restart did not run its suite to a pass (its process stopped before the suite): $(cat "$RUN" "$T/$CASE/cards/release/run.log" 2>&1)"
+}
+# Bug it catches: after the go's last look, a loop on an older pin started release-run prep, its run took the release
+# lock, and the restart ended its suite. Here the real release-run prep starts as the service restarts, after every
+# look of the real machinerestart(): it must be refused, and start and run its suite once the restart has ended.
+t_restartrelrefused() {
+  relred
+  fx_in "$RELNOW"'
+    systemctl() { echo "systemctl $*" >> "$T/$CASE/kicks"; relnow; }
+    launchctl() { echo "launchctl $*" >> "$T/$CASE/kicks"; relnow; }
+    MACHINE_RESTART_POLL=0
+    machinerestart'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with no card did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  relafter machine-restart
+}
+# Bug it catches: install-service's restart (servicego()) had the same gap: a loop on an older pin started release-run
+# prep after the look, and the restart ended its suite. The real release-run prep starts here inside the restart that
+# servicego() runs, through the machine's lock as installservice() calls it.
+t_servicegorelrefused() {
+  relred
+  fx_in "$RELNOW"'
+    mlocked servicego relnow'
+  [ "$RC" = 0 ] || fail "servicego with no release run under way failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  relafter install-service
 }
 # Bug it catches: install-service's restart (servicego()) had the same gap: an older pin's loop marked after its look
 # for a release run, and the restart of the service left the mark. The mark is made by the restart that servicego()

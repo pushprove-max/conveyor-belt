@@ -724,13 +724,12 @@ servicecheck() { # <commit>
 # restart of either ends the run of any project, not only of this one. A record whose cards folder has no name kept
 # made no folder, so no lock. Fails with 2 when the records do not read (projects() says why): a run may be on.
 relanywhere() {
-  local r m me st k recs
+  local r m me c recs
   relunder && { echo "$REPO"; return 0; }
   recs=$(projects) || return 2; me=$(cd "$MAIN" 2>/dev/null && pwd -P) || me=$MAIN
   while IFS=$'\t' read -r r m _; do
-    [ -n "$r" ] && [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] || continue
-    st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) && k=$(keptcards "$st/cards-folder") || continue
-    CARDS=$(dirname "$m")/$k relunder && { echo "$r"; return 0; }
+    [ -n "$r" ] && [ "$(cd "$m" 2>/dev/null && pwd -P)" != "$me" ] && c=$(reccards "$m") || continue
+    CARDS=$c relunder && { echo "$r"; return 0; }
   done <<<"$recs"
   return 1
 }

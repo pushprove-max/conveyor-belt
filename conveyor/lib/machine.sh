@@ -13,6 +13,13 @@ projects() {
     | "\(.repo)\t\(.main)\t\(.engine // "")"' "$HOST" 2>/dev/null \
     || { [ ! -e "$HOST" ] && printf '%s\t%s\t\n' "$REPO" "$MAIN"; } || { echo "conveyor: the records of $HOST are not understood" >&2; return 1; }
 }
+# <main>: the cards folder of the record whose main checkout that is, as its own commands find it (the name its state
+# folder keeps, beside the checkout); fails when it has no name kept (it made no folder).
+reccards() {
+  local st k
+  st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$1" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) && k=$(keptcards "$st/cards-folder") || return 1
+  printf '%s\n' "$(dirname "$1")/$k"
+}
 # conveyor.sh machine: the machine's one Conveyor (docs/setup.md, Run). One a machine (MACH/run's lock; MACH/loop.json names
 # it, for doctor): it keeps one loop running for each project of the host file's records, each `serve` in its own
 # main checkout, on its own state folder, cards folder, pack, pin, issue repo and push, so nothing of one project is
@@ -282,16 +289,18 @@ restartgoing() { restarting >/dev/null && [ "$(jq -r '.go // false' "$RESTARTF" 
 # service is stopped. Such a card that waits by now has left its slot file's count, but its loop's turn wrote it in
 # loop.json (turncount(), lib/run.sh) before it wrote the slot file under this lock (slotturn()), so it is in one count
 # or the other. A loop starts a release run (relfixes(), lib/fulltest.sh) under this lock too, so a run is seen here
-# (its release lock held) or starts only after the service is restarted; the mark of one an older pin's loop made with
-# no hold of this lock, and that the restart left with no run, is taken off after it (relrelost()). It fails with 3
+# (its release lock held) or starts only after the service is restarted. An older pin's loop starts its run with no
+# hold of this lock: the release locks, held from the last look to the end of the restart (relfreeze()), refuse it, and
+# its mark, that the restart left with no run, is taken off after it (relrelost()). It fails with 3
 # when the service could not be restarted.
 restartgo() {
   local b rc
   if [ -n "$1" ]; then [ "$(cat "$RESTARTF" 2>/dev/null)" = "$1" ] || return 1
     b=$(restartbusy) && [ -z "$b" ] || { echo "${b:-the projects of the host file could not be read}"; return 2; }
+    relfreeze || { b=$?; [ "$b" = 1 ] && echo "$RELBUSY (a release run is under way)" || echo "the projects of the host file could not be read"; return 2; }
   elif restartgoing; then echo "conveyor: the machine's Conveyor restarts already (pid $(restarting)): nothing more is restarted" >&2; return 1; fi
-  printf '%s\n' "$2" > "$RESTARTF.new" && mv -f "$RESTARTF.new" "$RESTARTF" || return 1
-  machinekick; rc=$?; relrelost; restartdrop "$2"; [ "$rc" = 0 ] || return 3
+  printf '%s\n' "$2" > "$RESTARTF.new" && mv -f "$RESTARTF.new" "$RESTARTF" || { relthaw; return 1; }
+  machinekick; rc=$?; relthaw; relrelost; restartdrop "$2"; [ "$rc" = 0 ] || return 3
 }
 # Under the machine's lock: the marker removed, unless its restart has begun, or fails with 2. With no marker, nothing
 # is stopped: a cancel that waited for the lock while the go restarted the service finds the marker removed.
@@ -311,11 +320,10 @@ restartcancel() {
 # or the record no longer marked, a run took the mark up and nothing is changed. A project whose cards folder cannot
 # be named, or with no record, is passed over.
 relrelost() {
-  local r m st k d lk
+  local r m d lk
   while IFS=$'\t' read -r r m _; do
-    [ -n "$r" ] || continue
-    st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) && k=$(keptcards "$st/cards-folder") || continue
-    d=$(dirname "$m")/$k/release
+    [ -n "$r" ] && d=$(reccards "$m") || continue
+    d=$d/release
     [ -f "$d/run.json" ] && { exec {lk}>>"$d/lock"; } 2>/dev/null || continue
     if flock -n "$lk" && jq -e '.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
       and (.ended | type) == "string" and (.restarted | type) == "string"' "$d/run.json" > /dev/null 2>&1; then
@@ -394,24 +402,55 @@ restartbusy() {
   done
   [ -z "$out" ] || echo "${out#, }"
 }
+# The release lock (CARDS/release/lock, as relunder(), lib/pick.sh, reads it) of this project and of each record of the
+# host file (projects()), taken and kept, their descriptors in RELFROZEN, until relthaw(). release-run takes that lock
+# with no wait before it starts a run (releasego(), commands/release-prep.sh), in each Conveyor commit, so no run starts
+# while they are held. A loop on an older pin starts its run with no hold of the machine's lock (relfixes(),
+# lib/fulltest.sh): a look alone let it start the run after the look, and the restart then ended its suite; held from
+# the look to the end of the restart, the lock refuses that run, and relrelost() takes its mark off after it. Fails
+# with 1, none kept, when a run holds one (RELBUSY: its repo), or with 2 when the records do not read. A project whose
+# cards folder cannot be named, or that has no release folder (no run.json, so no run for a loop to start), is passed
+# over, as by relanywhere() (lib/install.sh).
+relfreeze() {
+  local r m d h fd recs dirs=()
+  RELFROZEN=() RELBUSY=''
+  recs=$(projects) || return 2
+  [ -z "${CARDS:-}" ] || dirs+=("$REPO"$'\t'"$CARDS/release")
+  while IFS=$'\t' read -r r m _; do
+    [ -n "$r" ] && d=$(reccards "$m") || continue
+    dirs+=("$r"$'\t'"$d/release")
+  done <<<"$recs"
+  for h in "${dirs[@]}"; do
+    r=${h%%$'\t'*} d=${h#*$'\t'}
+    [ -d "$d" ] || continue
+    # One lock file is opened once: a second open of it would be refused by this shell's own hold.
+    for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do [ ! "/dev/fd/$fd" -ef "$d/lock" ] || continue 2; done
+    { exec {fd}>>"$d/lock"; } 2>/dev/null || continue # release-run cannot make it either: no run starts there
+    flock -n "$fd" || { exec {fd}>&-; relthaw; RELBUSY=$r; return 1; }
+    RELFROZEN+=("$fd")
+  done
+}
+relthaw() { local fd; for fd in ${RELFROZEN[@]+"${RELFROZEN[@]}"}; do exec {fd}>&-; done; RELFROZEN=(); }
 # <command...>: install-service's write and restart of the machine's service on a newer commit (installservice(),
-# lib/install.sh), run under the machine's lock (mlocked()), or fails with 2 when a release run of any project it serves is under way
-# (relanywhere(), lib/install.sh), or when the host file's records do not read, so such a run cannot be ruled out:
-# the restart would end the run's suite. What must stay true: no restart ends a
+# lib/install.sh), run under the machine's lock (mlocked()) and the release lock of each project it serves (relfreeze()),
+# or fails with 2 when a release run of any project it serves is under way, or when the host file's records do not
+# read, so such a run cannot be ruled out: the restart would end the run's suite. What must stay true: no restart ends a
 # release run. The other writer is a loop's relfixes() (lib/fulltest.sh), which marks and starts a run in one hold of
-# the same lock, also while the machine is paused, as for an upgrade (docs/setup.md, Run): so a run is seen here, or
-# starts only after the restart. A loop on an older pin marks a run with no hold of that lock: a mark the restart left
-# with no run is taken off after it (relrelost()), so the new loop starts that run.
+# the machine's lock, also while the machine is paused, as for an upgrade (docs/setup.md, Run): so a run is seen here,
+# or starts only after the restart. A loop on an older pin marks a run with no hold of that lock, and its release-run is
+# refused by the release locks held here: a mark the restart left with no run is taken off after it (relrelost()), so
+# the new loop starts that run.
 servicego() {
   local r
-  if r=$(relanywhere); then
-    echo "conveyor: a release run of $r is under way and a restart of the machine's Conveyor would end it: once it ends, run conveyor.sh install-service in $MAIN again" >&2
+  if relfreeze; then :
+  elif [ $? = 1 ]; then
+    echo "conveyor: a release run of $RELBUSY is under way and a restart of the machine's Conveyor would end it: once it ends, run conveyor.sh install-service in $MAIN again" >&2
     return 2
-  elif [ $? = 2 ]; then
+  else
     echo "conveyor: the records of $HOST do not read, so a release run of one of their projects may be under way, and a restart of the machine's Conveyor would end it: correct them, then run conveyor.sh install-service in $MAIN again" >&2
     return 2
   fi
-  "$@"; r=$?; relrelost # a loop on an older pin marks with no hold of this lock: its mark the restart left
+  "$@"; r=$?; relthaw; relrelost # a loop on an older pin marks with no hold of the machine's lock: its mark the restart left
   [ "$r" = 0 ] || return 1 # 2 is the refusal's alone
 }
 # The machine's service started again: systemd's unit on Linux, launchd's agent on macOS (install-service).

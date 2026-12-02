@@ -526,7 +526,8 @@ commit, use `install-service`, as above. To move it and stop no card:
    its checkout: it waits for a take that runs now, then takes the newest commit. When its pack pins a commit, run
    `conveyor.sh install <commit>` for the new commit, then set the pack's `plugin` to it. If `take wait` or `install`
    fails, do not run `install-service`: go to step 6. Then run `conveyor.sh install-service` in its checkout. A paused
-   machine still starts the release run of a failed release whose fixes have landed. If `install-service` says that a
+   machine still starts the release run of a failed release whose fixes have landed, but not while `install-service`
+   or `machine-restart` restarts the service: that run starts after the restart. If `install-service` says that a
    release run is in progress, it did not change or restart the service: go to step 6 and try again when the run ends.
 6. Run `conveyor.sh machine resume`.
 
