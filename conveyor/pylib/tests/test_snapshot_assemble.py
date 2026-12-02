@@ -32,6 +32,7 @@ records = importlib.import_module("pylib.snapshot.records")
 daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
 rpchelp = importlib.import_module("pylib.tests.rpchelp")
+snapfix = importlib.import_module("pylib.tests.snapfix")
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
 LANDED, OPEN = "c20261110T010000-ex-4", "c20261110T020000-ex-5"
@@ -78,7 +79,7 @@ def fixture(d):
                 'efforts={"claude":["low","high"]}', "snapkeep=20", "pushkeep=100", "flakydays=14", "locklimit=5", "tamax=3",
                 "tadebugmax=3", "tadebuglimit=2700", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]',
                 "nowmax=3", "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}',
-                "clinames=", "clibin={}", "clittl=600", "limitcmd=false"]
+                "clinames=", "clibin={}", "clittl=600", "limitcmd=false", f"bwhy={json.dumps(snapfix.BWHY)}"]
 
 
 class Assemble(unittest.TestCase):

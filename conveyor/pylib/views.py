@@ -68,6 +68,10 @@ class Num(float):
         o.text = numtext(s)
         return o
 
+    def __deepcopy__(self, memo):
+        """Itself: it cannot change, and a copy made by float's way calls __new__ with no text."""
+        return self
+
 
 def integer(s):
     return Num(s) if s == "-0" else int(s)

@@ -1088,6 +1088,20 @@ queuedfarkeep() {
   cp=$(queuedparents) && printf '%s\n' "$cp" > "$1/cardparents.new" && mv -f "$1/cardparents.new" "$1/cardparents" || { rm -f "$1/cardparents.new" "$1/cardparents"; cp=null; }
   queuedfar "$cp" > "$1/cardfar.new" && mv -f "$1/cardfar.new" "$1/cardfar" || rm -f "$1/cardfar.new" "$1/cardfar"
 }
+# The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
+# the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the
+# seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
+# (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
+# end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
+# The one source of them: snapshot() reads them, and the Python snapshot is given them (its bwhy key, pylib/snapshot/facts.py).
+blockwhy() {
+  local bst bsk
+  bst=$(stuckwhy '' stopped 2>/dev/null) || bst=''; bsk=$(stuckwhy '' stuck 2>/dev/null) || bsk=''
+  bsk=${bsk#: }; bsk=${bsk%%[0-9]*}
+  jq -cn --arg o "$OWNSHUT" --arg g "${GONE:-}" --arg st "${bst#: }" --arg sk "$bsk" --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" --arg f "$ASKFILE" \
+    '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
+      asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}'
+}
 snapshot() (
   next=null; built=null; queue=null; yes=$YES
   lintyes=$LINTYES
@@ -1352,16 +1366,8 @@ snapshot() (
       | [["doneWhen", "files", "areas", "chars"] | to_entries[] | .value as $k | {key: $k, value: {n: ($v[.key] | tonumber),
         from: (if $p | has($k) then "pack" else "default" end), default: $d[$k].default}}] | from_entries' \
       --args "$sw" "$sf" "$sa" "$sc" < "$PACK" 2>/dev/null) || psp=null
-  # The reasons blockedSpend sorts a blocked card by (blockcat(), jq/metrics.jq), each from where the engine writes it:
-  # the stopped and stuck reasons of stuckwhy() (lib/run.sh) less the step before them and, of the stuck one, the
-  # seconds that the pack sets. One that cannot be made is left out, never matched as "". The two asks askowner()
-  # (lib/decision.sh) refuses and the stall that session1() (lib/session.sh), reviewed() and the judge (lib/review.sh)
-  # end a step with are their texts there, as no variable holds them (failclass(), lib/push.sh, reads the stall so too).
-  bst=$(stuckwhy '' stopped 2>/dev/null) || bst=''; bsk=$(stuckwhy '' stuck 2>/dev/null) || bsk=''
-  bsk=${bsk#: }; bsk=${bsk%%[0-9]*}
-  bwhy=$(jq -cn --arg o "$OWNSHUT" --arg g "${GONE:-}" --arg st "${bst#: }" --arg sk "$bsk" --arg a "$ASKSOWNER" --arg n "$NEEDSOWNER" --arg f "$ASKFILE" \
-    '{ownshut: $o, gone: ([$g, $st, $sk] | map(select(. != ""))), stall: "stalled twice at ",
-      asks: ([$a, $n, $f, "asked more than ", "but only a Claude build session can ask"] | map(select(. != "")))}') || exit 1
+  # The reasons blockedSpend sorts a blocked card by (blockwhy()).
+  bwhy=$(blockwhy) || exit 1
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \

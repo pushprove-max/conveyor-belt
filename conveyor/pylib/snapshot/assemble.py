@@ -311,7 +311,7 @@ def inputs(f, err):
     cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
     return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
-            "shuts": [f.shut, f.ownshut, f.engshut], "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
+            "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
             "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),

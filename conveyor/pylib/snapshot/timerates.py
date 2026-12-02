@@ -9,17 +9,21 @@ from .jqv import (
     alt,
     each,
     fromdate,
+    fromdate_or,
     g,
     group_by,
     isnum,
     jcmp,
     todate,
+    tostring,
     truth,
     unique,
 )
-from .metrics import inn, landed, r3, r4, share, spread, totals
+from .metrics import inn, landed, origin, r3, r4, share, spread, totals
 
 KIND = {"build": "build", "rebase": "build", "review": "review", "judge": "judge", "seats": "judge", "split": "judge", "fix": "fix", "warm": "fix"}
+# The card origins byOrigin lists, in the order of rates() in jq/metrics.jq (cardorigin()'s, lib/cardlanes.sh).
+ORIGINS = ("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other")
 STEPSEC = {"slotWait": "slotSec", "build": "buildSec", "review": "reviewSec", "fix": "fixSec", "tests": "testSec", "landing": "landSec",
            "toPush": "pushSec", "queue": "queueSec"}
 
@@ -79,10 +83,11 @@ def steps(cs, now, t0p):
             if s.get("step") == "test" and not (sec > 0 and s.get("result") != "skipped"):
                 continue
             e = fromdate(s.get("time"))
-            out.append({"e": e, "b": e - sec, "usd": s.get("usd"), "est": s.get("usd") is not None and s.get("estimate") is not None, "k": s.get("step")})
+            out.append({"e": e, "b": e - sec, "usd": s.get("usd"), "est": s.get("usd") is not None and s.get("estimate") is not None, "k": s.get("step"),
+                        "o": origin(c), "c": c.get("card")})
         lv = livestep(c, now)
         if lv is not None:
-            out.append(lv)
+            out.append({**lv, "o": origin(c), "c": c.get("card")})
     return [s for s in out if s["e"] >= t0p]
 
 
@@ -105,6 +110,9 @@ def table(st, ended, hp):
             if k is not None and u != 0:
                 by = t.setdefault("by", {})
                 by[k] = by.get(k, 0) + u
+            if s["o"] is not None and u != 0:
+                org = t.setdefault("org", {})
+                org[s["o"]] = org.get(s["o"], 0) + u
         t = bump(tab, hstart(s["e"]), "leftOut", 1 if s["usd"] is None else 0)
         t["estimate"] += 1 if s["est"] else 0
     for c in ended:
@@ -135,7 +143,21 @@ def bucket(b, full):
     return {"start": todate(b["hs"][0]["h"]), **x}
 
 
-def window(n, hs, bk, cards, tot, full):
+def byorigin(hs, ld, cards, src):
+    """byOrigin: each origin with its cards (a line of its record in the window, or dollars in it), landed and blocked
+    (of the cards that ended in it, ld those landed) and usd (its part of the window's hours); src (steps, every card,
+    now)."""
+    st, cs, now = src
+    ws = hs[0]["h"] if hs else now
+    spent = {tostring(x["c"]) for x in st if x["e"] >= ws and x["usd"] != 0}
+    into = [origin(c) for c in cs if tostring(c.get("card")) in spent
+            or any(alt(fromdate_or(y.get("time")), 0) >= ws for y in each(g(c, "x", "log"), True))]
+    return {o: {"cards": into.count(o), "landed": sum(origin(c) == o for c in ld),
+                "blocked": sum(c.get("step") == "blocked" and origin(c) == o for c in cards),
+                "usd": r4(alt(add([alt(h["org"].get(o), 0) for h in hs]), 0))} for o in ORIGINS}
+
+
+def window(n, hs, bk, cards, tot, full, src=None):
     ld, f = [c for c in cards if landed(c)], fig(hs)
     by = {}
     for k in ("build", "review", "judge", "fix"):
@@ -147,6 +169,7 @@ def window(n, hs, bk, cards, tot, full):
            "buckets": [bucket(b, full) for b in bk]}
     if full:
         out["stepSec"] = {k: spread([g(c, "metrics", v) for c in ld if isnum(g(c, "metrics", v))]) for k, v in STEPSEC.items()}
+        out["byOrigin"] = byorigin(hs, ld, cards, src)
     return out
 
 
@@ -174,7 +197,8 @@ def hours(tab, hp, h0):
         t = tab.get(h) or {}
         out.append({"h": h, "day": lday(h), "hour": int(time.strftime("%H", time.localtime(h))), "usd": alt(t.get("usd"), 0),
                     "running": alt(t.get("run"), 0) + alt(t.get("landed"), 0) > 0, "landed": alt(t.get("landed"), 0),
-                    "leftOut": alt(t.get("leftOut"), 0), "estimate": alt(t.get("estimate"), 0), "by": alt(t.get("by"), {})})
+                    "leftOut": alt(t.get("leftOut"), 0), "estimate": alt(t.get("estimate"), 0), "by": alt(t.get("by"), {}),
+                    "org": alt(t.get("org"), {})})
     return out
 
 
@@ -195,7 +219,8 @@ def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd
             e = fromdate(c["x"]["endAt"])
             if e >= t0p:
                 ended.append({**c, "_h": hstart(e), "_d": lday(e)})
-    hrs = hours(table(steps(cs, now, t0p), ended, hp), hp, h0)
+    st = steps(cs, now, t0p)
+    hrs = hours(table(st, ended, hp), hp, h0)
     c24 = h0 - 82800
     hs24, hp24 = [h for h in hrs if h["h"] >= c24], [h for h in hrs if c24 - 86400 <= h["h"] < c24]
     e24, ep24 = [c for c in ended if c["_h"] >= c24], [c for c in ended if c24 - 86400 <= c["_h"] < c24]
@@ -205,9 +230,9 @@ def rates(cs, laterk, smp, pu, every, waits, now, t0w, t0p, week, prevw, cardusd
           for x in group_by(hs7, lambda h: f"{h['day']} {h['hour']}")}
     t24 = totals(e24, inn(smp, c24, now + 1), inn(pu, c24, now + 1), every, waits, c24, now)
     tp24 = totals(ep24, inn(smp, c24 - 86400, c24), inn(pu, c24 - 86400, c24), every, waits, c24 - 86400, c24)
-    return {"h24": {**window(24, hs24, hourly(hs24, e24), e24, t24, True), "costly": costly(cs, laterk, c24, now + 1), "cardUsdLimit": cardusd,
+    return {"h24": {**window(24, hs24, hourly(hs24, e24), e24, t24, True, (st, cs, now)), "costly": costly(cs, laterk, c24, now + 1), "cardUsdLimit": cardusd,
                     "prev": window(24, hp24, hourly(hp24, ep24), ep24, tp24, False)},
-            "d7": {**window(168, hs7, daily(hs7, e7), e7, week, True), "costly": costly(cs, laterk, t0w, now + 1), "cardUsdLimit": cardusd,
+            "d7": {**window(168, hs7, daily(hs7, e7), e7, week, True, (st, cs, now)), "costly": costly(cs, laterk, t0w, now + 1), "cardUsdLimit": cardusd,
                    "prev": window(168, hp7, daily(hp7, ep7), ep7, prevw, False)},
             "heat": [{"day": d, "hour": hr, "landed": None if hm.get(f"{d} {hr}") is None else hm[f"{d} {hr}"]["landed"],
                       "running": None if hm.get(f"{d} {hr}") is None else hm[f"{d} {hr}"]["running"]}

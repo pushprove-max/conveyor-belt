@@ -61,7 +61,11 @@ def snapargs(main, d, sh):
             "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
             f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
             "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",
-            "clittl=600", "limitcmd=false"]
+            "clittl=600", "limitcmd=false", f"bwhy={json.dumps(sh.get('bwhy', BWHY))}"]
+
+
+# The bwhy key of a fixture (blockwhy(), lib/snapshot.sh) when the shell does not give its own (sh's bwhy).
+BWHY = {"ownshut": "shut by the owner", "gone": ["its process was gone"], "stall": "stalled twice at ", "asks": ["asks the owner: "]}
 
 
 def write(path, text):

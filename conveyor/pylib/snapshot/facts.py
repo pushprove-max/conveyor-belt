@@ -19,6 +19,8 @@ The keys, each <key>=<value>, as the shell has them:
                               MAX_REVIEWS, EFFORTS, SNAPKEEP, PUSHKEEP, FLAKY_DAYS, LOCKLIMIT, TAMAX, TADEBUGMAX,
                               TADEBUGLIMIT, NODEPS, LANEKINDS, NOWMAX, CARDIDRE, MODELS0, CLINAMES, CLIBIN as a JSON
                               object, CLI_TTL, LIMIT_CMD), read from their one source by the caller
+  bwhy                        the reasons blockedSpend sorts a blocked card by, as blockwhy() (lib/snapshot.sh) prints
+                              them: {ownshut: a text, gone: [texts], stall: a text, asks: [texts]}, each text not empty
   claudesettings, codexhome   CLAUDE_SETTINGS and CODEX_HOME (empty: ~/.codex)
   cache                       XDG_CACHE_HOME (empty: ~/.cache)
   testpool                    CONVEYOR_TEST_POOL (slot_pool())
@@ -37,7 +39,7 @@ from .jqv import JqError, enc, isnum, loads, rx
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobenefit", "cap0", "lanesmax", "maxreviews",
           "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
-          "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd")
+          "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag")
@@ -45,7 +47,9 @@ KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
            "tadebuglimit", "nowmax", "clittl")
-JSONS = ("efforts", "lanekinds", "clibin")
+JSONS = ("efforts", "lanekinds", "clibin", "bwhy")
+# The one shape of bwhy: each of its keys a text or a list of texts, as blockwhy() (lib/snapshot.sh) prints it.
+BWHY = {"ownshut": str, "gone": list, "stall": str, "asks": list}
 # The state folder's files the snapshot reads or writes, by the shell's name (lib/paths.sh and the files beside it).
 FILES = {"STATE": "cards.jsonl", "RETRIED": "retried.jsonl", "QUARANTINE": "quarantined.jsonl", "ISSUES": "issues.json",
          "MAINRED": "mainred.json", "REPLAYS": "replays.jsonl", "MAINTEST": "maintest.json", "FLAKY": "flaky.json",
@@ -60,6 +64,18 @@ class Refused(ValueError):
 
 class PackError(ValueError):
     """The pack does not read, or fails its check (packget fails)."""
+
+
+def bwhyok(v):
+    """Whether v has the one shape of bwhy (BWHY): those keys, no other, each text not empty (a text "" would match
+    every reason)."""
+    if not isinstance(v, dict) or sorted(v) != sorted(BWHY):
+        return False
+    for k, t in BWHY.items():
+        xs = [v[k]] if t is str else v[k]
+        if not isinstance(v[k], t) or not all(isinstance(x, str) and x != "" for x in xs):
+            return False
+    return True
 
 
 def parse(args):
@@ -79,6 +95,8 @@ def parse(args):
                 v = json.loads(v)
             except ValueError:
                 raise Refused(f"pylib.snapshot: {k} is not JSON: {v}") from None
+            if k == "bwhy" and not bwhyok(v):
+                raise Refused(f"pylib.snapshot: bwhy is not {{ownshut, gone, stall, asks}} of texts not empty (blockwhy(), lib/snapshot.sh): {a}")
         o[k] = v
     miss = [k for k in NEEDED if k not in o]
     if miss:

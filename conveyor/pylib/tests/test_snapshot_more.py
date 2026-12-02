@@ -176,7 +176,7 @@ def inputs(cards, waits):
     return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": []}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
             "iss": [{"number": n, "title": t, "labels": [], "body": ""} for n, t in ((4, "four"), (5, "five"), (11, "eleven"))],
             "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",
-            "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "fu": "follow-up",
+            "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "bwhy": snapfix.BWHY, "fu": "follow-up",
             "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [],
             "q": {"order": [], "holding": [], "skipped": [], "waiting": []}, "rb": [], "rq": [], "rw": None, "mt": None, "ft": None, "su": [],
             "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": snapfix.SAMPLES, "pu": [], "every": 60,

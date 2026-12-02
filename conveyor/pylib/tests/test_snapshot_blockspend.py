@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's metrics.blockedSpend, metrics.splitOutcome and the h24 and d7 byOrigin of metrics.rates made in
+Python (blockedspend(), splitoutcome() of pylib/snapshot/metrics.py, splitgroups() of snapcost.py, byorigin() of
+timerates.py), against the shell snapshot's (snapshot(), lib/snapshot.sh, with jq/metrics.jq) on the same state
+folder: field by field the same JSON text. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_blockspend.py."""
+# unit: conveyor/pylib/snapshot/metrics.py
+# unit: conveyor/pylib/snapshot/timerates.py
+# unit: conveyor/pylib/snapshot/snapcost.py
+# unit: conveyor/pylib/snapshot/snapdefs.py
+# unit: conveyor/pylib/snapshot/facts.py
+# unit: conveyor/pylib/snapshot/assemble.py
+import contextlib
+import importlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+assemble = importlib.import_module("pylib.snapshot.assemble")
+facts = importlib.import_module("pylib.snapshot.facts")
+jqv = importlib.import_module("pylib.snapshot.jqv")
+metrics = importlib.import_module("pylib.snapshot.metrics")
+snapfix = importlib.import_module("pylib.tests.snapfix")
+enc, write, gitdo = jqv.enc, snapfix.write, snapfix.gitdo
+
+PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
+        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
+                   "nonProductAreas": []},
+        "test": {"command": "true"}, "push": {"env": {}}, "models": {}}
+CONTROL = {"model": {"model": "claude-sonnet-5-5"}, "reviewer": {"model": "gpt-6.1-sol"}}
+# stub: gh that gives nothing, first on PATH, so the shell snapshot asks no real GitHub: no network in a test.
+GH = "#!/bin/sh\nexit 1\n"
+# A priced build ($2), review ($1), a failed session's spent or a fix ($1), and a split line's fields.
+B = {"tokens": {"claude": 1000000, "codex": 0}, "usage": {"input": 1000000, "write": 0, "write1h": 0, "read": 0, "output": 0}, "model": "claude-sonnet-5-5"}
+V = {"tokens": {"claude": 0, "codex": 500000}, "usage": {"input": 500000, "read": 0, "output": 0}, "counts": {"P0": 0, "P1": 0, "P2": 0, "P3": 0},
+     "model": "gpt-6.1-sol"}
+F = {"tokens": {"claude": 500000, "codex": 0}, "usage": {"input": 500000, "write": 0, "write1h": 0, "read": 0, "output": 0}, "model": "claude-sonnet-5-5"}
+SP = {"mode": "on", "hash": "h", "why": "", "filed": [], "size": {"areas": 1, "chars": 100, "doneWhen": 2, "files": 2}}
+CV = {"covers": [1], "dependsOn": []}
+TODAY, DAYS3, DAYS9 = "2026-11-10", "2026-11-07", "2026-11-01"
+
+
+def at(day, c, i, hm, step, result, **x):
+    return {"card": c, "issue": i, "step": step, "time": f"{day}T{hm}:00Z", "tokens": {"claude": 0, "codex": 0}, "result": result, "sha": "",
+            "reason": "", **x}
+
+
+def ln(c, i, hm, step, result, **x):
+    return at(TODAY, c, i, hm, step, result, **x)
+
+
+def pk(c, i, origin="github-issue", hm="07:00", **x):
+    return ln(c, i, hm, "picked", "ok", title=c, origin=origin, **x)
+
+
+def bl(c, i, hm, why, **x):
+    return ln(c, i, hm, "blocked", "fail", reason=why, **x)
+
+
+def slices(*names):
+    return [{"title": n, "doneWhen": [n.lower()], **CV} for n in names]
+
+
+# The snapshot at 12:00 of 2026-11-10 (snapfix.NOW). Blocked: b1 (#1) its build session failed with a spent, then shut
+# by the owner, then retried (owner-shut, retried); b2 (#2) its process gone (process-gone); b4 (#4) asked the owner
+# (askfile); b5 (#5) a failed session with a spent (cli-crash); b11 (#11) a review stall (timeout); b7 (#7) timed out,
+# then its issue shut by hand (SHUT: timeout); b8 (#8) no change; b9 (#9) its worktree (other); b10 (#10) blocked 9
+# days ago (left out). Split: s1 (#20) a priced split call into e1 (landed) and e2 (a build with no price, on the
+# belt), both split-slice; s2 (#24) filed #25, whose card f1 landed; k1 (#21) kept, landed; k2 (#22) kept 9 days ago
+# (left out). Origins: github-issue and split-slice in the 24 hours, o1 (no origin: other) and g2 3 days ago for d7.
+LINES = [
+    pk("b1", 1), ln("b1", 1, "08:00", "build", "ok", **B), bl("b1", 1, "09:20", "build: session failed (exit 1)", spent={"step": "build", **F}),
+    ln("b1", 1, "09:30", "closed", "ok", reason="@OWNSHUT"),
+    pk("b2", 2), ln("b2", 2, "08:00", "build", "ok", **B), bl("b2", 2, "08:30", "@GONE"),
+    pk("b4", 4), bl("b4", 4, "08:00", "build: the session changed nothing and asks the owner: which file?"),
+    pk("b5", 5, "review-followup"), bl("b5", 5, "08:00", "build: session failed (exit 1)", spent={"step": "build", **F}),
+    pk("b11", 11), ln("b11", 11, "07:30", "review", "NO-GO", **V), bl("b11", 11, "08:00", "review 1: stalled twice at review: no progress since 07:30"),
+    pk("b7", 7), bl("b7", 7, "08:00", "build: session failed (exit 124 after 3600s)"), ln("b7", 7, "08:10", "closed", "ok", reason="@SHUT"),
+    pk("b8", 8), bl("b8", 8, "08:00", "build: the session made no change"),
+    pk("b9", 9), bl("b9", 9, "07:10", "worktree: the worktree could not be made"),
+    at(DAYS9, "b10", 10, "07:00", "picked", "ok", title="b10"), at(DAYS9, "b10", 10, "08:00", "build", "ok", **B),
+    at(DAYS9, "b10", 10, "08:30", "blocked", "fail", reason="build: the session made no change"),
+    pk("s1", 20), ln("s1", 20, "10:00", "split", "split", **F, sec=30, split={**SP, "verdict": "split", "slices": slices("A", "B"), "cards": ["e1", "e2"]}),
+    ln("s1", 20, "10:01", "closed", "ok"),
+    pk("e1", 0, "split-slice", "10:30", noIssue="Split part of #20"), ln("e1", 0, "11:00", "build", "ok", **B),
+    ln("e1", 0, "11:30", "landed", "ok", sha="a2", product=False),
+    pk("e2", 0, "split-slice", "10:30", noIssue="Split part of #20"), ln("e2", 0, "11:00", "build", "ok", tokens={"claude": 500000, "codex": 0}),
+    pk("s2", 24), ln("s2", 24, "10:00", "split", "split", **F, sec=30, split={**SP, "verdict": "split", "slices": slices("C"), "filed": [25]}),
+    ln("s2", 24, "10:01", "closed", "ok"),
+    pk("f1", 25, "split-slice", "10:30"), ln("f1", 25, "11:00", "build", "ok", **B), ln("f1", 25, "11:30", "landed", "ok", sha="a4", product=False),
+    pk("k1", 21), ln("k1", 21, "07:30", "split", "kept", split={**SP, "verdict": "keep"}), ln("k1", 21, "08:00", "build", "ok", **B),
+    ln("k1", 21, "09:00", "landed", "ok", sha="a3", product=False),
+    at(DAYS9, "k2", 22, "07:00", "picked", "ok", title="k2"), at(DAYS9, "k2", 22, "07:30", "split", "kept", split={**SP, "verdict": "keep"}),
+    at(DAYS9, "k2", 22, "08:00", "build", "ok", **B),
+    at(DAYS3, "o1", 0, "10:00", "picked", "ok", title="O1", noIssue="Suite plan"), at(DAYS3, "o1", 0, "10:10", "build", "ok", **B),
+    at(DAYS3, "g2", 3, "11:00", "picked", "ok", title="G2", origin="github-issue"), at(DAYS3, "g2", 3, "11:10", "build", "ok", **B),
+    at(DAYS3, "g2", 3, "11:30", "landed", "ok", sha="a5", product=False),
+]
+RETRIED = ("b1",)
+
+# The shell snapshot of the fixture (snapshot(), lib/snapshot.sh): the four fields; then the keys its hand-off gives
+# the Python snapshot from their one source (the shut reasons of lib/issues.sh and blockwhy()), and the limits names()
+# loaded (snapargs()). A reason "@NAME" in the records is the engine's text of that name, put in before the run.
+SHELL = r"""
+export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
+. "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
+for f in "$STATE" "$RETRIED"; do
+  jq -c --arg o "$OWNSHUT" --arg s "$SHUT" --arg g "$GONE" '.reason |= ({"@OWNSHUT": $o, "@SHUT": $s, "@GONE": $g}[.] // .)' "$f" > "$f.new" && mv "$f.new" "$f" || exit 9
+done
+r=$(snapshot) || exit 8
+jq -c '.metrics | {blockedSpend, splitOutcome, h24: .rates.h24.byOrigin, d7: .rates.d7.byOrigin}' <<<"$r"
+jq -cn --arg s "$SHUT" --arg o "$OWNSHUT" --arg e "$ENGSHUT" --arg b "$(blockwhy)" '["shut=\($s)", "ownshut=\($o)", "engshut=\($e)", "bwhy=\($b)"]'
+jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
+  '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
+"""
+KEYS = ("shut=", "ownshut=", "engshut=", "bwhy=")
+
+
+class Same(unittest.TestCase):
+    def test_blockedspend_splitoutcome_byorigin_as_the_shell(self):
+        """Bug caught: the Python snapshot never built metrics.blockedSpend, metrics.splitOutcome nor the h24 and d7
+        byOrigin of metrics.rates (the shell builds them with blockedspend(), splitoutcome() and rates() of
+        jq/metrics.jq), so they were missing where the shell's give each blocked card's category, each split's spend
+        and each origin's cards; a blocked card was sorted with no bwhy, as the snapshot was given none; and history()
+        (snaptail.py) failed on a card record with a fraction (the fixture's $0.5 steps: a Num of pylib/views.py, which
+        copy.deepcopy could not copy), so the Python snapshot printed no record at all."""
+        with tempfile.TemporaryDirectory() as d:
+            main = os.path.join(d, "main")
+            st = os.path.join(main, "conveyor", "state")
+            write(os.path.join(main, ".conveyor", "project.json"), json.dumps(PACK))
+            write(os.path.join(main, ".gitignore"), "conveyor/\n")
+            gitdo(d, "init", "-q", "-b", "main", main)
+            gitdo(main, "add", "-A")
+            gitdo(main, "commit", "-qm", "pack")
+            write(os.path.join(st, "control.json"), json.dumps(CONTROL))
+            write(os.path.join(st, "cards.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] not in RETRIED))
+            write(os.path.join(st, "retried.jsonl"), "".join(json.dumps(x) + "\n" for x in LINES if x["card"] in RETRIED))
+            os.makedirs(os.path.join(d, "cards"))
+            write(os.path.join(d, "bin", "gh"), GH)
+            os.chmod(os.path.join(d, "bin", "gh"), 0o755)
+            env = {"PATH": f"{d}/bin:{os.environ.get('PATH', '')}", "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots",
+                   "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
+            rc, out, err = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, **env)
+            self.assertEqual(rc, 0, err[-2000:])
+            got, keys, consts = out.splitlines()
+            want = jqv.loads(got)
+            # The shell snapshot reaches what the fixture is built for: each category but none, a split and a kept
+            # outcome with children and leftOut, and two origins in each window; without it the comparison proves little.
+            bs = want["blockedSpend"]
+            self.assertEqual({k: (v["blocked"]["cards"], v["retried"]["cards"]) for k, v in bs.items()},
+                             {"owner-shut": (0, 1), "askfile": (1, 0), "cli-crash": (1, 0), "timeout": (2, 0), "no-change": (1, 0),
+                              "process-gone": (1, 0), "other": (1, 0)}, bs)
+            so = want["splitOutcome"]
+            self.assertEqual((so["split"]["cards"], so["split"]["children"], so["split"]["leftOut"], so["kept"]["cards"]), (2, 3, 1, 1), so)
+            for w in ("h24", "d7"):
+                self.assertGreater(want[w]["github-issue"]["cards"], 0, want[w])
+                self.assertGreater(want[w]["split-slice"]["usd"], 0, want[w])
+            self.assertEqual(want["d7"]["other"]["cards"], 1, want["d7"])
+            pout, perr = io.StringIO(), io.StringIO()
+            args = [a for a in snapfix.snapargs(main, d, json.loads(consts)) if not a.startswith(KEYS)]
+            with contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr), mock.patch.dict(os.environ, {"TZ": "UTC"}):
+                rc = assemble.run(st, [*args, *json.loads(keys)])
+            self.assertEqual(rc, 0, perr.getvalue()[-2000:])
+            m = jqv.loads(pout.getvalue())["metrics"]
+            py = {"blockedSpend": m.get("blockedSpend"), "splitOutcome": m.get("splitOutcome"),
+                  "h24": jqv.g(m, "rates", "h24", "byOrigin"), "d7": jqv.g(m, "rates", "d7", "byOrigin")}
+            for k, v in want.items():
+                self.assertIsInstance(py[k], dict, f"the Python snapshot has no {k}")
+                self.assertEqual(sorted(py[k]), sorted(v), k)
+                for f in v:
+                    self.assertEqual(enc(py[k][f]), enc(v[f]), f"{k}.{f}: the Python snapshot's is the first, the shell's the second")
+
+    def test_no_blocked_and_no_split_cards_as_jq(self):
+        """Bug caught: with no card that ended blocked or split (no card at all, or one landed card), the port left a
+        category out or gave null where blockedspend() and splitoutcome() of jq/metrics.jq list each one with 0 cards."""
+        prog = snapfix.source("jq/metrics.jq") + '\n{b: blockedspend(.; $why; "yes:"; ["shut by hand"]), s: splitoutcome([])}'
+        one = {"card": "l1", "step": "landed", "reason": "", "x": {"log": []}, "metrics": {"usdKnown": 2, "unpriced": 0}}
+        for cs in ([], [one]):
+            with self.subTest(cards=len(cs)):
+                want = snapfix.jq(prog, cs, "--argjson", "why", json.dumps(snapfix.BWHY))
+                py = {"b": metrics.blockedspend(cs, snapfix.BWHY, "yes:", ["shut by hand"]), "s": metrics.splitoutcome([])}
+                self.assertEqual(enc(py), want)
+
+    def test_bwhy_of_another_shape_refused(self):
+        """Bug caught: a bwhy key not of blockwhy()'s one shape (a key missing, a list where a text is, a text "")
+        was taken, and blockcat() then sorted every block wrong (a "" in gone matches every reason) with no word of why,
+        where the snapshot must refuse the call and name the arg."""
+        base = [a for a in snapfix.snapargs("/nonexistent/main", "/nonexistent", {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1}) if not a.startswith("bwhy=")]
+        ok = snapfix.BWHY
+        for bad in ({k: v for k, v in ok.items() if k != "asks"}, {**ok, "stall": ["stalled twice at "]}, {**ok, "gone": [""]},
+                    {**ok, "ownshut": ""}, {**ok, "more": "x"}, [], "text"):
+            arg = f"bwhy={json.dumps(bad)}"
+            with self.subTest(arg=arg), self.assertRaisesRegex(facts.Refused, "^pylib.snapshot: bwhy is not .*: bwhy="):
+                facts.parse([*base, arg])
+        self.assertEqual(facts.parse([*base, f"bwhy={json.dumps(ok)}"])["bwhy"], ok)
+        with self.assertRaisesRegex(facts.Refused, "needed: bwhy$"):
+            facts.parse(base)
+
+
+if __name__ == "__main__":
+    unittest.main()
