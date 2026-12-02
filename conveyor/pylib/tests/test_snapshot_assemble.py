@@ -8,6 +8,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/snapshot/assemble.py
 # unit: conveyor/pylib/snapshot/__main__.py
 # unit: conveyor/pylib/snapshot/records.py
+# unit: conveyor/pylib/snapshot/healthrun.py
 # unit: conveyor/pylib/daemon.py
 import calendar
 import contextlib
@@ -146,6 +147,28 @@ class Assemble(unittest.TestCase):
             self.assertEqual(json.load(f)["held"], [11], "the hold was not written during the copy")
         r = json.loads(out)
         self.assertEqual([x["issue"] for x in r["queue"]["order"]], [11], out[:600])
+
+    def test_pushed_red_fix_with_empty_remote_facts(self):
+        """Bug caught: with the facts remote= and branch= empty (read them from the pack, facts.py), health's push read
+        kept the empty values (setdefault), so the main-red queue checked refs/remotes// and showed a push-only fix
+        still queued after its commit reached origin/main. Here the first fix's commit is on refs/remotes/origin/main
+        and no pushed record names it: it must leave the queue's red list, while a second push-only fix whose commit
+        the remote lacks stays (so a snapshot that drops every push-only fix, or reads no red record, fails too)."""
+        main, red = os.path.join(self.dir, "main"), os.path.join(self.st, "mainred.json")
+
+        def git(*a):
+            return subprocess.run(["git", "-C", main, *a], check=True, capture_output=True, text=True).stdout.strip()
+        sha = git("rev-parse", "HEAD")
+        # A commit on no ref, so the fixture's main and its other cases stay as they were.
+        later = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "later fix")
+        git("update-ref", "refs/remotes/origin/main", sha)
+        self.addCleanup(subprocess.run, ["git", "-C", main, "update-ref", "-d", "refs/remotes/origin/main"], capture_output=True)
+        write(red, json.dumps({"reds": [{"sha": s, "cases": [], "push": {"check": "push"}, "card": None} for s in (sha, later)]}))
+        self.addCleanup(os.remove, red)
+        rc, out, err = self.run_([*self.args, "remote=", "branch="])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([x["sha"] for x in json.loads(out)["queue"]["red"]], [later],
+                         f"remote= branch=, fix {sha} on origin/main, fix {later} not: {out[:600]}")
 
     def test_refused_and_unreadable(self):
         """Bug caught: a call with a needed fact left out, or a state folder whose records do not read, prints a record

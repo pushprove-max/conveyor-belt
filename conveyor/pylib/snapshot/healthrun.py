@@ -222,8 +222,9 @@ def gitlist(f, *args):
 def pushes(f, c, pl, pu):
     """(ahead, carry, pushLast): the commits main has that the remote lacks, those the push in progress carries."""
     remote, branch = f.o.get("remote") or lab(f, "remote") or "", f.o.get("branch") or lab(f, "defaultBranch") or ""
-    f.o.setdefault("remote", remote)
-    f.o.setdefault("branch", branch)
+    # Assigned, not setdefault(): the facts' remote= and branch= are empty to read them from the pack, and an empty
+    # value kept here sends the later readers (assemble.pushedto(), healthin) to refs/remotes//.
+    f.o["remote"], f.o["branch"] = remote, branch
     nt = [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{remote}/{branch}")
           if a and healthin.git(f, "rev-parse", "-q", "--verify", a + "^{commit}") is not None]
     if pl is not None and isinstance(pl.get("main"), str):
