@@ -463,11 +463,11 @@ the session ends. The gate then runs as usual.
 - Any other end of a command is an execution error. The card blocks with `lint: an execution error, so nothing
   landed:`, the command and the first line of its output. There is no fix session.
 
-The landing gate runs the same commands each time the card is about to land: after the check that the files of a
-merge onto main still parse, and before the product checks and tests. A merge onto main can bring a finding that the
-gate before the review did not see. A pass, a missing tool and an execution error act as above.
-When the gate passed and the card is then fitted onto a newer main, the gate does not run the commands again if all
-of these are true:
+The landing gate checks the card each time it is about to land: after the check that the files of a merge onto main
+still parse, and before the product checks and tests. A merge onto main can bring a finding that the gate before the
+review did not see. A pass, a missing tool and an execution error act as above.
+When the gate before the review or an earlier landing gate passed, the landing gate does not run the commands again
+if all of these are true:
 
 - The card's change is the same change that passed.
 - Main changed none of the card's files that a lint command's `files` match. Main can change a card's file that no
