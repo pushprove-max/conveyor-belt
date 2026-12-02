@@ -2395,7 +2395,8 @@ nowrefuse() { # <control record> <issue | card id>
 # with no retry and no write: LOCKHELD unset) at a copy of the record with the entry not held, as control() releases
 # it. Then the line names the labels the owner set to never build that it has (rules.never), the rule followups when
 # it is off for a review follow-up, else what its `Depends on:` lines name, read as the pick reads them (DEPS,
-# lib/prompts.sh): the open issues of this repository (#N), each issue of another repository (owner/repo#N) and the card ids; else that it
+# lib/prompts.sh): the open issues of this repository (#N), each issue of another repository (owner/repo#N) not closed
+# (its far state in the record testpick() read, as the pick skips a closed one) and the card ids; else that it
 # waits on its parent issue's lines. A card has no `control force`, so what it waits on always keeps it out. With
 # <control record>, the record control() read. Fails, with a line on stderr, when a record cannot be read.
 nowcardwhy() { # <card id> <open issues json> <control record>
@@ -2420,8 +2421,8 @@ nowcardwhy() { # <card id> <open issues json> <control record>
   jq -r --argjson i "$i" --argjson c "$3" --arg fu "$FOLLOWUP" --argjson open "$(jq -c 'map(.number)' <<<"$2")" "$DEPS"'.[$i] | (.labels // []) as $l | ($c.rules.never // []) as $nv
     | if any($l[]; IN($nv[])) then "has a label you set to never build (\([$l[] | select(IN($nv[]))] | join(", ")))"
       elif $c.rules.followups == false and ($l | index($fu)) != null then "is a review follow-up, and the rule followups is off"
-      else [(needs[] | select(IN($open[])) | "#\(.)"), farneeds[], (.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+"))] | unique
-        | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$rec"
+      else [(needs[] | select(IN($open[])) | "#\(.)"), (farneeds[] as $x | select(.far[$x].open != false) | $x), (.body // "" | splits("\r?\n") | select(test("^\\s*Depends on:")) | scan("c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+"))] | unique
+        | if . != [] then "waits on what its `Depends on:` lines name (\(join(", "))) until each lands or closes" else "waits on an open issue its parent issue'"'"'s `Depends on:` lines name, or on a line of its own that is not a list of #N or one card id" end end' <<<"$(sed -n 3p <<<"$rows")"
 }
 # Whether the loop's turn picks from the now list (turnask() and turnpick(), lib/run.sh): the record lists an issue
 # or a card id there, the cap is above 0, and a slot under the cap is free or fewer than NOWMAX of the loop's own cards in progress

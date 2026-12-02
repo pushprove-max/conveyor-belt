@@ -88,26 +88,29 @@ t_controlnowcardheld() {
 
 # D4. Bug it catches: a card id the pick can never take went into now, so the loop asked at every turn and the list
 # stayed full. Each refusal exits 2, says why and changes neither record: an unknown card id; W1 depends on open #2; W2
-# on a card that has not landed; W3 on #2 of another repository (the refusal named this repository's open #2); P, whose
-# card c..04 is picked and live; card c..05, ended (only in the ended list); N with a label set to never build; and the
-# ready R while 3 issues and cards are in now.
+# on a card that has not landed; W3 on #2 of another repository (the refusal named this repository's open #2); W4 on
+# closed other/repo#4 and open other/repo#3 on separate lines (the refusal named the closed one too, which the pick does
+# not wait on); P, whose card c..04 is picked and live; card c..05, ended (only in the ended list); N with a label set
+# to never build; and the ready R while 3 issues and cards are in now.
 t_controlnowcardrefuse() {
-  local w1=c20261101T000011-cb-0 w2=c20261101T000012-cb-0 w3=c20261101T000015-cb-0 p=c20261101T000003-cb-0 n=c20261101T000013-cb-0 r=c20261101T000014-cb-0
-  ncsetup "$(jq -cs . <(issue 2 2026-01-01) <(issue 6 2026-01-02))" "$(jq -cn --arg w1 "$w1" --arg w2 "$w2" --arg w3 "$w3" --arg p "$p" --arg n "$n" --arg r "$r" '[
+  local w1=c20261101T000011-cb-0 w2=c20261101T000012-cb-0 w3=c20261101T000015-cb-0 w4=c20261101T000016-cb-0 p=c20261101T000003-cb-0 n=c20261101T000013-cb-0 r=c20261101T000014-cb-0
+  ncsetup "$(jq -cs . <(issue 2 2026-01-01) <(issue 6 2026-01-02))" "$(jq -cn --arg w1 "$w1" --arg w2 "$w2" --arg w3 "$w3" --arg w4 "$w4" --arg p "$p" --arg n "$n" --arg r "$r" '[
     {id: $w1, title: "W1", body: "Body.\n\nDepends on: #2"}, {id: $w2, title: "W2", body: "Body.\n\nDepends on: c20261101T000009-cb-5"},
-    {id: $w3, title: "W3", body: "Body.\n\nDepends on: other/repo#2"},
+    {id: $w3, title: "W3", body: "Body.\n\nDepends on: other/repo#2"}, {id: $w4, title: "W4", body: "Body.\n\nDepends on: other/repo#4\nDepends on: other/repo#3"},
     {id: $p, title: "P", card: "c20261101T000004-cb-0"}, {id: $n, title: "N", labels: ["never-me"]}, {id: $r, title: "R"}]')"
   echo '{"rules": {"never": ["never-me"]}}' > "$C"
   ncbelt c20261101T000004-cb-0:'{}'
   echo OPEN > "$STUB/repo.other_repo.2" # other/repo#2 is open, as gh issue view says (the gh stub)
+  echo OPEN > "$STUB/repo.other_repo.3"; echo CLOSED > "$STUB/repo.other_repo.4"
   mkdir -p "$ST/archive" && jq -cn '{card: "c20261101T000005-cb-0", issue: 0, step: "picked", time: "2026-11-01T00:00:05Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' > "$ST/archive/ended.jsonl"
   local x id want rc err before cards
-  for x in unknown w1 w2 w3 p ended n r; do
+  for x in unknown w1 w2 w3 w4 p ended n r; do
     case $x in
       unknown) id=c20261101T000006-cb-0; want="conveyor: control now: $id is no card with no GitHub issue that waits to be picked; nothing changed" ;;
       w1) id=$w1; want="conveyor: control now: $id waits on what its \`Depends on:\` lines name (#2) until each lands or closes; nothing changed" ;;
       w2) id=$w2; want="conveyor: control now: $id waits on what its \`Depends on:\` lines name (c20261101T000009-cb-5) until each lands or closes; nothing changed" ;;
       w3) id=$w3; want="conveyor: control now: $id waits on what its \`Depends on:\` lines name (other/repo#2) until each lands or closes; nothing changed" ;;
+      w4) id=$w4; want="conveyor: control now: $id waits on what its \`Depends on:\` lines name (other/repo#3) until each lands or closes; nothing changed" ;;
       p) id=$p; want="conveyor: control now: $id was picked already (card c20261101T000004-cb-0), so the pick does not take it again; nothing changed" ;;
       ended) id=c20261101T000005-cb-0; want="conveyor: control now: $id was picked already (card $id), so the pick does not take it again; nothing changed" ;;
       n) id=$n; want="conveyor: control now: $id has a label you set to never build (never-me); nothing changed" ;;
