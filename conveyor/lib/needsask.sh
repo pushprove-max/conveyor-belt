@@ -128,7 +128,10 @@ needsask() {
 #     goes to the ledger as "<its number>. <its text>", each character the ledger refuses (a tab, a line break) made a
 #     space, whole (askread()'s ASKOMAX leaves room for the number under the ledger's limit): so every question
 #     askread() takes is put, with each option's full text, and each answer names one option,
-#     even of two options that read the same once the marker is cut. The card's second asking is
+#     even of two options that read the same once the marker is cut. An option over ASKOMAX characters, of a card
+#     asked before askread() took ASKOMAX at most (it took 500, the ledger's limit), goes whole with no number. When
+#     that makes two options the same (a long one reads as another's number and text), no option is numbered; when
+#     that too makes two the same, all are numbered, and the ledger refuses the decision. The card's second asking is
 #     put under the same id again. The decision's source names the asking's time: the check that each asking is put
 #     once. Only a decision with an id of a card's form and such a source is the engine's: a picker's `ask-<day>`
 #     decision (decision-id.jq) is never read here.
@@ -152,10 +155,13 @@ askcards() {
       --options "$(jq -c .options <<<"$a")" --reask "card $c asked at $t" 2>&1 >/dev/null) \
       && echo "conveyor: card $c asks the owner a decision: put to the owner as decision ask-$c" >&2 \
       || echo "conveyor: decision ask-$c could not be put to the owner: ${e//$'\n'/ }" >&2
-  done < <(jq -cs -L "$HERE/../.claude/hooks/lib" 'include "decision-id";
+  done < <(jq -cs -L "$HERE/../.claude/hooks/lib" --argjson m "$ASKOMAX" 'include "decision-id";
     group_by(.card)[] | last | select(.step == "decision" and (.decision | type) == "object" and (.decision.options | type) == "array" and all(.decision.options[]; type == "string"))
     | (.decision.options | recindex) as $r
-    | (.decision.options | unmarked | to_entries | map("\(.key + 1). \(.value | gsub("[\\p{C}\\p{Z}]"; " "))")) as $o
+    | (.decision.options | unmarked | to_entries | map(.value |= gsub("[\\p{C}\\p{Z}]"; " "))) as $e
+    | ($e | map("\(.key + 1). \(.value)")) as $n
+    | ($e | map(if (.value | length) > $m then .value else "\(.key + 1). \(.value)" end)) as $l
+    | (first($l, ($e | map(.value)) | select((unique | length) == length)) // $n) as $o
     | {card, time, question: "Card \(.card) (#\(.issue)) asks: \(.decision.question)",
        default: (if $r == null then "none" else $o[$r] end), options: $o}' <<<"$1")
   [ -e "$led" ] || return 0
