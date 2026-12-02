@@ -158,6 +158,10 @@ ALSO=${CONVEYOR_TEST_ALSO:-}; unset CONVEYOR_TEST_ALSO
 # The file the list mode makes when the coverage map chose its cases (cnarrow, below; CONVEYOR_TEST_NARROWED): the loop
 # then runs each file the list names past its cap (conveyor/lib/testlist.sh selfirst()); unset, as the list is.
 NARROWED=${CONVEYOR_TEST_NARROWED:-}; unset CONVEYOR_TEST_NARROWED
+# The file the loop names for the function that selected each listed file (CONVEYOR_TEST_WHY, written in the list mode
+# below: `<test file><TAB><function>` lines of the files covof chose; conveyor/lib/cardlist.sh covwhy() reads it, for
+# the reason cov:<function>); unset, as the list is.
+WHY=${CONVEYOR_TEST_WHY:-}; unset CONVEYOR_TEST_WHY
 # onecases <engine case file> <chosen cases, words> [narrow]: the cases of that file a run of it alone runs, one a line:
 # the chosen ones it holds, else all its cases (with narrow, none: cnarrow, below), and of those the cases the loop
 # names of it (TCASES) when it names any. Fails when the file holds no case.
@@ -576,7 +580,7 @@ COVSEL=; COVSTALE=; COVMISS=; AREAWHOLE=
 # CFN: the changed functions of the file pick reads (covof, callersof); RULES: which rule picked each one's tests
 # (rulefor); COVLINES: `<file><TAB><function>` of each one covof picked by its changed lines (covpy), COVBRANCH of
 # each of those picked by the code a changed condition line guards; COVSAME is covlines' (covsh).
-CFN=; RULES=; declare -A COVLINES=() COVBRANCH=() COVSAME=()
+CFN=; RULES=; declare -A COVLINES=() COVBRANCH=() COVSAME=() COVFN=() COVCASEFN=()
 # RANKED: the test files hooklibtests gave, one a line, most of the library's users first, and the TESTS_OF of an
 # outside file or an engine case file TESTS_OF lists (pick): the list (CONVEYOR_TEST_LIST, below) names them first, in this order.
 RANKED=
@@ -1705,17 +1709,20 @@ covof() {
   done
   [ ${#use[@]} -gt 0 ] || return 1
   # Of each changed function TXFROM has that the map holds by its lines, the units that ran a changed line, and the
-  # map's units of each function use names, by pylib.testsel (covpy).
+  # map's units of each function use names, by pylib.testsel (covpy). A line `<function><TAB><test file><TAB><case>`
+  # (the function first: an empty case ends the line, and read joins no empty field there) of each unit.
   next=(); for x in "${cf[@]}"; do [ -z "${old[$x]:-}" ] || next+=("$x"); done
   covpy "$f" "$a" "${!use[@]}" -- "${next[@]}" && sel=$(jq -r '.units[] | @tsv' <<<"$COVPY") && [ -n "$sel" ] || return 1
   ac=$(allcases)
-  while IFS=$'\t' read -r t c; do
+  while IFS=$'\t' read -r y t c; do
     [ -f "$t" ] || return 1
     if [ "$t" = conveyor/conveyor.test.sh ]; then [ -n "$c" ] && grep -qxF -- "$c" <<<"$ac" || return 1
     elif [ -n "$c" ]; then partok "$t" "$c" || return 1; fi
   done <<<"$sel"
-  while IFS=$'\t' read -r t c; do
+  # COVFN, COVCASEFN: the first function that selected each test file, and each case of the engine's runner (WHY, below).
+  while IFS=$'\t' read -r y t c; do
     if [ -z "$c" ]; then run[$t]=1; elif [ "$t" = conveyor/conveyor.test.sh ]; then ccase[$c]=1; else npart[$t]+=$'\n'$c; fi
+    if [ "$t" = conveyor/conveyor.test.sh ] && [ -n "$c" ]; then : "${COVCASEFN[$c]:=$y}"; else : "${COVFN[$t]:=$y}"; fi
   done <<<"$sel"
   [ -n "$COVTESTS" ] || COVTESTS=$(jq -rn '[inputs | objects | select(has("testfile") and has("path")) | .path] | unique[]' "$COV")
   # A stale row (covpy's stale): a changed function TXFROM has whose row's sum is not its sum there. An added one is never stale.
@@ -2294,6 +2301,16 @@ if [ -n "${CONVEYOR_TEST_LIST:-}" ]; then
   } | awk '!seen[$0]++' > "$CONVEYOR_TEST_LIST" || exit 1
   # The list is the coverage map's choice, not a whole area, though it keeps every file the loop gave (NARROWED, above).
   [ -z "$NARROWED" ] || [ -z "$cnarrow" ] || : > "$NARROWED" || exit 1
+  # Of each listed file the coverage map chose, the function that chose it (WHY, above): an engine case file's is that
+  # of the first of its cases (in the file's order) that covof chose.
+  if [ -n "$WHY" ]; then
+    while IFS= read -r t; do
+      if [ -n "${COVFN[$t]:-}" ]; then printf '%s\t%s\n' "$t" "${COVFN[$t]}"
+      elif [ ${#COVCASEFN[@]} != 0 ] && [[ $t == conveyor/tests/*.test.sh ]]; then
+        while IFS= read -r c; do [ -z "${COVCASEFN[$c]:-}" ] || { printf '%s\t%s\n' "$t" "${COVCASEFN[$c]}"; break; }; done < <(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$t")
+      fi
+    done < "$CONVEYOR_TEST_LIST" > "$WHY" || exit 1
+  fi
   # Of the files the loop gave (CONVEYOR_TEST_FILELIST) that the list keeps something of (a `pass`, `ok` or `off` line, no `fail`
   # line: as conveyor/lib/testlist.sh runfiles() reads it) and does not name, the loop starts none: the cases a run of each alone
   # would count as kept (below) are logged here, once.

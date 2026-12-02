@@ -193,8 +193,8 @@ git -C "$R" checkout -q -- conveyor/lib/f.sh; git -C "$R" reset -q --hard HEAD~1
 # no case. Bug it catches: the loop started each linked case file, and its one-file run made the selection and ran no
 # case (4 files of card 1829, 26 s each).
 sed -i.bak '4s/echo x/echo X/' "$R/conveyor/lib/f.sh" && rm -f "$R/conveyor/lib/f.sh.bak"
-printf 'conveyor/tests/%s.test.sh\n' a b d > "$F/fl"; rm -f "$F/nc" "$F/ls" "$F/nw"
-(cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_NOCASE=$F/nc CONVEYOR_TEST_NARROWED=$F/nw CONVEYOR_TEST_FILELIST=$F/fl bash .conveyor/test-changed.sh) > "$F/out" 2>&1
+printf 'conveyor/tests/%s.test.sh\n' a b d > "$F/fl"; rm -f "$F/nc" "$F/ls" "$F/nw" "$F/why"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_NOCASE=$F/nc CONVEYOR_TEST_NARROWED=$F/nw CONVEYOR_TEST_WHY=$F/why CONVEYOR_TEST_FILELIST=$F/fl bash .conveyor/test-changed.sh) > "$F/out" 2>&1
 [ "$(LC_ALL=C sort "$F/nc" 2>&1 | paste -sd ' ' -)" = "conveyor/tests/b.test.sh conveyor/tests/d.test.sh" ] && grep -qxF conveyor/tests/a.test.sh "$F/ls" \
   && ok "the list mode names the listed case files a run would start with no case" \
   || no "line 4 of big() changed, the list a, b and d: no-case files '$(cat "$F/nc" 2>&1)', list '$(cat "$F/ls" 2>&1)': $(cat "$F/out")"
@@ -203,6 +203,11 @@ printf 'conveyor/tests/%s.test.sh\n' a b d > "$F/fl"; rm -f "$F/nc" "$F/ls" "$F/
 # (conveyor/lib/testlist.sh selfirst()).
 [ -e "$F/nw" ] && ok "the list mode says the coverage map narrowed its list" \
   || no "line 4 of big() changed, the list a, b and d: no narrowed file: $(cat "$F/out")"
+# The same list names the function that selected each file the map chose (CONVEYOR_TEST_WHY): big() for a.test.sh,
+# whose cases c01 and c02 ran its line 4. Bug it catches: the loop gave a.test.sh the reason cov:conveyor/lib/f.sh, the
+# changed file, as it could not learn the function (conveyor/lib/cardlist.sh listreasons()).
+[ "$(cat "$F/why" 2>&1)" = $'conveyor/tests/a.test.sh\tbig' ] && ok "the list mode names the function that selected each file the map chose" \
+  || no "line 4 of big() changed, the list a, b and d: why file '$(cat "$F/why" 2>&1)': $(cat "$F/out")"
 # It says so too when the map's list keeps every file the loop gave (a.test.sh alone, whose c01 and c02 the map
 # selects). Bug it catches: a marker made only when a linked file was left out leaves this list read as a whole area.
 printf 'conveyor/tests/a.test.sh\n' > "$F/fa"; rm -f "$F/ls" "$F/nw"

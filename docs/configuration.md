@@ -374,7 +374,9 @@ card's test step says how many of them ran past the 5.
 When the pack sets `test.changed` and `test.command` lists only some of the linked files, the files that
 `test.command` lists go on the card's list, also past the 5. A cap chooses at most 3 times the setting
 `test.cardFiles` (below) of them. When it lists fewer than 5,
-the other places go in the order below.
+the other places go in the order below. For a file on its list, `test.command` can also name the function of the
+change that selected that file (`conveyor/README.md` gives the form). The card's list then gives that file the reason
+`cov:<function>`, not the name of the changed file.
 
 A change to a document (`.md`, `.txt`, `.rst`) adds only the test files that `.conveyor/test-links.json` links to it
 or that the test map says cover it. A document is never on the list, even when it is in a test folder. When the pack

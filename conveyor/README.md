@@ -1316,6 +1316,10 @@ test files to run, also when the list holds 5 files or fewer: a line `<file>` fo
 `<file><TAB><case>` for each case to run. Of these files, a cap chooses at most `test.cardFiles`, those that
 failed most recently first, and `left` counts each of the others that no other rule runs. The note of the list says how
 many files the cap chose, and of how many that the command named.
+When the pack sets `test.changed`, the command also gets the file `CONVEYOR_TEST_WHY`. In it, the command can write a
+line `<file><TAB><function>` for a file on its list: the function of the change that selected that file. Conveyor
+reads the first line of each file. A line of another shape, or a line of a file that is not on the command's list,
+gives an error that names the line, and then no file gets a function as its reason.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
 says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
@@ -1323,7 +1327,8 @@ line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map" or "
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
 reason it is on the list. The reason is `own` (a test file of the change), `link:<key>` (the key in
 `.conveyor/test-links.json` that links the file, or one of its cases, to the change, or `main:<file>`),
-`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<src>`
+`reader:<src>` (its last pass read `<src>`, a file of the change), `also` (`test.command` named it), `cov:<function>`
+(`test.command` wrote in the file `CONVEYOR_TEST_WHY` that this function of the change selected it), `cov:<src>`
 (the test map gives it to `<src>`; with no map entry, `<src>` is the first changed file that is not a test file) or
 `rerun:<case>` (its case `<case>` failed in the last run). When more than one holds, the first in this order is
 given. The Board shows it with the test step (`changed: 7 files (map)

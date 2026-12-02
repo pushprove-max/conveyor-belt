@@ -507,21 +507,21 @@ runfiles() { # <worktree>
 # cases (.conveyor/test-changed.sh, by its coverage map), so a cap that kept the first linked files by name ran files
 # that ran no case, and left out the file of the cases it selected; and it lists first the files it ranks first (a hook
 # library's tests that run the most of its users, test-changed.sh hooklibtests()), so a cap keeps those.
-# The command is asked as runfiles() asks it, with the linked files as the list and no earlier run's list, and with
-# CONVEYOR_TEST_NARROWED, a file it makes when its list is a narrowed choice (the cases its coverage map selects);
-# only a pack that sets test.changed is asked. With none, or when the command fails or writes no list, the order stays.
-# shellcheck disable=SC2034 # SELN, SELALL and SELOUT are read by listcmd() (lib/testrun.sh)
+# Asked as runfiles() asks it, with the linked files as the list and no earlier run's list, with CONVEYOR_TEST_NARROWED,
+# a file it makes when its list is a narrowed choice (the cases its coverage map selects), and CONVEYOR_TEST_WHY, a file
+# it can write of the function that selected each listed file (COVWHY: cardlist.sh covwhy()); only a pack that sets test.changed is asked. With none, or when the command fails or writes no list, the order stays.
+# shellcheck disable=SC2034 # SELN, SELALL, SELOUT and COVWHY are read by listcmd() and listreasons() (lib/cardlist.sh)
 selfirst() { # <worktree>
-  local cmd tc o=() l r=0 ks=() off ss=() sx=() rr=() CAPFILES CAPLEFT CAPNOTE; SELN=0; SELALL=0; SELOUT=()
+  local cmd tc o=() l r=0 ks=() off ss=() sx=() rr=() CAPFILES CAPLEFT CAPNOTE; SELN=0; SELALL=0; SELOUT=(); COVWHY=''
   [ ${#fs[@]} != 0 ] && packget test.changed tc && [ -n "$tc" ] && packget test.command cmd && [ -n "$cmd" ] || return 0
-  rm -f "$1.capsel" "$1.capnarrow"; printf '%s\n' "${fs[@]}" > "$1.capfiles" \
-    && (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NARROWED=$1.capnarrow CONVEYOR_TEST_RERUN='' CONVEYOR_TEST_FILELIST=$1.capfiles CONVEYOR_TEST_CASES='' CONVEYOR_TEST_LOG='' \
+  rm -f "$1.capsel" "$1.capnarrow" "$1.capwhy"; printf '%s\n' "${fs[@]}" > "$1.capfiles" \
+    && (cd "$1" && CONVEYOR_TEST_LIST=$1.capsel CONVEYOR_TEST_NARROWED=$1.capnarrow CONVEYOR_TEST_WHY=$1.capwhy CONVEYOR_TEST_RERUN='' CONVEYOR_TEST_FILELIST=$1.capfiles CONVEYOR_TEST_CASES='' CONVEYOR_TEST_LOG='' \
       timeout 300 bash -c "$cmd" > /dev/null 2>&1 < /dev/null 8>&-) && [ -f "$1.capsel" ] \
     && mapfile -t o < <(awk 'FILENAME == ARGV[1] { l[$0] = 1; f[++n] = $0; next } $0 != "" && !($0 in s) { s[$0] = 1; print (($0 in l) ? "s" : "x") "\t" $0 }
       END { for (i = 1; i <= n; i++) if (!(f[i] in s)) print "r\t" f[i] }' "$1.capfiles" "$1.capsel") \
     && [ "$(printf '%s\n' "${o[@]}" | grep -c $'^[sr]\t')" = ${#fs[@]} ] || o=()
-  [ ${#o[@]} = 0 ] || [ ! -e "$1.capnarrow" ] || r=1
-  rm -f "$1.capsel" "$1.capfiles" "$1.capnarrow"; [ ${#o[@]} != 0 ] || return 0
+  [ ${#o[@]} = 0 ] || [ ! -e "$1.capnarrow" ] || r=1; [ ${#o[@]} = 0 ] || [ ! -s "$1.capwhy" ] || COVWHY=$(covwhy "$1.capwhy" "$1.capsel") || COVWHY=''
+  rm -f "$1.capsel" "$1.capfiles" "$1.capnarrow" "$1.capwhy"; [ ${#o[@]} != 0 ] || return 0
   # SELALL: the command narrowed the list (it left out a linked file, or made capnarrow), so the files it selects run past
   # the cap, with each it selects that is not linked (x) but is there (its coverage map's case files; bug: with capnarrow
   # unread, a change to only the body of flaky() ran 5 of its 6 linked files and not failfast.test.sh), a cap choosing up to 3 times the
