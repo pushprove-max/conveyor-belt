@@ -182,8 +182,8 @@ cachedeps() {
 # the repository: the run is not hermetic) is kept (tc_store()). The TC_KEEP passes used last are kept (tc_prune()). The
 # digest holds the test's command (TC_CMD, set by the caller), the values of the environment names in TC_ENV and the
 # version of each tool in TC_TOOLS (installed apart from bash and the system, so an update of one changes no other
-# input). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
-TC_SCHEMA=1 TC_KEEP=5000 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3'
+# input: each tool .conveyor/test-machine.sh installs on its own, as the tracer does not record its paths). The manifest is hashed after the run, so a test that changes a file of the repository that it read is not one to keep.
+TC_SCHEMA=1 TC_KEEP=5000 TC_ENV='LANG LC_ALL LC_CTYPE TZ' TC_TOOLS='git jq node python3 ruff shellcheck'
 # The lines of a read manifest, sorted, each once. Exit 1, the line named on stderr, at a line that is not `X <path>`
 # or `F|M|D <path>` (a relative path with no empty, `.` or `..` part and no tab; `D .` is the root), or for a manifest
 # that cannot be read or holds no line (the tracer did not run: the test would be kept on its own file alone).
@@ -203,9 +203,9 @@ tc_key() { local s; s=$(printf '%s' "$1" | p_sha256) && [ -n "$s" ] && printf '%
 # (fullcached(), cardstore(), cacheoff(), sharedtests()); nothing for a pack that cannot be read.
 tc_nocache() { jq -r '.test.files // {} | to_entries[] | select(.value.noCache == true) | .key' "${PACK:-/dev/null}" 2>/dev/null; }
 # The SHA-256 of a test's inputs in the worktree, given the read manifest of a run of it: the schema (TC_SCHEMA), the
-# system and bash version, each TC_TOOLS name with the first line its `--version` prints (or as missing from PATH), the
-# command (TC_CMD) and each TC_ENV name with its value (or as unset), the test file's
-# hash, then each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
+# system and bash version, each TC_TOOLS name with all that its `--version` prints (shellcheck's version is on its
+# second line; or as missing from PATH), the command (TC_CMD) and each TC_ENV name with its value (or as unset), the
+# test file's hash, then each manifest line in order: an F or M path with its hash (cachesums() of the path alone: its mode and
 # blob, its link, folder, or `-` for missing), a D folder with the hash of its listing (each name in it, with a / after
 # a folder, the hidden ones too; untracked files count, as a glob sees them) and an X line as it is.
 tc_digest() { # <worktree> <test file> <manifest>
@@ -232,7 +232,7 @@ tc_digest() { # <worktree> <test file> <manifest>
       printf 'schema\t%s\nsystem\t%s\nbash\t%s\ncmd\t%q\n' "$TC_SCHEMA" "$(uname -srm)" "$BASH_VERSION" "${TC_CMD-}"
       for e in $(tr ' ' '\n' <<<"$TC_TOOLS" | LC_ALL=C sort -u); do
         # type -P: the file, never the engine's own function of that name (git).
-        if p=$(type -P "$e"); then printf 'tool\t%s\t%q\n' "$e" "$("$p" --version 2>&1 < /dev/null | sed -n 1p)"
+        if p=$(type -P "$e"); then printf 'tool\t%s\t%q\n' "$e" "$("$p" --version 2>&1 < /dev/null)"
         else printf 'tool\t%s\tmissing\n' "$e"; fi; done
       for e in $(tr ' ' '\n' <<<"$TC_ENV" | LC_ALL=C sort -u); do
         if [ -n "${!e+set}" ]; then printf 'env\t%s\t%q\n' "$e" "${!e}"; else printf 'env\t%s\tunset\n' "$e"; fi; done
