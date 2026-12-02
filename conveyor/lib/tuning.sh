@@ -8,7 +8,7 @@
 # steps an agent takes to make the change)}. fine: {id, group, title, metric} of each check that found nothing to
 # change, or had nothing to measure. group: shared (each OS), linux (Linux only) or macos (macOS only). A trade-off
 # item (tmpfs /tmp, mitigations, crashkernel, unused services, systemd-oomd, App Nap, Developer Mode, sleep on power)
-# always has defaultChecked false.
+# and an instruction size item (lib/tuningdocs.sh) always have defaultChecked false.
 # Fixture hooks, for tests: CONVEYOR_TUNING_ROOT goes in front of each /proc, /sys, /etc and /Library path read, and
 # CONVEYOR_TUNING_API_HOST is the host of the IPv4 and IPv6 connect timing (api.anthropic.com). The probes that start a
 # program (uname, tn_has, tn_bashicms, tn_shellncc, tn_connect, tn_listens, tn_unitnofile, tn_active, tn_nofilesoft,
@@ -17,6 +17,7 @@
 # The slow probes (the connect timings, the folder sizes, `bash -ic`) run side by side from the start, each on a pipe
 # (tn_take reads one), so the scan takes about as long as the slowest probe. `$SHELL -ic` (tn_shellncc) starts on a
 # pipe too, once Claude Code's settings are read, and only when the Node.js cache is not set already.
+. "${BASH_SOURCE[0]%/*}/tuningdocs.sh" || return 1 # tn_budgets(): the instruction size checks, shared ones
 
 # Python, run as `python3 -I -S`: of each script given, prints the ones whose imports all load without site-packages
 # (the standard library, or a module beside the script), so `python3 -S` runs them as they run now.
@@ -735,7 +736,7 @@ tuning() {
   # The shell profile is read only when Node.js is there and neither the environment nor the settings set the cache.
   fn=''; if tn_has node; then tn_env NODE_COMPILE_CACHE; [ -n "$TN" ] || exec {fn}< <(tn_shellncc); fi
   tn_telemetry; tn_proxy; tn_pyhooks; tn_shellhooks; tn_mcp; tn_nodecache "$fn"; tn_logs "$fc" "$fx"; tn_disk; tn_git
-  tn_ipv "$api" "$f4" "$f6" "$os"
+  tn_ipv "$api" "$f4" "$f6" "$os"; tn_budgets
   [ "$os" != linux ] || tn_linux "$fb"
   [ "$os" != macos ] || tn_macos
   tn_json "${HOSTNAME:-}" "${os:-unknown}" $(((${EPOCHREALTIME//[.,]/} - t0) / 1000))

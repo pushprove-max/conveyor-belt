@@ -246,6 +246,15 @@ The loop:
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
   such as `/tmp` in RAM, CPU mitigations off or App Nap off, is never checked by default. On Linux it reads the Linux
   settings too, and on macOS the macOS settings.
+  It also checks the size of the instruction files in the main checkout, as advice that is never checked by default: a
+  `CLAUDE.md` of 200 lines or more, project `AGENTS.md` files that together are near `project_doc_max_bytes` in the
+  Codex `config.toml` (the global `~/.codex/AGENTS.md` is not counted), and an Antigravity rule file over 24000 bytes
+  after its `@[label](path)` includes are put in. A plain `@path` link is not counted. The Antigravity check reads
+  `AGENTS.md`, `GEMINI.md` and `.agents/rules/*.md` from the repository top down to the checkout, and the global rule
+  files under `~/.gemini`. It names an include that it cannot read, and it says that it does not add the rule files
+  together. With the checks that found nothing to change, it shows the card rules and the brief of the last card in
+  bytes, each one apart. It also shows the files that make the card rules: the core rules, the pack's
+  `card-rules.md` and the area rule files.
 - `bench drift [<engine commit>]` compares the cards that ran on an engine commit with the cards that ran on the
   commit before it: tokens, minutes, reviews to land, fix rounds, blocks and waits (the [drift watch](benchmarks.md#drift-watch)).
 - `bench swe <n>` runs the first n tasks of SWE-bench Verified through Conveyor, n from 1 to 500, and the official

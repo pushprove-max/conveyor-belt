@@ -983,6 +983,7 @@
 {"area": "willcheck", "file": "conveyor/lib/willcheck.sh"}
 {"area": "willcheck", "test": "willcheck.test.sh"}
 {"area": "tuning", "file": "conveyor/lib/tuning.sh"}
+{"area": "tuning", "file": "conveyor/lib/tuningdocs.sh"}
 {"area": "tuning", "file": "conveyor/commands/tuning.sh"}
 {"area": "tuning", "test": "tuning.test.sh"}
 {"area": "modelpick", "file": "conveyor/lib/modelpick.sh"}

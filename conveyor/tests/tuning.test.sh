@@ -12,7 +12,9 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Each check the scan must report, in items or in fine: the shared ones on each OS, the Linux ones on Linux only.
-TN_SHARED='telemetry-port proxy-env python-hooks-S shell-hook-forks mcp-npx-uvx node-compile-cache log-bloat disk-full git-commit-graph git-loose-objects ipv6-slow'
+TN_SHARED='telemetry-port proxy-env python-hooks-S shell-hook-forks mcp-npx-uvx node-compile-cache log-bloat disk-full git-commit-graph git-loose-objects ipv6-slow claude-md-lines codex-doc-bytes agy-rule-bytes conveyor-card-rules'
+# The instruction size items (lib/tuningdocs.sh): advice only, so never checked by default.
+TN_ADVISE='claude-md-lines codex-doc-bytes agy-rule-bytes'
 TN_LINUX='linux-bash-startup linux-cpu-governor linux-ext4-atime linux-tcp-bbr linux-swappiness linux-sched-autogroup linux-inotify linux-limit-nofile linux-nvme-scheduler linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemons linux-systemd-oomd'
 TN_OPTIN='linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemons linux-systemd-oomd'
 TN_MACOS='macos-zsh-startup macos-spotlight macos-ulimit-nofile macos-homebrew-auto-update macos-bash-order macos-ripgrep macos-app-nap macos-developer-mode macos-ac-sleep'
@@ -64,6 +66,7 @@ tnrepo() { # <dir> <n>
     && printf '%s\n' "$T/$CASE/objs"/o* | git -C "$1" hash-object -w --stdin-paths > /dev/null || fail "the loose objects of $1"
 }
 tnput() { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" > "$1" || fail "the fixture file $1"; } # <file> <content>
+tnbig() { mkdir -p "$(dirname "$1")" && head -c "$2" /dev/zero | tr '\0' x > "$1" || fail "the fixture file $1"; } # <file> <bytes>: one line of x, no newline
 
 # A machine where each check finds a change: the root, home, repository and probes. Two or more of each list (hooks,
 # MCP servers, proxies, mounts, NVMe disks, CPUs), with one of each that must not be reported beside them.
@@ -108,6 +111,7 @@ tnslow() {
       {"type": "command", "command": "bash \"${HOME:-/nonexistent}/.claude/hooks/k.sh\""}]}]}}'
   tnput "$h/.claude.json" '{"mcpServers": {"x": {"command": "npx", "args": ["-y", "x"]}, "y": {"command": "/usr/local/bin/uvx"}, "z": {"command": "node"}}}'
   tnrepo "$T/$CASE/main" 2001
+  seq 200 > "$T/$CASE/main/CLAUDE.md" && tnbig "$T/$CASE/main/AGENTS.md" 30000 && tnbig "$T/$CASE/main/.agent/rules/big.md" 24001
   F_ENV=(HTTPS_PROXY=http://127.0.0.1:9 all_proxy=socks5://localhost:9 no_proxy=example.com)
   F_BASHMS=120 F_V4='ok 30' F_V6='fail 1000' F_LISTENS=1 F_UNIT='loaded 1024' F_KBC=6291456 F_KBX=100 F_DF='91 /'
   F_ACTIVE='bluetooth cups systemd-oomd'
@@ -132,16 +136,16 @@ t_tuninglinux() {
   [ "$(tnstate "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/main")" = "$before" ] \
     || fail "the scan changed a file of the machine it read: $(diff <(echo "$before") <(tnstate "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/main"))"
   tnids "$TN_SHARED $TN_LINUX"
-  tnhas '.fine == [] and (.items | length) == 25 and .os == "linux" and (.scannedMs | type) == "number"
-    and (.host | type) == "string" and (.summary | startswith("25 changes can make this machine faster."))' \
-    'each check must find its change, in a JSON object {host, os, summary, scannedMs, items, fine}'
+  tnhas '[.fine[].id] == ["conveyor-card-rules"] and (.items | length) == 28 and .os == "linux" and (.scannedMs | type) == "number"
+    and (.host | type) == "string" and (.summary | startswith("28 changes can make this machine faster."))' \
+    'each check must find its change (the card rules size is a fine row only), in a JSON object {host, os, summary, scannedMs, items, fine}'
   tnhas '.items | all(keys == (["id", "group", "category", "title", "severity", "metric", "found", "benefit", "risk", "riskHigh",
       "badges", "defaultChecked", "promptStep"] | sort) and (.riskHigh | type) == "boolean" and (.defaultChecked | type) == "boolean"
     and ([.id, .group, .category, .title, .metric, .found, .benefit, .risk, .promptStep] | all(type == "string" and length > 0))
     and (.severity | IN("high", "medium", "low")) and (.badges | type == "array" and all(IN("needs sudo", "reboot", "security", "battery"))))' \
     'each item must carry each field, filled, with badges from the list'
-  tnhas "[.items[] | select(.defaultChecked == false) | .id] | sort == ([\"linux-cpu-governor\", $(printf '"%s", ' $TN_OPTIN | sed 's/, $//')] | sort)" \
-    'the trade-off items, and the governor on a machine with a battery, must not be checked by default; every other item must be'
+  tnhas "[.items[] | select(.defaultChecked == false) | .id] | sort == ([\"linux-cpu-governor\", $(printf '"%s", ' $TN_OPTIN $TN_ADVISE | sed 's/, $//')] | sort)" \
+    'the trade-off items, the instruction size advice, and the governor on a machine with a battery, must not be checked by default; every other item must be'
   tnhas '[.items[] | select(.badges | index("security")) | .id] == ["linux-mitigations"]
     and (.items[] | select(.id == "linux-cpu-governor") | .badges == ["needs sudo", "battery"])
     and (.items[] | select(.id == "linux-tmpfs-tmp") | .badges == ["needs sudo", "reboot"])' \
@@ -245,10 +249,10 @@ t_tuningmacos() {
   [ "$RC" = 0 ] || fail "the scan of a Mac that needs each change failed: exit $RC, $(cat "$T/$CASE/tn.err")"
   [ "$(tnstate "$T/$CASE/root" "$h" "$m" "$T/$CASE/cards")" = "$before" ] || fail 'the scan on macOS changed a file of the machine it read'
   tnids "$TN_SHARED $TN_MACOS"
-  tnhas '.os == "macos" and .fine == [] and (.items | length) == 20 and (.items[] | select(.id == "ipv6-slow") | .promptStep | contains("networksetup"))' \
+  tnhas '.os == "macos" and [.fine[].id] == ["conveyor-card-rules"] and (.items | length) == 23 and (.items[] | select(.id == "ipv6-slow") | .promptStep | contains("networksetup"))' \
     'macOS must have the shared and the macOS checks, each one with its change, and its own step for IPv6'
-  tnhas "[.items[] | select(.defaultChecked == false) | .id] | sort == ([$(printf '"%s", ' $TN_MACOPTIN | sed 's/, $//')] | sort)" \
-    'the macOS trade-off items must not be checked by default; every other item must be'
+  tnhas "[.items[] | select(.defaultChecked == false) | .id] | sort == ([$(printf '"%s", ' $TN_MACOPTIN $TN_ADVISE | sed 's/, $//')] | sort)" \
+    'the macOS trade-off items and the instruction size advice must not be checked by default; every other item must be'
   tnhas '[.items[] | select(.badges | index("security")) | .id] == ["macos-developer-mode"]
     and (.items[] | select(.id == "macos-app-nap") | .badges == ["battery"])
     and (.items[] | select(.id == "macos-ac-sleep") | .badges == ["needs sudo"])' 'the badges must be the ones of each change'
@@ -376,6 +380,137 @@ t_tuningnodeshell() {
     SHELL=$s; echo "profile [$(tn_shellncc)]"; unset SHELL; echo "none [$(tn_shellncc)]")
   [ "$out" = $'profile [/x/ncc]\nnone []' ] \
     || fail "tn_shellncc with a profile that prints a greeting and sets /x/ncc, then with no \$SHELL: want /x/ncc then empty, got: $out"
+}
+
+# The instruction checks alone (tn_budgets(), lib/tuningdocs.sh), called in a subshell on the case's main checkout
+# (F_MAIN, else $T/$CASE/main) and home $T/$CASE/home, their rows made JSON by tn_json as the scan makes them. F_RULES:
+# the core card rules file (RULES), else the engine's own. The card records (STATE) are in $T/$CASE/state.
+# Its JSON in $T/$CASE/tn.json, its stderr in tn.err, its exit in RC.
+tnbudget() {
+  ( set -uo pipefail
+    unset CLAUDE_CONFIG_DIR CODEX_HOME RULES
+    export HOME=$T/$CASE/home MAIN=${F_MAIN:-$T/$CASE/main} STATE=$T/$CASE/state/cards.jsonl
+    [ -z "${F_RULES-}" ] || export RULES=$F_RULES
+    . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    export TNC=$HOME/.claude TNX=$HOME/.codex # the folders tuning() sets, read by the checks
+    tn_budgets; tn_json host linux 0
+  ) > "$T/$CASE/tn.json" 2> "$T/$CASE/tn.err"; RC=$?
+}
+
+# Bugs it catches: the Claude Code advice given below 200 lines or not at 200 (a `>` for `>=`, or a last line with no
+# newline not counted, as `wc -l` misses it), a CLAUDE.md under the guideline named beside the one over it, and the
+# item checked by default (the advice must never be applied with no question to the user).
+t_tuningclaudemd() {
+  mkdir -p "$T/$CASE/main/.claude" "$T/$CASE/home/.claude" || fail 'the fixture folders'
+  { seq 199; printf 200; } > "$T/$CASE/main/CLAUDE.md" && seq 199 > "$T/$CASE/home/.claude/CLAUDE.md" && seq 10 > "$T/$CASE/main/.claude/CLAUDE.md" \
+    || fail 'the CLAUDE.md files'
+  tnbudget
+  tnhas '.items[] | select(.id == "claude-md-lines") | .metric == "200 lines" and .severity == "low" and .defaultChecked == false
+    and (.found | contains("/main/CLAUDE.md (200 lines)") and (contains("~/.claude/CLAUDE.md") or contains(".claude/CLAUDE.md (10") | not))' \
+    'a CLAUDE.md of 200 lines (its last with no newline) must be named, unchecked, and the ones of 199 and 10 lines must not'
+  seq 199 > "$T/$CASE/main/CLAUDE.md" || fail 'the CLAUDE.md of 199 lines'
+  tnbudget
+  tnhas '[.items[].id] == [] and (.fine[] | select(.id == "claude-md-lines") | .metric == "largest 199 lines")' \
+    'CLAUDE.md files of 199 lines and fewer must give no Claude Code advice'
+  rm -f "$T/$CASE/main/CLAUDE.md" "$T/$CASE/main/.claude/CLAUDE.md" "$T/$CASE/home/.claude/CLAUDE.md"
+  tnbudget
+  tnhas '.fine[] | select(.id == "claude-md-lines") | .metric == "no CLAUDE.md"' 'with no CLAUDE.md, the check must say so'
+}
+
+# Bugs it catches: the Codex docs held to the limit one file at a time (two layers, neither near 32768 alone, that are
+# near it together not named), AGENTS.md read beside the AGENTS.override.md that Codex reads in its place, a folder
+# between the repository's top and the checkout left out, the global ~/.codex/AGENTS.md counted against the project
+# budget (it loads apart from project_doc_max_bytes), config.toml's project_doc_max_bytes not read (or read from
+# a [table] below the top-level keys), a value that is not a plain number taken as a limit, and a possible cut named
+# as one that took place.
+t_tuningcodexdoc() {
+  local h=$T/$CASE/home F_MAIN
+  # The checkout a folder below the repository's top, its path as git prints it (no symlink), as Codex reads both.
+  tnrepo "$T/$CASE/top" 0
+  mkdir -p "$T/$CASE/top/sub" && F_MAIN=$(cd "$T/$CASE/top/sub" && pwd -P) || fail 'the fixture checkout'
+  tnbig "$h/.codex/AGENTS.md" 15000; tnbig "$T/$CASE/top/AGENTS.override.md" 25000; tnbig "$T/$CASE/top/AGENTS.md" 50000
+  tnbig "$T/$CASE/top/sub/AGENTS.md" 5000
+  tnbudget
+  tnhas '.items[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 32768 bytes" and .defaultChecked == false
+    and (.found | contains("/top/AGENTS.override.md (25000 bytes), ")
+      and contains("/top/sub/AGENTS.md (5000 bytes)") and contains("project_doc_max_bytes 32768") and contains("can cut")
+      and (contains("50000") | not) and (contains(".codex/AGENTS.md") | not))' \
+    'two project layers of 25000 and 5000 bytes must be named against the default 32768, with the override read in place of AGENTS.md and the global ~/.codex/AGENTS.md of 15000 not counted'
+  tnput "$h/.codex/config.toml" $'model = "x"\nproject_doc_max_bytes = 65536 # more\n[profiles.small]\nproject_doc_max_bytes = 1000'
+  tnbudget
+  tnhas '([.items[].id] | index("codex-doc-bytes") | not) and (.fine[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 65536 bytes")' \
+    'a top-level project_doc_max_bytes of 65536 must be the limit, and the one of a [table] below must not'
+  tnput "$h/.codex/config.toml" 'project_doc_max_bytes = 30000'
+  tnbudget
+  tnhas '.items[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 30000 bytes"' 'a set limit of 30000 must be the one the 30000 bytes are held to'
+  tnput "$h/.codex/config.toml" $'\nproject_doc_max_bytes = "big"'
+  tnbudget
+  tnhas '.items[] | select(.id == "codex-doc-bytes") | .metric == "30000 of 32768 bytes" and (.found | contains("config.toml line 2 is not a plain number"))' \
+    'a project_doc_max_bytes that is not a number must name its line and fall back to the default'
+}
+
+# Bugs it catches: an agy rule file held to 24000 bytes before its `@[label](path)` includes are put in (a small file
+# that includes a large one not named), a bare `@path` (a link agy does not put in) counted as an include, a file of
+# exactly 24000 bytes named, an include in a code fence counted, the rules read from .agent/rules in place of
+# .agents/rules, a global rule file (~/.gemini/config/rules) not read, an include that cannot be read (no such file, or
+# a loop) left out with no word, a loop of includes that never ends, a size with an unread include given as whole, and
+# the layers not added together left unsaid when no file is over the limit.
+t_tuningagyrules() {
+  local r=$T/$CASE/main/.agents/rules
+  mkdir -p "$T/$CASE/home" || fail 'the home folder'
+  tnput "$r/a.md" $'# rules\nSee @[Rules](parts/big.md) now\n@parts/big.md\n```\n@[Rules](parts/big.md)\n```'
+  tnbig "$r/parts/big.md" 23990
+  tnbig "$T/$CASE/main/GEMINI.md" 24000
+  tnbig "$T/$CASE/main/.agent/rules/old.md" 30000
+  tnbig "$T/$CASE/home/.gemini/config/rules/g.md" 24001
+  tnput "$r/b.md" $'@[x](missing.md)\n@[me](b.md)'
+  tnbudget
+  [ "$RC" = 0 ] || fail "the agy check failed: exit $RC, $(cat "$T/$CASE/tn.err")"
+  tnhas '.items[] | select(.id == "agy-rule-bytes") | .defaultChecked == false
+    and (.found | contains("/rules/a.md (24052 bytes), ") and contains("~/.gemini/config/rules/g.md (24001 bytes).")
+      and (contains("GEMINI.md") or contains("old.md") or contains("parts/big.md (") | not)
+      and contains("/rules/b.md line 1 (include missing.md: no such file), ") and (split("missing.md") | length) == 2
+      and contains("/rules/b.md line 2 (include b.md: more than 5 includes deep, or a loop).")
+      and contains("the size of their files after the includes is not known") and contains("does not add them up"))' \
+    'a.md (84 bytes, its include of 22 bytes replaced by 23990; the bare @ link and the include in its fence not read) and the global g.md must be over 24000, GEMINI.md of 24000 and .agent/rules/old.md must not, and each unread include of b.md must be named once'
+  rm -f "$r/a.md" "$T/$CASE/home/.gemini/config/rules/g.md"
+  tnbudget
+  tnhas '.items[] | select(.id == "agy-rule-bytes") | (.found | contains("over 24000") | not) and (.promptStep | contains("/rules/b.md"))' \
+    'a rule set under 24000 bytes with an unread include must still name that include, and no file as over the limit'
+  rm -f "$r/b.md"
+  tnbudget
+  tnhas '[.items[].id] == [] and (.fine[] | select(.id == "agy-rule-bytes") | .metric == "largest 24000 bytes; layers not added together")' \
+    'rule files of 24000 bytes and fewer, with each include read, must give no agy advice, and must say the layers were not added together'
+}
+
+# Bugs it catches: the card rules not reported apart (the core, the pack and the area files summed into one number or
+# left out), a missing area file counted as 0 bytes with no word, a pack that is not JSON read as one with no areas,
+# the card rules held to a CLI's limit (a core file over 32768 bytes given as an item), and the assembled rules and
+# brief of the last card not reported (tn_briefsize(), which cardopen() calls): their sizes counted in characters,
+# not bytes, the brief counted with the rules in it, an earlier card's sizes kept over the last one's, and a size
+# file that is not one record read as sizes.
+t_tuningcardrules() {
+  local m=$T/$CASE/main
+  mkdir -p "$T/$CASE/home" "$T/$CASE/state" || fail 'the fixture folders'
+  tnbig "$T/$CASE/core.md" 40000; tnbig "$m/.conveyor/card-rules.md" 100; tnbig "$m/rules/x.md" 300; tnbig "$m/rules/y.md" 200
+  tnput "$m/.conveyor/project.json" '{"areas": {"x/**": "rules/x.md", "y/**": "rules/y.md", "z/**": "rules/z.md"}}'
+  F_RULES=$T/$CASE/core.md tnbudget
+  tnhas '[.items[].id] == [] and (.fine[] | select(.id == "conveyor-card-rules") | .metric
+    == "last card none, core 40000 bytes, pack 100 bytes, area file rules/z.md not found, areas 500 bytes in 2 files, of which a card gets the ones its issue names")' \
+    'the core, pack and area rules must each have their size, a missing area file named, no last card named before one ran, and no CLI limit applied'
+  # Two cards, as cardopen() gives them: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), in a
+  # prompt of 7 + 10 bytes; the second card's sizes must be the ones kept.
+  ( STATE=$T/$CASE/state/cards.jsonl; . "$SRC/lib/tuningdocs.sh" && tn_briefsize c1 'x' 'x and more' \
+      && tn_briefsize c2 'éü✓' 'éü✓ and more'"$(printf '%5s' '')" ) || fail 'tn_briefsize failed'
+  F_RULES=$T/$CASE/core.md tnbudget
+  tnhas '.fine[] | select(.id == "conveyor-card-rules") | .metric | test("^last card c2 at [0-9TZ:-]+: rules 7 bytes, brief 14 bytes, core 40000 bytes, pack 100 bytes, ")' \
+    'the last card c2 must be named, its rules in bytes (7) and its brief (the prompt of 21 bytes less the rules) apart'
+  [ -z "$(find "$T/$CASE/state" -name 'brief-size.json.*')" ] || fail "tn_briefsize left its own file behind: $(ls "$T/$CASE/state")"
+  printf '%s\n%s\n' '{"card":"c1","time":"t","rulesBytes":1,"briefBytes":2}' '{"card":"c2","time":"t","rulesBytes":1,"briefBytes":2}' > "$T/$CASE/state/brief-size.json"
+  tnput "$m/.conveyor/project.json" 'not json {'; rm -f "$m/.conveyor/card-rules.md"
+  F_RULES=$T/$CASE/core.md tnbudget
+  tnhas '.fine[] | select(.id == "conveyor-card-rules") | .metric | startswith("last card not read: ") and contains("is not one size record, core 40000 bytes, pack none, areas not read: ")' \
+    'a size file of two records must read as not read, a pack that is not JSON must say its areas were not read, and no card-rules.md must read as none'
 }
 
 # Bugs it catches: `conveyor.sh tuning --json` not wired in, its JSON not printed whole, the whole command (engine start,

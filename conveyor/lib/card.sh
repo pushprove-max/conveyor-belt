@@ -6,7 +6,7 @@
 # Once the worktree is made and holds no stray staged change (cardtree()), the rule Split large issues checks the card's issue (splitcheck(), lib/slices.sh): an issue it splits ends its card there, closed, its slices filed, its worktree removed.
 # Then the rule Pick settings records the card's group and builder choice on each of its lines from there on, and with the rule On sets a trial card's builder (modelpick(), lib/modelpick.sh).
 . "$HERE/lib/slices.sh" && . "$HERE/lib/willcheck.sh" || exit 1 # willcheck(), the section `# What the review will check` of the build's and the fix's prompts
-. "$HERE/lib/modelpick.sh" || exit 1
+. "$HERE/lib/modelpick.sh" && . "$HERE/lib/tuningdocs.sh" || exit 1 # tuningdocs.sh: the size of the card's rules and brief, for tuning (tn_briefsize())
 . "$HERE/lib/lint.sh" || exit 1
 . "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" && . "$HERE/lib/mutate.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup()); mutate.sh: the Test step's mutation check (mutstep())
 began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON object>]
@@ -404,7 +404,7 @@ cardopen() {
   b+=$'\n\n'"$more"$'\n\n'"$(precheckbrief)"
   more=$(lintbrief "$wt") || { block "$c" "$n" "$wt" "brief: the engine could not read the lint field of the project pack, or write its lint command to $wt.briefs/lint.cmd"; return; }
   [ -z "$more" ] || b+=$'\n\n'"$more"
-  sprompt=$(cardprompt "$c" "$hdr" "$rules" "$b")
+  sprompt=$(cardprompt "$c" "$hdr" "$rules" "$b"); tn_briefsize "$c" "$rules" "$sprompt"
   d=$(jq -r '.body // ""' <<<"$issue" | sed -nE 's/^Follow-up depth: ([0-9]+)[[:space:]]*$/\1/p' | head -n 1)
   [ ${#d} -le 3 ] && d=$((10#${d:-0})) || d=''
   record "$c" "$n" brief ok "$([ -z "$d" ] && echo '{}' || echo "{\"depth\":$d}")"
