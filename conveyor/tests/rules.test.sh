@@ -355,6 +355,17 @@ t_rulesall() {
     [ "$r" != "$s" ] && [[ $r != *"$e"* ]] && [ "$(grep -cxF "$(head -n 1 "$SRC/rules/card-core.md")" "$i")" = 1 ] && [ "$(grep -cxF "$(head -n 1 "$SRC/lib/test-card-rules.md")" "$i")" = 1 ] \
       && [ "$(grep -cx WEB-AREA-RULE "$i")" = 1 ] || fail "${i##*/} does not hold the core rules, the pack's, then the area rule, each once"
   done
+  # Bugs: tuning's sizes of the last card (brief-size.json, tn_briefsize()) not written by cardopen(), its rules not
+  # those the card got, or its brief counted with the prompt's `# Rules` heading and the two bytes after the rules (11
+  # bytes over). The brief is the card's header line ("Conveyor card <card>. " and header()'s text, then a blank line),
+  # then all the build's prompt has after the rules (this build has no part of its own). The session swaps texts in
+  # the header (newtexts(), lib/session.sh), so the header is header()'s, not the prompt's.
+  local sz c rb bb rest; s=$(<"$STUB/brief.1"); rest=${s#*"# Rules"$'\n\n'"$e"$'\n\n'}
+  fx_in 'header on'; [ "$RC" = 0 ] && [ "$rest" != "$s" ] || fail "header() failed (exit $RC), or the build's prompt has no rules: $(cat "$T/$CASE/run.out")"
+  sz=$(jq -r '"\(.card) \(.rulesBytes) \(.briefBytes)"' "$ST/brief-size.json") && read -r c rb bb <<<"$sz" \
+    && [ "$c" = "$(st 'select(.step == "picked") | .card')" ] && [ "$rb" = "$(($(printf %s "$e" | wc -c)))" ] \
+    && [ "$bb" = "$(($(printf 'Conveyor card %s. %s\n\n%s' "$c" "$(<"$T/$CASE/run.out")" "$rest" | wc -c)))" ] \
+    || fail "brief-size.json ($(cat "$ST/brief-size.json" 2>&1)) does not give #7's card, its rules' bytes ($(printf %s "$e" | wc -c)) and its brief's ($(printf 'Conveyor card %s. %s\n\n%s' "$c" "$(<"$T/$CASE/run.out")" "$rest" | wc -c))"
 }
 
 # Bugs: a missing or blank rules file, or a hooks.json of another shape, lets a card build, or blocks it with no reason;

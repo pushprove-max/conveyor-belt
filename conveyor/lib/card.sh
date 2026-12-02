@@ -404,7 +404,7 @@ cardopen() {
   b+=$'\n\n'"$more"$'\n\n'"$(precheckbrief)"
   more=$(lintbrief "$wt") || { block "$c" "$n" "$wt" "brief: the engine could not read the lint field of the project pack, or write its lint command to $wt.briefs/lint.cmd"; return; }
   [ -z "$more" ] || b+=$'\n\n'"$more"
-  sprompt=$(cardprompt "$c" "$hdr" "$rules" "$b"); tn_briefsize "$c" "$rules" "$sprompt"
+  sprompt=$(cardprompt "$c" "$hdr" "$rules" "$b"); tn_briefsize "$c" "$rules" "$b"
   d=$(jq -r '.body // ""' <<<"$issue" | sed -nE 's/^Follow-up depth: ([0-9]+)[[:space:]]*$/\1/p' | head -n 1)
   [ ${#d} -le 3 ] && d=$((10#${d:-0})) || d=''
   record "$c" "$n" brief ok "$([ -z "$d" ] && echo '{}' || echo "{\"depth\":$d}")"
