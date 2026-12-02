@@ -17,7 +17,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 # Bugs: a builder or fixer session was given the scheduling, messaging and orchestration tools (a headless run with
 # a wakeup pending waits for it, even past its time limit); and card sessions loaded Claude Code's auto memory, notes
-# carried from card to card. Each launcher (the build, which a fix also runs on, the Claude review, the judge, the
+# carried from card to card; and a build, fix or rebase session was given NotebookEdit, which the card edit guards
+# (matched on Edit|Write|MultiEdit) never see, so its edits passed them all. Each launcher (the build, which a fix also runs on, the Claude review, the judge, the
 # pick's and the split's askmodel(), a test action) is called alone in the engine shell as `conveyor.sh run` loads it;
 # the claude stub keeps, per call, the auto-memory setting it was given and its arguments.
 t_sessionenv() {
@@ -49,7 +50,7 @@ EOF
     || fail "a launcher did not start exactly one claude session: $out $(cat "$STUB/calls" 2>&1)"
   [ "$(cut -f 1 "$STUB/calls" | sort -u)" = 1 ] || fail "a card session ran with auto memory on: $(cat "$STUB/calls")"
   a=$(sed -n 1p "$STUB/calls")
-  for t in ScheduleWakeup CronCreate CronDelete CronList Monitor RemoteTrigger PushNotification SendMessage ListAgents Workflow Agent; do
+  for t in ScheduleWakeup CronCreate CronDelete CronList Monitor RemoteTrigger PushNotification SendMessage ListAgents Workflow Agent NotebookEdit; do
     [[ $a =~ --disallowedTools\ ([^ ]*) ]] && [[ ,${BASH_REMATCH[1]}, == *,$t,* ]] || fail "the builder is given $t: $a"
   done
   [[ $a != *WebFetch* && $a != *WebSearch* ]] || fail "the builder is not given WebFetch or WebSearch: $a"
