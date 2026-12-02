@@ -17,8 +17,8 @@
 # A review that ends with no verdict (a non-zero exit, a timeout included, or an answer without one clear verdict) is
 # most often a passing fault of the reviewer's network: the same review runs once more, after REVIEW_PAUSE, before the
 # card blocks. The failed attempt is no review line of its own (the Board counts review lines as review rounds): it is
-# firstTry, {reason, spent}, on the line after it, the review's or the blocked one's spent, whose tokens and usage hold
-# both attempts' (when the usage of one is unknown or only part of it, or the seat's model changed between them, unread
+# firstTry, {reason, spent}, on the line after it, the review's or the blocked one's spent, whose sec, tokens and usage
+# hold both attempts' (when the usage of one is unknown or only part of it, or the seat's model changed between them, unread
 # says so: the step is priced as an estimate, from the tokens counted, never as exact). The usage counted is kept: one
 # attempt's alone when the other's is unknown, and that of an attempt on another model, or one that named other models
 # that ran it, in alsoUsed ([{model, usage, stats}], stats the models that attempt said ran it, when it said: TRYFOLD,
@@ -29,7 +29,7 @@
 # first's is in firstTry. A review that answered, GO or NO-GO, never runs again.
 # A review's record with its failed first attempt $f ({reason, spent}) folded in, as reviewed() and stopped() write it.
 BOTHTRIES="$TRYFOLD"'
-  . + {firstTry: $f} | keepfirst($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
+  . + {firstTry: $f} | (if ($f.spent.sec | type) == "number" then .sec = ((.sec | numbers) // 0) + $f.spent.sec else . end) | keepfirst($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
   | if $f.spent.model != null and $f.spent.model != .model then .unread //= otherwhy($f.spent; "the first attempt")
       | if ($f.spent.usage | type) == "object" then .alsoUsed += [also($f.spent)] else . end
     elif (.usage | type) == "object" and ($f.spent.usage | type) == "object" then fold($f.spent)
