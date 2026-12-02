@@ -239,7 +239,7 @@ revive() { # <the loop's own cards, one a line>
 # loop to start it again (seatwait(), cliwake()). CONVEYOR_CARDRUN marks what it starts, for retry and shut (leftin()). CARDNEW, when set: the commit whose code it loads before card() (cardon(), cardnew(): lib/install.sh).
 cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, which marks the card LOOPFIX (redhere(): only that loop is sure to start the main-red fix card)>
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
-  ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" || { echo "conveyor: card $1: the checkout's new code, commit $CARDNEW, did not load; the card ends before its first step" >&2; exit 1; }; card "$1" "$2" ); echo $? > "$CARDS/$1.exit"
+  ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: the checkout's new code, commit $CARDNEW, did not load; the card ends before its first step" >&2; exit 1; }; card "$1" "$2" ); echo $? > "$CARDS/$1.exit"
 }
 # The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
 # (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
@@ -732,7 +732,7 @@ run() { # [max-cards] [serve]
   # A loop killed during its push left it. A push record whose process lives is a push that runs (the Board's Push
   # now, under the push lock): it stays.
   p=$(jq -r '.pid | numbers' "$PUSHING" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null || rm -f "$PUSHING"
-  self=$(p_started $$)
+  self=$(p_started $$); codesweep # the copies of cards no longer in flight (cardload(), lib/install.sh)
   # Said now (sayself()), for a card it adopted that begins a step before its first turn: the commit read as its files
   # loaded (RAN), which a checkout's HEAD can move past, not the one the loop before it restarted on (turnrestart()).
   sayself "$RAN" "$([ -n "$OWN" ] || echo "$HERE")"

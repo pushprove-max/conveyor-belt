@@ -1121,7 +1121,7 @@ snapshot() (
   # is as it was at the last snapshot is not priced again. One priced card a line ($d/priced).
   jq -cn --argjson p "$pp" --arg rw "$rwt" --arg pj "$HOME/.claude/projects" '{prices: $p, since: ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) - 30 * 86400 | todate)}
       | if $rw == "" then . else .research = {worktree: $rw, projects: $pj} end' \
-    | python3 "$HERE/../.claude/scripts/dashboard_limit.py" cardlines "$d/all" "$STATE.priced" "$d/priced" > "$d/pricedall" 2>/dev/null && pricedok=true \
+    | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cardlines "$d/all" "$STATE.priced" "$d/priced" > "$d/pricedall" 2>/dev/null && pricedok=true \
     || { pricedok=false; jq -c '.usd = null | .steps |= map(.usd = null) | if .live then .live.usd = null else . end' "$d/all" > "$d/priced"; } || exit 1
   # prices: the Rules tab's Model prices, the built-in rows and aliases, the pack's entries, each model's display name and the
   # model IDs seen in 30 days, and the research lane's model for its mark; null when the table cannot be run.
@@ -1300,7 +1300,7 @@ snapshot() (
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \
-    && PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.cardruns "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
+    && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.cardruns "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
     || exit 1
   # The records of the cards with no GitHub issue (testcard(), lib/testaction.sh), by their card: body, filed and filedUrl, which a landed one shows
   # ($tac); and by their id, the card each has now and all its cards ($tid); and the entries themselves for queue.cards

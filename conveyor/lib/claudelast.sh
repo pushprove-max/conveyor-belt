@@ -188,7 +188,7 @@ missdetail() { # [<card>]
       | ("prefix", "tool", "wait") as $k | ($x.misses[$k].tokens | num // 0) as $t
       | {steps: [{step: $x.step, model: $x.model, time: $x.time, stats: $x.stats, usage: (if $h == 0 and $w > 0 then {write: $t, write1h: 0}
           elif $w == 0 and $h > 0 then {write: 0, write1h: $t} else null end | if . then . + {input: 0, read: 0, output: 0} else . end)}]}]}' <<<"$s" \
-    | python3 "$HERE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null) && [ -n "$p" ] || p=null
+    | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null) && [ -n "$p" ] || p=null
   # A cost is the price of the cause's tokens, whole, at one model; any other answer of the pricing code is null.
   printf '%s\n%s\n' "$p" "$s" | jq -cn --arg c "${1:-}" 'input as $p
     | def usd($i; $t): (($p | objects | .cards[$i]?.steps[0]?) // {}) as $q | ($q.pricedBy | objects // {} | [.[]]) as $b

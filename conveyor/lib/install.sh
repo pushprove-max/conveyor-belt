@@ -125,14 +125,34 @@ cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) 
 # hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of RAN's files
 # and the checkout's), so the card runs one commit's code from its start, and its records name that commit (RAN and
 # CODESEEN: its worktree line and its start lines, which cardcode() reads, so a restart hands it on with that commit).
+# A later landing moves the checkout past that commit, so the card keeps the commit's engine folder and Python files
+# (.claude/scripts/dashboard_limit*.py) at <worktree>.code and reads its Python files from there (CODE, lib/paths.sh).
+# The copy goes when the card takes the checkout's code (switchcode(), lib/card.sh) or ends (record(), lib/records.sh),
+# and at a loop start when its card is not in flight (codesweep(), below). <worktree>.code.pid names the card's process
+# (its pid and p_started), made before the copy's folder is, so the sweep knows a copy whose card died before its worktree line.
 # shellcheck disable=SC2034 # CONVEYOR_MAIN, NAMED and CODESEEN: read by paths.sh, names() and began() (lib/card.sh)
-cardload() { # <commit>
-  local tmp old
-  tmp=$(mktemp -d) || return 1; old=$tmp/old
-  if mkdir "$old" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" \
+cardload() { # <commit> <card>
+  local tmp old code=$CARDS/$2.code py me=$BASHPID s
+  tmp=$(mktemp -d) || return 1; old=$tmp/old; rm -rf "$code" "$code.pid"
+  mapfile -t py < <(git -C "${HERE%/*}" ls-tree -r --name-only "$1" -- .claude/scripts 2>/dev/null | grep -E '^\.claude/scripts/dashboard_limit[^/]*\.py$')
+  if s=$(p_started "$me") && ln -s "$me"$'\t'"$s" "$code.pid" && mkdir "$old" "$code" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" \
+    && git -C "${HERE%/*}" archive -o "$tmp/code.tar" "$1" -- conveyor "${py[@]}" ':(exclude)conveyor/tests' && tar -xf "$tmp/code.tar" -C "$code" \
     && ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$HERE" ) > "$tmp/load" 2>/dev/null && . "$tmp/load" && NAMED='' && names >/dev/null 2>&1; then
-    rm -rf "$tmp"; RAN=$1; CODESEEN=$1
-  else rm -rf "$tmp"; return 1; fi
+    rm -rf "$tmp"; RAN=$1; CODESEEN=$1; CODE=$code/conveyor
+  else rm -rf "$tmp" "$code" "$code.pid"; return 1; fi
+}
+# At a loop start: each card's copy of its commit (cardload()) and each <worktree>.code.pid whose card is not in
+# flight: the process its .code.pid names is gone (a card killed at any point, before its worktree line too, left it),
+# it has none, or its card has a closing line. A copy whose live card's lines cannot be read stays. The .code.pid is a
+# symbolic link made in one step before the copy's folder, and removed after it: a sweep that runs while a card loads
+# (a loop restarted after a push, beside a card a serve picked) sees no folder without it, nor a part-written one.
+codesweep() {
+  local f d c p t
+  for f in "$CARDS"/*.code "$CARDS"/*.code.pid; do
+    [ -e "$f" ] || [ -L "$f" ] || continue; d=${f%.pid}; c=${d##*/}; c=${c%.code}
+    { t=$(readlink "$d.pid") && p=${t%%$'\t'*} && p_alive "$p" "${t#*$'\t'}" && [ "$(stdb ask ended "$c")" != true ]; } 2>/dev/null && continue
+    rm -rf "$d" "$d.pid"
+  done
 }
 # <the plugin's folder> <commit> <commit>: true when no engine file differs between the two commits; false when one
 # does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the

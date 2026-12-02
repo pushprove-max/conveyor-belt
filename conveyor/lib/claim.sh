@@ -242,10 +242,10 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
   git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1
   while IFS= read -r f; do mkdir -p "$d/t/$(dirname "$f")" && cp -- "$1/$f" "$d/t/$f" || break; done <<<"$2"
   if [ -z "$f" ] || [ -f "$d/t/$f" ]; then
-    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.fastfit prompt "$d/t" "$d/files" 2>/dev/null) \
+    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit prompt "$d/t" "$d/files" 2>/dev/null) \
       && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
       && { git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1; :; } \
-      && PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.fastfit apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
+      && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
       && git -C "$1" add -A 2>/dev/null \
       && ! git -C "$1" diff --cached -U0 | grep -qE '^\+(<{7}|\|{7}|={7}|>{7})( |$)' \
       && inconflicts "$1" "$4" "$2" && ! git -C "$1" diff --cached --quiet && rc=0

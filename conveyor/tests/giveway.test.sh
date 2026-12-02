@@ -278,8 +278,8 @@ t_givewaypast() {
   packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
   # The card records are read through the state helper (state.py), as the engine reads them.
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # read by stdb(), for the folder state.py is in
-  local HERE=$SRC
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
+  local HERE=$SRC CODE=$SRC
   ctl() { cat "$ST/control.json"; }
   w=$(cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c9-9 "$CARDS/c9-9" $$) || fail "claim failed"
   [ -z "$w" ] && [ "$(jq -c .held "$CARDS/c9-9.claim")" = true ] \
@@ -347,8 +347,8 @@ t_stackfirst() {
   eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^giveway() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
   packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # read by stdb(), for the folder state.py is in
-  local HERE=$SRC GIVEWAY=3
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
+  local HERE=$SRC CODE=$SRC GIVEWAY=3
   ctl() { cat "$ST/control.json"; }
   w=$(cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c7-7 "$CARDS/c7-7" $$) || fail "claim failed"
   [ -z "$w" ] && [ "$(jq -c .held "$CARDS/c7-7.claim")" = true ] || fail "#7 waited on #8, stacked on it: $w $(cat "$CARDS/c7-7.claim")"
@@ -384,8 +384,8 @@ t_stackfixround() {
   eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^giveway() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
   packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # read by stdb(), for the folder state.py is in
-  local HERE=$SRC GIVEWAY=3
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
+  local HERE=$SRC CODE=$SRC GIVEWAY=3
   ctl() { cat "$ST/control.json"; }
   cl8() { (cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim c8-8 "$CARDS/c8-8" $$); }
   (giveway c7-7 "$CARDS/c7-7" fix) && [ "$(jq -c '[.held, .away, .fix, .fixing, .gave]' "$CARDS/c7-7.claim")" = '[false,true,true,false,4]' ] \

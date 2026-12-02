@@ -65,7 +65,7 @@ switchcode() { # <card> <the step it begins>
     # texts its rv is made of (KINDS with the kinds judgeon names now). After the next switch, its new ones are old.
     k=$(judgeon 2>/dev/null) && [ "$k" != '[]' ] && k=$(jq -r 'join(", ")' <<<"$k") || k=''
     o=("${hdr-}" "${rules-}" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
-    . "$tmp/load"; NAMED=''; names >/dev/null 2>&1
+    . "$tmp/load"; NAMED=''; names >/dev/null 2>&1; codeoff "$1"; CODE=$HERE # its copy of the old commit goes (cardload(), lib/install.sh)
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
     hdr=${nv[0]}; rules=${nv[1]}

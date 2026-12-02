@@ -12,9 +12,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The loop's look at its cards in flight, each turn (run()): stuckcard with `turn` reads the card records the turn kept.
 # Bug it catches (issue 741): that look asking the store again, once a card a turn, for records the turn just read.
 t_stuckturn() {
-  # shellcheck disable=SC2034 # HERE is read by stdb(), for the folder state.py is in
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
   # CALLS, not a file under $s: stuckcard has a local s of its own.
-  local s=$T/$CASE/st HERE=$SRC STATE CARDS=$T/$CASE/cards CALLS=$T/$CASE/calls out
+  local s=$T/$CASE/st HERE=$SRC CODE=$SRC STATE CARDS=$T/$CASE/cards CALLS=$T/$CASE/calls out
   STATE=$s/cards.jsonl; mkdir -p "$s" "$CARDS"
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
   eval "$(sed -n '/^stuckcard() {/,/^}/p' "$SRC/lib/run.sh")"
@@ -30,8 +30,8 @@ t_stuckturn() {
 # Bug it catches: a kept answer given after its file changed (a line that ended since it was asked, an append, a
 # rewrite in place to the same size and mtime, as `retry` and a hand edit make), or an unchanged file asked again.
 t_stdbkept() {
-  # shellcheck disable=SC2034 # HERE is read by stdb(), for the folder state.py is in
-  local s=$T/$CASE/st HERE=$SRC STATE n
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
+  local s=$T/$CASE/st HERE=$SRC CODE=$SRC STATE n
   STATE=$s/cards.jsonl; mkdir -p "$s"
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
   python3() { echo x >> "$s/calls"; command python3 "$@"; } # each state store call, counted
@@ -57,8 +57,8 @@ t_stdbkept() {
 # it reads; head) made the writer's printf say "write error: Broken pipe" in the service's log, where SIGPIPE is
 # ignored (systemd's default), many lines a second. Read through both writers: turncards' kept answer and stdb's.
 t_stdbpipe() {
-  # shellcheck disable=SC2034 # HERE is read by stdb(), for the folder state.py is in
-  local s=$T/$CASE/st HERE=$SRC STATE i first
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
+  local s=$T/$CASE/st HERE=$SRC CODE=$SRC STATE i first
   STATE=$s/cards.jsonl; mkdir -p "$s"
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p; /^turncards() {/p; /^CHECKEDMETA=/p; /^skipunknown() {/,/^}/p' "$SRC/lib/records.sh")"
   # More than a pipe's buffer (64 KiB), so the writer is still writing when the reader stops.

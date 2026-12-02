@@ -32,8 +32,8 @@ t_readyclaim() {
   eval "$(sed -n '/^claim() {/,/^}/p; /^claimline() {/,/^}/p; /^readyrows() {/,/^}/p; /^together() {/,/^}/p; /^ready() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p; /^readysince() {/,/^}/p; /^bpid() {/,/^}/p; /^turnq() {/,/^}/p' "$SRC/lib/claim.sh")"
   packget() { printf -v "$2" 1; } # for turnq(): the test pack's landBatch, batches off
   eval "$(sed -n '/^PYMOD=/,/^import runpy/p; /^declare -A ASKED_K/p; /^stdb() {/,/^}/p' "$SRC/lib/records.sh")"
-  # shellcheck disable=SC2034 # read by stdb(), for the folder state.py is in
-  local HERE=$SRC GIVEWAY=3 w
+  # shellcheck disable=SC2034 # CODE is read by stdb(), for the folder state.py is in
+  local HERE=$SRC CODE=$SRC GIVEWAY=3 w
   ctl() { cat "$ST/control.json"; }
   cl() { (cd "$R" && STATE=$ST/cards.jsonl BRANCH=main claim "c$1-$1" "$CARDS/c$1-$1" $$); } # <issue>
   set7() { echo "{\"pid\":$$,\"paths\":[\"a.txt\"],$1}" > "$CARDS/c7-7.claim"; } # <the rest of #7's claim>

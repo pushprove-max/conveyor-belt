@@ -355,7 +355,7 @@ switchtry() { # <sed script> [<shell>]
 t_switchstale() {
   local out
   setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo; adoptrec c-5 5 picked
-  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" && began c-5 5 build && echo "seen $CODESEEN"
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; sayself "$A" "$D/conveyor" && cardload "$B" c-5 && began c-5 5 build && echo "seen $CODESEEN"
     git -C "$D" reset -q --hard "$A" && began c-5 5 test && echo "then $CODESEEN" && declare -f ctlcheck | grep -q "<= 8 and" && echo "runs A"' 2>&1)
   ! awk '/^seen /{exit} 1' <<<"$out" | grep -q 'took commit' && grep -qxF "seen $B" <<<"$out" \
     || fail "c-5, loaded on $B under a loop on $A, took the loop's older commit at its build step: $out"
@@ -363,6 +363,45 @@ t_switchstale() {
     || fail "c-5's build start line does not name $B, the commit it runs: $(st 'select(.step == "start")' 2>&1) $out"
   grep -qF "Conveyor took commit $A; the card goes on with the new code from its test step" <<<"$out" && grep -qxF "then $A" <<<"$out" && grep -qxF "runs A" <<<"$out" \
     || fail "c-5 did not load $A's code at its test step once the checkout was rolled back to it: $out"
+}
+
+# Bug: a card that a stale loop on $A starts on the checkout's $B (cardload(), lib/install.sh) ran the engine's Python
+# modules by path from the checkout, which a later landing moves past $B. cardload() keeps $B's copy at <worktree>.code
+# and CODE names its conveyor/. Bugs it catches: the card runs state.py (stdb()) or dashboard_limit*.py (stepswork())
+# from the checkout once it moves (here broken in the checkout, as a landing could change them), or the copy holds no
+# dashboard_limit*.py; it is left behind when the card takes the checkout's code between two steps (switchcode(),
+# lib/card.sh: CODE back on the checkout) or when its closing line is written (record(), lib/records.sh); a loop start
+# (codesweep(), lib/install.sh) keeps the copy of a card that is closed (c-7), has no lines (c-9) or died before its
+# worktree line (c-10: its .code.pid names a process gone), or leaves a .code.pid with no live card (c-11), or removes
+# the copy of a card in flight (c-8, cardload()'s), also when the sweep runs as c-8's cardload() makes its folder (a loop
+# restarted after a push, beside a card a serve picked): mkdir is paused there to run the sweep at that point.
+# $C is $B with .claude as files, not the fixture's link, so its archive holds dashboard_limit*.py.
+t_codecopy() {
+  local out c=$T/$CASE/cards C
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$c"; coderepo
+  rm "$D/.claude" && mkdir -p "$D/.claude/scripts" && cp "$SRC"/../.claude/scripts/dashboard_limit*.py "$D/.claude/scripts/" \
+    && git -C "$D" add -A && git -C "$D" commit -qm C && C=$(git -C "$D" rev-parse HEAD) || fail "commit C was not made"
+  adoptrec c-5 5 picked; adoptrec c-6 6 picked; adoptrec c-7 7 picked; adoptrec c-7 7 closed; adoptrec c-8 8 picked; adoptrec c-10 10 picked
+  mkdir "$c/c-7.code" "$c/c-9.code" "$c/c-10.code" && ln -s "$$"$'\t'"$(p_started $$)" "$c/c-7.code.pid" \
+    && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-10.code.pid" && ln -s "$$"$'\tMon Jan  1 00:00:00 2001' "$c/c-11.code.pid" \
+    || fail "the stale copies were not made"
+  out=$(serveeng "$D/conveyor" 'RAN=$A self=x issue=5 vrule=""; echo "default $CODE"; sayself "$A" "$D/conveyor" && cardload "$C" c-5 && echo "code $CODE"
+    began c-5 5 build && git -C "$D" reset -q --hard "$A" && grep -q "<= 100 and" "$CODE/lib/control.sh" && echo "copy is C"
+    printf "raise SystemExit(7)\n" > "$D/conveyor/pylib/state.py"; rm "$D/.claude"; mkdir "$D/.claude"
+    stdb ask card c-8 | grep -q "\"c-8\"" && echo "stdb runs the copy"
+    stepswork <<<"[]" | jq -e ".state == \"known\"" >/dev/null && echo "prices run the copy"
+    git -C "$D" reset -q --hard "$A"; began c-5 5 test && echo "then $CODE"; [ -e "$c/c-5.code" ] || echo "c-5 copy gone"
+    cardload "$A" c-6 && [ -d "$c/c-6.code/conveyor" ] && record c-6 6 blocked ok && echo "after $CODE"; [ -e "$c/c-6.code" ] || echo "c-6 copy gone"
+    mkdir() { command mkdir "$@" || return; [[ "$*" != *c-8.code* ]] || codesweep; }; cardload "$A" c-8 && echo "c-8 loaded"; unset -f mkdir
+    codesweep; ls "$c" | grep -E "\.code(\.pid)?$" | paste -sd, | sed "s/^/left /"' 2>&1)
+  grep -qxF "default $D/conveyor" <<<"$out" && grep -qxF "code $c/c-5.code/conveyor" <<<"$out" && grep -qxF "copy is C" <<<"$out" \
+    && grep -qxF "stdb runs the copy" <<<"$out" && grep -qxF "prices run the copy" <<<"$out" \
+    || fail "c-5, loaded on $C, does not run its Python modules from its own copy of $C once the checkout moved to $A: $out"
+  grep -qxF "then $D/conveyor" <<<"$out" && grep -qxF "c-5 copy gone" <<<"$out" \
+    || fail "c-5, which took the checkout's code at its test step, kept its copy or its CODE: $out"
+  grep -qxF "after $D/conveyor" <<<"$out" && grep -qxF "c-6 copy gone" <<<"$out" \
+    || fail "c-6's blocked line left its copy or its CODE: $out"
+  grep -qxF "c-8 loaded" <<<"$out" && grep -qxF "left c-8.code,c-8.code.pid" <<<"$out" || fail "a loop start did not keep only the copy of c-8, the card in flight: $out"
 }
 
 # Bug: a card on installed $B ignored a pin rolled back to $A, an older commit: its next step kept $B's hooks and rules.

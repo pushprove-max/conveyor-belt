@@ -218,8 +218,14 @@ LIMIT=${STATE%/*}/limit.jsonl     # the Claude weekly limit readings taken for t
 # The reading is the account's whose folder reading() sets CLAUDE_CONFIG_DIR to (ACCT's, else the default login's). It
 # keeps and honours the account's 429 deadline in the machine's one folder the Board's reads use too: asked with none,
 # every LIMIT_TTL whatever wait a 429 named, it kept the account refused for days, the Board's reads with it.
+# Run as bash -c with CODE in its environment, so it reads the copy the card runs (CODE, below).
 # shellcheck disable=SC2034 # read by lib/control.sh (reading()), which conveyor.sh sources beside this file
-LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-python3 $(printf %q "$HERE/../.claude/scripts/dashboard_limit.py") fetch '"$CLAUDE_CONFIG_DIR" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts"'}
+LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" fetch "$CLAUDE_CONFIG_DIR" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/accounts"'}
+# The engine folder the engine's Python files are read from by path (pylib/*.py, as PYTHONPATH for PYMOD, lib/records.sh;
+# and .claude/scripts/dashboard_limit*.py beside it): this folder, or a card's own copy of the commit it runs when
+# that is not the checkout's (cardload(), lib/install.sh), which a later landing moves on.
+# shellcheck disable=SC2034 # read by lib/records.sh, lib/claim.sh, lib/control.sh and the other files conveyor.sh sources beside this one
+CODE=$HERE
 # The Claude accounts of this host: the host file's accounts, each {name, configDir}, a Claude config folder already
 # signed in on this host (CLAUDE_CONFIG_DIR=<folder> claude, then sign in). The control record's account (the
 # builder's) and reviewAccount (a Claude reviewer's; none: the builder's) name one; none is the host's default login.

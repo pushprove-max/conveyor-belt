@@ -164,7 +164,7 @@ reading() { # [fresh]
     # CLAUDE_CONFIG_DIR the engine inherited: the Board marks ~/.claude as the default.
     if [ -n "$ACCT" ]; then CLAUDE_CONFIG_DIR=$(acctdir "$ACCT") || exit 0; else CLAUDE_CONFIG_DIR=$HOME/.claude; fi
     export CLAUDE_CONFIG_DIR
-    pct=$(timeout 30 bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -e '.seven_day.utilization | numbers' 2>/dev/null) || exit 0
+    pct=$(CODE=$CODE timeout 30 bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -e '.seven_day.utilization | numbers' 2>/dev/null) || exit 0
     jq -cn --argjson p "$pct" --arg a "$ACCT" '{time: (now | todate), pct: $p} + (if $a == "" then {} else {account: $a} end)' | stdb append limit
     stdb keep limit 4000 2000
   ) 7>>"$LIMIT.lock"
@@ -388,7 +388,7 @@ foremandir() {
   fi
 }
 NOPRICE=${STATE%/*}/noprice.json
-NOPRICE_CMD=${CONVEYOR_NOPRICE_CMD:-python3 $(printf %q "$HERE/../.claude/scripts/dashboard_limit.py") unpriced}
+NOPRICE_CMD=${CONVEYOR_NOPRICE_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_limit.py" unpriced'} # run as LIMIT_CMD is (lib/paths.sh)
 NOPRICE_K=''
 noprice() {
   local lock rc
@@ -452,9 +452,9 @@ noprice_() {
   # start) left jq writing into a closed pipe, and with SIGPIPE ignored (the loop under systemd) jq wrote "Broken pipe"
   # into the loop's output.
   q=$(jq -cn --argjson m "$ms" --argjson p "${p:-null}" '{prices: $p, models: $m}') \
-    && miss=$(timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && miss=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$miss" 2>/dev/null) || return 1
+    && miss=$(CODE=$CODE timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && miss=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$miss" 2>/dev/null) || return 1
   q=$(jq -cn --argjson m "$rs" '{prices: null, models: $m}') \
-    && gaps=$(timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && gaps=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$gaps" 2>/dev/null) || return 1
+    && gaps=$(CODE=$CODE timeout 30 bash -c "$NOPRICE_CMD" <<<"$q" 2>/dev/null 7>&- 8>&-) && gaps=$(jq -ce 'arrays | map(strings | select(. != ""))' <<<"$gaps" 2>/dev/null) || return 1
   st=$(jq -ce 'objects' "$NOPRICE" 2>/dev/null) || st='{}'
   # A Claude or Codex model run with no built-in price and no note yet: one plugin problem each, in stop.sh's form,
   # under the header stop.sh writes, in the Foreman's folder (foremandir()). Only an ID of the built-in table's form is
@@ -1360,7 +1360,7 @@ pickcall() { # <issue json> <control record> [<seats' models>]
   modelsallowed a || { PICKWHY="the pack's models.allowed cannot be read"; return 1; }
   size=$(jq -c --arg area "$AREA" "$SPLITSIZE"' | .doneWhen |= length | .files |= length' <<<"$issue") || { PICKWHY="the issue's size cannot be read"; return 1; }
   packget prices pp 2>/dev/null && [ -n "$pp" ] || pp='{}'
-  prices=$(jq -cn --argjson p "$pp" '{cards: [], prices: $p}' | python3 "$HERE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
+  prices=$(jq -cn --argjson p "$pp" '{cards: [], prices: $p}' | python3 "$CODE/../.claude/scripts/dashboard_limit.py" cards 2>/dev/null \
     | jq -c --argjson p "$pp" '(.table | with_entries(.value = {input: .value[0], output: .value[1]}) + ($p | with_entries(select(.value.input != null and .value.output != null) | .value |= {input, output}))) as $t
       # Each alias (the built-in ones, then the pack'"'"'s, the first naming one kept, as dashboard_limit.py does) is
       # priced as its model, unless it is a model itself: so the clamp and the prompt price a model named by an alias.
