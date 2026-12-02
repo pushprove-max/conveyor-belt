@@ -32,6 +32,51 @@
       elif test("no change|changed nothing") then "no change" elif startswith("lint:") then "lint" elif test("^(worktree|brief):") then "setup"
       elif startswith("a product check failed") then "product check" elif test("the engine could not"; "i") then "engine error"
       elif test("^(build|fix|rebase|review [0-9]+|review of)[: ]|session failed|review failed|without one clear verdict") then "session failed" else "other" end;
+    # The category of blockedSpend (lib/snapshot.sh) a block (.: {reason, class, tail, failed} of a blocked line, as
+    # logline() keeps it, jq/rows.jq) counts under, the first that holds: owner-shut (the reason starts with
+    # $why.ownshut: OWNSHUT, lib/issues.sh), process-gone (it holds one of $why.gone: GONE and the stopped and stuck
+    # reasons of stuckwhy(), lib/run.sh), askfile (it holds one of $why.asks: ASKSOWNER, NEEDSOWNER, ASKFILE or a refused
+    # ask of askowner(), lib/decision.sh: the session asked the owner), timeout (it holds $why.stall: a build, review or
+    # judge session that stalled twice, whatever step's prefix it has), then by its blockclass(): cli-crash (a failed
+    # session or an API error, only when the line's spent names the session that failed: block(), lib/push.sh; a review
+    # that gave its verdict reads as a failed session by its prefix alone), timeout (a timeout or a stall), no-change,
+    # else other.
+    def blockcat($why; $yes): (.reason // "") as $r | .failed as $f | (.tail // "") as $t | .class as $c
+      | if $r | startswith($why.ownshut) then "owner-shut"
+        elif any($why.gone[]; . as $g | $r | contains($g)) then "process-gone"
+        elif any($why.asks[]; . as $a | $r | contains($a)) then "askfile"
+        elif $r | contains($why.stall) then "timeout"
+        else ($r | blockclass($yes; $t; $c)) as $k
+          | if $k | IN("session failed", "api error") then (if $f != null then "cli-crash" else "other" end)
+            else {timeout: "timeout", stall: "timeout", "no change": "no-change"}[$k] // "other" end end;
+    # The spend of card rows (.): how many, their priced dollars over every step of each (metrics.usdKnown: its build,
+    # rebuild, reviews, judge calls, fixes, and the failed session its blocked line's spent names) and the steps with no
+    # price (metrics.unpriced), so a part sum is never read as the whole. A card of an issue's later run reads its own
+    # run (metrics.thisRun): its metrics sum every run of the issue since the last landing (CARDRUNS, lib/snapshot.sh),
+    # which would charge an earlier card's spend to it again.
+    def spendof: map(.metrics.thisRun // .metrics) | {cards: length, usd: (map(.usdKnown // 0) | add // 0 | . * 10000 | round / 10000), leftOut: (map(.unpriced // 0) | add // 0)};
+    # blockedSpend: the cards of $cs that ended blocked: a blocked end, or a closed end whose reason is a shut ($shuts:
+    # SHUT, OWNSHUT, ENGSHUT, shut(), lib/issues.sh: a blocked card shut, or a card the owner shut), by blockcat() of
+    # the closed line when it is the owner's, else of the card's last blocked line (a shut card's block before the
+    # shut). Each category is split into blocked (still blocked or shut) and retried (`retry` took the card again
+    # since), with spendof. Every category is there, with 0 cards when none is.
+    def blockedspend($cs; $why; $yes; $shuts): [$cs[] | (.reason // "") as $r
+        | select(.step == "blocked" or (.step == "closed" and any($shuts[]; . as $s | $r | startswith($s))))
+        | ([.x.log[]? | select(.step == "blocked")] | last) as $bl
+        | . + {_k: (if .step == "closed" and ($r | startswith($why.ownshut)) then {reason: $r} else $bl // {} end | blockcat($why; $yes))}] as $b
+      | ["owner-shut", "askfile", "cli-crash", "timeout", "no-change", "process-gone", "other"]
+      | map(. as $k | [$b[] | select(._k == $k)] as $g
+          | {key: $k, value: {blocked: ([$g[] | select(.x.retried | not)] | spendof), retried: ([$g[] | select(.x.retried)] | spendof)}})
+      | from_entries;
+    # splitOutcome: the cards of $gs (each {result: the split verdict in force for them, kept or split; parents: cards
+    # that verdict rules, the checked card or a later card of its issue; kids: slice cards it made}) by result: cards
+    # (the parents), children (the slice cards), the spend of the parents, of the slices (children) and both (usd,
+    # leftOut).
+    def splitoutcome($gs): ["split", "kept"]
+      | map(. as $v | [$gs[] | select(.result == $v)] as $g | ([$g[].parents[]] | spendof) as $pp | ([$g[].kids[]] | spendof) as $ks
+          | {key: $v, value: {cards: $pp.cards, children: $ks.cards, parentUsd: $pp.usd, childUsd: $ks.usd,
+              usd: ($pp.usd + $ks.usd | . * 10000 | round / 10000), leftOut: ($pp.leftOut + $ks.leftOut)}})
+      | from_entries;
     # $sw: the samples' wait causes by issue ({"<issue>": [{t, why}]}, t in epoch seconds: sample(), lib/records.sh).
     def cardm($now; $blocks; $st; $sf; $sw; $every; $yes): . as $c | .x.log as $log | ($log[0] // {}) as $p
       | def secs($k): [$log[] | select(.step == $k or .failed == $k) | .took | numbers] | if length == 0 then null else add end;

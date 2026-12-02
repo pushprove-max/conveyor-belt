@@ -243,3 +243,100 @@ t_ratesorigin() {
   [ "$(jq -c '.metrics.origins' <<<"$h")" = "$(rq '{h24: .metrics.rates.h24.byOrigin, d7: .metrics.rates.d7.byOrigin}')" ] \
     || fail "history's origins are not the snapshot's: $(jq -c '.metrics.origins' <<<"$h")"
 }
+
+# Bugs: a blocked card's spend leaves out the failed session its blocked line's spent names, or its review; a block is
+# sorted by its words alone, so a session that asked the owner counts as no-change, or the stuck reason (its seconds
+# set by the pack) as cli-crash, a review or judge stall as cli-crash, or a refused ask as cli-crash; a review that
+# gave a NO-GO with no finding (no failed session) counts as cli-crash; a card the owner shut (its closed line, as
+# shut() writes it), shut while blocked, or retried after a shut is left out; a card leaves out its fix, or counts the
+# earlier blocked cards of its issue's run again; a retried card counts as still blocked; a card blocked 9 days ago,
+# or one that landed, counts; splitOutcome leaves out the slice cards of a split, or the cards of the issues it filed
+# (or counts a step with no price as $0, not in leftOut), leaves out the priced split call of the parent, or the retry
+# of a kept issue (it has no split line), moves the spend of a kept card to split when a later forced check split its
+# issue, leaves out a slice card retried as a new card once its entry is gone from the queue, mixes kept and split,
+# or counts a split of 9 days ago; `conveyor.sh history`
+# without the two.
+# Snapshot at 12:30 today; a build $2, a review $1, b5's failed session (spent) $1:
+#   b1 (#1) build and review, blocked 09:20 (a failed session), shut by the owner 09:30, then retried; b2 (#2) build,
+#   its process gone 08:30, then retried; r2 (#2, b2's retry) a $1 build, shut by the owner 10:00 while it ran: its own
+#   $1, not the $3 of its issue's run since the last landing;
+#   b3 (#3) stuck 08:40 (no spend); b4 (#4) changed nothing and asked the owner; b13 (#13) asked more decisions than
+#   ASKMAX, b14 (#14) asked from a session that cannot resume: both askfile; b5 (#5) its build session failed, spent
+#   $1; b6 (#6) build, a $1 fix, then the API refused, spent $1: the fix counts; b7 (#7) timed out (exit 124), then
+#   its issue closed by hand (SHUT): timeout; b11 (#11) its review stalled twice, b15 (#15) its judge: both timeout,
+#   not cli-crash for their review prefix; b8 (#8) no change; b9 (#9) its worktree could not be made; b16 (#16) build,
+#   review NO-GO with no finding: other; b10 (#10) build, blocked 9 days ago; l1 (#12) build, landed.
+#   s1 (#20) a $1 split call 10:00 into e1 (build, landed) and e2 (a build with no price, on the belt); s2 (#24) a $1
+#   split call 10:00 into the GitHub issue #25, whose card f1 built and landed; k1 (#21) kept, build, landed; k3 (#23)
+#   kept, its worktree could not be made (other), retried: k4 (#23, no split line) build, landed; k2 (#22) kept 9 days
+#   ago, build. c1 (#26) kept 07:10, build, a failed session with no spent (other), retried; c2 (#26) a forced check
+#   split it 09:10 into the entry ga: c1 stays under kept. g1 (ga) blocked, retried as g2 (ga, a new card id, its entry
+#   gone from the queue) build, landed: both are children of c2.
+t_ratesblockspend() {
+  export TZ=UTC; setup "$(jq -cn --argjson a "$(issue 1 2026-01-01)" '[$a]')"; S=$ST; mkdir -p "$S"
+  d=$(date -u +%F); p=$(date -u -d "$d 9 days ago" +%F); now=$(date -u -d "${d}T12:30:00Z" +%s)
+  seatset model claude-sonnet-5-5; seatset reviewer gpt-6.1-sol
+  jq -cn --arg d "$d" --arg p "$p" '
+    def at($day; $c; $i; $hm; $s; $r; $x): {card: $c, issue: $i, step: $s, time: "\($day)T\($hm):00Z", tokens: {claude: 0, codex: 0}, result: $r, sha: "", reason: ""} * $x;
+    def l($c; $i; $hm; $s; $r; $x): at($d; $c; $i; $hm; $s; $r; $x);
+    def pk($c; $i): l($c; $i; "07:00"; "picked"; "ok"; {title: $c});
+    def bl($c; $i; $hm; $why): l($c; $i; $hm; "blocked"; "fail"; {reason: $why});
+    {tokens: {claude: 1000000, codex: 0}, usage: {input: 1000000, write: 0, write1h: 0, read: 0, output: 0}, model: "claude-sonnet-5-5"} as $B
+    | {tokens: {claude: 0, codex: 500000}, usage: {input: 500000, read: 0, output: 0}, counts: {P0: 0, P1: 0, P2: 0, P3: 0}, model: "gpt-6.1-sol"} as $V
+    | {step: "build", tokens: {claude: 500000, codex: 0}, usage: {input: 500000, write: 0, write1h: 0, read: 0, output: 0}, model: "claude-sonnet-5-5"} as $F
+    | {mode: "on", hash: "h", why: "", filed: [], size: {areas: 1, chars: 100, doneWhen: 2, files: 2}} as $sp
+    | {covers: [1], dependsOn: []} as $cv
+    | pk("b1"; 1), l("b1"; 1; "08:00"; "build"; "ok"; $B), l("b1"; 1; "09:00"; "review"; "NO-GO"; $V), bl("b1"; 1; "09:20"; "review 2: session failed (exit 1)"),
+    l("b1"; 1; "09:30"; "closed"; "ok"; {reason: "shut by the owner"}),
+    pk("b2"; 2), l("b2"; 2; "08:00"; "build"; "ok"; $B), bl("b2"; 2; "08:30"; "its process was gone: the machine or the loop stopped"),
+    l("r2"; 2; "09:00"; "picked"; "ok"; {title: "r2"}), l("r2"; 2; "09:30"; "build"; "ok"; ($F | del(.step))), l("r2"; 2; "10:00"; "closed"; "ok"; {reason: "shut by the owner"}),
+    pk("b3"; 3), bl("b3"; 3; "08:40"; "build: no process of this step ran for 900s (the pack'"'"'s stuck and reviewPause), so the engine stopped the card"),
+    pk("b4"; 4), bl("b4"; 4; "08:00"; "build: the session changed nothing and asks the owner: which file?"),
+    pk("b5"; 5), (bl("b5"; 5; "08:00"; "build: session failed (exit 1)") + {spent: $F}),
+    pk("b13"; 13), bl("b13"; 13; "08:00"; "build: asked more than 2 decisions"),
+    pk("b14"; 14), bl("b14"; 14; "08:00"; "build: it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it"),
+    pk("b11"; 11), bl("b11"; 11; "08:00"; "review 1: stalled twice at review: no progress since 07:30"),
+    pk("b15"; 15), bl("b15"; 15; "08:00"; "review 1: the judge stalled twice at review: no progress since 07:30"),
+    pk("b6"; 6), l("b6"; 6; "08:00"; "build"; "ok"; $B), l("b6"; 6; "08:20"; "fix"; "ok"; ($F | del(.step))), (bl("b6"; 6; "08:30"; "review 1: the model API refused the request") + {spent: $F}),
+    pk("b7"; 7), bl("b7"; 7; "08:00"; "build: session failed (exit 124 after 3600s)"),
+    l("b7"; 7; "08:10"; "closed"; "ok"; {reason: "the issue was closed by hand while the card was blocked"}),
+    pk("b8"; 8), bl("b8"; 8; "08:00"; "build: the session made no change"),
+    pk("b9"; 9), bl("b9"; 9; "07:10"; "worktree: the worktree could not be made"),
+    pk("b16"; 16), l("b16"; 16; "08:00"; "build"; "ok"; $B), l("b16"; 16; "09:00"; "review"; "NO-GO"; $V),
+    bl("b16"; 16; "09:10"; "review 1 is NO-GO with no finding to fix: UNPROVEN: the change is not run"),
+    at($p; "b10"; 10; "07:00"; "picked"; "ok"; {title: "b10"}), at($p; "b10"; 10; "08:00"; "build"; "ok"; $B), at($p; "b10"; 10; "08:30"; "blocked"; "fail"; {reason: "shut by the owner"}),
+    pk("l1"; 12), l("l1"; 12; "08:00"; "build"; "ok"; $B), l("l1"; 12; "09:00"; "landed"; "ok"; {sha: "a1", product: false}),
+    pk("s1"; 20), l("s1"; 20; "10:00"; "split"; "split"; ($F | del(.step)) + {sec: 30, split: ($sp + {verdict: "split", slices: [{title: "A", doneWhen: ["a"]} + $cv, {title: "B", doneWhen: ["b"]} + $cv], cards: ["e1", "e2"]})}),
+    l("s1"; 20; "10:01"; "closed"; "ok"; {}),
+    l("e1"; 0; "10:30"; "picked"; "ok"; {title: "A", noIssue: "Split part of #20", origin: "split-slice"}), l("e1"; 0; "11:00"; "build"; "ok"; $B),
+    l("e1"; 0; "11:30"; "landed"; "ok"; {sha: "a2", product: false}),
+    l("e2"; 0; "10:30"; "picked"; "ok"; {title: "B", noIssue: "Split part of #20", origin: "split-slice"}), l("e2"; 0; "11:00"; "build"; "ok"; {tokens: {claude: 500000, codex: 0}}),
+    pk("s2"; 24), l("s2"; 24; "10:00"; "split"; "split"; ($F | del(.step)) + {sec: 30, split: ($sp + {verdict: "split", slices: [{title: "C", doneWhen: ["c"]} + $cv], filed: [25]})}),
+    l("s2"; 24; "10:01"; "closed"; "ok"; {}),
+    l("f1"; 25; "10:30"; "picked"; "ok"; {title: "C"}), l("f1"; 25; "11:00"; "build"; "ok"; $B), l("f1"; 25; "11:30"; "landed"; "ok"; {sha: "a4", product: false}),
+    pk("k1"; 21), l("k1"; 21; "07:30"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), l("k1"; 21; "08:00"; "build"; "ok"; $B),
+    l("k1"; 21; "09:00"; "landed"; "ok"; {sha: "a3", product: false}),
+    pk("k3"; 23), l("k3"; 23; "07:30"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), bl("k3"; 23; "07:40"; "worktree: the worktree could not be made"),
+    l("k4"; 23; "09:00"; "picked"; "ok"; {title: "k4"}), l("k4"; 23; "09:30"; "build"; "ok"; $B), l("k4"; 23; "10:30"; "landed"; "ok"; {sha: "a5", product: false}),
+    pk("c1"; 26), l("c1"; 26; "07:10"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}), l("c1"; 26; "08:00"; "build"; "ok"; $B),
+    bl("c1"; 26; "08:30"; "build: session failed (exit 1)"),
+    l("c2"; 26; "09:00"; "picked"; "ok"; {title: "c2"}), l("c2"; 26; "09:10"; "split"; "split"; {split: ($sp + {verdict: "split", slices: [{title: "G", doneWhen: ["g"]} + $cv], cards: ["ga"]})}),
+    l("c2"; 26; "09:11"; "closed"; "ok"; {}),
+    l("g1"; 0; "09:20"; "picked"; "ok"; {title: "G", noIssue: "Split part of #26", origin: "split-slice", entry: "ga"}), bl("g1"; 0; "09:30"; "worktree: the worktree could not be made"),
+    l("g2"; 0; "10:00"; "picked"; "ok"; {title: "G", noIssue: "Split part of #26", origin: "split-slice", entry: "ga"}), l("g2"; 0; "10:30"; "build"; "ok"; $B),
+    l("g2"; 0; "11:00"; "landed"; "ok"; {sha: "a6", product: false}),
+    at($p; "k2"; 22; "07:00"; "picked"; "ok"; {title: "k2"}), at($p; "k2"; 22; "07:30"; "split"; "kept"; {split: ($sp + {verdict: "keep"})}),
+    at($p; "k2"; 22; "08:00"; "build"; "ok"; $B)' > "$STUB/all.jsonl"
+  grep -Ev '"card":"(b1|b2|k3|c1|g1)"' "$STUB/all.jsonl" > "$S/cards.jsonl"; grep -E '"card":"(b1|b2|k3|c1|g1)"' "$STUB/all.jsonl" > "$S/retried.jsonl"
+  recok "$S/cards.jsonl" "the blocked spend fixture"; recok "$S/retried.jsonl" "the blocked spend fixture's retried card"
+  out=$(CONVEYOR_NOW=$now loop snapshot --fresh) || fail "snapshot of the blocked spend fixture exited non-zero"
+  # Each category as [[blocked: cards, usd, leftOut], [retried: the same]], in the order of the Done-when list.
+  o='.blockedSpend | [.["owner-shut"], .askfile, .["cli-crash"], .timeout, .["no-change"], .["process-gone"], .other] | map([.blocked, .retried] | map([.cards, .usd, .leftOut]))'
+  [ "$(rq ".metrics | $o")" = '[[[1,1,0],[1,3,0]],[[3,0,0],[0,0,0]],[[2,5,0],[0,0,0]],[[3,0,0],[0,0,0]],[[1,0,0],[0,0,0]],[[1,0,0],[1,2,0]],[[2,3,0],[3,2,0]]]' ] \
+    || fail "the blocked cards' spend by why and retry: $(rq '.metrics.blockedSpend')"
+  [ "$(rq '.metrics.splitOutcome | [.split, .kept] | map([.cards, .children, .parentUsd, .childUsd, .usd, .leftOut])')" = '[[3,5,2,6,8,1],[4,0,6,0,6,0]]' ] \
+    || fail "the split outcomes against their downstream spend: $(rq '.metrics.splitOutcome')"
+  h=$(loop history) || fail "conveyor.sh history exited non-zero"
+  [ "$(jq -c '.metrics | {blockedSpend, splitOutcome}' <<<"$h")" = "$(rq '.metrics | {blockedSpend, splitOutcome}')" ] \
+    || fail "history's blockedSpend and splitOutcome are not the snapshot's: $(jq -c '.metrics | {blockedSpend, splitOutcome}' <<<"$h")"
+}

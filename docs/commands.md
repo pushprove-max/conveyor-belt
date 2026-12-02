@@ -320,7 +320,7 @@ Tests:
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
   one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. For a field of a list
   item, such as the `on` of each rule (`test.rules.list.on`), it also lists the lines that name the field as code
-  (`` `on` `` or `"on"`) in a section that names its parent setting (`test.rules`). It lists a command or pack setting that the change adds
+  (`on` in backticks, or `"on"`) in a section that names its parent setting (`test.rules`). It lists a command or pack setting that the change adds
   and that no page names as `<name>: no page names it`. A reply line `Docs kept: <page>:<line> <why>` (or
   `Docs kept: <name> <why>`) keeps that hit off the list. It prints each failure and exits 1; with none it prints `precheck: passed`. It exits 2
   when a check cannot run. A session runs it before it ends, so a failure is mended in that session.
@@ -517,8 +517,9 @@ Reading the belt:
   under the card used CPU in that time.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
-  declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins` (see the Metrics
-  panel in [The Board](board.md)). `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
+  declined. It also prints the cards of the 24 hours and the 7 days by origin, as `metrics.origins`, the spend of the
+  blocked cards by why they blocked, as `metrics.blockedSpend`, and the spend of the kept and split issues, as
+  `metrics.splitOutcome` (see the Metrics panel in [The Board](board.md)). `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
   and each Evidence line of a report compared at the commit of the run and on main now. `history excerpts <card id>`
   prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there

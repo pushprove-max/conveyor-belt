@@ -152,6 +152,23 @@ the note under **Pause all projects** say what the button does, at each width.
     period. The dollars of the origins add up to the period's spend.
     `conveyor.sh snapshot` gives them as `byOrigin` under `metrics.rates.h24` and `metrics.rates.d7`.
     `conveyor.sh history` gives them as `metrics.origins`.
+  - **Metrics** data also gives the spend of the cards that ended blocked or shut in the 7 days, as `blockedSpend`. A
+    card's spend is the dollars of all its own steps: build, review, fix and the failed session that its blocked line
+    names. An earlier card of the same issue is not counted again. The cards are grouped by why they blocked:
+    `owner-shut` (you shut the card), `askfile` (the session asked you a question, or asked one that the engine
+    refused), `cli-crash` (a session failed or the model API refused it), `timeout` (a timeout, or a build, review or
+    judge session that stalled two times), `no-change`, `process-gone` (its process was gone, stopped or stuck) or
+    `other` (also a review that gave NO-GO with no finding to fix). A blocked card that you shut later counts as
+    `owner-shut`. A blocked card whose issue was closed counts under why it blocked. Each group has `blocked` (the cards that are still blocked or shut) and `retried` (the cards that
+    `retry` took again), each with `cards`, `usd` and `leftOut` (the steps with no price).
+  - **Metrics** data also gives `splitOutcome`: the spend of the 7 days after a split check kept an issue whole
+    (`kept`) or split it (`split`). A card counts under the last check of its issue before the card started, or under
+    its own check, so a later check changes only the cards after it. Each has `cards` (the checked cards and the
+    later cards of the same issue, also the cards of `retry`), `children` (the slice cards of the split, also their
+    `retry` cards, or the cards of the issues that it filed), `parentUsd` (the spend of those checked and later
+    cards), `childUsd` (the spend of the slice cards), `usd` (both) and `leftOut`.
+    `conveyor.sh snapshot` gives `blockedSpend` and `splitOutcome` under `metrics`, and `conveyor.sh history` gives
+    them as `metrics.blockedSpend` and `metrics.splitOutcome`.
   - **Metrics** has a **Reviewers** table above **Recent cards**. It has one row for each reviewer model and effort
     of the last 30 days. Each row shows the reviews, the findings, and how many findings the judge accepted, declined
     and found outside the card's change. A finding that the judge sends to the self-heals list or the docs list
