@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Engine cases: a build session that ends with exit 0, no reply and no change (session1(), lib/session.sh), resumed
+# once by its session id, then blocked by nochange() (lib/followups.sh) when it ends so again.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The build stub's try: an answer of the model in session 0aa1-b2 (its try number in it), then a result of 9 turns
+# more than its try number (10, then 11), whose reply is <reply>, after <shell> ran in the worktree. exit: the shared
+# claude stub prints no result of its own. Its 100000 output tokens give each try a price.
+emptybuild() { # <shell> <reply>
+  # shellcheck disable=SC2016 # expanded by the stub's shell, in the worktree
+  printf '%s\n' 'echo "{\"type\":\"assistant\",\"session_id\":\"0aa1-b2\",\"try\":$(wc -l < "$STUB/sessions")}"' "$1" \
+    "jq -cn --arg r $(printf %q "$2")"' --argjson n "$((9 + $(wc -l < "$STUB/sessions")))" '\''{type: "result", is_error: false, result: $r, num_turns: $n, usage: {input_tokens: 1, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 100000}}'\''; exit 0' > "$STUB/build"
+}
+
+# Issue 2624. Bug it catches: a build session that ended after a few turns with exit 0, an empty result and no change
+# was taken for one that ended well, and the card blocked with nothing to review. The engine resumes it once by its
+# session id (claude --resume, told the resume brief first), its line has resumedEmpty true, and when the resumed try
+# leaves a change the card has a change to review (emptychange() exit 1, as cardreview() reads it, lib/card.sh).
+# Bug it catches too: the resumed try was given the card's whole dollars left again (--max-budget-usd 5), not less
+# what the first try spent.
+t_emptyresume() {
+  local c1 c2
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one
+  emptybuild '[ "$(wc -l < "$STUB/sessions")" = 1 ] || echo two >> a.txt' ''
+  # cardusd 5, which usdstop() (lib/records.sh) reads, on a claude that takes --max-budget-usd; the first try's 100000
+  # output tokens on claude-opus-5-5 cost $2 (usdline(), helpers/records.sh), so the resumed try's cap is 3.
+  seatset model claude-opus-5-5; loop control rules cardusd=5 issueusd=off >/dev/null || fail "the rules could not be set"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'export CONVEYOR_CLAUDEHEADLESS=0001; f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"; emptychange c7 7 "$FXWT" ""; echo "empty=$?"'
+  c1=$(sed -n '1s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions"); c2=$(sed -n '2s/.* --max-budget-usd \([^ ]*\).*/\1/p' "$STUB/sessions")
+  [ "$c1" = 5 ] && [ "$c2" = 3 ] \
+    || fail "with \$5 left, the first try's cap ('$c1') is not 5 or the resumed try's ('$c2') is not 3, less the \$2 the first spent: $(cat "$STUB/sessions")"
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] && ! sed -n 1p "$STUB/sessions" | grep -q -- --resume && sed -n 2p "$STUB/sessions" | grep -q -- '--resume 0aa1-b2 ' \
+    || fail "a build that ended with exit 0, no reply and no change was not resumed once by its session id: $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+  grep -q '^Your session was cut off' "$STUB/brief" || fail "the resumed session was not told first that it was cut off (the resume brief): $(head -c 300 "$STUB/brief")"
+  [ "$(sed -n 's/^line=//p' "$T/$CASE/run.out" | jq -c '[.resumedEmpty, .resumed]')" = '[true,null]' ] \
+    || fail "the build's line does not have resumedEmpty true (and no resumed): $(cat "$T/$CASE/run.out")"
+  grep -qx 'empty=1' "$T/$CASE/run.out" || fail "the resumed build's change is not a change to review: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2624. Bug it catches: the resumed build that again ended with no reply and no change was resumed again, or the
+# card blocked with the reason that the session ended well, which does not say it ended early twice. The second such
+# end is not resumed; nochange() blocks with the reason that names the last try's turns (11, the first try's 10), and
+# both tries' outputs are kept.
+t_emptyblock() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one
+  emptybuild : ''
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'f=$(session "$FXWT" "Build the issue.") || exit 1; record c7 7 build ok "$f"; emptychange c7 7 "$FXWT" "" && nochange c7 7 "$FXWT" brief'
+  [ "$(wc -l < "$STUB/sessions")" = 2 ] || fail "the build was not run exactly twice (resumed once, never a second time): $(cat "$STUB/sessions")"
+  st 'select(.step == "blocked") | .reason' | head -n 1 | grep -qF 'The build session ended with exit 0 and no reply after 11 turns, twice (resumed once).' \
+    || fail "the blocked reason does not say the build ended with no reply twice: $(st 'select(.step == "blocked") | .reason') / $(cat "$T/$CASE/run.out")"
+  # The first try's output (outfirst()) is kept by the build line's record (outkeep(), lib/records.sh), the last try's by block().
+  grep -qF '"try":1' "$ST/kept/c7/c7.build.out" 2>/dev/null && grep -qF '"try":2' "$ST/kept/c7/c7.out" 2>/dev/null \
+    || fail "the blocked card did not keep the output of each try: $(ls "$ST/kept/c7" 2>&1)"
+}
+
+# Issue 2624. Bug it catches: a build that ended with a reply and no change (an ALREADY-DONE line, which nochange()
+# reviews) was resumed as if it had ended with no reply. It runs once, and its line has no resumedEmpty.
+t_emptyreplied() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one
+  emptybuild : 'ALREADY-DONE: a.txt on main holds it'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'session "$FXWT" "Build the issue."'
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] && ! grep -q -- --resume "$STUB/sessions" \
+    || fail "a build that ended with an ALREADY-DONE reply and no change was resumed: $(cat "$STUB/sessions")"
+  [ "$(head -n 1 "$T/$CASE/run.out" | jq -r '.resumedEmpty')" = null ] || fail "the replied build's line has resumedEmpty: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2624. Bug it catches: the model API refused the resumed try (a 429), and apitries() ran the step again in a
+# new session1() call, which did not know the step had had its one empty-end resume: that try, again with no reply and
+# no change, was resumed a second time. Tries: 1 ends empty, 2 (its resume) is refused, 3 (the API retry's resume)
+# ends empty and is not resumed; the line keeps resumedEmpty.
+t_emptyapi() {
+  setup "[$(issue 7 2026-01-01)]"; fx_wt : b.txt one; tune '.tunables.apiPause = 0.02'
+  # shellcheck disable=SC2016 # expanded by the stub's shell
+  emptybuild '[ "$(wc -l < "$STUB/sessions")" != 2 ] || { echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"API Error: 429 Too Many Requests\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}"; exit 1; }' ''
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'f=$(session "$FXWT" "Build the issue.") && printf "line=%s\n" "$f"'
+  [ "$(wc -l < "$STUB/sessions")" = 3 ] || fail "after its empty-end resume was refused by the API, the build was not run exactly 3 times (resumed for an empty end a second time): $(cat "$STUB/sessions") / $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n 's/^line=//p' "$T/$CASE/run.out" | jq -r '.resumedEmpty')" = true ] || fail "the build's line lost resumedEmpty after the API retry: $(cat "$T/$CASE/run.out")"
+}

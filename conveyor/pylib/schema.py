@@ -600,6 +600,7 @@ class CardRecord(Shape):
     waitsOn: str | None = ABSENT
     resumed: ANum = ABSENT
     resumedFix: Annotated[bool, ALT] = ABSENT
+    resumedEmpty: Annotated[bool, ALT] = ABSENT
     resumeLost: Annotated[bool, ALT] = ABSENT
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT

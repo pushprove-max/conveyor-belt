@@ -508,16 +508,19 @@ t_batchrecfail() {
     || fail "gather() with a failed read of the card records did not fail before it marked #8 taken: $(cat "$T/$CASE/run.out") $(cat "$CARDS/c8-8.batch" 2>&1)"
 }
 # Bug it catches: the record check (jq/check.jq) refused a fix line with resumedFix or resumeLost (a warm fix's line,
-# session.sh), so `loop check` set it aside; or it took either field with a type other than boolean. This case is here,
+# session.sh), or a build line with resumedEmpty, so `loop check` set it aside; or it took one with a type other than boolean. This case is here,
 # not beside the warm fix cases in stall.test.sh, as engine-areas.json maps check.jq to this file alone.
 t_batchcheckresume() {
   local f=$T/$CASE/fixrec b='"card": "c7", "issue": 7, "reason": "", "result": "ok", "sha": "", "step": "fix", "time": "2026-01-01T00:00:00Z", "tokens": {"claude": 0, "codex": 0}'
   mkdir -p "$T/$CASE"
   printf '{%s, "resumedFix": true}\n{%s, "resumeLost": true}\n' "$b" "$b" > "$f"
   recok "$f" "a resumed fix and a fix whose resume was lost"
-  printf '{%s, "resumedFix": "yes"}\n{%s, "resumeLost": 1}\n' "$b" "$b" > "$f"
-  [ "$(jq -Rrn -f "$SRC/jq/check.jq" < "$f" | cut -f1-2 | tr '\t\n' ' ,')" = '1 resumedFix,2 resumeLost,' ] \
-    || fail "the record check did not refuse resumedFix \"yes\" and resumeLost 1 on fix lines: $(jq -Rrn -f "$SRC/jq/check.jq" < "$f") in $(cat "$f")"
+  # Issue 2624: a build resumed after it ended with no reply and no change has resumedEmpty true on its line.
+  printf '{%s, "resumedEmpty": true}\n' "${b/\"fix\"/\"build\"}" > "$f"
+  recok "$f" "a build resumed after an end with no reply"
+  printf '{%s, "resumedFix": "yes"}\n{%s, "resumeLost": 1}\n{%s, "resumedEmpty": "yes"}\n' "$b" "$b" "$b" > "$f"
+  [ "$(jq -Rrn -f "$SRC/jq/check.jq" < "$f" | cut -f1-2 | tr '\t\n' ' ,')" = '1 resumedFix,2 resumeLost,3 resumedEmpty,' ] \
+    || fail "the record check did not refuse resumedFix \"yes\", resumeLost 1 and resumedEmpty \"yes\": $(jq -Rrn -f "$SRC/jq/check.jq" < "$f") in $(cat "$f")"
 }
 
 # Bug it catches (#2015): the record check's kind of a refusal (unknown: only a name it does not know, so the line

@@ -672,13 +672,17 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # run, not a review of an ALREADY-DONE line, shows main is no longer red. Every reason it blocks with names the card's kept folder, where block() moves the session's output and errors, so
 # the owner finds why the session stopped (issue 495), and is posted on the issue. A review of an ALREADY-DONE line
 # writes its own error output in place of the session's, and a reason after it says so.A reason of a main-red card, or of a card with no ALREADY-DONE
-# line, also quotes the session's last reply (lastreply()); with none it says so, and the end of the session's error
+# line, also quotes the session's last reply (lastreply()); with none it says so (that the build ended so twice, when it was resumed once for it), and the end of the session's error
 # output is the line's tail. A card reaches here only after its session ended well: session() fails on any other exit.
 nochange() { # <card> <issue> <worktree> <brief>
   local c=$1 n=$2 wt=$3 said t res err kept why r k ins claim ev=''
   kept=$(nckept "$c"); why=$kept
   if r=$(lastreply "$wt.out") && [ -n "$r" ]; then why+="$NCREPLY$r"
-  elif [ -e "$wt.out" ]; then why+=" The session ended well (exit 0) but left no reply."$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
+  elif [ -e "$wt.out" ]; then
+    # The card's last session line is a build resumed once after it ended with no reply and no change (resumedEmpty, session1(), lib/session.sh): <n> is its last try's turns.
+    t=$(stdb ask card "$c" 2>/dev/null | jq -rn --arg c "$c" '[inputs | objects | select(.card == $c and (.step | IN("build", "fix", "rebase")))] | last // {} | select(.resumedEmpty == true) | (.stats.turns | numbers | tostring) // "an unknown number of"' 2>/dev/null)
+    if [ -n "$t" ]; then why+=" The build session ended with exit 0 and no reply after $t turns, twice (resumed once)."; else why+=" The session ended well (exit 0) but left no reply."; fi
+    why+=$'\n'"$(tail -n 20 "$wt.err" 2>/dev/null)"; fi
   ! rednochange "$c" "$n" "$wt" "$NOCHANGE" "$why" "$([ ! -e "$wt.patch" ] || echo keep)" || return
   r=$(lastreply "$wt.out" whole)
   said=$(sed '/^## Done when[[:space:]]*$/,$d' <<<"$r" | grep -v '^[[:space:]]*$' | tail -n 1)
