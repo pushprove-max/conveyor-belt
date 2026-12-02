@@ -90,28 +90,31 @@ has "$got" dashboard-view.focus.test.mjs \
 # Bug: a card that changed only docs/board.md did not list dashboard-view.rules-index.test.mjs, which reads that page
 # and checks the order of its two top lines of the Rules panel, as no link named it. The same card also did not list
 # the two other tests that read the guide (dashboard-server-plugin.test.sh, docs-claims.test.sh). A card that adds or
-# changes no test file runs only the first CARDLINKED of the files listed (conveyor/lib/prompts.sh), and then each
-# file .conveyor/test-links.json links to the change (linkskept() in conveyor/lib/testlist.sh, as listcmd() calls it).
+# changes no test file runs the list listcmd() (conveyor/lib/cardlist.sh) makes of the files listed here: its cap,
+# each file .conveyor/test-links.json links to the change, and the files the listing names beyond it (alsoin()).
 got=$(listed docs/board.md)
 for t in dashboard-view.rules-index.test.mjs dashboard-server-plugin.test.sh; do
   has "$got" "$t" || no "a change to docs/board.md alone does not list $t, which reads it: $(tr '\n' ' ' <<<"$got")"
 done
 grep -qxF docs-claims.test.sh <<<"$got" \
   || no "a change to docs/board.md alone does not list docs-claims.test.sh, which reads it: $(tr '\n' ' ' <<<"$got")"
-# The card's run of that list: its cap, then linkskept() with the change staged; no pass on record, so each link counts.
+# The card's real list of that change: listcmd() with the change staged and this checkout's pack, so its cap
+# (testcap()), the links (linkskept()) and the listing's files beyond them (alsoin()) are the engine's own. The host
+# file and the state folder are in $T: no pass on record, so each link counts. Bug it catches: the check made its own
+# copy of the cap and the links, left out alsoin(), and so said the page's other tests did not run when the card ran them.
+cp "$ROOT/.conveyor/project.json" "$R/.conveyor/project.json"
 echo '<!-- changed -->' >> "$R/docs/board.md"; git -C "$R" add docs/board.md
-ran=$(cd "$R" && set +u && eval "$(grep '^CARDLINKED=' "$ROOT/conveyor/lib/prompts.sh")" && HERE=$ROOT/conveyor TESTCACHE=/dev/null NOCASEOFF='' \
-  && . "$ROOT/conveyor/lib/testlist.sh" && [ -n "$CARDLINKED" ] || exit 1
-  : "$TESTCACHE$NOCASEOFF" # read by linkslive() and changelinks()
-  mapfile -t lk <<<"$got"; fs=("${lk[@]:0:CARDLINKED}"); linkskept "$R"; echo "$CARDLINKED"; printf '%s\n' "${fs[@]}") 2>&1
-git -C "$R" reset -q && git -C "$R" checkout -q -- .
-cap=$(head -n 1 <<<"$ran")
-has "$(tail -n +2 <<<"$ran")" dashboard-view.rules-index.test.mjs \
-  || no "a card's run of the list for a change to docs/board.md alone (its cap, then linkskept) leaves out dashboard-view.rules-index.test.mjs, which reads it: $ran"
-# Bug: the selector put a page's links first, so they filled the cap with files linkskept() runs anyway, and a card's
-# run of docs/board.md ran none of the tests that only name the page. At least one of the capped files is no link.
-head -n "${cap:-0}" <<<"$got" | grep -qvxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") \
-  || no "the first ${cap:-?} files listed for a change to docs/board.md alone are all its links, which run past the cap anyway, so its other tests do not run: $(tr '\n' ' ' <<<"$got")"
+ran=$(export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/cards XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data; cd "$R" \
+  && . "$ROOT/conveyor/conveyor.sh" state-dir > /dev/null \
+  && eval "$(grep '^\. "\$HERE/lib/' "$ROOT/conveyor/commands/run.sh" | sed "s#\$HERE#$ROOT/conveyor#")" \
+  && listcmd "$R" && printf '%s\n' "$TEST_FILES") 2>&1 || no "listcmd() of a change to docs/board.md alone failed: $ran"
+git -C "$R" reset -q && git -C "$R" checkout -q -- . && rm -rf "$R/.conveyor/project.json" "$R/conveyor/state" "$R.testlist"
+for t in "$D/dashboard-view.rules-index.test.mjs" "$D/dashboard-server-plugin.test.sh" docs-claims.test.sh; do
+  grep -qxF "$t" <<<"$ran" || no "a card's list (listcmd()) for a change to docs/board.md alone leaves out $t, which reads it: $(tr '\n' ' ' <<<"$ran")"
+done
+# Bug: a card's run of docs/board.md ran only its links, none of the tests that name the page and are not linked.
+grep -vxF -f <(jq -r '.["docs/board.md"][]' "$R/.conveyor/test-links.json") <<<"$ran" | grep -q "^$D/" \
+  || no "a card's list (listcmd()) for a change to docs/board.md alone holds its links alone, none of its other tests: $(tr '\n' ' ' <<<"$ran")"
 
 # Bug: a retired word in dashboard-view.selfheals.test.mjs broke main, as dashboard-local.test.sh scans that file for
 # retired words; the link named conveyor/tests/healsact.test.sh instead, so a card that changed the selfheals test
