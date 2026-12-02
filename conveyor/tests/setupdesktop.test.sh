@@ -16,9 +16,11 @@ desktopcheck() { # <the command's output>
   names=$(python3 -I -c 'import sys, zipfile; print(" ".join(sorted(zipfile.ZipFile(sys.argv[1]).namelist())))' "$b" 2>&1) \
     && [ "$names" = 'manifest.json metrics-read.js server.py units.tsx view.html' ] || fail "setup desktop did not build a zip of manifest.json, metrics-read.js, server.py, units.tsx and view.html at $b: $names; its output: $1"
   m=$(python3 -I -c 'import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read("manifest.json").decode())' "$b")
+  # Bug it catches: a manifest with no server.mcp_config.command, which the MCPB 0.3 schema requires, passed.
   jq -e --arg r "$R" '.server.type == "python" and .server.entry_point == "server.py" and (.user_config | keys) == ["checkout"]
+    and (.server.mcp_config.command | type == "string" and length > 0)
     and .user_config.checkout.default == $r and (.server.mcp_config.args | index("${user_config.checkout}") != null)' <<<"$m" >/dev/null \
-    || fail "setup desktop's manifest does not parse, or is not a python server.py with the checkout $R as its one user config value: $m"
+    || fail "setup desktop's manifest does not parse, or is not a python server.py with a launch command and the checkout $R as its one user config value: $m"
 }
 
 # Bugs: on macOS the bundle was not built, held the wrong files, had a manifest Desktop cannot read or that points the

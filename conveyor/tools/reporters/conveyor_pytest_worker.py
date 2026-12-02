@@ -15,13 +15,24 @@ child starts with the imports already made (copy on write), and the module globa
 no file sees another's. Elsewhere (macOS, where fork() after some system imports is not safe) the file runs in the
 worker itself, and the modules its run imported from files of the repository (not of an installed package) are taken
 out of sys.modules after it, so the next file imports them again. An empty line is skipped. At the end of stdin the worker exits with status 0.
+
+The file's output (its stdout and stderr, one stream) goes to the worker's stdout through a pipe the worker reads, as
+it comes, a whole line at a time: a line that starts as an end line does (`-- ok `, `-- FAIL `, `-- timeout `) gets a
+space before it, so no output of a test is read as the file's end (fp_end(), lib/fileeach.sh). The pipe is read until
+it ends or, once the file's run has ended, until nothing more waits in it: a process a test left running cannot hold
+the worker, and what it writes after that is lost.
 """
 
 import os
 import resource
+import select
 import sys
+import threading
 import time
 import traceback
+
+# The starts of the end lines the pool reads (fileeach.sh's fe_pool()): a line of a file's output never starts so.
+_ENDS = (b'-- ok ', b'-- FAIL ', b'-- timeout ')
 
 
 def _forks():
@@ -69,25 +80,83 @@ def _ours(name, root):
     return f.startswith(root + os.sep) and 'site-packages' not in f and 'dist-packages' not in f
 
 
+def _write(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+def _relay(r, to, done):
+    """Copies the file's output from the pipe r to the descriptor to, each line that starts as an end line does
+    (_ENDS) with a space before it, until the pipe ends or, once done() is true, nothing more waits in it. Closes r."""
+    buf = b''
+    try:
+        while True:
+            fin = done()
+            if select.select([r], [], [], 0 if fin else 0.05)[0]:
+                data = os.read(r, 65536)
+                if not data:
+                    break
+                *lines, buf = (buf + data).split(b'\n')
+                _write(to, b''.join((b' ' + x if x.startswith(_ENDS) else x) + b'\n' for x in lines))
+            elif fin:
+                break
+        if buf:
+            _write(to, b' ' + buf if buf.startswith(_ENDS) else buf)
+    finally:
+        os.close(r)
+
+
 def _run(pytest, args):
-    """Runs one file; returns (passed, clock seconds, CPU seconds)."""
+    """Runs one file, its output relayed (_relay); returns (passed, clock seconds, CPU seconds)."""
     t0 = time.monotonic()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    r, w = os.pipe()
     if _forks():
         pid = os.fork()
         if pid == 0:
             code = 1
             try:
+                os.close(r)
+                os.dup2(w, 1)
+                os.dup2(w, 2)
+                os.close(w)
                 code = _pytest(pytest, args)
             finally:
                 sys.stdout.flush()
                 sys.stderr.flush()
                 os._exit(code if 0 <= code < 256 else 1)
-        _, status, use = os.wait4(pid, 0)
+        os.close(w)
+        end = []
+
+        def ended():
+            if not end:
+                p, status, use = os.wait4(pid, os.WNOHANG)
+                if p:
+                    end.append((status, use))
+            return bool(end)
+        _relay(r, 1, ended)
+        status, use = end[0] if end else os.wait4(pid, 0)[1:]
         return os.waitstatus_to_exitcode(status) == 0, time.monotonic() - t0, use.ru_utime + use.ru_stime
-    c0, before = _tree_cpu(), set(sys.modules)
+    # In the worker itself: its stdout and stderr are the pipe while the file runs, which a thread relays to its own.
+    c0, before, saved = _tree_cpu(), set(sys.modules), (os.dup(1), os.dup(2))
+    os.dup2(w, 1)
+    os.dup2(w, 2)
+    os.close(w)
+    ran = threading.Event()
+    relay = threading.Thread(target=_relay, args=(r, saved[0], ran.is_set), daemon=True)
+    relay.start()
     try:
         code = _pytest(pytest, args)
     finally:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os.dup2(saved[0], 1)
+        os.dup2(saved[1], 2)
+        ran.set()
+        relay.join()
+        os.close(saved[0])
+        os.close(saved[1])
         root = os.getcwd()
         for m in [m for m in set(sys.modules) - before if _ours(m, root)]:
             del sys.modules[m]

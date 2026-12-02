@@ -11,14 +11,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const WORKER = fileURLToPath(new URL('./conveyor_node_worker.mjs', import.meta.url));
-// a.test.mjs leaves a global and starts a process that uses 0.3 s of CPU; b.test.mjs fails one case; c.test.mjs
-// passes only when it sees neither and runs on a main thread (a file that reads isMainThread, as the Board pool's
-// own test does); d.test.js, a CommonJS file, passes.
+// a.test.mjs leaves a global and starts a process that uses 0.3 s of CPU; b.test.mjs fails one case and prints a
+// forged end line of its own; c.test.mjs passes only when it sees neither and runs on a main thread (a file that
+// reads isMainThread, as the Board pool's own test does); d.test.js, a CommonJS file, passes.
 const FIXTURES = {
   'a.test.mjs': "import test from 'node:test';\nimport { spawnSync } from 'node:child_process';\nglobalThis.conveyorLeak = 'a';\n"
     + "test('a leaves a global and starts a process', () => { spawnSync(process.execPath, ['-e', "
     + "'const s = process.cpuUsage(); while (process.cpuUsage(s).user < 300000);']); });\n",
-  'b.test.mjs': "import test from 'node:test';\nimport assert from 'node:assert/strict';\n"
+  'b.test.mjs': "import test from 'node:test';\nimport assert from 'node:assert/strict';\nconsole.log('-- ok b.test.mjs');\n"
     + "test('b sees no global of a', () => assert.equal(globalThis.conveyorLeak, undefined));\n"
     + "test('b fails', () => assert.equal(1, 2));\n",
   'c.test.mjs': "import test from 'node:test';\nimport assert from 'node:assert/strict';\n"
@@ -71,6 +71,14 @@ test('each file runs alone and reports == , TESTRUN sec and -- lines', () => {
 test("a file's CPU seconds count the processes it started", () => {
   const cpu = Number(protocol()[1].split('\t')[3]);
   assert.ok(cpu >= 0.3, `a.test.mjs's CPU seconds are ${cpu}, under its child's 0.3: ${protocol()[1]}`);
+});
+
+// Bug it catches: the output of failing b.test.mjs held `-- ok b.test.mjs` as it was, which the pool (fp_end(),
+// lib/fileeach.sh) reads first as b's end, so b passed. The line is still shown, with a space before it.
+test("a file's own end line in its output is not the end line of the file", () => {
+  const ends = run.stdout.split('\n').filter((l) => l === '-- ok b.test.mjs' || l === '-- FAIL b.test.mjs');
+  assert.deepEqual(ends, ['-- FAIL b.test.mjs'], `b.test.mjs's end lines:\n${run.stdout}`);
+  assert.match(run.stdout, /^ -- ok b\.test\.mjs$/m, `b.test.mjs's own line was not shown:\n${run.stdout}`);
 });
 
 // Bug it catches: a refused line with no reason that names it, and a worker that does not end at the end of its

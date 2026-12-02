@@ -97,14 +97,19 @@ t_setupsizemachine() {
 # Bug it catches (follow-up of #1715): the second run of commands/setup.md, which adds --test-machine yes to the same answers,
 # found the size entry there and returned before it counted the script it then wrote, so the first lint reported the script.
 # The first run leaves the exempt file at the limit (big.txt alone), so the script's line also takes the exempt file over it.
-# machinelater <size flags of the second run>...: the first run with the size flags, the second with --test-machine yes and these.
-machinelater() {
-  local out call
+# machinefirst: the first run, with size flags that count the script and the exempt file, sets call to its command.
+machinefirst() {
+  local out
   call=(setup --fast-lane no --research-lane no --size 1 --size-files big.txt --size-files .conveyor/test-machine.sh --size-files .conveyor/size-exempt.txt)
   printf '1\n2\n' > "$S/big.txt"; git -C "$S" add big.txt
   out=$(cd "$S" && bash "$X" "${call[@]}" 2>&1) || fail "${call[*]} exited non-zero: $out"
   [ ! -e "$S/.conveyor/test-machine.sh" ] && [ "$(cat "$S/.conveyor/size-exempt.txt")" = big.txt ] \
     || fail "the first run ${call[*]} wrote .conveyor/test-machine.sh, or an exempt file other than big.txt alone, so this case proves nothing: $(cat "$S/.conveyor/size-exempt.txt") $out"
+}
+# machinelater <size flags of the second run>...: the first run (machinefirst), the second with --test-machine yes and these.
+machinelater() {
+  local out call
+  machinefirst
   out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --test-machine yes "$@" 2>&1) || fail "setup --test-machine yes $* run second exited non-zero: $out"
   [ "$(wc -l < "$S/.conveyor/test-machine.sh")" -gt 1 ] || fail "the second run wrote no .conveyor/test-machine.sh of more than the limit's 1 line, so this case proves nothing: $out"
   sizelint "${call[*]:1}, then --test-machine yes $*"
@@ -118,6 +123,19 @@ t_setupsizemachinelater() {
 t_setupsizemachinelaternoflags() {
   local X; setupdone
   machinelater
+}
+# Bug it catches: the owner took the exempt file over the limit (a second line) after the first run; the second run, with
+# --test-machine yes, named the script in it and then the exempt file itself (sizenew(), lib/setup.sh), so lint passed
+# on growth that the size check must report.
+t_setupsizemachineover() {
+  local X out call; setupdone
+  machinefirst
+  echo other.txt >> "$S/.conveyor/size-exempt.txt"
+  out=$(cd "$S" && bash "$X" setup --fast-lane no --research-lane no --test-machine yes 2>&1) || fail "setup --test-machine yes run second exited non-zero: $out"
+  [ "$(wc -l < "$S/.conveyor/test-machine.sh")" -gt 1 ] && grep -qxF .conveyor/test-machine.sh "$S/.conveyor/size-exempt.txt" \
+    || fail "the second run did not name its .conveyor/test-machine.sh of more than the limit's 1 line, so this case proves nothing: $(cat "$S/.conveyor/size-exempt.txt") $out"
+  ! grep -qxF .conveyor/size-exempt.txt "$S/.conveyor/size-exempt.txt" || fail "setup --test-machine yes named the exempt file, grown over the limit by the owner, in itself: $(cat "$S/.conveyor/size-exempt.txt")"
+  if out=$(cd "$S" && bash "$X" lint 2>&1); then fail "lint passed on the exempt file the owner took over the limit, after setup --test-machine yes: $out"; fi
 }
 # Bug it catches (R304): an exempt file whose last line had no newline got the next name glued on ('keep.txtbig.txt').
 t_setupsizenl() {

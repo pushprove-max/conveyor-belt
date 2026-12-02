@@ -283,7 +283,10 @@ TESTRUN sec<TAB><file><TAB><clock seconds><TAB><CPU seconds>
 -- ok <file>
 ```
 
-It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. The card's
+It prints `-- FAIL <file>` in place of `-- ok <file>` when the file fails. Then it reads the next path. Conveyor reads
+the first `-- ok <file>` or `-- FAIL <file>` line after `== <file>` as the result of that file. If a line of the
+file's own output can look like one of these lines, put a character before it. The two workers below put a space
+before each line of output that starts with `-- ok `, `-- FAIL ` or `-- timeout `. The card's
 output shows each file as a run of one file shows it. A file that runs past its time limit (its `# timeout:` line)
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the

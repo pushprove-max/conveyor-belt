@@ -250,6 +250,20 @@ t_repeatnochange() {
     && ! jq -r .body "$STUB/filed" | grep -qE -- '- c20261101T000000-x-[1-6] ' \
     || fail "three no-change blocks with no reply did not file one issue that names them alone, after six with a reply: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
 }
+# In t_repeatnochange a main-red block is the third, so it is the one that files. Bug it catches: a repeatfile() that
+# passed no regular no-change block with no reply, while repeatcount() still counted them, filed there, but three
+# cards that each stopped so filed nothing. Here the third block is such a card's.
+t_repeatnochangeplain() {
+  setup '[]'
+  local i
+  echo OPEN > "$STUB/state"; rporigin
+  mkdir -p "$T/$CASE/cards"
+  for i in 7 8 9; do : > "$T/$CASE/cards/c20261101T000000-x-$i.out"; done
+  engine_once 'for i in 7 8 9; do nochange "c20261101T000000-x-$i" "$i" "$CARDS/c20261101T000000-x-$i" brief || exit 1; wait; done' > "$T/$CASE/block.out" 2>&1 \
+    || fail "nochange() on cards 7 to 9, all with no reply: $(cat "$T/$CASE/block.out")"
+  [ "$(rpfiled)" = 1 ] && jq -r .title "$STUB/filed" | grep -qF '(3 cards in 30 days)' && jq -r .body "$STUB/filed" | grep -qF -- '- c20261101T000000-x-9 (issue #9)' \
+    || fail "three no-change blocks with no reply, none a main-red one, did not file one issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
+}
 
 # With REPEAT_OPEN (3) repeat issues open, a fourth signature that reaches the count files nothing; once one of them is
 # closed, its next block files. Bug it catches: repeat issues piled up with no cap.
