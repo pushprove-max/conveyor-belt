@@ -70,6 +70,34 @@ t_relnext() {
   git -C "$R" tag v1.9.0 && git -C "$R" tag v1.10.0 && git -C "$R" tag v2.0.0-rc1
   [ "$(relmain)" = '["v1.10.0","1.11.0",false,true]' ] || fail "with tags v1.9.0, v1.10.0 and v2.0.0-rc1, not v1.10.0 and its next minor: $(relmain)"
 }
+# Bug it catches: each snapshot ran git log, git rev-list and jq over main's commits since the tag, though main and
+# its tags had not moved. releasemain() keeps its JSON in $STATE.release under a key of main's head, the newest tag and
+# main's docs/releases/ tree: an unchanged main gives the kept JSON back (here one marked by hand, so a remade one
+# shows), and a new commit, tag or notes file, or a kept file that is not JSON, makes it again. Bug it catches too: the
+# commits listed are capped at 50 (the panel says how many older ones it leaves out) while count is all since the tag.
+# The whole snapshot reads the release through --slurpfile in t_relrecord.
+t_relcache() {
+  local f n
+  setup '[]'
+  relmain() { relcall releasemain | jq -c "${1:-[.tag, .count, (.commits | length), .marked]}"; }
+  relmark() { { sed -n 1p "$f"; sed -n 2p "$f" | jq -c '.marked = true'; } > "$f.new" && mv -f "$f.new" "$f" || fail "the kept release could not be marked"; }
+  f=$(relcall eval 'printf %s "$STATE.release"')
+  [ -n "$f" ] && [ ! -e "$f" ] || fail "the kept release is not new: $f"
+  git -C "$R" tag v1.0.0 && for n in $(seq 55); do git -C "$R" commit -q --allow-empty -m "fix: change $n" || fail "the fixture could not be made"; done
+  [ "$(relmain)" = '["v1.0.0",55,50,null]' ] || fail "55 commits since v1.0.0: not count 55 with 50 commits listed: $(relmain)"
+  [ "$(relmain '.commits[0].subject')" = '"fix: change 55"' ] || fail "the commits listed are not the newest first: $(relmain '.commits[0]')"
+  [ "$(sed -n 1p "$f")" = "$(git -C "$R" rev-parse HEAD) v1.0.0 $(git -C "$R" rev-parse refs/tags/v1.0.0) " ] || fail "the key is not main's head and the tag (no docs/releases/): $(sed -n 1p "$f")"
+  relmark
+  [ "$(relmain .marked)" = true ] || fail "an unchanged main did not give the kept release back: $(relmain)"
+  git -C "$R" commit -q --allow-empty -m 'fix: one more' || fail "the fixture could not be made"
+  [ "$(relmain)" = '["v1.0.0",56,50,null]' ] || fail "a new commit on main did not make the release again: $(relmain)"
+  relmark; git -C "$R" tag v1.1.0
+  [ "$(relmain)" = '["v1.1.0",0,0,null]' ] || fail "a new v* tag did not make the release again: $(relmain)"
+  relmark; mkdir -p "$R/docs/releases" && printf '# 1.2.0\n' > "$R/docs/releases/1.2.0.md" && git -C "$R" add docs/releases && git -C "$R" commit -q -m 'docs: notes' || fail "the fixture could not be made"
+  [ "$(relmain '[.next, .notes, .marked]')" = '["1.2.0",true,null]' ] || fail "new notes on main did not make the release again: $(relmain '[.next, .notes, .marked]')"
+  printf '%s\n%s\n' "$(sed -n 1p "$f")" 'not json' > "$f"
+  [ "$(relmain '[.next, .count]')" = '["1.2.0",1]' ] || fail "a kept release that is not JSON was given back: $(relmain '[.next, .count]')"
+}
 # Bug it catches (E6): while a large failed suite's cases ran alone, suites() passed the suite's progress and the record
 # read again as one jq argument each; past Linux's 128 KiB limit of one argument jq did not start, and the Release
 # panel lost the run. Here 2,000 failed cases of 105 bytes are in both, with the release lock held as a running run holds it.
