@@ -552,7 +552,12 @@ is.
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows **closed: left over**, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
-- Health has two tabs. **Status** shows the checks above and **Work now**. **Machine tuning** shows the settings of a
+- Health has three tabs. **Status** shows the checks above and **Work now**. **Performance** shows six tiles of the
+  Conveyor machine, each with a small line chart: **CPU & forks/s**, **Memory & /tmp** (or **Memory & Swap**),
+  **Disk I/O**, **AI Provider Speed**, **Cache & Context**, and **Hooks & Test Slots**. Pick **Live (5m)**, **1 hour**,
+  **24 hours** or **7 days**. **Live (5m)** reads the machine again every few seconds, but only while the tab is open
+  and the panel and the page are in view. **Pause** stops these reads, and **Resume** starts them again. The Board
+  reads the other time ranges one time, when you pick one. **Machine tuning** shows the settings of a
   machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
   when you open the tab, when you first pick a machine, and when you click **Check again**. When the host file names a
   build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick

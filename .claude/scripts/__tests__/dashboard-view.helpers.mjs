@@ -405,6 +405,13 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       (w.tuningAsks = w.tuningAsks || []).push(url);
       return Promise.resolve((w.tuningReplies && w.tuningReplies[url]) || { ok: false, status: 404, text: () => Promise.resolve('no tuning reading') });
     }
+    // The Health panel's Performance tab (GET perf?range=…): w.perfReplies[url] is the server's answer; w.perfAsks lists
+    // the addresses asked.
+    if (/^perf(\?|$)/.test(url)) {
+      assert.equal(opt, undefined, 'the performance is read with a plain GET');
+      (w.perfAsks = w.perfAsks || []).push(url);
+      return Promise.resolve((w.perfReplies && w.perfReplies[url]) || { ok: false, status: 502, text: () => Promise.resolve('no perf reading') });
+    }
     // The Tests page's older runs of a file (GET older?repo=…&file=…): w.olderReply is the server's answer; with none,
     // a file with no older run or edit. w.olderAsks lists the addresses asked.
     if (/^older\?/.test(url)) {

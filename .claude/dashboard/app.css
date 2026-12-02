@@ -726,6 +726,17 @@ strong.text-pill { font-weight: 700; }
 .tuning-said > dd.tuning-risk-high { color: var(--warn); }
 .tuning-fine { margin: var(--sp-2) 0 0; padding-left: var(--sp-3); }
 .tuning-preview > summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+/* Health's Performance tab (parts/health-perf.js): a head of its range tabs and Pause; six tiles as the Metrics tiles
+   (.figure, .metric-tile, .spark), each with its sparkline. The colours are the theme's, so light and dark both hold. */
+.perf { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }
+.perf-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.perf-head > .metrics-tabs { margin-bottom: 0; }
+.perf-pause[aria-pressed="true"] { color: var(--warn); border-color: var(--warn); }
+/* Two classes each, so these win over .metric-tiles and .figure .num below. */
+.metric-tiles.perf-tiles { grid-template-columns: repeat(auto-fit, minmax(min(22ch, 100%), 1fr)); margin-bottom: 0; }
+.figure.perf-tile .num { font-size: var(--fs-lg); overflow-wrap: anywhere; }
+.perf-tile .tile-sub { overflow-wrap: anywhere; }
+.perf-tile .spark { margin-top: auto; }
 .detail { color: var(--muted); overflow-wrap: anywhere; }
 .meter { flex: 1 1 100%; height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .meter-fill { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 280ms var(--ease); }

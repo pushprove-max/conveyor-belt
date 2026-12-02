@@ -460,8 +460,8 @@ window.DASH_APP.panel({
       out.push(keyed(det, 'fine'));
     }
     out.push(keyed(healthWorkView(ctx), 'work'));
-    // Under the Status and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's.
-    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out));
+    // Under the Status, Performance and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's.
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out, el));
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;
@@ -469,6 +469,7 @@ window.DASH_APP.panel({
     else delete el.dataset.snapOldAt;
   },
   tick(el, ctx) {
+    window.DASH_APP.use('health-tuning', {}).wake(el); // the Performance tab's live reads, back in view
     // A Live whose stream has not been written to in time turns into its age, with no new data to say so; a row that
     // turns into a warning so leaves the rows that are fine (the panel is drawn again).
     let moved = false;
