@@ -198,7 +198,7 @@ t_testlistreadcap() {
   CAPTUNE='.test.wholeCommands = ["r0.test.sh"]' CAPOWN=o.test.sh CAPREAD=$rd capsetup 'r5.test.sh r6.test.sh' '' '' '' "${rs[@]}"
   [ "$(cat "$T/$CASE/got" 2>&1)" = "o.test.sh r6.test.sh r5.test.sh r1.test.sh r2.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[5,2]' ] \
     && jq -e '.cases == null and .reasons["r6.test.sh"] == "reader:doc.md"
-      and .why == "Of the 6 test files whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
+      and .why == "Of the 6 test files not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
     || fail "o.test.sh's t_one and doc.md changed, test.cardFiles is 4, the last passes of o.test.sh and r0 to r6.test.sh read doc.md, r0 is a suite runner, r5 failed and then r6: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh, r6, r5, r1 and r2, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 5, left 2, no cases and a note that the cap of 4 chose 4 of 6: $(head -c 600 "$T/$CASE/run.out")"
 }
 # #2202. Bug it catches: when the changed-tests command named each reader file the cap left out (alsoin() added it
@@ -209,6 +209,6 @@ t_testlistreadcapalso() {
   for f in "${rs[@]}"; do rd+=${rd:+$'\n'}$f$'\t'doc.md; done
   CAPREAD=$rd capsetup 'r5.test.sh r6.test.sh' '' $'r3.test.sh\nr4.test.sh' '' "${rs[@]}"
   [ "$(cat "$T/$CASE/got" 2>&1)" = "r6.test.sh r5.test.sh r1.test.sh r2.test.sh r3.test.sh r4.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[6,null]' ] \
-    && jq -e '.why == "the card ran 2 test files that the test command names for the change. Of the 6 test files whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
+    && jq -e '.why == "the card ran 2 test files that the test command names for the change. Of the 6 test files not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
     || fail "doc.md changed, test.cardFiles is 4, the last passes of r1 to r6.test.sh read doc.md, r5 failed and then r6, and the command names r3 and r4 in CONVEYOR_TEST_ALSO: the list is '$(cat "$T/$CASE/got" 2>&1)', want r6, r5, r1, r2, r3 and r4, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 6, no left and a note that the cap chose 4 of 6: $(head -c 600 "$T/$CASE/run.out")"
 }

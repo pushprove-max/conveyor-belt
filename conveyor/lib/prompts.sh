@@ -634,11 +634,11 @@ MAPREAD=', and <k> more of them past the cap of <max>, because <its> last pass r
 # pack's changed-tests command names <k> test files for the change that the list did not hold (cardlist.sh alsoin()); ALSOCHOSE after it when the cap of <max> (test.cardFiles) chose them from <all>: what the cap chose, never how many did not run, as a later step can run one of the rest.
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/cardlist.sh
 ALSONAMED='<k> test file<s> that the test command names for the change' ALSOCHOSE=' (the cap of <max> (test.cardFiles) chose them from <all>, those that failed most recently first)'
-# A sentence of a card's list note when the cap of test.cardFiles chose <k> of the <all> test files whose last pass read
-# a changed file (cardlist.sh readcap()): what the cap chose, never how many ran, as the note's other parts count each
-# file that ran (OWNWHOLE, MAPREAD, READLINKED, ALSONAMED; bug: the note counted the same files twice).
+# A sentence of a card's list note when the cap of test.cardFiles chose <k> of the <all> test files not on the list yet,
+# and no suite runner, whose last pass read a changed file (cardlist.sh readcap()): what the cap chose, never how many
+# ran, as the note's other parts count each file that ran (OWNWHOLE, MAPREAD, READLINKED, ALSONAMED).
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
-READCHOSE='Of the <all> test files whose last pass read a file that the change touches, the cap of test.cardFiles chose <k>, those that failed most recently first.'
+READCHOSE='Of the <all> test files not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose <k>, those that failed most recently first.'
 # The last sentence of a card's list note when the change touches <files>, files that the test map marks as read by
 # most tests (testlist.sh sharedin()): the rule that lists each test file whose last pass read a changed file does not
 # apply to them, as it would list the whole suite.
