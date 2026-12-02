@@ -180,7 +180,8 @@ t_tfrunner() {
   touch "$R/c.test.sh" "$R/w.test.sh" "$R/n.test.sh" "$R/zz.test.sh"
   git -C "$R" add cases c.test.sh w.test.sh n.test.sh zz.test.sh && git -C "$R" commit -qm tests || fail "main's test files"
   tf_runs cases/r.test.sh 2 3; tf_runs cases/q.test.sh 1; tf_runs cases/solo.test.sh 0.5; tf_runs cases/o.test.sh 0.4; tf_runs c.test.sh 2
-  printf 'TESTRUN sec\tw.test.sh\t48\t30.5\n-- FAIL w.test.sh\n' > "$T/$CASE/suite.test"
+  # #2187: the runner's own clock-only line after the CPU line keeps w.test.sh's 30.5 CPU s (it erased them).
+  printf 'TESTRUN sec\tw.test.sh\t48\t30.5\nTESTRUN sec\tw.test.sh\t48\n-- FAIL w.test.sh\n' > "$T/$CASE/suite.test"
   CONVEYOR_NOW=1794700800 tf_as full-test suiterec "$T/$CASE/suite" full 0123abcd || fail "suiterec failed"
   { jq -cn '{card: "c-f1", issue: 2, step: "test", time: "2026-11-11T12:00:00Z", result: "fail", failures: {of: 1, files: [{file: "run.test.sh", cases: [{name: "rone", line: 3}, {name: "rthree", line: 4}]}], timeout: null},
       verdicts: [{case: "run.test.sh: rone", verdict: "card"}, {case: "run.test.sh: rthree", verdict: "main"}], tail: ("x" * 1600 + "END")}'

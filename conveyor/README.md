@@ -1360,7 +1360,8 @@ the file. Its CPU seconds (user plus system, of the file's process tree) stay th
 A runner times each test file it runs, from its start to its end, and measures its CPU seconds, and says so in its
 log as the file ends: `TESTRUN sec<TAB><file><TAB><seconds><TAB><CPU seconds>` (the last line of a file counts; a
 run again, and a run after a fix session that keeps what passed, keep the times the runs before them took of the
-files they do not run). A line with no CPU seconds is recorded with its clock seconds only. The card's test line
+files they do not run). A line with no CPU seconds is recorded with its clock seconds only, but it keeps the CPU
+seconds that an earlier line of the same run gave the file. The card's test line
 holds each test file its change adds or modifies with both times (`timed`). The test
 line also holds the clock seconds of each file it timed (`clocks`, `{file: sec}`). A run after a fix session lists
 the files it kept as passed and did not run (`carried`): their times are from an earlier run, and the test judge
