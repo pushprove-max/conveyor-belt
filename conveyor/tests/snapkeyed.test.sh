@@ -35,7 +35,7 @@ snapkeyed_fx() {
     l("p1"; 0; "12:00"; "push"; "fail"; {})' > "$ST/cards.jsonl"
   # The snapshot reads the case's own test-slot pool, so the case can hold one of its slots (t_snapkeyedsame).
   mkdir -p "$T/$CASE/pool" && : >> "$T/$CASE/pool/1" || fail "the case's test-slot pool $T/$CASE/pool cannot be made"
-  snapkeyed_snap() { (unset CONVEYOR_TEST_SLOT; CONVEYOR_TEST_POOL=2:$T/$CASE/pool CONVEYOR_NOW=$(date -u -d 2026-03-02T12:30:00Z +%s) loop snapshot --fresh); }
+  snapkeyed_snap() { (unset CONVEYOR_TEST_SLOT; CONVEYOR_TEST_POOL=${1:-2}:$T/$CASE/pool CONVEYOR_NOW=$(date -u -d 2026-03-02T12:30:00Z +%s) loop snapshot --fresh); }
   out=$(snapkeyed_snap) || fail "snapshot of the fixed record exited non-zero"
 }
 
@@ -62,8 +62,10 @@ snapkeyed_norm() {
 # picks and the costly cards beside c2, its dollars counted twice; issue 6 ($taken in health()) would wait for the
 # owner's yes, and issue 9 ($taken in upnext.jq) would be listed to pick again. One that finds a key it should not
 # leaves out c2 or issues 7 and 8. Also (#1934 review): the sha256 must not change when another run holds a test slot
-# or the machine has other cores; the case takes the snapshot again while it holds slot 1 of the pool and it must
-# give the same sha256.
+# or the machine has other cores; the case takes the snapshot again while it holds slot 1 of a pool of one slot (the
+# first was of two: on a machine of two or more cores its pool size differs too) and it must give the same sha256.
+# Bug the pool of one catches: a sha that kept the pool's size (testSlots.of, health.cores.slots) passed while both
+# snapshots had a pool of two.
 t_snapkeyedsame() {
   local got sum held fd
   snapkeyed_fx
@@ -72,7 +74,9 @@ t_snapkeyedsame() {
   [ "$sum" = 56cd8c36a4e298ad04c548efd3bb4fd2b9a8145979f7f680fbe7f4e3311f3c51 ] \
     || fail "snapshot --fresh of the fixed record (snapkeyed_fx) differs from the one the whole-list scans made (sha256 $sum, not 56cd8c36…): $(jq -c . <<<"$got")"
   exec {fd}<"$T/$CASE/pool/1" && flock -n "$fd" || fail "the case cannot hold slot 1 of its pool $T/$CASE/pool"
-  held=$(snapkeyed_snap); exec {fd}<&-
+  held=$(snapkeyed_snap 1); exec {fd}<&-
+  [ "$(jq -c '[.testSlots, .health.cores.slots]' <<<"$held")" = '[{"used":1,"of":1},1]' ] \
+    || fail "the snapshot with slot 1 held of a pool of one does not show that slot and pool: $(jq -c '[.testSlots, .health.cores]' <<<"$held")"
   [ "$(jq -c '[.testSlots.used, .health.cores.slots > 0]' <<<"$out")$(jq -c '[.testSlots.used]' <<<"$held")" = '[0,true][1]' ] \
     || fail "the snapshot does not count slot 1 of the case's pool as held only while the case holds it: $(jq -c .testSlots <<<"$out") then $(jq -c .testSlots <<<"$held")"
   [ "$(snapkeyed_norm <<<"$held" | p_sha256)" = "$sum" ] \

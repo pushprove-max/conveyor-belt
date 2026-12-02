@@ -42,11 +42,13 @@ t_prmergedlater() {
   ps_twoprs
   f=$(la_rec eval 'echo "$LANDPR"')
   la_prset 8 CLOSED 2026-01-03T00:00:00Z
-  out=$(loop health | jq -c '[.landingMerged, .landingPr]')
+  # Each health at its own clock (CONVEYOR_NOW), an hour apart: in the same second, a sync that reset the closing time
+  # to its own clock still matched. Bug it catches: every sync wrote its own time as the closing time.
+  out=$(CONVEYOR_NOW=1767430800 loop health | jq -c '[.landingMerged, .landingPr]')
   [ "$out" = '[null,null]' ] || fail "with #8 closed and no merge yet, health names a pull request: $out"
-  c=$(jq -r '.closed // empty' "$f"); [ -n "$c" ] || fail "with #8 closed and no merge yet, health did not record #8 closed: $(cat "$f")"
-  loop health > /dev/null
-  [ "$(jq -c '[.number, .closed, .merged]' "$f")" = "[8,\"$c\",null]" ] || fail "a second health with #8 still closed unmerged did not keep #8 closed at $c: $(cat "$f")"
+  c=$(jq -r '.closed // empty' "$f"); [ "$c" = 2026-01-03T09:00:00Z ] || fail "with #8 closed and no merge yet, health at 2026-01-03T09:00:00Z did not record #8 closed then: $(cat "$f")"
+  CONVEYOR_NOW=1767434400 loop health > /dev/null
+  [ "$(jq -c '[.number, .closed, .merged]' "$f")" = "[8,\"$c\",null]" ] || fail "a second health an hour later with #8 still closed unmerged did not keep #8 closed at $c: $(cat "$f")"
   la_prset 7 MERGED 2026-01-04T00:00:00Z
   out=$(loop health | jq -c '[.landingMerged.number, .landingMerged.merged, .landingMerged.issues]')
   [ "$out" = '[7,"2026-01-04T00:00:00Z",[1,2]]' ] \
@@ -181,4 +183,10 @@ t_prlistrest() {
   grep -qxF 'api repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&base=main&state=open&per_page=100' "$STUB/pr-calls" \
     || fail "landingprs did not ask REST's pulls?head= for the open pull requests from conveyor/landing: $(cat "$STUB/pr-calls")"
   ! grep -q '^pr list' "$STUB/pr-calls" || fail "landingprs still calls gh pr list: $(cat "$STUB/pr-calls")"
+  # Bug it catches: the pack's default branch went into the REST query as it is, so a branch named release#next cut
+  # the query off at # (no state, no per_page). It is escaped (%23).
+  rm -f "$STUB/pr-calls"; tune '.defaultBranch = "release#next"'
+  out=$(la_eng landingprs) || fail "landingprs with the default branch release#next failed: $out"
+  grep -qxF 'api repos/{owner}/{repo}/pulls?head={owner}:conveyor/landing&base=release%23next&state=open&per_page=100' "$STUB/pr-calls" \
+    || fail "landingprs with the default branch release#next did not escape it in REST's pulls?head= query: $(cat "$STUB/pr-calls")"
 }

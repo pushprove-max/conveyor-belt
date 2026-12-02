@@ -175,6 +175,11 @@ t_pricesjudge() {
   jq -e '.landed[0].metrics | [([.timeline[] | [.step, .usd]]), .usd, .unpriced]
     == [[["build", 1], ["judge", 3], ["review", 1], ["fix", 1], ["review", 1]], 7, 0]' <<<"$out" > /dev/null \
     || fail "the judge with a call is not priced as a step of the card, or the one with none is a step: $(jq -c '.landed[0].metrics | {timeline, usd, unpriced}' <<<"$out")"
+  # Bug it catches: the snapshot dropped the judge's tokens from the card, or left claude-new-9 out of the week's
+  # per-landed-card totals by model, and the dollars above still matched.
+  jq -e '[.landed[0].metrics.tokens, .metrics.week.perLanded.byModel["claude-new-9"]]
+    == [1000000, {usd: 3, leftOut: 0, estimate: 0, tokens: 1000000, tokensLeftOut: 0, steps: ["judge"]}]' <<<"$out" > /dev/null \
+    || fail "the judge's tokens or its model's per-landed totals are not in the snapshot: $(jq -c '[.landed[0].metrics.tokens, .metrics.week.perLanded]' <<<"$out")"
 }
 
 # `prices missing` prints the models with no price as serve's last look found them (noprice.json's missing, noprice(),
