@@ -75,17 +75,35 @@ t_mainredfitreplaced() {
 # here), and moves main only once the close asks for the lock (flock, called by locked()): a check of main made before
 # the lock reads the old commit and closes the card. The card is blocked, its reason saying main moved.
 t_mainredfitmoved() {
-  fitprep $'c.test\none' cfix
-  mkfifo "$STUB/held" "$STUB/go" || fail "the landing's FIFOs could not be made"
-  fitsettle cfix 0 'eval "real$(declare -f redproof)"
-    flock() { [ -n "${LANDER:-}" ] || [ ! -e "$STUB/landing" ] || { rm -f "$STUB/landing"; echo go > "$STUB/go"; }; command flock "$@"; }
-    redproof() { local rc=0; realredproof "$@" || rc=$?
-      ( LANDER=1 locked bash -c '"'"'echo held > "$1"; read -r g < "$2"; echo c.test > ok.txt && git add ok.txt && git commit -qm "a landing breaks a.test: one" || echo NOLAND'"'"' _ "$STUB/held" "$STUB/go" ) &
-      read -r h < "$STUB/held"; : > "$STUB/landing"; return $rc; }'
+  fitmoved
   [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') == *'Its cases ran on main before it moved: `a.test: one`, `c.test` pass on main'"'"'s code at '*'The card was not closed: main moved from '*' while its cases ran'* ]] \
     && [[ $(st 'select(.card == "cfix" and .step == "blocked") | .reason') != *'no longer red'* ]] \
     && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] && [[ $out != *NOLAND* ]] && [ ! -e "$STUB/landing" ] \
     || fail "settle() of fix card cfix (both cases passed on main, then a landing that held the records' lock moved main before the close) closed it, blocked it without saying main moved, or said main is no longer red: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
+}
+# t_mainredfitmoved's fixture and settle(): after the real redproof(), <join code> runs (when given), then a stand-in
+# landing takes the records' lock and moves main once the close asks for that lock.
+fitmoved() { # [<join code>]
+  fitprep $'c.test\none' cfix
+  mkfifo "$STUB/held" "$STUB/go" || fail "the landing's FIFOs could not be made"
+  fitsettle cfix 0 'eval "real$(declare -f redproof)"
+    flock() { [ -n "${LANDER:-}" ] || [ ! -e "$STUB/landing" ] || { rm -f "$STUB/landing"; echo go > "$STUB/go"; }; command flock "$@"; }
+    redproof() { local rc=0; realredproof "$@" || rc=$?; '"${1:-}"'
+      ( LANDER=1 locked bash -c '"'"'echo held > "$1"; read -r g < "$2"; echo c.test > ok.txt && git add ok.txt && git commit -qm "a landing breaks a.test: one" || echo NOLAND'"'"' _ "$STUB/held" "$STUB/go" ) &
+      read -r h < "$STUB/held"; : > "$STUB/landing"; return $rc; }'
+}
+
+# Bug it catches: main moved while the cases ran and a case joined the card's entry too (mainred() adds the case a
+# landing breaks), and the blocked reason said main is no longer red under the text of main as it is now: redclosed()
+# named the joined case before it checked main, so its reason did not start with the moved text. The stand-in for
+# mainred() adds d.test to the entry after redproof()'s runs. The card is blocked, its reason saying main moved and
+# naming d.test, never that main is no longer red.
+t_mainredfitmovedjoin() {
+  fitmoved 'jq -c '"'"'.reds[0].cases += [{case: "d.test", file: "d.test"}]'"'"' "$MAINRED" > "$MAINRED.new" && mv "$MAINRED.new" "$MAINRED";'
+  local r; r=$(st 'select(.card == "cfix" and .step == "blocked") | .reason')
+  [[ $r == *'Its cases ran on main before it moved: `a.test: one`, `c.test` pass on main'"'"'s code at '*'The card was not closed: main moved from '*'`d.test`'* ]] \
+    && [[ $r != *'no longer red'* ]] && [ -z "$(st 'select(.card == "cfix" and .step == "closed")')" ] && [[ $out != *NOLAND* ]] \
+    || fail "settle() of fix card cfix (both cases passed on main, then d.test joined its entry and a landing moved main before the close) closed it, blocked it without saying main moved and naming d.test, or said main is no longer red: $out: $(st '"\(.step) \(.reason)"' | tr '\n' ,)"
 }
 
 # Bug it catches: a card with a GitHub issue went to the main-red check (it is not a main-red fix card) and closed, or
