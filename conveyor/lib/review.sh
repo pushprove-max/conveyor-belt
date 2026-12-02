@@ -203,8 +203,8 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 # The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
 # the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
-# itself), opened once and read from that open file, which must be where its path resolves, in the worktree. Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none.
-noshell() { # <worktree> <brief> <instructions> [<shell>]
+# itself), opened once and read from that open file, which must be where its path resolves, in the worktree. Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
+noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   local p a='' fd=''
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
   p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
@@ -212,8 +212,8 @@ noshell() { # <worktree> <brief> <instructions> [<shell>]
     || { echo "the port's difference could not be written for the review"; return 1; }
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
-    || { echo "the fix rounds could not be written for the review"; return 1; }
-  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; } \
+    || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
+  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events

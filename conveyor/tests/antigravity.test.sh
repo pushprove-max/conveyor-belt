@@ -31,6 +31,8 @@ printf '%s\n' "$@" > "$STUB/agy-args"; pwd > "$STUB/agy-dir"; cat > "$STUB/agy-i
 EOF
   chmod +x "$STUB/agy"
 }
+# The settings agy is given (AGYSETTINGS, lib/agy.sh), written out so a change to them fails here.
+AGYSET='{"artifactReviewPolicy":"always-proceed","notifications":false,"showTips":false,"showFeedbackSurvey":false,"historySize":0}'
 
 # Bugs: antigravity cannot be set as the builder, or is set with an effort agy does not take, or is not offered in
 # each seat's picker on the Board; `conveyor.sh clis` does not list it, or its models (`agy models`), with agy installed; an agy build runs
@@ -74,8 +76,9 @@ EOF
   # loop: only a card run shows the seat set by `control model` reaching builder(), the guards' hooks file written before agy starts, the Done-when check reading agy's reply and the step's line written from agy's output
   out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   c=$(st 'select(.step == "picked") | .card'); wt=$T/$CASE/cards/$c
-  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --mode auto --print-timeout 900s --model gem-1 --effort high" ] \
-    && [ "$(cat "$STUB/agy-dir")" = "$wt" ] || fail "agy was not run headless on the model and effort in the worktree with the step's time limit: $(cat "$STUB/agy-args" "$STUB/agy-dir")"
+  # Bug guarded: --mode auto, which fails on a host with no sandbox, in place of agy's prompts off and settings that ask nothing.
+  [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 900s --model gem-1 --effort high --dangerously-skip-permissions" ] \
+    && [ "$(cat "$STUB/agy-dir")" = "$wt" ] || fail "agy was not run headless, with slash commands and permission prompts off, on the model and effort in the worktree with the step's time limit: $(cat "$STUB/agy-args" "$STUB/agy-dir")"
   p=$(jq -sr 'select(length == 1 and .[0].event == "user") | .[0].message.content' "$STUB/agy-in")
   head -n 1 <<<"$p" | grep -qF "Conveyor card $c." && grep -qF 'body of 7' <<<"$p" || fail "agy was not given the card's prompt as one stream-JSON message on stdin: $(head -c 300 "$STUB/agy-in")"
   # The model is the one agy's init names (gem-1-0427), not the seat's (gem-1).
@@ -191,9 +194,10 @@ t_agystartcheck() {
 # review's finding and NO-GO, the judge's decline: the finding then still costs a fix round); what the judge used is
 # not on the review's line. judging() and judgeone() (judge.test.sh) run review() and judged() as a card does.
 t_agyreview() {
-  local out wt g
+  local out wt g a p
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
   judging "[$(issue 7 2026-01-01)]"; agystub; wt=$T/$CASE/cards/c7
+  echo 'agents rule seven' > "$R/AGENTS.md"; git -C "$R" add AGENTS.md; git -C "$R" commit -qm agents
   tune '.models.allowed.antigravity = ["gem-1", "gem-2"]'
   out=$(loop control card 7 reviewer gem-1 turbo 2>&1); [ $? = 2 ] && grep -qF 'antigravity takes no effort turbo (it takes low, medium, high, xhigh, max)' <<<"$out" \
     || fail "control card 7 reviewer gem-1 turbo: the card's reviewer was given an effort agy does not take: $out"
@@ -212,6 +216,7 @@ if [[ $p == 'You are the judge of a code review.'* ]]; then printf '%s\n' "$p" >
   jq -cn --arg d "$PWD" '{conversationId: "c2", workspacePaths: [$d], toolCall: {name: "write_to_file", args: {TargetFile: "a.txt", CodeContent: "x"}}}' \
     | { [ -z "$cmd" ] || bash -c "$cmd"; } > "$STUB/agy-judge-guard" 2>/dev/null
 else
+  cp "$STUB/agy-in" "$STUB/agy-review-in"
   cmd=$(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' .agents/hooks.json)
   for c in "[\"view_file\", {\"AbsolutePath\": \"$PWD.rv/staged.diff\"}]" '["grep_search", {"Query": "two", "SearchPath": "."}]' '["view_file", {"AbsolutePath": "/etc/hostname"}]' \
     '["write_to_file", {"TargetFile": "a.txt", "CodeContent": "x"}]' '["run_command", {"CommandLine": "cat a.txt"}]'; do
@@ -229,9 +234,32 @@ EOF
   judgeone 7 -
   [ ! -e "$STUB/judges" ] && [ ! -e "$STUB/asked" ] || fail "the review or the judge on antigravity ran on Claude or Codex: $(cat "$STUB/judges" "$STUB/asked" 2>&1)"
   [ "$(wc -l < "$STUB/agy-calls")" = 2 ] && [ "$(sort -u "$STUB/agy-dirs")" = "$wt" ] \
-    && sed -n 1p "$STUB/agy-calls" | grep -qx -- '-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --mode auto --print-timeout [0-9]*s --model gem-1 --effort high' \
-    && sed -n 2p "$STUB/agy-calls" | grep -qx -- '-p .* --print-timeout [0-9]*s --model gem-2' \
-    || fail "the review (gem-1 high) and the judge (gem-2, no effort) did not run agy headless in the worktree: $(cat "$STUB/agy-calls" "$STUB/agy-dirs")"
+    || fail "the review and the judge did not both run agy in the worktree: $(cat "$STUB/agy-calls" "$STUB/agy-dirs")"
+  # Bug guarded: --mode auto in place of agy's slash commands off and settings that ask nothing, and a review or judge
+  # whose staged change in <worktree>.rv was not among agy's folders (no --add-dir). Each line its time limit cut out.
+  a="-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout Ns --model"
+  [ "$(sed 's/--print-timeout [0-9]*s/--print-timeout Ns/' "$STUB/agy-calls")" = "$a gem-1 --effort high --add-dir $wt.rv"$'\n'"$a gem-2 --add-dir $wt.rv" ] \
+    || fail "the review (gem-1 high) and the judge (gem-2, no effort) did not run agy headless with slash commands off, its settings and --add-dir $wt.rv: $(cat "$STUB/agy-calls")"
+  # Bug guarded: the agy review was given AGENTS.md in its prompt too, though agy reads the worktree's by itself.
+  p=$(jq -r .message.content "$STUB/agy-review-in")
+  grep -qF "$wt.rv/staged.diff" <<<"$p" && ! grep -qF 'agents rule seven' <<<"$p" && ! grep -qx '# AGENTS.md' <<<"$p" \
+    || fail "the agy review's prompt, with AGENTS.md (agents rule seven) in the worktree, named no staged change or held AGENTS.md again: $p"
+  # The Claude and OpenCode reviews' prompt (noshell with no flag) still holds AGENTS.md; a flag noshell does not know is refused.
+  # shellcheck disable=SC2034 # TRYFOLD (lib/session.sh's) is read by the sourced lib/review.sh
+  p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$wt" "the brief" "the instructions")
+  grep -qx '# AGENTS.md' <<<"$p" && grep -qx 'agents rule seven' <<<"$p" \
+    || fail "noshell $wt (no flag), with AGENTS.md (agents rule seven) in the worktree, did not give AGENTS.md: $p"
+  # shellcheck disable=SC2034 # TRYFOLD, as above
+  ! p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$wt" "the brief" "the instructions" "" noagent) \
+    && grep -qF 'noshell: unknown flag noagent' <<<"$p" || fail "noshell $wt with the unknown flag noagent was not refused: $p"
+  # Bug guarded: noagents skipped the check of AGENTS.md too, so an agy review started on one linked out of the
+  # worktree, whose host file agy then reads as its instructions.
+  echo 'host secret' > "$T/$CASE/outside"; ln -sfn "$T/$CASE/outside" "$wt/AGENTS.md"
+  # shellcheck disable=SC2034 # TRYFOLD, as above
+  ! p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$wt" "the brief" "the instructions" "" noagents) \
+    && grep -qF "outside out of the worktree" <<<"$p" && ! grep -qF 'host secret' <<<"$p" \
+    || fail "noshell $wt noagents, with AGENTS.md -> $T/$CASE/outside, was not refused: $p"
+  rm -f "$wt/AGENTS.md"; echo 'agents rule seven' > "$wt/AGENTS.md"
   # The guard, call by call: the call, then the hook's answer (auto_approve: allowed).
   g=$(cat "$STUB/agy-guard")
   grep -qxF "[\"view_file\", {\"AbsolutePath\": \"$wt.rv/staged.diff\"}]	{\"decision\":\"auto_approve\"}" <<<"$g" \
