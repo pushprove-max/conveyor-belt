@@ -71,7 +71,8 @@
 # and #106, review proof inputs, when a clause with its own subject before the verb cuts it out; #105, a review's proof
 # input, fails when the join takes a main verb after the clause's verb as part of the clause); an `unless` or `while`
 # part ends a denial, so the risk it names counts (#88 and #89, review proof inputs, fail when an `unless` or a `while`
-# carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial); a
+# carries the denial), but not after `even` (#79, a review's proof input, fails when `even while` ends the denial) unless that part names
+# the risk as a harm (#129, #130 and #132, review proof inputs, fail when it carries; #131 when a check is a harm); a
 # `because` part followed by a `but because` with no main clause after it is the reason the sentence denies (#80, a review's
 # proof input, fails when the denial stops at the first `because`), but a `but because` that starts a clause of its own
 # does not deny it (#90, a review's proof input, fails when the main clause is not read); a `Benefit approved:` line put first in the
@@ -256,6 +257,13 @@ benefitlinecases() {
     126 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes, but because the timer expires.'
     127 free $'Stop the retry.\n\nNo live case known. This fix does not retry failed writes because retrying can cause data loss but because the timer is shared, it leaves the schedule alone.'
     128 held $'Speed up the cache.\n\nNo live case known. This job does not run because a security check passes but because the timer is shared, the job waits.'
+    # Bug (review proof inputs): `even while` carried the denial into a part that names the risk as a harm, so the
+    # risk the fix guards against was dropped: by a cause verb (129), with the harm verb after the risk (130) or after
+    # a phrase that says when it occurs (132); a part that only names a security check (131) still keeps the denial.
+    129 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while concurrent writes can cause data loss. This fix adds the lock.'
+    130 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss can occur. This fix adds the lock.'
+    131 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache even while security is being checked.'
+    132 free $'Lock the cache.\n\nNo live case known. The old worker does not lock the cache even while data loss during concurrent writes is possible. This fix adds the lock.'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the

@@ -146,7 +146,11 @@ cause data loss.`, `The new worker won't because retrying can cause data loss.` 
 backup unless the primary copy is at risk of data loss.` name a risk. The denial does not stop in four cases. A `not`
 or `never` right before such a word, with no verb just before it, denies the reason itself: `This change renames the
 option not because security is at risk but because the name is misleading.` An `even` right before `while` keeps the
-denial: `This change does not touch the cache even while security checks run.` names no risk. A `because` part that a
+denial: `This change does not touch the cache even while security checks run.` names no risk. It does not when the
+`while` part names the risk as a harm: something causes, leads to or results in the risk, or the risk occurs,
+happens, recurs, arises, persists, exists or is possible or likely. So `The old worker does not lock the cache even
+while data loss during concurrent writes is possible.` names one, and `This change does not touch the cache even
+while security is being checked.` does not. A `because` part that a
 `but because` follows is the reason that the sentence denies, with or without commas: `This job does not run because a
 security check passes, but because the timer expires, as designed.` names no risk. The `but because` starts a new claim
 only when a clause with its own subject follows its reason: a comma and `it`, `they`, `we`, `he`, `she`, `I` or `you`,
