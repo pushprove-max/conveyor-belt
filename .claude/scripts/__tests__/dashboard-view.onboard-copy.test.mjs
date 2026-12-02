@@ -140,7 +140,9 @@ test('Setup: Copy from a project: a click in a copied row keeps its other values
   deliver(w, snap('buildhost', { suiteMachine: { kind: 'devbox' } }));
   copy(w);
   await settle();
-  w.posts.splice(0);
+  // Kept, not dropped: a check sent when Copy from a project changes, or by the click below, is a check before the
+  // owner confirmed the machine too (the bug was that both were dropped, so such a check went unseen).
+  const atCopy = w.posts.splice(0).map((p) => p.body);
   const click = await sent(w, () => act(box(w), 'rule-P3').click());
   const build = rulesArgs(click);
   assert.ok(build.includes('followups=off') && build.at(-1) === 'P3=on', `a click on P3 sends the copied Build values, then P3 on: ${JSON.stringify(click)}`);
@@ -148,7 +150,7 @@ test('Setup: Copy from a project: a click in a copied row keeps its other values
   const sends = await walk(w, 'Automation & Foreman');
   await settle();
   // The Rules panel below the setup checks the machine once it is saved: only the sends before that count here.
-  const all = Object.values(sends).flat().concat(w.posts.map((p) => p.body)), saved = all.findIndex((p) => p.action === 'suite-machine');
+  const all = atCopy.concat(click, Object.values(sends).flat(), w.posts.map((p) => p.body)), saved = all.findIndex((p) => p.action === 'suite-machine');
   assert.ok(saved >= 0, `Release suite runs on is confirmed: ${JSON.stringify(all)}`);
   assert.deepEqual(args(all.slice(0, saved), 'suite-machine-check'), [], 'the copied Devbox is shown with no check until Release suite runs on is confirmed');
   assert.deepEqual(args(sends['Testing & checks'], 'suite-machine'), [['devbox']], 'Next on Testing & checks confirms the copied Devbox');

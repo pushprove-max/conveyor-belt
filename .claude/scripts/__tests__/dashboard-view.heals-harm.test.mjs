@@ -36,6 +36,8 @@ test('Self-heals harm entries: a Real bugs chip after All counts and filters the
   assert.deepEqual(chips.slice(0, 2).map((c) => [c.dataset.kind, c.textContent]), [['all', 'All 5'], ['harm', 'Real bugs 2']], 'Real bugs N comes right after All');
   // jsdom draws no layout, so the dot's tone can only be read from the rule of app.css that colours it.
   assert.match(rule('.sh-k-harm .sh-dot'), /background: var\(--bad\)/, 'the chip\'s dot is in the page\'s red tone');
+  // Bug it catches too: the rule was read alone, so a Real bugs chip drawn without sh-k-harm or its dot still passed.
+  assert.ok(chips[1].querySelector('.sh-dot')?.matches('.sh-k-harm .sh-dot'), `the Real bugs chip's dot is one the red rule colours: ${chips[1].outerHTML}`);
   assert.deepEqual(rowIds(w).map((id) => [id, qa(w, `.sh-row[data-key$="${id}"] .sh-row-meta .sh-kind`)[0].textContent]),
     [['a1', 'Runs again'], ['h1', 'Real bug'], ['h2', 'Real bug'], ['n1', 'Waits longer'], ['x1', 'kind not read']],
     'each harm pill reads Real bug whatever its heal; a self-heals pill and the entry with no effect field read their heal, else not read');

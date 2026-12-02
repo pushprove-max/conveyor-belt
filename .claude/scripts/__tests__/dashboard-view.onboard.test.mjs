@@ -316,6 +316,8 @@ test('Setup: a record with rules.flakyheld asks Flaky-test issues start held, it
   assert.ok(shown(w), 'Review opens the setup on the rule not yet confirmed');
   assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-step'), (s) => s.textContent), ['1. Queue & intake']);
   assert.deepEqual(asked(w), ['flakyheld']);
+  // Bug it catches too: the row showed On while its default button sent Off, so the owner confirmed a value not shown.
+  assert.deepEqual([pressed(w, 'noissue-flaky-on'), pressed(w, 'noissue-flaky-off')], ['false', 'true'], 'before a choice, the switch shows Off');
   assert.deepEqual(await sent(w, () => act(box(w), 'onboard-default-flakyheld').click()), [{ action: 'rules', args: ['flakyheld=off'], repo: 'sample' }]);
 });
 

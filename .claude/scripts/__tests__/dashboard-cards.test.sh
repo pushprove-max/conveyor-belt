@@ -1098,9 +1098,14 @@ for c in '' '12x' '-5'; do
   q '.panels.belt | .data == null and (.error | test("not with the snapshot of every record"))' "the host's clock line '$c' is no answer"
 done
 # A host clock far behind moves a snapshot after the read ended: it is not believed, and is dated when the read began.
-answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap)" "$C_URL" 0; echo 1000 > "$T/ssh-clock"; b0=$(date +%s); run
+answer "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$P_URL" 0 "$(snap '{"snapshotAt": "'"$NOWISO"'"}')" "$C_URL" 0; echo 1000 > "$T/ssh-clock"; b0=$(date +%s); run
 json | jq -e --argjson b "$b0" '(.panels.rules.data.readAt | fromdate) - $b | . >= 0 and . <= 60' >/dev/null \
   || fail "with the host's clock at 1000 and snapshotAt $NOWISO, readAt is not when the read began: $(json | jq -c .panels.rules.data.readAt)"
+# Bug it catches: the other record's readAt was checked only as null (its snapshot had no snapshotAt), and jq gives
+# null for a missing key too, so a Board part that dropped it passed, and a pin in another project fell back to the
+# page time. Here that record's snapshot says when it was made: its readAt reaches the Board, dated as the first's.
+json | jq -e --argjson b "$b0" '[.panels.board.data.others[] | (.readAt | fromdate) - $b | . >= 0 and . <= 60] == [true]' >/dev/null \
+  || fail "with snapshotAt $NOWISO in the other record's snapshot, its readAt does not reach the Board part when the read began: $(json | jq -c '[.panels.board.data.others[] | .readAt]')"
 rm -f "$T/ssh-clock"
 answer 'not json' "$P_URL" 0 "$(snap)" "$C_URL" 0
 run

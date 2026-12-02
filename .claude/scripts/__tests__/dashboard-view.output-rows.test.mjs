@@ -5,7 +5,7 @@
 // raw text to find what failed. A test step's log keeping its mono block is in dashboard-view.cards-blocked. Shared
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, panel, deliver, full, cases, outText, settle, openEvery } from './dashboard-view.helpers.mjs';
+import { boot, panel, deliver, full, withOpen, cases, outText, settle, openEvery } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const P = 'https://github.com/example/sample/issues';
@@ -96,8 +96,11 @@ test('Lanes: a blocked Fast lane landing shows its reason as one plain line, the
 const CMD_ERROR = ["the Board could not get main from GitHub: Command 'git fetch origin main' returned non-zero exit status 128.",
   "fatal: unable to access 'https://example.com/sample.git/'", 'retrying', 'retrying', 'https://example.com/help:1 gave no answer',
   'the step that ran it on the build box xx: a label of 40 characters'].join('\n');
-const withCmdError = (tab = null) => {
-  const data = full();
+// changed: the Board's held issues too, #76 held again after an edit (Show the change), each text of two lines.
+const withCmdError = (tab = null, changed = false) => {
+  const data = changed ? withOpen() : full();
+  if (changed) Object.assign(data.panels.board.data.open.held[0], { reasons: [{ kind: 'you', changed: 'someone' }],
+    changed: { by: 'someone', before: 'Split it in two.\nLand each part.', now: 'Split it in three.\nLand each part.' } });
   data.panels.health.data.update ={ checkedAt: null, head: 'abc1234', error: CMD_ERROR, moved: null };
   data.panels.lanes.data.records[0].fast.landing = { state: 'blocked', card: 'c9-123', reason: 'tests failed', tail: 'not ok 1 - pays once\nERROR: refunds' };
   const w = boot({ tab });
@@ -123,6 +126,22 @@ test('Health: a Raw error that quotes a command draws a Command part with a code
   assert.equal(outText(out), CMD_ERROR.replace('retrying\nretrying', 'retrying ×2'));
 });
 
+// Bug it catches: CMD_ERROR has several lines, so Health draws it as Show output (plain()), and the case above never
+// ran the one-line path (healthError) whose fold is "Raw error". A one-line error that quotes a command draws its
+// Command part with a code block there too.
+test('Health: a one-line error that quotes a command draws a Command part with a code block under Raw error', () => {
+  const data = full(), one = CMD_ERROR.split('\n')[0];
+  data.panels.health.data.update = { checkedAt: null, head: 'abc1234', error: one, moved: null };
+  const w = boot();
+  deliver(w, data);
+  const out = dd(w, 'Dashboard code').querySelector(':scope > details.output');
+  assert.equal(out.querySelector('summary').textContent, 'Raw error', `the fold of the one-line error ${JSON.stringify(one)}`);
+  const rows = Array.from(out.querySelectorAll('ol.output-rows > li.output-line'));
+  assert.equal(rows.length, 1, `one row for ${JSON.stringify(one)}`);
+  assert.ok(rows[0].querySelector('.finding-part[data-part="Command"] code.finding-code'), `the command of ${JSON.stringify(one)} is a code block`);
+  assert.equal(rows[0].querySelector('.finding-part[data-part="Command"] .finding-part-value').textContent, 'git fetch origin main');
+});
+
 // Bug it catches (#1884): the output's raw text was reached only by a Copy output button that behaved unlike the
 // review's Copy. It is now the last part of each output, named Copy the raw text, and acts as the review's button.
 test('an output ends with "Copy the raw text", which copies its raw text and says Copied for 2 seconds', async () => {
@@ -143,21 +162,30 @@ test('an output ends with "Copy the raw text", which copies its raw text and say
 });
 
 // Each fold of the page opened, as the owner would: a fold opened can draw more folds, so it goes on until none is closed.
+// Show the change (a held card's text at your yes beside the text now) is a button, not a fold: it is clicked too.
+const SHOW_CHANGE = '[data-act="show-change"][aria-expanded="false"]';
 const openAll = (w) => {
   for (let i = 0; i < 20; i += 1) {
-    const shut = Array.from(w.document.querySelectorAll('details:not([open])'));
-    if (!shut.length) return;
+    const shut = Array.from(w.document.querySelectorAll('details:not([open])')), change = Array.from(w.document.querySelectorAll(SHOW_CHANGE));
+    if (!shut.length && !change.length) return;
     shut.forEach((d) => { d.open = true; d.dispatchEvent(new w.Event('toggle')); });
+    change.forEach((b) => b.click());
   }
-  assert.fail(`folds still closed after 20 rounds: ${w.document.querySelectorAll('details:not([open])').length}`);
+  assert.fail(`folds still closed after 20 rounds: ${w.document.querySelectorAll(`details:not([open]), ${SHOW_CHANGE}`).length}`);
 };
 // Bug it catches (#1884 D4): outputs in Overview and Rules showed as a raw text block (pre, .output-text) the owner had to read whole.
+// Bug it catches too: the page had no issue held again after an edit and Show the change was never clicked, so a raw
+// block in either side of the change went unseen. Held #76 here was changed after the yes, its texts of two lines.
 for (const tab of ['overview', 'rules']) {
   test(`${tab}: with each panel drawn and each fold opened, no visible pre and no visible .output-text`, () => {
-    const w = withCmdError(tab);
+    const w = withCmdError(tab, true);
     openAll(w);
     const shown = Array.from(w.document.querySelectorAll('pre, .output-text')).filter((x) => !x.closest('[hidden]'));
     assert.deepEqual(shown.map((x) => `${x.tagName.toLowerCase()}.${x.className}`), [], `raw text blocks on ${tab}`);
-    if (tab === 'overview') assert.ok(w.document.querySelector('ol.output-rows'), 'its outputs are drawn, as rows');
+    if (tab === 'overview') {
+      assert.ok(w.document.querySelector('ol.output-rows'), 'its outputs are drawn, as rows');
+      assert.deepEqual(Array.from(w.document.querySelectorAll('.bcard[data-issue="76"] .rules-change-side'), (x) => x.querySelectorAll('.text-row').length), [2, 2],
+        'Show the change of held #76 is open, each side drawn as rows');
+    }
   });
 }

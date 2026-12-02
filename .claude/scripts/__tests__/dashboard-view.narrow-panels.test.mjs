@@ -53,7 +53,14 @@ test('Rules: the lanes stack one a row on a screen 720px wide or less, a kind\'s
   const elsewhere = (css.slice(0, wide.index) + css.slice(wide.index + wide[0].length))
     .match(/\.lanes-body \.lanes-tok > span:not\(\.lanes-rank\)\s*\{[^}]*\}/g) || [];
   assert.ok(elsewhere.length, 'a rule of a kind\'s name outside the wide-screen block');
-  for (const r of elsewhere) assert.doesNotMatch(r, /white-space: nowrap/, `a kind's name wraps on a phone, so no rule outside the wide-screen block sets nowrap: ${r}`);
+  // Bug it catches too: only "white-space: nowrap" with one space was refused, so "white-space:nowrap;" or
+  // "white-space: pre;" in the shared rule stopped the wrap and passed. Only the values that wrap are allowed.
+  for (const r of elsewhere) {
+    const ws = Array.from(r.matchAll(/white-space\s*:\s*([^;}]*)/g), (m) => m[1].trim());
+    assert.deepEqual(ws.filter((v) => !/^(normal|pre-wrap|pre-line|break-spaces)$/.test(v)), [],
+      `a kind's name wraps on a phone, so no rule outside the wide-screen block sets a white-space that does not wrap: ${r}`);
+    assert.doesNotMatch(r, /text-wrap(-mode)?\s*:\s*nowrap/, `a kind's name wraps on a phone, so no rule outside the wide-screen block sets text-wrap nowrap: ${r}`);
+  }
 });
 
 // Bug it guards (issue 1871): with 9 lanes on a wide screen each lane was about 200px (minmax(150px, 1fr)), so "Review
