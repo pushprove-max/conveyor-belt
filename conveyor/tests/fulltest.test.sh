@@ -560,3 +560,36 @@ t_fullbigcases() {
   [ "$(ftl '[.state, (.cases | length)]')" = '["failed",1000]' ] \
     || fail "the red run with many cases left no line with them: $(ftl '[.state, (.cases | length)]') $(tail -c 300 "$T/$CASE/run.out")"
 }
+
+# Bug caught (#2529): the full run's line did not say how long its suite gave way to the cards' test runs, so a slow
+# full run that waited for cards read as a slow suite. fullrun() names the file its suite adds its waits to
+# (CONVEYOR_TEST_YIELD: two waits here, by the suite stubbed as tests()), and its line carries the sum. The Tests page
+# did not show it either: the suite's record line (suiterec(), the Tests page's source) has the same sum. A release's
+# line (no such argument) has no yieldSec, and a value that is no whole number is null there.
+t_fullyieldsec() {
+  setup '[]'; mkdir -p "$T/$CASE"
+  ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; cd "$R" && . "$SRC/conveyor.sh" state-dir > /dev/null \
+      && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names || exit 1
+    deps() { :; }; slot_pool() { :; }; suitereuse() { return 1; }; suitekeep() { return 1; }
+    tests() { printf '2\n3\n' >> "$CONVEYOR_TEST_YIELD"; echo '-- ok a.test.sh' > "$1.test"; }
+    fullrun run "$(git rev-parse HEAD)" 'bash full' '' || exit 1
+    echo '-- ok a.test.sh' > "$T/$CASE/x.test"; suiterec "$T/$CASE/x" release abc 3 && suiterec "$T/$CASE/x" full abc 3 null \
+      && jq -c '[.how, (if has("yieldSec") then .yieldSec else "none" end)]' "$SUITERUNS" > "$T/$CASE/rec" ) > "$T/$CASE/run.out" 2>&1
+  [ "$(ftl '[.state, .yieldSec]')" = '["passed",5]' ] || fail "the run's line does not carry yieldSec 5: $(ftl .) $(tail -c 300 "$T/$CASE/run.out")"
+  [ "$(paste -sd' ' "$T/$CASE/rec" 2>&1)" = '["full",5] ["release","none"] ["full",null]' ] \
+    || fail "the suite record lines (the full run's, a release's, one given null) are not yieldSec 5, none and null: $(cat "$T/$CASE/rec" 2>&1) $(tail -c 300 "$T/$CASE/run.out")"
+}
+
+# fullyield() reads only lines of whole seconds: no file (a run that reused a green run, or a test.full that does not
+# give way) is 0 and an empty one 0; any other line makes yieldSec null and is named by its line, never summed as 0.
+t_fullyield() {
+  local d=$T/$CASE out
+  mkdir -p "$d" && . "$SRC/lib/fullyield.sh" || fail "the fixture could not be made"
+  [ "$(fullyield "$d/none")" = 0 ] || fail "no yield file did not read as 0: $(fullyield "$d/none")"
+  : > "$d/empty"; [ "$(fullyield "$d/empty")" = 0 ] || fail "an empty yield file did not read as 0: $(fullyield "$d/empty")"
+  printf '0\n7\n12\n' > "$d/three"; [ "$(fullyield "$d/three")" = 19 ] || fail "the lines 0, 7 and 12 did not sum to 19: $(fullyield "$d/three")"
+  for v in '-3' '2.5' 'x' '' '07' '1 2'; do
+    printf '4\n%s\n' "$v" > "$d/bad"; out=$(fullyield "$d/bad" 2>"$d/err")
+    [ "$out" = null ] && grep -qF "$d/bad, line 2, is \"$v\"" "$d/err" || fail "the line '$v' did not make yieldSec null, named by its line: $out $(cat "$d/err")"
+  done
+}

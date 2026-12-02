@@ -62,16 +62,17 @@ partran() { # <worktree>
 # release-prep's, commands/release-prep.sh), sha, wall (<wall seconds>, start to end, given for a run of every file; else null), files: {<file>: {result: ok or fail (its `-- ok|FAIL <file>` line;
 # null with none), sec (its last `TESTRUN sec` line's), cpu (its last such line's that gives one; null with none)}}}, read from the times its runner's own
 # report gave (<worktree>.reported, reported()), then the logs the run in <worktree> wrote (testlogs()) and its output
-# (<worktree>.test), so a runner's own line wins. A run that names no file adds no line.
+# (<worktree>.test), so a runner's own line wins. A run that names no file adds no line. Given <yield seconds> (the
+# Board's full run: fullyield()), the line has yieldSec, the seconds it waited for the cards (null: no whole number).
 SUITERUNS=${STATE%/*}/suiteruns.jsonl
-suiterec() { # <worktree> <full | release> <commit> [<wall seconds>]
+suiterec() { # <worktree> <full | release> <commit> [<wall seconds>] [<yield seconds>]
   local logs=()
   mapfile -t logs < <(testlogs "$1")
-  { [ ! -f "$1.reported" ] || cat "$1.reported"; cat "${logs[@]}" "$1.test"; } 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | jq -cRn --arg t "$(clock)" --arg h "$2" --arg s "$3" --arg w "${4:-}" '
+  { [ ! -f "$1.reported" ] || cat "$1.reported"; cat "${logs[@]}" "$1.test"; } 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | jq -cRn --arg t "$(clock)" --arg h "$2" --arg s "$3" --arg w "${4:-}" --arg y "${5-}" --arg yg "${5+set}" '
     reduce (inputs | (capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t(?<c>[0-9]+(\\.[0-9]+)?))?$")
         | {f, v: ({sec: (.s | tonumber)} + if .c then {cpu: (.c | tonumber)} else {} end)}),
       (capture("^-- (?<r>ok|FAIL) (?<f>.+)$") | select(.f | endswith(" (cached)") | not) | {f, v: {result: (if .r == "ok" then "ok" else "fail" end)}})) as $x ({}; .[$x.f] += $x.v)
-    | select(length > 0) | {time: $t, how: $h, sha: $s, wall: (($w | select(test("^[0-9]+$")) | tonumber) // null), files: map_values({result: null, sec: null, cpu: null} + .)}' >> "$SUITERUNS" 2>/dev/null
+    | select(length > 0) | {time: $t, how: $h, sha: $s, wall: (($w | select(test("^[0-9]+$")) | tonumber) // null), files: map_values({result: null, sec: null, cpu: null} + .)} | if $yg == "" then . else .yieldSec = (($y | select(test("^[0-9]+$")) | tonumber) // null) end' >> "$SUITERUNS" 2>/dev/null
 }
 # Its test line's part: {timed: <worktree>.timed} when the run timed a test file the change adds or modifies,
 # {times: <worktree>.cpus, clocks: <worktree>.clocks} when it timed any file (times is {} when each was timed by the

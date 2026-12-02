@@ -340,9 +340,10 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     fi
   fi
   # Its ask (slot_ask), held until it ends, so no mutation check of any project runs beside it; the run of a mutation
-  # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none.
+  # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none. Once it holds its slot, its
+  # ask says so (slot_served): the Board's full run, which gives way to an ask not served, starts its files again.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
-  if [ -z "$SLOT_HOME" ]; then testslot "$1"; fi; TEST_SLOTS=$((${TEST_SLOTS:-0} + SECONDS - w))
+  if [ -z "$SLOT_HOME" ]; then testslot "$1"; fi; slot_served; TEST_SLOTS=$((${TEST_SLOTS:-0} + SECONDS - w))
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi

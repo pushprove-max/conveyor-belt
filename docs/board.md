@@ -1223,7 +1223,9 @@ comments, and no new issue is filed for that area. A case whose every failed run
 its reason. Any other failed case gets no issue: the result shows it as not confirmed as a code bug, with the reason, and says how many
 failures were not confirmed. When each failed case passes alone, Push landed pushes, and the result says
 "Flaky". Else it pushes nothing. **Push anyway**, beside a red result, pushes those commits after a confirm. **Run full
-test suite** runs the suite and pushes nothing. A project with no `test.full` shows both buttons greyed
+test suite** runs the suite and pushes nothing. While a card's tests wait for a test slot, either run starts no new
+test file. The files that run go on. A run that waited shows "Waited <time> for card test runs to get a test slot" in
+its result. A release's suite does not wait for cards. A project with no `test.full` shows both buttons greyed
 (`conveyor/README.md`, The full test suite).
 
 Push landed, Run full test suite and Release share their results for each commit. When one of them passed on the
@@ -1524,7 +1526,8 @@ a member. When the map is off, when `test.map` names a map that your project kee
 
 The Suite speed box shows the newest full-suite run that ran every file: the time it took from start to end, its CPU
 seconds and its number of files. A run again of only some files does not count. With no such run, it shows "No
-full-suite run timed yet." Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
+full-suite run timed yet." When that run is a Board full test run that waited for card tests, the box shows "Waited
+<time> for card test runs to get a test slot" below it. Type a number of minutes in **Target (min)** (10 at first). The box shows the CPU budget of
 that target: the cores of this machine, less the cores that `reserveCores` in the host file keeps for you, times the
 minutes. The chips show whether tmpfs, the worker pool and the manifest cache are on now. A setting that you apply
 shows in its chip at once.

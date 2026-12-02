@@ -70,6 +70,15 @@ unset CONVEYOR_SUITE_CACHED CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
 [ -z "$DEPSDIR$DEPSLIB" ] || { [ -d "$DEPSDIR" ] && [ -f "$DEPSLIB" ]; } \
   || { echo "test-full: CONVEYOR_DEPS_DIR ('$DEPSDIR') must be a folder and CONVEYOR_DEPS_LIB ('$DEPSLIB') a file, set together; nothing run" >&2; exit 2; }
 [ -z "$DEPSDIR" ] || POOL=''
+# CONVEYOR_TEST_YIELD, a file (the Board's full run: fullrun() in conveyor/lib/fulltest.sh), makes the run give way to
+# the cards: before it starts a file (giveway, below), it waits while a test run of the machine asks for a slot and has
+# none yet, not one of its own runs (conveyor/lib/slots.sh slot_askwaits); the files that run go on. As it waits it adds
+# lines to that file, the whole seconds it waited. Unset (a release's run, and a test file's own suite), it never waits.
+# A run that gives way runs each file alone, as under the per-file contract: the engine's case files are not run
+# together by one runner (batch) and the pool's files not through the pool (no POOL), as each of those starts its
+# files itself, with no check before each.
+YIELD=${CONVEYOR_TEST_YIELD:-}; unset CONVEYOR_TEST_YIELD
+[ -z "$YIELD" ] || POOL=''
 # The host file's testTmpMB (docs/setup.md) is each test file's share, in MB, of the space its temp files go in (the
 # file system of TMPDIR, else /tmp), 2048 when unset: a file that writes past it fails alone, and the others and the
 # belt keep their space (runone; .conveyor/test-share.sh, which the card's test step uses too).
@@ -271,9 +280,42 @@ poolrun() {
     [ ! -d "$LOG" ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
   done
 }
+# The machine's test slots: read in parallel mode (below), and in serial mode by a run that gives way (giveway).
+SLOTS=${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}
+if [ "$MODE" = parallel ] || [ -n "$YIELD" ]; then
+  # shellcheck source=/dev/null
+  . "$SLOTS" && slot_pool || { echo "test-full: the test slots ($SLOTS) could not be read; nothing run" >&2; exit 1; }
+fi
+# A run that gives way (YIELD, above), before it starts a file: waits while another run's ask has no slot yet,
+# asked once a second. While it waits and none of its files runs (filesrun), it gives its home slot up (SLOT_HOME,
+# the slot the step that started it holds: flock -u, as slot_whole does, since the lock is the descriptor's, which
+# that step holds too), so a card can take it when no other slot is free; once no ask waits, it takes that slot back
+# on the same descriptor, waiting while a card holds it. It adds the seconds it waited to YIELD as they pass, a line
+# each (yielded), so a run its time limit stops keeps the wait it had. It says so once a wait, and each line
+# slot_askwaits gives of an ask it cannot read once while it is the same.
+giveway() {
+  local last=$SECONDS said='' out gave=''
+  [ -n "$YIELD" ] || return 0
+  while out=$(slot_askwaits "$SLOT_TAG" 2>&1); do
+    [ -n "$said" ] || echo "test-full: a card's test run waits for a test slot: no new file starts until it has one" >&2
+    [ "$out" = "${said#x}" ] || [ -z "$out" ] || printf '%s\n' "$out" >&2
+    said=x$out
+    [ -n "$gave" ] || [ -z "$SLOT_HOME" ] || filesrun || { flock -u "$SLOT_HOME" && gave=1; }
+    sleep 1; yielded
+  done
+  [ -z "$gave" ] || { flock "$SLOT_HOME" || echo "test-full: its test slot $SLOT_HOME_K could not be taken back" >&2; yielded; }
+}
+# The seconds since giveway's last (its local), as a line of YIELD, when there are any.
+yielded() {
+  [ "$SECONDS" != "$last" ] || return 0
+  echo $((SECONDS - last)) >> "$YIELD" || echo "test-full: the seconds it waited for the cards could not be added to $YIELD" >&2
+  last=$SECONDS
+}
+# True while a file this run started (parallel mode's job, below) has not ended.
+filesrun() { local p; for p in "${!job[@]}"; do kill -0 "$p" 2>/dev/null && return 0; done; return 1; }
 if [ "$MODE" = serial ]; then
-  poolrun; [ -n "$DEPSDIR" ] || batch
-  i=0; for t in "${files[@]}"; do i=$((i + 1))
+  poolrun; [ -n "$DEPSDIR$YIELD" ] || batch
+  i=0; for t in "${files[@]}"; do i=$((i + 1)); giveway
     if [ "$t" = "$PFRT" ]; then runpfr "$i" || rc=1; cat "$tmp/$i.runlog" >> "$RUNLOG"; continue; fi
     runlog "== $t"; if runone "$t" "$i"; then runlog "-- ok $t"; else rc=1; runlog "-- FAIL $t"; fi; done
   ended
@@ -286,9 +328,6 @@ fi
 # lines are mixed, and removed then. That file is in $tmp, outside the file's temp folder, so its output is cut at
 # its share (OUTKB): a file that printed without end filled the space. Its case names go to a log folder of its own, copied into the run's once it has ended: a case
 # another file names meanwhile is then never taken for one of this file's (runone's marks check).
-SLOTS=${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}
-# shellcheck source=/dev/null
-. "$SLOTS" && slot_pool || { echo "test-full: the test slots ($SLOTS) could not be read; nothing run" >&2; exit 1; }
 [ "$AT" -le "$SLOT_N" ] || AT=$SLOT_N
 OUTKB=$LIMKB
 declare -A job=()
@@ -336,14 +375,14 @@ reap() { # one file that ended: its output printed, its result counted
   if [ "$st" = 0 ]; then runlog "== $t" "-- ok $t"; else runlog "== $t" "-- FAIL $t"; fi
   rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"
 }
-poolrun; [ -n "$DEPSDIR" ] || batch
+poolrun; [ -n "$DEPSDIR$YIELD" ] || batch
 i=0
 for t in "${files[@]}"; do
   # A file waits for one that runs to end while the space cannot hold its share (share_noroom); with none running, it
   # starts, and runone waits while files of other runs hold their shares, then fails it with the reason when there is
   # still no room.
   while [ ${#job[@]} -ge "$AT" ] || { [ ${#job[@]} -gt 0 ] && share_noroom "$tmp" ${#job[@]} > /dev/null; }; do reap; done
-  i=$((i + 1)); own=''
+  giveway; i=$((i + 1)); own=''
   case $t in conveyor/conveyor.test.sh | "$PFRT" | conveyor/tests/*.test.sh) own=1 ;; *.sh) ! grep -q '^\. .*slot_pool' "$t" || own=1 ;; esac
   [ -n "$own" ] || slot_take
   ( [ -n "$own" ] || slot_mine

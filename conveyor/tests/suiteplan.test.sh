@@ -353,9 +353,14 @@ t_spnow() {
     jq -cn '{time: "2026-11-11T00:00:00Z", how: "release", sha: "b", wall: 7, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 6}, "b.test.sh": {result: "ok", sec: 3, cpu: null}}}'
     jq -cn '{time: "2026-11-12T00:00:00Z", how: "full", sha: "c", wall: null, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 6.25}}}'; } > "$ST/suiteruns.jsonl"
   out=$(spnowed)
-  [ "$out" = '[{"time":"2026-11-11T00:00:00Z","wall":7,"cpu":6,"files":2},8,[[false,false],["node pool.js",true],["manifest",true]]]' ] \
+  [ "$out" = '[{"time":"2026-11-11T00:00:00Z","wall":7,"yieldSec":null,"cpu":6,"files":2},8,[[false,false],["node pool.js",true],["manifest",true]]]' ] \
     || fail "after test.cache manifest, a pool command and testTmpfs false were set, the accelerators now do not say so, or the run is not the newest timed whole (2026-11-11, wall 7 s, its 2 files' 12 s overlapping): $out"
   echo '{' > "$T/$CASE/bad.json"
   out=$(spnowed "$T/$CASE/bad.json")
-  [ "$out" = '[{"time":"2026-11-11T00:00:00Z","wall":7,"cpu":6,"files":2},8,[[null,null],["node pool.js",true],["manifest",true]]]' ] || fail "a host file that does not read ({) gave a testTmpfs state: $out"
+  [ "$out" = '[{"time":"2026-11-11T00:00:00Z","wall":7,"yieldSec":null,"cpu":6,"files":2},8,[[null,null],["node pool.js",true],["manifest",true]]]' ] || fail "a host file that does not read ({) gave a testTmpfs state: $out"
+  # Bug (#2529): the Tests page did not say how long the Board's full run waited for the cards' test runs: its record
+  # line's yieldSec (suiterec()) did not reach the run the box shows.
+  jq -cn '{time: "2026-11-13T00:00:00Z", how: "full", sha: "d", wall: 9, yieldSec: 4, files: {"a.test.sh": {result: "ok", sec: 9, cpu: 2}}}' >> "$ST/suiteruns.jsonl"
+  out=$(spnowed)
+  [ "$(jq -c '.[0]' <<<"$out")" = '{"time":"2026-11-13T00:00:00Z","wall":9,"yieldSec":4,"cpu":2,"files":1}' ] || fail "the newest full run's yieldSec 4 is not on the run the box shows: $out"
 }

@@ -895,6 +895,7 @@
 {"area": "fulltest", "file": "conveyor/lib/fulltest.sh"}
 {"area": "fulltest", "file": "conveyor/lib/gitkeep.sh"}
 {"area": "fulltest", "file": "conveyor/lib/fullcache.sh"}
+{"area": "fulltest", "file": "conveyor/lib/fullyield.sh"}
 {"area": "fulltest", "test": "fullcache.test.sh"}
 {"area": "fulltest", "test": "sharedtests.test.sh"}
 {"area": "gitfence", "file": "conveyor/lib/gitfence.sh"}

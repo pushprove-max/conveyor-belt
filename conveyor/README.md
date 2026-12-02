@@ -830,7 +830,13 @@ the controls and the failing tests use the same core. A test run that a card's b
 holds at most the pack's `tunables.sessionTestSlots` slots at once (default 2), so one session cannot fill the
 machine while other cards build. A full test run (`full-test`, Run full test suite and Push landed) holds at most the
 control record's `suiteAtOnce` slots at once, its own slot included: its test files and the cases of the engine's
-case files share them. The loop's own test step, the check on main and a release run keep their share.
+case files share them. The loop's own test step, the check on main and a release run keep their share. A full test
+run also gives way to the cards: while another test run asks for a slot and has none yet, it starts no new test
+file, and the files that run go on. It tells its suite command so with `CONVEYOR_TEST_YIELD`, a file. The suite
+waits before each file and adds the seconds it waits to that file as they pass, so a run that its time limit stops
+keeps them. While it waits and none of its files runs, it lets the card take its own slot, and takes the slot back
+when no card waits. This project's `.conveyor/test-full.sh` does this, and then runs each test file alone. The
+run's line in `fulltest.jsonl` has the sum as `yieldSec`, and the Tests page shows it.
 
 A card with no slot waits before its tests start, and the Board says "waiting for a test slot (n of N in use)". The
 wait does not count against its test timeout. Builds and reviews take no slot.
