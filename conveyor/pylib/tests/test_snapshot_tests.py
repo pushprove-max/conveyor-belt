@@ -1,0 +1,279 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's tests, testMap and testActions made in Python (pylib/snapshot/tests.py, testhist.py, testscan.py,
+testproxy.py, testmap.py), against the shell's (testspart(), lib/testfiles.sh; mapboard(), lib/testmap.sh; testacts(),
+lib/testaction.sh, with the jq of lib/snapshot.sh that makes the three fields from them) on the same state folder and
+main checkout: each field the same JSON text, number for number and key for key, less the keys of tests that part 3
+of the port makes (LATER). Run by conveyor/unit/unit.sh when a module named
+below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_tests.py."""
+# unit: conveyor/pylib/snapshot/tests.py
+# unit: conveyor/pylib/snapshot/testhist.py
+# unit: conveyor/pylib/snapshot/testscan.py
+# unit: conveyor/pylib/snapshot/testproxy.py
+# unit: conveyor/pylib/snapshot/testmap.py
+import calendar
+import contextlib
+import importlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+assemble = importlib.import_module("pylib.snapshot.assemble")
+parts = importlib.import_module("pylib.snapshot.parts")
+jqv = importlib.import_module("pylib.snapshot.jqv")
+snapfix = importlib.import_module("pylib.tests.snapfix")
+enc = jqv.enc
+
+NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
+DEAD = 2 ** 22 + 7
+PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
+        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
+                   "nonProductAreas": []},
+        "test": {"command": "bash run-tests.sh", "files": {"t/a.test.sh": {"slowOnPurpose": "it builds"}, "t/whole.test.sh": {"wholeOnly": True}},
+                 "slower": {"share": 0.25, "runs": 1, "minRuns": 2}},
+        "push": {"env": {}}, "models": {}}
+# Main's test files: shell cases (one in a heredoc, which is no case), a proxy line that runs another test file with
+# its comment, a poll, JavaScript hollow cases and a skip, a shell file that does not load, a skipped Python file, a
+# doc that the patterns leave out, and a file only a runner's whole run names.
+FILES = {
+    "t/a.test.sh": "# the cases\nt_one() {\n  bash t/b.test.mjs   # runs it on purpose\n  wait_until ready\n}\nt_two() { true; }\n"
+                   "cat <<EOF\nt_fake() {\nEOF\n",
+    "t/b.test.mjs": "import test from 'node:test';\ntest('hollow one', () => {\n  const x = 1;\n});\ntest('defined', () => {\n"
+                    "  expect(x).toBeDefined();\n});\nit.skip('later', () => {});\ntest(\"good\", () => { assert.equal(1, 1); });\n",
+    "t/bad.test.sh": "t_x() {\n  if then\n}\n",
+    "t/skip.test.py":"import unittest\n\n\nclass T(unittest.TestCase):\n    @unittest.skip('no')\n    def test_a(self):\n        pass\n",
+    "t/notes.test.md": "# notes\n",
+    "t/whole.test.sh": "t_w() { true; }\n",
+    "run-tests.sh": "bash t/a.test.sh\n",
+    "src/a.py": "x = 1\n",
+}
+
+
+KEPT = "maps/map.json"
+# The keys of tests that lib/snapshot.sh adds after testspart() and part 3 of the port (#2588) makes: the comparison
+# finds each in the shell's tests and leaves it out, so this part is held to the rest of the field.
+LATER = (("settings", "survey"), ("suitePlan",), ("suiteNow",))
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def jl(*xs):
+    return "".join(json.dumps(x, separators=(",", ":")) + "\n" for x in xs)
+
+
+def line(card, issue, step, t, **kw):
+    return {"card": card, "issue": issue, "step": step, "time": f"2026-11-{t}Z", "result": kw.pop("result", "ok"), "sha": kw.pop("sha", ""),
+            "reason": kw.pop("reason", ""), "repo": "ex", "tokens": {"claude": 0, "codex": 0}, **kw}
+
+
+def commit(main, msg, files):
+    for p, t in files.items():
+        write(os.path.join(main, p), t)
+    git = ["git", "-C", main, "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for a in (["add", "-A"], ["commit", "-qm", msg]):
+        subprocess.run(git + a, check=True, capture_output=True)
+    return subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def records(st, s2, s3):
+    """The card records, retried lines, ended list and the files the parts read, with each branch's input: a failed
+    step and its fix landed changing the file (changedToPass), a failed run again landed with the code only (caught), a
+    pass on re-run, a filing deleted and one blocked, a line before the history's start, a carried file, a flaky file
+    again, the Board's filings, a judge with waits, a dead running action, a mutation check and the test map."""
+    fail = {"files": [{"file": "t/a.test.sh", "cases": [{"line": "not ok 1 - one", "name": "one"}], "output": "boom"}], "of": 3, "timeout": None}
+    write(os.path.join(st, "cards.jsonl"), jl(
+        line("cO-1", 1, "test", "04T00:00:00", times={"t/a.test.sh": 9}),
+        line("cA-4", 4, "picked", "06T00:00:00", title="four"),
+        line("cA-4", 4, "test", "06T01:00:00", result="fail", times={"t/a.test.sh": 3.2}, clocks={"t/a.test.sh": 4}, failures=fail,
+             verdicts=[{"case": "t/a.test.sh: one", "verdict": "card"}], tail="the tail", wait=5, run=30),
+        line("cA-4", 4, "test", "06T02:00:00", result="pass", times={"t/a.test.sh": 3.0, "t/b.test.mjs": 0.5}, wait=2.5, run=10),
+        line("cA-4", 4, "test", "06T03:00:00", result="pass", times={"t/b.test.mjs": 0.25}, carried=["t/a.test.sh"]),
+        line("cA-4", 4, "landed", "06T04:00:00", sha=s2, product=False, testedits=[{"file": "t/a.test.sh", "read": True, "casesDeleted": 0,
+                                                                            "changedExpected": 0, "removedAsserts": 1, "skipsAdded": 0, "timeoutsRaised": 0}]),
+        line("cB-5", 5, "test", "07T01:00:00", result="fail", failures={"files": [{"file": "t/b.test.mjs", "cases": []}], "of": 2, "timeout": None},
+             rerun={"exit": 1, "failures": {"files": [{"file": "t/b.test.mjs", "cases": [], "output": "first"}], "of": 2,
+                                            "timeout": {"file": "t/whole.test.sh", "sec": 60}}, "tail": "rerun tail"}),
+        line("cB-5", 5, "landed", "07T02:00:00", sha=s3, product=True),
+        line("cC-6", 6, "test", "08T01:00:00", result="pass", rerun={"exit": 1, "failures": {"files": [{"file": "t/a.test.sh", "cases": [{"line": "x", "name": "two"}]}],
+                                                                                       "of": 1, "timeout": None}, "tail": "x" * 1600}),
+        line("cC-6", 6, "bugproof", "08T02:00:00", speed={"file": "t/old.test.sh", "before": 4, "after": 1, "fix": "deleted", "into": []}),
+        line("cC-6", 6, "review", "08T03:00:00", reason="ok\nCOVERED-BY: t/a.test.sh: the same\nmore"),
+        line("cC-6", 6, "landed", "08T04:00:00", sha="c" * 40, product=False),
+        line("cD-7", 7, "picked", "09T00:00:00", title="seven"),
+        line("cD-7", 7, "blocked", "09T01:00:00", result="blocked", reason="build: stuck")))
+    write(os.path.join(st, "retried.jsonl"), jl(line("cR-8", 8, "test", "08T05:00:00", times={"t/b.test.mjs": 0.75})))
+    write(os.path.join(st, "archive", "ended.jsonl"), jl(line("cE-9", 9, "test", "07T05:00:00", times={"t/a.test.sh": 2.5}, clocks={"t/a.test.sh": 5})))
+    write(os.path.join(st, "control.json"), json.dumps({"testsFrom": "2026-11-05T00:00:00Z", "tests": {"cli": "claude", "model": "claude-opus-5-5",
+                                                                                                      "effort": "high"}}))
+    write(os.path.join(st, "flaky.json"), json.dumps({"entries": [
+        {"case": "t/a.test.sh: one", "time": "2026-11-09T00:00:00Z", "source": "s1", "card": "cA-4"},
+        {"case": "t/a.test.sh", "time": "2026-11-10T00:00:00Z", "source": "s2"}, {"case": "t/a.test.sh", "time": "2026-11-01T00:00:00Z"}],
+        "filed": [{"case": "t/a.test.sh", "issue": 40, "time": "2026-11-08T00:00:00Z"}]}))
+    write(os.path.join(st, "slow.json"), json.dumps({"filed": [{"file": "t/a.test.sh", "issue": 30}]}))
+    write(os.path.join(st, "suiteruns.jsonl"), jl({"time": "2026-11-09T00:00:00Z", "wall": 40, "files": {
+        "t/a.test.sh": {"cpu": 2.0, "sec": 3, "result": "ok"}, "t/whole.test.sh": {"cpu": 1, "sec": 1.5}}}) + "not json\n")
+    write(os.path.join(st, "testrules.json"), json.dumps({"time": "2026-11-09T00:00:00Z", "on": False, "matches": []}))
+    write(os.path.join(st, "testrules.jsonl"), jl({"event": "filed", "file": "t/a.test.sh", "issue": 31, "time": "2026-11-08T00:00:00Z"}, {"event": "x"}))
+    ta = os.path.join(st, "testactions")
+    write(os.path.join(ta, "filed.jsonl"), jl({"event": "filed", "file": "t/old.test.sh", "issue": 6, "time": "2026-11-06T00:00:00Z"},
+                                             {"event": "filed", "file": "t/b.test.mjs", "issue": 7, "time": "2026-11-07T00:00:00Z"}))
+    write(os.path.join(ta, "cards.json"), json.dumps({"cards": [{"id": "x1", "file": "t/a.test.sh", "time": "2026-11-09T00:00:00Z", "card": None}]}))
+    write(os.path.join(ta, "aaaaaaaaaaaa.json"), json.dumps({"id": "aaaaaaaaaaaa", "action": "judge", "state": "done", "file": "t/a.test.sh",
+                                                             "start": "2026-11-09T01:00:00Z", "end": "2026-11-09T01:05:00Z", "verdict": "ok",
+                                                             "waits": [{"case": "one", "kind": "sleep", "at": 3, "reason": "r"}]}))
+    write(os.path.join(ta, "aaaaaaaaaaaa.txt"), "the judge said so\n")
+    write(os.path.join(ta, "bbbbbbbbbbbb.json"), json.dumps({"id": "bbbbbbbbbbbb", "action": "run", "state": "running", "pid": DEAD,
+                                                             "file": "t/b.test.mjs", "start": "2026-11-10T01:00:00Z"}))
+    write(os.path.join(ta, "mutations", "m1.json"), json.dumps({"file": "t/a.test.sh", "at": "2026-11-09T02:00:00Z", "state": "done", "mutants": [1, 2],
+                                                                "killed": 1, "survived": [], "sha": s2}))
+    write(os.path.join(ta, "mutations", "asked"), "t/b.test.mjs\nt/a.test.sh\n")
+
+
+def fixture(d, full, kept=False):
+    """Main's checkout (its state folder inside it, as the shell finds it with no host file) and the facts the Python
+    snapshot is asked with; full: the records and files records() writes, else the state folder left empty; kept: the
+    pack's test.map names a map the project keeps itself (KEPT), with fields a made map has, which are not read."""
+    main = os.path.join(d, "main")
+    st = os.path.join(main, "conveyor", "state")
+    pack = json.loads(json.dumps(PACK))
+    if kept:
+        pack["test"]["map"] = KEPT
+    write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
+    subprocess.run(["git", "init", "-q", "-b", "main", main], check=True, capture_output=True)
+    kmap = {KEPT: json.dumps({"sources": {"src/a.py": ["t/a.test.sh"]}, "tests": ["t/a.test.sh"], "made": "2026-11-09T00:00:00Z",
+                              "seconds": 4, "notMapped": [{"file": "t/b.test.mjs", "why": "w"}]})} if kept else {}
+    s1 = commit(main, "one", {**FILES, **kmap, ".gitignore": "conveyor/\n.conveyor/test-map*\n", "package.json": "{}\n",
+                              ".conveyor/test-times.json": json.dumps({"files": {"t/a.test.sh": {"cpu": 1.5, "sec": 2}, "t/gone.test.sh": {"cpu": 1}}})})
+    s2 = commit(main, "two", {"t/a.test.sh": FILES["t/a.test.sh"] + "# changed\n"})
+    s3 = commit(main, "three", {"src/a.py": "x = 2\n"})
+    os.makedirs(st, exist_ok=True)
+    os.makedirs(os.path.join(d, "cards"))
+    if full:
+        records(st, s2, s3)
+        write(os.path.join(main, ".conveyor", "test-map.json"), json.dumps({
+            "commit": s1, "made": "2026-11-09T00:00:00Z", "seconds": 12, "updated": None, "notMapped": [{"file": "t/x.test.mjs", "why": "w", "more": 1}],
+            "sources": {"src/a.py": ["t/a.test.sh"], "src/b.py": ["t/a.test.sh", "t/b.test.mjs"]}, "tests": ["t/a.test.sh", "t/b.test.mjs"]}))
+        write(os.path.join(main, ".conveyor", "test-map.build.json"), json.dumps({"pid": DEAD, "start": 1, "end": None, "state": "running", "kind": "build"}))
+    return main, st
+
+
+SHELL = r"""
+export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
+. "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
+tp=$(testspart "$5" 2>/dev/null) && [ -n "$tp" ] || tp=null
+svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
+tm=$(mapboard "$MAIN" 2>/dev/null) && [ -n "$tm" ] || tm=null
+printf '%s\n' "$tp" "$tm" "$(testacts)" "$svy" "$(spsnap)" "$(spnow)" | jq -c .
+jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
+  --argjson tl "${TESTACTION_TIMEOUT:-null}" '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd, tl: $tl}'
+"""
+
+
+class Same(unittest.TestCase):
+    def compare(self, full, kept=False):
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, full, kept)
+            with assemble.zone("UTC"):
+                since = parts.days(NOW)[1]
+            env = {"CONVEYOR_NOW": str(NOW), "TZ": "UTC", "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS")}
+            r = subprocess.run(["bash", "-c", SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, since],
+                               env={**os.environ, **env}, capture_output=True, text=True, timeout=200, check=False)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            tp, tm, acts, svy, spl, spn, consts = r.stdout.splitlines()
+            sh = json.loads(consts)
+            # The load errors the shell kept by each file's content: removed, so the Python snapshot finds them itself.
+            shutil.rmtree(os.path.join(st, "testactions", "neverloads"), ignore_errors=True)
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(st, "testactions", "neverloads"))
+            args = [f"main={main}", f"cards={d}/cards", "repo=example/ex", f"host={d}/cfg/conveyor/host.json", f"home={d}", f"now={NOW}", "tz=UTC",
+                    f"testpool=2:{d}/slots", f"cache={d}/cache", "shut=shut by hand", "ownshut=shut by the owner", "engshut=shut by the engine",
+                    "nobenefit=no live benefit", "cap0=6", "lanesmax=100", "maxreviews=3", 'efforts={"claude":["low","high"]}', "snapkeep=20",
+                    "pushkeep=100", f"flakydays={sh['fd']}", "locklimit=5", f"tamax={sh['tam']}", f"tadebugmax={sh['tdx']}",
+                    f"tadebuglimit={sh['tdl']}", "nodeps=worktree: no dependencies", 'lanekinds=["issue","followup"]', "nowmax=3",
+                    "cardidre=^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$", 'models0={"claude":["claude-opus-5-5"]}', "clinames=", "clibin={}",
+                    "clittl=600", "limitcmd=false"]
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = assemble.run(st, args)
+            self.assertEqual(rc, 0, err.getvalue()[-2000:])
+            # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
+            py = jqv.loads(out.getvalue())
+            # The shell snapshot's own jq that makes the three fields (lib/snapshot.sh snapshot()), given what it is given
+            # there: the parts above, the record's control and modelSettings, and the limits names() loaded.
+            prog = re.search(r"\| (\.testActions = \{.*?\| \.testMap = \$tm\[0\])", snapfix.source("lib/snapshot.sh"))
+            if prog is None:
+                self.fail("lib/snapshot.sh makes testActions, tests and testMap with no jq this test can find")
+            wrap = {"tp": f"[{tp}]", "tm": f"[{tm}]", "ta": acts, "svy": svy, "spl": f"[{spl}]", "spn": f"[{spn}]",
+                    **{k: enc(sh[k]) for k in ("tl", "tdx", "tdl", "tam")}}
+            got = subprocess.run(["jq", "-c", *(x for k, v in wrap.items() for x in ("--argjson", k, v)), f"{prog[1]} | [.tests, .testMap, .testActions]"],
+                                 input=enc({"control": py["control"], "modelSettings": py["modelSettings"]}),
+                                 capture_output=True, text=True, check=True).stdout
+            want = dict(zip(("tests", "testMap", "testActions"), jqv.loads(got)))
+            if isinstance(want["tests"], dict):
+                for path in LATER:
+                    o = want["tests"]
+                    for k in path[:-1]:
+                        o = o[k]
+                    self.assertIn(path[-1], o, f"the shell's tests has no {'.'.join(path)}: LATER is out of date")
+                    del o[path[-1]]
+            for k, v in want.items():
+                self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the shell's the second")
+            return py, want
+
+    def test_fields_as_the_shell(self):
+        """Bug caught: the Python snapshot has no tests, testMap or testActions (they were left to this part of the
+        port), or makes one of them otherwise than the shell on the same records, files and checkout: a run, failure,
+        catch, flaky count, filing, edit, case, hollow case, proxy line, never-run reason, total or setting; the map's
+        state, age, tool and build; or the actions' list, texts, the Tests seat and an action's time limit (null where
+        the shell gives the pack's tunables.testActionTimeout)."""
+        py, want = self.compare(True)
+        # The limit the shell compared is the tunable names() loaded, not the null of an unset one.
+        self.assertIsInstance(want["testActions"]["limit"], int)
+        t = py["tests"]
+        # The fixture reaches the branches it is built for: without them the comparison above proves little.
+        a = next(x for x in t["files"] if x["file"] == "t/a.test.sh")
+        self.assertEqual((a["caught"], a["changedToPass"], a["flakyAgain"], a["issue"], a["slowOnPurpose"]), (0, 1, 40, 31, "it builds"))
+        self.assertEqual([x["kind"] for x in a["proxy"]], ["runs", "polls"])
+        self.assertEqual((a["cases"], [x["state"] for x in a["optimize"]]), (["one", "two"], ["open"]))
+        b = next(x for x in t["files"] if x["file"] == "t/b.test.mjs")
+        self.assertEqual(([x["kind"] for x in b["hollow"]], b["caught"], [x["state"] for x in b["optimize"]]),
+                         (["no-assert", "defined-only"], 1, ["blocked"]))
+        never = {x["file"]: (x["neverRun"] or {}).get("kind") for x in t["files"]}
+        self.assertEqual([never[k] for k in ("t/bad.test.sh", "t/skip.test.py", "t/notes.test.md")], ["load", "skipped", "patterns"])
+        self.assertEqual(next(x for x in t["files"] if x["file"] == "t/old.test.sh")["removed"], True)
+        self.assertEqual((py["testMap"]["state"], py["testMap"]["age"], py["testMap"]["build"]["state"]), ("made", 2, "failed"))
+        # testacts() lists every .json of testactions/, so the cards file (no id) is an entry there too.
+        self.assertEqual([(x["id"], x["state"], x.get("text")) for x in py["testActions"]["actions"] if "id" in x],
+                         [("bbbbbbbbbbbb", "failed", None), ("aaaaaaaaaaaa", "done", "the judge said so\n")])
+
+    def test_no_source_state(self):
+        """Bug caught: with no record, flaky list, suite run, filing, action or map in the state folder, the Python
+        snapshot gives these fields otherwise than the shell (a list for none where the shell has none, a field
+        missing, a state other than none)."""
+        py, _ = self.compare(False)
+        self.assertEqual((py["testMap"]["state"], py["testActions"]["actions"], py["tests"]["edits"]), ("none", [], []))
+
+    def test_kept_map(self):
+        """Bug caught: for a made map the project keeps itself (the pack's test.map set), the Python testMap leaves
+        out made, seconds, updated and notMapped (the shell gives null, null, null and []), or reads them from that
+        map."""
+        py, _ = self.compare(False, kept=True)
+        m = py["testMap"]
+        self.assertEqual((m["state"], m.get("made", "missing"), m.get("seconds", "missing"), m.get("updated", "missing"), m.get("notMapped")),
+                         ("made", None, None, None, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

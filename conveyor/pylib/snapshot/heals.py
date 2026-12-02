@@ -10,7 +10,19 @@ import re
 
 from .acts import values
 from .facts import PackError, lastline, readtext
-from .jqv import JqError, each, g, group_by, jin, jlen, sort_by, test, tostring, unique
+from .jqv import (
+    JqError,
+    each,
+    enc,
+    g,
+    group_by,
+    jin,
+    jlen,
+    sort_by,
+    test,
+    tostring,
+    unique,
+)
 from .testfiles import runnerfiles, testpaths, tracked
 
 LINE = re.compile(r"([A-Za-z0-9_./-]+):([0-9]{1,9})")
@@ -61,14 +73,15 @@ def areamap(f):
     return None if v == "" else v
 
 
-def mapsources(f, vals):
-    """mapread()'s {sources, shared} of the map's values; JqError where its jq stops."""
+def mapsources(f, vals, name=""):
+    """mapread()'s {sources, shared} of the map's values; JqError where its jq stops, with the error mapread() gives,
+    the map named name in it."""
     def tfile(n):
         if "/" in n:
             return n
         got = ix.get(n.split("/")[-1], [])
         if len(got) != 1:
-            raise JqError(f"{n} is named, but there is no one tracked test file of that name")
+            raise JqError(f"{name}: {n} is named, but there is no one tracked test file of that name")
         return got[0]
     ix = {}
     if any(isinstance(v, dict) and isinstance(v.get("test"), str) and "/" not in v["test"] for v in vals):
@@ -82,19 +95,19 @@ def mapsources(f, vals):
         src, al = one, []
         n = len(unique([x for v in one.values() for x in v]))
     else:
-        src, n, al = arealines(vals, tfile)
+        src, n, al = arealines(vals, tfile, name)
     shared = unique(al + [k for k, v in src.items() if jlen(v) * 2 > n])
     return {"sources": src, "shared": [x for x in shared if isinstance(x, str)]}
 
 
-def arealines(vals, tfile):
+def arealines(vals, tfile, name=""):
     """mapread()'s map of lines of areas: (sources, how many tests, the sources of areas with tests all)."""
     areas = {}
     for l in vals:
         if isinstance(l, dict) and list(l) == ["outside"]:
             continue
         if not (isinstance(l, dict) and isinstance(l.get("area"), str) and len(l) == 2):
-            raise JqError("not a line of the map")
+            raise JqError(f"{name}: not a line of the map: {enc(l)}")
         a = areas.setdefault(l["area"], {"files": [], "tests": []})
         if isinstance(l.get("file"), str):
             a["files"].append(l["file"])
@@ -103,7 +116,7 @@ def arealines(vals, tfile):
         elif l.get("tests") == "all":
             a["all"] = True
         elif not isinstance(l.get("why"), str):
-            raise JqError("not a line of the map")
+            raise JqError(f"{name}: not a line of the map: {enc(l)}")
     src = {}
     for a in areas.values():
         for s in a["files"]:

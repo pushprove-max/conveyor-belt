@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot adds to its record ($d/out, snapmain.out()) before it prints it (lib/snapshot.sh snapshot(),
 past "> $d/out"): moved.json and the since of each issue in Held and Queue (movedsaw(), lib/control.sh), declined and
-declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, cost.replay and cost.unpriced's
-order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and the cuts of landed, branches
-(lanekeys()) and pushedCards. The comments there say what each part means.
+declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, cost.replay, testActions, tests
+and testMap (tests.py), and cost.unpriced's order, then HISTORY with historySum, metrics.steps, landedUsd and
+landedEstimate, and the cuts of landed, branches (lanekeys()) and pushedCards. The comments there say what each part
+means.
 
-tests, testMap, testActions, suitePlan, suiteNow, serena and bench are left out here: later parts of the port make
-them."""
+tests.settings.survey, tests.suitePlan, tests.suiteNow, serena and bench are left out here: a later part of the port
+makes them."""
 import contextlib
 import copy
 import os
@@ -38,6 +39,7 @@ from .jqv import (
 )
 from .release import cksum
 from .rowsio import judgedline
+from .tests import testactions
 
 KINDS_OTHER = ("you", "rule")
 
@@ -154,8 +156,9 @@ def packparts(f):
     return (None if sk == "" else sk), ({"true": True, "false": False}.get(pc)), lc
 
 
-def full(f, r, dec, rr, sh, pr, mv):
-    """$d/full: the record with the parts made after it (see the module's doc)."""
+def full(f, r, dec, rr, sh, pr, mv, tp=None):
+    """$d/full: the record with the parts made after it (see the module's doc); tp is tests.parts()'s (tests, testMap,
+    the test actions' records), with none the three fields are left out."""
     r = {k: v for k, v in r.items() if k != "cols"}
     r.update(declined=dec["shown"], declinedRest=dec["rest"], reviewerRates=rr, selfheals=sh, prices=pr)
     r["standing"], r["pushCheck"], r["lintCommands"] = packparts(f)
@@ -164,6 +167,9 @@ def full(f, r, dec, rr, sh, pr, mv):
     if c is not None and not isinstance(c, dict):
         raise JqError("cannot index the cost with \"replay\"")
     r["cost"] = {**(c or {}), "replay": {k: v for k, v in rp.items() if k != "calls"} if isinstance(rp, dict) else None}
+    if tp is not None:
+        r["testActions"] = testactions(f, r, tp[2])
+        r["tests"], r["testMap"] = tp[0], tp[1]
     if mv is not None:
         def since(x):
             if not isinstance(x, dict):
@@ -317,13 +323,14 @@ def cuts(f, r, hs, lk):
     return r
 
 
-def tail(f, r, k, saw, pr, archjudged, err=sys.stderr):
-    """The record printed, from $d/out (r), the copy (k), the time the snapshot began (saw), the prices part (pr) and
-    the archive's review and picked lines (archjudged); JqError where the shell's jq stops (exit 1)."""
+def tail(f, r, k, saw, pr, archjudged, err=sys.stderr, tp=None):
+    """The record printed, from $d/out (r), the copy (k), the time the snapshot began (saw), the prices part (pr), the
+    archive's review and picked lines (archjudged) and the Tests page's parts (tp, tests.parts()); JqError where the
+    shell's jq stops (exit 1)."""
     o = cols(r)
     mv = None if o is None else moved(f, o, saw)
     jrec, jold = judgedline(k.cards), judgedline(k.retried)
     dec = declined(f, k.declined, jrec, jold, archjudged)
     rr = reviewerrates(f, k.declined, jrec + jold)
-    r = full(f, r, dec, rr, healssnap(f), pr, mv)
+    r = full(f, r, dec, rr, healssnap(f), pr, mv, tp)
     return cuts(f, r, history(f, r, err), lanekeys(f))

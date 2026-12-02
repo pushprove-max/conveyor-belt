@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
-test_snapshot_tail.py, test_snapshot_acts.py): the run of a jq program or a shell function of the engine on a
+test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py): the run of a jq program or a shell function of the engine on a
 fixture, the text of one, and card rows; no cases of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
