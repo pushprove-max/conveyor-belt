@@ -517,6 +517,7 @@ class CardRecord(Shape):
     patch: AStr = ABSENT
     main: AStr = ABSENT
     seen: AStr = ABSENT
+    tree: AStr = ABSENT
     # A test line's says it reused a pass (a boolean); a review line's is the time of the review it reuses.
     reused: Annotated[bool | Date, ALT] = ABSENT
     cost: ANum = ABSENT

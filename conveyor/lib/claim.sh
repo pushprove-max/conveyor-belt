@@ -615,6 +615,10 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
 # of the files <pathspec> names when it is given. Empty when the change is. The id is diffid()'s: whitespace counts, so a
 # change that only re-indents is another change (Python and YAML read indent), and the line numbers do not.
 cardpatch() { local p r; p=$(git -C "$1" diff --cached --binary --no-renames -U0 HEAD -- "${@:2}" 2>/dev/null | diffid 2>/dev/null); r=$?; [ -z "$p" ] || printf '%s\n' "$p"; return $r; } # <worktree> [pathspec...]
+# The staged tree of a card's worktree (a review line's tree, cardreview()), held by the ref refs/conveyor/reviewed/<tree>
+# so that git maintenance (gc) keeps it after a fix round replaced the change: a judge replay rebuilds from it the change
+# that review read (lib/replay.sh). Empty when git cannot write the tree; a ref git cannot write leaves the tree unheld.
+heldtree() { local t; t=$(git -C "$1" write-tree 2>/dev/null) && [ -n "$t" ] || return 0; git -C "$1" update-ref "refs/conveyor/reviewed/$t" "$t" 2>/dev/null; printf '%s\n' "$t"; } # <worktree>
 tested() { [ ! -e "$1.ready" ] || readyput "$1" 'del(.units, .cases, .kept) + {tested: true, tree: $t, head: $h, patch: $p, since: now} + if $u then $u | {units, cases, kept} else {} end' \
   --arg t "$(git -C "$1" write-tree)" --arg h "$(git -C "$1" rev-parse HEAD)" --arg p "$(cardpatch "$1")" --argjson u "$(jq -ce objects "$1.passed" 2>/dev/null || echo null)" || rm -f "$1.ready"; } # <worktree>
 # A card whose change a session changed in documentation (*.md) alone, its change outside it the one whose tests passed

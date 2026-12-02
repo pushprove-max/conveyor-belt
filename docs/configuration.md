@@ -1039,8 +1039,8 @@ only when you start it. Start it from the Cost panel on the Board, or with
 `conveyor.sh pick replay judge <model> [<effort>] [--last <n>]`. The model must be one that the pack allows the
 judge. With no effort, the effort is medium.
 
-The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted or
-declined findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
+The replay takes the newest review lines, in the card records and the retried lines, where the judge accepted,
+declined or ruled OUTSIDE findings. By default it takes 20. `--last <n>` sets a different number. For each review, the replay judge
 gets the same findings, the issue, the change of the card, and the findings declined on the cards of the issue that
 the recorded judge read before it waited for its CLI. A decline made or replaced during that wait is not in the list.
 An older review line that does not record when its judge read the list uses the time of the review less the judge's
@@ -1049,16 +1049,24 @@ Each finding has its `proof line` mark, which the engine reads again from the fi
 the change, as it does in a review. When a fix round came before the review and the review line keeps the findings
 that the fix round was told to fix, the replay judge also gets them, each with its `E<n>` ID and, when the judge gave
 one, the reason that the judge accepted it, as the recorded judge got them. An older review line does not keep them,
-and its replay gets no such findings. These are the lines that the review recorded. The change is the commit that landed, or the kept patch of a blocked card, on the commit
-that the review ran on. A review is skipped when its card has no landed commit and no kept patch. It is also skipped
-when that change does not apply on that commit, or is not the change that the judge read, for example when a fix
-round came after the review. For a finding of a kind that the project
-always accepts, the replay uses the ruling that the judge itself gave.
+and its replay gets no such findings. These are the lines that the review recorded.
+
+The change is the one that the review read, on the commit that the review ran on. Each review line keeps the staged
+tree that its review read, so a review that a fix round came after, such as a first NO-GO review, is replayed on its
+change from before that fix. A git ref under `refs/conveyor/reviewed/` holds each such tree, so `git gc` keeps it.
+If you delete that ref, git can remove the tree. A review line without
+the tree in git uses the commit that landed, or the kept patch of a blocked card. A review is skipped when it has
+none of these. It is also skipped when the change does not apply on that commit, or is not the change that the judge
+read: the patch-id must be the one that the review line keeps. For a finding of a kind that the project always
+accepts, the replay uses the ruling that the judge itself gave. A finding that the judge ruled OUTSIDE, also one that
+went to the self-heals list, is compared as an OUTSIDE ruling: the replay agrees only when it also rules OUTSIDE.
 
 The replay changes no card and no setting, and it runs no tests. The result shows:
 
 - How many findings the replay judge ruled on as the recorded judge did.
-- Each finding where the two rulings are different, with the reason that the replay judge gave.
+- Each finding where the two rulings are different, with its severity (`P0` to `P3`, or none), the recorded ruling,
+  the replay ruling (accept, decline or outside) and the reason that the replay judge gave. The command prints these
+  findings as a table, one row for each, before its result line, for you to decide which ruling is correct.
 - The findings that got no answer, for example when a judge call fails.
 - The cost of the replay, and the cost of the recorded judge on the same reviews.
 

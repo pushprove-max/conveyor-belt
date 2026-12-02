@@ -21,7 +21,7 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
     and (.line | type == "number") and ([.after, .before, .kind, .source] | all(type == "string")))));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "tree", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
   "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
 # Each required field's own test.
@@ -73,6 +73,8 @@ def ok: . as $r | (keys - known) == need
         and (.noIssue == null or (.step == "picked" and (.noIssue | type == "string")))
         and (.model // "" | type == "string") and (.effort // "" | type == "string") and (.head // "" | type == "string") and (.unread // "" | type == "string")
         and (.patch // "" | type == "string") and (.main // "" | type == "string") and (.seen // "" | type == "string")
+        # tree: on a review line, the staged tree it read, which a ref keeps (heldtree(), lib/claim.sh), for a judge replay (lib/replay.sh).
+        and (.tree // "" | type == "string")
         # route: the route a Claude or Codex session took when a proxy is set (session1(), claudereview(), codexreview()).
         and (.route // "proxy" | IN("proxy", "subscription"))
         # reused: a test line's says it reused a pass (true); a review line's is the time of the review it reuses.
@@ -323,7 +325,7 @@ def typed:
   def date: type == "string" and (try (fromdate | type == "number") catch false);
   all(.sec, .cost, .limit, .depth, .yesFrom, .stalls, .resumed, .mutationResumes, .speedcheck, .waitSec, .pr, .pid; alt(type == "number"))
   and all(.visible, .branch, .base, .created, .model, .effort, .unread, .head, .started, .tail, .repo, .account, .reviewAccount,
-    .engine, .patch, .main, .seen, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
+    .engine, .patch, .main, .seen, .tree, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
   and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))
   and all(.stats, .firstTry, .judge; alt(type == "object")) and all(.resumedFix, .resumeLost; alt(type == "boolean"))
   and all(.testFile, .noIssue, .brokeMain, .class, .waitsOn; . == null or type == "string")

@@ -6,13 +6,15 @@
 # it (REPLAYS.lock, which a run or an estimate makes when there is none, to let only one of them run at a time),
 # besides the state database (state.db, state.py), which every read of the records through stdb() brings up to date.
 # The cases are the newest <n> review lines (REPLAY_LAST when --last is not given) of the card records and the
-# retried lines whose judge ruled (judge.accepted and judge.declined, judged(), lib/review.sh; a judge that failed
-# ruled on nothing). A finding it accepted and sent to the self-heals list (judge.selfheals, not an OUTSIDE one: no
-# OUTSIDE ruling is replayed) counts as accepted. A finding of a kind the project always accepts counts as the judge's own answer, which its reason
-# keeps. The diff of a case is the card's change as the records keep it (the commit of its landed line, else the
-# kept patch of its blocked line) on the commit its review sat on (main). That is the change as it ended: it is the
-# one the judge read only when its patch-id (cardpatch(), lib/claim.sh) is the one the review line keeps (patch). A
-# case with neither, or whose change is not the one its review read (a fix round came after it), is skipped. Each
+# retried lines whose judge ruled (judge.accepted, judge.declined, judge.outside and judge.selfheals, judged(),
+# lib/review.sh; a judge that failed ruled on nothing). A finding it sent to the self-heals list counts as accepted,
+# or as ruled OUTSIDE when it is an OUTSIDE one (outside). A finding of a kind the project always accepts counts as the judge's own answer, which its reason
+# keeps. The diff of a case is the change its review read, on the commit its review sat on (main): the staged tree
+# the review line keeps (tree, cardreview(), lib/card.sh), which still holds the change a later fix round replaced,
+# while git keeps that tree (a ref holds it from gc, heldtree(), lib/claim.sh; one deleted by hand is gone); else the card's change as the records
+# keep it (the commit of its landed line, else the kept patch of its blocked line), the change as it ended. Either is
+# the one the judge read only when its patch-id (cardpatch(), lib/claim.sh) is the one the review line keeps (patch). A
+# case with none, or whose change is not the one its review read (a fix round came after it), is skipped. Each
 # case's change is staged in a worktree of its own under a temporary folder, with the project's git hooks off, and
 # removed after.
 # The replay judge is the judge seat the control record would give for <model> and <effort> (seat(), as `control
@@ -25,8 +27,9 @@
 REPLAY_LAST=20
 
 # The cases, one JSON line each, oldest first: {card, issue, time, main, judge: the recorded judge's {model, effort,
-# sec, tokens, usage}, findings: [{n, finding, place, accept}] in the order the judge was given them, sha: the landed
-# commit or "", kept: the kept patch's path or "", patch: the patch-id of the change its review read or "", before:
+# sec, tokens, usage}, findings: [{n, finding, place, ruling: "accept", "decline" or "outside"}] in the order the judge
+# was given them, sha: the landed commit or "", kept: the kept patch's path or "", tree: the staged tree its review
+# read or "", patch: the patch-id of the change its review read or "", before:
 # the lines of the findings already declined on the card or its issue before its judge ran ("- <finding> (declined:
 # <why>) [kind: <kind, or none>]", the last 50, as judged() gives them), outside: the lines of the findings ruled
 # OUTSIDE on the card or its issue in the reviews before its judge ran ("- <finding> (ruled OUTSIDE: <effect>: <reason>)",
@@ -48,48 +51,59 @@ replaycases() { # <n>
     def t: try (sub("\\.[0-9]+"; "") | fromdateiso8601) catch null;
     map(objects) as $all
     | [$all[] | select(.step == "review" and (.judge | type) == "object" and .judge.failed == null
-        and ([.judge.accepted, .judge.declined, (.judge.selfheals | arrays | map(select(.outside | not))) | arrays[]] | length) > 0)]
+        and ([.judge.accepted, .judge.declined, .judge.outside, .judge.selfheals | arrays[]] | length) > 0)]
     | sort_by(.time) | .[-$last:][] | .card as $c | .issue as $n | (.judge.sec | numbers // 0) as $sec
     | ((.judge.read | t) // (.time | t | if . == null then null else . - $sec end)) as $ran
-    | {card: $c, issue, time, main: (.main // ""), patch: (.patch // ""),
+    | {card: $c, issue, time, main: (.main // ""), patch: (.patch // ""), tree: (.tree | strings // ""),
        back: [.judge.back | arrays[] | strings],
        before: ((.judge.before | arrays | map(strings)) // ([$dl[] | select((.card == $c or (.issue == $n and $n != 0 and .repo == $repo)) and $ran != null)
                  | .finding as $f | [(.was // [])[], {time: (.ruled // .time), why, kind}] | map(select(((.time | t) // $ran) < $ran)) | last // empty
                  | "- \($f) (declined: \(.why)) [kind: \(.kind // "none")]"] | reduce .[] as $l ([]; if index([$l]) then . else . + [$l] end) | .[-50:])),
        outside: ([$all[] | select(.step == "review" and (.card == $c or (.issue == $n and $n != 0 and .repo == $repo)) and $ran != null and ((.time | t) // $ran) < $ran) | outlines]
                  | reduce .[] as $l ([]; if index([$l]) then . else . + [$l] end) | .[-50:]), judge: (.judge | {model, effort, sec, tokens, usage} | del(.[] | nulls)),
-       findings: ([(.judge.accepted | arrays[] | . + {accept: (.reason | tostring | test("^always accepted: a .* finding \\(the judge declined it: ") | not)}),
-                   (.judge.declined | arrays[] | . + {accept: false}), (.judge.selfheals | arrays[] | select(.outside | not) | . + {accept: true})]
-                  | sort_by(.n) | map({n, finding, place, accept})),
+       findings: ([(.judge.accepted | arrays[] | . + {ruling: ((.reason | tostring | capture("^always accepted: a .* finding \\(the judge (?<j>declined it|found it outside the change): ").j
+                                                            | {"declined it": "decline", "found it outside the change": "outside"}[.]) // "accept")}),
+                   (.judge.declined | arrays[] | . + {ruling: "decline"}), (.judge.outside | arrays[] | . + {ruling: "outside"}),
+                   (.judge.selfheals | arrays[] | . + {ruling: (if .outside then "outside" else "accept" end)})]
+                  | sort_by(.n) | map({n, finding, place, ruling})),
        sha: ([$all[] | select(.card == $c and .step == "landed" and (.sha // "") != "") | .sha] | last // ""),
        kept: ([$all[] | select(.card == $c and .step == "blocked" and (.kept // "") != "") | "\($st)/\(.kept)/\($c).patch"] | last // "")}'
 }
-# The case's change as a patch: the landed commit's own diff, else the kept patch.
-replaypatch() { # <sha> <kept>
-  if [ -n "$1" ]; then git -C "$MAIN" diff --binary --no-renames "$1^" "$1"; else cat "$2"; fi
+# Whether <tree> is a tree id the repository still holds (a review line's tree; any other text is not one).
+replaytree() { # <tree>
+  [[ $1 =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && git -C "$MAIN" cat-file -e "$1^{tree}" 2>/dev/null
+}
+# The case's change as a patch: the staged tree its review read against the commit it sat on, while the repository
+# holds that tree; else the landed commit's own diff; else the kept patch.
+replaypatch() { # <case json>
+  local sha kept tree base
+  jqget "$1" sha sha kept kept tree tree main base || return 1
+  if replaytree "$tree"; then git -C "$MAIN" diff --binary --no-renames "$base" "$tree"
+  elif [ -n "$sha" ]; then git -C "$MAIN" diff --binary --no-renames "$sha^" "$sha"; else cat "$kept"; fi
 }
 # Whether a case's change can be staged and is the change its review read: the commit its review sat on (main) is in
-# the repository with the landed commit and its parent, or with the kept patch; the change applies on that commit (a
-# landed commit's parent can be a later main, with other cards' lines in the same files); and its patch-id there, made
-# as cardpatch() makes it, is the review line's patch.
+# the repository with the staged tree its review read, else with the landed commit and its parent, else with the kept
+# patch; the change applies on that commit (a landed commit's parent can be a later main, with other cards' lines in
+# the same files); and its patch-id there, made as cardpatch() makes it, is the review line's patch.
 replayable() { # <case json>
-  local sha kept base patch i p
-  jqget "$1" sha sha kept kept main base patch patch && [ -n "$patch" ] && [ -n "$base" ] \
+  local sha kept tree base patch i p
+  jqget "$1" sha sha kept kept tree tree main base patch patch && [ -n "$patch" ] && [ -n "$base" ] \
     && git -C "$MAIN" rev-parse -q --verify "$base^{commit}" >/dev/null || return 1
-  if [ -n "$sha" ]; then git -C "$MAIN" rev-parse -q --verify "$sha^^{commit}" >/dev/null || return 1
+  if replaytree "$tree"; then :
+  elif [ -n "$sha" ]; then git -C "$MAIN" rev-parse -q --verify "$sha^^{commit}" >/dev/null || return 1
   else [ -n "$kept" ] && [ -s "$kept" ] || return 1; fi
   i=$(mktemp -d) || return 1
-  p=$(export GIT_INDEX_FILE=$i/index; git -C "$MAIN" read-tree "$base" 2>/dev/null && replaypatch "$sha" "$kept" | git -C "$MAIN" apply --cached 2>/dev/null \
+  p=$(export GIT_INDEX_FILE=$i/index; git -C "$MAIN" read-tree "$base" 2>/dev/null && replaypatch "$1" | git -C "$MAIN" apply --cached 2>/dev/null \
     && git -C "$MAIN" diff --cached --binary --no-renames -U0 "$base" 2>/dev/null | diffid 2>/dev/null)
   rm -rf "$i"
   [ -n "$p" ] && [ "$p" = "$patch" ]
 }
 # The case's change, staged in a new worktree <folder>/wt on the commit its review sat on, as its review read it.
 replaywt() { # <case json> <folder>
-  local sha kept base
-  replayable "$1" && jqget "$1" sha sha kept kept main base || return 1
+  local base
+  replayable "$1" && jqget "$1" main base || return 1
   git -C "$MAIN" -c core.hooksPath=/dev/null worktree add -q --detach "$2/wt" "$base" >/dev/null 2>&1 \
-    && replaypatch "$sha" "$kept" | git -C "$2/wt" apply --index 2>/dev/null
+    && replaypatch "$1" | git -C "$2/wt" apply --index 2>/dev/null
 }
 # The dollars of judge calls at list price (stepsusd(), lib/records.sh): steps [{model, usage, tokens, time}], each at
 # the rate of the day of its time (today with none); null when one of them has no price.
@@ -100,10 +114,10 @@ replayusd() { # < <steps json array>
 # usd: the recorded judges' token use priced at <model>, recordedUsd}. Else it calls the judge once a case and appends
 # one line to REPLAYS, which it also prints: {time, seat: "judge", model, effort, last, reviews (the cases replayed),
 # skipped (the cases with no change to stage, or not the change their review read), findings (those compared),
-# agree, unanswered (the findings of a call that failed or gave no line for them), differ: [{card, issue, n, finding, recorded, replay: "accept", "decline" or "outside"
-# (an OUTSIDE answer, which differs from either recorded ruling), reason: the replay judge's}], usd (the replay's calls), recordedUsd (the recorded judges of the same cases), calls:
-# each call's own usage, {card, issue, model, effort, sec, tokens, usage}, with failed (why) when it failed}. One
-# replay runs at a time.
+# agree, unanswered (the findings of a call that failed or gave no line for them), differ: [{card, issue, n, finding,
+# severity: P0 to P3 or none, recorded and replay: "accept", "decline" or "outside", reason: the replay judge's}], usd (the replay's calls), recordedUsd (the recorded judges of the same cases), calls:
+# each call's own usage, {card, issue, model, effort, sec, tokens, usage}, with failed (why) when it failed}. Before
+# it, on stderr, a table of the differ rows, tab-separated under a heading, when there is one. One replay runs at a time.
 replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
   local model effort='' last=$REPLAY_LAST est='' x rc c s cs=() k d w f out ans skipped=0 brief before outside back iss fd
   local use='usage: conveyor.sh pick replay judge <model> [<effort>] [--last <n>] [--estimate]'
@@ -161,10 +175,11 @@ replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
     jq -c --slurpfile k "$d/case" '$k[0] as $k | {card: $k.card, issue: $k.issue} + ({model, effort, sec, tokens, usage, failed} | del(.[] | nulls))' <<<"$out" >> "$w/calls"
     printf '%s\n' "$out" >> "$w/steps"; jq -c '{time} + .judge' <<<"$k" >> "$w/rec"
     # Each finding's ruling: the one line the replay judge gave for it (accept, decline or outside), else none (unanswered).
-    # An OUTSIDE answer never agrees: no recorded ruling replayed is an OUTSIDE one (replaycases()).
+    # It agrees when it is the recorded ruling (an OUTSIDE answer agrees with an OUTSIDE ruling only). The severity is
+    # the finding's [P0] to [P3] tag, else none.
     jq -c --slurpfile k "$d/case" '$k[0] as $k | . as $a | $k.findings | to_entries[] | (.key + 1) as $i | .value as $x
       | [$a[] | select((.n | tonumber) == $i)] as $d
-      | {card: $k.card, issue: $k.issue, n: $x.n, finding: $x.finding, recorded: (if $x.accept then "accept" else "decline" end),
+      | {card: $k.card, issue: $k.issue, n: $x.n, finding: $x.finding, severity: ($x.finding | tostring | capture("\\[(?<p>P[0-3])\\]").p // "none"), recorded: $x.ruling,
          replay: (if ($d | length) == 1 then $d[0].d | ascii_downcase else null end), reason: (if ($d | length) == 1 then $d[0].r else null end)}' <<<"$ans" >> "$w/rows"
     git -C "$MAIN" worktree remove --force "$d/wt" >/dev/null 2>&1; rm -rf "$d"
   done
@@ -174,6 +189,10 @@ replay() { # judge <model> [<effort>] [--last <n>] [--estimate]
       agree: (map(select(.replay != null and .replay == .recorded)) | length), unanswered: (map(select(.replay == null)) | length),
       differ: map(select(.replay != null and .replay != .recorded)), usd: $u, recordedUsd: $ru, calls: $c}' "$w/rows"); rc=$?
   rm -rf "$w"; [ $rc = 0 ] || return 1
+  # The table of the findings where the rulings differ, one a row, for the owner to rule on: on stderr, before the line.
+  jq -r '.differ | if length == 0 then empty else "The findings where the rulings differ (\(length)), for you to rule on:",
+    (["card", "issue", "finding", "severity", "recorded", "replay", "text", "reason"] | @tsv),
+    (.[] | [.card, .issue, "F\(.n)", .severity, .recorded, .replay, .finding, (.reason // "")] | @tsv) end' <<<"$out" >&2
   printf '%s\n' "$out" >> "$REPLAYS" || { echo "conveyor: the replay could not be written to $REPLAYS" >&2; printf '%s\n' "$out"; return 1; }
   printf '%s\n' "$out"
 }
