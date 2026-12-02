@@ -84,7 +84,10 @@
     const all = data.reviews.filter((x) => x && typeof x === 'object' && int(x.round)), rv = all.find((x) => x.round === round);
     const list = rv && Array.isArray(rv.findings) ? rv.findings.filter((f) => f && typeof f.text === 'string' && f.text.trim()) : [];
     if (!list.length) return { el: h('p', 'board-from', 'No finding of this review is on record.'), hold: 0, of: 0 };
-    const next = all.find((x) => x.round === round + 1) || null, end = ctx.loopEnd(rv), known = new Set(list.flatMap((f) => T.pathsIn(f.text)));
+    // Why no fix round came (the Fix row's Not fixed): "the fix loop ended at the review limit", else loopEnd's why
+    // with its counts ("the review passed (2 reviews)"); '' on a review after which a fix round came.
+    const ended = ctx.loopEnd(rv), end = !ended ? '' : rv.loopEnd.stop === 'max-reviews' ? 'the fix loop ended at the review limit' : ended.replace(/^Fix loop ended: /, '');
+    const next = all.find((x) => x.round === round + 1) || null, known = new Set(list.flatMap((f) => T.pathsIn(f.text)));
     const said = (x) => (x && Array.isArray(x.answers) ? x.answers : []).filter((a) => a && typeof a.id === 'string' && typeof a.answer === 'string' && a.first && typeof a.first.line === 'string');
     const cut = (t) => t.slice(0, 500).trim(), own = said(rv), later = all.filter((x) => x.round > round).flatMap(said), now = said(next);
     const idOf = (t) => (own.find((a) => a.answer !== 'holds' && a.answer.trim() === cut(t))
@@ -160,12 +163,12 @@
     const pill = (label, tone, s) => { const el = text(s); el.prepend(ctx.chip(label, tone)); return el; };
     if (f.sort === 'declined') return text('None: the judge declined it.');
     if (f.sort === 'outside' || f.sort === 'selfheals') return T.judgeSorted(p.mark, null, det.filed || new Map(), url) || text('');
-    if (a && a.answer === 'holds') return pill('Fix holds', 'ok', `Fix round ${round} fixed it. Review ${round + 1} says the fix holds.`);
-    if (a) return pill('Came back', 'warn', `Review ${round + 1} found it again.`);
+    if (a && a.answer === 'holds') return pill('✓ Fix holds', 'ok', `Fix round ${round} fixed it. Review ${round + 1} says the fix holds.`);
+    if (a) return pill('⚠ Came back', 'warn', `Review ${round + 1} found it again.`);
     if (next) return text(`Review ${round + 1} did not say whether the fix holds.`);
-    if (end) return pill('Not fixed', 'warn', `No fix round came after this review. ${end}.`);
+    if (end) return pill('⚠ Not fixed', 'warn', `No fix round came after this review: ${end}.`);
     if (det.dataset.running) return text('Waiting for the next review.');
-    return pill('Not fixed', 'warn', 'No fix round came after this review.');
+    return pill('⚠ Not fixed', 'warn', 'No fix round came after this review.');
   }
   window.DASH_APP.part('belt-reviews', () => ({ fold, sync }));
 })();

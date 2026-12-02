@@ -72,11 +72,13 @@ test('Rules: a dollar limit the command sets back after a Board save shows once 
   assert.deepEqual(shown(w, 'cardusd').filter((x) => x.endsWith(':true')), ['$10:true'], 'the command\'s $10, read after the save, is pressed');
 });
 
-// Bug this guards: the Rules tab had no row for the daily limit (rules.dayusd), so it was set only with the command.
+// Bugs this guards: the Rules tab had no row for the daily limit (rules.dayusd), so it was set only with the command;
+// its help text was not the approved sentence.
 test('Rules: the daily dollar limit row has Off, $50 to $1000 and the limit in force', () => {
   const w = boot({ tab: 'rules' });
   deliver(w, data({ cardusd: 10, issueusd: 25, dayusd: 75 }));
   assert.match(row(w, 'dayusd').textContent, /Project daily dollar limit/);
+  assert.equal(row(w, 'dayusd').querySelector('.rules-key .rules-what').textContent, 'dollars this project can spend in a day; at 90% no new card starts', 'the help text of the daily dollar row');
   assert.deepEqual(shown(w, 'dayusd'), ['Off:false', '$50:false', '$75:true', '$100:false', '$200:false', '$500:false', '$1000:false']);
   next(w, data({ cardusd: 10, issueusd: 25, dayusd: 0 }));
   assert.equal(shown(w, 'dayusd')[0], 'Off:true', 'the record\'s 0 is Off');

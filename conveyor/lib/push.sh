@@ -1066,7 +1066,7 @@ blockcomment() { # <card> <issue> <worktree> <reason as block() was given it, it
     next="Answer in this issue, then click Retry on its card in Needs you on the Board: that gives the card back and releases the issue, which is held until then. When the card is no longer in Needs you, release the issue in Held."
   elif [ -n "$patch" ]; then
     kb=$((($(wc -c < "$patch") + 1023) / 1024))
-    next="\`conveyor.sh retry $2\` builds the next card from the kept work ($((pfiles)) file$([ "$((pfiles))" = 1 ] || echo s), $kb KB${pnote:+; $pnote}). The card applies it as it is while it applies to main. When it does not, a session brings it onto main."
+    next="\`conveyor.sh retry $2\` builds the next card from the kept work ($((pfiles)) file$([ "$((pfiles))" = 1 ] || echo s), $kb KB${pnote:+; $pnote})."
     # A card that kept the body its review read (the yes, a landing conflict): a change to the issue's visible section voids the patch
     # (resumeplan()), but a landing conflict's patch only when it must be ported: one that applies to main again gets one session and a review.
     [ ! -s "$3.body" ] || next+=" If the issue's section of what customers or staff will see changes first$([[ $4 != "rebase onto main conflicts: "* ]] || echo ", and the patch no longer applies to main"), the next card is built from nothing."

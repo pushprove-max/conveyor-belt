@@ -221,11 +221,11 @@
     if (capNow < 2) {
       const one = h('div', 'lanes-one'), lane = h('div', 'lanes-lane');
       lane.append(h('span', 'lanes-name', 'Card 1'), h('div', 'lanes-open', 'Any kind: the only lane'));
-      one.append(lane, h('span', 'rules-what', 'With one card at once there is one lane, and it runs every kind. The tray and the lanes show from 2 cards at once.'));
-      el.append(row('lanes', 'Lanes', 'what kinds of card each card at once may run', one));
+      one.append(S.ctx.chip('Cards at once set to 1', 'quiet'), lane, h('span', 'rules-what', 'With one card at once there is one lane, and it runs every kind. The tray and the lanes show from 2 cards at once.'));
+      el.append(row('lanes', 'Lanes', 'What each card on the belt may run', one));
       return;
     }
-    el.append(row('lanes', 'Lanes', 'what kinds of card each card at once may run; a lane with no kinds runs every kind', lanesView(c, capNow)));
+    el.append(row('lanes', 'Lanes', 'What each card on the belt may run', lanesView(c, capNow)));
   }
   // Cards at once set to `to` ('off': the default, CAP0) from `back`, the cap in force (rulesCap(), parts/rules-rows.js).
   // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes alone, null

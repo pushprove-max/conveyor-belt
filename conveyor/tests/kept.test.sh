@@ -30,7 +30,8 @@ t_kept() {
 # The comment block() posts on the issue of a review block. Bugs it catches: the headline was the card id; the
 # finding that blocked the card was cut mid-word (300 characters in the reason, 600 in the comment) and then shown
 # again whole among the review's raw lines, with their [E<n>] marks, EARLIER, DONE-WHEN and VERDICT lines, and the
-# declined findings mixed in.
+# declined findings mixed in; the Next line was not the approved one sentence (two more on how the card applies the
+# kept work followed it).
 t_keptcomment() {
   local long body head; setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept; head=$(git -C "$R" rev-parse HEAD)
   long="[P1] [E7] conveyor/x.sh:258 A picker for one follow-up can clear another. Proof: $(seq -s ', step ' 1 120), END"
@@ -54,7 +55,7 @@ t_keptcomment() {
   # Bug: a review block's reason is one line, so its comment had no last output at all.
   [[ $body == *$'<details><summary>Last output</summary>\n\n```\nFixed E1 in x.sh.\nThe cases pass.\n```\n\n</details>'* ]] \
     || fail "the review block's comment does not fold the fix session's last reply ($FXWT.out): $body"
-  [ "$(tail -n 3 <<<"$body")" = "**Next:** \`conveyor.sh retry 7\` builds the next card from the kept work (1 file, 1 KB). The card applies it as it is while it applies to main. When it does not, a session brings it onto main.
+  [ "$(tail -n 3 <<<"$body")" = "**Next:** \`conveyor.sh retry 7\` builds the next card from the kept work (1 file, 1 KB).
 
 <sub>Card c7 · \`<state>/kept/c7/c7.patch\` · built on ${head:0:7}</sub>" ] || fail "the comment does not end with the Next line and the footer: $(tail -n 3 <<<"$body")"
 }

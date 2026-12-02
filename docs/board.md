@@ -170,9 +170,10 @@ the note under **Pause all projects** say what the button does, at each width.
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
     judge sorted the finding and why, or "No call" when the judge did not sort the findings of that review. **Fix**
     shows the result:
-    - **Fix holds**: the next review says that the fix holds.
-    - **Came back**: the next review found the finding again.
-    - **Not fixed**: no fix round came after this review. The row says why the fix loop ended.
+    - **✓ Fix holds**: the next review says that the fix holds.
+    - **⚠ Came back**: the next review found the finding again.
+    - **⚠ Not fixed**: no fix round came after this review. The row says why the fix loop ended, for example "No fix
+      round came after this review: the fix loop ended at the review limit."
     - "Waiting for the next review.": the card still runs and has no later review.
     - "Review 2 did not say whether the fix holds.": the next review came, but it gave no answer for this finding.
     - "None: the judge declined it.": the judge declined the finding. The block is grey, and all of it except the
@@ -614,6 +615,8 @@ on the selected choice keeps the same value. Then it shows the next step. On the
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
+The Lanes row has the heading "What each card on the belt may run". When Cards at once is 1, the row shows **Cards at
+once set to 1** and one lane that runs every kind.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. A preset has no
 lanes, so with a preset Lanes shows the lanes for the value in force. If the value copied from a project would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value

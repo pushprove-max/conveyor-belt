@@ -43,10 +43,10 @@ test('a landed card\'s Review 1 line opens to its two accepted findings, each wi
   assert.deepEqual(blocks, [
     { rule: ['dw-ok'], chips: ['E1', 'P1', 'Harm'], claim: 'The guard skips an empty list.…', place: `${at('lib/a.sh')}#L3`,
       rows: [['Reviewer', 'ProofThe loop reads $1 unset.Codelib/a.sh:3for x in $1 Reviewed lines'], ['Judge', 'Accepted as harm Why the judge sorted it as harmIt loses data.'],
-        ['Fix', 'Fix holds Fix round 1 fixed it. Review 2 says the fix holds.']] },
+        ['Fix', '✓ Fix holds Fix round 1 fixed it. Review 2 says the fix holds.']] },
     { rule: ['dw-ok'], chips: ['E2', 'P1', 'Harm'], claim: 'The lock is never freed.', place: `${at('lib/b.sh')}#L9`,
       rows: [['Reviewer', 'ProofNo trap removes it. Reviewed lines'], ['Judge', 'Accepted as harm Why the judge sorted it as harmIt blocks the next card.'],
-        ['Fix', 'Fix holds Fix round 1 fixed it. Review 2 says the fix holds.']] }], `Review 1 of c5-7 opened, with A and B answered holds by review 2`);
+        ['Fix', '✓ Fix holds Fix round 1 fixed it. Review 2 says the fix holds.']] }], `Review 1 of c5-7 opened, with A and B answered holds by review 2`);
   assert.equal(det().querySelector('summary .review-holds.chip-ok').textContent, '2 of 2 fixes hold');
   // A draw keeps the line open and its findings read; a new review of the card reads them again.
   card.rounds = [...card.rounds, { round: 3, verdict: 'GO', counts: null }];
@@ -80,7 +80,7 @@ test('Review 2 shows Review 3\'s answer on the E1 it restated, a Judge row for a
   open(w, dets()[2]);
   await settled();
   const [again, out] = Array.from(dets()[1].querySelectorAll('.review-findings > li'), blockOf);
-  assert.deepEqual([again.rule, again.chips, again.rows[2]], [['dw-ok'], ['P1', 'E1', 'Harm'], ['Fix', 'Fix holds Fix round 2 fixed it. Review 3 says the fix holds.']],
+  assert.deepEqual([again.rule, again.chips, again.rows[2]], [['dw-ok'], ['P1', 'E1', 'Harm'], ['Fix', '✓ Fix holds Fix round 2 fixed it. Review 3 says the fix holds.']],
     'A2 of review 2, restated as E1, which review 3 answered "EARLIER: E1 holds"');
   assert.equal(dets()[1].querySelector('summary .review-holds').textContent, '1 of 1 fixes hold', 'review 2 counts E1 in its chip');
   assert.equal(out.rows[2][0], 'Fix');
@@ -115,12 +115,11 @@ test('a review line opened, then left for another tab while it is read, shows it
   assert.equal(det().querySelectorAll('.review-findings > li.dw-item').length, 1, 'B of review 1 shows');
 });
 
-// Bug it catches: a declined finding read as one the card fixed, and a finding of the review the fix loop ended on
-// read as fixed, with no word of why no fix round came.
-test('a declined finding is a dw-none block with Declined and no fix; one of the review the loop ended on says Not fixed and why', async () => {
+// The landed card c5-7 with one review whose fix loop ended on `end` (its loopEnd): A declined, B accepted; its
+// Review 1 line opened and read. The two blocks, A first.
+async function endedOn(end) {
   const w = boot({ open: ['landed'] });
   const data = full(), card = data.panels.landed.data.cards[0];
-  const end = { stop: 'max-reviews', own: 1, rounds: 2 };
   Object.assign(card, { reviews: 1, rounds: [{ round: 1, verdict: 'NO-GO', counts: counts(0, 2, 0, 0), loopEnd: end, judge: { ran: true, accepted: 1, declined: 1 } }] });
   w.reviewsReply = reply([{ round: 1, time: '2026-11-09T15:00:00Z', verdict: 'NO-GO', answers: [], loopEnd: end,
     findings: [{ text: A, sort: 'declined', effect: null, reason: 'The list is never empty: `main` fills it.' }, { text: B, sort: 'accepted', effect: 'harm', reason: 'It blocks the next card.' }] }]);
@@ -128,12 +127,26 @@ test('a declined finding is a dw-none block with Declined and no fix; one of the
   const det = panel(w, 'landed').querySelector('li[data-key="sample/c5-7"] details.review-fold');
   open(w, det);
   await settled();
-  const [no, left] = Array.from(det.querySelectorAll('.review-findings > li'), blockOf);
+  return { det, blocks: Array.from(det.querySelectorAll('.review-findings > li'), blockOf) };
+}
+
+// Bug it catches: a declined finding read as one the card fixed, and a finding of the review the fix loop ended on
+// read as fixed, with no word of why no fix round came; at the review limit, not the approved sentence.
+test('a declined finding is a dw-none block with Declined and no fix; one of the review the loop ended on says Not fixed and why', async () => {
+  const { det, blocks: [no, left] } = await endedOn({ stop: 'max-reviews', own: 1, rounds: 2 });
   assert.deepEqual([no.rule, no.chips, no.rows[1], no.rows[2]], [['dw-none'], ['P1', 'Declined'], ['Judge', 'Declined Why the judge declined itThe list is never empty: main fills it.'],
     ['Fix', 'None: the judge declined it.']], 'the declined finding A of c5-7');
-  assert.deepEqual([left.rule, left.rows[2]], [['dw-warn'], ['Fix', 'Not fixed No fix round came after this review. Fix loop ended: review limit reached (3 reviews, 2 from earlier cards).']],
+  assert.deepEqual([left.rule, left.rows[2]], [['dw-warn'], ['Fix', '⚠ Not fixed No fix round came after this review: the fix loop ended at the review limit.']],
     'the accepted finding B of the review whose loop ended on max-reviews');
   assert.equal(det.querySelector('summary .review-holds'), null, 'no review answered review 1: no "fixes hold" chip');
+});
+
+// Bug it catches: a Not fixed row of a loop that ended for another reason than the review limit lost its why, or
+// did not use the approved "No fix round came after this review: <why>." form.
+test('a finding of a review whose loop ended on new P2 findings says Not fixed with that why after a colon', async () => {
+  const { blocks: [, left] } = await endedOn({ stop: 'new-p2', own: 2, rounds: 0 });
+  assert.deepEqual(left.rows[2], ['Fix', '⚠ Not fixed No fix round came after this review: only new P2 or P3 findings, sent to follow-ups or lists when the card lands (2 reviews).'],
+    'the accepted finding B of the review whose loop ended on new-p2');
 });
 
 // Bug it catches: a finding the next review found again read as fixed, and a running card's last review gave no word
@@ -156,7 +169,7 @@ test('On the belt: a restated finding says Came back, the last review of a runni
   await settled();
   assert.equal(w.reviewsAsks.length, 2, 'a failed read is read again when the line opens again');
   const back = blockOf(dets()[0].querySelector('.review-findings > li'));
-  assert.deepEqual([back.rule, back.chips, back.rows[2]], [['dw-warn'], ['E1', 'P1', 'Harm'], ['Fix', 'Came back Review 2 found it again.']], 'A, restated by review 2');
+  assert.deepEqual([back.rule, back.chips, back.rows[2]], [['dw-warn'], ['E1', 'P1', 'Harm'], ['Fix', '⚠ Came back Review 2 found it again.']], 'A, restated by review 2');
   assert.equal(dets()[0].querySelector('summary .review-holds').textContent, '0 of 1 fixes hold');
   open(w, dets()[1]);
   await settled();
