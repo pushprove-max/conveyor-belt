@@ -772,8 +772,8 @@ date.
 | `tool_use` with `part.state.input.command` | `watch()` | 2.4.1 | 2026-12-02: the `shell` tool gave `command` |
 | `part.state.input` `filePath`, `pattern`, `description`, `url` of a `tool_use` | `watch()` | none | not seen: on 2.4.1 the `read` tool named its file in `path`, which `watch()` does not read, and no other tool was called |
 | `reasoning` events | `watch()` | none | not seen: on 2.4.1, `ocrun()`'s call with `#high` reported reasoning tokens in `step_finish` but gave no `reasoning` event |
-| `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`, `APISAID`; `jq/opencoderead.jq`; `lib/review.sh`: `opencodereview()` | 2.4.1 | 2026-12-02 |
-| `error` events, with `error.data.message` or `error.name` (1.x) | `NOSTARTSAID`, `APISAID`; `opencodereview()` | none | not run: no OpenCode 1.x is on the check machine |
+| `error` events (any one is a failed run for `jq/opencoderead.jq`), with `error.message` (2.x), for a model that does not exist | `lib/session.sh`: `NOSTARTSAID`, `APISAID`; `jq/opencoderead.jq` | 2.4.1 | 2026-12-02 |
+| `error` events, with `error.data.message` or `error.name` (1.x) | `NOSTARTSAID`, `APISAID` | none | not run: no OpenCode 1.x is on the check machine |
 | `error` events with the provider's HTTP status as a number in `error.status`, with `error.type` and `error.message` (2.x), for a 429 or a 5xx of the model API, and `error.type` `provider.transport` for a lost connection | `APISAID` | 2.4.1 | 2026-12-02: read in the CLI's own code, which writes `status` from the provider's HTTP status; no rate limit or outage was met on the check machine |
 | `error` events with a number `statusCode` in `error.data` (1.x), for a 429 or a 5xx of the model API | `APISAID` | none | not run: no OpenCode 1.x is on the check machine |
 

@@ -249,9 +249,10 @@ opencodereview() { # <worktree> <brief> <instructions> <model> <effort>
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
   else
-    # Its error events say why it ended (a provider's refusal, a model it does not know); its stderr, what else it said.
-    kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"$'\n'"$( { jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "error")
-      | .error | (.data.message? // .message? // .name? // tostring) | strings] | .[-5:][]' "$1.events" 2>/dev/null; tail -n 60 "$1.err"; } )"
+    # Its error events and stderr say why it ended (a provider's refusal, a model it does not know), and are kept with
+    # the card (reviewkeep()): the reason names the events file, as a failed Codex review's does, and holds none of
+    # their words, as a provider can echo a credential in them and a blocked card's reason goes to a GitHub comment.
+    kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"
     jq -Rrn "$OPENCODEANSWER" "$1.events" > "$1.review.new" 2>/dev/null
     [ "$(verdict "$1.review.new")" != none ] || no=2; fi
   # A review that never began its work, and wrote no verdict (no: 2), says why (nostart()).

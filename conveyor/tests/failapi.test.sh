@@ -77,6 +77,16 @@ t_apiwords() {
   # only, as one without a verdict, and marked nothing.
   [ "$(apiread true 'API Error: 429')" = 429 ] || fail "a Codex refusal in plain words was not read as an API error"
 }
+# Bug: an OpenCode 2.x connection lost while it read a response names that response's status, 200, as OpenCode 2.4.1
+# writes it; the status was read before the type, as "API Error: 200 ...", which no retry pattern names, so the card
+# failed at once with no retry and no APIERR mark (t_opencodeapierror's lost connection names no status).
+t_ocapiwords() {
+  local e='{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response","status":200}}'
+  [ "$(apiread false "$e")" = 'connection reset' ] || fail "the OpenCode error event $e was read as '$(apiread false "$e")', not as a lost connection"
+  # A provider error that is no transport one still names its status (t_opencodeapierror reads its 429, 502 and 400).
+  e='{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway","status":502}}'
+  [ "$(apiread false "$e")" = 502 ] || fail "the OpenCode error event $e was read as '$(apiread false "$e")', not as a 502"
+}
 # One outage must not burn through the queue: a session the API refused marks the error fresh for 5 times apiPause
 # (apitries()), apifresh() says it is fresh until then, and while it is, the loop picks no card.
 t_apifresh() {
