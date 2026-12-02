@@ -211,7 +211,8 @@ The loop:
 - `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
   It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
   its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
-  such as `/tmp` in RAM or CPU mitigations off, is never checked by default. On Linux it reads the Linux settings too.
+  such as `/tmp` in RAM, CPU mitigations off or App Nap off, is never checked by default. On Linux it reads the Linux
+  settings too, and on macOS the macOS settings.
 - `bench drift [<engine commit>]` compares the cards that ran on an engine commit with the cards that ran on the
   commit before it: tokens, minutes, reviews to land, fix rounds, blocks and waits (the [drift watch](benchmarks.md#drift-watch)).
 - `bench swe <n>` runs the first n tasks of SWE-bench Verified through Conveyor, n from 1 to 500, and the official

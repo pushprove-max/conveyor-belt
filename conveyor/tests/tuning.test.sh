@@ -3,7 +3,7 @@
 # timeout: 120
 # Engine cases: the machine tuning scan (`conveyor.sh tuning --json`, lib/tuning.sh): the shared and Linux checks, each
 # one with a fixture that needs the change and one that does not, the trade-off items never checked by default, the
-# item fields and badges, a machine with nothing to read, macOS with the shared checks only, and nothing written.
+# item fields and badges, a machine with nothing to read, the macOS checks the same way, and nothing written.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -15,6 +15,8 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 TN_SHARED='telemetry-port proxy-env python-hooks-S shell-hook-forks mcp-npx-uvx node-compile-cache log-bloat disk-full git-commit-graph git-loose-objects ipv6-slow'
 TN_LINUX='linux-bash-startup linux-cpu-governor linux-ext4-atime linux-tcp-bbr linux-swappiness linux-sched-autogroup linux-inotify linux-limit-nofile linux-nvme-scheduler linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemons linux-systemd-oomd'
 TN_OPTIN='linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemons linux-systemd-oomd'
+TN_MACOS='macos-zsh-startup macos-spotlight macos-ulimit-nofile macos-homebrew-auto-update macos-git-fsmonitor macos-bash-order macos-ripgrep macos-app-nap macos-developer-mode macos-ac-sleep'
+TN_MACOPTIN='macos-app-nap macos-developer-mode macos-ac-sleep'
 
 # The scan in a subshell, with the fixture root, home and main checkout given, and lib/tuning.sh's probes defined again
 # from the case's F_* values: no program a probe starts runs (systemctl, curl, du, df, bash -ic), so what the scan
@@ -23,11 +25,17 @@ TN_OPTIN='linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemo
 tnscan() { # <fixture root> <home> <main checkout>
   ( set -uo pipefail
     unset CLAUDE_CONFIG_DIR CODEX_HOME NODE_COMPILE_CACHE CLAUDE_CODE_ENABLE_TELEMETRY OTEL_METRICS_EXPORTER OTEL_LOGS_EXPORTER \
-      OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_PROTOCOL HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
-    export CONVEYOR_TUNING_ROOT=$1 HOME=$2 MAIN=$3 "${F_ENV[@]}"
+      OTEL_EXPORTER_OTLP_ENDPOINT OTEL_EXPORTER_OTLP_PROTOCOL HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy \
+      ZDOTDIR HOMEBREW_NO_AUTO_UPDATE XDG_CONFIG_HOME
+    export CONVEYOR_TUNING_ROOT=$1 HOME=$2 MAIN=$3 CARDS=${F_CARDS-} GIT_CONFIG_NOSYSTEM=1 "${F_ENV[@]}"
     . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
     uname() { echo "$F_OS"; }
-    tn_has() { :; }
+    tn_has() { [[ " ${F_MISSING-} " != *" $1 "* ]]; }
+    tn_nofilesoft() { echo "${F_NOFILE-}"; }
+    tn_bashes() { [ -z "${F_BASHES-}" ] || printf '%s\n' "$F_BASHES"; }
+    tn_appsleep() { echo "${F_APPSLEEP-}"; }
+    tn_devtools() { echo "${F_DEVTOOLS-}"; }
+    tn_pmsetac() { echo "${F_ACSLEEP-}"; }
     tn_bashicms() { echo "$F_BASHMS"; }
     tn_connect() { if [ "$1" = 4 ]; then echo "$F_V4"; else echo "$F_V6"; fi; }
     tn_listens() { return "$F_LISTENS"; }
@@ -199,14 +207,110 @@ t_tuningbare() {
   tnhas '[.items[].id] == ["node-compile-cache"]' 'a machine with nothing to read must have no item but the Node.js cache'
 }
 
-# Bug it catches: the Linux checks run on macOS, where their files do not exist or mean something else. The fixture
-# is the one where each Linux check finds a change, so a Linux check that runs shows as an item.
+# Bugs it catches: a macOS check that does not report a setting that needs a change (a soft open-file limit of exactly
+# 256 taken as fine), a macOS trade-off (App Nap, Developer Mode, sleep on power) checked by default, the Linux checks
+# run on macOS (the fixture is the one where each Linux check finds a change, so one that runs shows as an item), a zsh
+# startup line counted that starts no process (a comment, $(( )), a builtin, an array value, a file only a terminal
+# reads), a program started directly (`uname > /dev/null`) not counted, or a startup file (.zlogin) left out, a work
+# folder left out, Bash 5 taken from the wrong place on PATH, a terminal app not in Developer Tools taken as on, a git
+# step that breaks on a checkout path with a space, and a file written by the scan.
 t_tuningmacos() {
-  mkdir -p "$T/$CASE" && tnslow; F_OS=Darwin
-  tnscan "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/main"
-  tnids "$TN_SHARED"
-  tnhas '.os == "macos" and (.items | length) == 11 and (.items[] | select(.id == "ipv6-slow") | .promptStep | contains("networksetup"))' \
-    'macOS must have the shared checks only, with its own step for IPv6'
+  local h=$T/$CASE/home m=$T/$CASE/work\ repo before c
+  mkdir -p "$T/$CASE/cards" && tnslow && mv "$T/$CASE/main" "$m" || fail 'the fixture repository'
+  F_OS=Darwin F_CARDS=$T/$CASE/cards
+  tnput "$h/.zshenv" $'eval "$(/opt/homebrew/bin/brew shellenv)"\n# x=$(date)\nn=$((1 + 2))\npath=(/opt/x/bin $path)\nsetopt no_beep'
+  tnput "$h/.zprofile" $'export A=`hostname`\nexport B=$(uname)'
+  tnput "$h/.zlogin" $'echo hi\nuname > /dev/null'
+  tnput "$h/.zshrc" 'x=$(date)'
+  F_NOFILE=256 F_MISSING=rg F_APPSLEEP='' F_DEVTOOLS=none F_ACSLEEP=1 F_ENV+=(__CFBundleIdentifier=com.example.term)
+  F_BASHES=$'/bin/bash\t3\n/usr/local/bin/bash\t3\n/opt/homebrew/bin/bash\t5\n/x/bin/bash\t5'
+  before=$(tnstate "$T/$CASE/root" "$h" "$m" "$T/$CASE/cards")
+  tnscan "$T/$CASE/root" "$h" "$m"
+  [ "$RC" = 0 ] || fail "the scan of a Mac that needs each change failed: exit $RC, $(cat "$T/$CASE/tn.err")"
+  [ "$(tnstate "$T/$CASE/root" "$h" "$m" "$T/$CASE/cards")" = "$before" ] || fail 'the scan on macOS changed a file of the machine it read'
+  tnids "$TN_SHARED $TN_MACOS"
+  tnhas '.os == "macos" and .fine == [] and (.items | length) == 21 and (.items[] | select(.id == "ipv6-slow") | .promptStep | contains("networksetup"))' \
+    'macOS must have the shared and the macOS checks, each one with its change, and its own step for IPv6'
+  tnhas "[.items[] | select(.defaultChecked == false) | .id] | sort == ([$(printf '"%s", ' $TN_MACOPTIN | sed 's/, $//')] | sort)" \
+    'the macOS trade-off items must not be checked by default; every other item must be'
+  tnhas '[.items[] | select(.badges | index("security")) | .id] == ["macos-developer-mode"]
+    and (.items[] | select(.id == "macos-app-nap") | .badges == ["battery"])
+    and (.items[] | select(.id == "macos-ac-sleep") | .badges == ["needs sudo"])' 'the badges must be the ones of each change'
+  TN_MAIN=$m TN_CARDS=$T/$CASE/cards tnhas '$ENV.TN_MAIN as $main | $ENV.TN_CARDS as $cards
+    | [.items[] | {key: .id, value: .}] | from_entries
+    | (.["macos-zsh-startup"] | .metric == "4 lines" and .severity == "medium" and (.found | contains(": ~/.zshenv (1), ~/.zprofile (2), ~/.zlogin (1).")
+        and (contains("zshrc") | not)))
+    and (.["macos-developer-mode"].found | startswith("com.example.term is not turned on"))
+    and (.["macos-spotlight"].found | endswith(": \($main), \($cards)."))
+    and (.["macos-ulimit-nofile"].metric == "soft limit 256")
+    and (.["macos-git-fsmonitor"].metric == "core.fsmonitor not set")
+    and (.["macos-bash-order"] | (.found | contains("is /bin/bash, Bash 3. Bash 5, at /opt/homebrew/bin/bash,")) and (.promptStep | contains("/opt/homebrew/bin:$PATH")))
+    and (.["macos-ac-sleep"].found | startswith("On power, the Mac sleeps after 1 minutes"))' \
+    'each macOS item must name what it found: the startup files with a process and their lines, each work folder, the limit, the first Bash 5'
+  # Each `git -C` step of the checkout at a path with a space, run as the agent would run it, must change that checkout.
+  while IFS= read -r c; do
+    bash -c "$c" > /dev/null 2>&1 || fail "the step \`$c\` failed on the checkout $m"
+  done < <(jq -r '.items[] | select(.id == "macos-git-fsmonitor" or .id == "git-commit-graph") | .promptStep | scan("`(git -C [^`]*)`")[0]' "$T/$CASE/tn.json")
+  [ "$(git -C "$m" config core.fsmonitor)" = true ] && [ -e "$m/.git/objects/info/commit-graph" ] \
+    || fail "the git steps did not set core.fsmonitor and write the commit graph of $m: $(jq -r '.items[] | select(.id | test("git")) | .promptStep' "$T/$CASE/tn.json")"
+}
+
+# Bugs it catches: the probes of the macOS checks read the wrong thing: the AC sleep read from the Battery Power part of
+# `pmset -g custom`, the Developer Tools setting of another app (or of none) taken as the terminal app's, and the Bash
+# order read from the PATH that p_path (lib/portable.sh) puts Homebrew's bin folder first on, not the caller's PATH.
+# The probes run the programs they read, so each one is a small script on the fixture PATH.
+t_tuningprobes() {
+  local b=$T/$CASE/bin old=$T/$CASE/old new=$T/$CASE/new br=$T/$CASE/brew h=$T/$CASE/home p
+  tnput "$b/pmset" $'#!/bin/sh\n[ "$*" = "-g custom" ] || exit 1\nprintf \'Battery Power:\\n displaysleep 2\\n %s 5\\nAC Power:\\n displaysleep 10\\n %s 30\\n womp 1\\n\' sleep sleep'
+  tnput "$b/sqlite3" $'#!/bin/sh\ncase "$*" in *"$HOME/Library/"*"service = \'kTCCServiceDeveloperTool\' AND client = \'com.example.term\'"*) echo 2 ;; esac'
+  tnput "$h/Library/Application Support/com.apple.TCC/TCC.db" ''
+  tnput "$old/bash" $'#!/bin/sh\necho 3'
+  tnput "$new/bash" $'#!/bin/sh\necho 5'
+  tnput "$br/bin/bash" $'#!/bin/sh\necho 5'
+  chmod +x "$b/pmset" "$b/sqlite3" "$old/bash" "$new/bash" "$br/bin/bash" || fail 'the probe scripts'
+  ( set -uo pipefail
+    unset P_CALLERPATH
+    export HOME=$h PATH=$b:$PATH __CFBundleIdentifier=com.example.term
+    . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    echo "pmset $(tn_pmsetac)"
+    echo "devtools $(tn_devtools)"
+    __CFBundleIdentifier=com.example.other; echo "other $(tn_devtools)"
+    export P_OS=Darwin; p_brewprefix() { echo "$br"; }
+    PATH=$old:$new:$PATH; p_path
+    p=$(tn_bashes); echo "bash ${p%%$'\n'*}"
+  ) > "$T/$CASE/out" 2>&1
+  [ "$(cat "$T/$CASE/out")" = "pmset 30"$'\n'"devtools 2"$'\n'"other none"$'\n'"bash $old/bash"$'\t'3 ] \
+    || fail "the probes read the wrong thing: the AC Power minutes (30), Developer Tools 2 for com.example.term and none for another app, and the first bash on the caller's PATH $old/bash (Bash 3) are wanted; got: $(cat "$T/$CASE/out")"
+}
+
+# Bugs it catches: a macOS check that reports a change on a Mac already tuned (a soft limit of 257, core.fsmonitor
+# true, Bash 5 first, App Nap off, Developer Mode on, no sleep on power), and a zsh startup line read as one that
+# starts a process when it is a comment or $(( )).
+t_tuningmacosfine() {
+  local h=$T/$CASE/home
+  mkdir -p "$T/$CASE/root" "$T/$CASE/cards" && : > "$T/$CASE/cards/.metadata_never_index" || fail 'the cards folder'
+  tnput "$h/.zshenv" $'# eval "$(brew shellenv)"\nn=$((1 + 2))'
+  tnrepo "$T/$CASE/main" 0
+  : > "$T/$CASE/main/.metadata_never_index" && git -C "$T/$CASE/main" config core.fsmonitor true || fail 'the fixture repository'
+  F_ENV=(HOMEBREW_NO_AUTO_UPDATE=1) F_OS=Darwin F_CARDS=$T/$CASE/cards F_BASHMS='' F_V4='' F_V6='' F_LISTENS=1 F_UNIT=''
+  F_KBC='' F_KBX='' F_DF='' F_ACTIVE='' F_NOFILE=257 F_MISSING='' F_APPSLEEP=1 F_ACSLEEP=0
+  F_DEVTOOLS=2 F_BASHES=$'/opt/homebrew/bin/bash\t5\n/bin/bash\t3'
+  tnscan "$T/$CASE/root" "$h" "$T/$CASE/main"
+  tnids "$TN_SHARED $TN_MACOS"
+  tnhas '[.items[] | select(.group == "macos")] == []' 'a Mac already tuned must have no macOS item'
+}
+
+# Bugs it catches (odd data): a scan on macOS that fails, or prints no JSON, when its probes print nothing or what it
+# cannot read (a bash with no version number), with no zsh startup file, no repository and no cards folder.
+t_tuningmacosbare() {
+  mkdir -p "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/notrepo"
+  F_ENV=(NOTHING=) F_OS=Darwin F_BASHMS='' F_V4='' F_V6='' F_LISTENS=1 F_UNIT='' F_KBC='' F_KBX='' F_DF='' F_ACTIVE=''
+  F_NOFILE='' F_MISSING='brew rg' F_APPSLEEP='' F_DEVTOOLS='Developer mode junk' F_ACSLEEP='' F_BASHES=$'/bin/bash\t\n/x/bash\tjunk'
+  tnscan "$T/$CASE/root" "$T/$CASE/home" "$T/$CASE/notrepo"
+  [ "$RC" = 0 ] || fail "the scan of a Mac with nothing to read failed: exit $RC, $(cat "$T/$CASE/tn.err")"
+  tnids "$TN_SHARED $TN_MACOS"
+  tnhas '[.items[].id] == ["node-compile-cache", "macos-spotlight", "macos-ripgrep", "macos-app-nap"]' \
+    'a Mac with nothing to read must have no item but the ones a missing value means: the Node.js cache, Spotlight on the checkout, no rg, App Nap on'
 }
 
 # Bugs it catches: `conveyor.sh tuning --json` not wired in, its JSON not printed whole, the whole command (engine start,
@@ -225,7 +329,7 @@ t_tuningcli() {
   ((ms < 3000)) || fail "conveyor.sh tuning --json took $ms ms, over 3 seconds"
   [ ! -e "$ST" ] && [ ! -e "$T/$CASE/cards" ] \
     || fail "conveyor.sh tuning --json made the state folder $ST or the cards folder: $(ls -A "$ST" "$T/$CASE/cards" 2>&1)"
-  if [ "$(uname -s)" = Linux ]; then tnids "$TN_SHARED $TN_LINUX"; else tnids "$TN_SHARED"; fi
+  if [ "$(uname -s)" = Linux ]; then tnids "$TN_SHARED $TN_LINUX"; else tnids "$TN_SHARED $TN_MACOS"; fi
   tnhas 'keys == (["host", "os", "summary", "scannedMs", "items", "fine"] | sort)' \
     'the scan must print {host, os, summary, scannedMs, items, fine}'
   loop tuning > "$T/$CASE/usage.out" 2>&1; RC=$?

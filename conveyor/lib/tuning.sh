@@ -6,12 +6,14 @@
 # setting worth a change, {id, group, category, title, severity (high, medium or low), metric (what was measured),
 # found, benefit, risk, riskHigh, badges (of: needs sudo, reboot, security, battery), defaultChecked, promptStep (the
 # steps an agent takes to make the change)}. fine: {id, group, title, metric} of each check that found nothing to
-# change, or had nothing to measure. group: shared (each OS) or linux (Linux only). A trade-off item (tmpfs /tmp,
-# mitigations, crashkernel, unused services, systemd-oomd) always has defaultChecked false.
+# change, or had nothing to measure. group: shared (each OS), linux (Linux only) or macos (macOS only). A trade-off
+# item (tmpfs /tmp, mitigations, crashkernel, unused services, systemd-oomd, App Nap, Developer Mode, sleep on power)
+# always has defaultChecked false.
 # Fixture hooks, for tests: CONVEYOR_TUNING_ROOT goes in front of each /proc, /sys and /etc path read, and
 # CONVEYOR_TUNING_API_HOST is the host of the IPv4 and IPv6 connect timing (api.anthropic.com). The probes that start a
-# program (uname, tn_has, tn_bashicms, tn_connect, tn_listens, tn_unitnofile, tn_active, tn_kb, tn_usedpct) are
-# functions that a test defines again after it sources this file.
+# program (uname, tn_has, tn_bashicms, tn_connect, tn_listens, tn_unitnofile, tn_active, tn_nofilesoft, tn_bashes,
+# tn_appsleep, tn_devtools, tn_pmsetac, tn_kb, tn_usedpct) are functions that a test defines again after it sources
+# this file.
 # The slow probes (the connect timings, the folder sizes, `bash -ic`) run side by side from the start, each on a pipe
 # (tn_take reads one), so the scan takes about as long as the slowest probe.
 
@@ -64,6 +66,27 @@ tn_active() { # <unit>...: the ones of them that run, one a line
   local u s
   timeout 2 systemctl is-active "$@" 2> /dev/null | for u in "$@"; do read -r s || break; [ "$s" != active ] || echo "$u"; done
 }
+tn_nofilesoft() { ulimit -Sn; } # the soft open-file limit of this shell
+tn_bashes() { # each bash on the caller's PATH (the one before p_path, lib/portable.sh), in order: `<path><tab><major version>`
+  local p v
+  while IFS= read -r p; do v=$(timeout 1 "$p" -c 'echo "${BASH_VERSINFO[0]}"' 2> /dev/null) && printf '%s\t%s\n' "$p" "$v"; done < <(PATH=${P_CALLERPATH:-$PATH} type -ap bash)
+}
+tn_appsleep() { timeout 2 defaults read -g NSAppSleepDisabled 2> /dev/null; } # NSAppSleepDisabled: 1 when App Nap is off
+# The Developer Tools setting (System Settings > Privacy & Security > Developer Tools) of the terminal app that runs this
+# scan (__CFBundleIdentifier, which macOS sets for an app's processes), from a TCC database it can read: its auth_value
+# (2: allowed), `none` when the app is not in the list, nothing when no database can be read.
+tn_devtools() {
+  local b=${__CFBundleIdentifier-} db v
+  [[ $b =~ ^[A-Za-z0-9.-]+$ ]] && tn_has sqlite3 || return 0
+  for db in "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "/Library/Application Support/com.apple.TCC/TCC.db"; do
+    [ -r "$db" ] || continue
+    v=$(timeout 1 sqlite3 -readonly "$db" "SELECT auth_value FROM access WHERE service = 'kTCCServiceDeveloperTool' AND client = '$b';" 2> /dev/null) || continue
+    echo "${v:-none}"; return 0
+  done
+}
+tn_pmsetac() { # the minutes of no input before the Mac sleeps on power (0: never)
+  timeout 2 pmset -g custom 2> /dev/null | awk '/^AC Power:/ { a = 1; next } /^[^[:space:]]/ { a = 0 } a && $1 == "sleep" && !d { print $2; d = 1 }'
+}
 tn_kb() { local k _; [ -d "$1" ] && read -r k _ < <(timeout 1.5 du -sk "$1" 2> /dev/null) && echo "$k"; } # <folder>
 tn_usedpct() { # <path>: `<percent used> <mount point>` of its file system
   timeout 1 df -Pk "$1" 2> /dev/null | awk 'NR == 2 { p = $5; sub(/%/, "", p); $1 = $2 = $3 = $4 = $5 = ""; sub(/^ +/, ""); print p, $0 }'
@@ -75,6 +98,9 @@ tn_get() { TN=; [ -r "$TNR$1" ] || return 1; IFS= read -r TN < "$TNR$1" || [ -n 
 tn_env() { TN=${!1-}; [ -n "$TN" ] || TN=${TN_SENV[$1]-}; } # <name>: its value, else the one in Claude Code's settings
 tn_join() { local IFS=$'\x1f'; TN=$*; TN=${TN//$'\x1f'/, }; } # <text>...: joined with ", " in TN
 tn_tilde() { if [[ $1 == "$HOME"/* ]]; then printf '%s/%s' \~ "${1#"$HOME"/}"; else printf %s "$1"; fi; } # <path>
+tn_qpath() { # <path>: as tn_tilde, quoted for a shell command (a space, a quote), in TN
+  if [[ $1 == "$HOME"/* ]]; then printf -v TN '%s/%q' \~ "${1#"$HOME"/}"; else printf -v TN %q "$1"; fi
+}
 tn_path() { # <word of a command>: the path it names, in TN
   TN=$1; [[ $TN != \~/* ]] || TN=$HOME/${TN:2}
   TN=${TN//'${HOME}'/$HOME}; TN=${TN//'$HOME'/$HOME}; TN=${TN//'${CLAUDE_CONFIG_DIR}'/$TNC}; TN=${TN//'$CLAUDE_CONFIG_DIR'/$TNC}
@@ -262,8 +288,8 @@ tn_disk() {
     "On each of these file systems, show the user the largest folders (\`du -xh -d 2 <mount point> 2>/dev/null | sort -h | tail -20\`): $TN. Delete only what the user agrees to."
 }
 tn_git() {
-  local d=${MAIN:-$PWD} g n r
-  r=$(tn_tilde "$d")
+  local d=${MAIN:-$PWD} g n r q
+  r=$(tn_tilde "$d"); tn_qpath "$d"; q=$TN
   if ! g=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2> /dev/null); then
     tn_fine git-commit-graph shared 'Git commit-graph missing' 'no repository'
     tn_fine git-loose-objects shared 'Many loose Git objects' 'no repository'; return
@@ -274,7 +300,7 @@ tn_git() {
     tn_item git-commit-graph shared git 'Git commit-graph missing' low missing "The repository at $r has no commit-graph file." \
       'Git reads the history from the graph. git log, merge-base and rebase run faster.' \
       'There is no risk. Git updates the file when it fetches and when it runs gc.' false '' true \
-      "Run \`git -C $r commit-graph write --reachable --changed-paths\` and \`git -C $r config fetch.writeCommitGraph true\`."
+      "Run \`git -C $q commit-graph write --reachable --changed-paths\` and \`git -C $q config fetch.writeCommitGraph true\`."
   fi
   n=$(git -C "$d" count-objects -v 2> /dev/null | awk '$1 == "count:" { print $2 }')
   if [[ $n =~ ^[0-9]+$ ]] && ((n > 2000)); then
@@ -282,7 +308,7 @@ tn_git() {
       "The repository at $r has $n loose objects, one file each." \
       'Git reads packed objects faster. Status, diff and checkout read fewer files.' \
       'git gc uses CPU and disk for a short time while it runs.' false '' true \
-      "When no build or test runs in it, run \`git -C $r gc\`."
+      "When no build or test runs in it, run \`git -C $q gc\`."
   else tn_fine git-loose-objects shared 'Many loose Git objects' "${n:-0} loose"; fi
 }
 tn_ipv() { # <host> <fd of the IPv4 timing> <fd of the IPv6 timing> <os>
@@ -464,6 +490,152 @@ tn_linux() { # <fd of the bash -ic timing>
   tn_tmpfs; tn_mitigations; tn_crashkernel; tn_services
 }
 
+# The macOS checks. zsh reads ~/.zshenv at each start (`zsh -c` too), and ~/.zprofile and ~/.zlogin at each login
+# shell (`zsh -lc`): a line there that is not a comment starts a process each time when it has $( (not $(( ) or a
+# backtick, or runs a program: a command (tn_cmds) that is no builtin or keyword (TN_BUILTINS) and that tn_has finds.
+TN_ZSHBUILTINS='autoload bindkey emulate noglob nocorrect print rehash setopt unsetopt where whence which zmodload zstyle'
+tn_zshline() { # <line>: 0 when it starts a process
+  local l=$1 c w
+  [[ ! $l =~ ^[[:space:]]*# ]] || return 1
+  [[ ! $l =~ \$\([^\(] && ! $l =~ \$\($ && $l != *\`* ]] || return 0
+  # Arithmetic (( )) and array values NAME=( ) hold words that are not commands.
+  while [[ $l =~ ^(.*)\(\([^\)]*\)\)(.*)$ || $l =~ ^(.*[^A-Za-z0-9_]|)[A-Za-z_][A-Za-z0-9_]*=\([^\)]*\)(.*)$ ]]; do l=${BASH_REMATCH[1]}${BASH_REMATCH[2]}; done
+  tn_cmds "$l"
+  for c in "${TN_CMDS[@]}"; do
+    w=${c%% *}
+    [[ $w =~ ^~?[A-Za-z0-9_./+-]+$ && ! $w =~ ^[0-9]+$ && $TN_BUILTINS != *$'\n'"$w"$'\n'* ]] || continue
+    tn_path "$w"; ! tn_has "$TN" || return 0
+  done
+  return 1
+}
+tn_zshstart() {
+  local id=macos-zsh-startup t='zsh startup files that start programs' z=${ZDOTDIR:-$HOME} p f=() hit=() shown=() n=0 c l sev=low
+  for p in .zshenv .zprofile .zlogin; do [ ! -f "$z/$p" ] || f+=("$z/$p"); done
+  [ ${#f[@]} -gt 0 ] || { tn_fine $id macos "$t" 'no zsh startup file'; return; }
+  TN_BUILTINS=$'\n'$(compgen -bk)$'\n'${TN_ZSHBUILTINS// /$'\n'}$'\n'
+  for p in "${f[@]}"; do
+    c=0
+    while IFS= read -r l || [ -n "$l" ]; do if tn_zshline "$l"; then c=$((c + 1)); fi; done < "$p"
+    [ "$c" = 0 ] || hit+=("$c $p")
+  done
+  [ ${#hit[@]} -gt 0 ] || { tn_fine $id macos "$t" "${#f[@]} files, no process started"; return; }
+  for p in "${hit[@]}"; do
+    c=${p%% *} p=${p#* }; n=$((n + c)); shown+=("$(tn_tilde "$p") ($c)"); [ "${p##*/}" != .zshenv ] || sev=medium
+  done
+  tn_join "${shown[@]}"
+  tn_item $id macos shell "$t" "$sev" "$n lines" \
+    "These zsh startup files start a program, as a command or in \$(...) or backticks (the number of lines is in brackets): $TN. zsh reads ~/.zshenv at each start, also for \`zsh -c\`, and ~/.zprofile and ~/.zlogin at each \`zsh -lc\`." \
+    'Each zsh that a tool or an agent starts runs fewer programs first. Commands start faster.' \
+    'There is little risk. A value written out does not change when the program would give a new one, for example after a Homebrew move.' \
+    false '' true \
+    "Show the user each of these lines: $TN. Where a line prints the same value each time (such as \`eval \"\$(brew shellenv)\"\` or \`\$(brew --prefix)\`), put the value it prints in its place. Move the lines that only a terminal needs to ~/.zshrc. Compare \`time zsh -lc exit\` before and after."
+}
+tn_spotlight() {
+  local id=macos-spotlight t='Spotlight indexes the work folders' d on=() n=0
+  for d in "${MAIN:-$PWD}" "${CARDS:-}"; do
+    [ -n "$d" ] && [ -d "$d" ] || continue
+    n=$((n + 1)); [ -e "$d/.metadata_never_index" ] || on+=("$(tn_tilde "$d")")
+  done
+  [ ${#on[@]} -gt 0 ] || { tn_fine $id macos "$t" "$n folders with .metadata_never_index"; return; }
+  tn_join "${on[@]}"
+  tn_item $id macos disk "$t" medium "${#on[@]} folders" \
+    "Spotlight indexes these folders, where builds, tests and worktrees write many files: $TN." \
+    'Spotlight stops reading each file that a build, a test or a checkout writes there. Builds and Git use less CPU and disk.' \
+    'Spotlight search does not find files in these folders. Finder search by name and tools such as rg still find them.' \
+    false '' true \
+    "In each of these folders, make an empty file named .metadata_never_index: $TN. Also add each folder to System Settings > Spotlight > Search Privacy, because some macOS versions read the file only at the root of a disk."
+}
+tn_ulimit() {
+  local id=macos-ulimit-nofile t='Low open-file limit' n
+  n=$(tn_nofilesoft)
+  [[ $n =~ ^[0-9]+$ ]] || { tn_fine $id macos "$t" "soft limit ${n:-not measured}"; return; }
+  ((n <= 256)) || { tn_fine $id macos "$t" "soft limit $n"; return; }
+  tn_item $id macos files "$t" medium "soft limit $n" "The soft open-file limit (\`ulimit -n\`) of the shell is $n." \
+    'Parallel tests, file watchers and Git commands do not fail with "Too many open files".' \
+    'There is little risk. A program that does not close its files can use more of them before it fails.' false '' true \
+    'Add the line `ulimit -n 65536 2>/dev/null || ulimit -n 10240` to ~/.zshenv, and to ~/.bash_profile if the user uses bash. Then start a new shell and check `ulimit -n`.'
+}
+tn_brew() {
+  local id=macos-homebrew-auto-update t='Homebrew updates itself before each install'
+  tn_has brew || { tn_fine $id macos "$t" 'Homebrew not found'; return; }
+  tn_env HOMEBREW_NO_AUTO_UPDATE; [ -z "$TN" ] || { tn_fine $id macos "$t" set; return; }
+  tn_item $id macos tools "$t" low 'not set' \
+    'HOMEBREW_NO_AUTO_UPDATE is not set, so brew install and brew upgrade first update Homebrew over the network.' \
+    'brew install and brew upgrade start at once. Scripts and agents that install a tool wait less.' \
+    'Homebrew does not get new package versions by itself. Run `brew update` when you want them.' false '' true \
+    'Add `export HOMEBREW_NO_AUTO_UPDATE=1` to ~/.zshrc, and to ~/.bash_profile if the user uses bash. Then start a new shell.'
+}
+tn_fsmonitor() {
+  local id=macos-git-fsmonitor t='Git file system monitor off' d=${MAIN:-$PWD} v r q
+  git -C "$d" rev-parse --git-dir > /dev/null 2>&1 || { tn_fine $id macos "$t" 'no repository'; return; }
+  v=$(git -C "$d" config --get core.fsmonitor 2> /dev/null); r=$(tn_tilde "$d"); tn_qpath "$d"; q=$TN
+  [[ ${v,,} =~ ^(false|no|off|0)?$ ]] || { tn_fine $id macos "$t" "core.fsmonitor $v"; return; }
+  tn_item $id macos git "$t" low "core.fsmonitor ${v:-not set}" \
+    "core.fsmonitor is ${v:-not set} in the repository at $r, so git status reads each folder of the work tree." \
+    'Git asks a background process which files changed. git status, diff and add run faster in a large repository.' \
+    'Git starts one background process for each worktree where it runs, and each one uses some memory. `git fsmonitor--daemon stop` in a worktree stops its process.' \
+    false '' true "Run \`git -C $q config core.fsmonitor true\` and \`git -C $q config core.untrackedCache true\`."
+}
+tn_bashorder() {
+  local id=macos-bash-order t='Bash 3.2 found before Bash 5' p v first='' fv='' new='' nv=''
+  while IFS=$'\t' read -r p v; do
+    [[ $v =~ ^[0-9]+$ ]] || continue
+    if [ -z "$first" ]; then first=$p fv=$v; ((v < 5)) || break
+    elif ((v >= 5)); then new=$p nv=$v; break; fi
+  done < <(tn_bashes)
+  [ -n "$first" ] || { tn_fine $id macos "$t" 'no bash on PATH'; return; }
+  [ -n "$new" ] || { tn_fine $id macos "$t" "$first is Bash $fv"; return; }
+  tn_item $id macos shell "$t" medium "Bash $fv first" \
+    "The first bash on PATH is $first, Bash $fv. Bash $nv, at $new, comes after it." \
+    'Scripts that start with `#!/usr/bin/env bash` run on Bash 5, which has the features they expect ($EPOCHSECONDS, associative arrays, mapfile) and needs fewer extra processes.' \
+    'A script written for Bash 3.2 can act differently on Bash 5. Few scripts do.' false '' true \
+    "Add \`export PATH=\"${new%/*}:\$PATH\"\` to ~/.zprofile, after any line that sets PATH. Then start a new shell and check that \`bash --version\` shows version $nv."
+}
+tn_rg() {
+  local id=macos-ripgrep t='ripgrep (rg) not found'
+  ! tn_has rg || { tn_fine $id macos "$t" 'on PATH'; return; }
+  tn_item $id macos tools "$t" low 'not found' 'ripgrep (rg) is not on PATH, so agents and scripts search files with grep.' \
+    'rg searches a repository many times faster than grep, and it skips the files that .gitignore names.' \
+    'There is no risk. grep still works as before.' false '' true \
+    'Run `brew install ripgrep`. Then check that `rg --version` works in a new shell.'
+}
+# The macOS trade-offs: each one has a cost the user must accept, so it is never checked by default.
+tn_appnap() {
+  local id=macos-app-nap t='App Nap slows apps in the background' v
+  v=$(tn_appsleep)
+  [[ ! ${v,,} =~ ^(1|yes|true)$ ]] || { tn_fine $id macos "$t" off; return; }
+  tn_item $id macos cpu "$t" low on "App Nap is on (NSAppSleepDisabled is ${v:-not set}), so macOS slows apps whose windows are hidden." \
+    'A terminal or an editor in the background, which runs a long build, test or agent session, keeps its full speed.' \
+    'Apps in the background use more power. On battery, the battery runs down sooner.' false battery false \
+    'Run `defaults write NSGlobalDomain NSAppSleepDisabled -bool YES`. Then quit and open again the apps that run builds and agents (the terminal, the editor).'
+}
+tn_devmode() {
+  local id=macos-developer-mode t='Terminal app not a developer tool' s app=${__CFBundleIdentifier:-the terminal app}
+  s=$(tn_devtools)
+  [[ $s =~ ^([0-9]+|none)$ ]] || { tn_fine $id macos "$t" 'not measured'; return; }
+  [ "$s" != 2 ] || { tn_fine $id macos "$t" on; return; }
+  tn_item $id macos security "$t" medium off \
+    "$app is not turned on in System Settings > Privacy & Security > Developer Tools, so macOS checks each new program that it starts against the security policy (Gatekeeper and XProtect) before its first start." \
+    'Programs that builds, tests and package installs make start at once, with no check first. Build and test runs get faster.' \
+    'macOS does not check the programs that this terminal app starts against the security policy. A harmful download that you start from the terminal is not stopped.' \
+    true 'needs sudo,security' false \
+    "Ask the user first. Run \`sudo spctl developer-mode enable-terminal\`, which shows the Developer Tools list. Then, in System Settings > Privacy & Security > Developer Tools, turn on $app, and open that app again."
+}
+tn_acsleep() {
+  local id=macos-ac-sleep t='Mac sleeps on power' v
+  v=$(tn_pmsetac)
+  [[ $v =~ ^[0-9]+$ ]] || { tn_fine $id macos "$t" 'not measured'; return; }
+  ((v > 0)) || { tn_fine $id macos "$t" 'sleep 0'; return; }
+  tn_item $id macos power "$t" low "sleep $v" "On power, the Mac sleeps after $v minutes with no input (pmset sleep $v)." \
+    'Long builds, test runs and agent sessions do not stop when nobody uses the Mac.' \
+    'The Mac uses more power when nobody uses it.' false 'needs sudo' false \
+    'Run `sudo pmset -c sleep 0`. The display still sleeps as set. To undo it, run `sudo pmset -c sleep <minutes>`.'
+}
+tn_macos() {
+  tn_zshstart; tn_spotlight; tn_ulimit; tn_brew; tn_fsmonitor; tn_bashorder; tn_rg
+  tn_appnap; tn_devmode; tn_acsleep
+}
+
 # The rows as the JSON object. A row this file did not write right (a field missing, a severity or badge not in the
 # list) stops the command with an error that names the row.
 tn_json() { # <host> <os> <ms>
@@ -499,5 +671,6 @@ tuning() {
   tn_telemetry; tn_proxy; tn_pyhooks; tn_shellhooks; tn_mcp; tn_nodecache; tn_logs "$fc" "$fx"; tn_disk; tn_git
   tn_ipv "$api" "$f4" "$f6" "$os"
   [ "$os" != linux ] || tn_linux "$fb"
+  [ "$os" != macos ] || tn_macos
   tn_json "${HOSTNAME:-}" "${os:-unknown}" $(((${EPOCHREALTIME//[.,]/} - t0) / 1000))
 }
