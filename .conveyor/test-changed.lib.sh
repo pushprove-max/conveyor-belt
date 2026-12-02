@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-# The shared setup of test-changed.test.sh and test-changed-map.test.sh (each sources this file, with HERE and ROOT
-# set): the scratch repository, this checkout's map (HMAP), and the functions the parts use. Each of the two files
-# starts only its own parts, so a map change runs them side by side, each in its own process.
+# The shared setup of test-changed.test.sh, test-changed-map.test.sh, test-changed-areas.test.sh and
+# test-changed-callers.test.sh (each sources this file, with HERE and ROOT set): the scratch repository, this
+# checkout's map (HMAP), and the functions the parts use. Each file starts only its own parts, so a map change runs
+# them side by side, each in its own process.
 set -u
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 AT=@
@@ -60,17 +61,30 @@ mran2() { ran "$@" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//'; }
 sorted() { tr ' ' '\n' | grep . | sort | tr '\n' ' '; }
 # part <name> [m]: p_<name> in the background, in $T/<name> with its own copy of the scratch repo (R, and its map in
 # $T/map), or with m its own copy of this checkout's map copy (M) in place of it: each part copies only the repo it
-# writes to. Its output in $T/<name>.res, and $T/<name>.end once it ran to its end.
-PARTS=()
+# writes to. Its output in $T/<name>.res, and $T/<name>.end once it ran to its end. At most CONVEYOR_TEST_PART_JOBS
+# parts (a positive integer, else 4) run at once: each copies a repo and starts test-changed.sh runs, so one test
+# slot that started every part at once ran 15 or more of them side by side.
+# The slots: the first PART_MAX parts start at once; each later one first reads a line from the slot pipe (PART_FD),
+# which each part writes when it ends, so a part that ended before the read still frees its slot (wait -n on a list
+# of ids can miss a part that already ended, and wait for a part that waits for the next one to start). PART_OWN is
+# the shell that opened the pipe: a subshell that calls part gets slots of its own, not the copied ones.
+PARTS=(); PART_OWN=; PART_FD=; PART_N=0; PART_MAX=4
 part() {
+  if [ "$PART_OWN" != "$BASHPID" ]; then
+    PART_MAX=${CONVEYOR_TEST_PART_JOBS:-4}; [[ $PART_MAX =~ ^[1-9][0-9]*$ ]] || PART_MAX=4
+    mkfifo "$T/part-$BASHPID.slots" && exec {PART_FD}<> "$T/part-$BASHPID.slots" || return 1
+    PART_OWN=$BASHPID; PART_N=0
+  fi
+  if [ "$PART_N" -lt "$PART_MAX" ]; then PART_N=$((PART_N + 1)); else read -r -u "$PART_FD" || return 1; fi
   PARTS+=("$1")
   # R is the part's own path even when it copies none, so a map part that runs against R fails, not the shared repo.
-  (B=$T; T=$T/$1; R=$T/r; mkdir "$T" || exit 1
+  # The slot is freed after the part's subshell ends, however it ends.
+  { (B=$T; T=$T/$1; R=$T/r; mkdir "$T" || exit 1
     # shellcheck disable=SC2034 # M is read by the parts of test-changed-map.test.sh
     if [ -z "${2:-}" ]; then cp -a "$B/r" "$R" && cp "$B/scratch.json" "$T/map"; else cp -a "$B/m" "$T/m" && M=$T/m; fi || exit 1
     # A name with no p_ function (a typo in the list) fails, rather than skipping its cases with no result.
     declare -F "p_$1" > /dev/null || { echo "not ok - no part p_$1"; exit 1; }
-    "p_$1"; : > "$B/$1.end") > "$T/$1.res" 2>&1 &
+    "p_$1"; : > "$B/$1.end") > "$T/$1.res" 2>&1; echo >&"$PART_FD"; } &
 }
 # results: waits for every part, then prints each part's lines in the order the parts started, numbered.
 results() {
