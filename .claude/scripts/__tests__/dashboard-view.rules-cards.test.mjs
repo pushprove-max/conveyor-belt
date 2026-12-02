@@ -3,7 +3,7 @@
 // queue.cards). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, deliver, settle, panel, P, CONTROL, full, act, produced, figure, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, panel, P, CONTROL, full, act, produced, figure, issuesP, cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -127,4 +127,49 @@ test('Rules: with the record of the cards with no GitHub issue not read, the iss
   const w = shown(rules(null));
   assert.deepEqual(flow(w), [['#20', 'ready'], ['#22', 'ready']]);
   assert.deepEqual(unread(w), ['Conveyor could not read the cards with no GitHub issue.']);
+});
+
+// Bug (#2635): Queue forecast counted only the snapshot's skipped list (issues pick would take but for the record), so
+// it said 0 skipped by a rule while All open issues showed issues Skipped by a rule (a standing rule, or none named);
+// and it counted again an issue held by you that a rule also skips.
+test('Queue forecast: skipped by a rule counts and lists the issues All open issues shows as Skipped by a rule', () => {
+  const d = rules([card(1, 'Docs sweep', { rule: 'follow-ups' })]), r = d.panels.rules.data;
+  const o = (n, reasons) => ({ repo: 'sample', card: null, issue: n, title: `Issue ${n}`, url: `${P}/${n}`, priority: 'P2', labels: [], reasons });
+  Object.assign(r, { skipped: [{ issue: 23, title: 'Issue 23', url: `${P}/23`, rule: 'area:infra' }, { issue: 76, title: 'Issue 76', url: `${P}/76`, rule: 'P2' }],
+    control: { ...r.control, held: [76] } });
+  r.open = { ...r.open, held: [o(23, [{ kind: 'rule', rule: 'area:infra' }]), o(30, [{ kind: 'standing', rule: 'no benefit' }]), o(76, [{ kind: 'you' }])],
+    issues: [20, 22, 23, 30, 31, 76].map((n) => ({ repo: 'sample', issue: n, title: `Issue ${n}`, priority: 'P2', labels: [], created: '2026-11-01T00:00:00Z' })) };
+  const w = shown(d);
+  const ruled = Array.from(issuesP(w).querySelectorAll('[data-state="rule"]'), (x) => x.dataset.issue);
+  assert.deepEqual(ruled, ['23', '30', '31'], 'All open issues: #23 (a rule), #30 (a standing rule), #31 (no reason named)');
+  // The three issues and the one card with no GitHub issue a rule skips; #76, held by you, is counted among the held.
+  assert.equal(figure(w, 'skipped'), '4');
+  assert.deepEqual(Array.from(produced(w).querySelectorAll('.rules-skip[data-issue]'), (x) => [x.dataset.issue, x.querySelector('.board-from').textContent]),
+    [['23', 'Conveyor never builds area:infra'], ['30', 'no benefit'], ['31', 'a rule']]);
+});
+
+// Bug (#2635): the forecast priced only the queued GitHub issues and said nothing of the ready cards with no GitHub
+// issue, so 1 issue and 36 cards read as "Forecast for the queue: about $1.61".
+test('Queue forecast: the dollar line names the issues it prices and the ready cards with no GitHub issue it does not', () => {
+  const d = rules(THREE());
+  d.panels.rules.data.forecast = { cards: 2, usd: 1.9, perCard: { usd: 0.95, pct: null }, guard: null, reading: null, pausesAt: null };
+  const line = (x) => produced(shown(x)).querySelector('[data-figure="usd"]').textContent;
+  assert.equal(line(d), 'Forecast for the queue: about $1.90 for 2 issues. Not priced: 3 cards with no GitHub issue.');
+  // With no ready card, the line stays as it was.
+  assert.equal(line(rules([])), 'Forecast for the queue: about $2.85.');
+});
+
+// Bug (#2635): the waiting count's button had aria-controls="rules-waits" while the list was closed, so it named an
+// id that was not in the page.
+test('Queue forecast: the waiting button names the waiting list in aria-controls only while that list is drawn', async () => {
+  const w = shown(rules([card(1, 'Docs sweep', { waitsFor: [20] })]));
+  const btn = () => act(produced(w), 'waits-open');
+  const target = () => { const id = btn().getAttribute('aria-controls'); return id === null ? null : !!w.document.getElementById(id); };
+  assert.equal(target(), null, 'closed: no aria-controls');
+  btn().click();
+  await settle();
+  assert.equal(btn().getAttribute('aria-controls'), 'rules-waits');
+  assert.equal(target(), true, 'open: aria-controls names the drawn list');
+  // With nothing waiting, the button is off and names no list.
+  assert.equal(act(produced(shown(rules([]))), 'waits-open').getAttribute('aria-controls'), null);
 });

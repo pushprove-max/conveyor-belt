@@ -195,13 +195,26 @@
       if (cards().length) cardsAlone(el);
       return el;
     }
-    const q = list(d.queue), sk = list(d.skipped), w = waiters(), wa = waitingAll();
+    const q = list(d.queue), sk = skippedIssues(), w = waiters(), wa = waitingAll();
     el.append(produceStats(all, q, sk, wa), ...unread);
     if (S.waitsOpen && (wa.length || waitingCards().length)) el.append(waitList(wa));
     nextUp(el, q, w);
     forecastLines(el, f, q);
     skippedList(el, sk);
     return el;
+  }
+  // The issues skipped by a rule as All open issues shows them (openIssues(), state rule: a rule, a standing rule, or
+  // not picked for any reason named), each with its rule (null: none named); the snapshot's skipped list (only the
+  // issues pick would take but for the record) when the open issues are not listed.
+  function skippedIssues() {
+    const all = openIssues(), sk = list(S.d.skipped);
+    if (!all) return sk;
+    const rule = new Map(sk.map((x) => [x.issue, x.rule]));
+    list(S.d.open.held).forEach((x) => {
+      const r = list(x.reasons).find((y) => y && (y.kind === 'rule' || y.kind === 'standing'));
+      if (r && !rule.has(x.issue)) rule.set(x.issue, r.rule);
+    });
+    return all.filter((x) => x.state === 'rule').map((x) => Object.assign({}, x, { rule: rule.get(x.issue) ?? null }));
   }
   // With the open issues not listed: what the cards with no GitHub issue alone give.
   function cardsAlone(el) {
@@ -218,7 +231,9 @@
     // The waiting count opens the list of the waiting cards.
     const ws = h('button', 'rules-stat rules-stat-open');
     ws.type = 'button'; ws.dataset.figure = 'waiting'; ws.dataset.act = 'waits-open';
-    ws.setAttribute('aria-expanded', String(S.waitsOpen)); ws.setAttribute('aria-controls', 'rules-waits');
+    ws.setAttribute('aria-expanded', String(S.waitsOpen));
+    // Only while the list is drawn (produce(), cardsAlone()): else the id names nothing in the page.
+    if (S.waitsOpen && waiting) ws.setAttribute('aria-controls', 'rules-waits');
     ws.append(h('span', 'rules-big', String(waiting)), h('span', 'board-from', 'waiting on another card'));
     ws.disabled = !waiting;
     ws.addEventListener('click', () => { S.waitsOpen = !S.waitsOpen; draw(); });
@@ -287,9 +302,11 @@
   // The queue's forecast (f) in dollars, and the guard's warning (q: the queue).
   function forecastLines(el, f, q) {
     const h = S.ctx.h;
-    // The queue's dollars, as one line (no time).
-    const usd = f ? num(f.usd) : null;
-    const fc = h('p', 'rules-forecast', usd === null ? 'Forecast for the queue: not known.' : `Forecast for the queue: about ${S.ctx.money(usd)}.`);
+    // The queue's dollars, as one line (no time). The snapshot prices the queued issues alone (f.cards): with ready
+    // cards with no GitHub issue, the line says how many issues it prices and how many cards it does not.
+    const usd = f ? num(f.usd) : null, nc = readyCards().length;
+    const priced = usd !== null && nc ? ` for ${plural(num(f.cards) ?? q.length, 'issue', 'issues')}. Not priced: ${plural(nc, 'card', 'cards')} with no GitHub issue` : '';
+    const fc = h('p', 'rules-forecast', usd === null ? 'Forecast for the queue: not known.' : `Forecast for the queue: about ${S.ctx.money(usd)}${priced}.`);
     fc.dataset.figure = 'usd';
     el.append(fc);
 

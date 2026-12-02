@@ -1251,6 +1251,10 @@ Some cards wait to be picked and have no GitHub issue, for example review follow
 Overview. Each one shows its kind, for example "Review follow-up of #12", and its title.
 
 - **Queue forecast** counts them with the issues. A card that is ready counts in "ready to build".
+- The dollar forecast prices only the queued issues. When cards are ready, the line says how many issues it prices
+  and how many cards it does not price.
+- "skipped by a rule" counts the same issues that **All open issues** shows as Skipped by a rule, and the cards that
+  a rule skips.
 - **Builds next, in this order** shows the cards that are ready, at their place in the pick order.
 - "waiting on another card" opens the list of the cards that wait. Each one says what it waits on.
 - **Skipped** shows each card that a rule skips, with the rule.
