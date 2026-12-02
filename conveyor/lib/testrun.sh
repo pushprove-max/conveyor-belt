@@ -344,11 +344,11 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   # check that is not a card's Test step's (MUT_RUN, lib/mutate.sh mutone()) makes none. Once it holds its slot, its
   # ask says so (slot_served): the Board's full run, which gives way to an ask not served, starts its files again.
   [ -n "${MUT_RUN:-}" ] || slot_ask || :
-  if [ -z "$SLOT_HOME" ]; then ws=$SECONDS; testslot "$1"; TEST_SLOTS=$((${TEST_SLOTS:-0} + SECONDS - ws)); fi; slot_served # TEST_SLOTS: the wait in testslot() alone, not the list before it
+  ws=$SECONDS; [ -n "$SLOT_HOME" ] || testslot "$1"; ws=$((SECONDS - ws)); TEST_SLOTS=$((${TEST_SLOTS:-0} + ws)); slot_served # ws, TEST_SLOTS: the wait in testslot() alone, not the list before it
   # A pretest checks main again once it holds the slot. A nested test run chooses its own mode.
   if [ "${3:-}" = pretest ] && ! pretestok; then [ -z "$mw" ] || printf '%s\n' "$mw" > "$1.whole"
     [ -n "$SLOT_HOME" ] || slot_free; slot_unask; return 1; fi
-  TEST_WAIT=$((SECONDS - w)); TEST_FREE=$((SLOT_N - $(slot_used))); w=$SECONDS; t0=$(date +%s)
+  TEST_WAIT=$ws; TEST_FREE=$((SLOT_N - $(slot_used))); w=$SECONDS; t0=$(date +%s)
   # The `off` lines (flakyoff()), which testlist.sh rerunlist() does not keep: given to the run again too, so it runs no
   # case or file kept off that its list would otherwise select (a case of the runner that did not finish).
   off=$(grep $'^off\t' "$1.rerun" 2>/dev/null)

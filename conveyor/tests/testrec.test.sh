@@ -378,14 +378,29 @@ t_testreckeptretry() {
 }
 
 # A card's run whose test list takes 3 seconds (the real listcmd(), with bash's clock moved on 3 seconds) on the slot
-# the case's run holds already (SLOT_HOME), so it waits for none. Bug it catches: tests() added to TEST_SLOTS the
-# seconds from its own start, so the list's 3 seconds showed as slotWait on the Board though no slot was waited for.
+# the case's run holds already (SLOT_HOME), so it waits for none. Bugs it catches: tests() added to TEST_SLOTS the
+# seconds from its own start, so the list's 3 seconds showed as slotWait on the Board though no slot was waited for;
+# and TEST_WAIT (the test line's wait, drawn as slot wait) counted them too.
 t_testrecslotlist() {
   setup '[]'; echo 'echo "ran $CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
   fx_wt 'echo seven >> a.txt' b.txt base
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'eval "real_$(declare -f listcmd)"; listcmd() { SECONDS=$((SECONDS + 3)); real_listcmd "$@"; }
     TEST_SLOTS=10; tests "$FXWT"; echo "rc=$? slots=$TEST_SLOTS wait=$TEST_WAIT"'
-  grep -q '^rc=0 slots=1[01] wait=[3-9]' "$T/$CASE/run.out" \
-    || fail "a card's run whose list took 3 seconds on a slot it held already added more than its slot wait to TEST_SLOTS (10 before), or did not run: $(cat "$T/$CASE/run.out")"
+  grep -q '^rc=0 slots=1[01] wait=[01]$' "$T/$CASE/run.out" \
+    || fail "a card's run whose list took 3 seconds on a slot it held already counted the list as slot wait (TEST_SLOTS 10 before, TEST_WAIT not 0 or 1), or did not run: $(cat "$T/$CASE/run.out")"
+}
+
+# The same list of 3 seconds, on a card that holds no slot and takes the free one of a pool of one (testslot()).
+# Bug it catches: the testslot() branch of tests() counted the list's seconds in TEST_SLOTS (slotWait) and TEST_WAIT,
+# which the case above, on a slot held already, never reaches.
+t_testrecslotfree() {
+  setup '[]'; echo 'echo "ran $CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
+  fx_wt 'echo seven >> a.txt' b.txt base
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "real_$(declare -f listcmd)"; listcmd() { SECONDS=$((SECONDS + 3)); real_listcmd "$@"; }
+    unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:$T/$CASE/slots
+    TEST_SLOTS=10; tests "$FXWT"; echo "rc=$? home=$SLOT_HOME slots=$TEST_SLOTS wait=$TEST_WAIT"'
+  grep -q '^rc=0 home= slots=1[01] wait=[01]$' "$T/$CASE/run.out" \
+    || fail "a card's run whose list took 3 seconds and that took a free slot counted the list as slot wait (TEST_SLOTS 10 before, TEST_WAIT not 0 or 1), held a slot before it, or did not run: $(cat "$T/$CASE/run.out")"
 }
