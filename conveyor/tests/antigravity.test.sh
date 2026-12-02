@@ -433,6 +433,8 @@ builder	{"name": "write_file", "args": {"Path": "d/../../.agents/hooks.json", "C
 --readonly	{"name": "read_file", "args": {"Path": "f.txt"}}	{"decision":"deny","reason":"conveyor: this session reads only in
 --readonly	{"name": "read_file", "args": {"Path": "b.txt"}}	{"decision":"auto_approve"}
 EOF
+  # Bug: a name check read any path that starts with `..` as a way out of the folder, so a write to an entry named
+  # ..new.json in .agents (through the link ag, or named directly) was auto-approved.
   while IFS=$'\t' read -r c want; do
     out=$(node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
     [[ $out == "$want"* ]] || fail "guard $s $w, given {toolCall: $c}: answered $out, not $want"
@@ -443,6 +445,8 @@ EOF
 {"name": "write_file", "args": {"Path": "ag/hooks.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 {"name": "write_file", "args": {"Path": "ag/new/x.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 {"name": "write_file", "args": {"Path": "sub/new.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "write_file", "args": {"Path": "ag/..new.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+{"name": "write_file", "args": {"Path": ".agents/..new.json", "Content": "x"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 {"name": "list_dir", "args": {"DirectoryPath": "ag"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
 {"name": "read_file", "args": {"Path": "b.txt"}}	{"decision":"auto_approve"}
 {"name": "write_file", "args": {"Path": "sub/c.txt", "Content": "x"}}	{"decision":"auto_approve"}
