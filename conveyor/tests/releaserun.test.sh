@@ -88,9 +88,16 @@ t_relcache() {
   [ "$(relmain '.commits[0].subject')" = '"fix: change 55"' ] || fail "the commits listed are not the newest first: $(relmain '.commits[0]')"
   [ "$(sed -n 1p "$f")" = "$(git -C "$R" rev-parse HEAD) v1.0.0 $(git -C "$R" rev-parse refs/tags/v1.0.0) " ] || fail "the key is not main's head and the tag (no docs/releases/): $(sed -n 1p "$f")"
   relmark
-  [ "$(relmain .marked)" = true ] || fail "an unchanged main did not give the kept release back: $(relmain)"
+  # Bug it catches: a cache hit that still ran git log, git rev-list and jq -Rcs before it gave the kept JSON back.
+  # relspy runs releasemain() with git and jq wrapped to log those three calls to $T/$CASE.spy.
+  relspy() { rm -f "$T/$CASE.spy"; relcall eval 'git() { case $1 in log|rev-list) echo "git $1" >> "$T/$CASE.spy";; esac; command git "$@"; }
+    jq() { [ "$1" != -Rcs ] || echo "jq -Rcs" >> "$T/$CASE.spy"; command jq "$@"; }; releasemain' | jq -c "$1"; }
+  [ "$(relspy .marked)" = true ] || fail "an unchanged main did not give the kept release back: $(relmain)"
+  [ ! -s "$T/$CASE.spy" ] || fail "an unchanged main ran these before it gave the kept release back: $(tr '\n' ' ' < "$T/$CASE.spy")"
   git -C "$R" commit -q --allow-empty -m 'fix: one more' || fail "the fixture could not be made"
-  [ "$(relmain)" = '["v1.0.0",56,50,null]' ] || fail "a new commit on main did not make the release again: $(relmain)"
+  # The spy sees the three calls when main moved, so its empty log above is not a spy that sees nothing.
+  [ "$(relspy '[.tag, .count, (.commits | length), .marked]')" = '["v1.0.0",56,50,null]' ] || fail "a new commit on main did not make the release again: $(relmain)"
+  [ "$(sort "$T/$CASE.spy" 2>/dev/null | tr '\n' ' ')" = 'git log git rev-list jq -Rcs ' ] || fail "the spy did not log git log, git rev-list and jq -Rcs when main moved: $(cat "$T/$CASE.spy" 2>/dev/null)"
   relmark; git -C "$R" tag v1.1.0
   [ "$(relmain)" = '["v1.1.0",0,0,null]' ] || fail "a new v* tag did not make the release again: $(relmain)"
   relmark; mkdir -p "$R/docs/releases" && printf '# 1.2.0\n' > "$R/docs/releases/1.2.0.md" && git -C "$R" add docs/releases && git -C "$R" commit -q -m 'docs: notes' || fail "the fixture could not be made"
