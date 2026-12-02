@@ -129,17 +129,25 @@ t_excerptsonce() {
 # Bug: the Board reads a card's reviewed lines on demand, as the snapshot leaves them out: history excerpts gives
 # another card's, or leaves out which review kept each (its line's time, the Board's review step's at), so an earlier
 # review shows a later one's lines at the same place. The reader is called on record lines alone.
+# Bug it catches too (#2530 D4): its step list leaves out a step's start or the seconds its code reload took
+# (reloadSec), or gives another card's; a start line written before reloadSec has it null, not 0.
 t_exdetail() {
   setup '[]'
   jq -c . >> "$ST/cards.jsonl" <<'EOF'
+{"card":"c1","issue":5,"step":"start","time":"2026-01-01T00:00:30Z","of":"build"}
 {"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:01:00Z","reason":"","excerpts":[{"at":"a.sh:2","side":"new","from":2,"lines":["x"]}]}
+{"card":"c2","issue":6,"step":"start","time":"2026-01-01T00:01:10Z","of":"build","reloadSec":9}
+{"card":"c1","issue":5,"step":"start","time":"2026-01-01T00:01:20Z","of":"fix","reloadSec":0}
 {"card":"c2","issue":6,"step":"review","time":"2026-01-01T00:01:30Z","reason":"","excerpts":[{"at":"b.sh:1","side":"new","from":1,"lines":["y"]}]}
 {"card":"c1","issue":5,"step":"fix","reason":""}
+{"card":"c1","issue":5,"step":"start","time":"2026-01-01T00:01:50Z","of":"review","reloadSec":12.345}
 {"card":"c1","issue":5,"step":"review","time":"2026-01-01T00:02:00Z","reason":"","excerpts":[{"at":"a.sh:2","side":"new","from":2,"lines":["z"]}]}
 EOF
   [ "$(loop history excerpts c1 | jq -c '[.card, (.excerpts | map([.review, .at, .lines[0]]))]')" = '["c1",[["2026-01-01T00:01:00Z","a.sh:2","x"],["2026-01-01T00:02:00Z","a.sh:2","z"]]]' ] \
     || fail "history excerpts does not give the card's reviewed lines with the review that kept each: $(loop history excerpts c1)"
-  [ "$(loop history excerpts c9)" = '{"card":"c9","excerpts":[]}' ] || fail "a card with no reviewed lines is not an empty list: $(loop history excerpts c9)"
+  [ "$(loop history excerpts c1 | jq -c '.steps')" = '[{"of":"build","time":"2026-01-01T00:00:30Z","reloadSec":null},{"of":"fix","time":"2026-01-01T00:01:20Z","reloadSec":0},{"of":"review","time":"2026-01-01T00:01:50Z","reloadSec":12.345}]' ] \
+    || fail "history excerpts does not list c1's step starts, oldest first, each with its reloadSec: $(loop history excerpts c1)"
+  [ "$(loop history excerpts c9)" = '{"card":"c9","excerpts":[],"steps":[]}' ] || fail "a card with no reviewed lines is not an empty list: $(loop history excerpts c9)"
 }
 
 # #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the

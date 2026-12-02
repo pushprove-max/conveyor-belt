@@ -2981,6 +2981,11 @@ the judge's sort (`accepted`, `declined`, `outside` or `selfheals`), effect and 
 earlier review of the card gets the findings of that earlier review's judge. When no judge read the review, the
 findings are the review's `[P<n>]` lines, with no sort. The page server gives the same to a logged-in
 page at `GET /reviews`.
+`conveyor.sh history excerpts <card>` prints the lines that the findings of the card's reviews cite (`excerpts`), and
+the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the
+card used at that start to reload new Conveyor code, also when the new code did not load and the card kept its old
+code. It is 0 when there was no reload: no new commit, or a new commit that changes no engine file. It is null when the
+start record does not have it.
 `conveyor.sh history misses <card>` prints the `misses` field of each Claude step of one card: the requests that wrote
 the prompt to the cache again, by cause (`prefix`, `tool`, `wait`). Each cause has its count (`n`), the tokens written
 again (`tokens`) and their cost in dollars (`usd`). Steps of a card that `retry` gave back are included, and so is

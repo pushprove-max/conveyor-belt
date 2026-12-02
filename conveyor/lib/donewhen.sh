@@ -356,10 +356,13 @@ dwdetail() { # <card>
 # A card's excerpts, which the snapshot leaves out: the lines each of its reviews' findings cites, as its review lines
 # keep them (excerpts(), lib/excerpts.sh), oldest review first, each with the time of the review line that kept it (the
 # time the Board's review step has, at), so a review shows its own lines and not a later one's at the same place:
-# {card, excerpts: [{review, at, side, from, lines}]}. The Board reads it when a finding's place is opened (history excerpts).
+# {card, excerpts: [{review, at, side, from, lines}], steps}. The Board reads it when a finding's place is opened (history excerpts).
+# steps: the card's step list, each start line oldest first as {of, time, reloadSec}: the seconds its code reload
+# took (began(), lib/card.sh), null on a line written before start lines carried it.
 exdetail() { # <card>
-  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '{card: $c, excerpts: [inputs | fromjson? | objects
-    | select(.card == $c and .step == "review") | .time as $t | .excerpts | arrays[] | objects | {review: $t} + .]}'
+  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
+    | {card: $c, excerpts: [$l[] | select(.step == "review") | .time as $t | .excerpts | arrays[] | objects | {review: $t} + .],
+      steps: [$l[] | select(.step == "start") | {of, time, reloadSec}]}'
 }
 # A card's reviews with their findings and answers, which the snapshot leaves out: each review line of the card, oldest
 # first, as {round (1 for its first review line, as the track counts them), time, verdict (its result), findings,

@@ -343,12 +343,13 @@ line() { # <card> <issue> <step> <result> [extra json]
     | termmask "$tf" doneLines doneWhenItems reason result 2>/dev/null) || [ -z "$m" ] || x=$m
   [ -z "${PICK:-}" ] || [ "${PICKCARD:-}" != "$1" ] || p=$PICK
   # The waits waitnote noted since the card's last line; a start line holds none, so they wait for the next line.
+  # A start line has reloadSec: the seconds its code reload took (began(), lib/card.sh), 0 from a writer with no reload.
   [ "$3" = start ] || [ ! -s "$CARDS/$1.waits" ] \
     || w=$(jq -cRn '[inputs | fromjson? | objects | select((.name | type == "string") and (.sec | type == "number"))]' "$CARDS/$1.waits" 2>/dev/null) || w='[]'
   printf '%s' "$x" | jq -c --arg c "$1" --argjson i "$2" --arg s "$3" --arg r "$4" --arg repo "$REPO" --argjson p "$p" --argjson w "$w" \
     '. as $x | {card:$c,issue:$i,step:$s,time:(now|todate),tokens:{claude:0,codex:0},result:$r,sha:"",reason:"",repo:$repo} * $x | .reason |= .[0:1500]
      | if $p != null then .pick = $p else . end
-     | if $s == "start" then . else
+     | if $s == "start" then .reloadSec //= 0 else
          ($w + (if $s == "test" and (.wait | type == "number") then [{name: "slot", sec: .wait}] else [] end)
           + (if $s == "review" and (.judge | type == "object") and (.judge.sec | type == "number") then [{name: "judge", sec: .judge.sec}] else [] end)
           | map(select(.sec > 0)) | group_by(.name) | map({name: .[0].name, sec: (map(.sec) | add)})) as $ws

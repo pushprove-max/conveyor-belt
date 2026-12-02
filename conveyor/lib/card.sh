@@ -13,9 +13,9 @@ began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON
   local e=''; [ -n "${4:-}" ] || [ "$3" != test ] || [ -z "${tbefore:-}" ] || set -- "$1" "$2" "$3" "$(jq -cn --arg b "$tbefore" '{before: $b}')" # a test step's start line in pretest() (lib/cardland.sh: tbefore), as settle()'s in its fit onto main there, is marked before: "review", so the Board draws no landing (track.jq)
   switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3" # capmark(): lib/run.sh
   # A card on the code of a commit it switched to: its start line names that commit, so prune() (inflight(),
-  # lib/install.sh) keeps its install while the card runs; its worktree line names the commit it started on.
+  # lib/install.sh) keeps its install while the card runs; its worktree line names the commit it started on. Its reloadSec: the seconds switchcode()'s reload took, loaded or kept off (RELOADSEC); with no reload line() (lib/records.sh) gives every start line its 0.
   [ -z "$RAN" ] || [ "$RAN" != "${CODESEEN:-}" ] || e=",\"engine\":\"$RAN\""
-  e="{\"of\":\"$3\"$e}"; [ -z "${4:-}" ] || e=$(jq -c --argjson m "$4" '. + $m' <<<"$e") || return 1; record "$1" "$2" start ok "$e"
+  e="{\"of\":\"$3\"$e${RELOADSEC:+,\"reloadSec\":$RELOADSEC}}"; [ -z "${4:-}" ] || e=$(jq -c --argjson m "$4" '. + $m' <<<"$e") || return 1; record "$1" "$2" start ok "$e"
 }
 # The form of the files a card saves for its steps (<worktree>.review, .test, .ready, .rerun and the rest): a commit
 # whose code cannot read the files that the code before it saved raises it, and a running card then keeps its old code (switchcode()).
@@ -36,11 +36,11 @@ STEPFILES=1
 # changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings. All this is for a commit that changes an engine file: one that changes none since the card's (noengine(), lib/install.sh) moves the card to it with no reload, and only its rules, header and settings are made again.
 # shellcheck disable=SC2034 # CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
 switchcode() { # <card> <the step it begins>
-  local s p d v old new why='' light='' tmp f i k o=() nv=()
+  local s p d v old new why='' light='' tmp f i k t0 o=() nv=(); RELOADSEC='' # the seconds of this step's reload, to the millisecond, for began()'s start line: none with no reload, or a move with no engine file changed (line() then writes 0)
   s=$(jq -r --argjson p "$$" 'select(.pid == $p) | [.commit // "", .checkout // ""] | @tsv' "$SAYS" 2>/dev/null) || return 0
   IFS=$'\t' read -r p d <<<"$s"
   [ -n "$p" ] && [ -n "$RAN" ] && [ "$p" != "$RAN" ] && [ "$p" != "${CODESEEN:-}" ] && { [ -n "$OWN" ] || [ -z "$d" ] || [ "$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)" = "$p" ]; } || return 0 # a checkout's record is a switch only to the commit the checkout holds, the code loaded below: a stale loop's own older commit is not (a card it started on the checkout's new code, cardload(), lib/install.sh), nor one the checkout has moved on from
-  CODESEEN=$p; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
+  CODESEEN=$p; t0=${EPOCHREALTIME//[.,]/}; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
   ! noengine "${d%/*}" "$RAN" "$p" || { light=1; : > "$tmp/load"; } # a commit that changes no engine file since RAN (noengine(), lib/install.sh, in the plugin folder that holds it): the card's code is already its code, so nothing loads (an empty $tmp/load) and the card moves to it with no archive and no codediff(); its start lines name it (began()) and a restart hands it on (cardcode(), lib/run.sh). Its rules, header and settings are made again below all the same, as they read the project's files too (.conveyor/card-rules.md and the area rule files in cardrules(), .conveyor/hooks.json in cardsettings()). One that changes an engine file, or that git cannot compare, is loaded.
   v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$d/lib/card.sh" 2>/dev/null)
   if [ -n "$light$OWN" ]; then old=$HERE new=$d # the old and new code's files, to compare (none with no engine file changed): each install's own read-only folder, or from a checkout the engine folders of the two commits that all cards share (codecache(), lib/install.sh), the new one loaded to run from the checkout ($d)
@@ -69,7 +69,7 @@ switchcode() { # <card> <the step it begins>
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
     hdr=${nv[0]}; rules=${nv[1]}
-  fi; rm -rf "$tmp"
+  fi; rm -rf "$tmp"; [ -n "$light" ] || { t0=$(((${EPOCHREALTIME//[.,]/} - t0 + 500) / 1000)); printf -v RELOADSEC '%d.%03d' $((t0 / 1000)) $((t0 % 1000)); } # a reload, loaded or kept off (why), took its time all the same: the archive, codediff() and the new code's checks
   if [ -n "$why" ]; then echo "conveyor: card $1: Conveyor took commit $p; the card goes on with its old code, commit $RAN: $why"
   elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi

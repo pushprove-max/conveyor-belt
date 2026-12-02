@@ -499,7 +499,10 @@ Reading the belt:
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
-  and each Evidence line of a report compared at the commit of the run and on main now. `history misses <card id>`
+  and each Evidence line of a report compared at the commit of the run and on main now. `history excerpts <card id>`
+  prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
+  the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there
+  was no reload, and null on a start record that does not have it. `history misses <card id>`
   prints the `misses` field of each step of that card ([Cards](cards.md)), a step that failed and blocked the card
   too: each cause (`prefix`, `tool`, `wait`) with its count, its tokens and its cost in dollars (`usd`). With no card
   id, it prints the sum for each cause over the steps of the last 7 days, and the number of cards. The cost uses the
