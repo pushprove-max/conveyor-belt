@@ -156,26 +156,28 @@ parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of o
   jq -c --argjson s "$1" '$s + ((.data.repository // {}) | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))' <<<"${a:-null}" 2>/dev/null || printf '%s\n' "$1"
 }
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
-  local ps p j b s='{}' r='{}' qs='' n=0
+  local ps p out r='{}' qs='' n=0
   ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
     | $r[] | select((.held | not) and $landed[.card // ""] == null and ((.label | strings) // "" | startswith("Review follow-up of "))) | .parent | numbers | select(. >= 1)' | sort -un) || return 1
-  for p in $ps; do
-    ! jq -e --argjson p "$p" 'any(.[]; .number == $p)' <<<"$2" > /dev/null 2>&1 || continue
+  ps="[${ps//$'\n'/,}]"
+  # The parents not in the open issues, in one jq run, not one for each parent (#2563).
+  for p in $(jq -r --argjson ps "$ps" '$ps - map(.number) | .[]' <<<"$2"); do
     qs+=" i$p: issue(number: $p) { body }"; n=$((n + 1))
     [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs"); qs='' n=0; }
   done
   [ -z "$qs" ] || r=$(parentbodies "$r" "$qs")
-  for p in $ps; do
-    if j=$(jq -ce --argjson p "$p" 'first(.[] | select(.number == $p)) | {body: (.body // "")}' <<<"$2" 2>/dev/null) \
-      || j=$(jq -ce --arg p "$p" '.[$p] | strings | {body: .}' <<<"$r" 2>/dev/null); then
-      b=$(jq -r "$DEPS"'baddeps | first // empty' <<<"$j") || return 1
-      if [ -n "$b" ]; then echo "conveyor: #$p has the line \"${b:0:200}\", not a list of issues in the form #N; its review follow-ups wait" >&2; j=null
-      else j=$(jq -c '[.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n")' <<<"$j") || return 1; fi
-    else echo "conveyor: the Depends on: lines of #$p could not be read; its review follow-ups wait" >&2; j=null; fi
-    s=$(jq -c --arg p "$p" --argjson j "$j" '.[$p] = $j' <<<"$s") || return 1
-  done
-  printf '%s\n' "$s"
+  # The whole answer in one jq run (#2563): each stderr line on a line of its own (a body's line has no newline), then
+  # the answer, last. The open issues and the bodies go on its input, as Linux refuses an argument over 128 KiB.
+  out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" "$DEPS"'input as $o | input as $r
+    | [$ps[] | . as $p | (first($o[] | select(.number == $p) | {body: (.body // "")}) // ($r[$p | tostring] | strings | {body: .}) // null) as $j
+      | if $j == null then {p: $p, say: "conveyor: the Depends on: lines of #\($p) could not be read; its review follow-ups wait"}
+        else ($j | baddeps | first) as $b
+        | if $b != null then {p: $p, say: "conveyor: #\($p) has the line \"\($b[0:200])\", not a list of issues in the form #N; its review follow-ups wait"}
+          else {p: $p, line: ([$j.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n"))} end end]
+    | {lines: (map({key: (.p | tostring), value: .line}) | from_entries), say: [.[].say | strings]} | (.say[]), (.lines | tojson)') || return 1
+  [ "${out%$'\n'*}" = "$out" ] || printf '%s\n' "${out%$'\n'*}" >&2
+  printf '%s\n' "${out##*$'\n'}"
 }
 # The sibling card a part's lines (retry()'s) say it is blocked on (its last end line is a blocked one with waitsOn), or
 # nothing: Retry of the part retries that sibling. Nothing while partback() gives the part back.
