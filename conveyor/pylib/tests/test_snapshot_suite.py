@@ -1,0 +1,239 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's tests.settings.survey, tests.suitePlan, tests.suiteNow, serena and bench made in Python
+(pylib/snapshot/suite.py, bench.py), against the shell's (surveystate(), lib/survey.sh; spsnap() and spnow(),
+lib/suiteplan.sh; serenastatus(), lib/serena.sh; the bench part of snapshot() with swe_versionsnow(), bench/swe.sh, and
+the jq of lib/snapshot.sh that puts them in the record) on the same state folder: each field the same JSON text,
+number for number and key for key. Run by conveyor/unit/unit.sh when a module named below changes, or from the
+repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_suite.py."""
+# unit: conveyor/pylib/snapshot/suite.py
+# unit: conveyor/pylib/snapshot/bench.py
+import contextlib
+import importlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+assemble = importlib.import_module("pylib.snapshot.assemble")
+jqv = importlib.import_module("pylib.snapshot.jqv")
+snapfix = importlib.import_module("pylib.tests.snapfix")
+enc = jqv.enc
+
+NOW = snapfix.NOW
+DEAD = 2 ** 22 + 7
+PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
+        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
+                   "nonProductAreas": []},
+        "test": {"command": "bash run-tests.sh"}, "push": {"env": {}}, "models": {}}
+FIELDS = ("survey", "suitePlan", "suiteNow", "serena", "bench")
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def jl(*xs):
+    return "".join((x if isinstance(x, str) else json.dumps(x, separators=(",", ":"))) + "\n" for x in xs)
+
+
+def line(card, issue, step, t, **kw):
+    return {"card": card, "issue": issue, "step": step, "time": f"2026-11-{t}Z", "result": "ok", "sha": kw.pop("sha", ""),
+            "reason": "", "repo": "ex", "tokens": {"claude": 0, "codex": 0}, **kw}
+
+
+def gitdo(repo, *a):
+    return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+def commit(repo, msg):
+    write(os.path.join(repo, "f.txt"), msg + "\n")
+    gitdo(repo, "add", "-A")
+    gitdo(repo, "commit", "-qm", msg)
+    return gitdo(repo, "rev-parse", "HEAD")
+
+
+def state(d, st, s1, s2, s3):
+    """The state files each field reads: a weekly survey whose kept period (an older file's month) is next week's, so
+    the next is the week after; three suite plans (an older one done, the newest still running, so the one between is
+    taken) whose filings landed by issue, by a card that picked the entry again (its landed line in the ended list), and
+    by the landed list; suite runs before the history's start, without a wall, before the plan, and two after its cards
+    landed of which only the older holds their commits; a host file with the tmpfs on at 1 MB and a core kept; a board
+    whose running run's process is gone; a source with releases, a peeled tag, a bad name and main; a serena that prints
+    two lines."""
+    write(os.path.join(st, "control.json"), json.dumps({"testsFrom": "2026-11-02T00:00:00Z"}))
+    write(os.path.join(st, "survey.json"), json.dumps({"month": "2026-W47", "issue": 12, "at": 5}))
+    # Card ids of CARDIDRE's form and whole landed lines: the copy's check sets aside a line of any other.
+    cl, cp = "c20261107T230000-ex-21", "c20261108T010000-ex-0"
+    write(os.path.join(st, "cards.jsonl"), jl(line(cl, 21, "picked", "07T23:00:00"), line(cl, 21, "landed", "08T00:00:00", sha=s2, product=False),
+                                              line(cp, 0, "picked", "08T01:00:00", entry="e1")))
+    write(os.path.join(st, "archive", "ended.jsonl"), jl(line(cp, 0, "landed", "08T02:00:00", sha=s3, product=False)))
+    write(os.path.join(st, "landed.tsv"), f"c20261106T000000-ex-22\t22\t{s2}\t2026-11-07T00:00:00Z\nshort\t1\n")
+    write(os.path.join(st, "suiteruns.jsonl"), jl(
+        {"time": "2026-11-01T00:00:00Z", "wall": 50, "files": {}},
+        {"time": "2026-11-05T00:00:00Z", "wall": 40, "yieldSec": 3, "files": {"a": {"cpu": 1.25}, "b": {"cpu": 2}, "c": {}}},
+        {"time": "2026-11-05T06:00:00Z", "files": {}},
+        {"time": "2026-11-09T00:00:00Z", "wall": 30, "sha": s3, "yieldSec": 2.5, "files": {"a": {"cpu": 1}}},
+        {"time": "2026-11-09T05:00:00Z", "wall": 20, "sha": s1, "files": {}}, "not json"))
+    ta = os.path.join(st, "testactions")
+    plan = {"action": "suite-plan", "state": "done", "end": "2026-11-06T01:00:00Z", "commit": s1, "target": 10, "toggles": None,
+            "cards": [{"n": 1, "title": "split a"}], "skipped": False, "accelerators": {"testTmpfs": {"on": True, "value": "auto"}},
+            "filed": {"1": "#21", "2": "e1", "3": "#22", "4": 7}}
+    write(os.path.join(ta, "p1.json"), json.dumps({**plan, "id": "p1", "start": "2026-11-04T00:00:00Z", "filed": {}}))
+    write(os.path.join(ta, "p2.json"), json.dumps({**plan, "id": "p2", "start": "2026-11-06T00:00:00Z", "asked": "x"}))
+    write(os.path.join(ta, "p3.json"), json.dumps({**plan, "id": "p3", "start": "2026-11-09T00:00:00Z", "state": "running"}))
+    write(os.path.join(ta, "j.json"), json.dumps({"id": "j", "action": "judge", "state": "done", "start": "2026-11-10T00:00:00Z"}))
+    write(os.path.join(d, "cfg", "conveyor", "host.json"), json.dumps({"testTmpfs": "auto", "testTmpMB": 1, "reserveCores": [0]}))
+    write(os.path.join(st, "bench", "swe", "board.json"), json.dumps({
+        "live": {"state": "running", "pid": DEAD, "current": "t1", "active": ["a"], "run": "r1"}, "soloKey": "stale",
+        "versions": [{"name": "old"}], "expected": {"x": 1}}))
+    src = os.path.join(d, "src")
+    gitdo(d, "init", "-q", "-b", "main", src)
+    commit(src, "a")
+    gitdo(src, "tag", "v1.2.0")
+    commit(src, "b")
+    gitdo(src, "tag", "-a", "-m", "ten", "v1.10.0")
+    gitdo(src, "tag", "v2.0")
+    commit(src, "c")
+    # stub: a serena on PATH whose --version prints two lines, as the real one does not run here.
+    write(os.path.join(d, "bin", "serena"), "#!/bin/sh\nprintf 'serena 1.2.3\\nmore\\n'\n")
+    os.chmod(os.path.join(d, "bin", "serena"), 0o755)
+    return src
+
+
+def fixture(d, full):
+    """Main's checkout (s1, s2, s3: its commits; the state folder inside it, as the shell finds it with no host file's
+    record) and, with full, the state files state() writes and the bench source (None without)."""
+    main = os.path.join(d, "main")
+    st = os.path.join(main, "conveyor", "state")
+    pack = json.loads(json.dumps(PACK))
+    if full:
+        pack["test"].update(survey="weekly", surveyHour=3, poolCommand="run-pool", cache="manifest")
+    write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
+    write(os.path.join(main, ".gitignore"), "conveyor/\n")
+    gitdo(d, "init", "-q", "-b", "main", main)
+    s1, s2, s3 = (commit(main, x) for x in ("one", "two", "three"))
+    os.makedirs(st, exist_ok=True)
+    os.makedirs(os.path.join(d, "cards"))
+    return main, st, (state(d, st, s1, s2, s3) if full else None)
+
+
+# The shell snapshot's parts on the fixture, as snapshot() makes them (the records read from a copy, READ, as there;
+# its kept parts in a folder of their own, so the Python snapshot makes serena itself), then its own jq that puts them
+# in the record. $5 is the bench block of snapshot() and $6 that jq, both cut from lib/snapshot.sh.
+SHELL = r"""
+export CONVEYOR_MAIN=$1 CONVEYOR_CARDS=$2 XDG_CONFIG_HOME=$3
+. "$4/conveyor.sh" state-dir > /dev/null && for l in $SNAPLIBS; do . "$4/lib/$l.sh" || exit 9; done && names || exit 9
+d=$(mktemp -d) && SNAPPARTS=$d/parts && READ=$d/rec || exit 9
+cp "$STATE" "$READ" 2>/dev/null || : > "$READ"
+svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
+snappart serena "$(serenakey)" "$d/serena" serenastatus 2>/dev/null && [ -s "$d/serena" ] || echo null > "$d/serena"
+eval "$5"
+jq -cn --argjson tp '[{"settings": {}}]' --argjson svy "$svy" --slurpfile spl <(spsnap) --slurpfile spn <(spnow) --slurpfile sr "$d/serena" \
+  --slurpfile bn "$d/bench" --argjson bv "$bv" "{} | .serena = \$sr[0] | $6 | {survey: .tests.settings.survey, suitePlan: .tests.suitePlan,
+  suiteNow: .tests.suiteNow, serena, bench}"
+jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --argjson fd "$FLAKY_DAYS" \
+  '{tdx: $tdx, tdl: $tdl, tam: $tam, fd: $fd}'
+rm -rf "$d"
+"""
+
+
+def shellparts():
+    """(the bench block of snapshot(), its jq that puts tests and bench in the record), cut from lib/snapshot.sh."""
+    s = snapfix.source("lib/snapshot.sh")
+    b = re.search(r'^  echo null > "\$d/bench"\n.*?^  fi$', s, re.MULTILINE | re.DOTALL)
+    t = re.search(r"(\.tests = \(\$tp\[0\] .*?\.suiteNow = \$spn\[0\] else \. end\)).*?(\.bench = \(\$bn\[0\] .*? end\))", s)
+    if b is None or t is None or ".serena = $sr[0]" not in s:
+        raise AssertionError("lib/snapshot.sh makes bench, tests.suitePlan or serena with no shell this test can find")
+    return b[0], f"{t[1]} | {t[2]}"
+
+
+def stale(st, src):
+    """versions.json as an earlier hour left it for the source src."""
+    write(os.path.join(st, "bench", "swe", "versions.json"), json.dumps({"key": f"{src} 2026-11-09T05", "versions": [{"name": "v0.1.0", "commit": "abc"}]}))
+
+
+class Same(unittest.TestCase):
+    def compare(self, full, gone=None):
+        """gone: a bench source that is no folder and cannot be read, with stale() kept versions of it."""
+        with tempfile.TemporaryDirectory() as d:
+            main, st, src = fixture(d, full)
+            if gone:
+                src = gone
+                stale(st, src)
+            os.makedirs(os.path.join(d, "shm"))
+            # PATH: the stub serena first (full), and no folder of a serena of this machine; the tmpfs folder of
+            # testtmpfs() in d.
+            path = [p for p in os.environ.get("PATH", "").split(":") if p and not os.path.exists(os.path.join(p, "serena"))]
+            env = {"PATH": ":".join(([f"{d}/bin"] if full else []) + path), "CONVEYOR_TEST_SHM": os.path.join(d, "shm")}
+            shenv = {**env, "TZ": "UTC", "CONVEYOR_TEST_POOL": f"2:{d}/slots", "SNAPLIBS": snapfix.quoted("commands/snapshot.sh", "SNAPLIBS"),
+                     **({"CONVEYOR_BENCH_SOURCE": src} if src else {})}
+            rc, out, err = snapfix.bash(SHELL, "-", main, os.path.join(d, "cards"), os.path.join(d, "cfg"), CONVEYOR, *shellparts(), **shenv)
+            self.assertEqual(rc, 0, err[-2000:])
+            got, consts = out.splitlines()
+            want = jqv.loads(got)
+            if gone:
+                # The shell kept the list under this hour: put back the earlier hour's, so the Python snapshot reads it.
+                stale(st, src)
+            pout, perr = io.StringIO(), io.StringIO()
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(pout), contextlib.redirect_stderr(perr):
+                rc = assemble.run(st, [*snapfix.snapargs(main, d, json.loads(consts)), *([f"benchsource={src}"] if src else [])])
+            self.assertEqual(rc, 0, perr.getvalue()[-2000:])
+            r = jqv.loads(pout.getvalue())
+            py = {"survey": r["tests"]["settings"]["survey"], "suitePlan": r["tests"]["suitePlan"], "suiteNow": r["tests"]["suiteNow"],
+                  "serena": r["serena"], "bench": r["bench"]}
+            for k in FIELDS:
+                self.assertEqual(enc(py[k]), enc(want[k]), f"{k}: the Python snapshot's is the first, the shell's the second")
+            self.assertEqual(list(r).index("serena"), list(r).index("lintCommands") + 1, "serena is not where the shell puts it")
+            self.assertEqual(list(r)[list(r).index("testMap") + 1], "bench", "bench is not where the shell puts it")
+            vp = os.path.join(st, "bench", "swe", "versions.json")
+            if not os.path.exists(vp):
+                return py, None
+            with open(vp, encoding="utf-8") as fh:
+                return py, json.load(fh)
+
+    def test_fields_as_the_shell(self):
+        """Bug caught: the Python snapshot has no survey, suitePlan, suiteNow, serena or bench (left to this part of
+        the port), or makes one otherwise than the shell on the same files: the survey's next date past the kept
+        period, the plan taken, its run before, its cards' landed time by issue, entry and landed list, its run after
+        that holds their commits (not the newest), a run's CPU and wait, the cores less those kept, an accelerator,
+        serena's first line, a gone run shown stopped, the solo key, or the versions in release order."""
+        py, _ = self.compare(True)
+        # The fixture reaches the branches it is built for: without them the comparison above proves little.
+        self.assertEqual((py["survey"]["next"], py["survey"]["last"]), ("2026-11-23", {"period": "2026-W47", "issue": 12, "at": None}))
+        p = py["suitePlan"]
+        self.assertEqual((p["id"], p["landed"], p["before"]["time"], p["after"]["time"], p["filed"]),
+                         ("p2", "2026-11-08T02:00:00Z", "2026-11-05T00:00:00Z", "2026-11-09T00:00:00Z", {"1": "#21", "2": "e1", "3": "#22"}))
+        a = py["suiteNow"]["accelerators"]
+        self.assertEqual((a["testTmpfs"]["on"], a["test.poolCommand"]["on"], a["test.cache"]["on"]), (True, True, True))
+        self.assertEqual((py["serena"]["version"], py["bench"]["live"]["state"]), ("serena 1.2.3", "stopped"))
+        self.assertEqual([x["name"] for x in py["bench"]["versions"]], ["main", "v1.10.0", "v1.2.0"])
+
+    def test_no_source_state(self):
+        """Bug caught: with no survey record, suite plan, suite run, host file, board, kept versions or serena, the
+        Python snapshot gives these fields otherwise than the shell (a plan or run where the shell has null, a survey
+        with a last, serena installed, a board of its own)."""
+        py, _ = self.compare(False)
+        self.assertEqual((py["survey"]["last"], py["suitePlan"], py["suiteNow"]["run"], py["serena"]["installed"]), (None, None, None, False))
+
+    def test_stale_versions(self):
+        """Bug caught: when the bench source cannot be read, the Python snapshot does not fall back to the last list
+        kept for that source in an earlier hour as the shell does, or does not keep it under this hour (so the source
+        is asked again on each snapshot)."""
+        py, kept = self.compare(False, gone="/nonexistent/conveyor-src")
+        self.assertEqual(py["bench"], {"versions": [{"name": "v0.1.0", "commit": "abc"}]})
+        self.assertEqual(kept, {"key": "/nonexistent/conveyor-src 2026-11-10T12", "versions": [{"name": "v0.1.0", "commit": "abc"}]})
+
+
+if __name__ == "__main__":
+    unittest.main()

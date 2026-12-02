@@ -123,16 +123,16 @@ tn_agyrules() {
 # The sizes of the last card's prompt, written by tn_briefsize() and read by tn_cardrules(): brief-size.json beside the
 # card records (STATE, lib/paths.sh). Fails with no STATE.
 tn_brieffile() { [ -n "${STATE-}" ] && printf '%s/brief-size.json' "${STATE%/*}"; }
-# <card> <its card rules> <its card prompt>, as cardopen() (lib/card.sh) makes them: {card, time, rulesBytes, briefBytes}
-# to tn_brieffile(), the rules as cardrules() put them together for this card's issue (the core rules, the pack's
-# card-rules.md and the area rule files the issue names) and the rest of the prompt (the brief), each in bytes. The
-# last card's only, written whole (a file of its own moved in place), so two cards at once leave one whole file. Never
-# fails: a size that cannot be written leaves the last one.
+# <card> <its card rules> <its brief>, as cardopen() (lib/card.sh) hands them to cardprompt(): {card, time, rulesBytes,
+# briefBytes} to tn_brieffile(), the rules as cardrules() put them together for this card's issue (the core rules, the
+# pack's card-rules.md and the area rule files the issue names) and the brief, each in bytes (the prompt's `# Rules`
+# heading and its separators are in neither). The last card's only, written whole (a file of its own moved in place),
+# so two cards at once leave one whole file. Never fails: a size that cannot be written leaves the last one.
 tn_briefsize() {
   local f r p
   f=$(tn_brieffile) && r=$(printf %s "$2" | wc -c) && p=$(printf %s "$3" | wc -c) || return 0
   jq -nc --arg c "$1" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson r $((r)) --argjson p $((p)) \
-    '{card: $c, time: $t, rulesBytes: $r, briefBytes: ($p - $r)}' > "$f.$1" 2> /dev/null && mv -f "$f.$1" "$f" 2> /dev/null \
+    '{card: $c, time: $t, rulesBytes: $r, briefBytes: $p}' > "$f.$1" 2> /dev/null && mv -f "$f.$1" "$f" 2> /dev/null \
     || rm -f "$f.$1" 2> /dev/null
   return 0
 }

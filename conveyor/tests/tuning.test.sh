@@ -486,9 +486,9 @@ t_tuningagyrules() {
 # Bugs it catches: the card rules not reported apart (the core, the pack and the area files summed into one number or
 # left out), a missing area file counted as 0 bytes with no word, a pack that is not JSON read as one with no areas,
 # the card rules held to a CLI's limit (a core file over 32768 bytes given as an item), and the assembled rules and
-# brief of the last card not reported (tn_briefsize(), which cardopen() calls): their sizes counted in characters,
-# not bytes, the brief counted with the rules in it, an earlier card's sizes kept over the last one's, and a size
-# file that is not one record read as sizes.
+# brief of the last card not reported as tn_briefsize() wrote them: their sizes counted in characters, not bytes, an
+# earlier card's sizes kept over the last one's, and a size file that is not one record read as sizes. That
+# cardopen() writes its own card's sizes, with the brief alone: t_rulesall (rules.test.sh), on a real card's prompt.
 t_tuningcardrules() {
   local m=$T/$CASE/main
   mkdir -p "$T/$CASE/home" "$T/$CASE/state" || fail 'the fixture folders'
@@ -498,13 +498,13 @@ t_tuningcardrules() {
   tnhas '[.items[].id] == [] and (.fine[] | select(.id == "conveyor-card-rules") | .metric
     == "last card none, core 40000 bytes, pack 100 bytes, area file rules/z.md not found, areas 500 bytes in 2 files, of which a card gets the ones its issue names")' \
     'the core, pack and area rules must each have their size, a missing area file named, no last card named before one ran, and no CLI limit applied'
-  # Two cards, as cardopen() gives them: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), in a
-  # prompt of 7 + 10 bytes; the second card's sizes must be the ones kept.
+  # Two cards' rules and briefs: rules of 3 characters in 7 bytes (é and ü are 2 bytes each, ✓ 3), and a brief of 13
+  # characters in 21 bytes (é, ü and ✓, then 9 + 5 one-byte characters); the second card's sizes must be the ones kept.
   ( STATE=$T/$CASE/state/cards.jsonl; . "$SRC/lib/tuningdocs.sh" && tn_briefsize c1 'x' 'x and more' \
       && tn_briefsize c2 'éü✓' 'éü✓ and more'"$(printf '%5s' '')" ) || fail 'tn_briefsize failed'
   F_RULES=$T/$CASE/core.md tnbudget
-  tnhas '.fine[] | select(.id == "conveyor-card-rules") | .metric | test("^last card c2 at [0-9TZ:-]+: rules 7 bytes, brief 14 bytes, core 40000 bytes, pack 100 bytes, ")' \
-    'the last card c2 must be named, its rules in bytes (7) and its brief (the prompt of 21 bytes less the rules) apart'
+  tnhas '.fine[] | select(.id == "conveyor-card-rules") | .metric | test("^last card c2 at [0-9TZ:-]+: rules 7 bytes, brief 21 bytes, core 40000 bytes, pack 100 bytes, ")' \
+    'the last card c2 must be named, its rules in bytes (7) and its brief in bytes (21) apart'
   [ -z "$(find "$T/$CASE/state" -name 'brief-size.json.*')" ] || fail "tn_briefsize left its own file behind: $(ls "$T/$CASE/state")"
   printf '%s\n%s\n' '{"card":"c1","time":"t","rulesBytes":1,"briefBytes":2}' '{"card":"c2","time":"t","rulesBytes":1,"briefBytes":2}' > "$T/$CASE/state/brief-size.json"
   tnput "$m/.conveyor/project.json" 'not json {'; rm -f "$m/.conveyor/card-rules.md"

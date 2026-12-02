@@ -553,7 +553,16 @@ Each session runs `opencode run --model <provider>/<model> --format json --auto`
 every permission nothing denies, as a Claude session's bypass mode does; OpenCode's run mode denies its question
 tool itself. The project's own OpenCode config is not read (`OPENCODE_DISABLE_PROJECT_CONFIG`), as a Claude session
 reads no project settings; the config file the engine writes for the card (`<worktree>.opencode.json`, named by
-`OPENCODE_CONFIG`) loads the guard plugin.
+`OPENCODE_CONFIG`) loads the guard plugin. Your own OpenCode config is not read either: the session's config folder
+(`XDG_CONFIG_HOME`) is `<worktree>.ochome`, which links each entry of your config folder except `opencode`, so the
+commands the session runs still find their own config. Your MCP servers, plugins, instructions, skills and
+`AGENTS.md` stay out of the session, and so do `~/.claude`'s (`OPENCODE_DISABLE_CLAUDE_CODE`). The card's config
+file denies every skill, and holds the `provider` and `providers` of your `config.json`, `opencode.json` and
+`opencode.jsonc`, so a model on a provider you defined there still runs. These files can have comments and trailing
+commas. A `{file:<path>}` value in a provider can be relative to its file. Only you can read the card's config file.
+If one of these files names a provider and is not valid JSON, the session does not start, and the card blocks saying
+why. The variables `OPENCODE_CONFIG_DIR`, `OPENCODE_CONFIG_CONTENT`, `OPENCODE_CLI_CONFIG_CONTENT` and
+`OPENCODE_PERMISSION` are removed from the session's environment.
 
 OpenCode's events fill the same live record as Claude's: turns (each `step_finish`, one call of the model), the
 action (the tool that ran last and what it names, or writing, or thinking), the last output, and usage: input, cache
@@ -597,8 +606,7 @@ runner that fails) refuse every call. No guard of a Claude session goes unenforc
 report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 1.x or 2.x (the plugin
 APIs the guard plugins are written for), when `opencode run --help` of a 2.x does not show `--standalone` and
 `--archived`, when the guard plugin of that version or `guard.sh` is missing, or when the card's settings file is.
-Plugins the host's user installed for OpenCode (`~/.config/opencode`) still load, after the guard plugin; one that
-rewrites a call after the guards' turn is not seen by them.
+Plugins you installed for OpenCode (`~/.config/opencode`) do not load in a builder session (OpenCode builder, above).
 
 ## Codex builder
 
@@ -787,8 +795,9 @@ date.
 | Flag or field | Where the engine uses it | Version | Checked |
 | --- | --- | --- | --- |
 | `run`, the prompt on stdin | `lib/session.sh`: `builder()`; `lib/review.sh`: `ocrun()`, for `opencodereview()`, `judgecall()`, `lib/session.sh`: `startcheck()`, `lib/pick.sh`: `askmodel()` and `lib/testaction.sh`: `tarun()` | 2.4.1 | 2026-12-02 |
-| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR` and `CONVEYOR_GUARD_SETTINGS`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
-| `plugin: ["file://<the guard plugin>"]` in the config file | `lib/session.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
+| `OPENCODE_DISABLE_PROJECT_CONFIG=1` in the environment; for `builder()`, `OPENCODE_CONFIG` (the config file `ocready()` writes), `CLAUDE_PROJECT_DIR`, `CONVEYOR_GUARD_SETTINGS`, `XDG_CONFIG_HOME` (the folder `<worktree>.ochome`) and `OPENCODE_DISABLE_CLAUDE_CODE=1`; for `ocrun()`, `OPENCODE_CONFIG_CONTENT` (the agent `conveyor-readonly`) | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
+| `plugin: ["file://<the guard plugin>"]` in the config file | `lib/claudelast.sh`: `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: the guard plugin ran the `PreToolUse` hook of the settings file on the call's shell command |
+| `permission: {skill: "deny"}` and the user's `provider` in the config file; the user config folder `$XDG_CONFIG_HOME/opencode` | `ocready()`, for `builder()` | 2.4.1 | 2026-12-02: `opencode debug config` named the card's config file alone, and `opencode models` listed the carried provider's model |
 | `--model` | `builder()` | 2.4.1 | 2026-12-02 |
 | `-m <provider>/<model>#<variant>` (2.x) | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--format json` | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |

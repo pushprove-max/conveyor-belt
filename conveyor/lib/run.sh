@@ -203,7 +203,7 @@ revive() { # <the loop's own cards, one a line>
     [ "$(stdb ask ended "$c" 2>/dev/null)" != true ] || continue
     wt=$CARDS/$c
     gonewt "$c" "$wt" "$step" || continue
-    hd=''; [ "$split" != true ] || { x=$(CTLSYNC=1 locked control hold "$n" 2>&1 >/dev/null) && hd=held || hd=unheld; } # a split's umbrella, on disk (CTLSYNC): above
+    hd=''; [ "$split" != true ] || { x=$(CONVEYOR_HOLDBY=split CTLSYNC=1 locked control hold "$n" 2>&1 >/dev/null) && hd=held || hd=unheld; } # a split's umbrella, on disk (CTLSYNC), its released entry kept (CONVEYOR_HOLDBY=split, control()): above
     ( block "$c" "$n" "$wt" "$GONE" ) || continue # blocked meanwhile by another process (block() leaves it): that one gives it back
     if [ -d "$wt" ] || [ "$n" = 0 ]; then
       echo "conveyor: card $c had an open record and its process was gone; it is blocked$([ "$n" = 0 ] || echo ", its change left in its worktree: \`retry $n\` takes issue #$n again")"

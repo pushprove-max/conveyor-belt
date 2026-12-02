@@ -64,6 +64,18 @@ splitgone() {
       | .split = {verdict: "split", why: "", hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 3, files: 1}, filed: [100101, 100102]}'; } > "$ST/cards.jsonl"
 }
 
+# Bug caught (review of #2605's follow-up): revive()'s hold of #7, the umbrella of c7-7's split, which the owner released
+# with the sum of its body, took that released entry out, so the slices of #7 lost the text of the yes (relbody(),
+# lib/pick.sh) and, once a later pick removed the kept body, read the text edited after it. The hold keeps the entry.
+t_splitreviverelkept() {
+  splitgone
+  jq -c '.released["7"] = {at: "2026-11-01T00:00:00Z", sum: ("a" * 64)}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
+    || fail "the released entry of #7 could not be written"
+  fx_in 'revive ""'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held, .released["7"].sum == ("a" * 64)]' "$ST/control.json")" = '[[7],true]' ] \
+    || fail "revive \"\" of c7-7, which split #7 released with a sum, did not hold #7 with its released entry kept (exit $RC): $(jq -c '[.held, .released]' "$ST/control.json") $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7-7 recorded its split line, slices filed, and its process is gone; revive() cannot hold #7, and the owner then
 # presses Retry on c7-7 (retry 7). Bug caught (review of the split retry): a hold that failed was not read, and #7 went
 # back to the pick unheld, built whole beside its slices. c7-7 is blocked, #7 is not given back, and the line names the

@@ -18,6 +18,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   holdlog, by                                          the hold log (HOLDLOG) and who a hold this drops is logged as
                                                        dropped by; both needed
   clock, releaseby, unlabeled                          CONVEYOR_NOW, CONVEYOR_RELEASEBY and CONVEYOR_UNLABELED
+  holdby                                               for hold: split when a split holds its umbrella
+                                                       (CONVEYOR_HOLDBY=split), which keeps its released entry
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
   open                                                 for now: the open issues' numbers and the card ids of now
@@ -71,7 +73,7 @@ PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "sums", "open", "prefix", "clinames", "efforts", "clis", "allowed", "host",
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "clinames", "efforts", "clis", "allowed", "host",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
@@ -83,6 +85,8 @@ def value(k, v):
         return int(v) if re.fullmatch("[0-9]{1,9}", v) else None
     if k == "member":
         return v if v == "1" else None
+    if k == "holdby":
+        return v if v == "split" else None
     if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes"):
         try:
             x = json.loads(v)

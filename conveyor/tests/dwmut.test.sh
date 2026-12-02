@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the rule Mutation checks off withdraws each Done-when item that asks for a mutation target
 # (mutitem(), lib/donewhen.sh) from the brief (issuepart(), lib/session.sh) and from the Done-when check (donewhen(),
-# dwform() for precheck): with no check run, such an item could never be met, and the card went to a fix session.
+# dwform() for precheck): with no check run, such an item could never be met, and the card went to a fix session. A
+# card whose every item is withdrawn closes before its build step (dwallgone(), goneclose(), lib/dwgone.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -100,4 +101,62 @@ t_dwmutprecheck() {
   out=$(cd "$FXWT" && CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" precheck 7 "$T/$CASE/reply" 2>&1)
   ! grep -q 'D2' <<<"$out" && ! grep -q 'conveyor precheck:' <<<"$out" \
     || fail "precheck 7 on a reply that answers D1 alone, D2 withdrawn, asked for D2 or did not run: $out"
+}
+
+DMGONE='every Done-when item asks for a mutation result, and the rule Mutation checks is off'
+DMONLY=$'Follow-up of #7: slice 2 of 2.\n\n## Done when\n- tests catch at least 70% of mutants'
+# A split part of #7 with no GitHub issue (a card of issue 0, as splitcards() files it), whose body is <body>, with the
+# rule Mutation checks at <mutwhen>; its pick, then card() as the loop runs it (cardrun(), lib/run.sh). The build
+# session makes no change, so a card that builds blocks with nothing to review. DMPART: the part's entry id.
+dmpart() { # <mutwhen> <body>
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules "mutwhen=$1" > /dev/null || fail "control rules mutwhen=$1 was refused"
+  : > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  DMB=$2 fx_in 'tcadd "" "Part" "$DMB" "" "Split part of #7" "[\"follow-up\"]" 7'
+  DMPART=$(cat "$T/$CASE/run.out"); [ "$RC" = 0 ] && [ -n "$DMPART" ] || fail "the split part was not queued (exit $RC): $DMPART"
+  fx_in 'read -r c _ < <(locked pick "" "" "[]") && [ "$c" = "'"$DMPART"'" ] && card "$c" 0'
+}
+
+# D2. Bug it catches: with the rule off, a split part whose only item asks for a mutation score still ran a session,
+# which changed nothing and blocked the card; nor did the part count as done, so a part after it waited for ever.
+t_dwmutgone() {
+  dmpart off "$DMONLY"
+  [ "$RC" = 0 ] || fail "card() of the part exited non-zero (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(st "select(.card == \"$DMPART\" and .step == \"closed\") | .reason")" = "$DMGONE" ] \
+    || fail "the part whose only item is withdrawn did not close with the reason: $(st "select(.card == \"$DMPART\") | [.step, .reason] | @json")"
+  [ ! -s "$STUB/sessions" ] || fail "the withdrawn part started a session: $(cat "$STUB/sessions")"
+  [ ! -e "$T/$CASE/cards/$DMPART" ] || fail "the closed part kept its worktree"
+  # Done for its parent: a sibling whose `Depends on:` names the part is picked (TADONE, the reading the parent's close uses too).
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  DMB="Depends on: $DMPART"$'\n\n## Done when\n- the parser handles empty input' fx_in 'tcadd "" "Next" "$DMB" "" "Split part of #7" "[\"follow-up\"]" 7'
+  local next; next=$(cat "$T/$CASE/run.out")
+  fx_in 'locked pick "" "" "[]"'
+  [ "$RC" = 0 ] && [ "$(cut -d ' ' -f 1 "$T/$CASE/run.out" | grep '^c[0-9]')" = "$next" ] || fail "the part that depends on the closed part $DMPART was not picked: $(cat "$T/$CASE/run.out")"
+}
+
+# D2. Bug it catches: the close ran with the rule on too, so a mutation target no check withdrew was dropped unbuilt.
+t_dwmuttest() {
+  dmpart test "$DMONLY"
+  [ -s "$STUB/sessions" ] || fail "with the rule test, the part did not start its build: $(st "select(.card == \"$DMPART\") | [.step, .reason] | @json")"
+  [ -z "$(st 'select(.step == "closed")')" ] || fail "with the rule test, the part was closed: $(st 'select(.step == "closed")')"
+}
+
+# D4. Bug it catches: an item about the mutation check's own code (no level to reach) closed its card unbuilt.
+t_dwmutbuilds() {
+  dmpart off $'Part.\n\n## Done when\n- a `.mut.*` file written 30 s ago keeps the card off the stuck list\n- mutation checks run on a test slot'
+  [ -s "$STUB/sessions" ] || fail "the part with no mutation target did not start its build: $(st "select(.card == \"$DMPART\") | [.step, .reason] | @json")"
+  [ -z "$(st 'select(.step == "closed")')" ] || fail "the part with no mutation target was closed: $(st 'select(.step == "closed")')"
+}
+
+# D3. Bug it catches: a card of a GitHub issue closed this way left its issue open, so the belt picked it again.
+t_dwmutissue() {
+  setup "[$(issue 7 2026-01-01 | jq -c --arg b "$DMONLY" '.body = $b')]"
+  loop control rules mutwhen=off > /dev/null || fail "control rules mutwhen=off was refused"
+  fx_in 'read -r c n _ < <(locked pick "" "" "$(asked)") && [ "$n" = 7 ] && card "$c" 7'
+  [ "$RC" = 0 ] || fail "the pick and card() of #7 exited non-zero (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && grep -qF "$DMGONE" "$STUB/close-comments" \
+    || fail "#7 was not closed with the reason as its comment: $(cat "$STUB/closed" "$STUB/close-comments" 2>&1)"
+  [ "$(st 'select(.step == "closed") | .reason')" = "$DMGONE" ] && [ ! -s "$STUB/sessions" ] \
+    || fail "card of #7 did not close before a session: $(st 'select(.step | IN("closed", "blocked")) | .reason'); $(cat "$STUB/sessions" 2>&1)"
 }

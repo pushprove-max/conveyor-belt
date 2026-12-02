@@ -21,7 +21,8 @@ The keys, each <key>=<value>, as the shell has them:
                               object, CLI_TTL, LIMIT_CMD), read from their one source by the caller
   claudesettings, codexhome   CLAUDE_SETTINGS and CODEX_HOME (empty: ~/.codex)
   cache                       XDG_CACHE_HOME (empty: ~/.cache)
-  testpool                    CONVEYOR_TEST_POOL (slot_pool())"""
+  testpool                    CONVEYOR_TEST_POOL (slot_pool())
+  benchsource                 CONVEYOR_BENCH_SOURCE (swe_src(), bench/swe.sh), empty for this checkout's origin"""
 import json
 import os
 import re
@@ -34,7 +35,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "efforts", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax", "tadebuglimit", "nodeps",
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
-        "claudesettings", "codexhome", "cache", "testpool")
+        "claudesettings", "codexhome", "cache", "testpool", "benchsource")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
            "tadebuglimit", "nowmax", "clittl")
 JSONS = ("efforts", "lanekinds", "clibin")

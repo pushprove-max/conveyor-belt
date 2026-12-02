@@ -270,9 +270,11 @@ def guard(c, a, args, o):
 
 
 def hold(c, a, args, o):
-    """The issues held; their entries of released go."""
+    """The issues held; their entries of released go, unless a split holds them as its umbrella (o's holdby is split):
+    the entry keeps the sum of the text the owner said yes to, which the split's parts read (relbody(), lib/pick.sh)."""
     c["held"] = sorted({*c["held"], *issues(a, args)})
-    c["released"] = {k: x for k, x in c["released"].items() if k not in args}
+    if o.get("holdby") != "split":
+        c["released"] = {k: x for k, x in c["released"].items() if k not in args}
 
 
 def dated(c, v, o):

@@ -70,3 +70,33 @@ t_slicesrelbodyclosed() {
   relsplit closed
   unsplit "edited after its release, held, then closed and cleaned up by a later pick" "was held after your yes"
 }
+
+# Bug caught (review of #2605): the split's own hold of #7, an outside issue the owner released, took its released entry
+# out. A queued part's brief (brief(), lib/session.sh, as the part's card makes it) then read its parent #7 as held
+# after the yes and said it could not be read; once #7 closed and a later pick (rehold()) removed the kept body and
+# title, a retried part's brief, made the same way, held the title and body the author wrote after the yes. The
+# split's hold keeps the entry, so both briefs hold the released title and body, whole.
+t_slicesrelbodysplit() {
+  slices on "$SPLIT2" "[$(big 7 | jq -c '.authorAssociation = "NONE"')]"
+  jq -c --arg s "$(jq -j '.[0].body' "$STUB/issues.json" | sha256sum | cut -d' ' -f1)" '.rules.splitissues = false | .released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' \
+    "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" && mkdir -p "$ST/released-bodies" \
+    && jq -j '.[0].body' "$STUB/issues.json" > "$ST/released-bodies/7.md" && printf 'big 7' > "$ST/released-bodies/7.title" || fail "the release of #7 could not be written"
+  fx_in 'splitcheck c1-7 7'
+  # The closed line ends #7's one card, so the later pick's cleanup (rehold()) finds no open card of #7.
+  [ "$RC" = 1 ] && [ "$(st 'select(.step == "split" or .step == "closed") | .step' | tr '\n' ' ')" = 'split closed ' ] && jq -e '.held | index(7)' "$ST/control.json" >/dev/null \
+    || fail "splitcheck c1-7 7 did not split #7 into cards, close its card and hold #7 (exit $RC): $(cat "$T/$CASE/run.out")"
+  local was p w b
+  # The first part is picked as card cP (testpick() gives it its card id), as t_parentonce in parentbrief.test.sh does.
+  p=cP; was=$(jq -r '.[0].body' "$STUB/issues.json") && jq -e '.cards[0].body | startswith("Follow-up of #7: slice 1 of 2.")' "$ST/testactions/cards.json" >/dev/null \
+    && jq '.cards[0].card = "cP"' "$ST/testactions/cards.json" > "$STUB/tc.new" && mv "$STUB/tc.new" "$ST/testactions/cards.json" \
+    || fail "the parts of #7 were not filed as cards: $(cat "$ST/testactions/cards.json" 2>/dev/null)"
+  jq -c 'map(.title = "drop X now" | .body += "\n- fourth")' "$STUB/issues.json" > "$STUB/i" && mv "$STUB/i" "$STUB/issues.json" || fail "#7 could not be edited"
+  # The second brief runs after #7 left the open issues (closed) and a pick's cleanup of the kept texts (rehold "[]").
+  for w in queued 'closed, cleaned up by a later pick and retried'; do
+    rm -f "$T/$CASE/brief"
+    fx_in "$([ "$w" = queued ] || echo 'rehold "[]" || exit 4;') "'brief "'"$p"'" "$(testcardissue "'"$p"'")" HDR > "$T/$CASE/brief"'
+    b=$(cat "$T/$CASE/brief" 2>/dev/null)
+    [ "$RC" = 0 ] && [[ $b == *$'## The parent issue #7 (as it is now)\nIts rulings'*$'\n### #7: big 7\n\n'"$was"$'\n'* && $b != *'drop X'* && $b != *fourth* ]] \
+      || fail "the brief of part $p of #7, $w after #7 was retitled 'drop X now' and given a fourth item after the yes, did not hold the released title and body alone (exit $RC): $b $(cat "$T/$CASE/run.out")"
+  done
+}

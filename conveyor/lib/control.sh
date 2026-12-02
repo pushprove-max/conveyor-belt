@@ -1665,7 +1665,12 @@ control() { # [action [arguments]]
         # jq reads a --dir among its arguments as its own option: the folder alone is given.
         set -- ssh "$2" "${4:-}"; f='.suiteMachine = {kind: "ssh", target: $v[1], dir: (if $v[2] == "" then "~/conveyor-suite" else $v[2] end)}'
       else bad; return; fi ;;
-    hold) [ $# != 0 ] && nums "$@" || { bad; return; }; f='.held = (.held + ($v | map(tonumber)) | unique) | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
+    # hold: each issue named held, and its released entry taken out, unless a split holds it as its umbrella
+    # (CONVEYOR_HOLDBY=split: splitcheck(), lib/slices.sh, and revive(), lib/run.sh): the entry keeps the sum of the
+    # text the owner said yes to, which its parts read (relbody(), lib/pick.sh). Bug: without it a part lost the
+    # approved text, and after a later pick removed the kept body (rehold()), got the title and body edited after the yes.
+    hold) [ $# != 0 ] && nums "$@" || { bad; return; }; f='.held = (.held + ($v | map(tonumber)) | unique)'
+      [ "${CONVEYOR_HOLDBY:-}" = split ] || f+=' | .released |= with_entries(select(.key | IN($v[]) | not))' ;;
     # adopt: the filing hooks' hold (foreman/foreman.sh filed) of the issues named: each one opened in a span of
     # startHeld, or after the filing mark (the owner may select Queue while a command files several), that
     # startSeen does not have yet (an older issue opened in the queue, which the command's output may link too, is
@@ -2044,6 +2049,7 @@ pysame() { # <what> <py> <sh> [args]
 ctlpy() { # <file> <hold log> <by> [args]
   local k=()
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
+    hold) [ "${CONVEYOR_HOLDBY:-}" != split ] || k=("holdby=split") ;;
     model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
