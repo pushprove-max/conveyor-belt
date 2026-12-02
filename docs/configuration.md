@@ -1687,7 +1687,8 @@ commands work in a shell:
   Board tab or a shell since you opened the editor is not lost to a stale draft. `presets.json` keeps the 20 newest versions of each
   of your presets, and a save after the 20th removes the oldest,
 - `conveyor.sh preset export [<id>]`: one file, `{"conveyorPreset": 1, "id", "name", "what", "from", "version",
-  "set"}`, with no account, path or issue number in it; with no id, the project's rules now,
+  "set"}`, with no issue number in it. It can name accounts, by name only, and the machine that runs the release
+  suite, so check them before you share the file. With no id, it holds the project's rules now,
 - `conveyor.sh preset import <file> [--save]`: checks each value and lists each rule it skips; it applies nothing,
 - `conveyor.sh preset delete <id>`.
 

@@ -1117,7 +1117,8 @@ the projects on this machine that use it. Click a row to pick the preset. A long
 
 The preset that you picked is on the right. A table shows each rule that the preset changes, by group, with the value
 now and the value with the preset. When **Apply** cannot change a rule, its row shows the value of the preset and the
-reason. Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
+reason. When the preset has fewer lanes than this project, the Lanes row names each lane with kinds that **Apply**
+removes, as "removes Card 3: docs". Clear the box of a row to keep that rule as it is. **Apply** writes the changes to this project. Nothing
 changes until you press it. A line above the list then says what was sent, with **Undo**. After **Undo**, the line says
 what was undone. The line stays after you reload the page. **Also apply to** applies the preset to the other projects
 on this machine too, each with its own write and its own Undo. When you pick another project, or when a project joins

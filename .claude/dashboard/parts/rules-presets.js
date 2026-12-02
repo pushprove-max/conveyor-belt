@@ -11,7 +11,9 @@
 //   changes against the rules now, the projects that use it). A press on a row picks it.
 // - The preset picked, on the right: each rule it would change, by group, its value now and with the preset, a box to
 //   skip it, Apply (Also apply to: each other project its own write and its own Undo), Edit or Duplicate to edit,
-//   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks is kept: Apply leaves it as it is.
+//   Export and Copy the command, and Used by. A seat whose CLI the build machine lacks (fix and testFix too) and an
+//   account the host file does not list are kept: Apply leaves them as they are. The Lanes row names each lane with
+//   kinds that Apply drops.
 // - The preset editor, on the right in place of the preset picked: name, what it is for, and each rule with the
 //   Board's own control and an In preset box; of yours, how many rules changed and Save as version <n+1>; else saves a
 //   new preset; Discard changes saves nothing. A built-in is never
@@ -169,9 +171,26 @@
     const s = S.d.modelSettings && typeof S.d.modelSettings === 'object' ? S.d.modelSettings.builder : null;
     return s && s.clis && typeof s.clis === 'object' ? new Set(Object.keys(s.clis)) : null;
   }
-  // What a preset would change in a record: [{key, now, after, kept}], and the rules already the same. kept: why Apply
-  // leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose CLI is not installed,
-  // or the change that would leave teststep solo or testskip on with teststeponly on, given the rules <skips> leaves as they are.
+  // The names of the host file's accounts; null when the snapshot does not say.
+  const hostAccounts = () => (Array.isArray(S.d.accounts) ? S.d.accounts.filter((x) => typeof x === 'string') : null);
+  // The seats whose CLI Apply checks: the editor's (SEATS) and the fix and testFix seats, which have no row in it. A fix
+  // seat that names a model alone (no CLI) is the builder's CLI, so never kept.
+  const CLISEATS = SEATS.concat(['fix', 'testFix']);
+  // Why Apply keeps the change of rule k to v as it is, or null: a seat whose CLI is not installed (has) or an account the
+  // host file does not list (names), as presetdiff() (lib/preset.sh) says. A null has or names keeps nothing.
+  function keptWhy(k, v, has, names) {
+    if (CLISEATS.includes(k)) return v && typeof v === 'object' && typeof v.cli === 'string' && has && !has.has(v.cli) ? 'kept: the CLI is not installed' : null;
+    if (k === 'account' || k === 'reviewAccount') return typeof v === 'string' && names && !names.includes(v) ? 'kept: the host file lists no such account' : null;
+    return null;
+  }
+  // The lanes Apply drops: each lane of the record (now) past the preset's lanes (after) that names kinds, as
+  // [{lane: its Card number (lane 1 is Card 1), kinds}], as presetdiff()'s removed.
+  const dropped = (now, after) => list(now).map((kinds, i) => ({ lane: i + 1, kinds }))
+    .filter((x) => x.lane > list(after).length && !(Array.isArray(x.kinds) && !x.kinds.length)).map((x) => ({ lane: x.lane, kinds: list(x.kinds).map(String) }));
+  // What a preset would change in a record: [{key, now, after, kept, removed (lanes alone)}], and the rules already the
+  // same. kept: why Apply leaves a change as it is, as the host's diff says (presetdiff(), lib/preset.sh): a seat whose
+  // CLI is not installed, an account the host file does not list, or the change that would leave teststep solo or
+  // testskip on with teststeponly on, given the rules <skips> leaves as they are.
   // Whether a rule's value now is the preset's, by content: a stored seat reads back {model, effort, cli} while the
   // preset holds {cli, model, effort}, and same() compares JSON text, in which the order of the keys counts.
   const keyed = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, keyed(v[k])])) : v);
@@ -179,12 +198,11 @@
   const SOLOKEPT = 'kept: refused, teststep=solo with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   const TESTSKIPKEPT = 'kept: refused, testskip=on with teststeponly=on is refused: with no Test step, the sessions must run the tests';
   function diff(rec, p, skips = new Set()) {
-    const has = installed(), changes = [], sameKeys = [];
+    const has = installed(), names = hostAccounts(), changes = [], sameKeys = [];
     flat(p.set).forEach(([k, v]) => {
       const now = at(rec, k);
       if (alike(now, v)) { sameKeys.push(k); return; }
-      const kept = SEATS.includes(k) && v && has && !has.has(v.cli) ? 'kept: the CLI is not installed' : null;
-      changes.push({ key: k, now, after: v, kept });
+      changes.push(Object.assign({ key: k, now, after: v, kept: keptWhy(k, v, has, names) }, k === 'lanes' ? { removed: dropped(now, v) } : {}));
     });
     const after = (k) => { const x = changes.find((y) => y.key === k && !y.kept && !skips.has(k)); return x ? x.after : at(rec, k); };
     [['teststep', 'solo', SOLOKEPT], ['testskip', true, TESTSKIPKEPT]].forEach(([k, v, why]) => {
@@ -264,7 +282,7 @@
         const a = S.ctx.h('a'); a.href = window.URL.createObjectURL(new window.Blob([text], { type: 'application/json' })); a.download = name;
         document.body.append(a); a.click(); a.remove();
       }
-      say(`Exported ${label} as ${name}. It holds no account, no path and no issue number.`);
+      say(`Exported ${label} as ${name}. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.`);
     });
   }
   function importIt(file) {
@@ -463,7 +481,8 @@
       box.addEventListener('change', () => { if (box.checked) P.skip.delete(x.key); else P.skip.add(x.key); draw(); });
       const hit = h('label', 'pre-hit'); hit.append(box);
       td('pre-check', hit); td('pre-rule', h('strong', null, nameOf(x.key))); td('pre-now', fmt(x.key, x.now)); td('pre-arrow', '→');
-      td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []));
+      td('pre-after', h('strong', null, fmt(x.key, x.after)), ...(x.kept ? [' ', S.ctx.chip(x.kept, 'warn')] : []),
+        ...list(x.removed).flatMap((r) => [' ', S.ctx.chip(`removes Card ${r.lane}: ${r.kinds.join(', ')}`, 'warn')]));
       return tr;
     }
     const scroll = h('div', 'pre-scroll'); scroll.append(tbl);
@@ -679,7 +698,7 @@
     ub.append(h('span', 'board-label', 'Used by'), ' ', used.length ? h('span', null, used.join(', ')) : h('span', 'board-from', 'no project'));
     // No raw JSON block: the file holds the rules above, and Copy gives it as it is at the press, a name typed since included.
     const fb = h('div'), file = () => JSON.stringify({ conveyorPreset: 1, id: e.id || '(made from the name)', name: e.name, from: e.from, version: e.version + 1, set: setNow() }, null, 2);
-    fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no account, no path and no issue number, so it is safe to share.'));
+    fb.append(h('span', 'board-label', 'The file'), S.ctx.copyActs(file, 'Copy the file'), h('p', 'rules-what', 'Kept in presets.json beside the host file. It holds no issue number, but it can name accounts and the machine that runs the release suite: check them before you share it.'));
     main.push(ub, fb);
     return main;
   }
