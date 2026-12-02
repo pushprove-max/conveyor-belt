@@ -109,17 +109,25 @@ t_restartmarkrun() {
   [ "$RC" = 0 ] || fail "machine-restart with no card failed (exit $RC): $(cat "$T/$CASE/run.out")"
   jq -e '.restarted == "2026-11-01T02:00:00Z"' "$MRRED" > /dev/null || fail "the mark of beta's red run was taken off while its release-run prep held the release lock: $(cat "$MRRED" "$T/$CASE/run.out" 2>&1)"
 }
-# The release fixture (runsetup, helpers/releaseboard.sh) with a host file of no records key, so the machine serves
-# this project alone (projects()), and a red release-prep record in its cards folder, as a loop on an older pin starts
-# that run again (relfixes(), lib/fulltest.sh). relnow(), run in fx_in, is the real release-run prep 1.1.0,
-# as a loop on an older pin starts it (relfixes(), lib/fulltest.sh): in a process of its own, with no hold of the
-# machine's lock; its output and exit code go to during.out and during.rc.
-RELNOW='relnow() { bash "$SRC/conveyor.sh" release-run prep 1.1.0 > "$T/$CASE/during.out" 2>&1; echo $? > "$T/$CASE/during.rc"; }'
+# The release fixture (runsetup, helpers/releaseboard.sh) as beta, a project the host file's records name, and a red
+# release-prep record in its cards folder, as beta's loop on an older pin starts that run again (relfixes(),
+# lib/fulltest.sh). The restart runs in alpha (mrrun), the other record, whose own cards folder has no release folder:
+# beta's release lock is reached only through the host file's records (relfreeze()), not through alpha's CARDS.
+# beta's cards folder is the fixture's, kept by a name reccards() reads (its state's cards-folder, a link to it).
+# relnow(), run in mrrun, is beta's real release-run prep 1.1.0, as a loop on an older pin starts it: in a process of
+# its own, with no hold of the machine's lock; its output and exit code go to during.out and during.rc. onkick() runs
+# it once, at the first call to the service manager that stops the old loop: kick(), or on macOS install-service's
+# launchctl bootout (its bootstrap comes after the old loop has stopped, too late to show a gap before it).
+RELNOW='relnow() { CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" release-run prep 1.1.0 > "$T/$CASE/during.out" 2>&1; echo $? > "$T/$CASE/during.rc"; }; onkick() { [ -e "$T/$CASE/during.rc" ] || case $(tail -n 1 "$T/$CASE/kicks") in "$(kick)"|"launchctl bootout gui/"*"/conveyor-machine") relnow;; esac; }'
 relred() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo '{}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
   runsetup ''
   mkdir -p "${RUN%/*}" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-01T00:00:00Z", state: "failed", ended: "2026-11-01T01:00:00Z", restarted: null}' > "$RUN" \
     || fail "the red release record"
+  A=$T/$CASE/alpha
+  mkdir -p "$A/conveyor/state" && git init -q "$A" && ln -s cards "$T/$CASE/conveyor-cards-beta" && echo conveyor-cards-beta > "$ST/cards-folder" \
+    && jq -n --arg a "$A" --arg b "$R" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "alpha, or beta's record and cards folder"
 }
 # relafter <restart>: release-run prep, started during the restart, was refused by the release lock and ran no suite;
 # once the restart ended, release-run prep starts and its run's process runs the suite to a pass. The second half
@@ -136,29 +144,43 @@ relafter() {
   jq -e '.state == "passed"' "$RUN" > /dev/null && [ -s "$STUB/full-at" ] \
     || fail "$1: release-run prep after the restart did not run its suite to a pass (its process stopped before the suite): $(cat "$RUN" "$T/$CASE/cards/release/run.log" 2>&1)"
 }
-# Bug it catches: after the go's last look, a loop on an older pin started release-run prep, its run took the release
-# lock, and the restart ended its suite. Here the real release-run prep starts as the service restarts, after every
-# look of the real machinerestart(): it must be refused, and start and run its suite once the restart has ended.
+# Bug it catches: after the go's last look, another project's loop on an older pin started release-run prep, its run
+# took the release lock, and the restart ended its suite. Here machine-restart runs in alpha, and beta's real
+# release-run prep starts as the service restarts, after every look of the real machinerestart(): it must be refused,
+# and start and run its suite once the restart has ended. It fails if relfreeze() holds alpha's release lock alone.
 t_restartrelrefused() {
   relred
-  fx_in "$RELNOW"'
-    systemctl() { echo "systemctl $*" >> "$T/$CASE/kicks"; relnow; }
-    launchctl() { echo "launchctl $*" >> "$T/$CASE/kicks"; relnow; }
-    MACHINE_RESTART_POLL=0
+  mrrun "$RELNOW"'
     machinerestart'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart with no card did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "machine-restart in alpha with no card did not restart the service once (exit $RC): $(cat "$T/$CASE/kicks" "$T/$CASE/run.out" 2>&1)"
   relafter machine-restart
 }
-# Bug it catches: install-service's restart (servicego()) had the same gap: a loop on an older pin started release-run
-# prep after the look, and the restart ended its suite. The real release-run prep starts here inside the restart that
-# servicego() runs, through the machine's lock as installservice() calls it.
-t_servicegorelrefused() {
+# Bug it catches: install-service's restart had the same gap: another project's loop on an older pin started
+# release-run prep after the look, and the restart ended its suite. Here the real installservice() runs in alpha, on a
+# pin newer than the machine's loop (the install and the service check faked), and beta's real release-run prep
+# starts as the restart stops the old loop. It fails if installservice() restarts with no servicego(), or if
+# relfreeze() holds alpha's release lock alone. svcrel <system>: the case, with uname -s saying <system> to the engine.
+svcrel() {
   relred
-  fx_in "$RELNOW"'
-    mlocked servicego relnow'
-  [ "$RC" = 0 ] || fail "servicego with no release run under way failed (exit $RC): $(cat "$T/$CASE/run.out")"
-  relafter install-service
+  local pin stop; pin=$(printf 'b%.0s' {1..40})
+  if [ "$1" = Darwin ]; then stop="launchctl bootout gui/$(id -u)/conveyor-machine"; else stop="systemctl --user restart conveyor-machine.service"; fi
+  export XDG_DATA_HOME=$T/$CASE/data # the installs, and the list of those in use, are the case's own
+  mkdir -p "$A/.conveyor" "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor" && : > "$XDG_DATA_HOME/conveyor/versions/$pin/conveyor/conveyor.sh" \
+    && jq --arg c "$pin" '.plugin.commit = $c' "$R/.conveyor/project.json" > "$A/.conveyor/project.json" || fail "alpha's pack, or the pin's install"
+  mrrun "$RELNOW"'
+    uname() { echo '"$1"'; }
+    [ "$(uname -s)" != Darwin ] || HOME=$T/$CASE/home # the per-project agents of before: looked for in the case folder, not the host
+    installed() { :; }; machined() { :; }; hostadd() { :; }; servicecheck() { :; }; boardrenew() { :; }
+    machinecommit() { printf "a%.0s" {1..40}; }; olderthan() { :; }
+    installservice'
+  [ "$RC" = 0 ] && grep -qxF "$stop" "$T/$CASE/kicks" 2>/dev/null \
+    || fail "install-service in alpha ($1), on a pin newer than the machine's loop, failed (exit $RC; a release run beta started as the old loop stopped refuses it) or did not stop the old loop with $stop: $(cat "$T/$CASE/kicks" "$T/$CASE/during.out" "$T/$CASE/run.out" 2>&1)"
+  relafter "install-service ($1)"
 }
+t_servicegorelrefused() { svcrel "$(uname -s)"; }
+# The same through installservice()'s macOS branch, on any host: it stops the old loop with launchctl bootout before
+# its bootstrap. Bug it catches: a bootout before the release locks are held, the locks taken for the bootstrap alone.
+t_servicegorelrefusedmac() { svcrel Darwin; }
 # Bug it catches: install-service's restart (servicego()) had the same gap: an older pin's loop marked after its look
 # for a release run, and the restart of the service left the mark. The mark is made by the restart that servicego()
 # runs, through the machine's lock as installservice() calls it.
