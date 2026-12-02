@@ -524,6 +524,8 @@ class CardRecord(Shape):
     sameClass: Literal[True] = ABSENT
     answers: Annotated[list[Answer], ALT] = ABSENT
     trust: Literal[True] = ABSENT
+    # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses.
+    scope: Literal["whole", "fix", "reused"] = ABSENT
     wait: float | None = ABSENT
     slotWait: float | None = ABSENT
     run: float | None = ABSENT
@@ -642,6 +644,7 @@ def card_rules(r):
         g("before") is None or step == "test" or (step == "start" and of == "test"),
         g("flaky") is None or step == "pushed",
         "trust" not in r or step == "review",
+        "scope" not in r or step == "review",
         ("stop" in r) == ("pass" in r or "rounds" in r),
         g("stop") is None or (step in ("review", "filed") and all(conform(float, g(k)) and g(k) >= 0 for k in ("pass", "rounds"))),
         g("skipped") is None or (step == "test" and result in ("skipped", "fail")),

@@ -621,6 +621,9 @@ does not exist, and `none` when the finding has no such part. The engine drops n
 it, and reads the code before it accepts a finding marked `differs` or `none`. The review's line in the card's steps
 keeps the number of findings of each mark as `proofLines`.
 
+Each review's line also keeps what the review read, as `scope`: `whole` for the whole change, `fix` for only the fix of
+the last review's findings, and `reused` when the last review stands and no new review runs.
+
 A Claude review or judge can read and search the files, but it cannot edit them. When ast-grep is installed
 ([Setup](setup.md)), it can also run `cb-ast run -p '<pattern>' -l <language>`, an ast-grep search that cannot
 write. Its shell refuses every other command that writes: `rm`, `touch`, `bash -c`, an ast-grep option that writes, a

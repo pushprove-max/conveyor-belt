@@ -21,7 +21,7 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
     and (.line | type == "number") and ([.after, .before, .kind, .source] | all(type == "string")))));
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
-  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
+  "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust", "scope",
   "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "origin", "lockSec", "reloadSec", "bookSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
 # Each required field's own test.
@@ -124,6 +124,8 @@ def ok: . as $r | (keys - known) == need
         and ((has("sameClass") | not) or .sameClass == true)
         # A review that was given the security check (card.sh cardreview(), lib/trust.sh): only ever true, on a review line.
         and ((has("trust") | not) or (.trust == true and .step == "review"))
+        # What a review read (card.sh cardreview()): the whole change, the fix alone (fixonly()) or a last review it reuses; on a review line.
+        and ((has("scope") | not) or (.step == "review" and (.scope | IN("whole", "fix", "reused"))))
         # Why the fix loop ended (card.sh, loopstop()), on the review that ended it and the filed line, with the
         # reviews counted then: this card's (pass) and its earlier cards' (rounds).
         and (has("stop") | not) == ((has("pass") or has("rounds")) | not)
@@ -334,6 +336,7 @@ def typed:
   and (.origin | alt(IN("github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other")))
   and (.route | alt(IN("proxy", "subscription"))) and all(.wholeSuite, .checks; alt(. == true))
   and ((has("sameClass") | not) or .sameClass == true) and ((has("trust") | not) or .trust == true)
+  and ((has("scope") | not) or (.scope | IN("whole", "fix", "reused")))
   and ((has("caseTotal") | not) or (.caseTotal | type == "number" and . > 0 and . == floor))
   and ((has("lockSec") | not) or (.lockSec | type == "number" and . >= 0))
   and ((has("reloadSec") | not) or (.reloadSec | type == "number" and . >= 0))
