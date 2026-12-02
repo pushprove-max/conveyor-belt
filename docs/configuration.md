@@ -1401,7 +1401,8 @@ proxy.
   Claude gets the key as its API key (`x-api-key`), never as a Bearer token.
 
 Conveyor gives Codex's route to each Codex session as Codex's own provider settings, so Codex's `config.toml` does
-not change. With no `codexProxy`, Codex uses the provider that its own `config.toml` names. A key that Codex keeps
+not change. With no `codexProxy`, Codex uses its own login. A Codex with `--ignore-user-config` does not read
+`config.toml`, so the provider that the file names is not used. An older Codex uses that provider. A key that Codex keeps
 itself, from `codex login --with-api-key`, is Codex's own login: the `subscription` route.
 
 The host file never holds a key, only the name of its variable. Each session reads the key when it starts, from the

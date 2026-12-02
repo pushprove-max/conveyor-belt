@@ -69,7 +69,7 @@ EOF
   [ "$live" = '{"step":"build","model":"cx-1","turns":1,"action":"command: /bin/bash -lc '"'"'echo two >> a.txt'"'"'","usage":{"input":400,"write":0,"write1h":0,"read":600,"output":40},"last":"string"}' ] \
     || fail "the live record of the Codex build: $live"
   hook=$(grep '^hooks.PreToolUse=' "$STUB/cx-args")
-  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -m cx-1 -c 'model_reasoning_effort="medium"' \
+  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
       -c 'web_search="disabled"' \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on and no terminal for its commands: $(cat "$STUB/cx-args" "$STUB/cx-pwd")"
@@ -360,6 +360,77 @@ t_codexmcpproxy() {
   fx_in 'cd "$(mktemp -d)" && PROXY_ROLE=reviewer codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"'
   grep -qxF "model_provider=\"conveyor-proxy\"" "$STUB/mcp-args" || fail "PROXY_ROLE=reviewer codexargs, with codexProxy of kind proxy for the reviewer, gave no proxy provider: $(tr '\n' ' ' < "$STUB/mcp-args") $(cat "$T/$CASE/run.out")"
   mcpcheck 'PROXY_ROLE=reviewer codexargs (codexProxy of kind proxy for the reviewer)' node_repl serena web
+}
+# As mcpsetup, with a codex on PATH that, as a Codex of today does, lists --ignore-user-config and --ignore-rules in its
+# exec --help and prints $STUB/features as its `features list`; each call of those two adds a line to $STUB/caps-calls.
+# Its features list fails when $CODEX_HOME has a config.toml, as Codex's does on one it cannot load.
+isosetup() { # [toml]
+  mcpsetup "${1:-}"
+  local s=('#!/usr/bin/env bash' 'case "${1:-} ${2:-}" in'
+    '  "exec --help") echo help >> "$STUB/caps-calls"; printf "      %s\n" --dangerously-bypass-hook-trust --ignore-user-config --ignore-rules; exit 0 ;;'
+    '  "features list") echo features >> "$STUB/caps-calls"; [ ! -e "$CODEX_HOME/config.toml" ] || { echo "error loading config.toml" >&2; exit 1; }; cat "$STUB/features"; exit 0 ;;'
+    'esac' 'printf "%s\n" "$@" > "$STUB/mcp-args"' 'exec "$STUB/codex" "$@"')
+  # stub: the shared stub's exec --help is an older Codex's, with neither option, and it has no features list
+  printf '%s\n' "${s[@]}" > "$T/$CASE/bin/codex"
+}
+# Bug (#2162): a Codex review read the host user's $CODEX_HOME/config.toml: its notify hook ran on each card's turns, and
+# its plugins, skills and provider came with it. A Codex that can reads none of it (--ignore-user-config,
+# --ignore-rules, no notify, plugins and skill_search off), gives the model no skill of the host's (Codex still finds
+# $HOME/.agents/skills with --ignore-user-config), reads its features with none of the user's config (bug: a
+# config.toml it could not load made features list fail, and plugins stayed on), its login route keeps a 60 s stream idle limit (the
+# built-in provider waits 300 s), only the project's servers get stand-ins (the home file's are not read, so turning
+# them off would name servers with no command, and Codex would not start), and Serena's settings, by the rule Serena,
+# still come after all of it (bug: an earlier setting would turn Serena off again).
+t_codexiso() {
+  isosetup "$MCPTOML"; printf '%s\n' 'plugins       stable  true' 'skill_search  stable  true' 'apps  stable  true' > "$STUB/features"
+  jq -c '.rules.serena = ["review"]' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$*" != "start-mcp-server --help" ] || echo "  --agent-interface [tools|repl]"' > "$T/$CASE/bin/serena"; chmod +x "$T/$CASE/bin/serena"
+  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && mkdir -p "$w/.codex" && printf "%s\n" "[mcp_servers.proj]" "command = \"p\"" > "$w/.codex/config.toml" && codexreview "$w" brief instructions m low'
+  local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args" 2>/dev/null)"
+  [[ $a == *' -c notify=[] --ignore-user-config --ignore-rules --disable plugins --disable skill_search -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000} -c mcp_servers.proj.command="true" -c mcp_servers.proj.enabled=false -c mcp_servers.serena.command="'"$T/$CASE/bin/serena"'" -c mcp_servers.serena.args='* ]] \
+    && [[ $a == *' -c mcp_servers.serena.enabled=true -m m '* ]] && [[ $a != *node_repl* && $a != *mcp_servers.web* ]] \
+    || fail "codexreview <worktree with .codex/config.toml of the server proj> brief instructions m low, on a Codex with --ignore-user-config, --ignore-rules and the features plugins and skill_search, and the rule Serena on review, did not start codex apart from the user's config, on a 60 s stream idle limit, with proj off and Serena on after it: $a $(cat "$T/$CASE/run.out")"
+}
+# Bug (#2162): the Codex check ran once a session, and a feature Codex has removed or does not list was still given to
+# --disable (Codex refuses an unknown feature, so the session would not start). Sessions read the Codex once, each in
+# a subshell of its own as a review, build and judge run (bug: each subshell read it again); a Codex updated in place,
+# behind the link on PATH, is read again; on the proxy route the proxy's provider keeps a 60 s stream idle limit and
+# gets no login provider of the engine's.
+t_codexisocache() {
+  isosetup; printf '%s\n' 'plugins  removed  false' 'skill_search_v2  stable  true' > "$STUB/features"
+  mv "$T/$CASE/bin/codex" "$T/$CASE/codex-real" && ln -s "$T/$CASE/codex-real" "$T/$CASE/bin/codex"
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n '{codexProxy: {kind: "proxy", baseUrl: "http://127.0.0.1:9/v1", roles: {builder: "subscription", reviewer: "proxy"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  fx_in 'cd "$(mktemp -d)" && (codexargs) && (codexargs) && codexargs && echo "${CODEX_PX[*]}" && touch -t 200101010000 "$T/$CASE/codex-real" && PROXY_ROLE=reviewer codexargs && echo "${CODEX_PX[*]}"'
+  [ "$(tr '\n' ' ' < "$STUB/caps-calls")" = 'help features help features ' ] \
+    || fail "codexargs in two subshells and then once, then once after the file the codex link leads to changed, did not read exec --help and features list once each time: $(cat "$STUB/caps-calls") $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n 1p "$T/$CASE/run.out")" = '-c notify=[] --ignore-user-config --ignore-rules -c skills.include_instructions=false -c skills.bundled.enabled=false -c model_provider="conveyor-openai" -c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = 60000}' ] \
+    || fail "codexargs, on a Codex whose features list has plugins removed and no skill_search, gave other settings: $(cat "$T/$CASE/run.out")"
+  [ "$(sed -n 2p "$T/$CASE/run.out")" = '-c model_provider="conveyor-proxy" -c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "http://127.0.0.1:9/v1", env_key = "CONVEYOR_PROXY_NOKEY", wire_api = "responses", stream_idle_timeout_ms = 60000} -c notify=[] --ignore-user-config --ignore-rules -c skills.include_instructions=false -c skills.bundled.enabled=false' ] \
+    || fail "PROXY_ROLE=reviewer codexargs, with codexProxy of kind proxy for the reviewer, did not keep the proxy's provider with a 60 s stream idle limit alone: $(cat "$T/$CASE/run.out")"
+}
+# Bug (#2162): a Codex that reads no config.toml in a session runs on its own login there, while model resolution
+# (codexmodel()) and doctor's routes (routes()) still took the provider that file names (codexproxy()): a reviewer's
+# family name resolved on the proxy's model list and doctor named that proxy, for sessions that never reach it.
+t_codexisoprov() {
+  isosetup $'model_provider = "px"\n[model_providers.px]\nbase_url = "http://127.0.0.1:9/v1"\nenv_key = "PX_KEY"'
+  fx_in 'codexproxy; echo "rc=$?"'
+  [ "$(cat "$T/$CASE/run.out")" = rc=0 ] \
+    || fail "codexproxy, on a Codex with --ignore-user-config and a config.toml naming the provider px at http://127.0.0.1:9/v1, named a provider: $(cat "$T/$CASE/run.out")"
+}
+# Bug (#2162): an older Codex has no --ignore-user-config (or no --ignore-rules) and refuses it, so a session there
+# must start as before: each server of the user's config off (codexmcpoff()), the notify hook off, and no option or
+# provider it cannot take.
+t_codexisoold() {
+  mcpsetup "$MCPTOML"
+  fx_in 'cd "$(mktemp -d)" && codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"'
+  mcpcheck 'codexargs, on a Codex whose exec --help has no --ignore-user-config' node_repl serena web
+  local a; a=" $(tr '\n' ' ' < "$STUB/mcp-args") "
+  [[ $a == ' -c notify=[] '* && $a != *--ignore-* && $a != *--disable* && $a != *model_provider* ]] \
+    || fail "codexargs, on a Codex whose exec --help has no --ignore-user-config, gave an option it cannot take or no notify=[]: $a"
+  # stub: a Codex with --ignore-user-config alone, which would still run the user's .rules files
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$*" != "exec --help" ] || { echo "      --ignore-user-config"; exit 0; }' 'exec "$STUB/codex" "$@"' > "$T/$CASE/bin/codex"
+  fx_in 'cd "$(mktemp -d)" && codexargs && printf "%s\n" "${CODEX_PX[@]}" > "$STUB/mcp-args"'
+  mcpcheck 'codexargs, on a Codex whose exec --help has --ignore-user-config and no --ignore-rules' node_repl serena web
 }
 # Bug (#2161): only the Codex builder turned web search off; a Codex review, judge and pick question searched the web
 # while it read a diff (slower, a different answer each time, and queries out of the host). Each must start codex with

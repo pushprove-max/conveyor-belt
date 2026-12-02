@@ -226,9 +226,11 @@ EOF
 t_proxycodex() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -n --arg b "$PXURL/v1" '{codexProxy: {baseUrl: $b, keyEnv: "CODEX_PROXY_KEY", roles: {reviewer: "fallback"}}}' > "$XDG_CONFIG_HOME/conveyor/host.json"
   setup "[$(issue 7 2026-01-01)]"; printf '%s\n' "$GO" > "$STUB/review.1"; tune '.tunables.apiPause = 0'
+  # stub: a Codex that fails on its own login and answers through the proxy; its exec --help (codexcaps()) is no call
   cat > "$STUB/codex" <<'EOF'
 #!/usr/bin/env bash
 case ${1:-} in debug|login) exit 1 ;; esac
+[ "$*" != "exec --help" ] || exit 0
 case "$*" in *'model_provider="conveyor-proxy"'*) echo "proxy $(grep -o 'base_url = "[^"]*"' <<<"$*")" >> "$STUB/reviews" ;; *) echo subscription >> "$STUB/reviews" ;; esac
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; shift; done
 cat > /dev/null

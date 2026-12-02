@@ -331,7 +331,7 @@ t_apienv() {
     || fail "the API route did not send its key from the key file as ANTHROPIC_API_KEY alone (no Bearer token): $out"
   [ "$(sed -n 2p <<<"$out")" = "" ] && [ "$(sed -n 3p <<<"$out")" = "ANTHROPIC_API_KEY=$k ANTHROPIC_BASE_URL=https://api.anthropic.com " ] \
     || fail "the API as the fallback was used before the login failed, or not after: $out"
-  [[ $(sed -n 4p <<<"$out") == "OPENAI_API_KEY=$o -c model_provider=\"conveyor-proxy\" -c model_providers.conveyor-proxy={name = \"conveyor-proxy\", base_url = \"https://api.openai.com/v1\", env_key = \"OPENAI_API_KEY\", wire_api = \"responses\"}" ]] \
+  [[ $(sed -n 4p <<<"$out") == "OPENAI_API_KEY=$o -c model_provider=\"conveyor-proxy\" -c model_providers.conveyor-proxy={name = \"conveyor-proxy\", base_url = \"https://api.openai.com/v1\", env_key = \"OPENAI_API_KEY\", wire_api = \"responses\", stream_idle_timeout_ms = 60000} -c notify=[]" ]] \
     || fail "Codex was not given the OpenAI API with its key from the key file: $out"
   [ "$(sed -n 5p <<<"$out")" = "ANTHROPIC_AUTH_TOKEN=$k ANTHROPIC_BASE_URL=https://api.anthropic.com " ] || fail "the proxy route did not send its key as a Bearer token: $out"
   [ "$(sed -n 6p <<<"$out")" = "ANTHROPIC_BASE_URL=https://api.anthropic.com " ] || fail "a key file of mode 644 was read: $out"

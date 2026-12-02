@@ -169,8 +169,11 @@ write is not synced, this change prevents data loss.` name a risk. So does `This
 risks caused by write errors without adding a new security risk.` An issue that does not use those words is not held.
 
 The card builds in a fresh git worktree. Claude build, fix and review sessions start without your account's connectors
-(its MCP servers), so a card never sees your mail, drives or notes. Codex sessions start with each MCP server in your
-Codex `config.toml` turned off. The one MCP server a card session can get is Serena, a code search tool, when the
+(its MCP servers), so a card never sees your mail, drives or notes. Codex sessions do not read your Codex
+`config.toml` when your Codex has `--ignore-user-config`: your notify hooks, MCP servers, plugins and `.rules` files
+stay out, the model gets no list of your skills or of Codex's own, and a stream that sends nothing for 60 seconds is
+retried. An older Codex reads that file, and
+each MCP server in it is turned off. The one MCP server a card session can get is Serena, a code search tool, when the
 rule Serena names the session ([The rule Serena](configuration.md#the-rule-serena)).
 
 A Claude build or fix session cannot use the tools that schedule work, send messages or start other agents:
