@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The control record's core actions in Python (part 1 of the port of lib/control.sh's control()): pause, resume,
-stop, cap, guard, hold, release, now, order, unpin and rules. Each one reads the record and checks it whole
-(core.py: its fields' types by load_control(), pylib/controlrecord.py; checks.py the rest), changes it as control() does (core.py, rules.py), refuses a record whose test rules cannot hold
+"""The control record's actions in Python (the port of lib/control.sh's control()): pause, resume, stop, cap, guard,
+hold, release, now, order, unpin and rules (part 1), and the seats' and accounts' model, reviewer, judge, tests, card,
+account and review-account (part 2). Each one reads the record and checks it whole
+(core.py: its fields' types by load_control(), pylib/controlrecord.py; checks.py the rest), changes it as control()
+does (core.py, rules.py, seats.py, routes.py), refuses a record whose test rules cannot hold
 together (rules.testrulesbad()), and writes it as ctlput() does when it changed, each hold it drops logged. It prints
 the record as it now stands. control() (lib/control.sh) runs it for these actions, under the records' lock, after
 its own reads of GitHub and before its own side effects; the other actions are control()'s alone.
@@ -20,31 +22,63 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        JSON object
   open                                                 for now: the open issues' numbers (nowrefuse()), a JSON list
   prefix                                               for rules: the pack's area prefix (labels.areaPrefix)
+  clinames, efforts                                    for a seat set to a CLI, and a card's seat set to a model:
+                                                       CLINAMES (words) and EFFORTS (lib/paths.sh)
+  clis                                                 for a seat set to a CLI: the host's report (hostclis())
+  allowed                                              for a card's seat set to a model: the models.allowed in
+                                                       force (modelsallowed()), as JSON text
+  host                                                 for an account named: the host file (HOST, lib/paths.sh)
 
 Exit 0 with the record on stdout; 1 when the record does not read or cannot be written; 2 for a bad action, argument
 or key, or one refused, and nothing is written. Each refusal is one line on stderr.
+
+`conveyor.sh preset` list, show, diff, apply, putback and undo (presets.py), as lib/preset.sh makes them:
+  python3 -S -m pylib.control <state folder> preset <control file> <defaults file> <key>=<value>... -- <action> [<arg>...]
+with the keys nowmax, lanesmax, lanekinds, cardidre and holdlog above (each needed), clock, and those presets.py
+names. Its exit is the shell's: 3, with nothing written, when its apply, putback or undo needs top= (presets.py).
+
+The seats, routes and accounts a session runs on (seats.py, routes.py), each a question asked with what lib/control.sh
+and lib/paths.sh have to work it out, its texts as they have them:
+  python3 -S -m pylib.control <state folder> ask <question> <key>=<value>...
+  seats a= c= n= e= pick= picks=          seat(): the builder's, reviewer's, judge's, fix's and testFix's seats, each
+                                          as JSON ("": none) and ended by a NUL; exit 1 where its jq fails
+  allowed pack= report= models0=          modelsallowed()'s models.allowed, as JSON; exit 1 where its jq fails
+  settings a= c= e= h=                    modelsettings()'s answer, as JSON; null where its jq fails
+  route host= pack= cli= role= now=       proxyroute(): proxy, subscription, or nothing
+  routekey route= settings= service= cwd= routekey(): the key, where it was found, and the variable for the shell to
+                                          read in the environment Conveyor started in, each ended by a NUL
+  codexroute host= role= now=             codexargs()'s route: its base URL, key variable, kind and proxy, each ended by
+                                          a NUL; nothing on Codex's own login
+  acctdir host= name= home=               acctdir(): the account's folder; exit 1 for a name the host file does not list
+  acctenv host= name= home=               acctenv(): the same, else why not on stdout, exit 1
 """
 import json
 import re
 import sys
 
-from . import core, rules
+from . import core, presets, routes, rules, seats
 from .core import Refused
+from .jq import Fails
 
 ACTIONS = {"pause": core.mode, "resume": core.mode, "stop": core.mode, "cap": core.cap, "guard": core.guard,
            "hold": core.hold, "release": core.release, "now": core.release, "order": core.order, "unpin": core.order,
-           "rules": rules.rules}
+           "rules": rules.rules, "model": seats.seat, "reviewer": seats.seat, "judge": seats.seat, "tests": seats.seat,
+           "card": seats.card, "account": routes.account, "review-account": routes.account}
+PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "sums", "open", "prefix")
-USAGE = ("usage: python3 -S -m pylib.control <state folder> apply <control file> <defaults file> <key>=<value>... "
-         "-- <action> [<arg>...]")
+PRESETNEEDED = ("nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop", "presetrules",
+                "efforts", "clinames", "missing")
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "sums", "open", "prefix", "clinames", "efforts", "clis", "allowed", "host",
+        "presets0", "presets", "presettop", "presetrules", "missing", "top")
+USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
+         "-- <action> [<arg>...] | ask <question> <key>=<value>...")
 
 
 def value(k, v):
     """The key k's value v as the actions read it; None when it is not of k's shape."""
-    if k in ("cap0", "nowmax", "lanesmax"):
+    if k in ("cap0", "nowmax", "lanesmax", "top"):
         return int(v) if re.fullmatch("[0-9]{1,9}", v) else None
-    if k in ("lanekinds", "sums", "open"):
+    if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules"):
         try:
             x = json.loads(v)
         except ValueError:
@@ -52,12 +86,18 @@ def value(k, v):
         ok = {"lanekinds": lambda: type(x) is list and all(type(i) is str for i in x),
               "open": lambda: type(x) is list and all(type(i) is int for i in x),
               "sums": lambda: type(x) is dict and all(core.ISSUE.fullmatch(i) and type(s) is str and re.fullmatch("[0-9a-f]{64}", s)
-                                                     for i, s in x.items())}[k]()
+                                                     for i, s in x.items()),
+              "efforts": lambda: type(x) is dict and all(type(e) is list and all(type(i) is str for i in e) for e in x.values()),
+              "clis": lambda: type(x) is dict}.get(k, lambda: type(x) is list and all(type(i) is str for i in x))()
         return x if ok else None
+    if k == "clinames":
+        return v.split(" ") if re.fullmatch("[a-z]+( [a-z]+)*", v) else None
+    if k == "missing":
+        return v.split(" ") if re.fullmatch("[a-z]+( [a-z]+)*", v) else [] if v == "" else None
     return v.split("|") if k == "serena" else v
 
 
-def options(words):
+def options(words, needed=NEEDED):
     """The <key>=<value> words as a dict of the keys' values; Refused (2) for a key not in KEYS, a value not of its
     shape, a key given twice, or a needed key left out."""
     o = {}
@@ -68,9 +108,69 @@ def options(words):
         o[k] = value(k, v)
         if o[k] is None:
             raise Refused(f"pylib.control: {k}={v} is not of the shape the key {k} takes", 2)
-    if any(k not in o for k in NEEDED):
-        raise Refused(f"pylib.control: each of {' '.join(NEEDED)} is needed", 2)
+    if any(k not in o for k in needed):
+        raise Refused(f"pylib.control: each of {' '.join(needed)} is needed", 2)
     return o
+
+
+def nul(xs):
+    """Each of the texts xs ended by a NUL, as the shell's mapfile -d '' reads them."""
+    return "".join(f"{x}\0" for x in xs)
+
+
+def line(x):
+    """x as jq -r or echo prints it: with a newline; nothing for ""."""
+    return f"{x}\n" if x else ""
+
+
+def settings(q):
+    try:
+        return line(seats.settings(q["a"], q["c"], q["e"], q["h"]))
+    except (Fails, Refused):
+        return "null\n"
+
+
+def account(q, mine, why):
+    """acctdir() (why False) or acctenv() (True) of the account q's name: (its folder, else why not, exit)."""
+    d = routes.folder(mine(q["host"]), q["name"], q["home"])
+    if d is not None:
+        return line(d), 0
+    return (f"the account {q['name']} this card started on is not in the host file's accounts ({q['host']})\n" if why else ""), 1
+
+
+# Each question: the keys it needs, and its answer as (the text it prints, its exit) from them and mine.
+QUESTIONS = {
+    "seats": (("a", "c", "n", "e", "pick", "picks"),
+              lambda q, mine: (nul("" if x is None else core.dump(x) for x in seats.seats(q["a"], q["c"], q["n"], q["e"], q["pick"], q["picks"])), 0)),
+    "allowed": (("pack", "report", "models0"), lambda q, mine: (line(seats.allowed(q["pack"], q["report"], q["models0"])), 0)),
+    "settings": (("a", "c", "e", "h"), lambda q, mine: (settings(q), 0)),
+    "route": (("host", "pack", "cli", "role", "now"),
+              lambda q, mine: (line(routes.route(mine(q["host"]), q["pack"], q["cli"], q["role"], q["now"])), 0)),
+    "routekey": (("route", "settings", "service", "cwd"),
+                 lambda q, mine: (nul(routes.routekey(q["route"], q["settings"], q["service"], mine(q["cwd"]), mine)), 0)),
+    "codexroute": (("host", "role", "now"), lambda q, mine: (nul(routes.codexroute(mine(q["host"]), q["role"], q["now"]) or []), 0)),
+    "acctdir": (("host", "name", "home"), lambda q, mine: account(q, mine, False)),
+    "acctenv": (("host", "name", "home"), lambda q, mine: account(q, mine, True)),
+}
+
+
+def ask(args, mine):
+    """The question args[0] with its <key>=<value> words: its exit, its answer printed; Refused (2) for a question
+    or a key it does not take, a key given twice or one left out."""
+    if not args or args[0] not in QUESTIONS:
+        raise Refused(f"{USAGE}\nthe questions: {' '.join(QUESTIONS)}", 2)
+    keys, f = QUESTIONS[args[0]]
+    q = {}
+    for w in args[1:]:
+        k, eq, v = w.partition("=")
+        if not eq or k not in keys or k in q:
+            raise Refused(f"pylib.control: ask {args[0]} takes {'= '.join(keys)}=, once each: not {w}", 2)
+        q[k] = v
+    if len(q) != len(keys):
+        raise Refused(f"pylib.control: ask {args[0]} needs each of {'= '.join(keys)}=", 2)
+    out, rc = f(q, mine)
+    sys.stdout.write(out)
+    return rc
 
 
 def apply(path, dpath, o, a, args, err):
@@ -88,16 +188,29 @@ def apply(path, dpath, o, a, args, err):
 def main(argv, mine=lambda p: p):
     """The call argv (see the usage); mine checks each path it is given (daemon.mine() in the daemon)."""
     try:
-        cut = argv.index("--", 5) if len(argv) > 5 and argv[2] == "apply" and "--" in argv[5:] else -1
-        if cut < 0 or cut + 1 >= len(argv) or argv[cut + 1] not in ACTIONS:
-            raise Refused(f"{USAGE}\nthe actions: {' '.join(ACTIONS)}", 2)
-        o = options(argv[5:cut])
-        for p in (argv[1], argv[3], argv[4], o["holdlog"]):
+        if argv[2:3] == ["ask"]:
+            return ask(argv[3:], mine)
+        verb = argv[2] if len(argv) > 5 and argv[2] in ("apply", "preset") else ""
+        acts = PRESETACTIONS if verb == "preset" else ACTIONS
+        cut = argv.index("--", 5) if verb and "--" in argv[5:] else -1
+        if cut < 0 or cut + 1 >= len(argv) or argv[cut + 1] not in acts:
+            raise Refused(f"{USAGE}\nthe actions: {' '.join(ACTIONS)}; of preset: {' '.join(PRESETACTIONS)}", 2)
+        o = options(argv[5:cut], PRESETNEEDED if verb == "preset" else NEEDED)
+        for p in (argv[1], argv[3], argv[4], o["holdlog"], *(o[k] for k in ("host", "presets0", "presets") if k in o)):
             mine(p)
-        print(apply(argv[3], argv[4], o, argv[cut + 1], argv[cut + 2:], sys.stderr))
+        if verb == "apply":
+            print(apply(argv[3], argv[4], o, argv[cut + 1], argv[cut + 2:], sys.stderr))
+            return 0
+        if argv[cut + 1] in ("show", "diff", "apply") and len(argv) < cut + 3:
+            raise Refused(f"pylib.control: preset {argv[cut + 1]} needs a preset's id", 2)
+        print(presets.run({**o, "control": argv[3], "defaults": core.defaults(argv[4])}, argv[cut + 1], argv[cut + 2:], sys.stderr))
     except Refused as e:
-        print(e, file=sys.stderr)
+        if str(e):
+            print(e, file=sys.stderr)
         return e.code
+    except Fails as e:
+        print(f"pylib.control: {e}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -226,7 +226,7 @@ diskfree() {
 # (ocmark), as the pack names one: the live record, a stopped step and the Board's prices know an OpenCode step by
 # that mark, and the record holds it as OpenCode lists it. seatnow($s; $c) is that answer in jq, from
 # models.allowed (its input) and the control record $c, so a step that needs both seats asks one jq run (inforce,
-# modelsettings, homes).
+# homes, and the shell's own seatjq() and settingsjq(); seatnow() of pylib/control/seats.py is the same in Python).
 SEATNOW="$OKMODELS"'def ocmark: if .agent == "opencode" and (.model | startswith("opencode:") | not) then .model = "opencode:" + .model else . end;
   def seatnow($s; $c): okmodels($s) as $ok | seed($s) as $d
     | ($c // {} | .[{builder: "model", reviewer: "reviewer"}[$s]] // {}) as $o
@@ -258,7 +258,7 @@ PERCARD='def cardset($c; $n): ($c // {} | .cards // {} | .[$n] // {});
   def cardfit($c; $n; $e; $k): cardset($c; $n)[$k] as $o
     | if . == null or $o.model == null or $o.effort != null or .effort == null or (.agent == "antigravity" and .effort == "") then .
       else .effort as $f | if ($e[.agent // ""] // [] | index($f)) == null then .effort = (if .agent == "antigravity" then "" else "medium" end) else . end end;'
-# The seats in force, the builder's, the reviewer's and the judge's (judgeseat), worked out together in one jq run and
+# The seats in force, the builder's, the reviewer's and the judge's (judgeseat), worked out together in one call and
 # kept, keyed on the exact text of the control record and of models.allowed (SEAT_K), so a step that asks for a seat
 # again starts no program for it, nor does a subshell or card started after; any other text is worked out again.
 # Read without a record given, the control record is read in the calling shell (ctlread), so it is kept there too.
@@ -271,10 +271,29 @@ PERCARD='def cardset($c; $n): ($c // {} | .cards // {} | .[$n] // {});
 # seat in jq ($k: fix or testFix, $b the builder's seat; needs SEATNOW), so the benchmark's logins name the same CLI.
 FIXSEAT='def fixseat($c; $k; $b): ($c // {})[$k] as $o
   | if $o != null and ($o.cli != null or ([okmodels("builder")[][]] | index($o.model))) then [try seatnow("builder"; {model: $o})] | first else $b end;'
+# pylib.control works the seats out (seats() of pylib/control/seats.py, the question seats: seatpy()); seatjq() is
+# the shell's own, which CONVEYOR_PY_VERIFY checks it against (pysame()).
 declare -gA SEAT_V=(); SEAT_K=''
 seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the caller has read it]
-  local a c=${2:-} x CTL_V n=${SEATCARD:-}; [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
+  local a c=${2:-} x k CTL_V n=${SEATCARD:-}; [ -n "$c" ] || { if ctlread 2>/dev/null; then c=$CTL_V; else c=null; fi; }
   modelsallowed a || return 1
+  # A record with no key "<issue>" keeps no seats for the card: the project's, worked out (and kept) once for all cards
+  # with no pick seats of their own (PICKSEAT, PICKSEATS: seatjq()).
+  [ -n "${PICKSEAT:-}${PICKSEATS:-}" ] || [[ $c == *"\"$n\":"* ]] || n=''
+  k=$n$'\037'$c$'\037'$a$'\037'${PICKSEAT:-}$'\037'${PICKSEATS:-}
+  if [ "$SEAT_K" != "$k" ]; then
+    mapfile -d '' -t x < <(pysame 'seat()' seatpy seatjq "$a" "$c" "$n") && [ "${#x[@]}" = 5 ] || return 1
+    SEAT_V=([builder]=${x[0]} [reviewer]=${x[1]} [judge]=${x[2]} [fix]=${x[3]} [testFix]=${x[4]}); SEAT_K=$k
+  fi
+  [ -n "${SEAT_V[$1]:-}" ] && printf '%s\n' "${SEAT_V[$1]}"
+}
+# The seats of seat(): the builder's, reviewer's, judge's, fix's and testFix's, each as JSON ("": none) and ended by a
+# NUL; nothing when they cannot be worked out.
+seatpy() { # <models.allowed> <control record> <issue or "">
+  ctlask seats a="$1" c="$2" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
+}
+seatjq() { # <models.allowed> <control record> <issue or "">
+  local a=$1 c=$2 n=$3 x
   # A trial card (PICKSEAT, card()'s: picktrial(), lib/modelpick.sh) builds on the rule's challenger, and a card of the
   # rule On on the judge's builder (pickjudge()), as if the record set it for the issue's builder, until the owner sets
   # one for the issue (that always wins) whose model the pack allows the seat: one percard() would pass over is put
@@ -285,19 +304,14 @@ seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the ca
   # pickseats(), pickjudge()).
   [ -z "${PICKSEATS:-}" ] || [ -z "$n" ] || c=$(jq -c --arg n "$n" --argjson p "$PICKSEATS" --argjson a "$a" "$own"'reduce ($p | to_entries[]) as $e (.;
     .cards[$n][$e.key] |= (if own(if $e.key == "builder" then "builder" else "reviewer" end) then . else $e.value end))' <<<"$c") || return 1
-  # A record with no key "<issue>" keeps no seats for the card: the project's, worked out (and kept) once for all cards.
   [[ $c == *"\"$n\":"* ]] || n=''
-  if [ "$SEAT_K" != "$n"$'\037'"$c"$'\037'"$a" ]; then
-    # Each seat on its own (try): one that fails to work out is none, as it was read alone.
-    mapfile -d '' -t x < <(jq -j --argjson c0 "$c" --arg n "$n" --argjson e "$EFFORTS" "$SEATNOW$JUDGENOW$PERCARD$FIXSEAT"'percard($c0; $n) as $c
-        | ([try seatnow("builder"; $c)] | first | cardfit($c0; $n; $e; "builder")) as $b | ([try seatnow("reviewer"; $c)] | first | cardfit($c0; $n; $e; "reviewer")) as $r
-        | ([try seatnow("reviewer"; $c0)] | first) as $rj
-        | ($b, $r, (if $rj == null then null else [try judgenow($c; $rj)] | first | cardfit($c0; $n; $e; "judge") end), fixseat($c0; "fix"; $b), fixseat($c0; "testFix"; $b))
-        | (if . == null then "" else tojson end) + "\u0000"' <<<"$a" 2>/dev/null) \
-      && [ "${#x[@]}" = 5 ] || return 1
-    SEAT_V=([builder]=${x[0]} [reviewer]=${x[1]} [judge]=${x[2]} [fix]=${x[3]} [testFix]=${x[4]}); SEAT_K=$n$'\037'$c$'\037'$a
-  fi
-  [ -n "${SEAT_V[$1]:-}" ] && printf '%s\n' "${SEAT_V[$1]}"
+  # Each seat on its own (try): one that fails to work out is none, as it was read alone.
+  mapfile -d '' -t x < <(jq -j --argjson c0 "$c" --arg n "$n" --argjson e "$EFFORTS" "$SEATNOW$JUDGENOW$PERCARD$FIXSEAT"'percard($c0; $n) as $c
+      | ([try seatnow("builder"; $c)] | first | cardfit($c0; $n; $e; "builder")) as $b | ([try seatnow("reviewer"; $c)] | first | cardfit($c0; $n; $e; "reviewer")) as $r
+      | ([try seatnow("reviewer"; $c0)] | first) as $rj
+      | ($b, $r, (if $rj == null then null else [try judgenow($c; $rj)] | first | cardfit($c0; $n; $e; "judge") end), fixseat($c0; "fix"; $b), fixseat($c0; "testFix"; $b))
+      | (if . == null then "" else tojson end) + "\u0000"' <<<"$a" 2>/dev/null) && [ "${#x[@]}" = 5 ] || return 1
+  printf '%s\0' "${x[@]}"
 }
 # The model and effort the review's judge (judged()) runs on now, as {model, effort, agent}. The control record's
 # judge is the one when it names a model, on its CLI (cli, or for one named by its model alone the program the pack
@@ -325,26 +339,32 @@ judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAl
 # models this host's CLIs report: Codex's as the host's report has them, none
 # when Codex is not installed, and for Claude, which reports none, the built-in MODELS0's, as are Codex's while an
 # installed Codex has reported none (or the report cannot be read). Worked out in
-# one jq run and kept, keyed on the pack's list and the report's text (MODELS_K), so a step that asks again starts no
-# program for it. Fails when the pack does not read.
+# one pylib.control call (allowed() of pylib/control/seats.py; allowedjq() is the shell's own, which
+# CONVEYOR_PY_VERIFY checks it against) and kept, keyed on the pack's list and the report's text (MODELS_K), so a step
+# that asks again starts no program for it. Fails when the pack does not read.
 MODELS_K=()
 modelsallowed() { # <variable>
   local m_ p_
   packget models.allowed p_ 2>/dev/null || return 1
   hostclis >/dev/null 2>&1 || HOST_R=''
   if [ "${#MODELS_K[@]}" = 2 ] && [ "${MODELS_K[0]}" = "$p_"$'\037'"$HOST_R" ]; then m_=${MODELS_K[1]}
-  elif [ -n "$p_" ]; then
-    m_=$(jq -c --argjson h "${HOST_R:-null}" '$h.codex? as $x
-      | if type == "object" and ($x | type) == "array" and (.codex | type) == "array" and (.codex | length) > 0
-        then .codex = reduce (.codex + $x)[] as $m ([]; if index([$m]) then . else . + [$m] end) else . end' <<<"$p_") || return 1
-    MODELS_K=("$p_"$'\037'"$HOST_R" "$m_")
   else
-    m_=$(jq -cn --argjson d "$MODELS0" --argjson h "${HOST_R:-null}" '$h.codex as $x
-      | $d | if ($x | type) == "array" and ($x | length) > 0 then .codex = $x
-        elif ($h | type) == "object" and ($h | has("codex") | not) then .codex = [] else . end') || return 1
+    m_=$(pysame 'modelsallowed()' allowedpy allowedjq "$p_" "$HOST_R") || return 1
     MODELS_K=("$p_"$'\037'"$HOST_R" "$m_")
   fi
   printf -v "$1" '%s' "$m_"
+}
+allowedpy() { ctlask allowed pack="$1" report="$2" models0="$MODELS0"; } # <the pack's list> <the host's report>
+allowedjq() { # <the pack's list> <the host's report>
+  if [ -n "$1" ]; then
+    jq -c --argjson h "${2:-null}" '$h.codex? as $x
+      | if type == "object" and ($x | type) == "array" and (.codex | type) == "array" and (.codex | length) > 0
+        then .codex = reduce (.codex + $x)[] as $m ([]; if index([$m]) then . else . + [$m] end) else . end' <<<"$1" || return 1
+  else
+    jq -cn --argjson d "$MODELS0" --argjson h "${2:-null}" '$h.codex as $x
+      | $d | if ($x | type) == "array" and ($x | length) > 0 then .codex = $x
+        elif ($h | type) == "object" and ($h | has("codex") | not) then .codex = [] else . end' || return 1
+  fi
 }
 # A model the belt runs or offers that has no price (docs/configuration.md, Models): the Board cannot show its cost.
 # The Board lists it under Rules, Model prices, and Needs you counts it: $NOPRICE keeps {missing: [model ID]}, which
@@ -774,9 +794,29 @@ codexproxyset() { local p; p=$(jq -ce '.codexProxy | objects | select(.kind != "
 # given, the environment Conveyor runs in (envof), which the machine's service starts bare. Sets KEY_V to the key and
 # KEY_FROM to where it was found; with none, KEY_V is empty and KEY_FROM says why. The key is never printed.
 CLAUDE_SETTINGS=${CONVEYOR_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}
+# pylib.control reads the first two (routekey() of pylib/control/routes.py: routekeypy()), and names the variable the
+# shell reads in the environment Conveyor runs in; routekeysh() is the shell's own, which CONVEYOR_PY_VERIFY checks it
+# against.
 routekey() { # <route JSON> [service]
-  local k f why=''
+  local x=()
   KEY_V='' KEY_FROM=''
+  mapfile -d '' -t x < <(pysame 'routekey()' routekeypy routekeysh "$@") && [ "${#x[@]}" = 2 ] \
+    || { KEY_FROM="the route's key could not be looked for: pylib.control gave no answer"; return 0; }
+  KEY_V=${x[0]} KEY_FROM=${x[1]}
+}
+# routekey()'s KEY_V and KEY_FROM, each ended by a NUL.
+routekeypy() { # <route JSON> [service]
+  local x=() v
+  mapfile -d '' -t x < <(ctlask routekey route="$1" settings="$CLAUDE_SETTINGS" service="${2:-}" cwd="$PWD") && [ "${#x[@]}" = 3 ] || return 1
+  if [ -z "${x[0]}" ] && [ -n "${x[2]}" ] && v=$(envof "${x[2]}") && [ -n "$v" ]; then x=("$v" "${x[2]} in the environment Conveyor runs in"); fi
+  printf '%s\0' "${x[0]}" "${x[1]}"
+}
+routekeysh() { # <route JSON> [service]
+  KEY_V='' KEY_FROM=''
+  routekeysh_ "$@"; printf '%s\0' "$KEY_V" "$KEY_FROM"
+}
+routekeysh_() { # <route JSON> [service]
+  local k f why=''
   k=$(jq -r '.keyEnv | strings' <<<"$1"); f=$(jq -r '.keyFile | strings' <<<"$1")
   [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || k=''
   if [ -n "$k" ] && KEY_V=$(jq -er --arg k "$k" '.env[$k] | strings | select(. != "")' "$CLAUDE_SETTINGS" 2>/dev/null); then KEY_FROM="$k in the env of $CLAUDE_SETTINGS"; return 0; fi
@@ -830,8 +870,15 @@ proxyrole() { # [claude|codex]
 }
 # The route a session started now takes: proxy, subscription (a fallback proxy not in use yet, or a role set to the
 # subscription), or nothing when no proxy is set. PROXY_NOW set: this try is the one through the fallback proxy.
+# pylib.control works it out (route() of pylib/control/routes.py), given the pack's models.claudeProxy; routesh() is
+# the shell's own, which CONVEYOR_PY_VERIFY checks it against.
 proxyroute() { # [claude|codex]
-  local r; r=$(proxyrole "${1:-claude}"); [ -n "$r" ] || return 0
+  local m=''; [ "${1:-claude}" = codex ] || packget models.claudeProxy m 2>/dev/null || m=''
+  pysame 'proxyroute()' routepy routesh "${1:-claude}" "$m"
+}
+routepy() { ctlask route host="$HOST" pack="$2" cli="$1" role="${PROXY_ROLE:-builder}" now="${PROXY_NOW:-}"; } # <cli> <claudeProxy>
+routesh() { # <cli>
+  local r; r=$(proxyrole "$1"); [ -n "$r" ] || return 0
   if [ "$r" = proxy ] || { [ "$r" = fallback ] && [ -n "${PROXY_NOW:-}" ]; }; then echo proxy; else echo subscription; fi
 }
 # Each Claude route's state as the last session on it found it (routeset(), session.sh); health() reads it (routesnow()).
@@ -912,15 +959,27 @@ CODEXCOMPACT=240000
 # Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
 . "$HERE/lib/serena.sh" || return 1
 NOKEYENV=CONVEYOR_PROXY_NOKEY
+# pylib.control works the route out (codexroute() of pylib/control/routes.py: its base URL, the variable its key goes
+# in, its kind and the proxy); codexroutesh() is the shell's own, which CONVEYOR_PY_VERIFY checks it against. The
+# key (routekey()) and the variables exported stay the shell's: they go in the session's own environment.
 codexargs() {
+  local x=() k
+  CODEX_PX=()
+  mapfile -d '' -t x < <(pysame 'codexargs()' codexroutepy codexroutesh)
+  [ "${#x[@]}" = 4 ] || { codexiso; return 0; }
+  routekey "${x[3]}"; k=${x[1]}
+  if [ -n "$k" ] && [ -n "$KEY_V" ]; then declare -gx "$k=$KEY_V"
+  elif [ -z "$KEY_V" ] && [ "${x[2]}" != api ]; then k=$NOKEYENV; declare -gx "$k=$NOKEY"; else k=''; fi
+  codexpx "${x[0]}" "$k" && codexiso
+}
+codexroutepy() { ctlask codexroute host="$HOST" role="${PROXY_ROLE:-builder}" now="${PROXY_NOW:-}"; }
+codexroutesh() {
   local p b k
-  CODEX_PX=(); [ "$(proxyroute codex)" = proxy ] || { codexiso; return 0; }
+  [ "$(routesh codex)" = proxy ] || return 0
   p=$(codexproxyset); b=$(jq -r '.baseUrl | strings' <<<"$p"); k=$(jq -r '.keyEnv | strings' <<<"$p")
-  [ -n "$b" ] || { codexiso; return 0; }
-  routekey "$p"
-  if [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "$KEY_V" ]; then declare -gx "$k=$KEY_V"
-  elif [ -z "$KEY_V" ] && [ "$(jq -r .kind <<<"$p")" != api ]; then k=$NOKEYENV; declare -gx "$k=$NOKEY"; else k=''; fi
-  codexpx "$b" "$k" && codexiso
+  [ -n "$b" ] || return 0
+  [[ $k =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || k=''
+  printf '%s\0' "$b" "$k" "$(jq -r .kind <<<"$p")" "$p"
 }
 # What the Codex on PATH can do, in CODEX_CAPS, words of: isolate (its exec has --ignore-user-config and
 # --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them), schema
@@ -1294,10 +1353,16 @@ SETTINGS="$SEATNOW$JUDGENOW$MISSING"'def settings($c; $e; $h): . as $a | (first(
        | ($c // {} | .judge // {}) as $o | ($j != null and $o.model != null and ($o.cli == null or $o.cli == $j.agent) and ({model: $o.model, agent: $j.agent} | ocmark | .model) == $j.model) as $set
        | ($j // {model: null, effort: null, agent: null}) + {modelFrom: (if $set then "control" else "seed" end), effortFrom: (if $set and $o.effort != null then "control" else "seed" end),
            choices: ($a | [okmodels("reviewer")[][]]), allowed: bycli($a | okmodels("reviewer")), efforts: (if $j == null then [] else $e[$j.agent] end), default: $ok[0], clis: offer("judge"; $h), missing: gone($j)} end)};'
+# pylib.control works it out (settings() of pylib/control/seats.py); settingsjq() is the shell's own, which
+# CONVEYOR_PY_VERIFY checks it against.
 modelsettings() { # [the control record, when the caller has read it]
   local a c=${1:-}; [ -n "$c" ] || c=$(ctl 2>/dev/null) || c=null
   modelsallowed a || { echo null; return; }
-  jq -c --argjson c "$c" --argjson e "$EFFORTS" --argjson h "$(hostclis)" "$SETTINGS"'settings($c; $e; $h)' <<<"$a" 2>/dev/null || echo null
+  pysame 'modelsettings()' settingspy settingsjq "$a" "$c" "$(hostclis)"
+}
+settingspy() { ctlask settings a="$1" c="$2" e="$EFFORTS" h="$3"; } # <models.allowed> <control record> <host's report>
+settingsjq() { # <models.allowed> <control record> <host's report>
+  jq -c --argjson c "$2" --argjson e "$EFFORTS" --argjson h "$3" "$SETTINGS"'settings($c; $e; $h)' <<<"$1" 2>/dev/null || echo null
 }
 # Why a per-card seat (`control card`) is refused, on stdout, or nothing when it is taken: its model is one the
 # pack's models.allowed lists for the seat (the builder's list for the builder, the review's for the reviewer and the
@@ -1465,7 +1530,7 @@ setupkept() { # <c>
 # Under the lock: one change to the control record, written whole beside it and moved into place, so a reader finds
 # the old record or the new one. Prints the record as it now stands. A bad action or argument changes nothing: exit 2.
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by vr=0 top=0 p='' open='' lw=() rl=()
+  local c a=${1:-} f=. new x o ag es bx sz by vr=0 top=0 p='' open='' hc='' ma='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
@@ -1761,7 +1826,7 @@ control() { # [action [arguments]]
       # word that starts with a letter or a digit, so no CLI reads it as an option. Its effort is one that CLI takes.
       ag=$1; x='^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$'
       [ $# -ge 2 ] && [[ " $CLINAMES " == *" $ag "* ]] && [[ $2 =~ $x ]] || { bad; return; }
-      x=$(hostclis) && x=$(jq -rn --argjson h "$x" --arg c "$ag" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
+      hc=$(hostclis) && x=$(jq -rn --argjson h "$hc" --arg c "$ag" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
       [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
       # The OpenCode builder takes no effort (seatnow()).
       es=$(jq -c --arg a "$ag" --arg s "$a" 'if $s == "model" and $a == "opencode" then [] else .[$a] end' <<<"$EFFORTS")
@@ -1776,7 +1841,8 @@ control() { # [action [arguments]]
       else [[ $2 =~ ^(builder|reviewer|judge)$ ]] && [ $# -ge 3 ] && [ $# -le 4 ] || { bad; return; }
         if [ "$3" = clear ]; then [ $# = 3 ] || { bad; return; }
           f='if .cards[$v[0]] == null then . else del(.cards[$v[0]][$v[1]]) | if .cards[$v[0]] == {} then del(.cards[$v[0]]) else . end end'
-        else x=$(cardok "$2" "$3" "${4:-}") || return 1
+        # ma: the models.allowed cardok() reads, kept for pylib.control (ctlpy()); cardok() says why when it cannot be read.
+        else modelsallowed ma 2>/dev/null || ma=''; x=$(cardok "$2" "$3" "${4:-}") || return 1
           [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
           f='.cards[$v[0]][$v[1]] = {model: $v[2]} + (if $v[3] == null then {} else {effort: $v[3]} end)'; fi
       fi ;;
@@ -1876,45 +1942,91 @@ ctljq() { # <by> [args]
 # The actions control() has pylib.control make (pylib/control/, part 1 of its port to Python): it reads and checks the
 # record again, makes the change f makes, checks its test rules and writes it as ctljq() does, but its sync, which
 # control() makes (ctlsync()).
-CTLPY='^(pause|resume|stop|cap|guard|hold|release|now|order|unpin|rules)$'
+# Part 2 of the port: the seats' and accounts' actions (pylib/control/seats.py and routes.py).
+CTLPY='^(pause|resume|stop|cap|guard|hold|release|now|order|unpin|rules|model|reviewer|judge|tests|card|account|review-account)$'
+# pylib.control (pylib/control/) called with <args> after the state folder. With CONVEYOR_STDB_SOCK set and
+# CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that socket (its module control,
+# pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own. Else it runs the package by its
+# __main__ (python3 -m pylib.control runs the same), as the release closure (tools/closure.sh) follows a module run by
+# name to its file.
+ctlrun() { # <apply | preset | ask> [args]
+  local run=(python3 -S -c "$PYMOD" pylib.control.__main__)
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m control "$CONVEYOR_STDB_SOCK")
+  PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null
+}
+# pylib.control's answer to <question> (part 2 of its port: the seats, routes and accounts a session runs on, which the
+# helpers below and acctdir() and acctenv() of lib/paths.sh ask it), given what the shell has to work it out.
+ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
+# The answer of a helper ported to pylib.control: <py>'s, run on the args. With CONVEYOR_PY_VERIFY set, <sh> (the
+# shell's own, kept as the reference until the port's cleanup) runs on them too: their exit codes and the bytes they
+# print must be the same. Else stderr names <what> and how they differ, never what they printed (it may be a key), and
+# it prints nothing and exits 1.
+pysame() { # <what> <py> <sh> [args]
+  [ -n "${CONVEYOR_PY_VERIFY:-}" ] || { "$2" "${@:4}"; return; }
+  local d rc jrc w=''
+  d=$(mktemp -d) || return 1
+  ( "$2" "${@:4}" ) > "$d/py" 2>/dev/null; rc=$?
+  ( "$3" "${@:4}" ) > "$d/sh"; jrc=$?
+  [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
+  cmp -s "$d/py" "$d/sh" || w+="${w:+; }it printed $(wc -c < "$d/py") bytes that are not the shell's $(wc -c < "$d/sh")"
+  [ -n "$w" ] || cat "$d/sh"
+  rm -rf "$d"
+  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's $1 is not the shell's: $w" >&2; return 1; }
+  return "$jrc"
+}
 # pylib.control's write of control()'s action to <file> (CONTROL, or a copy of it), each hold it drops logged to
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
-# release or now, the area prefix for rules) and o (now's open issues, nowrefuse()).
-# With CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, as stdb() (lib/records.sh), it asks the daemon on that
-# socket (its module control, pylib/daemon.py), through the stdb_rpc builtin, in place of a python3 of its own.
-# Else it runs the package by its __main__ (python3 -m pylib.control runs the same), as the release closure
-# (tools/closure.sh) follows a module run by name to its file.
+# release or now, the area prefix for rules), o (now's open issues, nowrefuse()), hc (the host's report, hostclis(),
+# for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for a card's seat set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
-  local k=() run=(python3 -S -c "$PYMOD" pylib.control.__main__)
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m control "$CONVEYOR_STDB_SOCK")
-  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;; esac
-  PYTHONPATH="$CODE" "${run[@]}" "${STATE%/*}" apply "$1" "$CODE/lib/control-defaults.json" \
+  local k=()
+  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
+    model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc") ;;
+    card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
+  ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
     holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
-    -- "$a" "${@:4}" < /dev/null
+    -- "$a" "${@:4}"
 }
-# control()'s write of a CTLPY action (ctlpy()). With CONVEYOR_PY_VERIFY set, both make it, on one clock (CONVEYOR_NOW,
-# else this second): pylib.control on a copy of the record (its holds logged in the copy's folder), then ctljq() on
-# the record. Their exit codes, the bytes they print and the files they leave must be the same; else stderr says how
-# they differ. Prints ctljq()'s record and exits with its code; 3 when they differ and ctljq() wrote (its write stands,
-# and control() ends its action, then exits 1), 1 when they differ and ctljq() did not.
+# control()'s write of a CTLPY action (ctlpy()), and with CONVEYOR_PY_VERIFY set ctljq()'s too (pyboth()).
 ctlboth() { # <by> [args]
-  local d n rc j jrc w=''
   [ -n "${CONVEYOR_PY_VERIFY:-}" ] || { ctlpy "$CONTROL" "$HOLDLOG" "$@"; return; }
-  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS}
+  pyboth "control $a" lib/control.sh ctlpy ctljq "$@"
+}
+# A write of the control record that pylib.control makes (<py>: <file> <hold log> [args]), and the shell's own
+# (<sh>: [args], on CONTROL), both made with CONVEYOR_PY_VERIFY set, on one clock (CONVEYOR_NOW, else this second)
+# and on one read of each outside fact (pyonce()): <py> on a copy of the record (its holds logged in the copy's
+# folder), then <sh> on the record. Their exit codes, the bytes they print and the files they leave must be the same;
+# else stderr says how they differ, naming <what> and the shell's <file>. Prints <sh>'s answer and exits with its
+# code; 3 when they differ and <sh> exited 0 (its write stands, and the caller ends its action, then exits 1), 1 when
+# they differ and it did not.
+pyboth() { # <what> <file> <py> <sh> [args]
+  local d n rc j jrc w=''
+  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS} PYBOTH_ONCE
   d=$(mktemp -d) || return 1
+  PYBOTH_ONCE=$d/once; mkdir "$PYBOTH_ONCE" || { rm -rf "$d"; return 1; }
   [ ! -e "$CONTROL" ] || cp -p "$CONTROL" "$d/control.json" || { rm -rf "$d"; return 1; }
   # Each with a last "." that the substitution keeps, so a last newline is compared too.
-  n=$(ctlpy "$d/control.json" "$d/holds" "$@" 2>/dev/null; r=$?; echo .; exit "$r"); rc=$?
-  j=$(ctljq "$@"; r=$?; echo .; exit "$r"); jrc=$?
+  n=$("$3" "$d/control.json" "$d/holds" "${@:5}" 2>/dev/null; r=$?; echo .; exit "$r"); rc=$?
+  j=$("$4" "${@:5}"; r=$?; echo .; exit "$r"); jrc=$?
   [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
   [ "$n" = "$j" ] || w+="${w:+; }it printed ${n:0:300}, not ${j:0:300}"
   { [ ! -e "$CONTROL" ] && [ ! -e "$d/control.json" ]; } || cmp -s "$CONTROL" "$d/control.json" \
     || w+="${w:+; }its control.json is $(head -c 300 "$d/control.json" 2>&1), not $(head -c 300 "$CONTROL" 2>&1)"
   rm -rf "$d"
   printf '%s' "${j%.}"
-  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's control $a is not lib/control.sh's: $w" >&2; [ "$jrc" = 0 ] && return 3; return 1; }
+  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's $1 is not $2's: $w" >&2; [ "$jrc" = 0 ] && return 3; return 1; }
   return "$jrc"
+}
+# A read of a fact from outside the record (GitHub: presetnewest(), lib/preset.sh) by <command>: inside pyboth(), made
+# once, and its output, stderr and exit given back to each later read of the same <name>, so its two sides see one
+# answer, as they see one clock; outside it, <command> runs as it is.
+pyonce() { # <name> <command> [args]
+  local f=${PYBOTH_ONCE:+$PYBOTH_ONCE/$1}
+  [ -n "$f" ] || { "${@:2}"; return; }
+  [ -e "$f.rc" ] || { "${@:2}" > "$f.out" 2> "$f.err"; echo "$?" > "$f.rc"; }
+  cat "$f.out"; cat "$f.err" >&2
+  return "$(< "$f.rc")"
 }
 # The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its

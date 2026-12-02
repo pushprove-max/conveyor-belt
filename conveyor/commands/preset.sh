@@ -11,7 +11,7 @@ a=${1:-}; [ $# = 0 ] || shift
 case $a in
   list) [ $# = 0 ] || presetusage; presetlist ;;
   show) [ $# = 1 ] || presetusage; presetget "$1" ;;
-  diff) [ $# = 1 ] || presetusage; p=$(presetget "$1") && c=$(ctl) && presetdiff "$c" "$p" ;;
+  diff) [ $# = 1 ] || presetusage; presetread diff "$1" ;;
   apply) [ $# -ge 1 ] || presetusage; locked presetapply "$@" ;;
   undo) [ $# = 0 ] || [ $# = 2 ] || presetusage; locked presetundo "$@" ;;
   putback) locked presetputback "$@" ;;

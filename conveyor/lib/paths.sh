@@ -239,15 +239,25 @@ CODE=${CONVEYOR_CODE:-$HERE}
 # the guard read, never on a review account nobody read. Only the name is ever recorded, never the account's email.
 ACCT=''; RACCT=''
 acctdir() { # <name>: that account's folder (~/ or a relative path is under the user's home, as the Board reads it, so the
-  # guard and a session in a card's worktree read the same folder); fails for a name the host file does not list
+  # guard and a session in a card's worktree read the same folder); fails for a name the host file does not list.
+  # pylib.control finds it (folder() of pylib/control/routes.py: ctlask, lib/control.sh); acctdirjq() is the shell's
+  # own, which CONVEYOR_PY_VERIFY checks it against (pysame(), lib/control.sh).
+  pysame 'acctdir()' acctdirpy acctdirjq "$1"
+}
+acctdirpy() { ctlask acctdir host="$HOST" name="$1" home="$HOME"; } # <name>
+acctdirjq() { # <name>
   jq -er --arg n "$1" --arg h "$HOME" 'first(.accounts // [] | .[] | objects | select(.name == $n) | .configDir | strings | select(. != ""))
-    | if startswith("/") then . elif startswith("~/") then $h + .[1:] else $h + "/" + . end' "$HOST" 2>/dev/null
+    | if startswith("/") then . elif startswith("~/") then $h + .[1:] else $h + "/" + . end' "$HOST" 2>/dev/null || return 1
 }
 acctnames() { jq -c '[.accounts // [] | .[] | objects | .name | strings]' "$HOST" 2>/dev/null || echo '[]'; }
 ctlacct() { jq -r '.account // ""' <<<"${1:-null}" 2>/dev/null; } # <the control record>: its account name, "" for the default
 acctenv() { # <name or "">: the folder a session's CLAUDE_CONFIG_DIR is set to ("" for the default login), else why not
   [ -n "$1" ] || return 0
-  acctdir "$1" || { echo "the account $1 this card started on is not in the host file's accounts ($HOST)"; return 1; }
+  pysame 'acctenv()' acctenvpy acctenvsh "$1"
+}
+acctenvpy() { ctlask acctenv host="$HOST" name="$1" home="$HOME"; } # <name>
+acctenvsh() { # <name>
+  acctdirjq "$1" || { echo "the account $1 this card started on is not in the host file's accounts ($HOST)"; return 1; }
 }
 # <folder from acctenv>: sets a session's CLAUDE_CONFIG_DIR to it; with none, the default login (~/.claude), so an
 # inherited CLAUDE_CONFIG_DIR never runs the cards on an account the guard and the Board do not read for them.

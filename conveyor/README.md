@@ -3000,7 +3000,7 @@ at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, 
 ## Python modules
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
-in `tables.py`), the daemon that serves the calls of the state database, of the views and the control record's core actions on one socket (`daemon.py`, also started by
+in `tables.py`), the daemon that serves the calls of the state database, of the views and of the package `control/` on one socket (`daemon.py`, also started by
 `state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
 snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
 the wrong type stops the view, which names the line and the field; with `CONVEYOR_PY_VERIFY=1`, each view is also
@@ -3008,7 +3008,11 @@ read the old way, and an answer that is not the same fails), the typed schemas o
 `controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,
-`stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`). They use the Python 3 standard library only, and need no build step. The engine runs each one by
+`stop`, `cap`, `guard`, `hold`, `release`, `now`, `order`, `unpin` and `rules`, the seat and account actions
+`model`, `reviewer`, `judge`, `tests`, `card`, `account` and `review-account`, the commands `conveyor.sh preset list`,
+`show`, `diff`, `apply`, `putback` and `undo`, and what a session runs on: the seats in force, the models allowed, the
+model settings of the Board, the route through a proxy, the route's key, Codex's provider and the folder of an
+account). They use the Python 3 standard library only, and need no build step. The engine runs each one by
 its module name, with the engine folder on the path:
 
 ```
@@ -3018,16 +3022,21 @@ PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
 `PYMOD` (in `conveyor/lib/records.sh`) runs the module as `python3 -m` does, but it never loads a module from the
 folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
 
-When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the core actions of the control record ask that daemon,
+When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` ask that daemon,
 as the state database's calls do, and start no Python of their own.
 
-The core actions of the control record refuse a `control.json` that holds a number past 2^53, a number other than 0
+The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold
 exactly. The message names the place of that number. Change that number, then run the action
 again. A number such as `50.0` is kept as it is written. To compare these actions with the shell's own, set
-`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh control`. Each action then runs both ways, on one clock. When the exit
-codes, the bytes they print or the bytes of `control.json` are not the same, the command says how they differ and
-exits 1. The shell's change stays, and the action ends as it does without the check.
+`CONVEYOR_PY_VERIFY=1` when you run `conveyor.sh control` or `conveyor.sh preset`. These actions then run both ways:
+the `control` actions that `CTLPY` in `conveyor/lib/control.sh` names, and the `preset` actions `list`, `show`, `diff`,
+`apply`, `putback` and `undo`. The two ways use one clock and one read of the newest issue number. The other actions,
+such as `preset save`, `export`, `import` and `delete`, run only in the shell. When the exit codes, the bytes they print or the bytes of `control.json` are not the same, the command says
+how they differ and exits 1. The shell's change stays, and the action ends as it does without the check. With
+`CONVEYOR_PY_VERIFY=1` in the engine's environment, each seat, route, key and account a session asks for is also
+worked out both ways. When the two are not the same, stderr says which one differs, but not its value (a key can be
+in it), and the session gets no answer for it.
 
 The unit tests of a module are in `conveyor/pylib/tests/test_<module>.py`. `conveyor/unit/unit.sh` runs them with
 `unittest` when the module changes, and all of them when `unit.sh` changes. A failed case makes `unit.sh` exit 1.
