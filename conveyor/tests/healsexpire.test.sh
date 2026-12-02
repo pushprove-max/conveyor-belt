@@ -183,6 +183,23 @@ t_healsdropback() {
     || fail "healsdrop $id did not put the entry the sort took back into the dropped record as it expired, with its card c4, issue 7, why w and kind cleanup (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 
+# The same for the way of healing: an expired self-heals entry with heal wait that a sighting with heal again takes back
+# goes back to the dropped record with heal wait. Bug it catches: healsback (HEALSBACK, lib/healslist.sh) kept the later
+# sighting's heal, so the Board showed a way of healing the expired entry never had.
+t_healwayback() {
+  local f='[P3] a.txt:5 a stale label' id
+  judging '[]'
+  : > "$ST/selfheals.jsonl"
+  HNOW=$((HNOW - 31 * 86400)); hrun "healsadd c4 7 area:engine w '$f' sort self-heals wait"; [ "$RC" = 0 ] || fail "healsadd failed: $(cat "$T/$CASE/run.out")"
+  id=$(cat "$T/$CASE/run.out"); HNOW=$((HNOW + 31 * 86400)); hrun healsexpire
+  hrun "healsadd c5 7 area:engine w2 '$f' sort self-heals again"
+  [ "$RC" = 0 ] && [ "$(jq -c '[.id, .heal]' "$ST/selfheals.jsonl")" = "[\"$id\",\"again\"]" ] \
+    || fail "the sighting with heal again did not take the expired entry $id back with that heal (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+  hrun "healsdrop $id"
+  [ "$RC" = 0 ] && [ ! -s "$ST/selfheals.jsonl" ] && [ "$(jq -c '[.id, .card, .heal]' "$ST/healsdropped.jsonl" 2>&1)" = "[\"$id\",\"c4\",\"wait\"]" ] \
+    || fail "healsdrop $id did not put the entry back into the dropped record with its earlier heal wait (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
+}
+
 # The same for the sort of the queued follow-ups: a card whose finding the judge rules harm, and that an entry names too,
 # is seen again. Bug it catches: healsapply() let a harm ruling go by with no word to the list. The sort runs at the
 # real time, so the entry is dated back, and its sighting is any date after that.

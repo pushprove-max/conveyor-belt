@@ -1032,11 +1032,12 @@ codexcaps() {
 }
 # A JSON schema as Codex's --output-schema takes it (codexcaps() schema): Codex asks for OpenAI's strict structured
 # outputs, where each object lists all of its properties as required. Each property an object did not require is made
-# required, and one with a type may then be null too.
+# required, and one with a type may then be null too (with an enum, null joins its values: else null is refused).
 # shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/pick.sh
 CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.required // []) as $r
   | .properties |= with_entries(if (.key | IN($r[])) or (.value | type != "object" or (has("type") | not)) then .
-      else .value.type |= (if type == "array" then . - ["null"] + ["null"] else [., "null"] end) end)
+      else .value.type |= (if type == "array" then . - ["null"] + ["null"] else [., "null"] end)
+        | if .value.enum | type == "array" then .value.enum |= . - [null] + [null] else . end end)
   | .required = (.properties | keys_unsorted) else . end)'
 # Appends to CODEX_PX what keeps a session apart from the host user's Codex setup: -c notify=[] (no notify hook of the
 # user's runs on a card's turns) on every Codex; and, on a Codex that can (codexcaps()), --ignore-user-config (no

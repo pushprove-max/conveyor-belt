@@ -15,7 +15,7 @@
 # match), and for a sort of the same issue, an entry of a sort alone; and what a sighting at time $t does to such an entry
 # (again): it is seen now, one more time (sightings, which the Board's Self-heals page shows as "seen N×"), and, as no batch card holds it, it is of the card that saw it (and, from a review, of its issue: heals
 # batch waits for that card to end), takes the area $l gives when it has none (an entry listed before the pack had its
-# path-to-area map, lib/areas.sh; one with an area keeps it), and, when $l gives them, takes its kind, reason and finding (the text the listing has now: a
+# path-to-area map, lib/areas.sh; one with an area keeps it), and, when $l gives them, takes its kind, reason, heal (none when $l gives none) and finding (the text the listing has now: a
 # sort counts the findings its issue still holds against the entries' text; an entry of a sort that a review sees again keeps the
 # finding the sort stored, as healsitems() (lib/heals.sh) reads that text). A sighting names the entries that are as close to its
 # finding as any are (tier): with its own text (exk) first, then with its text but for the level marks, backticks and the colon
@@ -33,13 +33,13 @@ HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
   def tier($x): if $x == 2 then (.finding | exk) == ($l.finding | exk) elif $x == 1 then (.finding | lkey) == ($l.finding | lkey) else true end;
   def again: .seen = $t | .sightings = (.sightings // 0) + 1 | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
     | (if (.area // "") == "" and ($l.area // "") != "" then .area = $l.area else . end)
-    | (if $l.effect then .effect = $l.effect | .why = $l.why | (if .from == "sort" and $l.from != "sort" then . else .finding = $l.finding end) else . end) else . end;'
+    | (if $l.effect then .effect = $l.effect | .why = $l.why | (if $l.heal then .heal = $l.heal else del(.heal) end) | (if .from == "sort" and $l.from != "sort" then . else .finding = $l.finding end) else . end) else . end;'
 # jq: a row of HEALSDROPPED that a listing takes back to the self-heals list keeps its dropped mark as expired, with the
 # fields again sets from the sighting as they were (was: only those it had); a row that goes back to the record as it
 # expired (healsharm(), healsdrop(), lib/heals.sh; healsunput(), lib/review.sh) takes its dropped mark and those fields back,
 # so the Board shows the source of the earlier move or drop, not the later sighting's issue and reason. A row with
 # no was (taken back by healstake(), lib/followups.sh, which sets no field) keeps its fields.
-HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "finding"];
+HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "finding"];
   def healskeep: .expired = (.dropped + {was: with_entries(select(.key | IN(healswas[])))}) | del(.dropped);
   def healsback: (.expired.was // null) as $w | .dropped = (.expired | del(.was)) | del(.expired)
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'

@@ -3,6 +3,7 @@
 "n":{"type":"integer","minimum":1,"description":"The finding number: 1 for F1."},
 "decision":{"type":"string","enum":["ACCEPT"]},
 "effect":{"type":"string","enum":["harm","self-heals","cleanup","already guarded","docs drift"]},
+"heal":{"type":"string","enum":["wait","again","text","extra","docs"],"description":"For a self-heals effect only: how the failure heals. wait: a card waits longer; again: a step runs again; text: wrong text that the next poll or turn corrects; extra: extra work or cost only; docs: a doc or comment."},
 "reason":{"type":"string","pattern":"\\S","description":"The one-line reason, without its kind."},
 "cost":{"type":"string","pattern":"\\S","description":"Cost to every card: any run, wait, retry or gate the fix would add to every card, or none."}}},
 {"type":"object","additionalProperties":false,"required":["n","decision","decline_kind","reason"],"properties":{
@@ -15,5 +16,6 @@
 "n":{"type":"integer","minimum":1,"description":"The finding number: 1 for F1."},
 "decision":{"type":"string","enum":["OUTSIDE"]},
 "effect":{"type":"string","enum":["harm","self-heals","cleanup","already guarded","docs drift"]},
+"heal":{"type":"string","enum":["wait","again","text","extra","docs"],"description":"For a self-heals effect only: how the failure heals. wait: a card waits longer; again: a step runs again; text: wrong text that the next poll or turn corrects; extra: extra work or cost only; docs: a doc or comment."},
 "reason":{"type":"string","pattern":"\\S","description":"The one-line reason, without its kind: why it is real, and why this change did not cause it."},
 "cost":{"type":"string","pattern":"\\S","description":"Cost to every card, for a finding marked always accepted only."}}}]}}}}

@@ -805,6 +805,12 @@ about how likely the failure is:
   asks for a second guard, not for a fix of an open hole. The judge's reason names that check as `file:line`.
 - `docs drift`: a guide or README leaves out, or describes wrongly, what the code does correctly.
 
+For a `self-heals` finding, the judge also names how the failure heals: `wait` (a card waits longer), `again` (a step
+runs again), `text` (the next poll or turn corrects the text), `extra` (extra work or cost only) or `docs` (a doc or
+comment). The judge writes it after the kind, as `self-heals: wait: <reason>`. The entry on the self-heals list keeps
+it as `heal`. A new sighting of the finding changes it, but not while a batch card holds the entry. When the judge names no way, or a way that is not on this
+list, the entry has no `heal`. The finding still goes to the list.
+
 A finding whose Proof says that it was seen in real logs or records is `harm`, also when it heals itself. A finding
 with no kind is `harm`, so nothing is lost. An `already guarded` finding is `harm` when its reason names no
 `file:line`, or when that line is not in the code. A finding of a kind that the project always accepts is `harm`,

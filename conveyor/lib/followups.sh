@@ -340,14 +340,14 @@ followups() { # <card> <issue json> <review file>
   rm -f "${3%.review}.fulow"; mapfile -t found < <(tofile "$3")
   rm -f "$fc" "$ofc"; [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1; [ -n "$nocard" ] || pn="#$n"
   # A finding of the last review the judge sorted as a kind kept off the belt goes to its list (healsadd()), not to a
-  # follow-up: the card's own issue, its area, and the card that lands it. At the last review it no longer blocks the
-  # card, whatever its level (afterreview(), lib/card.sh). One that cannot be written there lands nothing, so it is not lost.
-  while IFS=$'\t' read -r ek why f; do
-    healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$why" "$f" review "$ek" >/dev/null \
+  # follow-up: the card's own issue, its area, its heal (last: read collapses an empty tab field) and the card that lands it. At the
+  # last review it no longer blocks the card, whatever its level (afterreview(), lib/card.sh). One that cannot be written there lands nothing, so it is not lost.
+  while IFS=$'\t' read -r ek why f heal; do
+    healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$why" "$f" review "$ek" "$heal" >/dev/null \
       || { echo "a $ek finding could not be written to its list, so nothing landed (finding: ${f:0:200})"; return 1; }
     healed=$((healed + 1))
   done < <(leftovers "$3" | jq -rR --slurpfile e <(jq -c --argjson k "$LISTKINDS" 'select(.effect | IN($k[]))' "${3%.review}.effects" 2>/dev/null) \
-    '. as $f | first($e[] | select(.finding == $f)) | [.effect, .reason, .finding] | map(gsub("[[:space:]]+"; " ")) | join("\t")')
+    '. as $f | first($e[] | select(.finding == $f)) | [.effect, .reason, .finding, (.heal | strings // "")] | map(gsub("[[:space:]]+"; " ")) | join("\t")')
   [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
   p2=$(p2rule "${found[@]}")
   for f in "${found[@]}"; do
@@ -432,6 +432,7 @@ SEENRX='proof:.*\b(seen|observed)\b[^.]*\b(logs?|records?)\b'
 # already guarded go to the self-heals list, docs drift to the docs list (healsfile()). Any other kind, or none, is harm.
 LISTKINDS='["self-heals", "cleanup", "already guarded", "docs drift"]'
 healsfile() { if [ "$1" = 'docs drift' ]; then printf '%s\n' "$DOCSDRIFT"; else printf '%s\n' "$SELFHEALS"; fi; } # <kind>: its list
+healways() { jq -ce '[.properties.decisions.items.anyOf[].properties.heal.enum // empty | .[]] | unique | select(length > 0)' "$CODE/schema/judge.schema.json" 2>/dev/null; } # the ways of healing the judge may name for a self-heals finding (its heal), as a JSON list: heal's enum in schema/judge.schema.json; fails when it cannot be read
 # Whether <reason> names, as file:line, a line of <worktree> that holds text: the check an already-guarded finding names
 # as the one that stops its outcome. A path that leaves the worktree (a leading / or a .. part) names none. An
 # already-guarded ruling whose reason names no such line is harm (guardless()).
@@ -460,16 +461,17 @@ GUARDLESS=' (it names no check found at a file:line of the code that stops the o
 # and one found again after it expired takes its line back from HEALSDROPPED; either way the entry is seen now, and
 # the id printed is the entry's own. The finding and the reason are each one line; effect is its kind (self-heals when not given), or harm
 # for a finding parked on the self-heals list by FUCAP, FULOW, PIPEHEAL or PIPERES (capheals(), followups()). Prints the
-# entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). Callers: judged() (lib/review.sh, from: review), followups() (a finding left at a first card's last
-# review) and healssort() (lib/heals.sh, from: sort).
-healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind>]
-  local l id e=${7:-self-heals} f
-  [[ $# -le 7 && $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* && $4 == *[![:space:]]* && $5 == *[![:space:]]* && $6 =~ ^(review|sort)$ ]] \
+# entry's id. Its area is that of the file the finding names, else <area> (areapick(), lib/areas.sh). <heal> (healways()) is kept as heal on an entry of effect self-heals only:
+# one not of healways(), or with another effect, is dropped and the entry written without it. A sighting with a kind sets the heal it gives, or takes it off, on an entry no batch card holds (HEALSSAME again).
+# Callers: judged() (lib/review.sh, from: review, by healsput()), followups() (a finding left at a first card's last review) and healssort() (lib/heals.sh, from: sort).
+healsadd() { # <card> <issue> <area | ""> <why> <finding> <review | sort> [<kind> [<heal>]]
+  local l id e=${7:-self-heals} h=${8:-} f
+  [[ $# -le 8 && $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* && $4 == *[![:space:]]* && $5 == *[![:space:]]* && $6 =~ ^(review|sort)$ ]] \
     && jq -e --arg e "$e" 'index($e) != null or $e == "harm"' <<<"$LISTKINDS" >/dev/null || return 2
-  f=$(healsfile "$e")
-  l=$(jq -cn --arg c "$1" --argjson n "$2" --arg a "$(areapick "$5" "$3")" --arg why "$4" --arg f "$5" --arg from "$6" --arg repo "$REPO" --arg e "$e" \
+  [ -z "$h" ] || { [ "$e" = self-heals ] && healways | jq -e --arg h "$h" 'index($h) != null' >/dev/null; } || h=''; f=$(healsfile "$e")
+  l=$(jq -cn --arg c "$1" --argjson n "$2" --arg a "$(areapick "$5" "$3")" --arg why "$4" --arg f "$5" --arg from "$6" --arg repo "$REPO" --arg e "$e" --arg h "$h" \
     "$HEALSONE"'
-    {card: $c, issue: $n, repo: $repo, area: (if $a == "" then null else $a end), finding: ($f | one), why: ($why | one), effect: $e, from: $from}') \
+    {card: $c, issue: $n, repo: $repo, area: (if $a == "" then null else $a end), finding: ($f | one), why: ($why | one), effect: $e, from: $from} + (if $h == "" then {} else {heal: $h} end)') \
     && id=$([ "$f" = "$DOCSDRIFT" ] && echo d || echo h)$(jq -j '.card, "\n", .finding' <<<"$l" | git hash-object --stdin | cut -c1-12) && [ ${#id} = 13 ] || return 1
   ( flock 9 || exit 1
     t=$(clock) || exit 1
