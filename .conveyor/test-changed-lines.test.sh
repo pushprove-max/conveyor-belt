@@ -219,6 +219,23 @@ printf 'conveyor/tests/a.test.sh\n' > "$F/fa"; rm -f "$F/ls" "$F/nw"
 grep -qxF 'test-changed: --file: the coverage map selects none of the cases of conveyor/tests/b.test.sh for this change: none run' "$F/out" \
   && ok "a one-file run of a file the list mode names so runs no case" || no "a one-file run of b.test.sh, line 4 of big() changed: $(cat "$F/out")"
 git -C "$R" checkout -q -- conveyor/lib/f.sh
+# A test file outside the engine's runner that the map traced (a Board test, as the map gives control() to
+# dashboard-server-setup.test.sh) gets its function in the why file too: x.test.sh ran big()'s line 4 as a whole file.
+# Bugs it catches: with no COVFN line for such a file the loop gave it the reason cov:conveyor/lib/f.sh, the changed
+# file, and the why check above sees only an engine case file's reason (COVCASEFN); and pylib.testsel's units with no
+# function first, which covof refused, so the map chose no file at all.
+X=.claude/scripts/__tests__/x.test.sh; mkdir -p "$R/${X%/*}" && printf 'true\n' > "$R/$X"
+printf 'conveyor/lib/f.sh\tbig\t%s\t\n' "$X" | cat "$F/runs" - > "$F/xruns"
+printf 'conveyor/lib/f.sh\tbig\t%s\t%s\t\n' 2 "$X" 3 "$X" 4 "$X" 8 "$X" | cat "$F/lines" - > "$F/xlines"
+bash "$HERE/coverage.sh" --write 2026-11-27T00:00:00Z "$F/sums" "$F/xruns" "$F/xlines" "$SHA" > "$M" \
+  && git -C "$R" add -A && git -C "$R" commit -qm 'x.test.sh traced' || no "the map with x.test.sh could not be committed"
+sed -i.bak '4s/echo x/echo X/' "$R/conveyor/lib/f.sh" && rm -f "$R/conveyor/lib/f.sh.bak"
+rm -f "$F/ls" "$F/why"
+(cd "$R" && CONVEYOR_TEST_LIST=$F/ls CONVEYOR_TEST_WHY=$F/why bash .conveyor/test-changed.sh) > "$F/out" 2>&1
+grep -qxF "$X" "$F/ls" && grep -qxF "$X"$'\tbig' "$F/why" \
+  && ok "the list mode names the function that selected a test file outside the engine's runner" \
+  || no "line 4 of big() changed, run by $X too: list '$(cat "$F/ls" 2>&1)', why file '$(cat "$F/why" 2>&1)': $(cat "$F/out")"
+git -C "$R" checkout -q -- conveyor/lib/f.sh; git -C "$R" reset -q --hard HEAD~1
 # The selection of a tree is made once a step: two one-file runs of a.test.sh in one step's log folder run the same
 # two cases, and the second says it kept the selection; a third, of another tree (line 6 changed too), makes its own
 # and runs each case. Bug it catches: each one-file run made the whole selection again (26 s each on card 1829).

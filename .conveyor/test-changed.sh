@@ -1632,7 +1632,7 @@ covsh() {
   covlines "$f" "$a" "$@"
   # The map's form (coverage.sh): its test files and units by number, each number named once (else two maps were
   # merged and no number can be trusted), and each function's rows with the numbers of the units that ran it, or of a
-  # function in LOV, the units that ran its changed lines.
+  # function in LOV, the units that ran its changed lines; each unit once, after the function that selected it first.
   sel=$(jq -rn --arg f "$f" --argjson lov "$LOV" --arg s "$(printf '%s\n' "${u[@]}")" '[inputs | objects] as $m | [$s | split("\n")[] | select(. != "")] as $fs
     | [$m[] | select(has("testfile") and has("path"))] as $tf | [$m[] | select(has("unit"))] as $un
     | (reduce $tf[] as $x ({}; .[$x.testfile | tostring] = $x.path)) as $p
@@ -1640,8 +1640,11 @@ covsh() {
     | [$m[] | select(.file == $f and has("sum"))] as $rows
     | if ($p | length) == ($tf | length) and ($u | length) == ($un | length)
         and all($fs[]; . as $n | [$rows[] | select(.fn == $n)] | any((.units // []) | length > 0))
-      then [$rows[] | select(.fn as $n | any($fs[]; . == $n)) | (.fn as $n | $lov[$n] // .units)[] | $u[tostring]]
-        | if all(.[]; . != null and .[0] != null) then .[] | @tsv else error("not held") end
+      then [$rows[] | select(.fn as $n | any($fs[]; . == $n)) | .fn as $n | ($lov[$n] // .units)[] | [$n, $u[tostring]]]
+        | if all(.[]; .[1] != null and .[1][0] != null)
+          then reduce .[] as $x ({s: {}, o: []}; ($x[1] | @json) as $k | if .s[$k] then . else .s[$k] = true | .o += [[$x[0]] + $x[1]] end)
+            | .o[] | @tsv
+          else error("not held") end
       else error("not held") end' "$COV" 2>/dev/null) && [ -n "$sel" ] && h=true
   # A stale row: a changed function TXFROM has whose row's sum is not its sum there, unless main changed only its
   # comment lines since the trace (COVSAME).

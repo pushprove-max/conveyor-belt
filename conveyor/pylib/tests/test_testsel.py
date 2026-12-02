@@ -42,9 +42,13 @@ def rows(extra=()):
 class Coverage(unittest.TestCase):
     def test_units_become_cases_once_in_map_order(self):
         # Bug caught: a unit listed twice ran its case twice, and a whole-file unit lost its file.
-        self.assertEqual(sl.cov_units(rows(), X, ["f"])[:2], [(RUNNER, "alpha"), ("conveyor/tests/a.test.sh", "")])
+        self.assertEqual(sl.cov_units(rows(), X, ["f"])[:2], [("f", RUNNER, "alpha"), ("f", "conveyor/tests/a.test.sh", "")])
         # The changed lines' units (covlines' LOV) stand for the function's.
-        self.assertEqual(sl.cov_units(rows(), X, ["f"], {"f": [12]}), [(RUNNER, "beta")])
+        self.assertEqual(sl.cov_units(rows(), X, ["f"], {"f": [12]}), [("f", RUNNER, "beta")])
+        # Each unit names the function whose row selected it first in the map (g's row is before f's second row).
+        # Bug caught: units with no function, so covof refused each of them and the why file (CONVEYOR_TEST_WHY)
+        # named no function for any test file.
+        self.assertEqual(sl.cov_units(rows(), X, ["f", "g"])[2], ("g", RUNNER, "beta"))
 
     def test_a_map_that_lists_no_case_is_not_held(self):
         # Bug caught: a function with no case selected nothing, where the rules after the map pick.
@@ -482,10 +486,10 @@ class Cli(unittest.TestCase):
                "ranges": {"f": [4, 8]}, "hunks": [[5, None]], "main": [], "guards": {"5": [6]}}
         rc, out, err = self.run_cli("cov", req)
         self.assertEqual((rc, json.loads(out)), (0, {"lines": ["f"], "branch": ["f"], "same": ["f"], "held": True,
-                                                     "units": [["t/c.test.sh", "history"]], "stale": []}), err)
+                                                     "units": [["f", "t/c.test.sh", "history"]], "stale": []}), err)
         self.assertEqual(json.loads(self.run_cli("cov", req | {"ranges": {}})[1]), {
             "lines": [], "branch": [], "same": [], "held": True,
-            "units": [["t/c.test.sh", "history"], ["t/c.test.sh", "other"]], "stale": ["f"]})
+            "units": [["f", "t/c.test.sh", "history"], ["f", "t/c.test.sh", "other"]], "stale": ["f"]})
         self.assertEqual(json.loads(self.run_cli("cov", req | {"fns": ["g"], "ranges": {}})[1]),
                          {"lines": [], "branch": [], "same": [], "held": False, "why": "src/h.sh: the map lists no case for g"})
 
