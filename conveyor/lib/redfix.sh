@@ -125,9 +125,14 @@ rednochange() { # <card> <issue> <worktree> <reason> <words> [keep]
   [ $? = 3 ] || { t+=".$NCRED$(head -n 1 "$wt.unfixed")" # not all passed: closed if replaced (issue 1666)
     [ -n "${6:-}" ] || ! locked redreplaced "$c" "$n" "$t" || { clean "$wt"; return 0; }; ncblock "$c" "$n" "$wt" "$t" "$why"; return 0; }
   res="Not needed: the session made no change, and its cases were checked again on main. $(head -n 1 "$wt.unfixed")"
-  # Written only while its entry holds no case that did not run and no push block (bugproof.sh redclosed()): one that joined it then keeps it open, its reason not "Not needed".
-  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$c" "$res") \
-    || { t+=".$NCRED$(head -n 1 "$wt.unfixed")"; t=${t/, so the card closes as already done/}; ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }
+  # Written only while its entry holds no case that did not run and no push block, and main is still the commit the
+  # cases ran on (REDSHA; bugproof.sh redclosed()): else it stays open, its reason not "Not needed". When main moved,
+  # the reason says the cases passed on the earlier commit, not that main is no longer red.
+  err=''; res=$(line "$c" "$n" closed ok "$(jq -cn --arg r "$res" --argjson e "$(ending)" --argjson w "$(waited)" '{reason: $r} + $e + $w')") && err=$(locked redclosed "$c" "$res" "${REDSHA:-}") \
+    || { res=$(head -n 1 "$wt.unfixed"); res=${res/, so the card closes as already done/}
+      if [[ $err == "$REDMOVED"* && $res == "Main is no longer red for "* ]]; then res=${res#Main is no longer red for }; t+=". Its cases ran on main before it moved: ${res/: they pass / pass }"
+      else t+=".$NCRED$res"; fi
+      ncblock "$c" "$n" "$wt" "${t%.}. ${err:-The engine could not write the closed line.}" "$why"; return 0; }
   clean "$wt"
 }
 redtacard() { # <the card's id>; the cases on its input

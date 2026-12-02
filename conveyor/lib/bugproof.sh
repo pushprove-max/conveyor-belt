@@ -620,19 +620,25 @@ redcases() { # <card>
 # (REDRAN: redproof(), redgreen()). A case mainred() added to the entry while they ran never ran, and the closed line
 # would end the entry's hold on it (mainred.sh redlisted()). Nor while its entry holds a push block: redfix.sh pushred()
 # may add one, under the same lock, after the caller's read (card.sh cardbuild(), bugproof(), nochange()) and while the
-# cases ran, and the cases passing does not make its check pass. Else nothing is written, and it prints why, exit 1 (R86).
+# cases ran, and the cases passing does not make its check pass. Nor, when <commit> is given (redfix.sh rednochange():
+# the commit main was at when its cases ran, REDSHA), while main is at another commit or one that cannot be read: a
+# landing while the cases ran may have broken a case again. Else nothing is written, and it prints why, exit 1 (R86).
 # Once closed, each case that passed in each run (REDPASS of redproof() or redgreen(), only those of REDRAN: this card's)
 # gets one entry in the flaky-test record (flaky(), lib/flaky.sh), the card its source (issue 1827): a case that fails
 # only beside other files closes as already done each time, and FLAKY_SOURCES closes in FLAKY_DAYS file its flaky issue
 # (flakyfile(), which may call gh while the caller holds the records' lock). A record that cannot be written is said on
 # stderr (the card's log) and leaves the close as it is.
-redclosed() { # <card> <closed line>
-  local lock add rc=1 e
+REDMOVED='The card was not closed: main moved' # redfix.sh rednochange() reads it
+redclosed() { # <card> <closed line> [<commit>]
+  local lock add rc=1 e now=''
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "The main-red record could not be locked, so the card was not closed."; return 1; }
   add=$(redcases "$1" | jq -r --argjson r "${REDRAN:-[]}" '[.[] | select(IN($r[]) | not) | "`\(.name)`"] | join(", ")' 2>/dev/null) || add='its cases could not be read'
+  [ $# -lt 3 ] || now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || now=''
   if [ -n "$add" ]; then echo "The card was not closed: a case joined its entry in the main-red record while its cases ran, and did not run: $add."
   elif ! jq -e --arg c "$1" 'all(.reds[]?; .card != $c or .push == null)' "$MAINRED" >/dev/null 2>&1; then
     echo "The card was not closed: a push block joined its entry in the main-red record while its cases ran, and its cases passing does not make that check pass."
+  elif [ $# -ge 3 ] && { [ -z "$3" ] || [ "$now" != "$3" ]; }; then
+    echo "$REDMOVED from ${3:0:12} to ${now:0:12} while its cases ran, so they did not run on main as it is now."
   elif append "$2"; then rc=0
   else echo "The engine could not write the closed line."; fi
   exec {lock}>&-
