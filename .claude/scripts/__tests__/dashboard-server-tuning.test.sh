@@ -5,7 +5,8 @@
 # Bugs each case catches: the host read runs on this machine, or the local read goes over ssh; localAvailable says a
 # second machine is there on one machine, or none with a build machine; a host that gives no reading, or a reading of
 # another shape, is passed off as a machine with nothing to change; the route runs a target it does not know, runs
-# with no login, or hangs or hides the reason when the read fails; a collect cycle runs the scan.
+# with no login, runs a script other than this folder's dashboard.sh, or hangs or hides the reason when the read fails;
+# a collect cycle or the live feed's build (--publish) runs the scan.
 # dashboard.sh runs from a copy of its folder (each file a link) beside a stand-in conveyor/conveyor.sh, so the
 # --local read and the one-machine read run that stand-in and never scan the real machine.
 set -uo pipefail
@@ -21,7 +22,7 @@ trap 'rm -rf "$T"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 CO=$T/co MAIN=$T/main BIN=$T/bin OUT=$T/out
 mkdir -p "$CO/.claude/scripts" "$CO/conveyor" "$MAIN/conveyor" "$BIN" "$OUT" "$T/config" "$T/userhome" "$T/ws" "$T/scratch" || exit 1
-for f in "$SRC"/*.sh "$SRC"/*.py; do ln -s "$f" "$CO/.claude/scripts/${f##*/}" || exit 1; done
+for f in "$SRC"/*.sh "$SRC"/*.py "$SRC"/*.jq "$SRC"/*.json; do ln -s "$f" "$CO/.claude/scripts/${f##*/}" || exit 1; done
 git -C "$MAIN" init -q -b main && git -C "$MAIN" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m base || exit 1
 REALPY=$(command -v python3)
 # The stand-in for this copy's conveyor.sh: it keeps each call with its CONVEYOR_MAIN and prints $T/local-out.
@@ -79,13 +80,23 @@ remote; clear; : > "$T/ssh-out"
 dash > /dev/null 2>&1
 [ -s "$T/ssh-calls" ] || fail "the collect cycle asked the host nothing, so it did not read at all"
 ! grep -q tuning "$T/ssh-calls" "$T/local-calls" 2>/dev/null || fail "a collect cycle ran the tuning scan: $(grep -h tuning "$T/ssh-calls" "$T/local-calls" 2>/dev/null)"
+# The live feed's build (dashboard_stream.py runs dashboard.sh --publish on each change): it must not scan either. The
+# feed writes a fresh stream.json first, and --publish with none stops before it builds anything, so it gets one here
+# and a new data.js proves the whole build ran.
+clear; rm -f "$OUT/data.js"
+jq -cn --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{host: "devbox", reachable: true, error: null, records: [],
+  stream: {live: true, heardAt: $at, since: null, error: null}}' > "$OUT/stream.json"
+dash --publish > "$T/err" 2>&1; rc=$?
+! grep -q tuning "$T/ssh-calls" "$T/local-calls" 2>/dev/null || fail "dashboard.sh --publish ran the tuning scan: $(grep -h tuning "$T/ssh-calls" "$T/local-calls" 2>/dev/null)"
+[ "$rc" = 0 ] || fail "--publish with a fresh stream.json failed (exit $rc): $(cat "$T/err")"
+[ -s "$OUT/data.js" ] || fail "--publish with a fresh stream.json built no data.js, so its whole build did not run"
 echo "PASS: dashboard.sh --tuning"
 
 # GET /tuning: the server runs in this process over plain HTTP, its dashboard.sh call stood in for (run_script), so a
 # case can give the request any peer address and the read any answer.
 CONVEYOR_DASHBOARD_AUTH=$T/auth.json CONVEYOR_RULING_LOG=$T/rulings.jsonl XDG_CONFIG_HOME=$T/config \
   HOME=$T/userhome CONVEYOR_MAIN=$MAIN "$PY" -I - "$SRC" "$OUT" <<'EOF'
-import functools, http.client, json, subprocess, sys, threading
+import functools, http.client, json, os, subprocess, sys, threading
 sys.path.insert(0, sys.argv[1])
 import dashboard_server as ds
 
@@ -132,8 +143,14 @@ def get(path, peer='127.0.0.1'):
     return out
 
 
+DASH = os.path.join(sys.argv[1], 'dashboard.sh')
+
+
 def ran():
-    """The dashboard.sh arguments of each read since the last call, and its time limit."""
+    """The dashboard.sh arguments of each read since the last call, and its time limit. Each read must run this
+    folder's dashboard.sh with bash: a handler that runs another script, or one that is not there, fails here."""
+    for a, t in RAN:
+        check('runs_dashboard_sh', a[:2] == ['bash', DASH] and os.path.isfile(a[1]), 'a read ran %s, not bash %s' % (a, DASH))
     out = [(a[2:], t) for a, t in RAN]
     del RAN[:]
     return out
