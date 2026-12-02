@@ -351,6 +351,12 @@ t_done() {
   fx_in 'cd "$R" && waitsec=4 && b=$(brief c0-7 "$(gh issue view 7 --json number,title,body,labels,milestone)" "$(header)") && nochange c0-7 7 "$CONVEYOR_CARDS/c0-7" "$b"'
   [ "$RC" = 0 ] || fail "nochange exited $RC: $(cat "$T/$CASE/run.out")"
   grep -q 'ALREADY-DONE: <where it is fixed' "$STUB/asked" || fail "the brief does not ask for the ALREADY-DONE line"
+  # Bug (#2441): the brief allowed ALREADY-DONE once "the issue is already fixed on main", a lower bar than the
+  # reviewer's (each thing the issue asks), so 42 sessions claimed it for main's code fix with no test the issue
+  # asked for, and each card blocked on the NO-GO. The brief is what the session is told: no other behaviour runs.
+  grep -qF 'If main already does all that the issue asks, each Done-when line and each test it asks for included' "$STUB/asked" \
+    && grep -qF 'fixes the code but has no test or check that the issue asks for, add it' "$STUB/asked" \
+    || fail "the brief allows ALREADY-DONE for a fix on main that lacks the test the issue asks for: $(grep -F 'ALREADY-DONE' "$STUB/asked")"
   grep -q 'changed nothing' "$STUB/asked" && grep -q '# Issue #7:' "$STUB/asked" && [ "$(tail -n 1 "$STUB/asked")" = "$DONE" ] \
     && ! grep -q 'git diff --cached' "$STUB/asked" || fail "the reviewer was not asked to confirm the issue and the ALREADY-DONE line: $(cat "$STUB/asked")"
   [ "$(cat "$STUB/reviewed")" = "$head" ] || fail "the reviewer did not read main as it stood when the review started"
