@@ -410,7 +410,11 @@ t_benefithold() {
 # letters changed (#41: `ms` to `hr`, which two edits let through) or a short word taken out of two written as one
 # (#42: `No savings` to `savings`), nor a first letter taken out of each of two words, one then joined to the other
 # (#44: `No observed` to `observed`), nor two first letters taken out of one word (#46: `unmeasured` to `measured`),
-# nor a word cut to one letter and joined to the next (#47: `No NNTP` to `NNTP`, `no` cut to `n`); a fix of two
+# nor a word cut to one letter and joined to the next (#47: `No NNTP` to `NNTP`, `no` cut to `n`), nor a whole word
+# taken out (#56: `No nonproduction` to `nonproduction`, which the joined-word `two` read as `no` kept and `on`
+# taken out of `nonproduction`; #57: `A measured` to `measured`, which the joined-word `one` read as one letter taken
+# out of `ameasured`), but a typo fix that joins a word to the next stays a fix (#58: `a ggain` to `again`, which a
+# rule that read `a` as taken out and `ggain` as one letter from `again` made a new yes); a fix of two
 # doubled first letters gives no yes (#48: `aaowner` to `owner`, which a rule that every word keeps its first letter
 # made a new yes), nor a fix of two doubled letters in a short word (#49: `mmss` to `ms`, which a rule that a word
 # keeps more letters than it loses made a new yes); a fix of two extra letters beside a space put back gives no yes (#43: `owneerr2026` to `owner, 2026`, which one
@@ -510,12 +514,12 @@ t_benefitowner() {
       body: "\($a)\n\nBenefit approved: overhead"},
      {number: 46, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: unmeasured"), v("o"; "\($a)\n\nBenefit approved: measured")],
       body: "\($a)\n\nBenefit approved: measured"},
-     {number: 47, held: false, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: No NNTP traffic measured."), v("o"; "\($a)\n\nBenefit approved: NNTP traffic measured.")],
-      body: "\($a)\n\nBenefit approved: NNTP traffic measured."},
      {number: 48, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: aaowner, 2026-11-27"), v("o"; "\($a)\n\nBenefit approved: owner, 2026-11-27")],
       body: "\($a)\n\nBenefit approved: owner, 2026-11-27"},
      {number: 49, held: true, author: "c", edits: [v("c"; "\($a)\n\nBenefit approved: Saves 2 mmss per run."), v("o"; "\($a)\n\nBenefit approved: Saves 2 ms per run.")],
       body: "\($a)\n\nBenefit approved: Saves 2 ms per run."},
+     (([47, false, "No NNTP traffic measured."], [56, false, "No nonproduction traffic measured."], [57, false, "A measured gain."], [58, true, "Measure a ggain.", "Measure again."])
+      as [$n, $h, $l, $f] | [$l, $f // ($l | sub("^[^ ]+ "; ""))] | map("\($a)\n\nBenefit approved: \(.)") | {number: $n, held: $h, author: "c", body: .[1], edits: [v("c"; .[0]), v("o"; .[1])]}),
      ([["2026-11-26", "owneer, 2026-11-27"], ["2026-11-27", "owneer, 2026-11-27", "2026-11-10"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10", "2026-11-27"], ["2026-11-27", "owner, 2026-11-27", "2026-11-10"],
       ["2026-11-27", "owner, 2026-11-27"], ["2026-11-28", "owner, 2026-11-27"]] | map([$a, "", (.[] | "Benefit approved: \(.)")] | join("\n")) | (50, 51) as $n | map(if $n == 51 then sub("2026-11-10"; "2026-11-29") else . end) | {number: $n, held: true, author: "c", body: .[-1], edits: [v("c"; .[0]), (.[1:][] | v("o"; .))]}),
      (([52, false, [["## First", "2026-11-26", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second"], ["## First", "2026-11-27", "2026-12-31", "", "## Second", "2026-11-27"], ["## First", "", "## Second", "2026-11-27"]]],
