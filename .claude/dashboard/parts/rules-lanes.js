@@ -164,14 +164,15 @@
   // The lanes view, for capNow cards at once (2 or more), under Cards at once. The whole queue goes through the lanes,
   // as the pick reads it (a card past the QUEUED listed can take a lane first), the lanes the belt holds (busy) not free.
   // A change keeps the record's lanes past capNow (tail), so raising Cards at once brings them back. With put (the
-  // Presets editor's Lanes row: c holds the preset's lanes, hold its draft), a change is put(the lanes shown) in place
-  // of a send: a preset holds no lane past its cap, as Apply refuses one that does. The row then has no choice of a
-  // lane that lends itself: that is the editor's own row.
+  // Presets editor's Lanes row: c holds the preset's lanes, hold its draft), a change is put(the lanes shown, then
+  // tail) in place of a send: a preset with no cap keeps its lanes past the cap shown, and the editor's save cuts them
+  // off a preset that holds a cap, as Apply refuses one that does. The row then has no choice of a lane that lends
+  // itself: that is the editor's own row.
   function lanesView(c, capNow, put, hold) {
     const h = S.ctx.h, lanes = lanesOf(c, capNow), tail = lanesPast(c, lanes.length), lend = c.laneLend === true, box = h('div', 'lanes');
     const H = put ? hold : S, held = IDS.includes(H.laneHeld) ? H.laneHeld : null;
     if (put) EDIT_HOLD = hold;
-    const save = put ? (next) => put(next) : (next, from) => sendLanes(next, lanes, tail, from);
+    const save = put ? (next) => put(next.concat(tail)) :(next, from) => sendLanes(next, lanes, tail, from);
     const shape = SHAPES.find(([, , make]) => JSON.stringify(make(Math.min(capNow, SHOWN))) === JSON.stringify(lanes));
     box.append(h('span', 'board-from', 'Start from'), seg('Start from', ...SHAPES.map(([id, text, make]) => choice(text, `lanes-shape-${id}`, `Start from: ${text}`,
       !!shape && shape[0] === id, () => save(make(Math.min(capNow, SHOWN)), list(c.lanes))))));

@@ -680,11 +680,11 @@
   // The Cards at once of the editor's lanes: the preset's, else the project's (CAP0 for Off). The editor shows that many
   // lanes; a save keeps no more when the preset holds a cap (setNow), as Apply refuses more lanes than it, else all.
   const editCap = (e) => { const cap = e.on.has('cap') ? e.set.cap : at(ctlNow(), 'cap'); return Number.isInteger(cap) && cap >= 1 ? cap : CAP0; };
-  // Lanes: the Rules tab's lanes control (lanesCtl, parts/rules-lanes.js) for editCap, on the preset's lanes (else the
-  // project's) and its lane that lends itself; each change is put in the preset, the kind picked from the tray in the draft.
+  // Lanes: the Rules tab's lanes control (lanesCtl, parts/rules-lanes.js) for editCap, on the preset's lanes (else the project's
+  // shown, none past editCap) and its lane that lends itself; each change is put in the preset, the tray's kind in the draft.
   function editLanes(k, cur, inP, put) {
     const e = P.edit, c = ctlNow(), lend = e.on.has('laneLend') ? e.set.laneLend : at(c, 'laneLend');
-    return [lanesCtl({ lanes: list(inP ? cur : at(c, k)), laneLend: lend === true }, editCap(e), put, e)];
+    return [lanesCtl({ lanes: inP ? list(cur) : list(at(c, k)).slice(0, editCap(e)), laneLend: lend === true }, editCap(e), put, e)];
   }
   // The rows whose control is the Rules tab's own, by kind: (k, name, the draft e, inP, put) => the elements. A dollar
   // limit set or a label added is always taken (true), so its field empties. The suite machine's (presetMachine,

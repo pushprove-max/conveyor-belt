@@ -646,6 +646,40 @@ test('Presets: a renamed preset with no cap keeps every lane in its save and its
   assert.deepEqual(await saved(w), set, 'the save keeps Card 4\'s issue lane');
 });
 
+// Bug this guards (review follow-up of F1): one edit of a lane shown put only the lanes shown in the draft, so Many
+// (four lanes, no cap) on a project at cap 3 lost Card 4's issue lane once Test fixes went on Card 1.
+test('Presets: a lane edit in a preset with no cap keeps the lanes past the editor\'s Cards at once', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = data({ cap: 3 });
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, name: 'Many', set: { lanes: [[], [], [], ['issue']] } };
+  deliver(w, d);
+  pick(w, 'night-shift');
+  act(pp(w), 'preset-edit-night-shift').click();
+  const row = () => edOf(w).querySelector('.rules-row[data-rule="lanes"]');
+  act(row(), 'lanes-kind-test').click();
+  act(row(), 'lane-1').click();
+  const want = [['test'], [], [], ['issue']], copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } });
+  Array.from(edOf(w).querySelectorAll('button.output-copy')).find((b) => b.textContent === 'Copy the file').click();
+  await settle();
+  assert.deepEqual(JSON.parse(copied[0]).set.lanes, want, `Copy the file keeps Card 4's issue lane after the Card 1 edit: ${copied[0]}`);
+  assert.deepEqual((await saved(w)).lanes, want, 'the save keeps Card 4\'s issue lane after the Card 1 edit');
+});
+
+// Bug this guards (review E1): a lane edit in a preset with no Lanes and no cap copied the project's lanes past its
+// cap into the preset, so Card 4's issue lane, hidden at cap 3, was saved, and Apply at cap 3 refused the preset.
+test('Presets: a lane edit in a preset with no Lanes saves only the project\'s lanes shown', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' }), d = data({ cap: 3 });
+  d.panels.rules.data.control.lanes = [[], [], [], ['issue']];
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, set: { start: 'held' } };
+  deliver(w, d);
+  pick(w, 'night-shift');
+  act(pp(w), 'preset-edit-night-shift').click();
+  const row = () => edOf(w).querySelector('.rules-row[data-rule="lanes"]');
+  act(row(), 'lanes-kind-test').click();
+  act(row(), 'lane-1').click();
+  assert.deepEqual((await saved(w)).lanes, [['test'], [], []], 'the save holds the three lanes shown, not Card 4 of the project');
+});
+
 // Bug this guards (review F2): while the Board asked the host what Apply does with the suite machine, or after that ask
 // failed, the row showed unchecked and disabled, but Apply and Copy the command sent no --skip suiteMachine, so the host
 // could write the ssh box. hostSkip(answer): the host's answer to `preset diff`, then the command and Apply's args.
