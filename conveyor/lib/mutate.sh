@@ -83,20 +83,23 @@ mutheld() { # [steps, as an extended pattern: build|test]
 # file of the worktree (those mutfile() takes) as passed, so no test the mutant's change selects runs beside it, and
 # only <file> can kill it. The run makes no ask (MUT_RUN, tests()), so it does not hold back itself or another project's check.
 # A card's own check (MUT_CARD: mutgate()) runs as the card's test runs do: with its ask, and never stopped (no mutheld()).
+# The run's wait for a slot is added to TEST_SLOTS (tests() adds it in its subshell, which this shell does not see), so
+# the card's Test step counts it as a wait (mutstep()).
 mutone() { # <worktree> <file>
-  local wt=$1 tp x s; local -A pt=()
+  local wt=$1 tp x s w; local -A pt=()
   ! haspatterns || while IFS= read -r x; do [ -z "$x" ] || pt[$x]=1; done < <(git -C "$wt" -c core.quotePath=false ls-files | testpaths 2>/dev/null)
   { printf 'fail\t%s\n' "$2" && git -C "$wt" -c core.quotePath=false ls-files \
       | while IFS= read -r x; do [[ $x != "$2" ]] && [[ ${x##*/} =~ \.(test|spec)\. || -n ${pt[$x]:-} ]] || continue; printf 'pass\t%s\n' "$x"; done; } > "$wt.rerun" \
     && rm -f "$wt.res" || { MUT_RES=noresult; return; }
   # shellcheck disable=SC2034 # MUT_RUN is read by tests() in lib/testrun.sh
-  ( [ -n "${MUT_CARD:-}" ] || MUT_RUN=1; tests "$wt" test.fileCommand alone; x=$?; printf '%s\t%s\n' "$x" "$TEST_RUN" > "$wt.res" ) & tp=$!
+  ( w=${TEST_SLOTS:-0}; [ -n "${MUT_CARD:-}" ] || MUT_RUN=1; tests "$wt" test.fileCommand alone; x=$?; printf '%s\t%s\t%s\n' "$((${TEST_SLOTS:-0} - w))" "$x" "$TEST_RUN" > "$wt.res" ) & tp=$!
   while [ -z "${MUT_CARD:-}" ] && kill -0 "$tp" 2>/dev/null; do
     if MUT_WHY=$(mutheld test); then taend "$tp"; wait "$tp" 2>/dev/null; MUT_RES=stopped; return; fi
     sleep 0.2
   done
-  wait "$tp"
-  if IFS=$'\t' read -r x s < "$wt.res" 2>/dev/null && [ -n "$s" ] && [ "$x" != 124 ]; then
+  wait "$tp"; w='' x='' s=''
+  IFS=$'\t' read -r w x s < "$wt.res" 2>/dev/null; [[ ! $w =~ ^[0-9]+$ ]] || TEST_SLOTS=$((${TEST_SLOTS:-0} + w))
+  if [ -n "$s" ] && [ "$x" != 124 ]; then
     if [ "$x" = 0 ]; then MUT_RES=survived; else MUT_RES=killed; fi
   else MUT_RES=noresult; fi
 }
@@ -179,9 +182,11 @@ mutgate() { # <the card's worktree>
 # on <worktree>; its exit: 0 passed or nothing checked, 1 a file under the minimum (MUTWHY added at the end of the test
 # output, <worktree>.test, which the test-fix round is given; MUTWHY, standing, tells cardfailed() the failure is the
 # check's), 2 the check could not run (MUTWHY says why). Its seconds, its waits for a slot too, are added to card()'s
-# sec, the step's time on its test line (bash's dynamic scope).
+# sec, the step's time on its test line (bash's dynamic scope), and its waits for a slot (the growth of TEST_SLOTS) to
+# the step's slot wait (TEST_STEPWAIT, which stepwait() ended before the check), so they are not counted as running time.
 mutstep() { # <worktree>
-  local x s=$SECONDS; mutgate "$1"; x=$?; sec=$((sec + SECONDS - s))
+  local x s=$SECONDS w=${TEST_SLOTS:-0}; mutgate "$1"; x=$?; sec=$((sec + SECONDS - s))
+  [ -z "${TEST_STEPWAIT:-}" ] || TEST_STEPWAIT=$((TEST_STEPWAIT + ${TEST_SLOTS:-0} - w))
   [ $x != 1 ] || printf 'conveyor: %s\n' "$MUTWHY" >> "$1.test"
   return $x
 }

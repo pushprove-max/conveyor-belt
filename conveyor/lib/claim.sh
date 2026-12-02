@@ -483,8 +483,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         fi
         # Its tests passed: the rule Mutation checks at Test step checks its changed test files here too (mutstep(),
         # lib/mutate.sh), as a batch lands it with no Test step of its own. A file under the minimum fails its run (4,
-        # tmut: cardlanding() keeps the check's fields for cardfailed()); a check that could not run blocks it.
-        [ "$trc" != 0 ] || { mutstep "$3"; trc=$?; [ $trc != 2 ]; } || { block "$1" "$2" "$3" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return 1; }
+        # tmut: cardlanding() keeps the check's fields for cardfailed()); a check that could not run blocks it. Its wait
+        # lap starts again after the check: the check's seconds are the Test step's (sec), not a wait on another card.
+        [ "$trc" != 0 ] || { mutstep "$3"; trc=$?; locked waitlap "$1" "$3" "$wn" new || :; [ $trc != 2 ]; } || { block "$1" "$2" "$3" "test: the engine could not run the card's mutation check (rule Mutation checks), so nothing landed: $MUTWHY"; return 1; }
         # shellcheck disable=SC2034 # tmut is read by cardlanding() (lib/cardland.sh)
         [ "$trc" != 1 ] || [ -z "$MUTWHY" ] || tmut=1
         [ "$trc" = 0 ] || { waitsec=$((wb + SECONDS - ws)); locked waitlap "$1" "$3" || :; return 4; }

@@ -105,7 +105,12 @@ t_mutgateskip() {
 # src.sh's 3 mutants (66%), and waits on #7, which changes x.txt too, in settle() as card() calls it. Its selected
 # tests pass as it waits. Bug it catches: settle() marked it tested with no mutation check, so a batch led by another
 # card landed it with no Test step of its own. Each look of the wait sleeps: sleep() counts the looks and the third
-# ends the call (exit 8), as a card marked tested waits on.
+# ends the call (exit 8), as a card marked tested waits on. cardlanding() calls settle() as card() does, and
+# cardfailed() is a stand-in that prints the failed test line's mutation field and reason (mutmark()). Bug it catches:
+# cardlanding() cleared MUTLINE and MUTWHY after settle()'s failed check (tmut), so the line lost both. mutgate() first
+# moves the start of the card's wait lap ($wt.waitlap) 100 seconds back, as a check of that length would (no real
+# wait). Bug it catches: settle() opened its wait lap before the check, so the lap it closed on the failed check
+# noted the check's seconds (already in the Test step's sec) as a wait on another card ($wt.waits).
 t_mutsettle() {
   musetup; local f n
   loop control rules mutwhen=test > /dev/null || fail "control rules mutwhen=test was refused"
@@ -123,10 +128,16 @@ t_mutsettle() {
   fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck="" LOOKS=0 tmut=""
     [ -z "$(locked claim c7-7 "$CARDS/c7-7" $$)" ] || { echo "#7 did not hold the file"; exit 9; }
     '"$looks"'
-    settle c8-8 8 "$CARDS/c8-8" "Build the issue." land "$(issue 8 2026-01-01)"; echo "settle: $? tmut=$tmut"; echo "$MUTWHY"'
-  grep -qx 'settle: 4 tmut=1' "$T/$CASE/run.out" || fail "#8's mutation check in its wait did not fail its run: exit $RC: $(tail -n 5 "$T/$CASE/run.out")"
-  grep -qF 'w.test.sh scored 66% (2 of 3 mutants caught)' "$T/$CASE/run.out" && tail -n 1 "$CARDS/c8-8.test" | grep -qF 'conveyor: the mutation check' \
-    || fail "the reason, or #8's test output, did not name the file and its score: $(tail -n 2 "$T/$CASE/run.out" "$CARDS/c8-8.test" 2>&1)"
+    eval "mutgate0() $(declare -f mutgate | tail -n +2)"
+    mutgate() { local l t; read -r l t < "$1.waitlap" && echo "$l $((t - 100))" > "$1.waitlap" && echo "lap moved"; mutgate0 "$@"; }
+    cardfailed() { echo "failed: rc=$rc $(echo "{}" | mutmark)"; go=out; }
+    c=c8-8 n=8 wt=$CARDS/c8-8 sprompt="Build the issue." issue=$(issue 8 2026-01-01) br=x docpass=""; cardlanding'
+  f=$(sed -n 's/^failed: rc=1 //p' "$T/$CASE/run.out")
+  [ "$(jq -c '.mutation | map([.file, .score])' <<<"$f" 2>/dev/null)" = '[["w.test.sh",66]]' ] && jq -r .reason <<<"$f" | grep -qF 'w.test.sh scored 66% (2 of 3 mutants caught)' \
+    && tail -n 1 "$CARDS/c8-8.test" | grep -qF 'conveyor: the mutation check' \
+    || fail "#8's failed test line, after its check failed in its wait, lost its mutation field or reason, or its test output did not name the file: $(tail -n 3 "$T/$CASE/run.out"; tail -n 1 "$CARDS/c8-8.test" 2>&1)"
+  grep -qx 'lap moved' "$T/$CASE/run.out" && [ "$(cat "$CARDS/c8-8.waits" 2>/dev/null | jq -s 'map(select(.sec >= 100)) | length')" = 0 ] \
+    || fail "#8's wait notes counted its 100-second mutation check as a wait: $(cat "$CARDS/c8-8.waits" 2>&1; grep -c 'lap moved' "$T/$CASE/run.out")"
   f=$(jq -c '.tested // false' "$CARDS/c8-8.ready" 2>/dev/null)
   [ "$f" != true ] && [ -z "$(ls -d "$CARDS"/c8-8.mut* 2>/dev/null)" ] || fail "#8 was marked tested ($f), or its check left its worktree: $(ls "$CARDS")"
 }
@@ -142,6 +153,20 @@ t_mutstepsec() {
   [ "$(sed -n 's/^rc=\([0-9]*\) sec=.*/\1/p' "$T/$CASE/run.out")" = 1 ] && [ "$(sed -n 's/^rc=[0-9]* sec=//p' "$T/$CASE/run.out")" -ge 35 ] \
     && [ "$(cat "$T/$CASE/cards/c7.test")" = 'conveyor: w.test.sh scored 50%' ] \
     || fail "mutstep after a 5-second run and a 30-second failed check: $(cat "$T/$CASE/run.out" "$T/$CASE/cards/c7.test" 2>&1)"
+}
+
+# The Test step's slot wait (TEST_STEPWAIT, its test line's slotWait) counts its mutation check's waits for a slot.
+# stepwait() ended the step's wait at 3 seconds; the check runs two mutants (mutone(), MUT_CARD as mutgate() sets it),
+# and tests() is a stand-in whose run waits 12 seconds for a slot (TEST_SLOTS, in mutone()'s subshell). Bug it
+# catches: mutone() lost the subshell's wait and mutstep() did not add it, so perf.sh counted the waits as running time.
+t_mutstepwait() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'tests() { TEST_SLOTS=$((${TEST_SLOTS:-0} + 12)); TEST_RUN=1; return 0; }
+    mutgate() { MUT_CARD=1; mutone "$R" k.test.sh; mutone "$R" k.test.sh; echo "res=$MUT_RES"; return 0; }
+    sec=5 TEST_SLOTS=10 TEST_STEPWAIT=3; mutstep "$R"; echo "rc=$? stepwait=$TEST_STEPWAIT slots=$TEST_SLOTS"'
+  grep -qx 'res=survived' "$T/$CASE/run.out" && grep -qx 'rc=0 stepwait=27 slots=34' "$T/$CASE/run.out" \
+    || fail "mutstep after a step that waited 3 seconds and a check of two runs that each waited 12: $(cat "$T/$CASE/run.out")"
 }
 
 # D2. `conveyor.sh shut` kills a card during its Test step's mutation check, before the check removes its copy
