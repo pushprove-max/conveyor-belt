@@ -277,17 +277,76 @@ t_healsfixedjudgecard() {
     || fail "with the answer $(paste -sd'|' "$STUB/judge.1"), h-a and h-b were not closed as fixed by the card the judge named, each asked with c9-9 and c10-10 (rc $RC): dropped $(fxfixed); asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
 }
 
-# c8-8 (a.sh's first commit) lands before c9-9, which drops the line h-a quotes, and the pass may ask 1 entry: h-a fills
-# it with c8-8's landing, so c9-9's landing waits for the next pass. h-a is still asked with c9-9 too (main holds it),
-# and is closed as fixed by c9-9, which the judge names. Bug: the pass gave the judge only the landings it took
-# (c8-8), so h-a was credited to c8-8, which did not fix it.
+# The judge's answer from the evidence it is given, as a judge that reads each card's change answers: an entry is FIXED
+# by the card whose change (the file its Landed card line names) adds the line count=2, the fix, and OPEN when no card's
+# change does. A change file it cannot read (missing or empty) makes it OPEN: it cannot tell. When no Landed card line
+# names a change, it guesses the first card, as a judge with only the cards' ids and subjects can only guess. Its answer goes to $STUB/judge.<the call's number>, from judge-cmd.
+fxjudge() {
+  awk 'function out() { if (id != "") print id (bad ? " OPEN" : c != "" ? " FIXED " c : any ? " OPEN" : " FIXED " first) }
+    /^h-[0-9A-Za-z-]+: / { out(); id = $1; sub(/:$/, "", id); c = ""; any = 0; bad = 0; first = ""; next }
+    /^  Landed card: / { k = $3; sub(/:$/, "", k); if (first == "") first = k
+      if ($0 ~ /; its change \(git show\) is the file [^ ]+$/) { any = 1; p = $NF; r = 0
+        while ((getline x < p) > 0) { r++; if (x ~ /^\+count=2$/) c = k }
+        close(p); if (r == 0) bad = 1 } }
+    END { out() }' "$STUB/judge-asked" > "$STUB/judge.$(wc -l < "$STUB/judges")"
+}
+fxjudging() { echo "$(declare -f fxjudge); fxjudge" > "$STUB/judge-cmd"; } # the judge answers as fxjudge() does
+fxcount() { # <card> <time> [<file>...]: the card lands a commit that adds the line count=2 to a.sh, the fix, and changes each file given
+  local s f
+  echo 'count=2' >> "$R/a.sh"; for f in "${@:3}"; do echo 'new_b=1' > "$R/$f"; done
+  git -C "$R" commit -qam 'Tidy the file' && s=$(git -C "$R" rev-parse HEAD) || fail "main's commit of $1 could not be made"
+  fxland "$1" "$2" "$s"
+}
+
+# F2 of the review of #2618: c9-9 (drops the line h-a quotes) and then c10-10 (the fix, in a.sh, and a change to b.sh)
+# land, and the pass may ask 1 entry: c9-9's landing fills it with h-a, and c10-10's landing (h-b, of b.sh) passes the
+# limit, so it waits for the next pass. h-a is still asked with c10-10's change too (main holds it), and is closed as
+# fixed by c10-10; h-b is not asked, and the mark stays at c9-9. Bug: the pass gave the judge only the landings it took
+# (c9-9), so the fix was not in front of the judge, and h-a was credited to c9-9 or left open.
 t_healsfixedpastlimit() {
-  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
-  fxland c8-8 2026-12-02T09:00:00Z "$FXBASE"
-  echo 'h-a FIXED c9-9' > "$STUB/judge.1"
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-b|b.sh:1 the b is off. Proof: At b.sh:1: `old_b=1`'
+  fxcount c10-10 2026-12-02T11:00:00Z b.sh; fxjudging
   fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=1; healsfixed'
-  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxfixed)" = h-a:c9-9 ] && grep -q 'Landed card: c9-9: Fix the count' "$STUB/judge-asked" \
-    || fail "h-a, asked in a pass of limit 1 that took only c8-8's landing (judge: h-a FIXED c9-9), was not closed as fixed by c9-9 (rc $RC, calls $(rjcalls)): dropped $(fxfixed); asked $(grep 'Landed' "$STUB/judge-asked") $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxfixed)" = h-a:c10-10 ] && [ "$(fxids)" = h-b ] && ! grep -q '^h-b: ' "$STUB/judge-asked" \
+    && [ "$(cat "$ST/selfheals.fixedmark")" = 2026-12-02T10:00:00Z ] \
+    || fail "h-a, asked in a pass of limit 1 that took only c9-9's landing, was not closed as fixed by c10-10 (past the limit) with h-b left for the next pass (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(fxfixed); mark $(cat "$ST/selfheals.fixedmark"); asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+}
+
+# F1 of the review of #2618, its proof: c9-9 drops the line h-a quotes (the count is still off), then c10-10 fixes the
+# count in another line. The judge reads main and has no shell, so each Landed card line names the file that holds that
+# card's change, and the judge credits c10-10 from it. Bug: the judge was given only each card's id and subject, so it
+# could not tell which card made the fix, and guessed a card or left the fixed entry open.
+t_healsfixeddiff() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  fxcount c10-10 2026-12-02T11:00:00Z; fxjudging
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(fxfixed)" = h-a:c10-10 ] \
+    || fail "h-a, after c9-9 dropped its line and c10-10 fixed the count, was not closed as fixed by c10-10 (rc $RC): dropped $(fxfixed); asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+}
+
+# Two judge calls in one pass (1 entry a call): h-a and h-c, both fixed by c10-10, are asked one in each call, and each
+# call can read c9-9's and c10-10's changes, so both are closed as fixed by c10-10. Bug: the changes were written once
+# before the first call, and the judge call's clean of the worktree (git clean, judgecall()) deleted them, so the
+# second call named files that were gone and h-c stayed open.
+t_healsfixeddiffcalls() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-c|a.sh:1 the count is wrong. Proof: At a.sh:1: `old_x=1`'
+  fxcount c10-10 2026-12-02T11:00:00Z; fxjudging
+  fx_in 'HEALSREJUDGEMAX=1 HEALSFIXEDCALLS=2; healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 2 ] && [ "$(fxfixed)" = 'h-a:c10-10 h-c:c10-10' ] \
+    || fail "h-a and h-c, asked in two calls of 1 entry after c10-10 fixed the count, were not both closed as fixed by c10-10 (rc $RC, calls $(rjcalls)): dropped $(fxfixed); last asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
+}
+
+# F3 of the review of #2618, its proof: a commit made outside Conveyor removes the line h-a quotes and fixes it (c9-9's
+# commit with its landed line taken out), and then c10-10 changes another line of a.sh. The judge, given c10-10's
+# change, says OPEN, and h-a is credited to no card. Bug: h-a was credited to c10-10, the last card that changed a.sh,
+# which did not fix it.
+t_healsfixedoutside() {
+  fxstart 'h-a|a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`'
+  jq -c 'select(.card != "c9-9")' "$ST/cards.jsonl" > "$T/$CASE/cards.new" && mv -f "$T/$CASE/cards.new" "$ST/cards.jsonl" || fail "c9-9's landed line could not be taken out"
+  fxthird; fxjudging
+  fx_in 'healsfixed'
+  [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxids)" = h-a ] && [ -z "$(fxfixed)" ] \
+    || fail "h-a, fixed outside Conveyor and then c10-10 changed another line of a.sh, was credited to a card (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(fxfixed); asked $(grep -e '^h-' -e 'Landed' "$STUB/judge-asked" | paste -sd'|' -) $(cat "$T/$CASE/run.out")"
 }
 
 # Odd answers with two cards asked: FIXED with no card (h-a), with a card not asked (h-b) or with two cards (h-c)
