@@ -315,8 +315,9 @@ F-number explanation that you opened in Declined stays open.
 
 A panel's head moves and collapses it, and its width menu sets it to Small, Wide or Full. Customize shows or hides
 each panel. It never hides Needs you. A collapsed panel still keeps its count in its head and in its tab up to date.
-When you open it, it shows its latest data. A collapsed panel shows no buttons in its head, for example **Dismiss all**
-in Declined. They come back when you open it, with the latest count.
+When you open it, it shows its latest data. After the next update of the Board, a collapsed panel shows no buttons in
+its head, for example **Dismiss all** in Declined. Until that update, the buttons stay. They come back when you open
+it, with the latest count.
 
 A running card's step and its action change on the Board at once. Its cost, tokens, reply count and time since its
 last output can be up to 15 s behind. If the page cannot keep its live connection open, it reads the Board's data
@@ -981,11 +982,13 @@ one control, and the value in force is the selected part.
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID at its place in the pinned order, with **Move up**, **Move down** and
-**Unpin**. **Move up** and **Move down** move it past the pinned issue or card ID next to it. A pinned issue that
+**Unpin**. It shows a pinned card ID only while that card is in the queue and the Board's filter keeps it: a card that
+started or landed does not show there. The Queue count includes the pinned card IDs, and shows "N of M" when the
+filter hides some. **Move up** and **Move down** move it past the pinned issue or card ID next to it. A pinned issue that
 waits on another issue shows after the issues that are not pinned. When you sort the columns, the issues keep the
 sort, and the pinned card IDs show first and move only past each other.
-Each of these moves, and **Order first** in **All open issues**, sends the pins that the Board shows with the new
-order. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
+Each of these moves, and **Order first** in **All open issues**, sends all the pins of the order that the Board has with
+the new order, also the pins that it does not show, for example of a card that landed. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
 refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue
 again once the Board shows the new pins. **Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
 pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
@@ -1289,8 +1292,8 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
   skips, or that waits on an open issue, is in none of these groups, also when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
   comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
-  queued". When the filter hides every issue and follow-up card in Queue, Queue shows "Nothing queued matches the
-  filter". Each row
+  queued". When the filter hides every issue and every card of these groups in Queue, Queue shows "Nothing queued
+  matches the filter". When a group still shows a card, that line does not show. Each row
   shows the card's finding: its level as a chip, its ID (E1, E2 and so on) as a chip when the finding has one, its words, and
   the file and line at the end. Under it are the card's kind, the project, the **Follow-up** chip and, in the held
   group, the **Held** chip.
@@ -1625,7 +1628,8 @@ issue number, as a link, and the issue title.
 ## Card steps
 
 - In On the belt and Landed today, open **Show the time of every step** to see each step of a card on one time
-  axis.
+  axis. The judge of a review has a bar of its own, with its own time. The review's time already includes the
+  judge's time, so the time in steps under the axis counts the judge's time one time only.
 - An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
   its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
   sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what

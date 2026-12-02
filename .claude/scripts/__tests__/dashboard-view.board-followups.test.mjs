@@ -226,3 +226,51 @@ test('cards with no issue: with no issue queued, Queue does not say "Nothing que
   assert.equal(col.querySelector('.board-queue-empty'), null, `no empty line, with the queue [] and the cards ${JSON.stringify(b.cards)}: ${col.textContent}`);
   assert.deepEqual(groups(w).map((x) => x.dataset.group), ['cards-next']);
 });
+
+const filterBy = (w, words) => { const t = board(w).querySelector('.board-viewbar [data-filter="text"]'); t.value = words; t.dispatchEvent(new w.Event('input')); };
+
+// Bug it catches: with no issue queued and a filter that keeps the ready slice, Queue said "Nothing queued matches the
+// filter" above the slice it still showed.
+test('cards with no issue: a filter that keeps a slice to build next does not say nothing matches it', () => {
+  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  b.queue = []; b.control.order = [];
+  b.cards = [fu('c9-s1', 'Slice one', { cardKind: 'issue', kind: 'Split part of #30' })];
+  deliver(w, d);
+  filterBy(w, 'Slice one');
+  const col = column(w, 'queue');
+  assert.deepEqual(groups(w).map((x) => x.dataset.group), ['cards-next'], 'the filter "Slice one" keeps the slice group');
+  assert.equal(col.querySelector('.board-unmatched'), null, `no "no match" line over the slice the filter "Slice one" keeps: ${col.textContent}`);
+});
+
+// Bug it catches: the control record keeps the pin of a card that landed (adopted(), lib/control.sh), and Queue drew
+// it as a pinned card under an empty queue, with Move up past it; a pinned card that the filter does not keep showed too.
+test('pinned card ids: Queue draws the pin only of a queued card that the filter keeps', () => {
+  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  b.queue = []; b.control.order = ['c9-gone', 'c9-s1'];
+  b.cards = [fu('c9-s1', 'Slice one', { cardKind: 'issue', kind: 'Split part of #30' })];
+  deliver(w, d);
+  const pins = () => Array.from(column(w, 'queue').querySelectorAll('.board-pin'), (li) => li.dataset.card);
+  const count = () => column(w, 'queue').querySelector('.board-head .panel-count').textContent;
+  assert.deepEqual(pins(), ['c9-s1'], 'order [c9-gone, c9-s1] with only c9-s1 queued: the landed c9-gone draws no pin');
+  assert.equal(column(w, 'queue').querySelector('.board-pin [data-act="pin-up"]'), null, 'c9-s1 has no Move up past the landed c9-gone');
+  // Bug it catches: the Queue head counted only GitHub issues, so it said 0 over the pin it drew, and the landed pin
+  // counted too once pins counted.
+  assert.equal(count(), '1', 'order [c9-gone, c9-s1], queue [], only c9-s1 queued: Queue counts its one drawn pin');
+  filterBy(w, 'unrelated');
+  assert.deepEqual(pins(), [], 'the filter "unrelated" hides the pin of c9-s1 ("Slice one")');
+  assert.equal(count(), '0 of 1', 'the filter "unrelated" hides the one pin: Queue counts 0 of 1');
+  filterBy(w, 'Slice');
+  assert.deepEqual(pins(), ['c9-s1'], 'the filter "Slice" keeps the pin of c9-s1 ("Slice one")');
+  assert.equal(count(), '1', 'the filter "Slice" keeps the pin of c9-s1: Queue counts it');
+});
+
+// Bug it catches: a snapshot with no queue record (cards null: no testactions/cards.json) drew every pinned card id,
+// so a landed card stayed pinned in Queue, under any filter.
+test('pinned card ids: with no queue record, Queue draws no pin and counts none', () => {
+  const w = boot({ tab: 'overview' }), d = snapshot(), b = d.panels.board.data;
+  b.queue = []; b.control.order = ['c9-gone']; b.cards = null;
+  deliver(w, d);
+  const col = column(w, 'queue');
+  assert.deepEqual(Array.from(col.querySelectorAll('.board-pin'), (li) => li.dataset.card), [], 'order [c9-gone], cards null: no pin drawn');
+  assert.equal(col.querySelector('.board-head .panel-count').textContent, '0', 'order [c9-gone], cards null: Queue counts 0');
+});

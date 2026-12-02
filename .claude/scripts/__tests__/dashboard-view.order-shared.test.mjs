@@ -5,7 +5,7 @@
 // next snapshot, was built from the older pins and dropped the pin the other had just set. Shared setup:
 // dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, bcard, act, record, panel, expand, dragTo, cases, clone, pickProject, next, iso, T0 } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, full, bcard, act, record, panel, expand, dragTo, cases, clone, pickProject, next, iso, T0, queueCards } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const listP = (w) => expand(w, 'rules-issues');  // All open issues, opened: it starts collapsed
@@ -15,7 +15,7 @@ function unpinned(pins = [], now = T0) {
   d.panels.board.data.control.order = pins.slice();
   r.control.order = pins.slice();
   r.open.issues = [20, 21, 22].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'], created: '2026-11-01T00:00:00Z' }));
-  return d;
+  return queueCards(d, pins);
 }
 const orderFirst = (w, n) => {
   const b = listP(w).querySelector(`.rules-issue[data-issue="${n}"] [data-act="pick"]`);
@@ -126,6 +126,26 @@ test('Order first answered while another project is shown: back in its project, 
   act(bcard(w, 21), 'up').click();
   await settle(); await settle();
   assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["22"]', '22', '21'], repo: 'sample' }], 'Move up of #21 in sample after Order first was answered while widgetshop was shown: #22 stays first');
+});
+// Bug it catches: the Board's own answer that came while another project was shown was not kept for its project
+// (keepFor(), panels/board.js send), so back in sample before the next snapshot a second Move up was built from the
+// snapshot's pins and dropped the pin the first had set. The case above saves its pin through All open issues (hear).
+test('a Move up on the Board answered while another project is shown: back in its project, a Move up keeps the pin', async () => {
+  const w = boot({ query: '?repo=sample&project=sample' });
+  deliver(w, twoProjects());
+  const [rec, go] = held(record({ order: [21] }));
+  w.reply = rec;
+  act(bcard(w, 21), 'up').click();
+  await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '[]', '21'], repo: 'sample' }], 'Move up of #21 with no pins is out');
+  pickProject(w, 'widgetshop'); await settle();
+  go();
+  await settle(); await settle();
+  pickProject(w, 'sample'); await settle();
+  w.reply = record({ order: [21, 22] });
+  act(bcard(w, 22), 'up').click();
+  await settle(); await settle();
+  assert.deepEqual(bodies(w), [{ action: 'order', args: ['--was', '["21"]', '21', '22'], repo: 'sample' }], 'Move up of #22 in sample after the Board\'s Move up of #21 was answered while widgetshop was shown: #21 stays first');
 });
 // Bug it catches: a publish made while the other project was shown, after the answer, still carries sample's record
 // read before it; dated by the page's time, it took back the pin, and back in sample a Move up sent `control order 21`.

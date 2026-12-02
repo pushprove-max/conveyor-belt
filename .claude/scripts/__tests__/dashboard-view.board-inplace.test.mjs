@@ -3,7 +3,7 @@
 // line must act on and show the new snapshot, not the one it was first drawn from. The identity of each panel's rows
 // is checked in dashboard-inplace.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, P, CONTROL, full, board, loopP, pushP, bcard, column, act, record, cases } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, P, CONTROL, full, board, loopP, pushP, bcard, column, act, record, cases, queueCards } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const key = (w, el, k) => el.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
@@ -41,7 +41,7 @@ test('the Board: a kept Queue button releases the card as its new snapshot has i
 // Bug it catches: a kept pin's Move up swapped it with the pin above it in the order of its first draw.
 test('the Board: a kept pin\'s Move up swaps it with the pin above it now', () => {
   const w = boot({ tab: 'control' });
-  const at = (order) => { const d = full(); d.panels.board.data.control = { ...CONTROL, order }; return d; };
+  const at = (order) => { const d = full(); d.panels.board.data.control = { ...CONTROL, order }; return queueCards(d, order); };
   deliver(w, at(['c-a', 'c-b', 'c-c']));
   const pin = () => board(w).querySelector('.board-pin[data-card="c-c"]'), was = pin();
   next(w, at(['c-b', 'c-a', 'c-c']));
@@ -54,7 +54,7 @@ test('the Board: a kept pin\'s Move up swaps it with the pin above it now', () =
 // c-b's, so the next Enter moved the wrong pin.
 test('the Board: a refresh leaves the focus on the pin\'s own Move up', () => {
   const w = boot({ tab: 'control' });
-  const at = (title) => { const d = full(); d.panels.board.data.control = { ...CONTROL, order: ['c-a', 'c-b', 'c-c'] }; d.panels.board.data.queue[0].title = title; return d; };
+  const at = (title) => { const d = full(); d.panels.board.data.control = { ...CONTROL, order: ['c-a', 'c-b', 'c-c'] }; d.panels.board.data.queue[0].title = title; return queueCards(d, ['c-a', 'c-b', 'c-c']); };
   deliver(w, at('First title'));
   const up = act(board(w).querySelector('.board-pin[data-card="c-c"]'), 'pin-up');
   up.focus();

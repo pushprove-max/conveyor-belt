@@ -666,6 +666,14 @@ export const TESTS = {
   totals: { files: 3, slower: 1, steps: { count: 39, waitSec: 120, runSec: 3600 } },
 };
 
+// Puts a queued test-fix card with no GitHub issue in the Board's snapshot (d) for each card id of order, titled
+// "Card <id>": the Queue draws a pinned card id only while its card is queued (pinLive, parts/board-followups.js).
+export function queueCards(d, order) {
+  d.panels.board.data.cards = order.filter((x) => typeof x === 'string').map((card) => ({ card, title: `Card ${card}`, kind: 'Test fix', cardKind: 'test',
+    priority: 'P2', created: '2026-11-01T00:00:00Z', held: false, waitsFor: [], rule: null }));
+  return d;
+}
+
 export function full(now = T0) {
   return {
     updatedAt: iso(now - 20000),

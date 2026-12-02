@@ -5,7 +5,7 @@
 // the Held column; the setup's line is on the Rules tab only. The tab bar and the keys are in
 // dashboard-view.page-tabs.test.mjs. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, expand, order, tabBtn, column, settle, cases, css } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW_IDS, OVERVIEW_CLOSED, boot, deliver, full, withOpen, panel, expand, order, tabBtn, column, settle, cases, css, queueCards } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -143,6 +143,7 @@ test('Held and queued issues: a held card with no GitHub issue counts in Held, f
 test('Held and queued issues: a pinned card with no GitHub issue has Move up, Move down and Unpin in the Queue', async () => {
   const d = withOpen();
   d.panels.board.data.control = { ...d.panels.board.data.control, order: [21, 'cA', 'cB'] };
+  queueCards(d, ['cA', 'cB']);
   // #21 left the Queue (built or closed) but is still in the saved order: no row is drawn above the card ids.
   d.panels.board.data.queue = d.panels.board.data.queue.filter((x) => x.issue !== 21);
   const w = boot();
@@ -171,6 +172,8 @@ test('Held and queued issues: a pinned card with no GitHub issue has Move up, Mo
 test('Held and queued issues: Move down of a card pin after a filter change swaps it with the issue shown below it', async () => {
   const d = full();
   d.panels.board.data.control.order = ['cA', 20, 21];
+  // The filter keeps a pin as it keeps an issue, by its title: this one matches both "20" and "21".
+  queueCards(d, ['cA']).panels.board.data.cards[0].title = 'Card for 20 and 21';
   const w = boot();
   deliver(w, d);
   const box = panel(w, 'board').querySelector('[data-filter="text"]');
@@ -189,6 +192,7 @@ test('Held and queued issues: Move down of a card pin after a filter change swap
 test('Held and queued issues: a pinned issue that waits leaves a card pin at its place after the ready pinned issue', async () => {
   const d = full();
   d.panels.board.data.control.order = [20, 'cA', 24];
+  queueCards(d, ['cA']);
   d.panels.board.data.waits = [{ repo: 'sample', card: null, issue: 24, title: 'Second half', url: 'https://github.com/example/sample-project/issues/24', waitsFor: [20] }];
   const w = boot();
   deliver(w, d);
@@ -206,6 +210,7 @@ test('Held and queued issues: a pinned issue that waits leaves a card pin at its
 test('Held and queued issues: a sort keeps the pinned issues in its order when a card pin is pinned among them', () => {
   const d = full();
   d.panels.board.data.control.order = [20, 'cA', 21, 22];
+  queueCards(d, ['cA']);
   const w = boot();
   deliver(w, d);
   for (const [a, v] of [['bsort', 'number'], ['bdir', 'desc']]) {
