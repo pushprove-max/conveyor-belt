@@ -97,6 +97,31 @@ growgone() { # <issue> <card>
 # other files on; fails with why. to: a card with no GitHub issue that depends on n waits on them (testpick(), which
 # reads the filed slices of a grown line the same way). Bugs: a stop after the filing and before growafter() left a
 # slice queued with no hold or waits; with no grown line, such a card started while a slice in n's place was open.
+# The closed slices of <issue> that a card of <gone> (growgone()) filed for the plan on its start line, when an open
+# slice that you opened (own, <open>: growopen()) names that card (by): each closed issue whose note names that card
+# (sliceby, GROWSLICE) and that you opened (relissue(), lib/relfix.sh; OPENEDBY), as a JSON object {<card>: [their
+# numbers]}, {} when none. growresume() counts them in the places of that card's filing. Fails when the issues, or who
+# opened one, cannot be read.
+growshut() { # <issue> <open json> <gone json>
+  local c l lim=1000 n b r e o='{}'
+  c=$(jq -c --argjson o "$2" '[.[].cards[] | select(.plan != null) | .card] | unique | map(select(IN($o[] | select(.own) | .by)))' <<<"$3") || return 1
+  [ "$c" != '[]' ] || { echo '{}'; return 0; }
+  while :; do # a full page means there may be more: ask again for ten times as many until the answer is short
+    l=$(gh issue list --state all --limit "$lim" --json number,body,state) && jq -e 'arrays' <<<"$l" >/dev/null || return 1
+    [ "$(jq length <<<"$l")" -ge "$lim" ] || break; lim=$((lim * 10))
+  done
+  l=$(jq -r --argjson n "$1" --argjson c "$c" "$BODYLINES$GROWSLICE"'.[] | select(.state == "CLOSED") | (.body | bodylines | sliceby($n)) as $b
+    | select($b != null and ($b | IN($c[]))) | "\(.number)\t\($b)"' <<<"$l") || return 1
+  while IFS=$'\t' read -r n b; do
+    [ -n "$n" ] || continue
+    r=$(relissue "$n"); e=$?
+    [ "$e" != 2 ] || continue; [ "$e" = 0 ] || return 1
+    r=$(jq -r --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role' <<<"$r") || return 1
+    [ "$r" = you ] || continue
+    o=$(jq -c --arg c "$b" --argjson n "$n" '.[$c] += [$n]' <<<"$o") || return 1
+  done <<<"$l"
+  printf '%s\n' "$o"
+}
 growresume() { # <card> <issue>
   local g l o x
   g=$(growgone "$2" "$1") || { echo "the card records of #$2 could not be read, so the slices that earlier cards closed for it are not known"; return 1; }
@@ -106,16 +131,18 @@ growresume() { # <card> <issue>
   # slice itself, an older one reopened or a sibling the owner edited to take the file took the hold as its
   # replacement, and the slice filed later in its place had none; so did an issue someone else opened with a slice's note.
   # Its files are those its card planned (plan, growgone()) for its place in that card's filing, as growafter() hands
-  # them: splitfile() files the slices one by one in plan order and stops at the first it cannot file, so the open
-  # slices of the owner's account whose note names that card, by issue number, are its places 1, 2 and on. When there
+  # them: splitfile() files the slices one by one in plan order and stops at the first it cannot file, so the slices,
+  # open or closed, of the owner's account whose note names that card, by issue number, are its places 1, 2 and on. When there
   # are more of them than the plan has slices, or the card recorded no plan, its files are those it lists now. Bug: a
   # sibling filed by the same card for other files, which the owner edited to take the file too, took the hold beside
   # the real replacement, also when the owner edited the place in its "slice <i> of <k>" line, as the hold read that.
-  l=$(growopen "$2") && l=$(jq -c --argjson g "$g" '[$g[].n] as $k | (map(select(.own and .by != null)) | group_by(.by) | map({key: .[0].by, value: (map(.n) | sort)}) | from_entries) as $r
+  # The slices of that filing the owner closed since (growshut()) keep their places: bug: with an earlier one closed,
+  # the open slice after it took that one's place, and its files, and the real replacement had no hold.
+  l=$(growopen "$2") && x=$(growshut "$2" "$l" "$g") && l=$(jq -c --argjson g "$g" --argjson c "$x" '[$g[].n] as $k | (map(select(.own and .by != null)) | group_by(.by) | map({key: .[0].by, value: (map(.n) + ($c[.[0].by] // []) | unique)}) | from_entries) as $r
       | map(. as $o | (first($g[].cards[] | select(.card == $o.by) | .plan // empty) // null) as $p | ($r[$o.by // ""] // []) as $s
       | if .own and $p != null and ($s | length) <= ($p | length) then .files = $p[$s | index($o.n)].files else . end)
       | map(. as $o | select(.own and (.n | IN($k[]) | not) and any($g[]; any(.cards[]; .card == $o.by and any(.files[]; IN($o.files[]))))))' <<<"$l") \
-    || { echo "the open follow-ups of #$2 could not be read, so the slices filed in place of $(jq -r 'map("#\(.n)") | join(", ")' <<<"$g") are not known"; return 1; }
+    || { echo "the follow-ups of #$2 could not be read, so the slices filed in place of $(jq -r 'map("#\(.n)") | join(", ")' <<<"$g") are not known"; return 1; }
   [ "$l" != '[]' ] || return 0
   while IFS= read -r o; do
     x=$(growafter "$2" "$(jq -c --argjson o "$o" 'map(select(any(.cards[]; .card == $o.by and any(.files[]; IN($o.files[])))))' <<<"$g")" "$(jq -c '[{files}]' <<<"$o")" "$(jq -c '[.n]' <<<"$o")") || { echo "${x:-the slices could not be read}"; return 1; }

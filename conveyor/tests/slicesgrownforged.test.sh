@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the recovery of a stopped filing of grown slices (growleft(), growprior(), growgone(), lib/grow.sh;
-# growopen(), lib/slices.sh). What must stay true: an issue that someone other than the owner opened with a slice's note
-# neither blocks the card nor is closed as a slice; a slice the owner edited in both its note and its file heading is
-# still found by the card its first line names; a closed slice passes its hold on only for the files it took when it
-# was closed. The helpers (grownagain, big, GROWN) are slices.test.sh's; openonly and
+# Engine cases: the recovery of a stopped filing of grown slices (growleft(), growprior(), growgone(), growshut(),
+# growresume(), lib/grow.sh; growopen(), lib/slices.sh). What must stay true: an issue that someone other than the owner
+# opened with a slice's note neither blocks the card, nor is closed as a slice, nor counts in a filing's places; a slice
+# the owner edited in both its note and its file heading is still found by the card its first line names; a closed
+# slice passes its hold on only for the files it took when it was closed; a slice of a filing that the owner closed
+# keeps its place, so the open slice after it keeps its own. The helpers (grownagain, big, GROWN) are slices.test.sh's; openonly and
 # editfiled are slicesgrownedit.test.sh's, killatfile is splitresume.test.sh's, each in its helpers/ file, which
 # this file sources.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -92,4 +93,42 @@ t_slicesgrownstopmovedsplit() {
   fx_in 'session() { echo "{}"; }; checked() { :; }; growcheck c9 7 "$FXWT" "$(big 7)" brief'
   [ "$RC" = 2 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102,100103]' ] && [ "$(jq -c '[.held | index(100102, 100103) != null]' "$ST/control.json")" = '[false,true]' ] \
     || fail "growcheck c9 7, filing #100102 (src/s1.sh) and #100103 (src/s2.sh) after c8 closed the held #100101 (src/s1.sh on c7's start line, edited to src/s2.sh on c8's), did not hold #100103 alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# The owner held #100101 (src/s1.sh); c7 closes it and is killed before it files its replacement; c8 plans src/s2.sh,
+# then src/s1.sh, files #100102 (src/s2.sh) and #100103 (src/s1.sh, in #100101's place) and is killed before
+# growafter().
+closedsibling() {
+  grownagain '' 'locked control hold 100101 > /dev/null || exit 8; killatfile 1; echo "$BASHPID" > "$STUB/cardpid"; ' '["src/s1.sh"]'
+  [ "$RC" = 137 ] && [ "$(cat "$STUB/closed" 2>/dev/null)" = 100101 ] || fail "c7 was not killed after it closed #100101 (exit $RC): $(cat "$T/$CASE/run.out")"
+  openonly; jq -c '.slices = [.slices[0] + {title: "two", files: ["src/s2.sh"]}, .slices[0] + {files: ["src/s1.sh"]}]' <<<"$GROWN" > "$STUB/answer"
+  fx_in 'echo "$BASHPID" > "$STUB/cardpid"; growafter() { kill -9 "$(cat "$STUB/cardpid")"; sleep 5; }; session() { echo "{}"; }; checked() { :; }; growcheck c8 7 "$FXWT" "$(big 7)" brief' # sleep: the subshell waits for the card's kill, so it never returns into a card that goes on
+  [ "$RC" = 137 ] && [ "$(jq -sc 'map(.number)' "$STUB/filed")" = '[100101,100102,100103]' ] \
+    || fail "c8 was not killed after it filed #100102 (src/s2.sh) and #100103 (src/s1.sh) (exit $RC): $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# Then the owner closes #100102, as an owner may before a retry. Bug caught (review): growresume() read only the open
+# slices for each one's place in c8's plan, so #100103 took place 1 (src/s2.sh), and c9 left it without #100101's
+# hold. c9 hands the hold to #100103.
+t_slicesgrownclosedsibling() {
+  closedsibling; echo 100102 >> "$STUB/closed"
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '.held | index(100103) != null' "$ST/control.json")" = true ] \
+    && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
+    || fail "splitcheck c9 7, with #100102 (c8's place 1, src/s2.sh) closed, did not hand the hold of #100101 to #100103 (c8's place 2, src/s1.sh) (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
+}
+
+# Then an outside author opens #100100 with the note of #100102, and it is closed; the owner edits the open #100102 to
+# take src/s1.sh too. Bug caught (review): a closed issue counted in c8's places whoever opened it, so c8 had three,
+# more than its plan, and the edited #100102 took the hold beside #100103. c9 hands it to #100103 alone.
+t_slicesgrownclosedforged() {
+  local x
+  closedsibling
+  x=$(jq -c 'select(.number == 100102) | .number = 100100 | . + {authorAssociation: "NONE", author: "someone"}' "$STUB/filed") \
+    && [ -n "$x" ] && printf '%s\n' "$x" >> "$STUB/filed" && echo 100100 >> "$STUB/closed" || fail "#100100 could not be opened"
+  editfiled 100102 'sub("- src/s2.sh"; "- src/s1.sh\n- src/s2.sh")'
+  fx_in 'splitcheck c9 7'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.held | index(100102, 100103) != null]' "$ST/control.json")" = '[false,true]' ] \
+    && [ "$(st 'select(.card == "c9" and .handed) | .handed | @json')" = '[{"n":100101,"files":["src/s1.sh"],"to":[100103]}]' ] \
+    || fail "splitcheck c9 7, given the closed #100100 (opened by an outside author, its note naming c8) and #100102 edited to take src/s1.sh, did not hand the hold of #100101 to #100103 alone (exit $RC): $(jq -c .held "$ST/control.json") $(cat "$ST/cards.jsonl") $(cat "$T/$CASE/run.out")"
 }
