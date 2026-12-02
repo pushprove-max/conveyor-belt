@@ -276,6 +276,13 @@ file, that file fails. The next file starts a new worker. With the rule Stop a c
 first file that fails stops every worker. A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
+For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.
+Set `test.poolCommand` to `python3 <its path>`, and put your pytest arguments after the path. The worker imports
+pytest one time, and it loads the modules that the `conftest.py` at the top of your checkout imports one time. pytest
+still runs that `conftest.py` for each file, but its imports are already done. On Linux, each file runs in a copy of the worker, so
+the module globals that one file sets do not go to the next file. On macOS, each file runs in the worker itself, and
+the worker removes the modules of your checkout that the file imported.
+
 A release's suite run is serial or parallel, as you choose for each run (`--serial` or `--parallel` after
 `conveyor.sh release-prep <version>`; [releases.md](releases.md)). Conveyor tells the suite command the choice.
 `.conveyor/test-full.sh` runs one file at a time in a serial run. In a parallel run, the script runs several files at once on the machine's test slots, never more
