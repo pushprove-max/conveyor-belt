@@ -427,7 +427,8 @@
         el.append(pre);
       } else if (head) {
         flush(); ul = null;
-        const p = h('p', 'board-head'); p.append(...inline(head[1].trim())); el.append(p);
+        // One span: .board-head is a flex row, and each text and code node of the heading would be a flex item of its own.
+        const p = h('p', 'board-head'), s = h('span'); s.append(...inline(head[1].trim())); p.append(s); el.append(p);
       } else if (item) {
         flush();
         const kind = item[2] === undefined ? 'ul' : 'ol';

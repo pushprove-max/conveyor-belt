@@ -3,7 +3,7 @@
 // card-issue (`conveyor.sh cardissue <card id>`: an issue filed with the card's title and body), then its link once
 // filed. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, panel, act, iso, T0, cases, TA } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, panel, act, iso, T0, cases, TA, cssRule } from './dashboard-view.helpers.mjs';
 // Each case opens Landed today, which starts collapsed: a collapsed panel is not drawn (app-feed.js, draw()).
 
 const test = cases(import.meta.url);
@@ -105,4 +105,30 @@ test('Landed today: Card text of a blank body says no text', () => {
   deliver(w, withCard({ body: '  \n' }));
   const fold = rowOf(w).querySelector('details.row-body');
   assert.equal(fold.querySelector('.row-body-text')?.textContent, 'no text', `body "  \\n" keeps the words no text: ${fold.innerHTML}`);
+});
+
+// Bug this guards: a card whose record was dropped (tcput() drops the records of cards on main) comes with no body,
+// and its row drew no Card text fold at all, not one that says no text.
+test('Landed today: Card text of a card with no body says no text', () => {
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  const d = withCard({});
+  delete d.panels.landed.data.cards[0].body;
+  deliver(w, d);
+  const fold = rowOf(w).querySelector('details.row-body');
+  assert.ok(fold, `a card with no body key still has its Card text fold: ${rowOf(w).innerHTML}`);
+  assert.equal(fold.querySelector('.row-body-text')?.textContent, 'no text', `a card with no body says no text: ${fold.innerHTML}`);
+});
+
+// Bug this guards: a heading's text and code spans were each a flex item of .board-head (a space-between flex row), so
+// "### F1 the `lock` is held" was spread across the line, and the heading's uppercase showed `lock` as LOCK.
+test('Landed today: a Card text heading with a code span stays one run of words, the code in its own case', () => {
+  const body = '### F1 the `lock` is held';
+  const w = boot({ tab: 'overview', open: ['landed'] });
+  deliver(w, withCard({ body }));
+  const head = rowOf(w).querySelector('details.row-body .tests-md .board-head');
+  assert.equal(head.children.length, 1, `heading of body ${JSON.stringify(body)} has one flex item: ${head.innerHTML}`);
+  assert.equal(head.childNodes.length, 1, `heading of body ${JSON.stringify(body)} has no loose text node: ${head.innerHTML}`);
+  assert.equal(head.firstChild.textContent, 'F1 the lock is held', `the one item holds the whole heading: ${head.innerHTML}`);
+  // A stylesheet rule: jsdom lays nothing out and does not apply text-transform, so the rule itself is read.
+  assert.equal(cssRule('.tests-md .board-head code')['text-transform'], 'none', 'code in a Card text heading keeps its case');
 });

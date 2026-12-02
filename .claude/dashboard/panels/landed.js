@@ -138,7 +138,8 @@ window.DASH_APP.panel({
         h('span', null, `landed ${ctx.clock(c.time)}`), h('span', null, `${c.reviews} ${c.reviews === 1 ? 'review' : 'reviews'}`), h('span', 'num', ctx.money(c.usd, c.estimate === true)));
       if (Array.isArray(c.followups) && c.followups.length) meta.append(h('span', null, `follow-ups ${c.followups.map((n) => `#${n}`).join(' ')}`));
       parts.push(head, meta);
-      if (c.issue === 0 && typeof c.body === 'string') parts.push(record(c));
+      // A card with no issue always has its record: its body can be missing (an old record dropped), and then says no text.
+      if (c.issue === 0) parts.push(record(c));
       // Its rollout actions, beside its push state: what an operator must do, in order, to deploy it. No finding.
       (Array.isArray(c.rollout) ? c.rollout : []).forEach((r) => {
         if (r && typeof r.action === 'string') parts.push(h('p', 'row-meta', `Before deploy: ${r.action}. Without it: ${r.fails}. At ${r.place}`));

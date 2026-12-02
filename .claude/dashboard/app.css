@@ -1568,6 +1568,7 @@ button.bench-sq:hover, button.bench-sq:focus-visible { outline: 2px solid var(--
 .tests-md p, .tests-md ul, .tests-md ol, .tests-md pre { margin: 0 0 var(--sp-2); }
 .tests-md ul, .tests-md ol { padding-left: 1.5em; }
 .tests-md code { font-size: var(--fs-xs); }
+.tests-md .board-head code { text-transform: none; letter-spacing: normal; }
 .tests-md-code { overflow-x: auto; padding: var(--sp-1) var(--sp-2); background: var(--surface-2); border-radius: var(--radius-sm); }
 .tests-verdict { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
 .tests-results > summary { cursor: pointer; }
