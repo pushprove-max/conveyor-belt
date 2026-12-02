@@ -410,3 +410,30 @@ t_tcdecidepart() {
     || fail "the brief of card $c2, given back by retry $p --fresh after decide $p, does not hold the part's text and the decision: $out"
   [[ $out != *"Findings section"* ]] || fail "the brief of split part card $c2 scopes the decision by a Findings section it has not: $out"
 }
+
+# D1 of #2146. Bug it catches: decide refused a release notes card (kind issue, label "Release notes", no GitHub
+# issue), so the owner's answer to the question its session blocked on reached no retry, and the retried card asked
+# the same question and blocked again. The decision is kept on the notes card's body below its draft, with a scope line
+# about the card's own text, and the brief of its next card holds the draft and the decision. A notes-labelled entry
+# with a parent is no card relnotescard() files, and stays refused.
+t_tcdecidenotes() {
+  local b=$'Add the release notes of 1.17.0 to main.\n\n~~~\n# 1.17.0\n\n- one change\n~~~' p c2 out
+  tcsetup
+  fx_in 'tcadd "" "Release notes 1.17.0: add docs/releases/1.17.0.md" "$b" "" "Release notes"'
+  p=$(cat "$T/$CASE/run.out"); [ "$RC" = 0 ] && [[ $p =~ -0$ ]] || fail "the release notes card was not filed: $p"
+  fx_in 'locked pick "" "" "[]"'; [ "$(cut -d' ' -f1 "$T/$CASE/run.out")" = "$p" ] || fail "the pick did not take the notes card $p: $(cat "$T/$CASE/run.out")"
+  jq -cn --arg c "$p" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: NEEDS-OWNER: keep the draft heading or rename it"}' >> "$ST/cards.jsonl"
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$p" 'Keep the heading as it is.' 2>&1) \
+    && [[ $out == *"card $p keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] || fail "decide $p of a release notes card blocked with NEEDS-OWNER failed: $out"
+  out=$(loop retry "$p" --fresh 2>&1) || fail "retry $p --fresh of the blocked notes card failed: $out"
+  fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ -n "$c2" ] && [ "$c2" != "$p" ] || fail "the pick after retry $p --fresh did not take a new card of the notes entry: $(cat "$T/$CASE/run.out")"
+  fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header'
+  out=$(cat "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [[ $out == *"- one change"$'\n'"~~~"*"## Owner decisions"*"Scope: the text above is the release notes card"*"### The owner's decision of 2025-11-30T02:43:00Z"*"> Keep the heading as it is."* ]] \
+    || fail "the brief of card $c2, given back by retry $p --fresh after decide $p, does not hold the notes draft and the decision: $out"
+  fx_in 'tcadd "" "Release notes 1.18.0: add docs/releases/1.18.0.md" "$b" "" "Release notes" "" 7'
+  p=$(cat "$T/$CASE/run.out")
+  if out=$(loop decide "$p" 'Leave it.' 2>&1); then fail "decide $p of a notes-labelled entry with a parent was accepted: $out"; fi
+  [[ $out == *"no release notes card"*"nothing changed" ]] || fail "decide $p of a notes-labelled entry with a parent was not refused as no notes card: $out"
+}
