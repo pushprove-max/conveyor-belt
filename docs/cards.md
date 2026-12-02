@@ -730,6 +730,12 @@ its place. A declined finding causes no fix and no follow-up (`conveyor/README.m
 the judge also gets the findings that the round was told to fix. Each one comes with the reason that the judge gave
 when it accepted it, when the judge gave a reason that can be read for that finding; else it comes with no reason.
 
+A judge on Claude, OpenCode or Codex works as follows. While it gets its input, the card's step says "the judge's
+input is written (git)". A judge that makes no progress for the pack's `tunables.stuck` is stopped. It runs once more
+after `tunables.reviewPause`. When it stops a second time, the card is blocked with the reason "the judge stalled
+twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
+start, and these limits do not apply to it.
+
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result
 `failed` and the reason. A review with no finding, and a review that reuses the last one, leave none.

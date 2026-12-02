@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+# shellcheck shell=bash
+# shellcheck disable=SC2154 # d, model, effort and js are judgecall()'s locals (lib/review.sh), read in its subshell
+# A judge call's run under the step watch (judgecall() and judgetry(), lib/review.sh): its input (the staged change,
+# Codex's model id) and its CLI in one background subshell that watch() (lib/session.sh) watches, so a git command or
+# CLI that hangs is ended after STUCK seconds, as a review's CLI is. Sourced by lib/review.sh.
+
+# The action a judge's live record names while its input is written, before its CLI starts (judgerun()).
+JUDGEGIT="the judge's input is written (git)"
+# <action> as the action of <worktree>.live from watch()'s next look on (its <live file>.act). Never fails: the live
+# record is what the Board shows, and a write of it that failed does not stop the step.
+judgeact() { { printf '%s\n' "$2" > "$1.live.act.tmp" && mv -f "$1.live.act.tmp" "$1.live.act"; } 2>/dev/null || :; } # <worktree> <action>
+# Runs <function> (judgeclaude(), judgeoc() or judgecodex(): a judge's input, then its CLI) in the background under
+# watch(), as a review runs its CLI: its live record's action is JUDGEGIT until the function names CALLACT as its CLI
+# starts. Returns the function's exit. One that watch() ends (no progress for STUCK seconds) ends with every process
+# under it (endall(), lib/session.sh): a git command that hangs is a child of the step, and a kill of the step alone
+# would leave it running.
+judgerun() { # <worktree> <model> <effort> <function> <worktree> <instructions> <the brief and the findings>
+  local jw=$1 jm=$2 je=$3; shift 3
+  judgeact "$jw" "$JUDGEGIT"
+  ( j=''; trap '[ -z "$j" ] || endall "$j"; exit 143' TERM; "$@" & j=$!; wait "$j" ) 8>&- &
+  watch $! "$jw.judge.events" "$jw.live" "${CALLSTEP:-review}" "$jm" "" "$je"
+}
+# An input a judge's subshell could not write (<worktree>.rv/failed, why): prints judgecall()'s failed line and removes
+# <worktree>.rv. Fails when there is none.
+judgeout() { # <worktree>
+  [ -s "$1.rv/failed" ] || return 1
+  jq -cn --rawfile r "$1.rv/failed" '{failed: ($r | rtrimstr("\n"))}'; rm -rf "$1.rv"
+}
+judgediff() { git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the judge" > "$1.rv/failed"; return 1; }; } # <worktree>: the staged change, the file a Claude or OpenCode judge is given
+# The input and CLI of a Claude, OpenCode or Codex judge, each run by judgerun() in its subshell, with judgecall()'s
+# locals (model, effort, js; d, the Claude account acctenv() gave). A Codex one writes the model id codexmodel() resolves
+# to <worktree>.rv/model, its answer form (codexcaps() schema) to <worktree>.rv/judge.schema.json and, with no Codex
+# sandbox (codexsb()), the tree of the staged change to <worktree>.rv/tree, which judgetry() reads after it.
+judgeclaude() { # <worktree> <instructions> <the brief and the findings>
+  local p sc
+  judgediff "$1" || return 1
+  claudedyn # CLAUDE_DYN and CONVEYOR_CLAUDESCHEMA (lib/control.sh): a claude --help it reads, under the watch too
+  [ "$CONVEYOR_CLAUDESCHEMA" != 1 ] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { sc=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${sc//$'\n'/}"); } \
+    || { echo "the answer form of the judge (schema/judge.schema.json) could not be read" > "$1.rv/failed"; return 1; }
+  case ${CALLSTEP:-review} in review | replay) reviewtools ;; *) reviewtools noshell ;; esac; serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" claude # Serena for a card's judge, by the rule Serena (lib/serena.sh)
+  p=$2$SERENA_SAY$'\n\n'"$REVIEW_SAY: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
+    && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$model" --effort "$effort" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
+      --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" "${js[@]}" \
+      <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+}
+judgeoc() { # <worktree> <instructions> <the brief and the findings>
+  judgediff "$1" || return 1
+  judgeact "$1" "${CALLACT:-the judge reads the findings}"
+  ocrun "$1" "$model" "$effort" <<<"$2"$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+}
+judgecodex() { # <worktree> <instructions> <the brief and the findings>
+  local m t
+  m=$(codexmodel "$model") || { printf '%s\n' "$m" > "$1.rv/failed"; return 1; }
+  printf '%s\n' "$m" > "$1.rv/model" || return 1
+  # codexcaps() may read codex's help and features list on a cache miss, under the watch too.
+  codexcaps; [[ " $CODEX_CAPS " != *" schema "* ]] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { jq -c "$CXSTRICT" "$CODE/schema/judge.schema.json" > "$1.rv/judge.schema.json" && js=(--output-schema "$1.rv/judge.schema.json"); } \
+    || { rm -f "$1.rv/judge.schema.json"; echo "the answer form of the judge (schema/judge.schema.json) could not be written for Codex" > "$1.rv/failed"; return 1; }
+  [ "${CODEX_SB[0]}" = -s ] || { t=$(git -C "$1" write-tree) && printf '%s\n' "$t" > "$1.rv/tree"; } || { echo "the staged change could not be read before the judge" > "$1.rv/failed"; return 1; }
+  cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && slot_keepwords && judgeact "$1" "${CALLACT:-the judge reads the findings}" \
+    && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$m" \
+      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err"
+}

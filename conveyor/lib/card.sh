@@ -572,7 +572,7 @@ cardreview() {
         && t=$(reviewed "$wt" "$sprompt$more" "$ins"); rc=$?; rm -f "$wt.port"; tb=false; [ ! -e "$wt.trust" ] || tb=true
       [ $rc = 0 ] || { block "$c" "$n" "$wt" "review $pass: $t"; return; }
       # The judge (judged()): a finding it declines is no finding from here on, and a review left with none is a GO; the issue tells it whether the card is a follow-up, and its area. While it runs, <worktree>.reviewed holds the review's fields (its usage; began() drops it), as a bench reads its cost (SWE_LIVES).
-      redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(judged "$c" "$n" "$wt" "$sprompt" "$t" "$issue" "$fixtree" "${ftree:-}"); [ -n "${ftree:-}" ] || ! judgeruled "$t" || ftree=$(git -C "$wt" write-tree)
+      redbrief "$c" "$n" "$br"; printf '%s\n' "$t" > "$wt.reviewed"; t=$(judged "$c" "$n" "$wt" "$sprompt" "$t" "$issue" "$fixtree" "${ftree:-}"); [ -n "${ftree:-}" ] || ! judgeruled "$t" || ftree=$(git -C "$wt" write-tree); ! jq -e '.judge.stalled | strings' <<<"$t" >/dev/null 2>&1 || { jq -c '{step: "review"} + . | .stalls = ((.stalls // 0) + 2)' <<<"$t" > "$wt.spent"; block "$c" "$n" "$wt" "review $pass: $(jq -r .judge.failed <<<"$t")"; return; } # a judge that stalled twice (judgecall(): judge.stalled) blocks the card, as a review that stalled twice does (reviewed()), its line priced with the review's fields and the judge's stalls added
       # The P3 findings it leaves, with the rule P3 off, are listed only (minor()).
       minor "$wt"
     fi
