@@ -16,7 +16,9 @@ files.
 Modules (MODULES): state, the state database (pylib/state.py: see its usage); control, the control record's
 actions (pylib/control/: see its usage), which reads no stdin; views, the views of the card records
 (pylib/views.py: see its usage; stdb_rpc -m views); claim, the merge at a card's landing claim
-(pylib/claim/settle.py: see its usage), which reads no stdin either: its folder is the cards folder. A module is added with one call of
+(pylib/claim/settle.py: see its usage), which reads no stdin either: its folder is the cards folder; snapshot, the
+snapshot (pylib/snapshot/assemble.py: see its usage), which reads no stdin: its folder is the state folder,
+its args the facts. A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
 call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
 """
@@ -248,6 +250,16 @@ def claimrun(folder, args):
 
 
 register("claim", claimrun)
+
+
+def snapshotrun(folder, args):
+    """The snapshot (pylib/snapshot/assemble.py) of the state folder, of the facts in args: each path it is
+    given is checked with mine(). Its reads of the state database take the folder's turn, each on its own."""
+    from .snapshot import assemble
+    return assemble.run(folder, args, mine)
+
+
+register("snapshot", snapshotrun)
 
 
 if __name__ == "__main__":

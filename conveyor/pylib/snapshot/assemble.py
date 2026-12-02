@@ -1,0 +1,322 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot in one process (lib/snapshot.sh snapshot()): each input of snapmain.out() read from its source with
+this package's readers, in the order snapshot() reads them, then the record ("> $d/out") and what the shell adds to
+it before it prints it (snaptail.py).
+
+Usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>...    (from conveyor/; stdb_rpc -m snapshot runs it
+       in the daemon, its folder the state folder)
+
+The keys are facts.py's: the daemon has not the caller's environment. The record is printed as jq -c prints it; exit 1
+when the card records cannot be copied or checked, 2 for a call refused (a key not known, a needed one missing).
+
+The files it reads and writes are the shell's, with the names it gives them (the copy is kept in memory: records.py).
+It calls git and gh only where the shell does. Some parts are made by later parts of the port, and are left out
+until then: with no GitHub folder, cf and cp (queuedfar(), queuedparents(): the far issues of the cards with no
+GitHub issue and their parents' lines) are given as null, and tests, testMap, testActions, suitePlan, suiteNow,
+serena and bench are not in the record."""
+import contextlib
+import os
+import re
+import sys
+import threading
+import time
+
+from . import (
+    acts,
+    cards,
+    healthin,
+    healthrun,
+    hostcli,
+    issues,
+    livefiles,
+    metrics,
+    parts,
+    procs,
+    records,
+    release,
+    rowsio,
+    snapmain,
+    snaptail,
+)
+from . import control as readcontrol
+from .facts import Facts, PackError, Refused, parse, readjson, readtext
+from .jqv import JqError, alt, enc, fromdate, isnum, tostring
+from .rellimit import rellimit
+from .testfiles import testowners
+from .upnext import upnext
+
+USAGE = "usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>..."
+# The keys that name a path: in the daemon each is checked with its mine().
+PATHS = ("main", "cards", "host", "home", "github", "notes", "counts", "versions", "claudesettings", "codexhome", "cache")
+# One snapshot at a time in a process: TZ (the tz key) is the process's own.
+LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def zone(tz):
+    """TZ set to tz while the snapshot is made (the days are local days); nothing for an empty tz."""
+    old = os.environ.get("TZ")
+    if tz:
+        os.environ["TZ"] = tz
+        time.tzset()
+    try:
+        yield
+    finally:
+        if tz:
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            time.tzset()
+
+
+def run(folder, args, mine=lambda p: p):
+    """The record of the state folder, printed; the exit (see the usage)."""
+    try:
+        o = parse(args)
+    except Refused as e:
+        print(e, file=sys.stderr)
+        return 2
+    for k in PATHS:
+        if o.get(k):
+            mine(o[k])
+    f = Facts(mine(folder), o)
+    with LOCK, zone(o.get("tz", "")):
+        r = build(f, sys.stderr)
+    if r is None:
+        return 1
+    print(enc(r))
+    return 0
+
+
+def main(argv):
+    if not argv or "=" in argv[0]:
+        print(USAGE, file=sys.stderr)
+        return 2
+    return run(argv[0], argv[1:])
+
+
+def build(f, err):
+    """The snapshot of the inputs read now; None when they cannot be read, or the record cannot be made (said on
+    err)."""
+    saw = f.clockstr()
+    got = inputs(f, err)
+    if got is None:
+        return None
+    i, k, pr, aj = got
+    try:
+        return snaptail.tail(f, snapmain.out(i), k, saw, pr, aj, err)
+    except JqError as e:
+        print(f"conveyor: the snapshot's record cannot be made: {e}", file=err)
+        return None
+
+
+def landedtsv(f):
+    """landedall() as upread() reads it: each card of the landed list as its landed line."""
+    out = []
+    for y in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
+        p = y.split("\t")
+        if len(p) >= 2 and re.fullmatch("[0-9]+", p[1]):
+            out.append({"card": p[0], "issue": int(p[1]), "step": "landed", "sha": p[2] if len(p) > 2 else "",
+                        "time": p[3] if len(p) > 3 else ""})
+    return out
+
+
+def guarded(f, c, iss, lines):
+    """upread()'s guarded: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
+    if c.get("guard") is None or not isinstance(c.get("cards"), dict):
+        return []
+    open_ = {tostring(x.get("number")) for x in iss}
+    out = []
+    for n in sorted(c["cards"]):
+        if not re.fullmatch("[0-9]+", n) or n not in open_:
+            continue
+        r = hostcli.guardread(hostcli.Host(f, c, n))
+        st = healthin.statenow(f, c, (r or {}).get("pct"), procs.dfk(f.cards), lambda: healthin.dayspent(f, lines))
+        if st == "paused by guard":
+            out.append(int(n))
+    return out
+
+
+def pickall(f, c, iss, k):
+    """upnext <issues> '' all: the whole pick list, from what health reads of the records, after the ended list's
+    lines and the landed list's; None when it cannot be read (upall null)."""
+    if not isinstance(c, dict):
+        return None
+    try:
+        o = {"mode": "", "all": "all", "ctl": c, "sh": f.get("test.surveyHour"), "ow": f.get("owners") or [],
+             "fu": f.text("labels.followup"), "prio": f.get("labels.priorities"), "area": f.text("labels.areaPrefix"),
+             "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
+             "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried)}
+        cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + healthrun.rec(k.cards)
+        return upnext(iss, cs, healthrun.rec(k.retried), o)
+    except (PackError, JqError, TypeError, AttributeError, OSError):
+        return None
+
+
+def relwait(f, iss, c, k):
+    """rw: the release limit while it is on ({issues, cards, version}), as a dry pick reads it; None while it is off
+    or a record does not read."""
+    try:
+        rl = rellimit(f, iss, c, k.cards, k.ended)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    r = readjson(os.path.join(f.cards, "release", "run.json"))
+    v = r.get("version") if isinstance(r, dict) else None
+    if not isinstance(rl, dict) or not isinstance(v, str):
+        return None
+    return {"issues": rl.get("issues"), "cards": alt(rl.get("cards"), []), "version": v}
+
+
+def picklists(f, c, iss, k, area, fu, builtl):
+    """(upall, rw, queue, next, built) of the open issues; each None when they are not listed."""
+    if iss is None:
+        return None, None, None, None, None
+    ua = pickall(f, c, iss, k)
+    rw = relwait(f, iss, c, k)
+    try:
+        q = cards.queue(ua, rw, area, fu)
+    except JqError:
+        q = None
+    try:
+        nx = cards.nextup(ua, rw)
+        bl = None if ua is None else cards.built(iss, builtl, {})
+        if bl:
+            bl = cards.built(iss, builtl, issues.labelled(f, builtl))
+    except JqError:
+        nx = bl = None
+    return ua, rw, q, nx, bl
+
+
+def tacards(f):
+    """tt: the cards with no GitHub issue (TACARDS) by card (tac: body, filed, filedUrl) and by id (tid: the card it
+    has now and all its cards), and queued, the entries (None when the record is not read)."""
+    v = readjson(os.path.join(f.st, "testactions", "cards.json"))
+    if not isinstance(v, dict):
+        return {"tac": {}, "tid": {}, "queued": None}
+    es = [x for x in v["cards"] if isinstance(x, dict)] if isinstance(v.get("cards"), list) else []
+    tac = {x["card"]: {"body": alt(x.get("body"), None), "filed": alt(x.get("filed"), None), "filedUrl": alt(x.get("filedUrl"), None)}
+           for x in es if isinstance(x.get("card"), str)}
+    tid = {}
+    for x in es:
+        if isinstance(x.get("id"), str):
+            was = alt(x.get("was"), [])
+            if not isinstance(was, list):
+                tid = {}
+                break
+            tid[x["id"]] = {"card": alt(x.get("card"), None), "all": [y for y in [x["id"], x.get("card"), *was] if isinstance(y, str)]}
+    return {"tac": tac, "tid": tid, "queued": es if isinstance(v.get("cards"), list) else None}
+
+
+def far(f):
+    """(cf, cp): queuedfar()'s and queuedparents()'s answers as kept in the GitHub folder; None with none."""
+    if not f.github:
+        return None, None
+    return tuple(readjson(os.path.join(f.github, n)) for n in ("cardfar", "cardparents"))
+
+
+def machine(f):
+    """(the test-slot pool, None when it cannot be read; ts: its slots in use of how many)."""
+    tp = f.o.get("testpool")
+    try:
+        pool = procs.Pool(f, {**os.environ, **({"CONVEYOR_TEST_POOL": tp} if tp else {})})
+    except OSError:
+        return None, None
+    try:
+        return pool, {"used": pool.used(), "of": pool.n}
+    except OSError:
+        return pool, None
+
+
+def limits(f, acct):
+    """The readings of the account the next card will use (stdb ask limit)."""
+    try:
+        (ls,) = records.ask(f.st, [("limit", [acct])])
+    except (OSError, ValueError, LookupError):
+        return []
+    return records.loads(ls)
+
+
+def pushedto(f, c):
+    """The commits the remote has (atorigin(): the last push that worked and the remote's branch), after health read
+    the remote and the branch into the facts."""
+    return [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{f.o.get('remote', '')}/{f.o.get('branch', '')}") if a]
+
+
+def copied(f, err):
+    """(the open issues, the copy, the control record) after the set-aside records went back; None when the copy
+    cannot be taken or checked."""
+    iss = issues.snapissues(f)
+    with contextlib.suppress(OSError):
+        if os.path.getsize(f.path("QUARANTINE")) > 0 and not records.putback(f, err):
+            return None
+    k, rc = records.copy(f, iss, err)
+    if rc == 3:
+        iss = None
+    # The control record as the copy read it, before the card records (records.copy()), never the live file: a split's
+    # hold read after the copy would show its umbrella held with no split line in the records.
+    c = None if k.control is None else readcontrol(f.path("CONTROL"), os.path.join(f.code, "lib", "control-defaults.json"),
+                                                   records.ctlfacts(f), k.control)
+    if not records.check(f, k, err):
+        return None
+    return iss, k, c
+
+
+def inputs(f, err):
+    """(snapmain.out()'s inputs (Snap's i), the copy, the prices part, the archive's review and picked lines), read
+    now; None when the card records cannot be copied or checked."""
+    got = copied(f, err)
+    if got is None:
+        return None
+    iss, k, c = got
+    _, yes, lintyes = f.names()
+    cst = rowsio.consts(f, yes, lintyes)
+    rows = rowsio.rows(k.cards, cst)
+    host = hostcli.Host(f, c)
+    pool, ts = machine(f)
+    if not f.github:
+        with contextlib.suppress(OSError, ValueError):
+            hostcli.hostclis(host, due=True)
+    lv = {"live": livefiles.live(f.cards), "proof": livefiles.proofs(f.cards), "testout": livefiles.testouts(f.cards)}
+    h = healthrun.health_(f, k, c, iss, host, lv, pool)
+    old = rowsio.rows(k.retried, cst)
+    models = h.get("models")
+    acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
+    arows, apushes, ajudged = rowsio.archrows(k.archat, cst)
+    allrows = rowsio.archjoin(arows, rows) if arows else rows
+    al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], livefiles.aways(f.cards), livefiles.offcaps(f.cards),
+                         livefiles.redtitles(f.path("MAINRED")))
+    pc, pr, pricedok = parts.priced(f, al)
+    cf, cp = far(f)
+    area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
+    ua, rw, q, nx, bl = picklists(f, c, iss, k, area, fu, builtl)
+    onm, soff = parts.onmain(f, rows)
+    ht = int(fromdate(h["time"]))
+    day, since, prev, t0d, t0w, t0p = parts.days(ht)
+    defs, refs = testowners(f)
+    np_, pnm = parts.noprice(f)
+    pn, nf = parts.notes(f, pnm)
+    if f.o.get("notes"):
+        with contextlib.suppress(OSError), open(f.o["notes"], "w", encoding="utf-8") as fh:
+            fh.write(nf + "\n")
+    ww = f.text("foreman.waitWake")
+    every, wait = f.tun("sample"), f.tun("closeWait")
+    if not isnum(every) or not isnum(wait):
+        print(f"conveyor pack: {f.pack}: the tunables sample and closeWait do not read", file=err)
+        return None
+    cs, waits = metrics.cardruns(pc, ht, k.samples, every, yes)
+    return ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tacards(f),
+            "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
+            "shuts": [f.shut, f.ownshut, f.engshut], "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
+            "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
+            "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
+            "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
+            "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs), "eng": parts.engrefused(f),
+            "tr": parts.testrulesburst(f), "np": np_, "built": bl, "smp": k.samples, "pu": k.pushes + apushes, "every": every,
+            "t0d": t0d, "t0w": t0w, "t0p": t0p, "priced": pricedok, "m": models, "ow": parts.pk(f, "owners", []),
+            "wait": wait + 300, "nobenefit": f.nobenefit, "area": area, "settings": hostcli.modelsettings(host),
+            "accts": cards.accounts(f.host), "ga": hostcli.guardaccts(host), "pla": f.text("push.landAs"),
+            "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "psp": parts.splitset(f),
+            "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
+            "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
+            "shots": parts.yesshots(f, k.yes), "onm": onm}, k, pr, ajudged)

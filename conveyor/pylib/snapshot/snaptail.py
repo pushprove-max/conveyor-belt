@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the snapshot adds to its record ($d/out, snapmain.out()) before it prints it (lib/snapshot.sh snapshot(),
+past "> $d/out"): moved.json and the since of each issue in Held and Queue (movedsaw(), lib/control.sh), declined and
+declinedRest, reviewerRates, selfheals, prices, standing, pushCheck, lintCommands, cost.replay and cost.unpriced's
+order, then HISTORY with historySum, metrics.steps, landedUsd and landedEstimate, and the cuts of landed, branches
+(lanekeys()) and pushedCards. The comments there say what each part means.
+
+tests, testMap, testActions, suitePlan, suiteNow, serena and bench are left out here: later parts of the port make
+them."""
+import contextlib
+import copy
+import os
+import re
+import sys
+import tempfile
+
+from .. import locks
+from .declined import declined, reviewerrates
+from .facts import PackError, lastline, readtext, writeatomic
+from .heals import healssnap
+from .healthin import _run
+from .jqv import (
+    JqError,
+    add,
+    each,
+    enc,
+    fromdate_or,
+    g,
+    group_by,
+    jcmp,
+    jin,
+    loads,
+    sort_by,
+    tonumber,
+    tostring,
+    truth,
+    unique_by,
+)
+from .release import cksum
+from .rowsio import judgedline
+
+KINDS_OTHER = ("you", "rule")
+
+
+def cols(r):
+    """$d/out's cols, each with other, nodep and alone (what keeps the issue in Held); None when it has none."""
+    c = r.get("cols")
+    if c is None:
+        return None
+    held = each(g(r, "open", "held"))
+
+    def which(f):
+        return [tostring(g(x, "issue")) for x in held if f([g(y, "kind") for y in each(g(x, "reasons"))], g(x, "reasons"))]
+    o = which(lambda ks, _: any(k not in KINDS_OTHER for k in ks))
+    nd = which(lambda ks, _: any(k not in (*KINDS_OTHER, "waits") for k in ks))
+    y = which(lambda ks, rs: rs != [] and all(k == "you" for k in ks))
+    return {k: {**v, "other": k in o, "nodep": k in nd, "alone": k in y} for k, v in c.items()}
+
+
+def ruled(e, c):
+    """RULED's ruled($c) of the entry or sight e."""
+    by = g(e, "by")
+    if by is None:
+        return False
+    never = None
+    for lb in each(g(by, "labels")):
+        if never is None:
+            never = each(g(c, "rules", "never"))
+        if jin(lb, never):
+            return True
+    if truth(g(by, "fu")):
+        return not truth(g(c, "rules", "followups"))
+    rs, p = g(c, "rules"), g(by, "p")
+    if rs is not None and not isinstance(p, str):
+        raise JqError("cannot index object with " + enc(p))
+    return (None if rs is None else rs.get(p)) is False
+
+
+def movedsaw(f, o, t):
+    """movedsaw <cols> <saw>, under moved.json's lock (the caller's): moved.json written with this sight, which it
+    gives; None when it cannot be worked out or written (moved.json then as it was)."""
+    p = f.path("MOVED")
+    try:
+        m = loads(readtext(p) or "") if os.path.isfile(p) else None
+    except ValueError:
+        m = None
+    m = m if isinstance(m, dict) else {}
+    try:
+        stay = [k for k, v in m.items() if g(v, "left") is not None and g(v, "rules") is not None and g(o.get(k), "col") == "held"
+                and (truth(g(o[k], "nodep") if truth(g(v, "dep")) else g(o[k], "other")) or ruled(o[k], {"rules": v["rules"]}))]
+        m = dict(m)
+        for k in stay:
+            if g(m[k], "col") is None:
+                del m[k]
+            else:
+                m[k] = {a: b for a, b in m[k].items() if a not in ("left", "rules", "dep")}
+        gone = gonenow(f, o, stay)
+        sight = {}
+        for k, s in o.items():
+            e = m.get(k)
+            at = (g(e, "at") if jcmp(g(e, "col"), g(s, "col")) == 0 and g(e, "left") is None
+                  else g(e, "left") if g(e, "col") == "held" and g(e, "left") is not None and g(s, "col") == "queue" else t)
+            sight[k] = {"col": g(s, "col"), "other": g(s, "other"), "by": g(s, "by"), "seen": t, "at": at}
+        new = {**sight, **{k: v for k, v in m.items() if jcmp(g(v, "seen"), t) >= 0}}
+        for k in gone:
+            new[k] = m.get(k)
+        new = {k: v for k, v in new.items() if g(v, "col") is not None}
+    except JqError:
+        return None
+    return sight if writeatomic(p, enc(new) + "\n") else None
+
+
+def gonenow(f, o, stay):
+    """movedsaw()'s $gone: each issue the sight saw held by the owner's hold alone that the control record no longer
+    holds (none when the record does not read)."""
+    try:
+        h = loads(readtext(f.path("CONTROL")) or "")
+        hs, got = each(g(h, "held") if truth(g(h, "held")) else []), []
+        for k, s in o.items():
+            if truth(g(s, "alone")):
+                n = tonumber(k)
+                if n is None:
+                    raise JqError(f"cannot parse {k!r} as a number")
+                if not jin(n, hs) and k not in stay:
+                    got.append(k)
+        return got
+    except (JqError, ValueError, TypeError):
+        return []
+
+
+def moved(f, o, saw):
+    """movedlocked movedsaw: the sight, under moved.json's lock (moved.json.lock); None when it fails."""
+    try:
+        with locks.held(f.path("MOVED") + ".lock"):
+            return movedsaw(f, o, saw)
+    except OSError:
+        return None
+
+
+def packparts(f):
+    """(standing, pushCheck, lintCommands) of the pack: auto.standing, push.check (true or false) and lint.commands'
+    run and files; each None when it does not read."""
+    try:
+        sk = f.get("auto.standing")
+    except PackError:
+        sk = None
+    pc = f.text("push.check")
+    try:
+        lv = f.get("lint")
+        cs = g(lv, "commands")
+        lc = [{"run": g(x, "run"), "files": g(x, "files")} for x in each(cs if truth(cs) else [])]
+    except (PackError, JqError):
+        lc = None
+    return (None if sk == "" else sk), ({"true": True, "false": False}.get(pc)), lc
+
+
+def full(f, r, dec, rr, sh, pr, mv):
+    """$d/full: the record with the parts made after it (see the module's doc)."""
+    r = {k: v for k, v in r.items() if k != "cols"}
+    r.update(declined=dec["shown"], declinedRest=dec["rest"], reviewerRates=rr, selfheals=sh, prices=pr)
+    r["standing"], r["pushCheck"], r["lintCommands"] = packparts(f)
+    rp = lastline(f.path("REPLAYS"))
+    c = r.get("cost")
+    if c is not None and not isinstance(c, dict):
+        raise JqError("cannot index the cost with \"replay\"")
+    r["cost"] = {**(c or {}), "replay": {k: v for k, v in rp.items() if k != "calls"} if isinstance(rp, dict) else None}
+    if mv is not None:
+        def since(x):
+            if not isinstance(x, dict):
+                raise JqError("a column's entry is no object")
+            return {**x, "since": g(mv.get(tostring(x.get("issue"))), "at")}
+        q = r.get("queue")
+        if q is not None and not isinstance(q, dict):
+            raise JqError("the queue is no object")
+        r["queue"] = {**(q or {}), **{k: None if g(q, k) is None else [since(x) for x in each(g(q, k))] for k in ("order", "holding", "waiting")}}
+        o = r.get("open")
+        if not isinstance(o, dict):
+            raise JqError("cannot iterate over the open cards' held")
+        r["open"] = {**o, "held": [since(x) for x in each(o.get("held"))]}
+    un = g(r, "cost", "unpriced")
+    if not isinstance(un, list):
+        raise JqError("cost.unpriced is no list")
+    r["cost"]["unpriced"] = [x for grp in group_by(un, lambda x: g(x, "time"))[::-1] for x in grp]
+    return r
+
+
+def _nowait(v):
+    """del(.. | objects | .waitMaxSec, .runSec) of v."""
+    if isinstance(v, dict):
+        return {k: _nowait(x) for k, x in v.items() if k not in ("waitMaxSec", "runSec")}
+    if isinstance(v, list):
+        return [_nowait(x) for x in v]
+    return v
+
+
+def history(f, r, err):
+    """HISTORY written (the lists whole and the card origins), by a file of its own beside it and one rename; its
+    historySum (the cksum of it, less what grows with the clock), None when it cannot be written."""
+    p = f.path("HISTORY")
+    try:
+        h = {"landed": r.get("landed"),
+             "metrics": {"cards": g(r, "metrics", "cards"), "origins": {"h24": g(r, "metrics", "rates", "h24", "byOrigin"),
+                                                                       "d7": g(r, "metrics", "rates", "d7", "byOrigin")},
+                         "blockedSpend": g(r, "metrics", "blockedSpend"), "splitOutcome": g(r, "metrics", "splitOutcome")},
+             "cost": {"cards": g(r, "cost", "cards"), "unpriced": g(r, "cost", "unpriced")}, "declinedRest": r.get("declinedRest"),
+             "pushedCards": r.get("pushedCards")}
+        s = copy.deepcopy(h)
+        for c in each(s["metrics"]["cards"], True):
+            if isinstance(c, dict) and "metrics" in c:
+                c["metrics"] = _nowait(c["metrics"])
+            elif c is not None and not isinstance(c, dict):
+                raise JqError("a card of metrics.cards is no object")
+        del s["metrics"]["origins"]
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(p) + ".", dir=os.path.dirname(p))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(enc(h) + "\n")
+            os.replace(tmp, p)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp)
+            raise
+        return cksum((enc(s) + "\n").encode("utf-8")).replace(" ", "-")
+    except (OSError, JqError):
+        print(f"conveyor: cannot write {p}; the history the Board reads is the last one written", file=err)
+        return None
+
+
+def lanepath(f):
+    """lanepath() and `cd $LANE && pwd -P`: the lane's folder as the file system names it; "" when there is none."""
+    d = ""
+    if os.path.exists(f.host):
+        try:
+            h = loads(readtext(f.host) or "")
+        except ValueError:
+            return ""
+        if h is not None and not isinstance(h, dict):
+            return ""
+        d = g(h, "lanesDir") if isinstance(g(h, "lanesDir"), str) else ""
+    if d.startswith("~/"):
+        d = f.home + "/" + d[2:]
+    m = f.main.rstrip("/")
+    if not d:
+        d = (m.rsplit("/", 1)[0] or "/") if "/" in m else "."
+    lane = f"{d}/{m.rsplit('/', 1)[-1]}-fast-lane"
+    return os.path.realpath(lane) if os.path.isdir(lane) else ""
+
+
+def git(path, *args):
+    r = _run(["git", "-C", path, *args], 60)
+    return r.stdout if r is not None and r.returncode == 0 else None
+
+
+def lanekeys(f):
+    """lanekeys(): of each lane of main holding a change, {issue, title}: the issue of its branch named as a card of
+    this project, else 0, and the subject of its oldest commit main's branch has not."""
+    lane, out = lanepath(f), []
+    br = f.o.get("branch") or f.text("defaultBranch")
+    tag = re.sub("[^A-Za-z0-9]", "-", f.repo)
+    for l in (git(f.main, "worktree", "list", "--porcelain") or "").split("\n"):
+        if not l.startswith("worktree "):
+            continue
+        p = l[9:]
+        q = os.path.realpath(p) if os.path.isdir(p) else None
+        if q is None or q == f.main:
+            continue
+        if not ((lane and q == lane) or (git(p, "config", "--worktree", "--get", "protocol.allow") or "").rstrip("\n") == "never"):
+            continue
+        t = (git(p, "log", "--reverse", "--format=%s", f"refs/heads/{br}..HEAD") or "").split("\n")[0]
+        if not t:
+            continue
+        b = (git(p, "symbolic-ref", "-q", "--short", "HEAD") or "").rstrip("\n")
+        n = re.search(rf"^c[0-9]{{8}}T[0-9]{{6}}-{tag}-(?P<n>[1-9][0-9]{{0,8}})$", b)
+        out.append({"issue": int(n["n"]) if n else 0, "title": t})
+    return out
+
+
+def newest(xs):
+    """sort_by(.time) | reverse."""
+    return sort_by(xs, lambda x: g(x, "time"))[::-1]
+
+
+def cuts(f, r, hs, lk):
+    """The record printed: metrics.steps, historySum, landedUsd and landedEstimate, and the newest of each list."""
+    k, pk, day = f.snapkeep, f.pushkeep, f.clock() - 90000
+    steps = []
+    mc = g(r, "metrics", "cards")
+    for c in each(mc if truth(mc) else []):
+        tl = g(c, "metrics", "timeline")
+        st = [{"step": g(t, "step"), "time": g(t, "time"), **{a: g(t, a) for a in ("writes", "judgeWrites") if g(t, a) is not None}}
+              for t in each(tl if truth(tl) else []) if fromdate_or(g(t, "time"), 0) >= day]
+        if st:
+            steps.append({"card": g(c, "card"), "issue": g(c, "issue"), "steps": st, **({"name": c["name"]} if truth(g(c, "name")) else {})})
+    m = r.get("metrics")
+    r["metrics"] = {**(m or {}), "steps": steps}
+    r["historySum"] = hs
+    ld = each(r.get("landed"))
+    usd = add(x.get("usd") for x in ld)
+    r["landedUsd"] = (0 if usd is None else usd) if all(isinstance(g(x, "usd"), (int, float)) and not isinstance(x["usd"], bool) for x in ld) else None
+    r["landedEstimate"] = sum(1 for x in ld if g(x, "estimate") is True)
+    on = [g(x, "card") for x in each(r.get("belt")) if g(x, "landed") is True]
+    r["landed"] = [x for i, x in enumerate(ld) if i < k or jin(g(x, "card"), on)]
+    for a, b in (("metrics", "cards"), ("cost", "cards"), ("cost", "unpriced"), ("declinedRest", None)):
+        if b is None:
+            r[a] = None if r.get(a) is None else r[a][:k]
+        else:
+            r[a][b] = None if r[a].get(b) is None else r[a][b][:k]
+    bs = newest(each(r.get("branches")))
+    extra = []
+    for l in lk:
+        x = next((x for x in bs[k:] if jcmp(g(x, "issue"), l["issue"]) == 0 and (l["issue"] != 0 or jcmp(g(x, "title"), l["title"]) == 0)), None)
+        if x is not None:
+            extra.append(x)
+    r["branches"] = newest(unique_by(bs[:k] + extra, lambda x: g(x, "card")))
+    ps = newest(each(r.get("pushedCards")))
+    r["pushedCards"] = ps[:pk] + [x for x in ps[pk:] if g(x, "landed") is not None]
+    return r
+
+
+def tail(f, r, k, saw, pr, archjudged, err=sys.stderr):
+    """The record printed, from $d/out (r), the copy (k), the time the snapshot began (saw), the prices part (pr) and
+    the archive's review and picked lines (archjudged); JqError where the shell's jq stops (exit 1)."""
+    o = cols(r)
+    mv = None if o is None else moved(f, o, saw)
+    jrec, jold = judgedline(k.cards), judgedline(k.retried)
+    dec = declined(f, k.declined, jrec, jold, archjudged)
+    rr = reviewerrates(f, k.declined, jrec + jold)
+    r = full(f, r, dec, rr, healssnap(f), pr, mv)
+    return cuts(f, r, history(f, r, err), lanekeys(f))
