@@ -187,6 +187,21 @@ test('Tests debug: Full report puts a long diff line in a box of its own that sc
   assert.equal(w.getComputedStyle(pre).overflowX, 'auto', 'the long diff line scrolls in its own box');
 });
 
+// Bug it catches: a 200 whose body was lost after its headers marked nothing filed, as only the yes callback set it,
+// so File this fix stayed enabled and a second click filed a second GitHub issue.
+test('Tests debug: File this fix whose 200 answer loses its body shows Filed and sends no second test-issue', async () => {
+  const w = await show([dbg({ id: R, asked: 1, text: REPORT })]);
+  w.reply = { ok: true, status: 200, headers: { get: () => null }, text: () => Promise.reject(new TypeError('network error')) };
+  act(runBox(w).querySelector('.tests-debug-col'), 'debug-file').click();
+  await settle();
+  assert.equal(w.posts.splice(0).length, 1, 'one test-issue POST');
+  const b = act(runBox(w).querySelector('.tests-debug-col'), 'debug-file');
+  assert.deepEqual([b.textContent, b.disabled], ['Filed', true], 'File this fix, answered 200 with its body lost: Filed and off');
+  b.click();
+  await settle();
+  assert.equal(w.posts.length, 0, 'a click of the Filed button after the lost-body 200 sends nothing');
+});
+
 // Bug it guards: an Evidence part longer than the body (30 lines of 90 characters, in the debugger's 80 lines) took
 // the whole body at its cut, so the issue had no Fault, no Runs and no diff.
 test('Tests debug: File this fix keeps Fault, Runs and the diff when the Evidence part is long', async () => {

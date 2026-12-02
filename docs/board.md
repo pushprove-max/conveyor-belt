@@ -959,7 +959,10 @@ one control, and the value in force is the selected part.
      batch card).
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
-Queue column also shows each pinned card ID, after the pinned issues, with **Move up**, **Move down** and **Unpin**.
+Queue column also shows each pinned card ID at its place in the pinned order, with **Move up**, **Move down** and
+**Unpin**. **Move up** and **Move down** move it past the pinned issue or card ID next to it. A pinned issue that
+waits on another issue shows after the issues that are not pinned. When you sort the columns, the issues keep the
+sort, and the pinned card IDs show first and move only past each other.
 Each of these moves, and **Order first** in **All open issues**, sends the pins that the Board shows with the new
 order. If the build machine has other pins, for example a pin set in another tab that the Board does not show yet, it
 refuses the move and changes nothing: the line says "the pins changed since this order was worked out". Move the issue

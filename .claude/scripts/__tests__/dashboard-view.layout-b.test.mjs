@@ -143,10 +143,14 @@ test('Held and queued issues: a held card with no GitHub issue counts in Held, f
 test('Held and queued issues: a pinned card with no GitHub issue has Move up, Move down and Unpin in the Queue', async () => {
   const d = withOpen();
   d.panels.board.data.control = { ...d.panels.board.data.control, order: [21, 'cA', 'cB'] };
+  // #21 left the Queue (built or closed) but is still in the saved order: no row is drawn above the card ids.
+  d.panels.board.data.queue = d.panels.board.data.queue.filter((x) => x.issue !== 21);
   const w = boot();
   deliver(w, d);
   const pin = (id) => column(w, 'queue').querySelector(`.board-pin[data-card="${id}"]`);
   const acts = (id) => Array.from(pin(id).querySelectorAll('button'), (b) => b.dataset.act);
+  const rows = Array.from(column(w, 'queue').querySelectorAll('.board-cards > li'), (x) => x.dataset.card || x.dataset.issue);
+  assert.deepEqual(rows, ['cA', 'cB', '20', '22'], 'order [21, cA, cB], Queue [20, 22]: the card ids lead');
   assert.deepEqual([acts('cA'), acts('cB')], [['pin-down', 'unpin'], ['pin-up', 'unpin']], 'the first pin has no Move up, the last no Move down');
   // Bug it catches: the buttons in a board-moves div, which app.css hides above 700 px (jsdom applies no media query, so
   // this is the desktop width): a pinned card id had no control on desktop.
@@ -160,6 +164,58 @@ test('Held and queued issues: a pinned card with no GitHub issue has Move up, Mo
   pin('cB').querySelector('[data-act="unpin"]').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'unpin', args: ['cB'], repo: 'sample' }], 'Unpin takes that one id out of the order');
+});
+
+// Bug it catches: a kept pin's Move down used the issues of the draw that made its button, so after the filter went
+// from #20 to #21 it swapped the card id with the hidden #20, not with #21 shown below it.
+test('Held and queued issues: Move down of a card pin after a filter change swaps it with the issue shown below it', async () => {
+  const d = full();
+  d.panels.board.data.control.order = ['cA', 20, 21];
+  const w = boot();
+  deliver(w, d);
+  const box = panel(w, 'board').querySelector('[data-filter="text"]');
+  const type = (t) => { box.value = t; box.dispatchEvent(new w.Event('input')); };
+  type('20');
+  type('21');
+  const rows = Array.from(column(w, 'queue').querySelectorAll('.board-cards > li'), (x) => x.dataset.card || x.dataset.issue);
+  assert.deepEqual(rows, ['cA', '21'], 'order [cA, 20, 21], filter #20 then #21: the Queue rows');
+  column(w, 'queue').querySelector('.board-pin[data-card="cA"] [data-act="pin-down"]').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '["cA","20","21"]', '21', '20', 'cA'], repo: 'sample' }], 'order [cA, 20, 21], filter #21: Move down of cA swaps it with #21');
+});
+
+// Bug it catches: a pinned issue that waits, drawn after the issues not pinned, made the Board drop the pinned issues
+// from the lead, so with order [20, cA, 24] cA was drawn above #20 with no Move up.
+test('Held and queued issues: a pinned issue that waits leaves a card pin at its place after the ready pinned issue', async () => {
+  const d = full();
+  d.panels.board.data.control.order = [20, 'cA', 24];
+  d.panels.board.data.waits = [{ repo: 'sample', card: null, issue: 24, title: 'Second half', url: 'https://github.com/example/sample-project/issues/24', waitsFor: [20] }];
+  const w = boot();
+  deliver(w, d);
+  const rows = Array.from(column(w, 'queue').querySelectorAll('.board-cards > li'), (x) => x.dataset.card || x.dataset.issue);
+  assert.deepEqual(rows, ['20', 'cA', '21', '22', '24'], 'order [20, cA, 24], #24 waits on #20: the Queue rows');
+  const pin = column(w, 'queue').querySelector('.board-pin[data-card="cA"]');
+  assert.deepEqual(Array.from(pin.querySelectorAll('button'), (b) => b.dataset.act), ['pin-up', 'unpin'], 'order [20, cA, 24]: cA moves up past #20, and no ready pin is below it');
+  pin.querySelector('[data-act="pin-up"]').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'order', args: ['--was', '["20","cA","24"]', 'cA', '20', '24'], repo: 'sample' }], 'order [20, cA, 24]: Move up of cA swaps it with #20');
+});
+
+// Bug it catches: the card pins put the pinned issues back in the saved order, so Number, Descending with order
+// [20, cA, 21, 22] showed #20, #21, #22.
+test('Held and queued issues: a sort keeps the pinned issues in its order when a card pin is pinned among them', () => {
+  const d = full();
+  d.panels.board.data.control.order = [20, 'cA', 21, 22];
+  const w = boot();
+  deliver(w, d);
+  for (const [a, v] of [['bsort', 'number'], ['bdir', 'desc']]) {
+    const s = panel(w, 'board').querySelector(`[data-act="${a}"]`);
+    s.value = v;
+    s.dispatchEvent(new w.Event('change'));
+  }
+  const rows = Array.from(column(w, 'queue').querySelectorAll('.board-cards > li'), (x) => x.dataset.card || x.dataset.issue);
+  assert.deepEqual(rows, ['cA', '22', '21', '20'], 'order [20, cA, 21, 22], Number, Descending: the issues by number, the card id first');
+  assert.deepEqual(Array.from(column(w, 'queue').querySelectorAll('.board-pin[data-card="cA"] button'), (b) => b.dataset.act), ['unpin'], 'sorted: cA has no card id or issue to move past');
 });
 
 // Bug it catches: with Held by you or a label gone, the Board dropped the text the owner said yes to beside the text
