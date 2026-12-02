@@ -665,6 +665,31 @@ daywhy() { # <control record>
   # The spend is held against 90% as it is, not rounded first ($8.996 of $10 is under it); 1e-6 cent takes up the sum's float error.
   jq -er --argjson d "$d" "$USDFMT"'select(.usd * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend \(.usd | usd) is 90% or more of the $\($d) daily limit"' <<<"$s" 2>/dev/null || return 1
 }
+# The all-projects daily dollar limit, the host file's dayUsd (whole dollars, 0 or none for off): daywhy() for the sum
+# of today's spend of each record of the host file (projects(), lib/machine.sh), its loop's <STATE>.day in the state
+# folder that record's own commands use (this checkout's, or `conveyor.sh state-dir` run in the record's main). One
+# that is missing, empty, not a spend, more than 15 minutes old or written before today's local midnight (the clock
+# is CONVEYOR_NOW when set, as dayspent()'s) is read fresh with dayspent() in that record's state folder, priced with
+# its own pack; one that still cannot be read counts as 0, and with DAYNOTE set the loop's log names the record. It
+# fails when the records do not read (projects() says why). state() then says "paused by all-projects daily limit".
+machinedaywhy() {
+  local d n l r m e st s sum=0 here
+  ! nohost && d=$(jq -er '.dayUsd | numbers | select(. > 0)' "$HOST" 2>/dev/null) || return 1
+  declare -F projects >/dev/null || . "$HERE/lib/machine.sh" || return 1
+  l=$(projects) || return 1
+  n=${CONVEYOR_NOW:-$(date +%s)}; here=$(cd "$MAIN" 2>/dev/null && pwd -P)
+  while IFS=$'\t' read -r r m e; do
+    [ -n "$r" ] || continue
+    if [ "$m" = "$MAIN" ] || [ "$(cd "$m" 2>/dev/null && pwd -P)" = "$here" ]; then st=${STATE%/*}
+    else st=$(env -u CONVEYOR_CARDS CONVEYOR_MAIN="$m" "$BASH" "$HERE/conveyor.sh" state-dir 2>/dev/null) || st=''; fi
+    s=$([ -n "$st" ] && e=$(p_stat "$st/cards.jsonl.day") && jq -sce --argjson t "${e#* }" --argjson n "$n" 'select(length == 1 and $n - $t <= 900
+      and ($t | strflocaltime("%F")) == ($n | strflocaltime("%F"))) | {usd: (.[0].usd | numbers | select(. >= 0))}' "$st/cards.jsonl.day" 2>/dev/null) \
+      || if [ -z "$st" ]; then false; elif [ "$st" = "${STATE%/*}" ]; then s=$(dayspent); else s=$(unset DAYSPENT DRYPICK; STATE=$st/cards.jsonl RETRIED=$st/retried.jsonl REPO=$r
+        READ=$STATE READ_OLD=$RETRIED; PACK=$m/.conveyor/project.json dayspent); fi || { s='{"usd":0}'; [ -z "${DAYNOTE:-}" ] || echo "conveyor: the all-projects daily dollar limit counts $r as \$0: its spend today could not be read" >&2; }
+    sum=$(jq -n --argjson a "$sum" --argjson s "$s" '$a + $s.usd')
+  done <<<"$l"
+  jq -enr --argjson d "$d" --argjson s "$sum" "$USDFMT"'$s | select(. * 100 >= $d * 90 - 1e-6) | "today'"'"'s spend of every project, \(usd), is 90% or more of the $\($d) all-projects daily limit"'
+}
 
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file
 # only (nothing is asked here): nothing when none is younger than LIMIT_OLD. Each is the account's in use (ACCT): a

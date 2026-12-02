@@ -185,16 +185,28 @@ os.execvp(sys.argv[2], sys.argv[2:])' "$(sed -n 's/^SigIgn:[[:space:]]*//p' "/pr
 # machine's lock, as hostput, and under the host file's own ($HOST.lock, which a lane's note holds while it reads and
 # replaces the file: lanenote), so neither writes its older reading over the other's change: the host file read and
 # written whole (made, as {}, when there is none); one that does not read as an object is left as it is.
-machinemode() { # <pause | resume>
-  local f='if $a == "pause" then .mode = "pause" else del(.mode) end'
+hostset() { # <jq filter, given $a> <a>
   mkdir -p "${HOST%/*}" || return 1
   ( flock -w 30 9 || exit 1
     [ -e "$HOST" ] || echo '{}' > "$HOST" || exit 1
     jq -es 'length == 1 and (.[0] | type) == "object"' "$HOST" >/dev/null 2>&1 \
       || { echo "conveyor: the host file $HOST does not read as one object: the machine's Conveyor is not changed" >&2; exit 1; }
     t=$(mktemp "$HOST.XXXXXX") || exit 1
-    jq --arg a "$1" "$f" "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; exit 1; }
-  ) 9>>"$HOST.lock" || return 1
+    jq --arg a "$2" "$1" "$HOST" > "$t" && mv "$t" "$HOST" || { rm -f "$t"; exit 1; }
+  ) 9>>"$HOST.lock"
+}
+# conveyor.sh machine daylimit <1-100000 | off>: the all-projects daily dollar limit, the host file's dayUsd (off
+# writes 0), written as the mode is (hostset(), above); machinedaywhy() (lib/records.sh) holds the picks to it.
+machinedaylimit() { # <1-100000 | off>
+  local u=$1; [ "$u" != off ] || u=0
+  [[ $u =~ ^(0|[1-9][0-9]{0,5})$ ]] && [ "$u" -le 100000 ] && [ "$u$1" != 00 ] \
+    || { echo "conveyor: the all-projects daily limit is whole dollars from 1 to 100000, or off: $1" >&2; return 2; }
+  hostset '.dayUsd = ($a | tonumber)' "$u" || return 1
+  if [ "$u" = 0 ]; then echo "conveyor: the all-projects daily dollar limit is off"
+  else echo "conveyor: the all-projects daily dollar limit is \$$u: at 90% of it no project starts a new card (cards running finish)"; fi
+}
+machinemode() { # <pause | resume>
+  hostset 'if $a == "pause" then .mode = "pause" else del(.mode) end' "$1" || return 1
   if [ "$1" = pause ]; then echo "conveyor: the machine's Conveyor is paused: no project starts a new card (cards running finish)"
   else echo "conveyor: the machine's Conveyor runs again: each project picks as its own record says"; fi
 }

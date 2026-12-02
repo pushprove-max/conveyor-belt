@@ -182,7 +182,9 @@ reading() { # [fresh]
 # A caller that also shows the free space passes the one reading it shows (KB, "" for none), so the two agree. The floor
 # is read as jq reads a number, so a floor packget gives as 1E+1 is 10 GB and shows as 10; one that is not a number
 # of 0 or more is 3. A loop that would run, with the rule dayusd on, is "paused by daily limit" when today's spend is
-# 90% or more of it (daywhy(), lib/records.sh): read only then, as it prices the day's steps.
+# 90% or more of it (daywhy(), lib/records.sh): read only then, as it prices the day's steps. A loop that would still
+# run is "paused by all-projects daily limit" when the host file's dayUsd is on and the spend of all its records is 90%
+# or more of it (machinedaywhy(), lib/records.sh). Only new cards wait for either.
 state() { # <control record> <percent> [<free KB>]
   local f fl='' s; if [ $# -ge 3 ]; then f=$3; else f=$(diskfree) || f=''; fi
   packget tunables.minFreeDiskGb fl 2>/dev/null || fl=''
@@ -192,6 +194,7 @@ state() { # <control record> <percent> [<free KB>]
     elif $f != "" and ($f | tonumber) < $fl * 1048576 then "paused: free disk \($f | tonumber * 10 / 1048576 | floor / 10) GB under the \($fl) GB floor"
     elif [$c.rules | objects | .dayusd | numbers | select(. > 0)] != [] then "day" else "running" end') || return
   if [ "$s" = day ]; then if daywhy "$1" >/dev/null; then s="paused by daily limit"; else s=running; fi; fi
+  [ "$s" != running ] || ! machinedaywhy >/dev/null || s="paused by all-projects daily limit"
   printf '%s\n' "$s"
 }
 # GitHub's limit used up: the time it resets, which the pick waits for (ghwait()) and health names as its reason.

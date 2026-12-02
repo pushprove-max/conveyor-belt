@@ -177,3 +177,83 @@ t_dayusdrule() {
     out=$(loop control rules "dayusd=$v" 2>&1); [ $? = 2 ] && [ "$(cat "$C")" = "$before" ] || fail "control rules dayusd=$v was not refused with the record unchanged: $out $(jq -c .rules "$C")"
   done
 }
+
+# The all-projects daily dollar limit, the host file's dayUsd (machinedaywhy(), lib/records.sh): the sum of each
+# record's day file (<STATE>.day, which its loop writes each turn), held against 90% of it.
+dayfile() { printf '{"usd":%s,"unpriced":0}\n' "$2" > "$1/cards.jsonl.day" || fail "the day file in $1 could not be written"; } # <state folder> <dollars>
+daytime() { python3 -c 'import os, sys; t = int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$1/cards.jsonl.day" "$2" || fail "the day file's time could not be set"; } # <state folder> <epoch>
+# D1. Bugs: two projects whose spend together is 90% of dayUsd ($9.10 of $10) still start new cards, as each is under
+# its own limit, or health does not say why; $8.90 together pauses them; a record with no day file is not read fresh
+# from its own records, or is priced with the reading project's pack, not its own; a record whose spend cannot be read
+# stops the sum, or the loop's log does not name it; the host file's stateDir for its main, named there through a link,
+# is not where that record's day file is read.
+# shellcheck disable=SC2154 # P_alpha and P_beta are set by project(), with printf -v
+t_dayusdmachine() {
+  SH=$T/$CASE/shared; mkdir -p "$SH"; export XDG_CONFIG_HOME=$T/$CASE/config # the machine's folder is the case's own
+  project alpha '[]'; project beta '[]'
+  local A=$P_alpha B=$P_beta H=$XDG_CONFIG_HOME/conveyor/host.json p out
+  mkdir -p "${H%/*}" && jq -n --arg a "$A" --arg b "$B" '{records: [{repo: "alpha", main: $a}, {repo: "beta", main: $b}], dayUsd: 10}' > "$H" \
+    || fail "the host file could not be written"
+  dayfile "$A/conveyor/state" 5; dayfile "$B/conveyor/state" 4.1
+  for p in "$A" "$B"; do
+    R=$p fx_in 'state "$(ctl)" ""'
+    [ "$(cat "$T/$CASE/run.out")" = "paused by all-projects daily limit" ] || fail "with \$5.00 and \$4.10 spent of dayUsd 10, the state of $p is not paused: $(cat "$T/$CASE/run.out")"
+  done
+  out=$(R=$A loop health | jq -c '[.state, .reason]')
+  [ "$out" = "[\"paused by all-projects daily limit\",\"today's spend of every project, \$9.10, is 90% or more of the \$10 all-projects daily limit\"]" ] \
+    || fail "health with \$9.10 spent of dayUsd 10 does not give the state and its reason: $out"
+  dayfile "$B/conveyor/state" 3.9; R=$A fx_in 'state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = running ] || fail "with \$5.00 and \$3.90 spent of dayUsd 10, the state is not running: $(cat "$T/$CASE/run.out")"
+  # beta's day file is gone: alpha reads beta's spend today ($4.10) from beta's own records, on a model only beta's pack
+  # prices (alpha's pack leaves it unpriced, so $0 and running). alpha's day file is of the pinned clock's now.
+  rm -f "$B/conveyor/state/cards.jsonl.day"; daytime "$A/conveyor/state" "$DAYNOW"
+  R=$B tune '.prices = {"beta-model": {input: 0, output: 20, cacheRead: 0}}'
+  R=$B ST=$B/conveyor/state USDREPO=beta USDMODEL=beta-model dayline c20261130T100000-beta-3 3 4.1 2026-11-30T11:00:00Z
+  R=$A CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in 'state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = "paused by all-projects daily limit" ] || fail "beta's spend with no day file was not read from its records at its own pack's price: $(cat "$T/$CASE/run.out")"
+  # A third record whose card records cannot be read (a folder in place of the file) counts as $0, and the loop's log names it.
+  mkdir -p "$T/$CASE/gamma/conveyor/state/cards.jsonl" && jq --arg c "$T/$CASE/gamma" '.records += [{repo: "gamma", main: $c}]' "$H" > "$H.new" && mv "$H.new" "$H" \
+    || fail "the host file could not be changed"
+  R=$A CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in 'DAYNOTE=1 state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'conveyor: the all-projects daily dollar limit counts gamma as $0: its spend today could not be read' 'paused by all-projects daily limit')" ] \
+    || fail "a record whose spend cannot be read did not count as \$0 with its name in the log: $(cat "$T/$CASE/run.out")"
+  # The host file names beta's main through a link, with a stateDir: beta's state folder is that stateDir, so its day
+  # file there ($4.10) counts, not beta's own conveyor/state (its records emptied here, so a read there gives $0).
+  ln -s "$B" "$T/$CASE/beta-link" && mkdir -p "$T/$CASE/beta-state" && : > "$B/conveyor/state/cards.jsonl" \
+    && jq --arg l "$T/$CASE/beta-link" --arg s "$T/$CASE/beta-state" '.main = $l | .stateDir = $s | .records |= map(select(.repo != "gamma"))' "$H" > "$H.new" \
+    && mv "$H.new" "$H" || fail "the host file could not be changed"
+  dayfile "$T/$CASE/beta-state" 4.1; daytime "$T/$CASE/beta-state" "$DAYNOW"
+  R=$A CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in 'state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = "paused by all-projects daily limit" ] \
+    || fail "beta's day file in the stateDir of the host main named through a link was not read: $(cat "$T/$CASE/run.out")"
+}
+# D2. Bug: a day file its loop no longer writes (the loop stopped 20 minutes ago) holds the spend it read then, and the
+# limit pauses (or runs) on that old figure. Here the old file says $9.50 and today's records $1: the state runs, and
+# the same file written a minute ago pauses it. Bug: a day file written 6 minutes ago, at 23:55 the day before, holds
+# yesterday's spend: at 00:01 it pauses the picks with no spend today. All times are of the pinned clock.
+t_dayusdmachinestale() {
+  export XDG_CONFIG_HOME=$T/$CASE/config # the machine's folder is the case's own
+  setup '[]'; local H=$XDG_CONFIG_HOME/conveyor/host.json n0=$((DAYNOW - 7 * 3600 + 60)) # n0: 00:01 on 11-30 in DAYTZ
+  mkdir -p "${H%/*}" && jq -n --arg m "$R" '{records: [{repo: "main", main: $m}], dayUsd: 10}' > "$H" || fail "the host file could not be written"
+  dayline c20261130T100000-main-3 3 1 2026-11-30T11:00:00Z
+  dayfile "$ST" 9.5; daytime "$ST" $((DAYNOW - 1200))
+  CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in 'state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = running ] || fail "a day file 20 minutes old of \$9.50 was read in place of today's \$1 of the records: $(cat "$T/$CASE/run.out")"
+  daytime "$ST" $((DAYNOW - 60)); CONVEYOR_NOW=$DAYNOW TZ=$DAYTZ fx_in 'state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = "paused by all-projects daily limit" ] || fail "a day file of \$9.50 written a minute ago was not read: $(cat "$T/$CASE/run.out")"
+  daytime "$ST" $((n0 - 360)); CONVEYOR_NOW=$n0 TZ=$DAYTZ fx_in 'state "$(ctl)" ""'
+  [ "$(cat "$T/$CASE/run.out")" = running ] || fail "at 00:01, a day file of \$9.50 written at 23:55 the day before was read as today's spend: $(cat "$T/$CASE/run.out")"
+}
+# D3. Bugs: the all-projects limit can be set only by editing the host file by hand; off leaves the old limit; a value
+# that is no whole number of dollars from 1 to 100000 is written; the write loses the host file's other keys.
+t_dayusdmachineset() {
+  export XDG_CONFIG_HOME=$T/$CASE/config # the machine's folder is the case's own
+  setup '[]'; local H=$XDG_CONFIG_HOME/conveyor/host.json v out before
+  mkdir -p "${H%/*}" && jq -n --arg m "$R" '{records: [{repo: "main", main: $m}]}' > "$H" || fail "the host file could not be written"
+  loop machine daylimit 800 >/dev/null && [ "$(jq -c '[.dayUsd, (.records | length)]' "$H")" = '[800,1]' ] || fail "machine daylimit 800 did not keep 800 and the record: $(cat "$H")"
+  loop machine daylimit off >/dev/null && [ "$(jq -c '[.dayUsd, (.records | length)]' "$H")" = '[0,1]' ] || fail "machine daylimit off did not keep 0 and the record: $(cat "$H")"
+  loop machine daylimit 800 >/dev/null; before=$(cat "$H")
+  for v in 0 100001 1.5 -5 ''; do
+    out=$(loop machine daylimit "$v" 2>&1); [ $? = 2 ] && [ "$(cat "$H")" = "$before" ] || fail "machine daylimit '$v' was not refused with the host file unchanged: $out $(cat "$H")"
+  done
+}

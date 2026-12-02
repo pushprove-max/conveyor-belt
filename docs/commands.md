@@ -218,7 +218,8 @@ The loop:
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. It also stops when a hold,
   a release or an order wakes it. The next turn then starts at once. With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
-  `machine resume` pause and resume every project. `machine-restart` restarts the machine's service once no project
+  `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
+  dollar limit, `dayUsd` in the host file ([The host file](setup.md#the-host-file)). `off` sets it to 0. `machine-restart` restarts the machine's service once no project
   has a card running ([Run](setup.md#run)).
 - `why <pid | name>` names a process, its parents, and the card, step and project it belongs to, or says that no card
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
