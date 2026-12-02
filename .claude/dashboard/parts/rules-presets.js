@@ -6,7 +6,7 @@
 // in force ({id, version, at, set: the values it applied, was}).
 // One panel, Presets, the first of the Rules tab (redesign B, #1885: presetsPanel), holds them all:
 // - The line Preset in use: the preset in force here, how many of its rules this project changed since, Put back the
-//   preset, and Save current rules as a preset, Export current rules, Import and New preset.
+//   preset, and Save its rules as a preset, Export these rules, Import and New preset.
 // - The list, on the left: Find, All / Built-in / Saved, and a table of every preset (its kind, what it does, its
 //   changes against the rules now, the projects that use it). A press on a row picks it.
 // - The preset picked, on the right: each rule it would change, by group, its value now and with the preset, a box to
@@ -299,8 +299,8 @@
     if (on && f.changed.length) b.append(button('Put back the preset', '', 'preset-putback', `Put back every rule of ${named(f)}`, () => putBack(f, f.changed)));
     const pick = h('input'); pick.type = 'file'; pick.accept = 'application/json,.json'; pick.hidden = true; pick.dataset.act = 'preset-import-file';
     pick.addEventListener('change', () => { if (pick.files && pick.files[0]) importIt(pick.files[0]); });
-    b.append(button('Save current rules as a preset', 'btn-quiet', 'preset-save-rules', 'Save the current rules as a preset', () => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
-      button('Export current rules', 'btn-quiet', 'preset-export-rules', 'Export the current rules as a preset file', () => exportIt(null, 'the current rules')),
+    b.append(button('Save its rules as a preset', 'btn-quiet', 'preset-save-rules', null,() => openEdit({ set: rulesNow(rec), name: 'New preset' }, { copy: true, name: 'New preset' })),
+      button('Export these rules', 'btn-quiet', 'preset-export-rules', null,() => exportIt(null, 'the current rules')),
       button('Import', 'btn-quiet', 'preset-import', 'Import a preset from a file', () => pick.click()),
       button('New preset', 'btn-quiet', 'preset-new', 'Make a new preset', () => openEdit(null)), pick);
     return b;

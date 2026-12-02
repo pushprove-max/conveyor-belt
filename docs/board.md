@@ -987,8 +987,8 @@ machine ([Rules presets](configuration.md#rules-presets)).
 The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
 preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no
 longer in the list, the line names it by its id and says **no longer in the list**. **Put back the preset** still
-works. The buttons **Save current
-rules as a preset**, **Export current rules**, **Import** and **New preset** follow.
+works. The buttons **Save its
+rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
 The list of presets is on the left. Type in **Find a preset** to show only the presets with those words in the name or
 the description. **All**, **Built-in** and **Saved** choose the kind, and each shows its count. A row shows the name,

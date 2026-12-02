@@ -66,6 +66,20 @@ test('Presets: Preset in use names the preset, counts 1 rule changed since, and 
   assert.deepEqual(await sent(w, () => act(bar, 'preset-putback').click()), [{ action: 'preset', args: ['putback', 'cap'], repo: 'sample' }]);
 });
 
+// Bug this guards (#2046 D1): the line Preset in use drew "Save current rules as a preset" and "Export current rules",
+// not the approved mockup's texts; each button must read as the mockup does, and a screen reader must say the same
+// words (the renamed buttons kept their old aria-labels, so the name read out differed from the one shown).
+test('Presets: the line Preset in use reads "Save its rules as a preset" and "Export these rules"', () => {
+  const w = open();
+  deliver(w, data());
+  const bar = pp(w).querySelector('.pre-bar');
+  for (const [id, words] of [['preset-save-rules', 'Save its rules as a preset'], ['preset-export-rules', 'Export these rules']]) {
+    const b = act(bar, id);
+    assert.equal(b.textContent, words, `${id} shows: ${bar.textContent}`);
+    assert.equal(b.getAttribute('aria-label'), words, `${id} is read out as it shows`);
+  }
+});
+
 // Bug this guards: the diff of a preset must list each rule whose value differs from the rules now, with both values,
 // and no row for a rule the project already has at the preset's value (guard 90 here).
 test('Presets: picking a preset draws one diff row a rule that differs, with now and the preset\'s value, and none for an equal rule', () => {
@@ -80,6 +94,17 @@ test('Presets: picking a preset draws one diff row a rule that differs, with now
   assert.match(det.textContent, /1 rule of the preset already has its value\./);
   assert.equal(pp(w).querySelector('tr[data-preset="saved-3"]').dataset.on, 'true', 'the row picked is marked');
 });
+
+// Bug this guards (#2046 D4, on the owner's choice to keep redesign B's words): a preset that changes the weekly pause
+// must show that row in the preset view by its redesign B name, "Pause at the weekly Claude limit", not "Weekly pause",
+// with the value now and the preset's value. The owner chose to leave out an Issue order row: a preset holds no order.
+test('Presets: a preset that changes the weekly pause shows the row "Pause at the weekly Claude limit", 90% → 95%', () => {
+  const w = open();
+  deliver(w, data({ mine: [{ ...SAVED[0], set: { guard: 95 } }] }));
+  act(pp(w), 'preset-pick-saved-0').click();
+  const det = pp(w).querySelector('.pre-detail');
+  const diff = Array.from(det.querySelectorAll('.pre-diff tbody tr[data-rule]'), (tr) => [tr.dataset.rule, tr.querySelector('.pre-rule').textContent, tr.querySelector('.pre-now').textContent, tr.querySelector('.pre-after').textContent]);
+  assert.deepEqual(diff, [['guard', 'Pause at the weekly Claude limit', '90%', '95%']], `the preset view's rows: ${JSON.stringify(diff)}`);});
 
 // Bug this guards: a row whose box was cleared was applied anyway; Apply must send the apply with --skip for it, to
 // this project alone while Also apply to is not ticked.

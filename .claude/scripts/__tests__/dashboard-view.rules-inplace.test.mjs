@@ -200,7 +200,7 @@ test('Lanes: a kind dropped on a lane kept through a refresh keeps the lanes the
 
 // Bug it catches: a control drawn the same was kept through a refresh with new data, and its press read the snapshot
 // it was first drawn from. Each case refreshes with new data, then presses the control shown.
-test('Presets: Save current rules as a preset, after a refresh, saves the rules now', async () => {
+test('Presets: Save its rules as a preset, after a refresh, saves the rules now', async () => {
   const w = boot({ tab: 'rules' }), d = full();
   d.panels.rules.data.control = { ...d.panels.rules.data.control, cap: 3, preset: null };
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, presets: [preset('a', 'Early')], skipped: [], here: null };
