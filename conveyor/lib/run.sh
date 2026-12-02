@@ -520,7 +520,7 @@ turnended() {
   fi
 }
 # The jobs a `serve` starts beside the cards once a minute, in run()'s own variables: the whole test on main, the idle
-# mutation checks and the monthly test-speed survey.
+# mutation checks and the test-speed survey.
 turnside() {
   # The whole test on main (maintest()), looked at once a minute: a job beside the cards, never counted as one, and
   # given no run lock (fd 8), so a loop that ends while it runs leaves the checkout free for the next loop.

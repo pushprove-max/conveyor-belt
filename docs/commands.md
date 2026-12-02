@@ -298,7 +298,7 @@ Tests:
   is not tracked. It does not read the exempt file, so it also prints the files that the exempt file names. To make
   the exempt file, send its output to that file. It changes nothing.
 - `main-test` runs the whole test on main when one is due (the pack's `test.main`).
-- `survey` files the monthly test-speed survey's issue when one is due (the pack's `test.survey`).
+- `survey` files the weekly or monthly test-speed survey's issue when one is due (the pack's `test.survey`).
 - `flaky add <case> <source> <note>` adds a flaky-test entry. `flaky off` adds one and files no issue.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.

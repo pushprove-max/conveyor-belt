@@ -2101,10 +2101,14 @@ pass: its issue says "ran N of about M cases" and shows the end of its output, a
 ## The test-speed survey
 
 Test times taken on a busy machine swing two to three times from one run to the next, and a project's slowest lists
-go stale as tests are added. So once a month the loop (`serve`) files one issue for the project, "Test-speed survey,
-<month> <year>", at the pack's second priority, on the first day of the month in the machine's quietest hour. The
-loop picks it only in that hour (on the 1st, or a later day when it had no room for it then), and its card measures
-first, so its measurements start while the machine is quiet. Its card:
+go stale as tests are added. So when the pack turns the survey on, the loop (`serve`) files one issue for the project
+once a week or once a month, at the pack's second priority, in the machine's quietest hour:
+
+- weekly: on each Monday, "Test-speed survey, week <ISO week> <year>";
+- monthly: on the first day of the month, "Test-speed survey, <month> <year>".
+
+The loop picks it only in that hour (on that day, or a later day when it had no room for it then), and its card
+measures first, so its measurements start while the machine is quiet. Its card:
 
 - runs each of the project's test files alone, one after another, each in one of the machine's test slots, and
   records each file's clock seconds and CPU seconds (user plus system, of the run and all it started), in its report
@@ -2117,12 +2121,14 @@ only on its own schedule.
 
 The settings, in the pack's `test`:
 
-- `survey`: `true` (the default) files the survey; `false` turns it off, and no survey issue is filed.
-- `surveyHour`: the hour, local time, 0 to 23 (default `3`: from 03:00 to 03:59), in which the issue is filed on the
-  1st and the only hour in which its card is picked. The loop looks once a minute; one that is not running at any time in that hour files none that month.
+- `survey`: `"weekly"` or `"monthly"` files the survey; `true` is the same as `"monthly"`. Unset or `false`, no
+  survey issue is filed: the survey is off until you set it.
+- `surveyHour`: the hour, local time, 0 to 23 (default `3`: from 03:00 to 03:59), in which the issue is filed and
+  the only hour in which its card is picked. The loop looks once a minute; one that is not running at any time in
+  that hour of the Monday or the 1st files none that week or month.
 
-The state folder's `survey.json` keeps the month of the last survey filed and its issue, so a month gets one survey
-whatever the loop's restarts; one GitHub did not take is filed at the next look within the hour.
+The state folder's `survey.json` keeps the week or month of the last survey filed and its issue, so a week or a month
+gets one survey whatever the loop's restarts; one GitHub did not take is filed at the next look within the hour.
 `conveyor.sh survey` makes the same look by hand.
 
 ### The first survey
@@ -2132,7 +2138,7 @@ as the pack's `test.firstSurvey`. Yes files one issue, "Test-speed survey, first
 the same hour: its card measures every test file alone (clock and CPU seconds) and writes the report as above, and
 names in it, for the Foreman to file as cards, each shared helper the
 measurements point to (a slow library call many files repeat, a costly fixture, a runner setting). No files none.
-Either way the monthly survey still runs unless `test.survey` is `false`. Setup run again does not ask again; to run a
+Either way the weekly or monthly survey runs only as `test.survey` sets it. Setup run again does not ask again; to run a
 survey later, run `/conveyor-belt:setup --survey`, or `conveyor.sh setup --survey yes` from a shell, which files
 another first-survey issue.
 

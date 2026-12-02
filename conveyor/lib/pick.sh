@@ -121,7 +121,7 @@ NOBENEFIT='no live benefit: the issue says no live case is known or the gain was
 # waits for approval before its build (or for the owner's yes on its benefit, NOBENEFIT), and is not excluded or
 # stuck: the run goes on polling for
 # it instead of ending (a held one is neither landed, closed nor blocked: it is built once released).
-# The monthly test-speed survey's card (lib/survey.sh) measures while the machine is quiet: its issue (titled
+# The weekly or monthly test-speed survey's card (lib/survey.sh) measures while the machine is quiet: its issue (titled
 # "Test-speed survey, ...") gets the rule "the survey hour" outside the pack's test.surveyHour, local time
 # (CONVEYOR_NOW when set), so it is picked only in that hour, on whichever day the loop has room for it then.
 # UPREC and UPOLD, when set (the snapshot's), name files of what health reads of the card records and of the retried
