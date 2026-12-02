@@ -9,6 +9,8 @@
 # An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
 # The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
 # watch() (lib/session.sh) reads an agy session's events into its live record and ends it when it stalls (STUCK).
+# stopped() records what a stopped agy build or review used; an agy error result is an API error apitries() tries
+# again (APIERROR) and the words nostart() names (NOSTARTSAID).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -416,4 +418,96 @@ SH
     || fail "watch() of an agy session silent after a run_command step began: not ended at STUCK (exit $RC, <worktree>.stalled: $(cat "$W.stalled" 2>/dev/null))"
   [ "$(jq -c '[.turns, .action, .usage]' <<<"$REC" 2>/dev/null)" = '[2,"run_command: npm test",{"input":110,"write":0,"write1h":0,"read":40,"output":8}]' ] \
     || fail "watch() of two agy steps that ended with usage, then a run_command (npm test) that began: the live record is not 2 turns, that command and the two steps' usage: $REC"
+}
+
+# A card stopped by `control stop` in an agy session: the stopped line's model and usage, read from <worktree><file>
+# (the events on stdin) as stopped() (lib/session.sh) reads them, the step <of> and the live file naming gem-1.
+agystopcase() { # <of: build, review or test> <file: .out or .events>
+  local w=$T/$CASE/cards/c1-7
+  setup '[]'; mkdir -p "$w"; cat > "$w$2"; echo '{"model":"gem-1"}' > "$w.live"
+  jq -cn --arg of "$1" '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: $of}' >> "$ST/cards.jsonl"
+  fx_in 'stopped c1-7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
+  LINE=$(st "select(.step == \"$1\")" | jq -c '[.result, .model, .tokens.claude, .usage, has("unread")]')
+}
+
+# Bug: an agy build stopped before its result was read as a Claude session's output (SESSIONREAD), which agy's events
+# are not, so its line had no usage and the Board could not price what it used. Its usage is the sum of the usage
+# of its steps that ended (a step still running is not counted, as watch() counts it).
+t_agystopbuild() {
+  agystopcase build .out <<'JSON'
+{"event":"init","init":{"model":"gem-1"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
+{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":50,"output_tokens":3}}}
+{"event":"step_update","step_update":{"step_index":3,"state":"RUNNING","step_type":"tool","tool_name":"run_command","usage":{"input_tokens":999,"output_tokens":9}}}
+JSON
+  [ "$LINE" = '["stopped","gem-1",118,{"input":110,"write":0,"write1h":0,"read":40,"output":8},false]' ] \
+    || fail "an agy build stopped after two steps that ended with usage (100 in, 40 of them cache reads, 5 out; 50 in, 3 out) and one still running: its stopped line is not their sum: $LINE"
+}
+
+# Bug: an agy review stopped after its result was read as a Codex review's events (REVIEWREAD), so its line had no
+# usage. Its usage is its result's (AGYREAD), its model the one agy's init event names.
+t_agystopreview() {
+  agystopcase review .events <<'JSON'
+{"event":"init","init":{"model":"gem-2"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":5,"output_tokens":1}}}
+{"event":"result","result":{"status":"SUCCESS","response":"VERDICT: GO","num_turns":2,"usage":{"input_tokens":1000,"output_tokens":80,"cache_read_tokens":600}}}
+JSON
+  [ "$LINE" = '["stopped","gem-2",480,{"input":400,"write":0,"write1h":0,"read":600,"output":80},false]' ] \
+    || fail "an agy review stopped after its result (1000 in, 600 of them cache reads, 80 out, init model gem-2): its stopped line is not the result's usage on gem-2: $LINE"
+}
+
+# Bug: a card stopped in its Test step after an agy build had ended wrote a stopped test line with the build's usage,
+# read again from the build's .out that stays in place, so the build's tokens were counted twice. A test step has no
+# session of its own to read: no line is written.
+t_agystoptest() {
+  agystopcase test .out <<'JSON'
+{"event":"init","init":{"model":"gem-1"}}
+{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":100,"output_tokens":5}}}
+JSON
+  [ -z "$LINE" ] || fail "a card stopped in its Test step after an agy build ended (its .out a SUCCESS result, 100 in, 5 out): stopped() wrote a test line with the build's usage: $LINE"
+}
+
+# Card c7's build session on agy (gem-1), as the build step starts it (session(), through apitries()): what it prints,
+# then its exit, in run.out. The stub agy lists gem-1 for `agy models`; each try records its arguments in $STUB/calls, then ends with exit 1 on the
+# first result left in $STUB/agy-errors (as its last event), else adds a line to a.txt and ends with a SUCCESS result.
+agysession() { # <the result of each failed try, in order>
+  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  jq -c '.model = {cli: "antigravity", model: "gem-1"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  printf '%s\n' "$@" > "$STUB/agy-errors"
+  # stub: agy is not installed where the tests run, and a real one would call Google's API
+  cat > "$STUB/agy" <<'SH'
+#!/usr/bin/env bash
+[ "$1" != models ] || { echo 'gem-1                Gem 1'; exit 0; }
+cat > /dev/null; echo "$*" >> "$STUB/calls"; echo '{"event":"init","init":{"model":"gem-1"}}'
+e=$(head -n 1 "$STUB/agy-errors"); tail -n +2 "$STUB/agy-errors" > "$STUB/agy-errors.new"; mv "$STUB/agy-errors.new" "$STUB/agy-errors"
+[ -z "$e" ] || { echo "$e"; exit 1; }
+echo two >> a.txt
+echo '{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":30,"output_tokens":4}}}'
+SH
+  chmod +x "$STUB/agy"; : > "$STUB/calls"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
+}
+
+# Bugs: an agy session that agy ended with an error result ({event: "result", result: {status: "ERROR", error}})
+# naming a 429 was the card's own failure, as APIERROR read no agy event: apitries() did not try it again after
+# apiPause or mark the API error (APIERR), so the loop went on starting sessions into the outage. Or an error result
+# naming a 400 was taken for an outage and tried again.
+t_agyapierror() {
+  agysession '{"event":"result","result":{"status":"ERROR","error":{"code":429,"message":"Resource has been exhausted"},"usage":{"input_tokens":3,"output_tokens":1}}}' \
+    '{"event":"result","result":{"status":"ERROR","error":"400 Bad Request: invalid argument","usage":{"input_tokens":3,"output_tokens":1}}}'
+  [ "$(wc -l < "$STUB/calls")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && ! grep -q 'the model API refused' "$T/$CASE/run.out" \
+    || fail "agy tries with a 429 error result, then a 400 one: not 2 tries (the 429 one run again, the 400 one the card's failure): $(wc -l < "$STUB/calls") tries, $(cat "$T/$CASE/run.out")"
+  [ -s "$ST/apierror" ] || fail "an agy error result with code 429 marked no API error ($ST/apierror): $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an agy session that ended at once on an error result saying its model or its sign-in was wrong was diagnosed
+# with no words (nostart(): "the antigravity CLI wrote nothing"), as NOSTARTSAID read no agy event, so the reason
+# did not say to set another model, or to sign in to agy.
+t_agynostart() {
+  agysession '{"event":"result","result":{"status":"ERROR","error":{"code":404,"message":"model gem-1 not found"}}}'
+  grep -qF 'the antigravity CLI cannot run the model gem-1 on this account' "$T/$CASE/run.out" && grep -qF 'model gem-1 not found' "$T/$CASE/run.out" \
+    || fail "an agy session ended on the error result {code: 404, message: model gem-1 not found}: nostart() did not name the model: $(cat "$T/$CASE/run.out")"
+  printf '%s\n' '{"event":"result","result":{"status":"ERROR","error":"not logged in: run agy and sign in"}}' > "$STUB/agy-errors"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  grep -qF 'the agy sign-in is missing' "$T/$CASE/run.out" || fail "an agy session ended on the error result \"not logged in: run agy and sign in\": nostart() did not name the agy sign-in: $(cat "$T/$CASE/run.out")"
 }

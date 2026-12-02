@@ -4,6 +4,8 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The cases' own sed -i and flock are GNU calls: on macOS they run Homebrew's, as the engine's do (portable.sh).
 . "$SRC/lib/portable.sh"; p_tools
+# AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
+eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
 # wait_until: a case waits for a condition, never a set time (wait.sh).
 . "$SRC/tests/wait.sh"
 # The cases' folder: in TMPDIR, but under /tmp when TMPDIR is under $HOME. The cases write their folder into tracked

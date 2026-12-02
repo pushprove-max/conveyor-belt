@@ -2,11 +2,32 @@
 # The seats on the Antigravity CLI: the CLI antigravity, whose command is agy (CLIBIN, lib/paths.sh). Its run
 # (agyexec()), the builder's session (agyrun()), the read-only run of a review, a judge call, a test action or an ask
 # (agyro()), the review (antigravityreview()) and judge call (agyjudge()) on it, its reader (AGYREAD) and answer
-# (AGYANSWER), the check it starts with (agyready()), the reason of a session that failed (agyfailed()) and doctor's
+# (AGYANSWER), the line of one `control stop` ended (agystopped(), AGYSTEPS), the check it starts with (agyready()), the reason of a session that failed (agyfailed()) and doctor's
 # check of its sign-in (agysignin()). Sourced by lib/session.sh.
 # AGYREAD: the fields of an agy session's line, from its output (agyread.jq), as OPENCODEREAD gives an OpenCode one's.
 # shellcheck disable=SC2034 # read by session1() in lib/session.sh, which sources this file
 AGYREAD=$(<"$HERE/jq/agyread.jq")
+# AGYUSE: the jq function agyuse, an agy usage object ({input_tokens, output_tokens, cache_read_tokens}) in the usage
+# form of a line: input_tokens holds the cache reads, so these are taken off it. Read by watch() (lib/session.sh) and
+# AGYSTEPS.
+AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | {input: ([((.input_tokens | numbers) // 0) - $r, 0] | max), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)};'
+# AGYSTEPS: the usage of an agy session or review stopped before its result (agystopped(), below), from its output: the usage of each step that ended (state DONE), summed as watch() sums it, in AGYREAD's form ({tokens,
+# usage}); nothing when no step that ended gives a usage.
+AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects | agyuse]
+  | select(length > 0) | {input: (map(.input) | add), read: (map(.read) | add), output: (map(.output) | add)}
+  | {tokens: {claude: (.input + .output)}, usage: {input, write: 0, write1h: 0, read, output}}'
+# The fields of the stopped line (stopped(), lib/session.sh) of an agy build, fix or rebase (its output <worktree>.out)
+# or review (<worktree>.events) that `control stop` ended, on the model and effort given, its seconds those given: its
+# result's usage (AGYREAD), else, stopped before its result, AGYSTEPS's. Prints nothing when neither can be read (the
+# caller names it unread). Fails, printing nothing, for another step (a test: the .out is the build's), or when the output's first event is not agy's ({event, <its name>:
+# {...}}): a Claude, Codex or OpenCode one's, or none.
+agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>
+  local o=$1.out f u; case $2 in build | fix | rebase) ;; review) o=$1.events ;; *) return 1 ;; esac # a test step's .out is the build's, read already
+  jq -Rne 'first(inputs | fromjson? | objects) | .event | strings' "$o" >/dev/null 2>&1 || return 1
+  f=$(jq -cRn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD" "$o" 2>/dev/null | tail -n 1 | jq -c 'del(.ok)' 2>/dev/null) || f=''
+  [ -z "$f" ] || ! jq -e '.usage == null' <<<"$f" >/dev/null 2>&1 || ! u=$(jq -cRne "$AGYSTEPS" "$o" 2>/dev/null) || f=$(jq -c --argjson u "$u" 'del(.unread) + $u' <<<"$f")
+  printf '%s\n' "$f"
+}
 # The answer of an agy run: the response of its last result, its white space at the end cut (verdict() reads the last
 # line); nothing when it has none.
 AGYANSWER='[inputs | fromjson? // empty | objects | select(.event == "result") | .result.response? | strings] | last // "" | sub("\\s+$"; "") | select(. != "")'
