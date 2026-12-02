@@ -179,6 +179,8 @@ FULOW="its issue is a follow-up, so a P2 or P3 harm finding of it goes on the se
 # The reasons of a finding on a pipeline file that nothing lets through (followups()), and of one a word of auto.reserved held back.
 PIPEHEAL="it names a pipeline file, so it waits on the self-heals list as a real bug for the owner, not as a held follow-up card"
 PIPERES="it holds a word of auto.reserved, so it waits on the self-heals list for the owner"
+# The reason of a finding of a review with no P0 or P1 finding while the rule p2followups is batch (followups()).
+P2BATCH="its review named no P0 or P1 finding and the rule p2followups is batch, so it waits on the self-heals list for a harm batch card, not a follow-up of its own"
 leftovers() { { grep -Ev "$NOTFINDING" "$1" 2>/dev/null || [ $? = 1 ]; } | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk '!seen[$0]++'; } # <review file>: its finding lines, each once; none (a GO) is no failure, a file not read is
 # <review file>: the findings followups() files, in its order: the review's finding lines (leftovers()), then the
 # findings of <worktree>.outside that are not among them, each once; none the judge last sorted as a kind kept off the
@@ -312,12 +314,17 @@ fushut() { # <issue>: unfile() closes it, once (its shut and n)
 # "hold" when it holds something: held on a pipeline file, even when review-followup would free it; not released on
 # another. Nothing for another finding. Bugs: a reserved word past the block reason's first 300 characters, and a
 # profile item (free reads auto.reserved alone), were released; one on a file outside pipelineFiles was held by filing.
+# The rule p2followups (control rules p2followups=queue|hold|batch) for a filing of <finding>...: hold or batch when it
+# is so and each finding is P2 or P3 (one that names no level is P1), else nothing: a filing with a P0 or P1 finding, or
+# a rule not read, files as queue does. followups() holds such follow-ups, or puts their findings on the self-heals list (P2BATCH) for a harm batch card (lib/healsharmbatch.sh).
+p2rule() { local r f; r=$(ctl 2>/dev/null | jq -r '.rules.p2followups // empty' 2>/dev/null) && [[ $r =~ ^(hold|batch)$ ]] || return 0
+  for f; do [[ $f =~ \[P([0-3])\] ]] && [[ ${BASH_REMATCH[1]} == [23] ]] || return 0; done; echo "$r"; }
 rlpick() {
   [ -n "${rlfind:-}" ] && [[ $1 == "$rlfind"* ]] || return 0
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
 followups() { # <card> <issue json> <review file>
-  local f mark where n pn nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
+  local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
   local why ofc=${3%.review}.outfiled ek healed=0 lw from lv k kept=() go=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
@@ -342,6 +349,7 @@ followups() { # <card> <issue json> <review file>
   done < <(leftovers "$3" | jq -rR --slurpfile e <(jq -c --argjson k "$LISTKINDS" 'select(.effect | IN($k[]))' "${3%.review}.effects" 2>/dev/null) \
     '. as $f | first($e[] | select(.finding == $f)) | [.effect, .reason, .finding] | map(gsub("[[:space:]]+"; " ")) | join("\t")')
   [ ${#found[@]} != 0 ] || { [ "$healed" = 0 ] || { echo '[]'; return 0; }; nofiling "$3"; return 1; }
+  p2=$(p2rule "${found[@]}")
   for f in "${found[@]}"; do
     mark=$(grep -oE '\[P[0-3]\]' <<<"$f" | head -n 1 | tr -d '[]P'); cost=$(onpipeline "$f" <<<"$pipe") || { unfile "$n" "$3" "${nums[@]}"; echo "cannot tell whether a finding names a pipeline file, so nothing landed (finding: ${f:0:200})"; return 1; }
     if [ "$depth" -ge "$MAX_DEPTH" ]; then # at the cap (an unread depth counts as it), as capheals() files it (healscap()): a P0 or P1 its own card, which unfile() withdraws (fc), a P2 or P3 on the self-heals list (FUCAP)
@@ -363,6 +371,11 @@ followups() { # <card> <issue json> <review file>
       lw=$PIPEHEAL; [ -z "$rsv" ] || lw=$PIPERES
       healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$lw" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
       unfile "$n" "$3" "${nums[@]}"; echo "a finding on a pipeline file could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1
+    fi
+    # p2followups batch (p2rule()): one to be filed unheld, not rl's, goes on the self-heals list. One not written lands nothing.
+    if [ "$p2" = batch ] && [ -z "$rl" ] && { [ -z "$cost" ] || [ -n "$free" ]; }; then
+      healsadd "$1" "$(jq -r .number <<<"$2")" "$area" "$P2BATCH" "$f" review harm >/dev/null && printf '%s\n' "$f" >> "${3%.review}.fulow" && continue
+      unfile "$n" "$3" "${nums[@]}"; echo "a finding of a review with no P0 or P1 finding could not be written to $SELFHEALS, so nothing landed (finding: ${f:0:200})"; return 1
     fi
     [ "$rl" != hold ] || free=''; [ "$rl" = rl ] || rl=''
     # The finding's level, P0 to P3 (P1 when it names none), is the pack's priority at that place, or its last one.
@@ -396,8 +409,8 @@ followups() { # <card> <issue json> <review file>
     [ "$pm" != public ] || ek=$(privmask "$ek") \
       || { unfile "$n" "$3" "${nums[@]}"; echo "follow-up not filed, so nothing landed: the privacy check could not be made (finding: ${f:0:200})"; return 1; }
     # Its group (fufile() files one card for each, of FUMAX findings at most): held for the owner (the finding of a retry
-    # by review-land on a pipeline file that rlpick() holds, or a release fix card's on a pipeline file), released (rl), or plain. Its block of the card's ## Findings section, with the judge's why.
-    k=plain; [ -z "$cost" ] || [ -n "$free" ] || k=held; [ -z "$rl" ] || k=rl
+    # by review-land on a pipeline file that rlpick() holds, a release fix card's on a pipeline file, or each but rl's under p2followups hold, with no standing yes), released (rl), or plain. Its block of the card's ## Findings section, with the judge's why.
+    k=plain; [ -z "$cost" ] || [ -n "$free" ] || k=held; [ "$p2" != hold ] || [ -n "$rl" ] || { k=held free=''; }; [ -z "$rl" ] || k=rl
     fg+=("$k") ff+=("$f") ft+=("$g") fz+=("$fa") fl+=("$lv") fb+=("$kind") fw+=("$why") fr+=("$free") fm+=("$masked")
     fx+=("Finding: $g
 Where: ${where:-the finding names no file:line}

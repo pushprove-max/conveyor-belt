@@ -543,7 +543,7 @@ mapstop() { # <worktree> <why>
 # [<source>], areas: {<test file>: <area>}, age}: none (no output) with test.map off, or no made map. by is "map"; age is how many commits the made
 # map is behind the worktree's HEAD (null for a map of the project's own). A source is shared when more than half the
 # mapped tests touch it (a setup, config or helper file most tests read): its change runs the whole suite. areas gives
-# each test file a map of lines of areas names the first area (in the map's order) that names it, and is {} for a map of
+# each test file a map of lines of areas names the area of the first line that names it, and is {} for a map of
 # another kind (fullarea(), lib/fulltest.sh). A map of the
 # project's own is a JSON object {"<source>": ["<test file>", ...]}, or lines of areas as .conveyor/engine-areas.json
 # holds them: {"area": <name>, "file": <source>}, {"area": <name>, "test": <test file>} (a name with no / is the tracked
@@ -575,7 +575,7 @@ mapread() { # <worktree> [<file> [<commit>]]
         | if length == 1 then .[0] else error("\($f): \($n) is named, but there is no one tracked test file of that name") end end;
     (if length == 1 and (.[0] | type) == "object" and (.[0].sources | type) == "object" then {sources: .[0].sources, tests: (.[0].tests // []), all: []}
      elif length == 1 and (.[0] | type) == "object" and all(.[0][]; type == "array") then {sources: .[0], tests: ([.[0][][]] | unique), all: []}
-     else reduce .[] as $l ({}; if ($l | type) == "object" and ($l | keys) == ["outside"] then .
+     else . as $ls | reduce .[] as $l ({}; if ($l | type) == "object" and ($l | keys) == ["outside"] then .
          elif ($l | type) == "object" and ($l.area | type) == "string" and ($l | length) == 2 then
            .[$l.area] |= ((. // {files: [], tests: []}) | if ($l.file | type) == "string" then .files += [$l.file]
              elif ($l.test | type) == "string" then .tests += [$l.test | tfile] elif $l.tests == "all" then .all = true
@@ -583,7 +583,7 @@ mapread() { # <worktree> [<file> [<commit>]]
          else error("\($f): not a line of the map: \($l | tojson)") end)
        | {sources: (reduce (.[] | .tests as $t | .files[] | [., $t]) as [$s, $t] ({}; .[$s] = ((.[$s] // []) + $t | unique)) | with_entries(select(.value != []))),
           tests: ([.[].tests[]] | unique), all: [.[] | select(.all) | .files[]],
-          areas: (reduce (to_entries[] | .key as $a | .value.tests[] | [., $a]) as [$t, $a] ({}; .[$t] //= $a))} end)
+          areas: (reduce ($ls[] | objects | select((.area | type) == "string" and (.test | type) == "string" and length == 2) | [(.test | tfile), .area]) as [$t, $a] ({}; .[$t] //= $a))} end)
     | (.tests | length) as $n
     | {by: "map", age: $age, sources: .sources, areas: (.areas // {}), shared: (.all + [.sources | to_entries[] | select((.value | length) * 2 > $n) | .key] | unique)}' "$in" <<<"$mt" 2>&1) \
     || { out=${out#jq: error (at *): }; echo "${out:-$f: the test map cannot be read}"; return 1; }

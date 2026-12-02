@@ -279,7 +279,8 @@ goes turn after turn. Each turn calls these functions in this order:
 - `turnpicks` picks an issue and starts its card, then picks again while the belt is below the cap, so one turn can fill
   the free slots. Each further pick reads the cap again from the control record, stops while a session's API-side
   error is fresh, and makes every check the first pick made. The turn ends at the first pick that starts no card, and
-  the next turn starts. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
+  the next turn starts. When engine code lands during the turn, the turn goes on picking if the loop can pick until its
+  restart (see `turnrestart` above), as the next turn would. If not, the turn ends at that pick. The turn also ends before a further pick when a `control hold`, `release` or `order` woke the
   loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
   and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
@@ -1914,9 +1915,9 @@ session, before the review of that pass.
 The landing gate (`lintgate` with `land`) is in the landing loop, in `cardtest()`, each time the product checks run: after
 the parse check of a merge onto main (`parses`), before the product checks and the changed tests. It uses the same
 ratchet run, from the commit the worktree is on after the merge, the same read-only check, `lint` line,
-execution-error block and rule Lint check. After a pass there, a card fitted onto a newer main runs no command at its
-next landing gate while `lintstands` holds: the card's change and the pack's `lint` field are the same as at that
-pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
+execution-error block and rule Lint check. After a pass at the review gate or the landing gate, a card that passed review
+unchanged, or was fitted onto a newer main, runs no command at its next landing gate while `lintstands` holds: the
+card's change and the pack's `lint` field are the same as at that pass, and main changed none of the change's files that a command's `files` match, no command's triggers or size exempt file, and no file that a
 command without `{files}` reads (`<worktree>.linted` keeps the pass). That pass stays the card's result, with no new
 `lint` line. A lint run that finds the change red while the card waits (`lintwait`) or in a batch (`lintleave`) removes
 that pass, so the next landing gate runs the commands again. The card's findings go to one fix session, its reply checked as any fix's
@@ -3016,7 +3017,7 @@ page at `GET /reviews`.
 the card's steps (`steps`): the start of each step, its time and its `reloadSec`. `reloadSec` is the seconds that the
 card used at that start to reload new Conveyor code, also when the new code did not load and the card kept its old
 code. It is 0 when there was no reload: no new commit, or a new commit that changes no engine file. It is null when the
-start record does not have it.
+start record does not have it. The command also prints this for a card whose records went to the archive.
 `conveyor.sh history misses <card>` prints the `misses` field of each Claude step of one card: the requests that wrote
 the prompt to the cache again, by cause (`prefix`, `tool`, `wait`). Each cause has its count (`n`), the tokens written
 again (`tokens`) and their cost in dollars (`usd`). Steps of a card that `retry` gave back are included, and so is

@@ -463,11 +463,11 @@ the session ends. The gate then runs as usual.
 - Any other end of a command is an execution error. The card blocks with `lint: an execution error, so nothing
   landed:`, the command and the first line of its output. There is no fix session.
 
-The landing gate runs the same commands each time the card is about to land: after the check that the files of a
-merge onto main still parse, and before the product checks and tests. A merge onto main can bring a finding that the
-gate before the review did not see. A pass, a missing tool and an execution error act as above.
-When the gate passed and the card is then fitted onto a newer main, the gate does not run the commands again if all
-of these are true:
+The landing gate checks the card each time it is about to land: after the check that the files of a merge onto main
+still parse, and before the product checks and tests. A merge onto main can bring a finding that the gate before the
+review did not see. A pass, a missing tool and an execution error act as above.
+When the gate before the review or an earlier landing gate passed, the landing gate does not run the commands again
+if all of these are true:
 
 - The card's change is the same change that passed.
 - Main changed none of the card's files that a lint command's `files` match. Main can change a card's file that no
@@ -729,6 +729,12 @@ The judge, when it is on (`conveyor.sh control judge on`), reads each review and
 its place. A declined finding causes no fix and no follow-up (`conveyor/README.md`, The judge). After a fix round,
 the judge also gets the findings that the round was told to fix. Each one comes with the reason that the judge gave
 when it accepted it, when the judge gave a reason that can be read for that finding; else it comes with no reason.
+
+A judge on Claude, OpenCode or Codex works as follows. While it gets its input, the card's step says "the judge's
+input is written (git)". A judge that makes no progress for the pack's `tunables.stuck` is stopped. It runs once more
+after `tunables.reviewPause`. When it stops a second time, the card is blocked with the reason "the judge stalled
+twice at review: no progress since" and the time. A judge on Antigravity says "the judge reads the findings" from the
+start, and these limits do not apply to it.
 
 The judge's cost is a step of its own. Each review that the judge reads leaves a `judge` step in the card's steps, right
 before the review, with the judge's model, effort, seconds and usage. A judge that fails leaves it with the result

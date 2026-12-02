@@ -196,7 +196,8 @@ olds() { if [ "$READ_OLD" = "$RETRIED" ] && [ -z "${DRYPICK:-}" ]; then stdb ask
 # prints them and then the live records (recs). Only the all-time totals (the snapshot's cost, tokens, metrics and
 # history: archrows(), lib/snapshot.sh) and the review lines of `conveyor.sh pitfalls` (pitfallgroups(),
 # lib/pitfalls.sh) read allrecs, never a step under the card records' lock; the section of past review findings
-# (willcheck(), lib/willcheck.sh) reads its window's months alone (archsince()): every other reader reads the live
+# (willcheck(), lib/willcheck.sh) and a card's excerpts and steps (exdetail(), lib/donewhen.sh) read the months they
+# need alone (archsince()): every other reader reads the live
 # records alone. Given a file of the archive files' keys (p_filekey) as the snapshot's copy took them,
 # under the lock an archive run writes them under (snapcopy(), lib/snapshot.sh), it prints those files to those sizes
 # only: a gzip member appended after the copy holds lines the copy holds too.

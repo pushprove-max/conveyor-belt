@@ -468,8 +468,8 @@
   }
   function rulesLint(el, r) {
     const h = S.ctx.h;
-    // Lint check: On (the default) runs the pack's lint commands on each card's change at its review and landing gates
-    // (lintgate(), conveyor/lib/lint.sh); Off runs none. The pack's commands (the snapshot's lintCommands) are listed
+    // Lint check: On (the default) runs the pack's lint commands on each card's change at its review gate and at its
+    // landing gate, where a pass that still stands is kept (lintgate(), lintstands(), conveyor/lib/lint.sh); Off runs none. The pack's commands (the snapshot's lintCommands) are listed
     // under it, read-only: the pack's lint field sets them. An engine whose record has no rules.lint is sent neither choice.
     const lintOn = r.lint !== false, lintKnown = typeof r.lint === 'boolean';
     const lnOn = choice('On', 'lint-on', 'Lint check: on', lintOn, () => { if (!lintOn) send('rules', ['lint=on'], null, ['rules', ['lint=off']]); });
@@ -486,7 +486,7 @@
         lintList.append(li);
       });
     } else if (lintCmds) lintList = h('span', 'board-from', 'the pack sets no lint command');
-    el.append(row('lint', 'Lint check', "the pack's lint commands run on each card's change before its review and its landing",
+    el.append(row('lint', 'Lint check', "the pack's lint commands run on each card's change before its review, and before its landing unless the last pass still stands",
       seg('Lint check', lnOn, lnOff), lintKnown ? offLine(lintOn, 'no lint command runs, and cards land with no lint check') : newer(lintKnown), lintList));
   }
   function rulesSplit(el, r) {

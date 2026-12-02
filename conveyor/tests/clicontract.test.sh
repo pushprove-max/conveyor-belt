@@ -160,10 +160,11 @@ t_cxjudgebox() {
   cread 'sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex" && echo "F1 DECLINE: no" > "$STUB/review.1" \
     && echo "echo x > wrote.txt; echo y > new.txt; git add new.txt" > "$STUB/review-cmd" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
     && echo built > "$w/built.txt" && git -C "$w" add built.txt && CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" CONVEYOR_BENCH_BOX=1 REVIEW_TIMEOUT=60 judgecall "$w" instructions findings > /dev/null \
-    && cat "$STUB/codex-args" && ls "$w" && git -C "$w" diff --cached --name-only | sed "s/^/staged: /" && jq -c "{judgelive: {model, effort}}" "$w.live"' || fail "the judge failed: $(cat "$T/$CASE/out")"
+    && cat "$STUB/codex-args" && ls "$w" && git -C "$w" diff --cached --name-only | sed "s/^/staged: /" && jq -c "{judgelive: {model, effort}}" <<<"$WATCHED"' || fail "the judge failed: $(cat "$T/$CASE/out")"
   grep -q -- '^exec --json --dangerously-bypass-approvals-and-sandbox ' "$T/$CASE/out" && ! grep -q -- ' -s ' "$T/$CASE/out" \
     || fail "the judge in a benchmark's container kept Codex's sandbox: $(cat "$T/$CASE/out")"
-  # Issue 1085: the judge's live record names the effort it runs at, which the Board shows beside its model.
+  # Issue 1085: the judge's live record names the effort it runs at, which the Board shows beside its model. The
+  # watch removes the record as the judge ends; its last one is WATCHED (watch(), lib/session.sh).
   grep -qx '{"judgelive":{"model":"x","effort":"low"}}' "$T/$CASE/out" || fail "the judge's live record lost its effort: $(cat "$T/$CASE/out")"
   ! grep -q '^wrote.txt$' "$T/$CASE/out" || fail "the unsandboxed judge's write was left in the worktree: $(cat "$T/$CASE/out")"
   ! grep -q 'new.txt$' "$T/$CASE/out" || fail "the file the unsandboxed judge staged was left in the index or the worktree: $(cat "$T/$CASE/out")"

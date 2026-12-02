@@ -98,3 +98,21 @@ t_fupretry() {
   [[ $(cat "$T/$CASE/run.out") =~ ^c[0-9T]+-.*-0\ 0\ false$ ]] && [ "$(cut -d' ' -f1 "$T/$CASE/run.out")" != "$c" ] \
     || fail "after retry $c --fresh, with #8 and #9 closed, testpick did not take the follow-up as a new card: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#2563): parentlines() works its answer out in one jq run, not about five for each parent, and could
+# drop or change a parent's answer or stderr line on the way: four parents, #7 open with "Depends on: #8", #10 closed
+# with its body from the GraphQL answer, #11 closed with a line that is not a list of #N, #12 that the answer lacks.
+t_fupparentlines() {
+  setup "[$(issue 7 2026-01-01 | jq -c '.body = "Fix it.\n\nDepends on: #8"'), $(issue 8 2026-01-02)]"
+  printf 'Fix.\n\nDepends on: #8, #9' > "$STUB/body.10"; printf 'Fix.\n\nDepends on: # 8 9' > "$STUB/body.11"; : > "$STUB/body-fail.12"
+  local rec open want
+  rec=$(jq -cn '[7, 10, 11, 12] | map({id: "e\(.)", label: "Review follow-up of #\(.)", parent: .})')
+  open=$(jq -c . "$STUB/issues.json")
+  fx_in "parentlines '$rec' '$open' '' 2> '$T/$CASE/err'"
+  want='{"7":"Depends on: #8","10":"Depends on: #8, #9","11":null,"12":null}'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$want" ] \
+    || fail "parentlines given the follow-ups $rec and open issues $open did not print $want (rc $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/err")" = 'conveyor: #11 has the line "Depends on: # 8 9", not a list of issues in the form #N; its review follow-ups wait
+conveyor: the Depends on: lines of #12 could not be read; its review follow-ups wait' ] \
+    || fail "parentlines given the follow-ups $rec and open issues $open did not say on stderr #11's bad line and #12 unread, in that order: $(cat "$T/$CASE/err")"
+}

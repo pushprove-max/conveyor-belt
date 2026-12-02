@@ -95,8 +95,8 @@ relskipnotes() {
 fakeended() { local st; st=$(ps -o stat= -p "$FAKE" 2>/dev/null); [ -z "$st" ] || [[ $st == Z* ]]; }
 # Bugs (issue 2070): `release-run skip <version> --by <who>` leaves the release-prep of that version running, so its
 # suite holds the release lock and the release is refused; or it runs the suite all the same; or the release goes out
-# without saying who released it with no suite: the GitHub release's body and the record name them (the Foreman's
-# status: status-relskip.test.sh).
+# without saying who released it with no suite: the record names them (the Foreman's status: status-relskip.test.sh),
+# and the GitHub release's body is the notes alone.
 t_relskip() {
   local O RUN out FAKE
   relskipnotes 9.9.9; fakerun '.version = "9.9.9"'
@@ -108,12 +108,9 @@ t_relskip() {
     || fail "release-run skip 9.9.9 --by owner did not tag and release v9.9.9: $out"
   jq -e --arg o "$O" '.state == "released" and .skipped.by == "owner" and (.skipped.at | fromdate | type == "number") and .sha == $o' "$RUN" > /dev/null \
     || fail "the record of release-run skip 9.9.9 --by owner does not keep skipped {by, at}: $(cat "$RUN")"
-  [ "$(cat "$STUB/body")" = "$(cat "$R/docs/releases/9.9.9.md")
-
-## Released without the test suite
-
-9.9.9 was released without the test suite by owner at $(jq -r .skipped.at "$RUN")." ] \
-    || fail "the GitHub release's body of release-run skip 9.9.9 --by owner is not the notes with the Released without the test suite section: $(cat "$STUB/body" 2>&1)"
+  # Bug (issue 2578): the body had a public "Released without the test suite" section after the owner's notes.
+  [ "$(cat "$STUB/body")" = "$(cat "$R/docs/releases/9.9.9.md")" ] \
+    || fail "the GitHub release's body of release-run skip 9.9.9 --by owner is not the notes alone: $(cat "$STUB/body" 2>&1)"
 }
 # #2148 (D2). Bug: release-run skip released the notes on main, though the owner saved an edit of them in the state
 # folder. The edit goes into the release commit as docs/releases/9.9.9.md, over main's, and is the GitHub release's body.
@@ -143,19 +140,14 @@ t_relskipnonotes() {
   [ "$(git -C "$T/$CASE/origin" tag -l)" = v1.0.0 ] && [ "$(git -C "$R" tag -l)" = v1.0.0 ] && ! grep -q '^release' "$STUB/gh-calls" 2>/dev/null \
     || fail "a refused release-run skip tagged or released: origin $(git -C "$T/$CASE/origin" tag -l), checkout $(git -C "$R" tag -l), $(cat "$STUB/gh-calls" 2>&1)"
 }
-# Bugs (issue 2070): release-run skip publishes --by in the GitHub release's body with no privacy check before the tag;
-# or, after release-prep failed on an older commit, the record of the skip keeps that suite's failed cases, which the
-# Foreman's status shows against the commit released.
+# Bug (issue 2070): after release-prep failed on an older commit, the record of the skip keeps that suite's failed
+# cases, which the Foreman's status shows against the commit released.
 t_relskipstale() {
-  local O RUN out old hp=/ho"me/someone" # put together here, so this file holds no home path itself
+  local O RUN out old
   relskipnotes 9.9.9; old=$(git -C "$R" rev-parse HEAD~1) RUN=$T/$CASE/cards/release/run.json
   mkdir -p "${RUN%/*}" && jq -n --arg s "$old" '{kind: "release", step: "release-prep", version: "9.9.9", since: "2026-01-01T00:00:00Z", ended: "2026-01-01T00:10:00Z",
     state: "failed", suiteResult: "failed", sha: $s, mode: "parallel", done: 2, failed: 1, cases: ["breaks"], files: {failed: ["a.test"]}, reasons: ["the suite failed"]}' > "$RUN" \
     || fail "the fixture could not be made"
-  out=$(loop release-run skip 9.9.9 --by "$hp" 2>&1); [ $? = 1 ] && grep -qF 'refused, nothing tagged or released: release-run skip: the privacy check finds something in --by' <<<"$out" \
-    && ! grep -qF "$hp" <<<"$out" || fail "release-run skip 9.9.9 with a home path in --by ($hp) was not refused by the privacy check: $out"
-  [ -z "$(git -C "$T/$CASE/origin" tag -l v9.9.9)" ] && [ -z "$(git -C "$R" tag -l v9.9.9)" ] && ! grep -q '^release' "$STUB/gh-calls" 2>/dev/null \
-    || fail "release-run skip 9.9.9 with a home path in --by tagged or released: $out"
   out=$(loop release-run skip 9.9.9 --by owner 2>&1) || fail "release-run skip 9.9.9 --by owner was refused: $out"
   jq -e --arg o "$O" '.state == "released" and .sha == $o and .skipped.by == "owner" and .cases == [] and .failed == 0 and .done == 0 and .red == null
     and .mode == null and .files == null and .suiteResult == null' "$RUN" > /dev/null \

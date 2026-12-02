@@ -99,6 +99,35 @@ t_needsdecideanswer() {
     || fail "$ND7's second decision was not put to the owner: $(ndrows "$ND7") $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a card asked before askread() took options of ASKOMAX characters at most, still waiting with an option
+# of 498 to 500 characters (the old limit), got no ledger decision on any pass: its number made that option over the
+# ledger's 500 (review of #2541). Such an option, 498 or 500 characters, goes to the ledger whole and with no number,
+# the others numbered, and its answer gives the card that option. One that then reads as another option's numbered
+# form leaves every option unnumbered. A card whose two such options are the same gets no decision whose answer could
+# name either, and the pass says why.
+t_needsdecideold() {
+  local dec=$SRC/../.claude/scripts/decision.sh x c1=c20261201T090000-main-5 c2=c20261201T090500-main-6 c3=c20261201T091000-main-7
+  setup '[]'; export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl; mkdir -p "$ST"
+  x=$(printf 'x%.0s' $(seq 497))
+  ndcard "$c1" 5 2026-12-01T09:00:00Z 'Old long?' "${x}500" "${x}9" 'short (Recommended)'
+  ndcard "$c2" 6 2026-12-01T09:05:00Z 'Old twins?' "${x}500" "${x}500"
+  # c3: its first option (498 characters) reads as its second numbered, "2. " and the same 495 characters (review of
+  # this card: the decision was refused, its first option then numbered to 501 characters).
+  ndcard "$c3" 7 2026-12-01T09:10:00Z 'Old collide?' "2. ${x:2}" "${x:2}"
+  nask
+  jq -e --arg a "${x}500" --arg b "${x}9" 'length == 1 and (.[0] | .proposedDefault == "3. short" and .options == [$a, $b, "3. short"])' <<<"$(ndrows "$c1")" > /dev/null \
+    || fail "$c1, with options of 500 and 498 characters, has not one decision with them whole: $(ndrows "$c1") $(cat "$T/$CASE/run.out")"
+  [ "$(ndrows "$c2")" = '[]' ] && grep -q "decision ask-$c2 could not be put to the owner" "$T/$CASE/run.out" \
+    || fail "$c2, whose two options are the same, got a decision whose answer names either, or no word of why: $(ndrows "$c2") $(cat "$T/$CASE/run.out")"
+  jq -e --arg a "2. ${x:2}" --arg b "${x:2}" 'length == 1 and (.[0].options == [$a, $b])' <<<"$(ndrows "$c3")" > /dev/null \
+    || fail "$c3, whose 498-character option reads as its second numbered, has not one decision with both whole and apart: $(ndrows "$c3") $(cat "$T/$CASE/run.out")"
+  bash "$dec" answer "ask-$c1" "${x}9" --by owner > /dev/null && bash "$dec" answer "ask-$c3" "${x:2}" --by owner > /dev/null \
+    || fail "the answers to ask-$c1 and ask-$c3 were not recorded"
+  nask
+  [ "$(cat "$T/$CASE/cards/$c1.decided" 2>&1)" = 2 ] && [ "$(cat "$T/$CASE/cards/$c3.decided" 2>&1)" = 2 ] \
+    || fail "the ledger's answers of $c1's 498-character option and $c3's second option did not give each its option 2: $(cat "$T/$CASE/cards/$c1.decided" "$T/$CASE/cards/$c3.decided" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: with auto on and no Foreman, a card that asked the owner a decision waited for good, or auto picked an
 # answer for it that the owner must give. One run of the loop's job (needsjob(), whose needsauto() runs `auto decide`)
 # decides ND7, whose option 2 is recommended: logged under "## Decisions", answered in the ledger, and sent to the card

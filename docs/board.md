@@ -996,7 +996,7 @@ the test files linked to the landings, and **All files** runs every test file of
 ([Which tests a card runs](configuration.md#which-tests-a-card-runs)).
 
 **Lint check** is a switch per project, On by default. On, the pack's lint commands run on each card's change before
-its review and before its landing. Off, no lint command runs, and the tab says "off: no lint command runs, and cards
+its review, and before its landing unless the last pass still stands ([Lint](cards.md#lint)). Off, no lint command runs, and the tab says "off: no lint command runs, and cards
 land with no lint check". Under the switch, the tab lists the pack's lint commands, each with the files it reads. You
 cannot change them here: they are set in the `lint` field of `.conveyor/project.json` ([Lint](configuration.md#lint)).
 

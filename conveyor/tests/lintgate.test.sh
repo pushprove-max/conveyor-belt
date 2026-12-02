@@ -203,6 +203,38 @@ t_lintgatetriggerfile() {
   grep -qx 'stands=1' "$T/$CASE/run.out" \
     || fail "the lint pass of a card that changed the trigger .lintrc stood on a main that added new.txt, a file the command reads (3: no pass kept, 4: no refit): rc $RC, $(cat "$T/$CASE/run.out")"
 }
+# Card c7 changes line 1 of b.txt (main holds b.txt and the trigger .lintrc) and passes lintgate() at the review gate;
+# then <between> runs in fx_in's shell (`refit <file>`: main commits a line to <file>, the change is fitted onto it as
+# settle() does) and the landing gate runs.
+reviewland() { # <between>
+  gatesetup '[]'
+  tune '.lint.commands[0].triggers = [".lintrc"]'
+  fx_wt 'sed -i "1s/.*/card/" b.txt' b.txt "$(seq 10)" .lintrc old
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'refit() { echo main >> "$R/$1" && git -C "$R" commit -qam "main moves" && git -C "$FXWT" diff --cached --binary > "$FXWT.p" \
+      && git -C "$FXWT" reset -q --hard main && git -C "$FXWT" apply --index "$FXWT.p" || exit 3; }
+    lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc1=$?"
+    '"$1"'
+    lintgate c7 7 "$FXWT" "{}" prompt br land; echo "rc2=$?"'
+  [ "$(grep '^rc' "$T/$CASE/run.out" | paste -sd' ')" = 'rc1=0 rc2=0' ] || fail "the gates did not pass with '$1' (3: no refit): rc $RC, $(cat "$T/$CASE/run.out")"
+}
+# Bug (#2568): only the landing gate kept its pass, so a card that passed lint at the review gate and review unchanged
+# ran its whole lint again at the landing gate on the same tree. The landing gate runs no command and writes no lint line.
+t_lintgatereviewstands() {
+  reviewland ':'
+  [ "$(grep -c '^run ' "$STUB/lint-args")" = 1 ] && [ "$(st 'select(.step == "lint") | .lint.gate' | paste -sd,)" = review ] \
+    && grep -q 'so that pass stands' "$T/$CASE/run.out" || fail "the landing gate ran lint again on the tree the review gate passed: $(cat "$STUB/lint-args"); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: the review gate's pass stood at the landing gate after <between> changed what lint reads (the staged
+# change, main's b.txt, the trigger .lintrc), so the card landed with a tree lint never checked. Lint runs again there.
+reviewlandagain() { # <between>
+  reviewland "$1"
+  [ "$(grep -c '^run ' "$STUB/lint-args")" = 2 ] && [ "$(st 'select(.step == "lint") | .lint.gate' | paste -sd,)" = review,land ] \
+    && ! grep -q 'so that pass stands' "$T/$CASE/run.out" || fail "the review gate's pass stood at the landing gate after '$1': $(cat "$STUB/lint-args"); $(cat "$T/$CASE/run.out")"
+}
+t_lintgatereviewstaged() { reviewlandagain 'echo staged >> "$FXWT/b.txt" && git -C "$FXWT" add -A'; }
+t_lintgatereviewmain() { reviewlandagain 'refit b.txt'; }
+t_lintgatereviewtrigger() { reviewlandagain 'refit .lintrc'; }
 # Bug: with the command's files and triggers in one pathspec, an :(exclude) of its files (the linter's own script, as
 # this repository's pack has) hid that trigger, so the pass of a card that changed another trigger stood on a main that
 # changed the linter. Fitted onto that main, the pass does not stand.
@@ -497,13 +529,13 @@ t_lintgatemerge() {
   landgate "sed -i '/BAD/d' a.txt" $'[P2] a.txt:1 a nit\nUSER-VISIBLE: no\nVERDICT: NO-GO'
   # loop: the merge onto main between the card's tests and its landing comes only from a whole card run
   loop run > /dev/null || fail "run exited non-zero"
-  [ "$(gatesteps)" = 'lint review lint test lint fix review lint test landed' ] && [ "$(did)" = 'build lintfix' ] \
+  [ "$(gatesteps)" = 'lint review test lint fix review lint test landed' ] && [ "$(did)" = 'build lintfix' ] \
     || fail "the merge's finding did not get one fix before any test and then a review: $(gatesteps); $(did)"
   [ "$(st 'select(.step == "fix") | .reason')" = 'lint: 1 finding(s) of the change on main as it is now' ] \
     || fail "the fix line does not say it fixed lint findings: $(st 'select(.step == "fix")')"
   # Bug: the lint lines did not say which gate wrote them, so the Board and /units named the landing gate's fix
   # "Build · lint fix" (the review gate's name) or the review gate's "Fix N: lint findings" (track.jq).
-  [ "$(st 'select(.step == "lint") | .lint.gate' | paste -sd' ')" = 'review land land land' ] \
+  [ "$(st 'select(.step == "lint") | .lint.gate' | paste -sd' ')" = 'review land land' ] \
     || fail "the lint lines do not name the review gate, then the landing gate: $(st 'select(.step == "lint") | .lint.gate' | paste -sd' ')"
   [ "$(st 'select(.step == "landed") | .followups | length')" = 1 ] && [ -e "$R/gone.txt" ] && ! grep -q BAD "$R/a.txt" \
     || fail "the review after the lint fix was no last review, or the fixed change did not land: $(st 'select(.step == "landed")'); a.txt: $(cat "$R/a.txt")"
@@ -515,7 +547,7 @@ t_lintgatemergeleft() {
   landgate 'echo "still BAD" >> a.txt' "$GO"
   # loop: the merge onto main between the card's tests and its landing comes only from a whole card run
   loop run > /dev/null || fail "run exited non-zero"
-  [ "$(gatesteps)" = 'lint review lint test lint fix review lint blocked' ] && [ "$(did)" = 'build lintfix' ] \
+  [ "$(gatesteps)" = 'lint review test lint fix review lint blocked' ] && [ "$(did)" = 'build lintfix' ] \
     || fail "the finding left did not block at the next landing gate: $(gatesteps); $(did)"
   [ "$(st 'select(.step == "blocked") | .reason' | head -n 1)" = 'lint: 2 findings left after its fix session; nothing landed' ] \
     && [ -z "$(st 'select(.step == "landed")')" ] && ! grep -q BAD "$R/a.txt" \

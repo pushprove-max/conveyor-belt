@@ -64,7 +64,8 @@
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
   the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
   free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
-  After the turn starts a card with no GitHub issue, the check runs again only when the next card to start is an issue.
+  After the turn starts a card with no GitHub issue, or the last issue that the check looked at, the turn continues
+  with the free slots. The check runs again only when the next card to start is an issue.
   If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
   #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an
@@ -509,7 +510,8 @@ Reading the belt:
   and each Evidence line of a report compared at the commit of the run and on main now. `history excerpts <card id>`
   prints the lines that the review findings of that card cite, and the start of each of its steps with `reloadSec`:
   the seconds that the card used to reload new Conveyor code there, also when it kept its old code. It is 0 when there
-  was no reload, and null on a start record that does not have it. `history misses <card id>`
+  was no reload, and null on a start record that does not have it. It also prints this for a card whose records went
+  to the archive. `history misses <card id>`
   prints the `misses` field of each step of that card ([Cards](cards.md)), a step that failed and blocked the card
   too: each cause (`prefix`, `tool`, `wait`) with its count, its tokens and its cost in dollars (`usd`). With no card
   id, it prints the sum for each cause over the steps of the last 7 days, and the number of cards. The cost uses the

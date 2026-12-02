@@ -586,7 +586,7 @@ lintbrief() { # [<worktree>]
     else "`\(.run)`" end), on \(.value.files | map("`\(.)`") | join(", "))"' <<<"$l"
 }
 # The lint pass that stands (issue 1148: a card re-fitted onto main four times ran its lint each time, 2 to 3 minutes,
-# while main changed none of its files). <worktree>.linted holds the change the landing gate's lint passed on (its
+# while main changed none of its files). <worktree>.linted holds the change the lint of either gate passed on (its
 # cardpatch()), the commit it ran from and the hash of the pack's lint field it ran (lintpassed()). True (lintstands())
 # for the same change and lint field on a commit where main changed none of the change's files that a command's `files`
 # match (both sides of a rename; a file of the change that no command reads may change: issue 1911, a card whose pages
@@ -629,8 +629,8 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # as above, with no run after it: 2, and card() takes the card round to a review, a last review, and back to this gate.
 # There a finding blocks the card while its change is the one that fix left (lfix, card()'s local: its cardpatch()),
 # nothing landing; a change that another session changed since gets one new fix session.
-# A pass of the landing gate stands at its next runs while lintstands() holds (a re-fit onto a main that changed none
-# of the card's files): no command runs and no lint line is written, the card's last lint line being its result.
+# A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
+# main that changed none of the card's files): no command runs and no lint line is written, the last lint line the result.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]
   local c=$1 n=$2 wt=$3 land=${7:-} l base o rc k t p=''
   lintrule || return 0
@@ -642,7 +642,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
   lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc "${land:-review}"
   [ $rc != 2 ] || { rm -f "$o"; block "$c" "$n" "$wt" "lint: an execution error, so nothing landed: $LINT_WHY"; return 1; }
-  [ $rc = 1 ] || { rm -f "$o"; [ -z "$land" ] || lintpassed "$wt" "$base" "$l"; return 0; }
+  [ $rc = 1 ] || { rm -f "$o"; lintpassed "$wt" "$base" "$l"; return 0; }
   k=$(jq -s '[.[].reported[]] | length' "$o")
   t=$(jq -rs '[.[] | . as $c | .reported[] | "lint command \($c.n) (\($c.run)): \(.file):\(.line)\(if .column then ":\(.column)" else "" end): \(.text)"] | .[:50][]' "$o")
   if [ -n "$land" ]; then

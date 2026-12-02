@@ -412,10 +412,8 @@ pause. It writes the notes into the release commit as step 6 does, tags `v<versi
 also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
 
 It posts no `conveyor/release-suite` status, and the pack's `release.after` command does not run. The GitHub release
-has the notes, then a section "Released without the test suite", which names `<who>` and the time. The privacy check
-reads that section before anything is tagged. The record of the release (`release/run.json` in the cards folder)
-keeps `skipped`, with `<who>` and the time, and `foreman status` shows the release as "released without the test
-suite".
+has the notes only. The record of the release (`release/run.json` in the cards folder) keeps `skipped`, with `<who>`
+and the time. `foreman status` and the Board's Release panel show the release as "released without the test suite".
 
 On the Board, the Release panel shows **Release without tests**. It acts on the version of the last release run while
 that run is not released. Otherwise it acts on the version in the box. It does not show when that version is not
