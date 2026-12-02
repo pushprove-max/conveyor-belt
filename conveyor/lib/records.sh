@@ -62,12 +62,12 @@ lockstamp() { clockstamp "${LOCKAT:-}" '.lockSec = (($us / 1000 | round) / 1000)
 # The review step's clock, in microseconds (REVIEWAT): began() (lib/card.sh) starts it as the review step begins.
 reviewclock() { REVIEWAT=${EPOCHREALTIME//[!0-9]/}; }
 # <review line> with bookSec: the seconds since began() (lib/card.sh) started the review step (REVIEWAT) outside its
-# reviewer's calls (its sec, and its failed first attempt's, firstTry.spent.sec: reviewed(), lib/review.sh) and its
-# judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
+# reviewer's calls (its sec, which already holds a failed first attempt's firstTry.spent.sec: BOTHTRIES in reviewed(),
+# lib/review.sh, so that is not taken off again) and its judge's call (judge.sec: judgecall()), to the millisecond and never below 0 (sec counts whole seconds): the review
 # line that reviewlines() (lib/card.sh) and nochange() (lib/followups.sh) write, which `conveyor.sh history reviews` gives. With no review clock, a clock that is not a
 # number or one later than now, or a line that is not one JSON object, <review line> as it is.
 bookstamp() { # <review line>
-  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.firstTry | objects | .spent | objects | .sec), (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
+  clockstamp "${REVIEWAT:-}" '.bookSec = ([$us / 1e6 - ([.sec, (.judge | objects | .sec)] | map(numbers) | add // 0), 0] | max | . * 1000 | round / 1000)' "$1"
 }
 # <line> with what <jq program> sets from $us, the microseconds since <clock> (an EPOCHREALTIME without its point):
 # lockstamp() and bookstamp(). With an empty clock, one that is not a number or one later than now, or a line that is
