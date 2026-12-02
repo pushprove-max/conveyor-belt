@@ -238,10 +238,12 @@ whole() {
 # the card's line before it, which for a step with a start line is the time the step ran).
 # A second argument names a file of card states (rows.jq: what a card's row needs of the lines it read; snaprows(),
 # lib/snapshot.sh, keeps them): the first file then holds the lines past the ones each state read, and the answer is
-# [row, state] of each card that file names.
+# [row, state] of each card that file names. The rows are the view rows of pylib.views (pyview(), lib/records.sh), which
+# makes them as rows.jq does; the states file is named by its absolute path, as the daemon has not this folder.
 rows() { # [records file: the retried file's lines are card records too] [file of card states]
   local states=${2:-}
-  jq -cs --argjson max "$MAX_REVIEWS" --arg nodeps "$NODEPS" --arg yes "$YES" --arg lintyes "$LINTYES" --arg shut "$SHUT" --arg ownshut "$OWNSHUT" --arg engshut "$ENGSHUT" ${states:+--slurpfile states "$states"} -f "$CODE/jq/rows.jq" "${1:-$READ}"
+  [ -z "$states" ] || [[ $states == /* ]] || states=$PWD/$states
+  pyview rows "$MAX_REVIEWS" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
 }
 cards() {
   local out models url n t titles='{}'
@@ -461,6 +463,8 @@ SPLITM=$(<"$CODE/jq/metrics.jq")$'\n''def splitm($all): [$all | group_by(.card)[
 # were most of the bytes it read. A test line's times only as whether they are an object (untimed). The pick order
 # (upnext.jq) reads whether a start line holds a plan of a split, and a split line's time, resumed, filed, whether its
 # slices are cards and the slices' dependsOn: without them the Board listed a slice of a plan not recorded as ready, which the pick does not take.
+# linesum() runs it as the view health of pylib.views (pyview(), lib/records.sh), which makes the same lines; this jq
+# is that view's bash form, which CONVEYOR_PY_VERIFY=1 holds it against.
 HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, followups} + if .step == "worktree" then {pid, started}
     elif .step == "blocked" then {reason, retriedAt, retriedBy} elif .step == "landed" then {sha} elif .step == "push" then {sha, reason, kind, check, log} elif .step == "pushed" then {pr, flaky}
     elif .step == "picked" then {mainRed, testFile, noIssue} elif .step == "review" then {accepted: (.judge.accepted | if type == "array" then length else null end)} elif .step == "start" and .replaces then {replaces} elif .step == "start" and .plan != null then {plan: true} elif .step == "split" then {split: (.split | objects | {resumed, filed, cards: (.cards != null), slices: [.slices[]? | {dependsOn}]})} elif .step == "lint" then {skipped: any(.lint.commands[]?; .result | strings | startswith("skipped"))} elif .step == "test" then {refused, reused, ended, selected, times: (if (.times | type) == "object" then {} else null end)}

@@ -245,8 +245,10 @@ linesum() { # <records file> <kept> <to> <filter>
       && cat > "$3" && n=$o; } 2>/dev/null < "$2"
   [ "$n" -gt 0 ] || : > "$3" || return 1
   [ "$n" -lt "$size" ] || return 0
-  # Only the bytes cksum summed: a line appended since is read at the next call.
-  tail -c +$((n + 1)) "$1" | head -c $((size - n)) | jq -cR "$4" >> "$3" || return 1
+  # Only the bytes cksum summed: a line appended since is read at the next call (head stops tail early then, so tail
+  # is no part of the pipe pipefail reads). Health's filter (HEALTHLINE, lib/views.sh) is the view health of
+  # pylib.views (pyview()).
+  head -c $((size - n)) < <(tail -c +$((n + 1)) "$1") | if [ "$4" = "${HEALTHLINE:-}" ]; then pyview health; else jq -cR "$4"; fi >> "$3" || return 1
   { printf '%s %s %s\n' "$size" "$cs" "$k" && cat "$3"; } > "$2.$$" 2>/dev/null && mv -f "$2.$$" "$2" || rm -f "$2.$$"
 }
 # A card's line written that is not a start line holds the waits noted for it (line()): the notes go, so no later line
@@ -452,14 +454,46 @@ stepsusd() {
 SPENTSTEPS='[.[] | objects | .time as $t
   | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
+# The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
+# card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the
+# line and the field named on stderr; a field or step only a newer engine knows passes. With CONVEYOR_STDB_SOCK set
+# and CONVEYOR_STDB_DIRECT not, the daemon on that socket answers (its module views, as stdb() asks it), but for the
+# view day: the daemon has not the caller's TZ. With CONVEYOR_PY_VERIFY=1, each view is also run in its bash form
+# (viewjq()), and an answer that is not the same bytes is named on stderr, with both answers, and fails with 3.
+pyview() { # <view> [<arg>...]
+  local in py sh rc run=(python3 -S -c "$PYMOD" pylib.views)
+  [ -d "${CODE:-}" ] || CODE=$HERE
+  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
+  [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] || { PYTHONPATH="$CODE" "${run[@]}" "$@"; return; }
+  in=$(cat; echo .); in=${in%.}
+  py=$(printf '%s' "$in" | PYTHONPATH="$CODE" "${run[@]}" "$@" && echo .); rc=$?
+  sh=$(printf '%s' "$in" | viewjq "$@" 2>/dev/null && echo .) || sh=''
+  printf '%s' "${py%.}"
+  [ "$py" = "$sh" ] || { printf 'conveyor: CONVEYOR_PY_VERIFY: the view %s of pylib.views is not its bash form'"'"'s\npylib.views: %s\nbash: %s\n' "$*" "${py:-(failed)}" "${sh:-(failed)}" >&2; return 3; }
+  return "$rc"
+}
+# The bash form of each view of pylib.views (pyview()), which CONVEYOR_PY_VERIFY=1 holds its answer against.
+viewjq() { # <view> [<arg>...]
+  case $1 in
+    steps) jq -cs "$SPENTSTEPS" ;;
+    rows) jq -cs --argjson max "$2" --arg nodeps "$3" --arg yes "$4" --arg lintyes "$5" --arg shut "$6" --arg ownshut "$7" --arg engshut "$8" \
+      ${9:+--slurpfile} ${9:+states} ${9:+"$9"} -f "$CODE/jq/rows.jq" ;;
+    health) jq -cR "$HEALTHLINE" ;;
+    issue) jq -cs --arg repo "$2" "map(objects | select(.repo == \$repo)) | $SPENTSTEPS" ;;
+    day) CONVEYOR_NOW=$3 jq -cRn --arg repo "$2" '[inputs | fromjson? | objects | select(.repo == $repo)] | '"$SPENTSTEPS"'
+      | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime | strftime("%Y-%m-%d")) as $d
+      | map(select((.time | strings | fromdate? | localtime | strftime("%Y-%m-%d")) == $d))' ;;
+    *) return 2 ;;
+  esac
+}
 cardsteps() { # <card>: the card's steps spent() counts, one JSON array (with SPENTMORE); fails when its lines could not be read
-  local c; c=$(stdb ask card "$1" 2>/dev/null) && jq -cs "$SPENTSTEPS" <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null
+  local c; c=$(stdb ask card "$1" 2>/dev/null) && pyview steps <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}"
 }
 spent() { # <card> <issue>
   local c i='' l
   c=$(cardsteps "$1") && c=$(stepsusd <<<"$c") || c=null
   if [[ ${2:-0} =~ ^[1-9][0-9]*$ ]]; then
-    l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(jq -cs --arg repo "$REPO" "map(objects | select(.repo == \$repo)) | $SPENTSTEPS" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null | stepsusd)
+    l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(pyview issue "$REPO" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" | stepsusd)
   fi
   jq -cn --argjson c "$c" --argjson i "${i:-null}" 'def cent: if . == null then null else (. * 100 | round) / 100 end; {card: ($c | cent), issue: ($i | cent)}'
 }
@@ -522,9 +556,7 @@ usdstop() { # <worktree>
 dayspent() {
   local l w
   l=$({ recs && echo && olds; } 2>/dev/null) || return 1
-  w=$(jq -cRn --arg repo "$REPO" '[inputs | fromjson? | objects | select(.repo == $repo)] | '"$SPENTSTEPS"'
-    | ((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | localtime | strftime("%Y-%m-%d")) as $d
-    | map(select((.time | strings | fromdate? | localtime | strftime("%Y-%m-%d")) == $d))' <<<"$l" 2>/dev/null | stepswork) || return 1
+  w=$(pyview day "$REPO" "${CONVEYOR_NOW:-}" <<<"$l" | stepswork) || return 1
   jq -ce '{usd: ((.usd // 0 | numbers) + 0),unpriced: (.unpriced | numbers)}' <<<"$w" 2>/dev/null
 }
 # The daily dollar limit, the rule dayusd of the control record (whole dollars, 0 for off): with it on and today's

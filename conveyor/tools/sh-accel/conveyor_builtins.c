@@ -3,9 +3,9 @@
 //   subreaper                         makes this shell the child subreaper of all it starts (prctl), in-process: no
 //                                     python3 start for each one.
 //   stdb_rpc [-m <module>] <sock> <folder> [<arg>...]  asks the daemon on the Unix socket <sock> (its module <module>,
-//                                     else state), with no fork: it sends <folder>, each <arg> and this shell's stdin,
-//                                     writes what the daemon sends to stdout and stderr, and returns the daemon's exit
-//                                     code.
+//                                     else state), with no fork: it sends <module> (with -m alone), <folder>, each
+//                                     <arg> and this shell's stdin, writes what the daemon sends to stdout and stderr,
+//                                     and returns the daemon's exit code.
 //   jq [<options>] <filter> [<file>...]  runs jq in-process, through the libjq.so.1 that the system jq uses, opened with
 //                                     dlopen (no -dev headers). See "jq" below for what it runs itself and what it
 //                                     gives to the jq on PATH.
@@ -13,7 +13,7 @@
 //                                     the copy run as if the caller had started it. See "zygote" below.
 //
 // The stdb_rpc wire format, both ways: frames of one type byte, a 4-byte big-endian payload length, then the payload.
-//   client to daemon: 'M' <module>, once, first, with -m alone; 'F' <folder>, once; 'A' <arg>, once for each arg, in order; 'D' with no payload, once,
+//   client to daemon: 'M' <module>, once, with -m alone, first; 'F' <folder>, once, first after it; 'A' <arg>, once for each arg, in order; 'D' with no payload, once,
 //                     at the end of the args (a daemon can start before stdin comes); 'I' <bytes of stdin>, any
 //                     number; 'E' with no payload, once, at the end of stdin.
 //   daemon to client: 'O' <bytes for stdout> and 'R' <bytes for stderr>, any number, in order; then 'X' with a 4-byte
@@ -260,7 +260,7 @@ nomem:
 
 static int stdb_rpc_builtin(WORD_LIST *list) {
   const char *module = NULL;
-  if (list && strcmp(list->word->word, "-m") == 0 && list->next) { module = list->next->word->word; list = list->next->next; }
+  if (list && list->next && strcmp(list->word->word, "-m") == 0) { module = list->next->word->word; list = list->next->next; }
   if (!list || !list->next) {
     fprintf(stderr, "stdb_rpc: usage: stdb_rpc [-m <module>] <sock> <folder> [<arg>...]\n");
     return EX_USAGE;
@@ -286,8 +286,8 @@ nomem:
 }
 
 static char *const stdb_rpc_doc[] = {
-  "Ask the daemon on the Unix socket SOCK (its module MODULE, with -m), sending FOLDER, each ARG and stdin, and return",
-  "its exit code.",
+  "Ask the daemon on the Unix socket SOCK (its module MODULE, with -m), sending MODULE (with -m), FOLDER, each ARG and",
+  "stdin, and return its exit code.",
   (char *)NULL
 };
 

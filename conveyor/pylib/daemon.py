@@ -14,7 +14,8 @@ module checks with mine()) must be absolute, and not under /dev or /proc: it has
 files.
 
 Modules (MODULES): state, the state database (pylib/state.py: see its usage); control, the control record's core
-actions (pylib/control/: see its usage), which reads no stdin. A module is added with one call of
+actions (pylib/control/: see its usage), which reads no stdin; views, the views of the card records
+(pylib/views.py: see its usage; stdb_rpc -m views). A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
 call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
 """
@@ -227,6 +228,16 @@ def controlrun(folder, args):
 
 
 register("control", controlrun)
+
+
+def viewsrun(folder, args):
+    """The views module (pylib/views.py) on the call's stdin: it reads no folder."""
+    from . import views
+    return views.run(args, stdin())
+
+
+# Each view reads the card lines on its stdin.
+register("views", viewsrun, lambda args: True)
 
 
 if __name__ == "__main__":

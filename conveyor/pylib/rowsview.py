@@ -1,0 +1,548 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The view rows of pylib/views.py: every card of the card lines as one row, as jq/rows.jq makes it (rows(),
+lib/views.sh; that file's comments say what each field of a row is). A card's lines, push lines left out, are folded
+one by one into the card's state (fold()), and the state then made a row (row()). Given the states kept of some cards
+(snaprows(), lib/snapshot.sh), the lines are the ones past each state, and the answer is [row, state] of each card.
+
+Each value is read as jq reads it (the helpers below): a field of null is null, of another value that is no object is
+an error (JqError), which fails the view where jq fails rows(); a number jq computes is a float (views.py writes it as
+jq does), and one it only passes on is kept as it was read.
+"""
+import functools
+import json
+import re
+
+from .cardruns import epoch, isnum
+
+MARKS = ("start", "filed", "pushed", "issue")
+SESSIONS = ("seats", "build", "review", "test", "fix", "rebase")
+ENDS = ("landed", "closed", "blocked", "pushed")
+NOTL = ("landed", "closed", "blocked", "judge")
+FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind")
+ENDLINE = ("step", "result", "sha", "reason", "retriedWhy", "tail", "kept", "time", "retriedAt", "followups", "rollout",
+           "diff", "paths", "batch", "limit", "waitsOn")
+STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
+KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
+OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS): ", re.MULTILINE)
+NOFINDING = re.compile(r"^(NEW CARD|UNPROVEN|DECLINED):|^\s*$")
+KEPT = re.compile(r"kept patch of card (?P<c>c[A-Za-z0-9-]+)")
+
+
+class JqError(ValueError):
+    """A value jq stops on: rows.jq fails there, and so does the view."""
+
+
+def jtype(v):
+    if v is None:
+        return "null"
+    if isinstance(v, bool):
+        return "boolean"
+    return {int: "number", float: "number", str: "string", list: "array", dict: "object"}.get(type(v), "number")
+
+
+def g(v, *ks):
+    """jq's .k1.k2...: null of null, an error of a value that is no object."""
+    for k in ks:
+        if v is None:
+            return None
+        if not isinstance(v, dict):
+            raise JqError(f'cannot index {jtype(v)} with "{k}"')
+        v = v.get(k)
+    return v
+
+
+def opt(v, k):
+    """jq's .k? : nothing (None) of a value that is no object."""
+    return v.get(k) if isinstance(v, dict) else None
+
+
+def truth(v):
+    return v is not None and v is not False
+
+
+def alt(a, b):
+    """jq's a // b."""
+    return a if truth(a) else b
+
+
+def each(v, optional=False):
+    """jq's .[] (with optional, .[]?): the items of an array, the values of an object."""
+    if isinstance(v, list):
+        return v
+    if isinstance(v, dict):
+        return list(v.values())
+    if optional:
+        return []
+    raise JqError(f"cannot iterate over {jtype(v)}")
+
+
+def rank(v):
+    if v is None or isinstance(v, bool):
+        return 0 if v is None else 1 + v
+    return 3 if isnum(v) else {str: 4, list: 5}.get(type(v), 6)
+
+
+def jcmp(a, b):
+    """jq's order of two values: -1, 0 or 1."""
+    ra, rb = rank(a), rank(b)
+    if ra != rb or ra < 3:
+        return (ra > rb) - (ra < rb)
+    if ra == 6:
+        ka, kb = sorted(a), sorted(b)
+        return jcmp(ka, kb) or jcmp([a[k] for k in ka], [b[k] for k in kb])
+    if ra == 5:
+        return next((c for c in map(jcmp, a, b) if c), (len(a) > len(b)) - (len(a) < len(b)))
+    return (a > b) - (a < b)
+
+
+def jlen(v):
+    """jq's length."""
+    if isnum(v):
+        return abs(v)
+    if v is None:
+        return 0
+    if isinstance(v, bool):
+        raise JqError(f"boolean ({json.dumps(v)}) has no length")
+    return len(v)
+
+
+def jadd(a, b):
+    """jq's a + b: null adds nothing; two numbers give the number jq computes (a float, but for a small whole one)."""
+    if a is None or b is None:
+        return a if b is None else b
+    if isnum(a) and isnum(b):
+        if type(a) is int and type(b) is int and abs(a + b) < 2 ** 53:
+            return a + b
+        return float(a) + float(b)
+    if type(a) is type(b) and isinstance(a, (str, list)):
+        return a + b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return {**a, **b}
+    raise JqError(f"{jtype(a)} and {jtype(b)} cannot be added")
+
+
+def fromdate(v):
+    """jq's fromdate of a time the engine writes (epoch(), pylib/cardruns.py); any other stops the view, as one jq
+    cannot read stops rows.jq."""
+    t = epoch(v)
+    if t is None:
+        raise JqError(f"date {json.dumps(v)} does not match format \"%Y-%m-%dT%H:%M:%SZ\"")
+    return t
+
+
+def text(v):
+    """A value that jq's string filters (test, split, startswith) read: an error of one that is no string."""
+    if not isinstance(v, str):
+        raise JqError(f"{jtype(v)} cannot be matched, as it is not a string")
+    return v
+
+
+def unique(vs):
+    out = []
+    for v in sorted(vs, key=_order):
+        if not out or jcmp(out[-1], v):
+            out.append(v)
+    return out
+
+
+_order = functools.cmp_to_key(jcmp)
+
+
+def nonull(d):
+    """jq's with_entries(select(.value != null))."""
+    return {k: v for k, v in d.items() if v is not None}
+
+
+# The log entry of a line (rows.jq logline): each field and how it is read of the line x, the line's place i in the
+# card's lines and the time pt of the line before it. A field of null is left out.
+def _step(x):
+    return x.get("step")
+
+
+def _failedtest(x):
+    return _step(x) == "test" and x.get("result") != "pass"
+
+
+def _firstpass(x):
+    return (_step(x) == "test" and x.get("result") == "pass" and x.get("before") is None and x.get("rerun") is None
+            and x.get("reused") is not True)
+
+
+def _reasonkept(x):
+    s = _step(x)
+    return ((s == "issue" and x.get("result") != "ok") or _failedtest(x) or (s == "review" and x.get("result") in ("fail", "stopped"))
+            or (s == "judge" and x.get("result") == "failed") or s in ("blocked", "fix", "worktree", "lint"))
+
+
+def _tail(x):
+    s = _step(x)
+    if s == "blocked" or _failedtest(x) or (s == "review" and x.get("result") == "NO-GO"):
+        return x.get("tail")
+    if s == "review" and OUTSIDE.search(text(alt(x.get("tail"), ""))):
+        return x.get("tail")
+    return None
+
+
+def _list(x):
+    lst = x.get("list")
+    if _step(x) == "test" and jcmp(alt(opt(lst, "files"), 0), 0) > 0 and opt(lst, "why") is not None:
+        return {"left": g(lst, "left"), "why": g(lst, "why")}
+    return None
+
+
+def _again(x):
+    if not (_step(x) == "test" and x.get("result") == "pass" and x.get("before") == "review" and x.get("rerun") is not None):
+        return None
+    rc = x.get("ranCases") if isinstance(x.get("ranCases"), dict) else {}
+    f = g(x.get("rerun"), "failures")
+    got = [{"file": g(e, "file"), "cases": [g(c, "name") for c in each(alt(g(e, "cases"), []))]} for e in each(alt(g(f, "files"), []))]
+    more = list(each(alt(g(f, "ownLimit"), [])))
+    t = alt(g(f, "timeout", "file"), None)
+    for n in more + ([t] if t is not None else []):
+        if not isinstance(n, str):
+            raise JqError(f"cannot index object with {jtype(n)}")
+        got.append({"file": n, "cases": rc.get(n) if isinstance(rc.get(n), list) else []})
+    out = []
+    for e in sorted(got, key=lambda e: _order(e["file"])):
+        if out and not jcmp(out[-1][0]["file"], e["file"]):
+            out[-1].append(e)
+        else:
+            out.append([e])
+    return [{"file": grp[0]["file"], "cases": [] if any(e["cases"] == [] for e in grp) else unique([c for e in grp for c in e["cases"]])}
+            for grp in out]
+
+
+def _stop(x, s):
+    if _step(x) != "blocked":
+        return None
+    r = text(x.get("reason"))
+    if r.startswith(s["nodeps"]):
+        return "deps"
+    if r.startswith("worktree:"):
+        return "worktree"
+    if r.startswith("brief:"):
+        return "brief"
+    return "yes" if r.startswith((s["yes"], s["lintyes"])) else None
+
+
+def _kinds(j):
+    xs = [{"finding": g(e, "finding"), "effect": g(e, "effect"), "reason": g(e, "reason")} for e in each(g(j, "accepted")) if isinstance(e, dict)]
+    xs += [{"finding": e.get("finding"), "effect": e.get("effect"), "reason": e.get("reason"), "outside": True}
+           for e in each(alt(g(j, "outside"), []), optional=True) if isinstance(e, dict)]
+    return [e for e in xs if e["effect"] in KINDS and isinstance(e["effect"], str)]
+
+
+def _judge(x):
+    if _step(x) != "review":
+        return None
+    j = x.get("judge")
+    acc = g(j, "accepted")
+    if isinstance(acc, list):
+        out = {"ran": True, "accepted": len(acc), "declined": jlen(g(j, "declined")), "go": x.get("result") == "GO" and len(acc) == 0}
+        for k in ("outside", "selfheals"):
+            n = jlen(alt(g(j, k), []))
+            if jcmp(n, 0) > 0:
+                out[k] = n
+        kinds = _kinds(j)
+        return {**out, "kinds": kinds} if kinds else out
+    if truth(g(j, "failed")):
+        return {"ran": False, "why": g(j, "failed")}
+    if x.get("result") not in ("GO", "NO-GO") or not isinstance(x.get("result"), str):
+        return {"ran": False, "why": "the review did not end with a verdict"}
+    r = text(alt(x.get("reason"), ""))
+    if any(not NOFINDING.search(p) for p in (r.split("\n") if r else [])):
+        return {"ran": False, "why": "the judge is off"}
+    return {"ran": False, "why": "the review had no finding"}
+
+
+def loopend(x):
+    return {"stop": x.get("stop"), "own": x.get("pass"), "rounds": x.get("rounds")} if isinstance(x.get("stop"), str) else None
+
+
+def _grown(x):
+    if _step(x) != "grown":
+        return None
+    gr = x.get("grown")
+    out = {"files": g(gr, "files"), "after": alt(g(gr, "after"), None), "mode": g(gr, "mode"), "filed": g(gr, "filed"), "why": g(gr, "why")}
+    return {**out, "cards": gr["cards"]} if isinstance(g(gr, "cards"), list) else out
+
+
+def _took(x, c):
+    return None if c["i"] == 0 or _step(x) == "judge" else fromdate(x.get("time")) - fromdate(c["pt"])
+
+
+def _when(cond, key):
+    return lambda x, c: x.get(key) if cond(x) else None
+
+
+def _is(*steps):
+    return lambda x: _step(x) in steps and isinstance(_step(x), str)
+
+
+LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time", "counts", "created")] + [
+    ("sec", _when(_is("pushed", "judge"), "sec")),
+    ("pr", _when(_is("pushed"), "pr")),
+    ("flaky", _when(_is("pushed"), "flaky")),
+    ("failed", lambda x, c: g(x.get("spent"), "step") if _step(x) == "blocked" else None),
+    ("n", lambda x, c: jlen(x.get("followups")) if _step(x) == "filed" else None),
+    ("reason", _when(_reasonkept, "reason")),
+    ("gate", lambda x, c: g(x.get("lint"), "gate") if _step(x) == "lint" else None),
+    ("lintCommands", lambda x, c: g(x.get("lint"), "commands") if _step(x) == "lint" else None),
+    ("tail", lambda x, c: _tail(x)),
+    ("outside", _when(_is("filed"), "outside")),
+    ("failures", _when(_failedtest, "failures")),
+    ("verdicts", _when(_is("test"), "verdicts")),
+    ("mainSec", lambda x, c: g(x.get("mainRun"), "sec") if _is("test", "start")(x) else None),
+    ("brokeMain", _when(_is("test"), "brokeMain")),
+    ("class", _when(_is("blocked"), "class")),
+    ("rerun", lambda x, c: True if _step(x) == "test" and x.get("rerun") is not None else None),
+    ("list", lambda x, c: _list(x)),
+    ("reused", lambda x, c: True if _step(x) == "test" and x.get("reused") is True else None),
+    ("again", lambda x, c: _again(x)),
+    ("ranFiles", lambda x, c: alt(x.get("ran"), []) if _firstpass(x) else None),
+    ("ranCases", lambda x, c: alt(x.get("ranCases"), {}) if _firstpass(x) else None),
+    ("ranWhole", lambda x, c: alt(x.get("ranWhole"), []) if _firstpass(x) else None),
+    ("before", _when(lambda x: _step(x) == "test" or (_step(x) == "start" and x.get("of") == "test"), "before")),
+    ("waitFor", _when(_is("start"), "waitFor")),
+    ("checkFailed", lambda x, c: True if _is("build", "fix", "rebase")(x) and jcmp(jlen(alt(opt(x.get("doneWhen"), "failed"), [])), 0) > 0 else None),
+    ("stop", _stop),
+    ("judge", lambda x, c: _judge(x)),
+    ("survived", _when(_is("review"), "survived")),
+    ("loopEnd", lambda x, c: loopend(x) if _is("review", "filed")(x) else None),
+    ("grown", lambda x, c: _grown(x)),
+    ("took", _took),
+]
+def logline(x, i, pt, consts):
+    """The log entry of line x: i its place in the card's lines, pt the time of the line before it, consts rows()'s."""
+    c = {**consts, "i": i, "pt": pt}
+    return nonull({k: f(x, c) for k, f in LOG})
+
+
+def _statsof(f):
+    st = alt(g(f, "stats"), {})
+    return nonull({"byModel": g(st, "byModel"), "models": g(st, "models")})
+
+
+def firstused(x):
+    """rows.jq firstused: a failed first try's usage, as BOTHTRIES now keeps it."""
+    f = alt(g(x, "firstTry", "spent"), {})
+    if not isinstance(g(f, "usage"), dict) or x.get("alsoUsed") is not None:
+        return x
+    if g(f, "model") is not None and jcmp(g(f, "model"), x.get("model")):
+        s = _statsof(f)
+        return {**x, "alsoUsed": [{"model": g(f, "model"), "usage": g(f, "usage"), **({"stats": s} if s else {})}]}
+    if isinstance(x.get("usage"), dict):
+        return x
+    s = _statsof(f)
+    y = {**x, "usage": g(f, "usage")}
+    if y.get("stats") is None and not s:
+        return y
+    base = alt(y.get("stats"), {})
+    if not isinstance(base, dict):
+        raise JqError(f"cannot delete fields of {jtype(base)}")
+    y["stats"] = {**{k: v for k, v in base.items() if k not in ("byModel", "models")}, **s}
+    return y
+
+
+def _writes(j):
+    u = g(j, "usage") if isinstance(j, dict) else None
+    if not isinstance(u, dict):
+        return None
+    w, w1 = (u.get(k) if isnum(u.get(k)) else 0 for k in ("write", "write1h"))
+    return {"model": j.get("model"), "write": w, "write1h": w1} if jcmp(jadd(w, w1), 0) > 0 else None
+
+
+def stepline(x, pt):
+    x = firstused(x)
+    sec = x.get("sec") if _step(x) == "judge" else fromdate(x.get("time")) - fromdate(pt)
+    out = {"step": _step(x), "time": x.get("time"), "sec": sec, "tokens": x.get("tokens"), "usage": x.get("usage")}
+    if truth(x.get("model")):
+        out["model"] = x["model"]
+    more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
+    more.update(ran=x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
+                judgeWrites=_writes(x.get("judge")))
+    return {**out, **nonull(more)}
+
+
+def spentline(x, pt):
+    sp = firstused(x["spent"])
+    tk = g(sp, "tokens")
+    out = {"step": sp.get("step"), "time": x.get("time"), "sec": fromdate(x.get("time")) - fromdate(pt),
+           "tokens": {"claude": alt(g(tk, "claude"), 0), "codex": alt(g(tk, "codex"), 0)}, "usage": sp.get("usage")}
+    if truth(sp.get("model")):
+        out["model"] = sp["model"]
+    more = {"result": "fail", **{k: sp.get(k) for k in ("effort", "stats", "unread", "alsoUsed")}, "ran": sp.get("sec"), "route": sp.get("route")}
+    return {**out, **nonull(more)}
+
+
+def start(k):
+    """The state of card k before its first line (rows.jq start)."""
+    return {"k": k, "an": 0, "at": None, "log": [], "le": None, "lc": None, "lb": None, "n": 0, "gt": None, "first": None, "l": None,
+            "r": 0, "s1": [], "s2": [], "wl": False, "wr": False, "rf": False, "tc": None, "tx": None, "dep": None, "wt": None,
+            "vis": None, "dw": None, "st": None, "sp": None, "pk": None}
+
+
+def _kept(reason, head):
+    return isinstance(reason, str) and reason.startswith(head)
+
+
+def _bystep(s, x):
+    step = _step(x)
+    if step == "review":
+        s["r"], s["vis"] = jadd(s.get("r"), 1), x.get("visible")
+    elif step == "brief":
+        s["dep"] = alt(x.get("depth"), None)
+    elif step == "split":
+        s["sp"] = {"result": x.get("result"), "split": x.get("split")}
+    elif step == "worktree":
+        if not truth(s.get("wt")):
+            s["wt"] = {k: x.get(k) for k in ("reason", "account", "reviewAccount", "limit")}
+        s["wl"] = truth(s.get("wl")) or _kept(x.get("reason"), "landing from the kept patch")
+        s["wr"] = truth(s.get("wr")) or _kept(x.get("reason"), "reviewing the kept patch")
+
+
+def _nomark(s, x, gt):
+    step = _step(x)
+    if s.get("n") == 0 and isnum(s.get("n")):
+        s["first"] = {k: x.get(k) for k in FIRST}
+    elif _is(*SESSIONS)(x) or (step == "judge" and "sec" in x):
+        s["s1"] = jadd(s.get("s1"), [stepline(x, gt)])
+    elif step == "blocked" and isinstance(x.get("spent"), dict):
+        s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])
+    s["n"], s["gt"] = jadd(s.get("n"), 1), gt if step == "judge" else x.get("time")
+    if not _is(*NOTL)(x):
+        s["l"] = {"step": step, "result": x.get("result"), **({"before": x["before"]} if truth(x.get("before")) else {}),
+                  **({"decision": x.get("decision")} if step == "decision" else {})}
+    s["tc"], s["tx"] = jadd(s.get("tc"), g(x.get("tokens"), "claude")), jadd(s.get("tx"), g(x.get("tokens"), "codex"))
+    s["st"] = jadd(s.get("st"), alt(x.get("stalls"), 0))
+    s["rf"] = truth(s.get("rf")) or step == "rebase" or (step == "test" and x.get("result") == "fail" and x.get("before") != "review")
+    _bystep(s, x)
+    if truth(x.get("doneWhen")):
+        s["dw"] = x["doneWhen"]
+    if isinstance(x.get("pick"), dict):
+        s["pk"] = x["pick"]
+
+
+def fold(s, x, consts):
+    """The state s after one more line x of its card (rows.jq fold)."""
+    i, pt, gt, step = s.get("an"), s.get("at"), s.get("gt"), _step(x)
+    if isinstance(s.get("log"), list):
+        s["log"].append(logline(x, i, pt, consts))
+    else:
+        s["log"] = jadd(s.get("log"), [logline(x, i, pt, consts)])
+    s["an"], s["at"] = jadd(i, 1), pt if step == "judge" else x.get("time")
+    if _is(*ENDS)(x):
+        s["le"] = {k: x.get(k) for k in ENDLINE}
+    if _is("landed", "closed")(x):
+        s["lc"] = {k: x.get(k) for k in ENDLINE}
+    if step == "blocked":
+        s["lb"] = x.get("time")
+    if not _is(*MARKS)(x):
+        _nomark(s, x, gt)
+    return s
+
+
+def _at(s, consts):
+    f, l = s.get("first"), s.get("l")
+    ls = g(l, "step")
+    if ls == "brief":
+        return next(a for t, a in ((g(f, "branch"), "review"), (s.get("wl"), "landing"), (s.get("wr"), "review"), (True, "build")) if truth(t))
+    if ls in ("build", "fix", "rebase") and isinstance(ls, str):
+        return "review"
+    if ls == "test":
+        return "fix" if g(l, "result") == "fail" else "review" if g(l, "before") == "review" else "landing"
+    if ls == "decision":
+        log = s.get("log") or []
+        if not isinstance(log, list):
+            raise JqError(f"cannot index {jtype(log)} with number")
+        return "decision" if g(log[-1] if log else None, "step") == "decision" else "build"
+    if ls != "review":
+        return "picked"
+    res = g(l, "result")
+    if res in ("GO", "NO-GO") and isinstance(res, str):
+        return "landing" if res == "GO" or jcmp(s.get("r"), consts["max"]) >= 0 or truth(s.get("rf")) else "fix"
+    return "review"
+
+
+def _name(f):
+    for k, form in (("mainRed", "Main is red ({})"), ("testFile", "Tests page: {}")):
+        v = g(f, k)
+        if isinstance(v, str):
+            return form.format(v[:12] if k == "mainRed" else v)
+    if truth(g(f, "noIssue")):
+        return g(f, "noIssue")
+    b = g(f, "branch")
+    return f"Branch: {b}" if jcmp(g(f, "issue"), 0) == 0 and isinstance(b, str) else None
+
+
+def _from(wt):
+    r = text(alt(g(wt, "reason"), ""))
+    m = None if re.search("built from nothing", r) else KEPT.search(r)
+    return m["c"] if m else None
+
+
+def _x(s, at, end, consts):
+    f, wt, sp, r = s.get("first"), s.get("wt"), s.get("sp"), s.get("r")
+    ls = g(s.get("l"), "step")
+    closed = g(end, "step") == "closed" and g(end, "reason") in consts["shut"] and isinstance(g(end, "reason"), str)
+    return {"at": "brief" if at == "picked" else "tests" if at == "landing" and ls != "test" else at,
+            "review": jadd(r, 1) if at == "review" else None,
+            "decision": alt(g(s.get("l"), "decision"), None) if at == "decision" else None,
+            "tokens": {"claude": s.get("tc"), "codex": s.get("tx")},
+            "endAt": alt(g(end, "time"), None), "retriedAt": alt(g(end, "retriedAt"), None), "retriedWhy": alt(g(end, "retriedWhy"), None),
+            "waitsOn": g(end, "waitsOn") if g(end, "step") == "blocked" and isinstance(g(end, "waitsOn"), str) else None,
+            "blockedAt": s.get("lb") if closed else None, "followups": alt(g(end, "followups"), []), "rollout": alt(g(end, "rollout"), []),
+            "branch": alt(g(f, "branch"), None), "base": alt(g(f, "base"), None),
+            **{k: alt(g(end, k), None) for k in ("diff", "paths", "batch")}, "depth": s.get("dep"), "from": _from(wt),
+            "accounts": None if wt is None else {k: alt(g(wt, k), None) for k in ("account", "reviewAccount")},
+            "limit": {"before": alt(g(wt, "limit"), None), "after": alt(g(end, "limit"), None)},
+            "visible": alt(s.get("vis"), ""), "doneWhen": s.get("dw"), "stalls": s.get("st"), "beyond": alt(g(f, "beyond"), None),
+            "lane": alt(g(f, "lane"), None), "cardKind": alt(g(f, "cardKind"), None),
+            "split": None if sp is None else {"result": g(sp, "result"), "slices": jlen(alt(g(sp, "split", "slices"), [])),
+                                              "filed": alt(g(sp, "split", "filed"), None), "cards": alt(g(sp, "split", "cards"), None)},
+            "pick": s.get("pk"), "log": s.get("log")}
+
+
+def _reason(end):
+    why = alt(g(end, "retriedWhy"), "")
+    return jadd(alt(g(end, "reason"), ""), "" if why == "" else jadd("; ", why))
+
+
+def row(s, consts):
+    """The card's row of its state s (rows.jq row)."""
+    f, r = s.get("first"), s.get("r")
+    end = s.get("le") if g(s.get("le"), "step") == "blocked" else s.get("lc")
+    at = _at(s, consts)
+    stage = STAGES[at] if at in STAGES else 4 if jcmp(jadd(r, 0 if g(s.get("l"), "step") == "review" else 1), 1) > 0 else 2
+    return {"card": g(f, "card"), "issue": g(f, "issue"), "name": _name(f), "title": alt(g(f, "title"), ""), "step": alt(g(end, "step"), at),
+            "stage": stage, "reviews": r, "startedAt": g(f, "time"), "stepAt": s.get("gt"), "steps": jadd(s.get("s1"), s.get("s2")),
+            "result": alt(g(end, "result"), ""), "sha": alt(g(end, "sha"), ""), "reason": _reason(end),
+            "tail": alt(g(end, "tail"), ""), "kept": alt(g(end, "kept"), ""), "x": _x(s, at, end, consts)}
+
+
+def _cardkey(o):
+    return _order(o.get("card"))
+
+
+def rows(lines, consts, kept=None):
+    """The rows of the card lines (each a Line of pylib/views.py, read through its CardRecord), each card's as rows.jq gives it; with kept (the states given), [row,
+    state] of each card the lines name, its kept state folded on. consts: max, the reviews a card has; nodeps, yes,
+    lintyes, the reasons' starts; shut, the reasons of a card shut."""
+    groups = []
+    for o in sorted((o for o in lines if o.get("step") != "push"), key=_cardkey):
+        if groups and not jcmp(groups[-1][0].get("card"), o.get("card")):
+            groups[-1].append(o)
+        else:
+            groups.append([o])
+    ks = {json.dumps(g(st, "k")): st for st in kept or []}
+    out = []
+    for grp in groups:
+        k = grp[0].get("card")
+        s = alt(ks.get(json.dumps(k)), None) if kept is not None else None
+        if s is not None and not isinstance(s, dict):
+            raise JqError(f"cannot index {jtype(s)} with \"an\"")
+        s = s if s is not None else start(k)
+        for x in grp:
+            s = fold(s, x, consts)
+        out.append(row(s, consts) if kept is None else [row(s, consts), s])
+    return out

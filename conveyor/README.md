@@ -2978,8 +2978,11 @@ at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, 
 ## Python modules
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, with its tables
-in `tables.py`), the daemon that serves the calls of the state database and the control record's core actions on one socket (`daemon.py`, also started by
-`state.py --daemon`), the typed schemas of the card records and the control record (`schema.py`, and
+in `tables.py`), the daemon that serves the calls of the state database, of the views and the control record's core actions on one socket (`daemon.py`, also started by
+`state.py --daemon`), the views of the card records that the dollar limits, the card rows (`conveyor.sh cards`, the
+snapshot) and `conveyor.sh health` read (`views.py`, with the card rows in `rowsview.py`; a card line with a field of
+the wrong type stops the view, which names the line and the field; with `CONVEYOR_PY_VERIFY=1`, each view is also
+read the old way, and an answer that is not the same fails), the typed schemas of the card records and the control record (`schema.py`, and
 `controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`), the copy of main's test files that follows no
 link (`nofollow.py`) and the core actions of the control record (the package `control/`: `control pause`, `resume`,

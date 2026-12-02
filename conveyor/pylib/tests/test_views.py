@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The views of the card records (pylib/views.py): what each view gives of the card lines, as jq -c writes it, a wrong
+type on a known field refused by name, a newer engine's field and step kept (#2015), and the daemon's module views.
+Run by conveyor/unit/unit.sh when pylib/views.py or a module named below changes (PYTHONPATH=conveyor python3 -S -m
+unittest), or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_views.py. Their parity with
+the bash forms is conveyor/tests/pyviews.test.sh's."""
+# unit: conveyor/pylib/daemon.py
+# unit: conveyor/pylib/schema.py
+# unit: conveyor/pylib/rowsview.py
+# unit: conveyor/pylib/cardruns.py
+# unit: conveyor/pylib/tests/rpchelp.py
+import contextlib
+import importlib
+import io
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+views = importlib.import_module("pylib.views")
+daemon = importlib.import_module("pylib.daemon")
+rpchelp = importlib.import_module("pylib.tests.rpchelp")
+
+
+def line(step, time="2026-11-01T06:00:00Z", repo="r", **kw):
+    return json.dumps({"card": "c1", "issue": 5, "step": step, "time": time, "tokens": {"claude": 0, "codex": 0}, "result": "ok",
+                       "sha": "", "reason": "", "repo": repo, **kw}, separators=(",", ":"))
+
+
+# The args of the view rows after its name: the reviews a card has, then the reasons rows.jq is given.
+ROWARGS = ("3", "needs deps:", "needs yes:", "lint yes:", "shut", "owner shut", "engine shut")
+
+
+def run(*args, data):
+    """The view's (exit, stdout, stderr) of the card lines data (text)."""
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = views.run(list(args), data.encode())
+    return code, out.getvalue(), err.getvalue()
+
+
+class Steps(unittest.TestCase):
+    def test_each_step_as_jq_writes_it(self):
+        """Bug caught: a step spent() prices is left out or written otherwise than SPENTSTEPS writes it: a session or
+        review line whole (its key order, numbers as written: 31.70, 1E+2, -0), a blocked line's spent with the line's
+        time first, a judge call with sec after its line (one with no sec ran no call), and no other step's line."""
+        data = "\n".join([
+            line("build", usage={"output": 31.70}).replace("31.7", "31.70"),
+            line("picked"),
+            line("blocked", spent={"step": "fix", "model": "m", "n": 1e2, "judge": {"sec": 2, "model": "j", "tokens": {"claude": -0}}})
+            .replace("100.0", "1e2").replace('"claude":0}}}', '"claude":-0}}}'),
+            line("review", judge={"model": "k"}),
+            line("fix", judge={"sec": None, "usage": {"output": 1}}),
+            "",
+        ])
+        self.assertEqual(run("steps", data=data), (0, (
+            '[{"card":"c1","issue":5,"step":"build","time":"2026-11-01T06:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok",'
+            '"sha":"","reason":"","repo":"r","usage":{"output":31.70}},'
+            '{"time":"2026-11-01T06:00:00Z","step":"fix","model":"m","n":1E+2,"judge":{"sec":2,"model":"j","tokens":{"claude":-0}}},'
+            '{"step":"judge","model":"j","usage":null,"tokens":{"claude":-0},"time":"2026-11-01T06:00:00Z"},'
+            + line("review", judge={"model": "k"}) + "," + line("fix", judge={"sec": None, "usage": {"output": 1}}) + ","
+            '{"step":"judge","model":null,"usage":{"output":1},"tokens":null,"time":"2026-11-01T06:00:00Z"}]\n'), ""))
+
+    def test_strings_as_jq_writes_them(self):
+        """Bug caught: a string is escaped otherwise than jq -c escapes it: DEL as \\u007f, other text as it is."""
+        self.assertEqual(views.enc(["é\x7f\x1f/<\ud800"]), '["é\\u007f\\u001f/<�"]')
+
+    def test_newer_engines_field_and_step_pass(self):
+        """#2015: a line with a field this schema does not know is given whole, field and all; a line of a step it does
+        not know is no step spent() prices. Neither stops the view."""
+        newer = line("build", newerField={"x": [1]})
+        self.assertEqual(run("steps", data=newer + "\n" + line("newerstep") + "\n"), (0, f"[{newer}]\n", ""))
+
+    def test_wrong_type_on_a_known_field_is_refused_by_name(self):
+        """Bug caught: a known field of the wrong type reads as empty with no word (the bash form's jq), so the card's
+        total leaves out what it spent. Each view fails with 1, naming the line and the field, and writes nothing."""
+        for bad, field in (('"judge":"x"', "judge"), ('"spent":[1]', "spent"), ('"time":5', "time"), ('"repo":1', "repo")):
+            data = line("build") + "\n" + line("build").replace('"repo":"r"', bad if field == "repo" else '"repo":"r",' + bad) + "\n"
+            for view in (["steps"], ["issue", "r"], ["day", "r", "1793534400"]):
+                code, out, err = run(*view, data=data)
+                self.assertEqual((code, out), (1, ""), (view, bad))
+                self.assertIn(f"views.py: {view[0]}: line 2 of the card lines: field {field}: ", err, (view, bad))
+
+    def test_a_line_that_is_not_an_object_is_refused(self):
+        """Bug caught: a line that is not JSON, or not one object, is skipped with no word: the view fails naming it."""
+        for bad in ("{", "[1]", "NaN"):
+            code, out, err = run("steps", data=line("build") + "\n\n" + bad + "\n")
+            self.assertEqual((code, out), (1, ""), bad)
+            self.assertIn("views.py: steps: line 3 of the card lines: ", err, bad)
+
+    def test_no_lines_and_a_wrong_call(self):
+        """Bug caught: no lines give no array (cardsteps of a card with none), or a view not known, or one with the
+        wrong count of args, is read as another."""
+        self.assertEqual(run("steps", data=""), (0, "[]\n", ""))
+        self.assertEqual(run("issue", "r", data="\n"), (0, "[]\n", ""))
+        self.assertEqual(run("rows", *ROWARGS, data=""), (0, "[]\n", ""))
+        self.assertEqual(run("health", data="\n"), (0, "", ""))
+        for args in ((), ("nosuch",), ("issue",), ("day", "r"), ("rows", *ROWARGS[:6]), ("rows", *ROWARGS, "/s", "x"), ("health", "x")):
+            code, out, err = run(*args, data="")
+            self.assertEqual((code, out), (2, ""), args)
+            self.assertIn("views.py: usage:", err)
+
+
+class Rows(unittest.TestCase):
+    LINES = (line("picked", time="2026-11-01T06:00:00Z", title="t"),
+             line("build", time="2026-11-01T06:01:00Z", tokens={"claude": 2.5, "codex": 0}).replace('"claude":2.5', '"claude":2.50'),
+             line("newerstep", time="2026-11-01T06:02:00Z"),
+             line("review", time="2026-11-01T06:03:00Z", result="NO-GO", newerField={"x": 1}))
+
+    def test_a_cards_row_as_rows_jq_makes_it(self):
+        """Bug caught: a card's row is not the one rows.jq makes of its lines (the answers here are jq 1.8's): a NO-GO
+        review under the cap is at its fix (stage 3); the steps are its build and review, each timed from the line
+        before it; a number a line holds is kept as written (2.50), and one jq adds up is written as jq writes it
+        (2.5). A step or a field only a newer engine knows (#2015) stops nothing."""
+        code, out, err = run("rows", *ROWARGS, data="\n".join(self.LINES) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        r = json.loads(out)[0]
+        self.assertEqual([r["step"], r["stage"], r["reviews"], r["x"]["at"], [[s["step"], s["sec"]] for s in r["steps"]], [x.get("took") for x in r["x"]["log"]]],
+                         ["fix", 3, 1, "fix", [["build", 60], ["review", 60]], [None, 60, 60, 60]])
+        self.assertIn('"tokens":{"claude":2.50,"codex":0}', out)
+        self.assertIn('"tokens":{"claude":2.5,"codex":0}', out)
+
+    def test_kept_states_give_the_rows_of_the_whole_lines(self):
+        """Bug caught: a card's row from its kept state (snaprows(), lib/snapshot.sh) and the lines past it is not
+        the row of all its lines, or the state given back (folded on a kept state) is not the state of all its lines,
+        which the next call goes on from."""
+        with tempfile.TemporaryDirectory() as d:
+            empty = os.path.join(d, "none")
+            open(empty, "w").close()
+            whole = run("rows", *ROWARGS, empty, data="\n".join(self.LINES))
+            code, out, _ = run("rows", *ROWARGS, empty, data="\n".join(self.LINES[:2]))
+            self.assertEqual(code, 0)
+            with open(os.path.join(d, "states"), "w") as f:
+                f.write("".join(views.enc(st) + "\n" for _, st in json.loads(out, parse_float=views.Num)))
+            self.assertEqual(run("rows", *ROWARGS, os.path.join(d, "states"), data="\n".join(self.LINES[2:])), whole)
+        self.assertEqual(whole[0], 0)
+
+    def test_rows_and_health_read_the_lines_through_their_records(self):
+        """Bug caught: rows or health read a card line's own object, not its CardRecord (load()), so what the record
+        checked is not what the view folds or writes: a record's value changed after load() shows in both views."""
+        load = views.schema.load
+
+        def marked(o):
+            rec = load(o)
+            rec.title, rec.sha = "from the record", "rec"
+            return rec
+        data = line("picked", title="t") + "\n" + line("landed", sha="abc")
+        with mock.patch.object(views.schema, "load", marked):
+            rows, health = run("rows", *ROWARGS, data=data), run("health", data=data)
+        self.assertEqual((rows[0], json.loads(rows[1])[0]["title"]), (0, "from the record"))
+        self.assertEqual((health[0], [json.loads(h).get("sha") for h in health[1].splitlines()]), (0, [None, "rec"]))
+
+    def test_wrong_type_and_what_jq_stops_on_fail_the_view(self):
+        """Bug caught: a known field of the wrong type passes as empty (rows.jq), or a line jq stops on (a blocked
+        line with no reason: its stop is read of the reason), or a states file that cannot be read, gives rows
+        with no word: each fails with 1, naming what it could not read, and writes nothing."""
+        bad = self.LINES[0] + "\n" + line("review", judge="x")
+        self.assertEqual(run("rows", *ROWARGS, data=bad)[:2], (1, ""))
+        self.assertIn("views.py: rows: line 2 of the card lines: field judge: ", run("rows", *ROWARGS, data=bad)[2])
+        noreason = self.LINES[0] + "\n" + line("blocked").replace(',"reason":""', "")
+        self.assertEqual(run("rows", *ROWARGS, data=noreason), (1, "", "views.py: rows: null cannot be matched, as it is not a string\n"))
+        code, out, err = run("rows", *ROWARGS, "/nonexistent/states", data=self.LINES[0])
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("views.py: rows: the states file: ", err)
+
+
+class Health(unittest.TestCase):
+    def test_a_line_of_what_health_reads(self):
+        """Bug caught: health's line of a card line (HEALTHLINE) holds other than jq -cR makes of it: the fields of
+        every line, then those of its step; a split line whose split is no object gives no line; a field only a newer
+        engine knows is dropped and stops nothing (#2015)."""
+        split = {"hash": "h", "mode": "on", "size": {"areas": 1, "chars": 1, "doneWhen": 1, "files": 1}, "verdict": "split", "why": "w",
+                 "slices": [{"covers": [1], "dependsOn": [3], "doneWhen": ["d"], "title": "t"}], "filed": [4]}
+        data = "\n".join([line("landed", sha="abc", newerField=1), line("review", judge={"accepted": [1, 2]}),
+                          line("split", split=split), line("split", split=None)])
+        base = '{"card":"c1","issue":5,"step":"%s","of":null,"time":"2026-11-01T06:00:00Z","result":"ok","followups":null,'
+        self.assertEqual(run("health", data=data), (0, (base % "landed") + '"sha":"abc"}\n' + (base % "review") + '"accepted":2}\n'
+                                                       + (base % "split") + '"split":{"resumed":null,"filed":[4],"cards":false,"slices":[{"dependsOn":[3]}]}}\n', ""))
+
+    def test_wrong_type_fails_naming_the_field(self):
+        """Bug caught: a known field of the wrong type passes into health's summary as jq read it."""
+        code, out, err = run("health", data=line("blocked", retriedBy=5))
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("views.py: health: line 1 of the card lines: field retriedBy: 5 is not of its type", err)
+
+
+class Numbers(unittest.TestCase):
+    def test_a_computed_number_as_jq_writes_it(self):
+        """Bug caught: a number jq computes (a sum of tokens) is written as Python writes a float (3.0, 1.2e+16), not as
+        jq 1.8 writes it: the answers are jq's own of the same sums."""
+        cases = {3.0: "3", 0.1 + 0.2: "0.30000000000000004", 1e16: "1e+16", 1e15: "1000000000000000", 12e15: "12000000000000000",
+                 1e-5: "1e-05", 1e-4: "0.0001", 1.25e20: "1.25e+20", -2.5: "-2.5", -0.0: "-0", float("inf"): "1.7976931348623157e+308"}
+        self.assertEqual({v: views.enc(v) for v in cases}, cases)
+
+
+class IssueAndDay(unittest.TestCase):
+    def setUp(self):
+        """The machine's zone is EST5 (5 hours behind UTC, no summer time); the cleanups run last first, so the zone
+        is read again once the environment is back."""
+        self.addCleanup(time.tzset)
+        p = mock.patch.dict(os.environ, {"TZ": "EST5"})
+        p.start()
+        self.addCleanup(p.stop)
+        time.tzset()
+
+    def test_issue_is_the_repositorys_alone(self):
+        """Bug caught: the issue's total counts another repository's card, or a line that names none."""
+        data = "\n".join([line("build", card="a"), line("build", repo="other"), line("build").replace(',"repo":"r"', "")])
+        self.assertEqual(json.loads(run("issue", "r", data=data)[1]), [json.loads(line("build", card="a"))])
+
+    def test_day_is_the_local_day_of_now(self):
+        """Bug caught: a step that ended before the local midnight (EST5: 04:30Z is 23:30 the day before) counts toward
+        today, or one after it does not; a blocked line's spent is dated by its own time when it names one; a time
+        jq's fromdate does not read is no day; now that is no number is the clock now."""
+        today = [line("build", time="2026-11-01T05:30:00Z"), line("blocked", time="2026-11-01T04:30:00Z", spent={"step": "fix", "time": "2026-11-01T05:00:00Z"})]
+        other = [line("build", time="2026-11-01T04:30:00Z"), line("blocked", spent={"step": "fix", "time": "nope"}),
+                 line("blocked", spent={"step": "fix", "time": 5}), line("build", time="2026-11-02T05:00:00Z")]
+        got = json.loads(run("day", "r", "1793534400", data="\n".join(today + other))[1])
+        self.assertEqual([x["time"] for x in got], ["2026-11-01T05:30:00Z", "2026-11-01T05:00:00Z"])
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        self.assertEqual(len(json.loads(run("day", "r", "", data=line("build", time=now))[1])), 1)
+        self.assertEqual(len(json.loads(run("day", "r", "x", data=line("build", time=now))[1])), 1)
+
+
+class Daemon(unittest.TestCase):
+    def setUp(self):
+        for p in (mock.patch.object(daemon, "REQ", None), mock.patch.dict(daemon.MODULES),
+                  mock.patch.object(sys, "stdout", sys.stdout), mock.patch.object(sys, "stderr", sys.stderr)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def rpc(self, *args, data):
+        """The daemon's (exit, stdout, stderr) of a call of the module views with args and stdin data."""
+        fs = [(b"M", b"views"), (b"F", b"/nowhere")] + [(b"A", a.encode()) for a in args] + [(b"D", b""), (b"I", data), (b"E", b"")]
+        return rpchelp.rpc(daemon, *fs)
+
+    def test_the_daemon_serves_the_views(self):
+        """Bug caught: the daemon serves no module views, or answers it otherwise than the view run on its own: its
+        stdin, its stdout, its refusal on stderr and its exit."""
+        daemon.start()
+        good = line("build") + "\n"
+        self.assertEqual(self.rpc("steps", data=good.encode()), run("steps", data=good))
+        bad = line("build", judge="x") + "\n"
+        self.assertEqual(self.rpc("issue", "r", data=bad.encode()), run("issue", "r", data=bad))
+        self.assertEqual(self.rpc("issue", "r", data=bad.encode())[0], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
