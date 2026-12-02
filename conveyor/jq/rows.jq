@@ -22,8 +22,8 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
          # A pass before the first review (before: "review", pretest(), lib/cardland.sh) goes on to that review, not to the landing.
          elif $l.step == "test" then (if $l.result == "fail" then "fix" elif $l.before == "review" then "review" else "landing" end)
          # A build session's question to the owner (askowner(), lib/decision.sh): the card waits for the answer, in its build.
-         # The answer writes a build start line, so the card is in its build again from then on.
-         elif $l.step == "decision" then "decision"
+         # The answer writes a build start line (a mark, so not $l), so the card is in its build again from then on.
+         elif $l.step == "decision" then (if ($s.log | last | .step) == "decision" then "decision" else "build" end)
          elif $l.step != "review" then "picked" elif $l.result == "GO" then "landing"
          elif $l.result != "NO-GO" then "review" elif $r < $max and ($s.rf | not) then "fix" else "landing" end) as $at
       # name: what a main-red fix card (issue 0, its picked line naming main's commit: mainred.sh redpick()) is shown as, in place
@@ -42,6 +42,8 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
          result: ($end.result // ""), sha: ($end.sha // ""), reason: (($end.reason // "") + ($end.retriedWhy // "" | if . == "" then "" else "; " + . end)), tail: ($end.tail // ""), kept: ($end.kept // ""),
          x: {at: (if $at == "picked" then "brief" elif $at == "landing" and $l.step != "test" then "tests" else $at end),
              review: (if $at == "review" then $r + 1 else null end),
+             # The question and options of the decision the card waits on (askowner(), lib/decision.sh), else null.
+             decision: (if $at == "decision" then $l.decision // null else null end),
              tokens: {claude: $s.tc, codex: $s.tx},
              endAt: ($end.time // null), retriedAt: ($end.retriedAt // null), retriedWhy: ($end.retriedWhy // null),
              # The sibling card a split part is blocked on (partshut(), lib/partwait.sh; retry of the part retries it), else null.
@@ -189,7 +191,7 @@ def spentline($pt): (.spent | firstused) as $sp
 # The state of card $k before its first line. k: the card; an, at: how many lines it has, the last one's time; log: the
 # log; le, lc, lb: the last closing line or push (endline), the last landed or closed line, the last blocked line's
 # time. Of the lines that are no mark: n, gt: how many, the last one's time; first: the first one; l: the last one that
-# is no closing line ({step, result}); r: the reviews; s1, s2: the steps (stepline, spentline); wl, wr: a worktree line
+# is no closing line ({step, result}, before of a test line, decision of a decision line); r: the reviews; s1, s2: the steps (stepline, spentline); wl, wr: a worktree line
 # took up a kept patch to land or to review it; rf: a rebase line or a failed test line; tc, tx: the tokens; dep: the
 # last brief line's depth; wt: the first worktree line; vis: the last review line's visible; dw: the last Done-when
 # check; st: the stalls; sp: the last split line; pk: the last pick.
@@ -212,7 +214,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
              then .s1 += [$x | stepline($gt)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step == "judge" then $gt else $x.time end)
-          | if $x.step | IN("landed", "closed", "blocked", "judge") then . else .l = ($x | {step, result} + (if .before then {before} else {} end)) end
+          | if $x.step | IN("landed", "closed", "blocked", "judge") then . else .l = ($x | {step, result} + (if .before then {before} else {} end) + (if .step == "decision" then {decision} else {} end)) end
           | .tc += $x.tokens.claude | .tx += $x.tokens.codex | .st += ($x.stalls // 0)
           # A failed run before the first review (before: "review", pretest(), lib/cardland.sh) is no failed Test step: the
           # review fixes after it are the review loop's, not the landing's.

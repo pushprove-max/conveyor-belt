@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Needs you: what waits on the owner, and the one place it is answered (the Overview's On the belt and Held and queued issues link here).
-// Blocked cards with the reason, visible changes waiting for their yes, and the open decisions, each with its project
+// Blocked cards with the reason, visible changes waiting for their yes, the cards whose build asks a decision, with a button an option (parts/needs-ask.js), and the open decisions, each with its project
 // (repo) and answered here (POST answer, to the page's own host). A blocked card leads with why it failed, in one plain
 // sentence and its first finding or failing test (ctx.failureShort), then its next step and its buttons; the rest of
 // it is in one <details> under them (blockedRow). It has Retry and Close, each sent as POST /control retry or close on
@@ -10,7 +10,7 @@
 // turn", with no buttons. A blocked card the Foreman has (its note, foreman/note.sh) is marked "Foreman has it", says the note and its
 // age above why it failed, and comes after the cards that wait for the owner; one that waits for the owner's answer
 // says so. Its part:
-// {cards: {waiting, blocked} | null, cardsError, decisions | null, decisionsError, retrying, retried, kinds, entries,
+// {cards: {waiting, blocked, asks} | null, cardsError, decisions | null, decisionsError, retrying, retried, kinds, entries,
 // behind ([{repo, at}]: a project whose snapshot is behind its card records, whose waiting and blocked cards are then
 // the ones its records hold blocked now: dashboard.sh; a card only the records hold has fromRecords true, and no track or
 // reviews, and its row shows them in place once a snapshot gives the whole card)}. A group that was not read says so; it is never "nothing". A card
@@ -45,6 +45,9 @@
 const beforeOf = (d) => (d.cards && Array.isArray(d.cards.before) ? d.cards.before : []);
 const pipelineOf = (d) => (d.cards && Array.isArray(d.cards.pipeline) ? d.cards.pipeline : []);
 const farDepsOf = (d) => (d.cards && Array.isArray(d.cards.farDeps) ? d.cards.farDeps : []);
+// POST /control <body>, read as {ok, said}: the host's answer, trimmed; a reply whose body cannot be read is still its answer (its status says what happened).
+const controlSaid = (ctx, body) => ctx.post('control', body).then((r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, said: t || `the build machine answered ${r.status}` })),
+  () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
 // The block reasons with a fix Conveyor can run itself (docs/board.md, Needs you, which lists each): the reason's
 // start, the arguments the fix adds to retry after the issue, and what it does. Each here is a kept patch that cannot
 // be used (card(), lib/card.sh): the issue is built again from nothing. A landing conflict has no Fix of its own: Retry already brings
@@ -159,9 +162,7 @@ function needsWalkRow(ctx, btn, again, g) {
     ? `Released #${x.issue} from your hold. ${holds.length === 1 ? `The label ${holds[0]} still keeps` : `The labels ${holds.join(', ')} still keep`} it out of the queue.` : `Queued #${x.issue}.`;
   const queue = btn(`Queue #${x.issue}`, 'walk-queue', () => {
     queue.disabled = true;
-    ctx.post('control', { action: 'release', args: [String(x.issue)], repo: x.repo })
-      .then((r) => r.text().then((t) => String(t).trim(), () => '').then((t) => ({ ok: r.ok, said: t || `the build machine answered ${r.status}` })),
-        () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+    controlSaid(ctx, { action: 'release', args: [String(x.issue)], repo: x.repo })
       .then((r) => { if (needsWalk !== w) return; if (r.ok) { if (w.i === at) w.i += 1; w.note = done; } else w.note = `Not queued: ${r.said}`; g.dataset.key = ''; again(); });
   });
   acts.append(queue, btn('Next', 'walk-next', () => { w.i += 1; w.note = ''; again(); }), stop);
@@ -169,7 +170,7 @@ function needsWalkRow(ctx, btn, again, g) {
   return li;
 }
 const itemsOf = (d) => Object.fromEntries([...kindsOf(d).map(({ kind }) => [kind, Object.hasOwn(OWN, kind) ? OWN[kind](d)
-  : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['decisions', d.decisions || []]]);
+  : (d.entries && Array.isArray(d.entries[kind]) ? d.entries[kind].filter((x) => x && typeof x === 'object') : [])]), ['asks', window.DASH_APP.use('needs-ask', {}).asksOf(d)], ['decisions', d.decisions || []]]);
 window.DASH_APP.panel({
   id: 'needs',
   title: 'Needs you',
@@ -206,7 +207,7 @@ window.DASH_APP.panel({
   render(el, d, ctx) {
     const h = ctx.h;
     const groupOf = (key) => Array.from(el.children).find((g) => g.dataset.group === key);
-    for (const { kind: key, title } of [...kindsOf(d), { kind: 'decisions', title: 'Open decisions' }]) {
+    for (const { kind: key, title } of [...kindsOf(d), { kind: 'asks', title: 'Cards that ask you' }, { kind: 'decisions', title: 'Open decisions' }]) {
       if (groupOf(key)) continue;
       const group = h('section', 'group'), decisions = groupOf('decisions'); group.dataset.group = key;
       group.append(h('h3', 'group-title', title), h('p', 'warn-note'), h('ul', 'rows'));
@@ -377,9 +378,7 @@ window.DASH_APP.panel({
         if (typeof c.repo !== 'string' || !c.repo) { note.textContent = `Not sent: the Board does not know which repository ${t} is in.`; return null; }
         busy(true);
         note.textContent = 'Sending…';
-        return ctx.post('control', { action, args: [target(c), ...more], repo: c.repo })
-          // A reply whose body cannot be read is still the host's answer: its status says what happened.
-          .then((r) => r.text().then((x) => String(x).trim(), () => '').then((x) => ({ ok: r.ok, said: x || `the build machine answered ${r.status}` })), () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }));
+        return controlSaid(ctx, { action, args: [target(c), ...more], repo: c.repo });
       };
       const refused = (r) => { if (row()) row().classList.remove('is-pending'); busy(false); note.textContent = `Not done: ${r.said}`; };
       const send = (post, word) => {
@@ -590,9 +589,7 @@ window.DASH_APP.panel({
         note.textContent = 'Sending…';
         // The card's repository goes with its number: Needs you lists the cards of every record, and the host
         // acts on that record's issue, never main's issue of the same number.
-        ctx.post('control', { action, args, repo: c.repo })
-          // A reply whose body cannot be read is still the host's answer: its status says what happened.
-          .then((r) => r.text().then((x) => String(x).trim(), () => '').then((x) => ({ ok: r.ok, said: x || `the build machine answered ${r.status}` })), () => ({ ok: false, said: 'the build machine did not answer. Make sure that it is on. Then try again' }))
+        controlSaid(ctx, { action, args, repo: c.repo })
           .then((r) => {
             const li = box.closest('li');
             if (!r.ok) { if (li) li.classList.remove('is-pending'); busy = false; draw(); note.textContent = `Not done: ${r.said}`; return; }
@@ -735,7 +732,7 @@ window.DASH_APP.panel({
       li.append(meta);
       return li;
     };
-    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), decisions: decisionRow };
+    const make = { tests: testsRow, engines: engineRow, testRules: testRuleRow, prices: pricesRow, unserved: unservedRow, before: beforeRow, pipeline: pipelineRow, farDeps: farDepRow, waiting: cardRow('waiting'), blocked: cardRow('blocked'), asks: (x) => window.DASH_APP.use('needs-ask', {}).askRow(x, ctx, cardLink(x), controlSaid), decisions: decisionRow };
     for (const key of Object.keys(items)) if (!Object.hasOwn(make, key)) make[key] = entryRow;
     for (const key of Object.keys(items)) {
       const g = el.querySelector(`[data-group="${key}"]`), warn = g.querySelector('.warn-note');

@@ -19,6 +19,8 @@
 #   holds them: issue, title, cost: their "Cost to every card:" line, parent, since; null when gh cannot list the issues),
 #   and farDeps (each open issue's dependency in another repository that could not be read, so the issue waits:
 #   issue, title, ref: "owner/repo#N", line: the Depends on: line naming it, reason: what gh said; null when gh cannot list the issues),
+#   and asks (each open card whose build session asked the owner a decision and waits on the answer: card, issue,
+#   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
 #   and the wait cannot end, one forced past its wait left out: issue, title, dependency, card: the shut card, since: its end,
 #   reason: who shut it and the way out; null when gh cannot list the issues),
@@ -1613,6 +1615,9 @@ snapshot() (
               else "choose keep or drop for the group: conveyor.sh control pick \(.group) keep or drop." end else . end)) as $pg
     | {time: $h.time, day: $day, repo: $h.repo,
        needsYou: {
+         # The open cards whose build session asked the owner a decision (askowner(), lib/decision.sh) and wait on the answer.
+         asks: [$c[] | select(.result == "" and .step == "decision" and (.x.decision | type) == "object")
+           | {card, issue, name: (.name // null), title, question: .x.decision.question, options: .x.decision.options, since: .stepAt}],
          waiting: [$c[] | select(.step == "blocked" and (.reason | startswith($yes) or startswith($lintyes)))
            # A stop for a lint policy change alone says so, whatever the reviewer said is visible (the rule on visible
            # changes off); a visible stop that changes lint policy too keeps the policy files after the sentence of the review.

@@ -170,8 +170,8 @@ def control_ok(body):
         return any(globals()[k].fullmatch(v[0]) is not None for k in ('ISSUE', 'REDCARD'))  # the base part's, run in this namespace
     if a in ('retry', 'close'):  # a blocked card of Needs you, or a pipeline change held there (close), by its issue; a main-red fix card by its card id
         return issues(1, 1) or (n == 1 and REDCARD.fullmatch(v[0]) is not None)
-    if a == 'unblock':  # a blocked card's Hold, by its issue (conveyor.sh unblock <issue> --hold)
-        return issues(1, 1)
+    if a in ('unblock', 'decide'):  # a blocked card's Hold, by its issue (unblock <issue> --hold); an option of a card's decision: the card id (the base part's CARD), the option's number, 1 to 4, then --asked the time of the question shown
+        return issues(1, 1) if a == 'unblock' else n == 4 and globals()['CARD'].fullmatch(v[0]) is not None and re.fullmatch(r'[1-4]', v[1]) is not None and v[2] == '--asked' and re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z', v[3]) is not None
     if a == 'build':  # a declined finding, by its line's id
         return n == 1 and DECLINED_ID.fullmatch(v[0]) is not None
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
@@ -598,8 +598,8 @@ def control_script(action, args, main, today, record=None, user=None):
     gh-write (the privacy gate, plan section 8, P5); a refused write fails the command, so the Board shows the error."""
     q = shlex.quote
     conv = 'CONVEYOR_MAIN=%s bash %s' % (q(record or main), q(main + '/conveyor/conveyor.sh'))
-    if action == 'retry':
-        return '%s retry %s' % (conv, ' '.join(q(x) for x in args))
+    if action in ('retry', 'decide'):  # decide: an option of a card's decision on Needs you, its card's session goes on with it; --asked makes it refuse a question the card no longer asks
+        return f'{conv} {action} ' + ' '.join(q(x) for x in args)
     if action == 'unblock':
         # Hold on a blocked card of Needs you: its issue held and its card given back, its kept work kept.
         return '%s unblock %s --hold' % (conv, q(args[0]))

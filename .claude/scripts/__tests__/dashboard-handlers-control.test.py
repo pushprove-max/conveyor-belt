@@ -72,7 +72,11 @@ BAD = (
     act('onboarded', 'Build'), act('onboarded', 'build;id'), act('onboarded', '-x'), act('onboarded', *(f'r{i}' for i in range(1, 102))),
     act('approve'), act('approve', '12', 'a', 'b'), act('retry', 'x'), act('retry', '12', '13'), act('retry', 'x', '--fresh'),
     act('retry', '12', '--hold'), act('retry', 'c20261115T120000-sample-12', '--fresh'), act('unblock'), act('unblock', 'x'),
-    act('unblock', '12', '--hold'), act('close'), act('close', 'x'), act('close', '012'), act('close', '12;id'), act('close', '12', '13'),
+    act('unblock', '12', '--hold'), act('decide'), act('decide', 'c20261115T120000-sample-12'), act('decide', '12', '1'),
+    act('decide', 'c20261115T120000-sample-12', '0'), act('decide', 'c20261115T120000-sample-12', '5'), act('decide', 'c20261115T120000-sample-12', '1;id'),
+    act('decide', 'c20261115T120000-sample-12', '1', '2'), act('decide', 'c20261115T120000-sample-12', '1'), act('decide', 'c20261115T120000-sample-12', '1', '--asked', '2026-11-15T12:01:00'),
+    act('decide', 'c20261115T120000-sample-12', '1', '--asked', '2026-11-15T12:01:00Z', 'x'), act('decide', 'c20261115T120000-sample-12', '1', '--at', '2026-11-15T12:01:00Z'),
+    act('close'), act('close', 'x'), act('close', '012'), act('close', '12;id'), act('close', '12', '13'),
     act('decline', ''), act('approve', 'x', 'why'), act('build'), act('build', '12'), act('build', 'd0123456789ab;id'),
     act('build', 'd0123456789ab', 'd0123456789ab'), act('approve', '12', ''), act('approve', '12', ' padded'),
     act('decline', '12', 'two\nlines'), act('decline', '12', 'x' * 301), act('unlabel', '12'), act('unlabel', 'x', 'backlog'),
@@ -236,6 +240,13 @@ class Control(unittest.TestCase):
         fresh_control()
         self.assertEqual((self.ctl(act('retry', '13'), dh.Jar()), self.ctl(act('close', '13'), dh.Jar()), calls(), self.f('gh-calls')),
                          (401, 401, '', ''), 'retry_and_close_need_the_login')
+
+    # Bug it catches: the option buttons of a card's decision on Needs you had no command, so the owner could answer only
+    # with conveyor.sh decide on the host. An option is the card id, its number and --asked the time of the question the
+    # button shows, as `conveyor.sh decide` takes them: with that time it refuses a question the card no longer asks.
+    def test_decide(self):
+        self.runs(f'CONVEYOR_MAIN={HM} decide c20261115T120000-sample-12 2 --asked 2026-11-15T12:01:00Z',
+                  act('decide', 'c20261115T120000-sample-12', '2', '--asked', '2026-11-15T12:01:00Z'), 'decide_reaches_conveyor_decide')
 
     def test_close(self):
         # Close on a blocked card of Needs you: its issue is closed through the host's gh-write (the privacy gate), with

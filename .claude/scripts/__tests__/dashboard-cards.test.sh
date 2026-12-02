@@ -637,10 +637,14 @@ q '.panels.needs.data.unserved == [{repo: "widgetshop", kind: "test", count: 2}]
 q '.panels.needs.data | .kinds == '"$(jq -c . "$SOURCE/.claude/scripts/dashboard_needs.json")"' and (.entries.pipeline | map([.repo, .issue, .title, .url]))
   == [["widgetshop", 41, "[P1] conveyor/conveyor.sh:9 a slow gate", "'"$CU"'/41"]] and .entries.farDeps == []' "Needs you is sent the shared list of its kinds and each kind's entries"
 # Bug (issue 605): an issue waiting on another repository's issue that gh cannot read was in no list the owner reads.
-answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.farDeps = [{issue: 42, title: "Use the new tool", ref: "other/repo#600", line: "Depends on: other/repo#600", reason: "no access"}]' <<<"$C")" "$C_URL" 0
+# And (#1984): a card whose build session asked the owner a decision (needsYou.asks) reached neither Needs you, with
+# its question and options for the buttons, nor the project's Needs you on the Machine panel.
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.farDeps = [{issue: 42, title: "Use the new tool", ref: "other/repo#600", line: "Depends on: other/repo#600", reason: "no access"}]
+  | .needsYou.asks = [{card: "c1-14", issue: 14, name: null, title: "Export page", question: "Which format?", options: ["CSV", "JSON"], since: "2026-11-12T08:00:00Z"}]' <<<"$C")" "$C_URL" 0
 run
 q '.panels.needs.data.cards.farDeps | map([.repo, .issue, .ref, .line, .reason, .url]) == [["widgetshop", 42, "other/repo#600", "Depends on: other/repo#600", "no access", "'"$CU"'/42"]]' "a dependency that cannot be read is in Needs you with its line and why"
-q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 42]]' "a project's Needs you counts its dependencies that cannot be read"
+q '.panels.needs.data.cards.asks | map([.repo, .card, .issue, .question, .options, .since]) == [["widgetshop", "c1-14", 14, "Which format?", ["CSV", "JSON"], "2026-11-12T08:00:00Z"]]' "a card that asks a decision is in Needs you with its question and options"
+q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 42], ["widgetshop", 14]]' "a project's Needs you counts its dependencies that cannot be read and its cards that ask a decision"
 # Bug (#1677): an issue waiting on one whose card was shut was in Needs you on the Overview, but left out of the
 # project's Needs you on the Machine panel.
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.shutDeps = [{issue: 43, title: "Use the new tool", dependency: 44, card: "c0-44", since: "2026-11-12T08:00:00Z", reason: "#43 waits for #44, but the owner shut its card c0-44"}]' <<<"$C")" "$C_URL" 0

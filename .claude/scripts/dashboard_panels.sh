@@ -10,7 +10,8 @@
 #   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
 #           testSkip (as belt's),
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
-#           dependency in another repository that could not be read, so the issue waits; and opened: each held issue a
+#           dependency in another repository that could not be read, so the issue waits; and asks: each card whose build
+#           session asked the owner a decision, as the snapshot's needsYou.asks, with repo; and opened: each held issue a
 #           collaborator or someone outside the project opened: repo, url, issue, title, priority, by, from), tests (for each record whose whole
 #           test on main fails now: the issue filed for it, the failing cases and the commits it failed between), prices
 #           (for each record whose loop found models it runs or offers with no price: repo, models), decisions (null when no named ledger
@@ -185,7 +186,7 @@
 #           in force: every project's own cap together, no more than the machine cap), used (the cards holding a slot now, every project's together),
 #           todayUsd and todayLeftOut (as cost's), repos, projects (each project on its own: repo, state, reason, loop,
 #           mode (its control record's), cap (its own, in force), guard (its control record's weekly-limit guard) and used (its cards counted against its own cap, as belt's: loop.json's count while it is behind), needs (its cards
-#           blocked or waiting for the owner's yes, its issues waiting for that yes before their build, and its open
+#           blocked or waiting for the owner's yes or a decision, its issues waiting for that yes before their build, and its open
 #           decisions, each {repo, decision: its id, title: the question}), belt,
 #           queue (pick order), held, waiting (its issues waiting on an open dependency, the snapshot's queue.waiting;
 #           null when the snapshot does not list them), order (the issues its record pins), rules, models ({builder, reviewer}: model and
@@ -389,6 +390,8 @@ PANELS_JQ='
   | ($R // [] | map(. as $r | .snap.needsYou.pipeline | arrays | .[] | tag($r))) as $pipeline
   # The dependencies in another repository that could not be read: the issue that names one waits until it reads.
   | ($R // [] | map(. as $r | .snap.needsYou.farDeps | arrays | .[] | tag($r))) as $farDeps
+  # The cards whose build session asked the owner a decision, each with its question and options (needsYou.asks).
+  | ($R // [] | map(. as $r | .snap.needsYou.asks | arrays | .[] | tag($r))) as $asks
   # The issues a collaborator or someone outside the project opened that the record holds (by.role, openedby in
   # lib/paths.sh; not the hold of a split): each waits for the owner to read it and queue it (a release). holds: the
   # labels that also hold it, which keep it out of the queue after the release.
@@ -431,7 +434,7 @@ PANELS_JQ='
   [$belt[] | select(pushFailed) | . as $c | {repo, card, issue, name: (.name // null), title, url,
        fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
-      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
+      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, asks: $asks, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.
@@ -646,7 +649,7 @@ PANELS_JQ='
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,
           mode: ($s.control.mode // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
           used: (first($behind[] | select(.repo == $r.repo) | .building | numbers) // ([$s.belt[] | select(counted)] | length)),
-          needs: (([$s.needsYou.waiting[], $s.needsYou.blocked[], ($s.needsYou.before | arrays | .[]), ($s.needsYou.pipeline | arrays | .[]), ($s.needsYou.farDeps | arrays | .[]), ($s.needsYou.shutDeps | arrays | .[]) | {card, issue, name: (.name // null), title}] | few($r))
+          needs: (([$s.needsYou.waiting[], $s.needsYou.blocked[], ($s.needsYou.before | arrays | .[]), ($s.needsYou.pipeline | arrays | .[]), ($s.needsYou.farDeps | arrays | .[]), ($s.needsYou.shutDeps | arrays | .[]), ($s.needsYou.asks | arrays | .[]) | {card, issue, name: (.name // null), title}] | few($r))
             + [$dec.decisions | arrays | .[] | select(.repo == $r.repo) | {repo, decision: .id, title: .question}]),
           belt: ([$s.belt[] | select(.landed != true) | {card, issue, name: (.name // null), title, step}] | few($r)),
           queue: ($s.queue.order | if . == null then null else map({issue, title}) | few($r) end),

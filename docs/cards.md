@@ -382,8 +382,10 @@ A Claude build session can ask you one question when the issue and the rules do 
 choice. It writes `.conveyor/decision.json` in its worktree, with a question and 2 to 4 options, and ends its turn.
 The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
 slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
-"waits for your decision". Answer with `conveyor.sh decide <card id> <option number>`: the same session goes on, on
-the model it asked from, with the option you chose as its next message, and the card shows its build step again.
+"waits for your decision". On the Board, Needs you shows the card's question with one button for each option
+([Needs you](board.md#needs-you)). Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
+same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
+its build step again and leaves Needs you.
 `conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
 card and its issue: when they are spent, the answer blocks the card.
 

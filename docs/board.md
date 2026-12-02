@@ -372,6 +372,14 @@ is.
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
   that closed part, not next to the one-sentence reason.
+- **A card that asks you.** When a card's build session asks you a decision
+  ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)), the card shows under **Cards that ask
+  you** with its question and one button for each option, in order. A click on an option runs `conveyor.sh decide
+  <card id> <option number> --asked <time>`, with the time of the question that the row shows: the build session goes
+  on with that option. The row then goes grey, and the card leaves Needs you when the Board reads Conveyor again. When
+  the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the
+  card has an answer already, or when the card does not wait on that question now: it asks another one, or it is shut
+  or blocked.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click

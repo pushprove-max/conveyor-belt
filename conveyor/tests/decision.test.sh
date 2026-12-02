@@ -193,6 +193,29 @@ t_decisionanswer() {
   grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the card did not go on with the answer decide gave: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a Board button of a question the card no longer asks answered the card's next question with its
+# number, and one of a card that waits on no decision fell through to carddecide(), which keeps the number as a blocked
+# card's decision. While c7 waits, its records name a second question (asked at Q2): decide --asked with the time of
+# the first is refused and leaves no answer; with Q2's time c7 goes on; once it went on, the same call is refused by
+# decide itself, never by carddecide().
+t_decisionasked() {
+  local c=c20260101T000000-belt-7 at out q2=2099-01-01T00:00:00Z
+  setup '[]'; echo 'echo two >> a.txt' > "$STUB/build"; usdcard 7 "$c"
+  askstart "$c"
+  at=$(st "select(.card == \"$c\" and .step == \"decision\") | .time")
+  jq -cn --arg c "$c" --arg t "$q2" '{card: $c, issue: 7, step: "decision", time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok",
+    decision: {question: "Which line goes in b.txt?", options: ["one", "two"]}}' >> "$ST/cards.jsonl"
+  if out=$(loop decide "$c" 1 --asked "$at" 2>&1); then fail "decide $c 1 --asked $at was taken though c7 asks the question of $q2 now: $out"; fi
+  [[ $out == *"waits on no decision asked at $at now"* ]] && [ ! -e "$CARDS/$c.decided" ] \
+    || fail "decide $c 1 --asked $at (a question c7 no longer asks) did not refuse with no answer kept: $out"
+  loop decide "$c" 1 --asked "$q2" > "$T/$CASE/decide.out" 2>&1 || fail "decide $c 1 --asked $q2 (the question c7 asks) failed: $(cat "$T/$CASE/decide.out")"
+  wait "$ASKPID"
+  grep -q '^ask: 0$' "$T/$CASE/run.out" || fail "the card did not go on with the answer: $(cat "$T/$CASE/run.out")"
+  if out=$(loop decide "$c" 2 --asked "$q2" 2>&1); then fail "decide $c 2 --asked $q2 was taken after c7 went on: $out"; fi
+  [[ $out == *"waits on no decision asked at $q2 now"* ]] && [[ $out != *'a decision is kept only'* ]] \
+    || fail "decide $c 2 --asked $q2, after c7 went on, was not refused by decide itself (it reached carddecide()): $out"
+}
+
 # Bug it catches: the answer resumed a card past its dollar limit, as the session that asked was on no line yet. With
 # cardusd 5, $4 on the card's lines and $2 in the asking session, the resumed session does not start, the card blocks
 # at $6, and its blocked line keeps the asking session, so the card and its issue are charged for it.
@@ -267,4 +290,46 @@ t_decisionread() {
   done < "$T/$CASE/run.out"
   [ "$(grep -c '^false odd' "$T/$CASE/run.out")" = 5 ] && [ "$(grep -c '^true {' "$T/$CASE/run.out")" = 2 ] \
     || fail "askread did not read each shape: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the snapshot gave no card's question or options, so the Board's Needs you could not show a waiting
+# card's decision; and the belt kept the answered card in step decision until its build line, as the build start line
+# the answer writes is a mark (rows.jq). needsYou.asks holds the asking card c7 with its question and options; once a
+# build start line follows its decision line, the kept snapshot read at once (recordsNow's lines) and the next build
+# both leave it out, and the belt shows c7 in its build.
+t_decisionasks() {
+  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$ST"
+  local c=c20260101T000000-belt-7 out now lk
+  # shellcheck disable=SC2016 # jq's own variables
+  jq -cn --arg c "$c" --argjson q "$ASKJSON" '{card: $c, issue: 7, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"}
+    | (. + {step: "picked", time: "2026-01-01T00:00:00Z", title: "Add a line"}), (. + {step: "decision", time: "2026-01-01T00:01:00Z", decision: $q})' > "$ST/cards.jsonl"
+  out=$(loop snapshot --fresh) || fail "the snapshot exited non-zero"
+  jq -e --arg c "$c" --argjson q "$ASKJSON" '.needsYou.asks == [{card: $c, issue: 7, name: null, title: "Add a line", question: $q.question, options: $q.options, since: "2026-01-01T00:01:00Z"}]
+    and ([.belt[] | select(.card == $c) | .step] == ["decision"])' <<<"$out" > /dev/null \
+    || fail "the snapshot does not give c7's question and options in needsYou.asks: $(jq -c '{asks: .needsYou.asks, belt: [.belt[] | {card, step}]}' <<<"$out")"
+  now=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' -1)
+  jq -cn --arg c "$c" --arg t "$now" '{card: $c, issue: 7, step: "start", of: "build", time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"}' >> "$ST/cards.jsonl"
+  # The kept lock is held while it reads, so no writer replaces the kept snapshot under it: the reader gives the kept one.
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot) || fail "the reader exited non-zero"
+  exec {lk}>&-
+  jq -e --arg c "$c" '.recordsNewer == true and .recordsNow.lines == [$c] and .needsYou.asks == []' <<<"$out" > /dev/null \
+    || fail "the kept snapshot read after the answer still lists c7 as asking: $(jq -c '{recordsNewer, lines: .recordsNow.lines, asks: .needsYou.asks}' <<<"$out")"
+  out=$(loop snapshot --fresh) || fail "the snapshot after the answer exited non-zero"
+  jq -e --arg c "$c" '.needsYou.asks == [] and ([.belt[] | select(.card == $c) | .step] == ["build"])' <<<"$out" > /dev/null \
+    || fail "the build after the answer lists c7 as asking, or not in its build: $(jq -c '{asks: .needsYou.asks, belt: [.belt[] | {card, step}]}' <<<"$out")"
+  # Bug it catches too: the kept snapshot kept c7's first question when its last line since is its next decision, so
+  # a button on the Board answered the next question with the first one's number. A second and a third question each
+  # follow: the build gives the second, and the kept snapshot read after the third leaves the second out.
+  jq -cn --arg c "$c" --arg t "$now" '{card: $c, issue: 7, step: "decision", time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"}
+    | (. + {decision: {question: "Second?", options: ["a", "b"]}}), (. + {decision: {question: "Third?", options: ["c", "d"]}})' > "$T/$CASE/next"
+  head -n 1 "$T/$CASE/next" >> "$ST/cards.jsonl"
+  out=$(loop snapshot --fresh) || fail "the snapshot after the second question exited non-zero"
+  jq -e '[.needsYou.asks[].question] == ["Second?"]' <<<"$out" > /dev/null || fail "the build does not give c7's second question: $(jq -c .needsYou.asks <<<"$out")"
+  tail -n 1 "$T/$CASE/next" >> "$ST/cards.jsonl"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  out=$(loop snapshot) || fail "the reader exited non-zero"
+  exec {lk}>&-
+  jq -e '.recordsNewer == true and .needsYou.asks == []' <<<"$out" > /dev/null \
+    || fail "the kept snapshot read after the third question still shows the second: $(jq -c '{recordsNewer, asks: .needsYou.asks}' <<<"$out")"
 }
