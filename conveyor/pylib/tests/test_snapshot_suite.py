@@ -165,7 +165,8 @@ def stale(st, src):
 
 class Same(unittest.TestCase):
     def compare(self, full, gone=None):
-        """gone: a bench source that is no folder and cannot be read, with stale() kept versions of it."""
+        """gone: a bench source that is no folder (one that cannot be read, or a URL git reads), with stale() kept
+        versions of it."""
         with tempfile.TemporaryDirectory() as d:
             main, st, src = fixture(d, full)
             if gone:
@@ -215,7 +216,9 @@ class Same(unittest.TestCase):
         self.assertEqual((p["id"], p["landed"], p["before"]["time"], p["after"]["time"], p["filed"]),
                          ("p2", "2026-11-08T02:00:00Z", "2026-11-05T00:00:00Z", "2026-11-09T00:00:00Z", {"1": "#21", "2": "e1", "3": "#22"}))
         a = py["suiteNow"]["accelerators"]
-        self.assertEqual((a["testTmpfs"]["on"], a["test.poolCommand"]["on"], a["test.cache"]["on"]), (True, True, True))
+        # testTmpfs "auto" takes the tmpfs folder on Linux only: on macOS both snapshots give /tmp, so off.
+        linux = sys.platform.startswith("linux")
+        self.assertEqual((a["testTmpfs"]["on"], a["test.poolCommand"]["on"], a["test.cache"]["on"]), (linux, True, True))
         self.assertEqual((py["serena"]["version"], py["bench"]["live"]["state"]), ("serena 1.2.3", "stopped"))
         self.assertEqual([x["name"] for x in py["bench"]["versions"]], ["main", "v1.10.0", "v1.2.0"])
 
@@ -233,6 +236,22 @@ class Same(unittest.TestCase):
         py, kept = self.compare(False, gone="/nonexistent/conveyor-src")
         self.assertEqual(py["bench"], {"versions": [{"name": "v0.1.0", "commit": "abc"}]})
         self.assertEqual(kept, {"key": "/nonexistent/conveyor-src 2026-11-10T12", "versions": [{"name": "v0.1.0", "commit": "abc"}]})
+
+    def test_url_source_read_again(self):
+        """Bug caught: when the bench source is a URL (no folder) that git can read and versions.json holds only an
+        earlier hour's list, the Python snapshot gives that stale list and does not read the source again with
+        git ls-remote, as the shell does once its cache hour ends."""
+        with tempfile.TemporaryDirectory() as d:
+            # A git bundle: a file, not a folder, that git ls-remote reads as it reads a URL, with no network.
+            repo, bundle = os.path.join(d, "r"), os.path.join(d, "src.bundle")
+            gitdo(d, "init", "-q", "-b", "main", repo)
+            c = commit(repo, "a")
+            gitdo(repo, "tag", "v1.0.0")
+            gitdo(repo, "bundle", "create", "-q", bundle, "--all")
+            fresh = [{"name": "main", "commit": c}, {"name": "v1.0.0", "commit": c}]
+            py, kept = self.compare(False, gone=bundle)
+        self.assertEqual(py["bench"], {"versions": fresh})
+        self.assertEqual(kept, {"key": f"{bundle} 2026-11-10T12", "versions": fresh})
 
 
 if __name__ == "__main__":
