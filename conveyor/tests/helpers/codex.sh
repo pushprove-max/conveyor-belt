@@ -58,3 +58,13 @@ cxwarm() { # <change>
   [ "$(cat "$T/$CASE/build")" = '{"id":"th-1","agent":"codex","model":"cx-1","ctx":5000,"step":"build","end":"number"}' ] \
     || fail "the Codex build's <worktree>.claudelast does not name its thread, agent, model, last request's context and end: $(cat "$T/$CASE/build")"
 }
+# A warm Codex fix's base: cxwarm, the build's session file then ending in a running total of 9100 in (4000 cached) and
+# 95 out, which the real session1() saves for the resumed fix try in <worktree>.out.cxbase (cxtry(), lib/claudelast.sh;
+# session1() leaves it, as session() removes it). Fails when that file is not that total of th-1's session file. Sets
+# CXW (card c7's worktree) and CXROLL (th-1's session file), which the fix's own count has since replaced.
+cxwarmbase() {
+  cxwarm 'echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":9100,\"cached_input_tokens\":4000,\"output_tokens\":95}}}}" >> "$CODEX_HOME/sessions/2026/rollout-2026-01-01T00-00-00-th-1.jsonl"'
+  CXW=$T/$CASE/cards/c7 CXROLL=$(cxrollof th-1)
+  [ "$(jq -c . "$CXW.out.cxbase" 2>&1)" = "$(jq -cn --arg f "$CXROLL" '{file: $f, total: {input_tokens: 9100, cached_input_tokens: 4000, output_tokens: 95}}')" ] \
+    || fail "session1() did not save the build's running total (9100 in, 4000 cached, 95 out, of $CXROLL) for the resumed fix: $(cat "$CXW.out.cxbase" 2>&1)"
+}

@@ -1,16 +1,37 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 300
-# Engine cases: measurements of a review stopped while it ran, of a card restarted, and of a test run's counts. The
+# Engine cases: measurements of a review or a resumed Codex fix stopped while it ran, of a card restarted, and of a test run's counts. The
 # record line helper is metrics.test.sh's l().
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/metrics.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxwarmbase()
 
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# Bugs it catches: a Codex fix that resumed the build's warm thread shares the build's session file, so `control stop`
+# after its thread.started and before a new token count charged the stopped fix the build's whole running total (5195),
+# which the build's line already counts; or charged it nothing read, which the Board prices at the fixes' median, not
+# $0; or session1() saved no base for the resumed try, so a real stop had none to subtract. The base is the one the
+# real session1() saved (cxwarmbase()); stopped() is called as the loop calls it: once with no new count, once after a
+# count of the fix (9300 in, 4100 cached, 100 out), which is charged only what it added.
+t_metricsstopcxfix() {
+  local n
+  cxwarmbase
+  for n in 1 2; do
+    jq -cn '{card: "c7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "fix"}' >> "$ST/cards.jsonl"
+    tc() { echo "{\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"total_token_usage\":{\"input_tokens\":$1,\"cached_input_tokens\":$2,\"output_tokens\":$3}}}}"; }
+    tc 9100 4000 95 > "$CXROLL"; [ "$n" = 1 ] || tc 9300 4100 100 >> "$CXROLL" # the build's count; stopped() removes the file each time
+    echo '{"type":"thread.started","thread_id":"th-1"}' > "$CXW.out"; echo '{"model":"cx-1"}' > "$CXW.live"
+    fx_in 'stopped c7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
+  done
+  [ "$(st 'select(.step == "fix" and .result == "stopped") | [.tokens.codex, .usage.input, .usage.read, .usage.output, has("unread")]' | jq -sc .)" = '[[0,0,0,0,false],[105,100,100,5,false]]' ] \
+    || fail "the stopped resumed Codex fix (base 9100 in, 4000 cached, 95 out; then a count of 9300, 4100, 100) was charged the build's tokens, or nothing read: $(st 'select(.step == "fix")')"
+}
 
 # A review stopped before its turn completed: what it used is the running total its session file holds.
 # serve ends at its own time limit, here and in the two cases below: each wait is for what it does, until that is

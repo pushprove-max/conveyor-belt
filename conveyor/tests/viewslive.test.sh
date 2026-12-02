@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxwarmbase()
 
 # Bugs: a card that is building shows no dollars until its session ends, or $0 before the session has said
 # anything; an answer of the model that comes as several events is counted once for each; a long session that is
@@ -39,10 +40,10 @@ lines() { # <step>...
 }
 # watch() (lib/session.sh), the engine's own, on a <step> held open until $STUB/go, whose output is <output file> as
 # it stands; its live record is copied to $W.seen once <jq test> holds of it, and it is gone once the step ends.
-viewswatched() { # <output file> <step> <model> <jq test>
+viewswatched() { # <output file> <step> <model> <jq test> [the program that runs it: codex for a Codex build, fix or rebase]
   # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
   ( . "$SRC/lib/portable.sh"; . "$SRC/lib/claudelast.sh"; eval "$(for f in watch rollout holds; do sed -n "/^$f() {/,/^}/p" "$SRC/lib/session.sh"; done)"; LIVE=0.05 STUCK=600 SESSION_STUCK=600
-    (while [ -d "$STUB" ] && [ ! -e "$STUB/go" ]; do sleep 0.05; done) & watch $! "$1" "$W.live" "$2" "$3" ) > "$T/$CASE/run.out" 2>&1 & run=$!
+    (while [ -d "$STUB" ] && [ ! -e "$STUB/go" ]; do sleep 0.05; done) & watch $! "$1" "$W.live" "$2" "$3" ${5:+"$5"} ) > "$T/$CASE/run.out" 2>&1 & run=$!
   # A wait on a real process: watch() keeps the live record only while its step runs and removes it as the step ends
   # (a step that has ended leaves it nothing to read), so the record is read while the step is held.
   wait_until "jq -e '$4' '$W.live'" "cat '$W.live'" || { : > "$STUB/go"; wait $run; fail "the live record never held $4: $(cat "$T/$CASE/run.out")"; }
@@ -87,6 +88,24 @@ t_livereview() { livestart; lines picked worktree deps brief start:build 'build:
   cp "$W.seen" "$W.live"
   [ "$(snap '.belt[0] | [.track.label, .tokens.codex, .reading, .tokens.claude, .usd > 0, (.live.lastOutputAt | fromdate > 0)]')" = '["review 1 of 3",600500,true,35,true,true]' ] \
     || fail "the reading of a running review: $(snap '.belt[0]')"
+}
+# Bug it catches: a Codex fix that resumed the build's warm thread shares the build's session file, and watch() showed
+# that file's whole running total (the build's 9100 in and 95 out with it) as the fix's live usage. With the base the
+# real session1() saved for the resumed try (cxwarmbase()), the live usage is only what the fix added since.
+t_livecxfix() {
+  cxwarmbase; W=$CXW
+  echo '{"type":"thread.started","thread_id":"th-1"}' > "$W.out"
+  # Before the fix writes its first count, its file's last count is still the build's: the fix has added nothing yet.
+  printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":9100,"cached_input_tokens":4000,"output_tokens":95}}}}' > "$CXROLL"
+  viewswatched "$W.out" fix cx-1 '.usage != null' codex
+  [ "$(jq -c .usage "$W.seen")" = '{"input":0,"write":0,"write1h":0,"read":0,"output":0}' ] \
+    || fail "the live usage of a resumed Codex fix before its first count (its file's last count the build's 9100 in, 4000 cached, 95 out) is not 0: $(cat "$W.seen")"
+  # Then the fix's first count.
+  rm -f "$STUB/go"
+  printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":9300,"cached_input_tokens":4100,"output_tokens":100}}}}' >> "$CXROLL"
+  viewswatched "$W.out" fix cx-1 '.usage != null' codex
+  [ "$(jq -c .usage "$W.seen")" = '{"input":100,"write":0,"write1h":0,"read":100,"output":5}' ] \
+    || fail "the live usage of a resumed Codex fix (base 9100 in, 4000 cached, 95 out; its file's last count 9300, 4100, 100) is not what it added: $(cat "$W.seen")"
 }
 # The first review says NO-GO (44 lines, 43 of them findings), the next two say NO-GO too; the test run then runs its
 # three files each alone, and c.test.sh runs now.
