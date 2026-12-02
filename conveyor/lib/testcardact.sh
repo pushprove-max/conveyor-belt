@@ -137,6 +137,17 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
       fi
       kp=${k:+$ST/$k/$1.patch}; [ -z "$moved" ] || kp=''
       branchjoin "$1" "$l" "$br" "$tip" "$kp" || { [ -z "$moved" ] || mv "$moved" "$ST/$k/"; return 1; }
+    elif [[ $2 != "Visible change declined: "* ]]; then
+      # An entry "Branch: <branch>" (an older engine's Approve made it) whose kept patch stays: `retry` gives it the
+      # body of the tip that patch was made from (branchback()), so Approve refuses a tip that cannot be read, as with
+      # no entry; else the yes would stay on the entry through a `retry --fresh` of another tip. A decline is saved.
+      br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
+      k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$l")
+      if [ -n "$br" ] && [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ] \
+        && jq -e --arg c "$1" --arg b "Branch: $br" 'any(.cards[]?; .card == $c and .label == $b)' "$TACARDS" >/dev/null 2>&1; then
+        tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+        branchkepttip "$1" "$l" "$tip" >/dev/null || return 1
+      fi
     fi
     { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" && rec=$(jq -ce '.cards | arrays' "$TACARDS") \
       && jq -c --arg c "$1" --arg l "$2" '{cards: map(if .card == $c then .body = ((.body // "" | sub("\n+\\z"; "")) + "\n\n" + $l + "\n") else . end)}' <<<"$rec" > "$TACARDS.new" \
