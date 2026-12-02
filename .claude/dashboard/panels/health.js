@@ -150,11 +150,14 @@ window.DASH_APP.panel({
         const e = r.pushError || {}, line = h('span', 'detail');
         line.append('Push failing for ', ctx.since(r.pushFailingSince, ''), typeof e.check === 'string' && e.check ? `: ${e.check} failed` : '');
         // A failed check's fix card (pushError.fix) that leaves the owner nothing to do (needsYou false) keeps it out of Needs you.
+        // A landed fix is on main whatever needsYou says: the engine sets needsYou for it when Push on landing is off or
+        // no loop runs. Only a running loop pushes it by itself (owed(), conveyor/lib/push.sh).
         const fx = e.fix && typeof e.fix === 'object' ? e.fix : null;
         check(`Last push${of}`, ctx.chip('Failing', 'bad'), line, { tail: e.reason }, pair).next = e.kind !== 'check'
           ? 'Conveyor tries it again by itself. If a retry fails, it shows in Needs you.'
-          : fx && fx.needsYou !== true
-            ? (fx.state === 'landed' ? `Conveyor's fix card ${fx.card} landed. Conveyor pushes it next if Push on landing is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`
+          : fx && (fx.state === 'landed' || fx.needsYou !== true)
+            ? (fx.state === 'landed' ? `Conveyor's fix card ${fx.card} landed. ${r.loop ? `Conveyor pushes it next if Push on landing is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`
+              : `Conveyor is not running, so it does not push it. To push it, ${steps.pushHow(pair) || 'use Push now'}.`}`
               : `Conveyor's fix card ${fx.card || 'for it'} is ${fx.state === 'queued' ? 'queued' : `at ${fx.state}`}. The push waits until a fix lands on main. When that card lands, Conveyor pushes if Push on landing is on. If it is off, ${steps.pushHow(pair) || 'use Push now'}.`)
             : 'It is in Needs you. The push waits until a fix lands on main, and Conveyor does not try it again before that.';
       } else if (r.unpushed.length) {

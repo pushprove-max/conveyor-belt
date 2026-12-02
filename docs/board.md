@@ -562,7 +562,8 @@ is.
   **Push now** for the project of the row, the same buttons as in Push and tests. Click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
-  cards that landed wait for a push, also when the fix card is on main.
+  cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
+  does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
 - Flaky tests and Test times have their own buttons (above). Each other Health row keeps its next step as text. The
   step is on the machine (sign in, start Conveyor, free disk space, send SIGCONT), is a choice of a value on the Rules
   tab (a reviewer and its model, the account that takes the work, a lower **Cards at once** for **Weekly spend** and
