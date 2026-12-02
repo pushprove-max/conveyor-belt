@@ -312,6 +312,14 @@ pick, the snapshot, the Board, `conveyor.sh cards` and `conveyor.sh health` leav
 fields or steps this engine does not know (newest <time>): a newer engine wrote them; this engine skips them`. When
 you update this engine to one that knows the field or step, it reads the line again.
 
+The engine also checks each card line before it writes it (`state.py append cards`). A line that has a field the
+check does not know, such as a misspelled name, or a field with a value of the wrong type, is not written. The log
+names the line and the field, and the card is blocked with `the engine could not write the <step> line of this card
+to the card records`. `conveyor/pylib/schema.py` holds the same rules as `conveyor/jq/check.jq`: a change to one is a
+change to the other. To list the lines that the check refuses, with the field and the kind (`unknown` or `bad`), as
+the record check gives them, run `python3 -S conveyor/pylib/state.py <state folder> check cards`. It exits 1 when a
+line is `bad`.
+
 When the turn picks nothing, it waits (`turnwait`) until a card, the push or the machine hold's check ends, or until
 the turn's timer ends. `conveyor.sh control hold`, `conveyor.sh control release` and the Foreman's filing hooks also
 end the wait, so the next turn starts at once. A `run` ends at the first turn where none of its cards, pushes, machine hold checks or picks
@@ -2951,7 +2959,8 @@ at the latest when its turn ends. In all other cases the hook runs `waiter.sh`, 
 ## Python modules
 
 The engine's Python files are in the package `conveyor/pylib/`: the state database (`state.py`, also its daemon,
-`state.py --daemon`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
+`state.py --daemon`), the typed schemas of the card records and the control record (`schema.py`, and
+`controlrecord.py` for the control record, read by `jsontype.py`), the stream of `conveyor.sh watch` (`watch.py`), the card figures of the snapshot
 (`cardruns.py`), the fast resolver's conflict text (`fastfit.py`) and the copy of main's test files that follows no
 link (`nofollow.py`). They use the Python 3 standard library only, and need no build step. The engine runs each one by
 its module name, with the engine folder on the path:

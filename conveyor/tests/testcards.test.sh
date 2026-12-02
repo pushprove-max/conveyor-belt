@@ -140,7 +140,7 @@ t_tctrim() {
   jq -cn '{cards: ([{file: "p.test.sh", title: "Optimize the test file p.test.sh", body: "b", time: "2026-11-01T00:00:00Z", card: null}]
     + [range(1; 204) | {file: "d.test.sh", title: "t", body: "b", time: "2026-11-01T00:00:00Z", card: "c\(.)"}])}' > "$ST/testactions/cards.json"
   fx_in 'append "$(line c1 0 landed ok)" && append "$(line c2 0 blocked blocked "{\"reason\":\"build: it failed\"}")" \
-    && append "$(line c3 0 bugproof ok "{\"speed\":{\"fix\":\"deleted\"}}")" && append "$(line c3 0 landed ok)" \
+    && append "$(line c3 0 bugproof ok "{\"speed\":{\"file\":\"d.test.sh\",\"before\":1,\"after\":null,\"fix\":\"deleted\",\"into\":[]}}")" && append "$(line c3 0 landed ok)" \
     && testcard n.test.sh "Optimize the test file n.test.sh" "Make it cheaper."'
   [ "$RC" = 0 ] || fail "testcard n.test.sh failed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -c '[(.cards | length), .cards[0].file, .cards[1].card, .cards[2].card, .cards[3].card, .cards[-2].card, .cards[-1].file, .cards[-1].card]' "$ST/testactions/cards.json")" = '[204,"p.test.sh","c2","c3","c4","c203","n.test.sh",null]' ] \

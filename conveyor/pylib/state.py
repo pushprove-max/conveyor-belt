@@ -17,7 +17,13 @@ being written is read once it ends.
 Usage: state.py <state folder> <command> ...
   append <table>            the lines on stdin, appended to the file and the table. The caller holds the file's lock,
                             as before. Exit 1 only when the file could not be written; a database that could not
-                            take them takes them from the file at its next call.
+                            take them takes them from the file at its next call. Card lines (append cards) are
+                            read first (refused(), pylib/schema.py): a line that is not JSON, or has a field the
+                            schema does not know (misspelled) or a known field not of its type, is refused, its
+                            line and field named, with exit 2 and nothing written.
+  check <table>             each line of the card lines (cards or retried) that jq/check.jq refuses, as check.jq
+                            prints it: `<line number> TAB <field> TAB <kind>`, kind unknown (a field or step only a
+                            newer engine knows, #2015) or bad. Exit 1 when a line is bad.
   rewrite <table> [sync]    the file holds the lines on stdin alone, rewritten in place (a lock held on the file
                             itself finds the same file), and the table is made from it anew. The caller holds the
                             file's lock. Exit 1 when the file could not be written whole. With sync, the file and its
@@ -66,6 +72,7 @@ state.py --daemon <sock>    serves the commands above on the Unix socket <sock>,
 """
 import fcntl
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -266,12 +273,53 @@ def syncfile(path):
         return 1
 
 
+def schema():
+    """pylib.schema, imported at its first use: building its dataclasses takes some 40 ms, which a call that appends
+    no card line and checks none does not pay. Run as a file (python3 pylib/state.py), the folder above this one goes
+    on the end of the path, to import it as the package's."""
+    if not __package__:
+        top = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        if top not in sys.path:
+            sys.path.append(top)
+    return importlib.import_module(f"{__package__ or 'pylib'}.schema")
+
+
+def unfit(data):
+    """Why the card lines of data (bytes ending at a newline) must not be appended: the first line refused, by its
+    number among them, and why (schema.refused(): the field it names); None when each may be."""
+    s = schema()
+    for n, line in enumerate(data.decode("utf-8", "replace").split("\n")[:-1], 1):
+        try:
+            why = s.refused(json.loads(line))
+        except ValueError:
+            why = "not JSON"
+        if why:
+            return f"line {n} of the card lines to append: {why}"
+    return None
+
+
+def check(folder, t):
+    """state.py check: schema.check() of the table's lines, printed as check.jq prints them."""
+    db = opened(folder, [t])
+    lines = answer(db, "lines", [t])
+    db.commit()
+    out = schema().check(lines)
+    sys.stdout.write("".join(f"{n}\t{f}\t{k}\n" for n, f, k in out))
+    return 1 if any(k == "bad" for _, _, k in out) else 0
+
+
 def append(folder, t, durable=False):
     data = stdin()
     if not data:
         return 0
     if not data.endswith(b"\n"):
         data += b"\n"
+    # A card line is refused before the file or the database is touched: a misspelled or mistyped field written now
+    # would be set aside unread later (quarantine(), lib/views.sh), and what it records lost.
+    why = unfit(data) if t == "cards" else None
+    if why:
+        print(f"state.py: {why}; nothing was written", file=sys.stderr)
+        return 2
     db = None
     try:
         db = opened(folder, [t])
@@ -506,6 +554,10 @@ def main(argv):
         return rewrite(folder, argv[3], stdin(), argv[4:] == ["sync"])
     if cmd == "keep" and len(argv) == 6 and argv[3] in TABLES and argv[4].isdigit() and argv[5].isdigit():
         return keep(folder, argv[3], int(argv[4]), int(argv[5]))
+    if cmd == "check" and len(argv) == 4:
+        if argv[3] not in ("cards", "retried"):
+            fail(f"check reads the card lines (cards, retried) alone: {argv[3]}")
+        return check(folder, argv[3])
     if cmd == "sync" and len(argv) == 4:
         return syncfile(mine(argv[3]))
     if cmd == "vacuum" and len(argv) == 3:

@@ -20,7 +20,7 @@ t_snapsplithold() {
   fx_in '. "$SRC/lib/snapshot.sh" && eval "$(declare -f stdb | sed "1s/^stdb /realstdb /")" || exit 9
     record c5 5 picked ok && echo "{\"held\":[]}" > "$CONTROL" || exit 9
     stdb() { realstdb "$@" || return; [ "${1:-}" = ask ] && [ ! -e "$T/$CASE/split" ] || return 0; : > "$T/$CASE/split"
-      record c5 5 split split "{\"split\":{\"verdict\":\"split\",\"filed\":[8,9]}}" && CTLSYNC=1 locked control hold 5 > /dev/null; }
+      record c5 5 split split "{\"split\":{\"hash\":\"h\",\"mode\":\"on\",\"size\":{\"areas\":1,\"chars\":1,\"doneWhen\":1,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"filed\":[8,9]}}" && CTLSYNC=1 locked control hold 5 > /dev/null; }
     d=$T/$CASE/scratch; mkdir -p "$d" && snapcopy; echo "snapcopy: $?"
     echo "held: $(jq -c "[.held[]? | select(. == 5)]" "$d/control.json")"
     echo "split: $(grep -c "\"step\":\"split\"" "$STATE.copy")"

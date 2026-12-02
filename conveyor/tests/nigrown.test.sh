@@ -15,7 +15,8 @@
 # ngorder: a released Foreman order that depends on #101, with #7 open and #101 closed (not in the open issues); its id
 # in $NGID. ngstart: the start line of #7's filing that closes #101 (a.sh) and an object-less item (an odd replaces
 # entry). nggrown: #7's grown line, which filed #102 (a.sh, in place of #101) and #103 (b.sh, no file of #101).
-# ngpick <open issue numbers>: the pick, with those issues open.
+# ngpick <open issue numbers>: the pick, with those issues open. A line with odd items goes into the records file as
+# a hand edit or an older engine left it: the engine's append (state.py append) refuses a field not of its type.
 NGP=c20261101T000000-main-7
 ngorder() {
   nisetup foremanissues
@@ -33,7 +34,7 @@ ngpick() { fx_in "locked testpick '$(jq -cn '$ARGS.positional | map({number: .})
 # named. #103 takes no file of #101, so it holds nothing; once #102 closes, the order is picked.
 t_nigrownwait() {
   ngorder
-  fx_in 'append "$('"$(ngstart)"')" && append "$('"$(nggrown)"')"'; [ "$RC" = 0 ] || fail "the lines of #7's filing could not be written: $(cat "$T/$CASE/run.out")"
+  fx_in '{ '"$(ngstart)"' && '"$(nggrown)"'; } >> "$STATE"'; [ "$RC" = 0 ] || fail "the lines of #7's filing could not be written: $(cat "$T/$CASE/run.out")"
   ngpick 7 102 103
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID (Depends on: #101, closed by #7's grown filing) while #7 is open: $(cat "$T/$CASE/run.out")"
   fx_in 'append "$(line '"$NGP"' 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'; ngpick 102 103
@@ -61,7 +62,7 @@ t_nigrownretried() {
 t_nigrownresumed() {
   ngorder
   fx_in 'mkdir -p "${RETRIED%/*}" && '"$(ngstart)"' >> "$RETRIED"'; [ "$RC" = 0 ] || fail "the retried start line could not be written: $(cat "$T/$CASE/run.out")"
-  fx_in 'append "$(line c20261102T000000-main-7 7 start ok '\''{"of":"file","handed":[{"n":101,"files":["a.sh"],"to":[102]},{"n":101,"files":["a.sh"]},{"n":101,"files":["a.sh"],"to":["103",null]},5]}'\'')"'
+  fx_in 'line c20261102T000000-main-7 7 start ok '\''{"of":"file","handed":[{"n":101,"files":["a.sh"],"to":[102]},{"n":101,"files":["a.sh"]},{"n":101,"files":["a.sh"],"to":["103",null]},5]}'\'' >> "$STATE"'
   [ "$RC" = 0 ] || fail "the recovering card's start line could not be written: $(cat "$T/$CASE/run.out")"
   fx_in 'append "$(line c20261102T000000-main-7 7 landed ok "{\"sha\":\"abc\",\"product\":false}")"'; ngpick 102 103
   [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "the pick took the order $NGID once #7 landed while #102, which a recovered filing handed #101 to, is open: $(cat "$T/$CASE/run.out")"
