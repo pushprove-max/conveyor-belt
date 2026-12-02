@@ -3110,7 +3110,9 @@ PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module> <argument>...
 folder where the command runs. A `pylib` folder in your checkout is never run in place of the engine's own.
 
 When a run names the daemon's socket (`CONVEYOR_STDB_SOCK`), the actions of the package `control/` ask that daemon,
-as the state database's calls do, and start no Python of their own.
+as the state database's calls do, and start no Python of their own. When no daemon listens on that socket (the daemon
+was stopped and left its socket file, or the file is gone), these calls run in a Python of their own, as with no
+socket named.
 
 The actions of the package `control/` refuse a `control.json` that holds a number past 2^53, a number other than 0
 that is nearer to 0 than 1e-300, or a number with more than 15 significant digits that a 64-bit float does not hold

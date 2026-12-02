@@ -85,6 +85,21 @@ clockstamp() { # <clock> <jq program> <line>
 PYMOD='import sys
 if sys.path[:1] == [""]: del sys.path[0]
 import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
+# The daemon's answer (stdb_rpc -m <module> <sock> <folder> [args], pylib/daemon.py) for stdb(), pyview(), ctlrun()
+# (lib/control.sh) and claimpy() (lib/claim.sh). Where no daemon listens on <sock> (it was killed and left its socket,
+# or the file is gone), stdb_rpc returns 69 having sent nothing and read no stdin, and the module runs in a python3 of
+# its own, as with no socket named: the call does not fail until a person unsets CONVEYOR_STDB_SOCK.
+stdbrpc() { # <module> <sock> <folder> [args]
+  local rc
+  stdb_rpc -m "$1" "$2" "${@:3}"; rc=$?
+  [ "$rc" = 69 ] || return "$rc"
+  case $1 in
+    state) python3 -S -c "$PYMOD" pylib.state "${@:3}" ;;
+    views) python3 -S -c "$PYMOD" pylib.views "${@:4}" ;; # pylib.views run on its own takes no folder
+    control | claim) python3 -S -c "$PYMOD" "pylib.$1.__main__" "${@:3}" ;;
+    *) return "$rc" ;;
+  esac
+}
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
@@ -92,6 +107,7 @@ import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=T
 # -S: it imports the standard library alone, and the site start-up was a fifth of each call's time.
 # With CONVEYOR_STDB_SOCK set and CONVEYOR_STDB_DIRECT not, a call asks the daemon on that socket (`state.py --daemon`,
 # through the stdb_rpc builtin of tools/sh-accel/) in place of a python3 of its own: the same answer, no process start.
+# Where no daemon listens there, the call runs in a python3 of its own (stdbrpc() above).
 #
 # The answer to one question (`ask <question> <arg>...`, no -o) is kept in the shell that asked (ASKED_V, by the
 # question) while the files of the tables it reads are unchanged since (ASKED_K: p_filekey of each, or that it is not
@@ -104,7 +120,7 @@ declare -A ASKED_K=() ASKED_V=()
 stdb() {
   local q k='' t v rc run=(python3 -S -c "$PYMOD" pylib.state)
   [ -d "${CODE:-}" ] || CODE=$HERE # the card's copy, removed by its closing line written in a subshell (codeoff())
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc state "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
     case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit|declined) t=$2 ;; *) t=cards ;; esac
     for t in $t; do
@@ -517,7 +533,7 @@ SPENTSTEPS='[.[] | objects | .time as $t
 pyview() { # <view> [<arg>...]
   local in py sh rc run=(python3 -S -c "$PYMOD" pylib.views)
   [ -d "${CODE:-}" ] || CODE=$HERE
-  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
+  [ "$1" = day ] || [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc views "$CONVEYOR_STDB_SOCK" "${STATE%/*}")
   [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] || { PYTHONPATH="$CODE" "${run[@]}" "$@"; return; }
   in=$(cat; echo .); in=${in%.}
   py=$(printf '%s' "$in" | PYTHONPATH="$CODE" "${run[@]}" "$@" && echo .); rc=$?

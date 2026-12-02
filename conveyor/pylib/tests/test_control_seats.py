@@ -344,10 +344,13 @@ python3() {
   if [ "${a[5]:-}" = ask ]; then echo "ask ${a[6]:-}"; else while [ "$i" -lt "$#" ] && [ "${a[i]}" != -- ]; do i=$((i + 1)); done; echo "${a[5]:-} ${a[i+1]:-}"; fi >> "$S/py"
   command python3 "$@"
 }
+# macOS's paste (BSD) prints its usage and fails with no file operand; GNU's reads stdin. This stand-in fails as BSD's
+# does, so a harness line that calls paste with no `-` (its action log then lost on macOS) fails on Linux too.
+paste() { [ "${!#}" = - ] || { echo "usage: paste [-s] [-d delimiters] file ..." >&2; return 1; }; command paste "$@"; }
 while IFS= read -r l; do
   : > "$S/py"
   ( export CONVEYOR_PY_VERIFY=1 CONVEYOR_NOW=1767225600; eval "set -- $l"; control "$@" ) > /dev/null 2> "$S/err"; rc=$?
-  printf '%s\t%s\t%s\t%s\n' "$l" "$rc" "$(grep -m1 CONVEYOR_PY_VERIFY "$S/err")" "$(sort -u "$S/py" | paste -sd,)"
+  printf '%s\t%s\t%s\t%s\n' "$l" "$rc" "$(grep -m1 CONVEYOR_PY_VERIFY "$S/err")" "$(sort -u "$S/py" | paste -sd, -)"
 done < "$S/actions"
 '''
 
@@ -369,7 +372,7 @@ cd "$S" || exit 97
 while IFS= read -r l; do
   : > "$S/py"
   ( export CONVEYOR_PY_VERIFY=1 CONVEYOR_NOW=1767225600; eval "$l" ) > /dev/null 2> "$S/err"; rc=$?
-  printf '%s\t%s\t%s\t%s\n' "$l" "$rc" "$(grep -m1 CONVEYOR_PY_VERIFY "$S/err")" "$(sort -u "$S/py" | paste -sd,)"
+  printf '%s\t%s\t%s\t%s\n' "$l" "$rc" "$(grep -m1 CONVEYOR_PY_VERIFY "$S/err")" "$(sort -u "$S/py" | paste -sd, -)"
 done < "$S/lines"
 '''
 
