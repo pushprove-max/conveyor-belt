@@ -67,8 +67,7 @@ Some pack settings that this site names:
   it goes on with its current code and restarts on the new commit when the run ends (a loop that runs from a
   checkout also waits for the period that is given below). A loop that you start with `serve` from a checkout of the plugin
   uses the same rule for each new commit of that checkout. It does not stop picking cards when such a commit lands,
-  and it restarts at most one time in the period that the environment variable `CONVEYOR_RESTARTGAP` sets, in seconds
-  (10 minutes when it is not set): it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
+  and it restarts at most one time in a period of 10 minutes: it restarts only after it has run for that period. When you change the pin (`plugin.commit`), a loop that
   runs from an installed commit always restarts. A loop that you start from a checkout does not restart when the pin
   changes.
 - `auto.reserved`: what `/conveyor-belt:auto` never decides ([Foreman](foreman.md)).
