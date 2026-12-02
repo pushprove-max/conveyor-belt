@@ -6,11 +6,15 @@
 // card's settings file, the one a Claude session of the card runs with. It answers as Codex reads a PreToolUse hook:
 // a refused call is exit 2 with the guard's message on stderr (Codex runs no such call, and tells the model the
 // message); a command a hook rewrote is {"hookSpecificOutput": {permissionDecision: "allow", updatedInput}}, and
-// Codex runs the rewrite; an allowed call is exit 0 and nothing. A tool this file does not map to one of Claude's is
+// Codex runs the rewrite; an allowed call is exit 0 and nothing. An update_plan or view_image call that no hook's
+// matcher and no deny rule of the settings covers is allowed with no spawn of guard.sh (unguarded, screen.mjs); a
+// settings shape that reader does not know goes to guard.sh. A tool this file does not map to one of Claude's is
 // refused, as is any call when the guards cannot run: never run unguarded.
 // Usage: node guard.mjs <the card's settings file> <worktree> < <the call>
 import { readFileSync, writeSync } from "node:fs"
-import { abs, patchcalls, screen } from "../opencode/screen.mjs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import { abs, patchcalls, screen, unguarded } from "../opencode/screen.mjs"
 
 const [settings, dir] = process.argv.slice(2)
 // Written at once (writeSync): a pipe written the other way may not be flushed before the exit.
@@ -21,11 +25,23 @@ const no = (why) => { writeSync(2, String(why).trim() + "\n"); process.exit(2) }
 // Codex runs no hook for write_stdin (keys sent to a command already running), so this file never sees it: session.sh
 // runs commands without a terminal (--disable unified_exec_tty), their input closed, so Codex refuses any keys sent to
 // one and the tool can only wait for output. Subagents, questions, MCP tools and the rest are not here and are
-// refused.
+// refused, but for Serena's search tools (serenaread below).
 const TOOLS = {
   Bash: ["Bash", (a) => ({ command: a.command, description: a.description, timeout: a.timeout })],
   update_plan: ["TodoWrite", (a) => ({ todos: a.plan })],
   view_image: ["Read", (a, d) => ({ file_path: abs(d, a.path) })],
+}
+
+// The MCP tools a card session may call: mcp__serena__<tool> for each tool of SERENAREAD, Serena's search tools, read
+// from its one source, ../lib/serena.sh (its one line `SERENAREAD=(<tool> ...)`). Every other MCP tool writes, runs a
+// command or changes Serena, and is refused; so is every MCP call when that line cannot be read.
+const serenaread = () => {
+  const src = join(dirname(fileURLToPath(import.meta.url)), "..", "lib", "serena.sh")
+  let lines
+  try { lines = readFileSync(src, "utf8").split("\n").filter((l) => l.startsWith("SERENAREAD=")) } catch { lines = [] }
+  const m = lines.length === 1 ? /^SERENAREAD=\(([a-z_]+(?: [a-z_]+)*)\)$/.exec(lines[0]) : null
+  if (!m) no(`conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in ${src}) cannot be read, so no MCP tool may be used: refused`)
+  return m[1].split(" ").map((t) => `mcp__serena__${t}`)
 }
 
 try {
@@ -43,9 +59,13 @@ try {
       if (screen(settings, dir, cwd, call.session_id, t, i)) no(`conveyor: a card guard rewrote the ${t} of ${i.file_path} in this apply_patch call, and only a command's rewrite can be applied here: refused`)
     process.exit(0)
   }
-  const map = TOOLS[tool]
-  if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${[...Object.keys(TOOLS), "apply_patch"].join(", ")}): refused`)
-  const rewrite = screen(settings, dir, cwd, call.session_id, map[0], map[1](args, cwd))
+  // A Serena search call has Claude's name for it already (mcp__serena__<tool>), and its input as Codex gives it.
+  const map = TOOLS[tool] ?? (typeof tool === "string" && tool.startsWith("mcp__") && serenaread().includes(tool) ? [tool, (a) => a] : null)
+  if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${[...Object.keys(TOOLS), "apply_patch"].join(", ")}, and of MCP tools only Serena's search tools): refused`)
+  const input = map[1](args, cwd)
+  // An update_plan or view_image call no hook and no deny rule of the settings can touch is allowed with no spawn of guard.sh.
+  if (unguarded(settings, dir, map[0], input)) process.exit(0)
+  const rewrite = screen(settings, dir, cwd, call.session_id, map[0], input)
   if (!rewrite) process.exit(0)
   // Only a command's rewrite can be put back into Codex's call as it was meant; any other is refused.
   if (map[0] !== "Bash" || typeof rewrite.command !== "string") no(`conveyor: a card guard rewrote this ${tool} call, and only a command's rewrite can be applied here: refused`)

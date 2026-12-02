@@ -119,8 +119,7 @@ its own, and the Board's Rules tab sets them in its Judge row.
   does not list `--agent-interface` (Serena 1.x) starts without that option. The repository's git exclude file
   (`.git/info/exclude`) gets the line `/.serena/`, so Serena's project files never join a card's change. A session can use only its search tools (`find_symbol`,
   `find_referencing_symbols`, `get_symbols_overview`), and its prompt has one line that names them. A Codex build or
-  fix session, an OpenCode session and an Antigravity session get no Serena: the Codex guard hook refuses each MCP
-  tool. When serena is not on PATH, the session starts without it, and the loop's log says `Serena rule on, but
+  fix session, an OpenCode session and an Antigravity session get no Serena. When serena is not on PATH, the session starts without it, and the loop's log says `Serena rule on, but
   serena is not installed`.
 - `split`: the rule Split large issues, `off`, `shadow` or `on`. It is on by default (`conveyor.sh control rules split=<off|shadow|on>`).
   Before a card builds, code measures its issue against the pack's `split` limits; an issue that reaches
@@ -588,11 +587,13 @@ session runs. A refusal is exit 2 with the hook's message, which Codex gives the
 | Denied reads (`permissions.deny`, `Read(**/package-lock.json)`) | permission rule | `guard.sh` refuses a call of that tool on a matching path; Codex has no Read tool (it reads with commands, which a Claude session's Bash may do too) |
 | `worker-ask-guard.sh`: a card session asks nobody | PreToolUse hook on AskUserQuestion | `codex exec` does not run `request_user_input`, and the hook refuses it |
 | No subagent (`--disallowedTools Agent`) | flag | the hook refuses `spawn_agent` and every other agent tool |
-| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, each MCP tool among them |
+| No MCP server (`--strict-mcp-config`) | flag | a Codex with `--ignore-user-config` and `--ignore-rules` gets both, with `-c notify=[]` and `--disable plugins` and `--disable skill_search` when it has those features, and `-c skills.include_instructions=false -c skills.bundled.enabled=false`, so the `config.toml` in the Codex home is not read and the model gets no list of skills; each MCP server of `.codex/config.toml` in the session's folder is turned off (`-c mcp_servers.<name>.enabled=false`). An older Codex gets `-c notify=[]`, and each MCP server of both files is turned off. The hook refuses every tool it does not map to a Claude tool, and each MCP tool but Serena's search tools |
 | No web search beyond what the hooks see | (Claude's WebSearch goes through the hooks) | Codex's web search is off: Codex runs it on its side and gives it no hook |
 
-The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite) and `view_image` (as Read); any other
-tool is refused. Guards that cannot run (no settings file, the runner failing) refuse every call. No guard of a
+The hook maps `Bash`, `apply_patch`, `update_plan` (as TodoWrite), `view_image` (as Read) and Serena's search
+tools (`mcp__serena__<tool>`, each tool of `SERENAREAD` in `lib/serena.sh`); any other tool is refused. An
+`update_plan` or `view_image` call that no hook of the file and no deny rule of that tool covers is allowed without
+`opencode/guard.sh`. Guards that cannot run (no settings file, the runner failing) refuse every call. No guard of a
 Claude session goes unenforced in a Codex one, so the card's report names none. The seat refuses to start, and the
 card blocks saying why, when Codex is not on PATH, its `exec` has no `--dangerously-bypass-hook-trust` (an older Codex,
 whose hooks would wait on a trust prompt and never run), `node` is not on PATH, the guard hook, `opencode/screen.mjs`

@@ -102,8 +102,7 @@ t_serenareview() {
   [ "$(grep '^mcp_servers' "$STUB/mcp-args" 2>/dev/null)" = "$want" ] \
     || fail "codexreview <worktree> brief instructions m low, with the rule Serena on review and a Codex config of serena, node_repl and web, did not start codex with the others off and serena on alone: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"
 }
-# Bug (#1823): a Codex build session's guard hook (codex/guard.mjs) refuses every MCP tool, and an OpenCode session is
-# not to change: neither may get Serena (or its prompt line) from the rule, while a Codex review of the same rule does.
+# Bug (#1823): a Codex build session and an OpenCode session are not to change: neither may get Serena (or its prompt line) from the rule, while a Codex review of the same rule does.
 t_serenaagents() {
   serenacase '["build","review"]' serena
   fx_in "$SERENAWT"' && for a in "build codex" "build opencode" "review codex"; do serenaargs "$w" $a; echo "$a: ${#SERENA_A[@]} ${SERENA_SAY:+said}"; done'

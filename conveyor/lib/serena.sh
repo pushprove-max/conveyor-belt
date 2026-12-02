@@ -20,6 +20,7 @@ SERENAMISS='Serena rule on, but serena is not installed'
 # itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a review or judge, on Codex or
 # Claude, is given SERENAREAD alone, and a Claude build, fix or testfix session (bypass mode, where only a refusal
 # holds) is refused SERENAWRITE.
+# The Codex guard hook (codex/guard.mjs) reads this one line as it is: keep it one line of names.
 SERENAREAD=(find_symbol find_referencing_symbols get_symbols_overview)
 # A Claude session gets MCP tools deferred, by name alone, until a ToolSearch call loads them: a session that is not
 # told so never calls them (#1823's first cards made no Serena call). Its prompt gives the one call that loads them.
@@ -60,8 +61,7 @@ excludeadd() { # <worktree> <pattern>
     && { grep -qxF -- "$2" "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && printf '%s\n' "$2" >> "$x"; }; }
 }
 # The session's Serena, when the rule names <role> and the agent is Claude, or Codex for a review or judge (an OpenCode
-# or Antigravity session gets none, nor does a Codex build, fix or testfix session, whose guard hook, codex/guard.mjs,
-# refuses every MCP tool): SERENA_A, the arguments that start it, and SERENA_SAY, the line its prompt gets (SERENATIP); SERENA_NO,
+# or Antigravity session gets none, nor does a Codex build, fix or testfix session): SERENA_A, the arguments that start it, and SERENA_SAY, the line its prompt gets (SERENATIP); SERENA_NO,
 # the tools a Claude build, fix or testfix session is refused (",mcp__serena__<tool>", added to its --disallowedTools);
 # all empty when it gets none. A Claude session gets <worktree>.mcp.json, the one server serena, by --mcp-config, beside
 # its --strict-mcp-config (a Claude review or judge also gets Serena's search tools allowed: in REVIEW_TOOLS's

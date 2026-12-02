@@ -159,6 +159,52 @@ EOF
     || fail "apply_patch was not screened file by file: $g"
 }
 
+# The hook's fast path (unguarded, screen.mjs) and Serena's search tools. Bugs: an update_plan or view_image call no
+# hook and no deny rule covers still spawns guard.sh; a view_image the deny rules cover, or an update_plan a hook's
+# matcher names, is allowed unscreened; a Serena search tool is refused, or runs without the hooks that match it; a
+# Serena tool that writes, or another server's tool, is let through; SERENAREAD that is missing, empty or on two lines
+# in lib/serena.sh lets an MCP tool through. The hook is run directly, as Codex runs it, from a copy of the engine's
+# codex/, opencode/ and lib/serena.sh, so the case can change that line; a `bash` first on PATH counts each spawn of guard.sh.
+t_codexfastpath() {
+  command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
+  d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib"
+  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$e/lib/" || fail "the engine copy could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hooked\"}}"' > "$d/deny.sh"
+  # A bash that counts each run of guard.sh, then runs the real one.
+  printf '#!/bin/sh\ncase "$1" in */guard.sh) echo x >> %q;; esac\nexec %q "$@"\n' "$d/spawns" "$(command -v bash)" > "$d/bin/bash"
+  chmod +x "$d/deny.sh" "$d/bin/bash"; : > "$d/spawns"; hook() { jq -n --arg m "$1" --arg c "$d/deny.sh" '{matcher: $m, hooks: [{type: "command", command: $c}]}'; }
+  jq -n --argjson b "$(hook Bash)" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [$b]}}' > "$d/s.json"
+  jq -n --argjson t "$(hook 'TodoWrite|mcp__serena__find_symbol')" '{hooks: {PreToolUse: [$t]}}' > "$d/todo.json"
+  jq -n --argjson r "$(hook '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
+  # <settings> <tool> <input>: one line, the settings' name, the call, the spawns of guard.sh, the exit and stderr's first line.
+  call() {
+    local n rc; n=$(wc -l < "$d/spawns")
+    jq -cn --arg d "$w" --arg t "$2" --argjson i "$3" '{session_id: "s1", cwd: $d, hook_event_name: "PreToolUse", tool_name: $t, tool_input: $i}' \
+      | (cd "$w" && PATH=$d/bin:$PATH node "$e/codex/guard.mjs" "$d/$1.json" "$w") > /dev/null 2> "$d/err"; rc=$?
+    echo "$1 $2 $3 spawns $(($(wc -l < "$d/spawns") - n)) rc=$rc $(head -n 1 "$d/err")"
+  }
+  out=$(call s update_plan '{"plan":[{"step":"x","status":"pending"}]}'; call s view_image '{"path":"a.png"}'
+    call s view_image '{"path":"sub/secret.txt"}'; call todo update_plan '{"plan":[]}'; call regex view_image '{"path":"a.png"}'
+    call s mcp__serena__find_symbol '{"name_path":"f"}'; call todo mcp__serena__find_symbol '{"name_path":"f"}'
+    call s mcp__serena__replace_symbol_body '{"name_path":"f","body":"x"}'; call s mcp__other__find_symbol '{"name_path":"f"}')
+  grep -qxF 's update_plan {"plan":[{"step":"x","status":"pending"}]} spawns 0 rc=0 ' <<<"$out" && grep -qxF 's view_image {"path":"a.png"} spawns 0 rc=0 ' <<<"$out" \
+    || fail "update_plan, or view_image {path: a.png}, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
+  grep -qxF "s view_image {\"path\":\"sub/secret.txt\"} spawns 1 rc=2 conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
+    && grep -qxF 'todo update_plan {"plan":[]} spawns 1 rc=2 hooked' <<<"$out" && grep -qxF 'regex view_image {"path":"a.png"} spawns 1 rc=2 hooked' <<<"$out" \
+    || fail "view_image {path: sub/secret.txt} under s.json's Read(**/secret.txt), update_plan under todo.json's TodoWrite hook, or view_image under regex.json's .* hook, was not refused through guard.sh: $out"
+  grep -qxF 's mcp__serena__find_symbol {"name_path":"f"} spawns 1 rc=0 ' <<<"$out" && grep -qxF 'todo mcp__serena__find_symbol {"name_path":"f"} spawns 1 rc=2 hooked' <<<"$out" \
+    || fail "mcp__serena__find_symbol {name_path: f} was refused under s.json, or not refused by todo.json's hook on it: $out"
+  grep -qF 's mcp__serena__replace_symbol_body {"name_path":"f","body":"x"} spawns 0 rc=2 conveyor: the tool mcp__serena__replace_symbol_body is not one a card session may use' <<<"$out" \
+    && grep -qF 's mcp__other__find_symbol {"name_path":"f"} spawns 0 rc=2 conveyor: the tool mcp__other__find_symbol is not one a card session may use' <<<"$out" \
+    || fail "mcp__serena__replace_symbol_body, or mcp__other__find_symbol, was let through: $out"
+  # SERENAREAD as the hook cannot read it: no line, an empty list, two lines.
+  for v in '' 'SERENAREAD=()' $'SERENAREAD=(find_symbol)\nSERENAREAD=(replace_symbol_body)'; do
+    grep -v '^SERENAREAD=' "$SRC/lib/serena.sh" > "$e/lib/serena.sh"; [ -z "$v" ] || printf '%s\n' "$v" >> "$e/lib/serena.sh"
+    o=$(call s mcp__serena__find_symbol '{"name_path":"f"}'); grep -qF "spawns 0 rc=2 conveyor: the list of Serena's search tools (one line SERENAREAD=(<tool> ...) in $e/lib/serena.sh) cannot be read" <<<"$o" \
+      || fail "with lib/serena.sh's SERENAREAD lines [$v], mcp__serena__find_symbol was not refused: $o"
+  done
+}
+
 # Bugs: a Codex build starts with a Codex that cannot run hooks headless and runs unguarded; the card is blocked
 # without saying why. It runs the loop: a direct cxready() call shows the refusal text, but not that the loop starts no
 # Codex session and records that text as the card's block reason.
