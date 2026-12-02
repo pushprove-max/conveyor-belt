@@ -374,7 +374,8 @@ the hook cannot read the text it sends.
 Each issue that the Foreman files also needs one `## Done when` section, with a bullet `- <a result a test can show>`
 for each item. A section in a fenced code block, an indented or `###` heading, a heading inside a line of text or a
 section with no bullet does not count. A body with two Done-when headings is refused, also when one of them is in a
-fenced code block. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
+fenced code block. A body is refused too when a fenced code block in the section has a bullet at the
+indent of the section's own bullets, or a `#` or `##` line before one of them. The hook reads the body from `--body`, `-b`, a `body=` field, a here-document, a `<<<` here-string,
 a body file, or the JSON `body` of a curl or wget post to an issues list, given in the command (`-d`, `--data`,
 `--json`, `--post-data`). It reads each such post, and each `gh api` call to an issues list, as its own issue. A
 curl part after `--next` that goes to one issue, not to the list, files no issue. After these checks, a curl command

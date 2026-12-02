@@ -1810,7 +1810,8 @@ through the same check. Before the privacy check, Conveyor refuses to file an is
 line at the start of a line with a `- <item>` bullet under it, or has a second such section. It posts nothing and
 says what the body needs. For a second section, it gives the line numbers of the headings. A section in a fenced code
 block does not count as the section. But if its `# Done when` or `## Done when` heading is at the start of a line, it
-still counts as a second heading.
+still counts as a second heading. A fenced code block in the section with a bullet at the indent of the section's own
+bullets, or with a `#` or `##` line before one of them, also makes Conveyor refuse the body.
 
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the

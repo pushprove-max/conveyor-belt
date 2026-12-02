@@ -57,6 +57,14 @@ t_issueformshapes() {
   for b in $'Fix it.\n\n  ## Done when\n- x' $'- a\n-\t~~~\n  ```\n## Done when\n- x\n```' $'1. a\n2.\t~~~\n   ```\n## Done when\n- x\n```'; do
     ! out=$(issueform "$b") && [ "$out" = "$ISSUEFORM_WHY" ] || fail "issueform passed the body '$b': $out"
   done
+  # Bug caught (one heading): the gate compared DONEWHEN's read of the section with the unfenced one only for a body
+  # with two Done-when headings. A fenced "## Example" (or a "# comment" in a shell block) between the one heading and
+  # its bullet ends DONEWHEN's section, so the reply check reads no item, or not the bullet after it; a fenced bullet
+  # at the section's indent is read as an item. Each body is refused.
+  for b in $'## Done when\n```text\n## Example\n```\n- x' $'## Done when\n- x\n```bash\n# run it\n```\n- y' \
+    $'## Done when\n- x\n```\n- sample\n```'; do
+    ! out=$(issueform "$b") && [ "$out" = "$ISSUEFORM_WHY" ] || fail "issueform passed the body '$b': $out"
+  done
   # Bug caught: a body with two Done-when headings was told to add a section, which still fails, and not which line to
   # fix. The refusal names the line of each heading, a fenced one too, and says to take out the extra headings.
   # Bug caught (in the section): a fenced heading between the real heading and its bullet passed, but DONEWHEN ends the
@@ -81,6 +89,8 @@ t_issueformshapes() {
   for b in $'## Done when\n- x\n```\n  - sample\n## Done when\n```' $'## Done when\n- x\n```\n  - sample\n```\n## Notes\n```\n## Done when\n```'; do
     out=$(issueform "$b") || fail "issueform refused the body '$b' (a fenced bullet indented more than the real one): $out"
   done
+  b=$'## Done when\n- x\n```bash\necho hi\n```\n- y' # a fenced block with no heading or bullet in the section passes
+  out=$(issueform "$b") || fail "issueform refused the body '$b' (a fenced block in its one section that DONEWHEN reads through): $out"
   b=$'```\r\nx\r\n```\r\n## Done when\r\n- x' # Bug caught: unfenced() did not close a CRLF fence, so it hid the section after it
   out=$(issueform "$b") || fail "issueform refused the body '$b' (a CRLF fence before its section): $out"
   b=$'Fix it.\r\n\r\n## DONE WHEN\r\n  - x\r\n' # any case, CRLF and an indented bullet pass, as DONEWHEN reads them
