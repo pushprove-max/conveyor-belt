@@ -6,9 +6,11 @@
 # lib/review.sh). It reads the record files themselves (DRYPICK, lib/records.sh), not through the state database,
 # which a read through stdb() would bring up to date (a write). A finding kept on several review lines of one card
 # counts once: a later round's review that gives it again with the same text (its leading marks aside), or names it by
-# its id mark ([E1], IDMARK, lib/limitcut.sh), which the review line's answers (answers(), lib/donewhen.sh) give with
-# the line it was first recorded with: such a finding is that first one, so it counts when that one is older than the
-# window, or was not accepted. With no such answer, it counts only on the card's first review line read. It groups
+# its id mark ([E1], IDMARK, lib/limitcut.sh), or gives it with no id mark at the line a fix moved (numbered() joins
+# it by its moved key): the review line's answers (answers(), lib/donewhen.sh) give each such finding, by its id or by
+# its text, with the line it was first recorded with. Such a finding is that first one, so it counts when that one is
+# older than the window, or was not accepted. An id mark with no such answer counts only on the card's first review
+# line read. It groups
 # them by the area of the file the finding names: its engine area when main's .conveyor/engine-areas.json gives the
 # file one (pitfallengine()), else the pack's labels.areaPaths (lib/areas.sh), else "no area" (one that names no
 # file, or a pack with no map; a `LIMIT CONFLICT:` finding is read without the listed line it quotes, LIMITCUT), and by
@@ -56,8 +58,9 @@ pitfallgroups() {
       | (.finding | limitcut) as $f | ($f | idmark) as $named
       | {card: $card, time: $time, finding, effect: ((.effect | strings) // "harm"),
          area: ((($f | fileof($m; $c)) as $p | $e[$p // ""] // ($p | areaof($m))) // "no area"), named: $named,
-         key: (if $named == null then .finding | key
-           else [$an[] | select(.id == $named) | .first | objects | .line | strings] | first | if . == null then null else key end end)}]
+         key: ((.finding | key) as $own
+           | [$an[] | select(if $named == null then (.answer | strings | key) == $own else .id == $named end) | .first | objects | .line | strings]
+           | first | if . != null then key elif $named == null then $own else null end)}]
     | (group_by(.card) | map({key: .[0].card, value: (map(.time) | min)}) | from_entries) as $first
     | map(select(.key != null or .time == $first[.card])) | unique_by([.card, .key // "#" + .named]) | group_by([.area, .effect])
     | map(select(length >= $k and (map(.card) | unique | length) >= $k))
