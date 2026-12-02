@@ -217,6 +217,17 @@ t_controlnowbranch() {
   [ "$(jq -c .now "$C")" = '[]' ] || fail "#5 stayed in now after land-branch recorded a card of it: $(jq -c .now "$C") $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: pickedput() takes the issue out of now before it appends the picked line (the line is the pick's
+# last write under the lock, lockstamp()); an append that fails then left #5 out of now with no card of it. Here the
+# append fails: pickedput fails, and #5 is back in now beside #6.
+t_controlnowappendfail() {
+  nowsetup "[$(issue 5 2026-01-01)]"
+  echo '{"now": [5, 6]}' > "$C"
+  fx_in 'append() { return 1; }; pickedput "{\"card\":\"c5\",\"issue\":5,\"step\":\"picked\"}" 5 c5; echo "pickedput: $?"'
+  grep -q '^pickedput: 1$' "$T/$CASE/run.out" || fail "pickedput of #5 with a failing append did not fail: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c '.now | sort' "$C")" = '[5,6]' ] || fail "#5 left now though its picked line was not appended (now 5, 6): $(jq -c .now "$C") $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: closed issues kept in now (the loop stopped, so no pick dropped them) filled its NOWMAX places, so
 # `control now` on an open issue was refused. The now record lists closed #10, #11 and #12; `control now 5` takes #5
 # and drops them, so the record stays within NOWMAX.

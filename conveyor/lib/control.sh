@@ -2441,14 +2441,19 @@ nowjoined() { # <control record>
 # Under the lock: a picked line appended, and its issue out of the record's now list. Each writer of a picked line of an
 # issue calls it (pick(), lib/pick.sh; pickbranch(), lib/lane.sh), so an issue leaves now once a card of it is picked,
 # by the now pick or any other. A closed one leaves it at the next pick, or at the next turn that picks nothing
-# (adopted(); nowclosed()). Fails only when the line is not
-# appended; a now list it cannot write is said on stderr.
+# (adopted(); nowclosed()). The issue leaves now first, and the line, with the seconds the pick held the lock
+# (lockstamp(), lib/records.sh), is the last write before the lock is free. Fails only when the line is not appended:
+# the issue is then put back in now. A now list it cannot write is said on stderr.
 pickedput() { # <picked line> <issue> <card>
-  local c n new
-  append "$1" || return 1
+  local c n new left=''
   c=$(ctl) && n=$(nowof "$c") && { [[ ,${n:1:-1}, != *",$2,"* ]] \
-    || { new=$(jq -c --argjson n "$2" '.now -= [$n]' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new"; }; } \
+    || { new=$(jq -c --argjson n "$2" '.now -= [$n]' <<<"$c") && [ -n "$new" ] && ctlput "$c" "$new" && left=1; }; } \
     || echo "conveyor: #$2 stays in the control record's now list, though card $3 of it was picked" >&2
+  append "$(lockstamp "$1")" && return 0
+  [ -z "$left" ] || { c=$(ctl) && new=$(jq -c --argjson n "$2" 'if ((.now // []) | index($n)) != null then . else .now = (.now // []) + [$n] end' <<<"$c") \
+    && [ -n "$new" ] && ctlput "$c" "$new"; } \
+    || echo "conveyor: card $3 of #$2 could not be recorded, and #$2 could not be put back in the control record's now list" >&2
+  return 1
 }
 # Under the lock, as pickedput() for an issue: once testpick() (lib/testaction.sh) picked the card of an entry of
 # TACARDS, by the now pick or any other, each of <names> (the entry's id, its cards before and the new card) leaves the

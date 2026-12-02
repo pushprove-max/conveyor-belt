@@ -41,16 +41,26 @@ ARCHIVE_BATCH=2000
 # out of time, and the status is 124: the step failed, as when it fails on its own. The watch has no stdout (a caller
 # that reads the work's output reads to its end) and no lock: neither this one (fd 9) nor the loop's run lock (fd 8),
 # which a sleep it leaves behind would hold after the loop is killed.
-# shellcheck disable=SC2034 # LOCKHELD: read by check() in lib/views.sh
+# LOCKAT is the clock, in microseconds, when the lock was taken: the pick's picked line carries lockSec (lockstamp()).
+# shellcheck disable=SC2034 # LOCKHELD: read by check() in lib/views.sh; LOCKAT: read by lockstamp() below
 lockedfor() { # <step> <command> [args]
   local step=$1; shift
   ( flock 9 || exit 1
-    LOCKHELD=1; "$@" & p=$!
+    LOCKHELD=1; LOCKAT=${EPOCHREALTIME//[!0-9]/}; "$@" & p=$!
     ( exec > /dev/null 9>&- 8>&-; s=''; trap 'kill "$s" 2>/dev/null; exit 0' TERM; sleep "$LOCKLIMIT" 2> /dev/null & s=$!; wait "$s" || exit 0; trap '' TERM
       echo "conveyor: $step ran out of time: it held the card records' lock for over $LOCKLIMIT s; it is stopped and the lock is free" >&2
       # shellcheck disable=SC2046 # the pids freeze() (lib/run.sh, loaded by the pick and the snapshot) prints, one word each
       kill -KILL $(freeze "$p") 2>/dev/null; exit 3 ) & k=$!
     wait "$p"; rc=$?; kill "$k" 2>/dev/null; wait "$k"; [ $? != 3 ] || exit 124; exit "$rc" ) 9>>"$STATE"
+}
+# <line> with lockSec, the seconds since lockedfor() took the lock (LOCKAT), to the millisecond: the pick's picked line,
+# taken as its last write before the lock is free (pickedput(), lib/control.sh; testpick(), lib/testaction.sh; the red
+# pick, lib/mainred.sh), so the seconds run to the release. With no lock clock (land-branch's pick takes the lock with
+# locked), a clock that is not a number or one later than now, or a line that is not one JSON object, <line> as it is.
+lockstamp() { # <line>
+  local us
+  [[ ${LOCKAT:-} =~ ^[0-9]+$ ]] && us=$((${EPOCHREALTIME//[!0-9]/} - 10#$LOCKAT)) && [ "$us" -ge 0 ] \
+    && jq -ces --argjson us "$us" 'select(length == 1) | .[0] | objects | .lockSec = (($us / 1000 | round) / 1000)' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
 }
 # How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.<module>
 # <arg>...`, as `python3 -S -m pylib.<module>` runs it (the same sys.argv), but never from the folder the call runs in:

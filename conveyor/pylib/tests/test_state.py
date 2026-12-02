@@ -34,7 +34,7 @@ def line(step, result="ok", **kw):
 
 # One whole line of each record kind check.jq checks, each with the fields that kind carries.
 GOOD = [
-    line("picked", repo="r", lane=2, cardKind="issue", entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
+    line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
          beyond="control now", pick={
              "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "trial": False, "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
@@ -117,7 +117,8 @@ def fixtures():
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
                     json.dumps(line("picked", newField=1)), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
                     json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
-                    json.dumps(line("picked", lane=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]})]
+                    json.dumps(line("picked", lane=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+                    json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
 
 
 class Folder(unittest.TestCase):
@@ -192,6 +193,10 @@ class Check(Folder):
         self.assertEqual(out.splitlines(), jq, f"state.py check of {len(texts)} fixture lines: {err}")
         refused = {int(x.split("\t")[0]) for x in jq}
         self.assertFalse(refused & set(range(1, len(GOOD) + 1)), f"check.jq refused a GOOD fixture line: {jq[:3]}")
+        # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
+        # agreement alone passes when both checks take them, so each must be refused (bug: a lockSec off a picked line).
+        lock = set(range(len(texts) - 2, len(texts) + 1))
+        self.assertEqual(lock - refused, set(), f"check.jq took a bad lockSec fixture line: {[texts[i - 1] for i in sorted(lock - refused)]}")
         self.assertEqual({x.split("\t")[2] for x in jq}, {"unknown", "bad"})
         self.assertEqual(rc, 1)
 

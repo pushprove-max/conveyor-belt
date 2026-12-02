@@ -286,7 +286,8 @@ A pick holds the card records' lock, and while it holds the lock, no card can wr
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows
-`conveyor: the snapshot's adopt ran out of time`.
+`conveyor: the snapshot's adopt ran out of time`. The picked line of a card that a pick started has `lockSec`, the
+seconds that the pick held the lock. The pick writes that line last, just before it frees the lock.
 
 A pick reads the card queue once: the queue of issues, and the queue of cards with no GitHub issue with the cards
 their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick use that one reading. The pick asks
