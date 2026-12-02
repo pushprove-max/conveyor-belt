@@ -188,11 +188,11 @@ speedretry() {
 # patch: its next card's run goes on from there (card()); so does a list an earlier run of it left. Then its issue is
 # given back as `retry` gives it, with no one asked, so it is picked again from its kept work, or from the start when
 # its worktree was gone too. One whose change could not be kept stays blocked, its worktree where it is, and so does a
-# card of issue 0 (a branch, land-branch: no issue to pick again) and one whose split line filed slices (splitcheck(), lib/slices.sh): its issue is held as their umbrella, before its blocked line (a later revive() skips a blocked card), and never given back (`retry` moves the split line that umbrellas() closes it by). Bugs: held after that line, a stop between left it unheld; given back unheld, it was built whole beside its slices; given back held, it stayed open after they landed.
+# card of issue 0 (a branch, land-branch: no issue to pick again), unless `machine-restart --now` stopped it (restartnowcards(), lib/machine.sh): it is given back by its card id, as `retry <card>` gives it, and its entry goes once it is open no more (restartnowdrop()). So does one whose split line filed slices (splitcheck(), lib/slices.sh): its issue is held as their umbrella, before its blocked line (a later revive() skips a blocked card), and never given back (`retry` moves the split line that umbrellas() closes it by). Bugs: held after that line, a stop between left it unheld; given back unheld, it was built whole beside its slices; given back held, it stayed open after they landed.
 GONE='its process was gone: the machine or the loop stopped'
 . "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep
 revive() { # <the loop's own cards, one a line>
-  local c n p t step split x hd wt sp st
+  local c n p t step split x hd wt sp st back; back=$(restartnowcards) # the cards of this project that machine-restart --now stopped
   while IFS=$'\t' read -r c n p t step split; do
     [ -n "$c" ] && ! grep -qxF "$c" <<<"$1" && ! p_alive "$p" "$t" || continue
     # A card a live `shut` is ending (its mark, shutopen()) is shut's: given back here, the issue the owner shut would
@@ -205,16 +205,16 @@ revive() { # <the loop's own cards, one a line>
     gonewt "$c" "$wt" "$step" || continue
     hd=''; [ "$split" != true ] || { x=$(CONVEYOR_HOLDBY=split CTLSYNC=1 locked control hold "$n" 2>&1 >/dev/null) && hd=held || hd=unheld; } # a split's umbrella, on disk (CTLSYNC), its released entry kept (CONVEYOR_HOLDBY=split, control()): above
     ( block "$c" "$n" "$wt" "$GONE" ) || continue # blocked meanwhile by another process (block() leaves it): that one gives it back
-    if [ -d "$wt" ] || [ "$n" = 0 ]; then
+    if [ -d "$wt" ] || { [ "$n" = 0 ] && { [ -n "$hd" ] || ! grep -qxF "$c" <<<"$back"; }; }; then
       echo "conveyor: card $c had an open record and its process was gone; it is blocked$([ "$n" = 0 ] || echo ", its change left in its worktree: \`retry $n\` takes issue #$n again")"
     elif [ "$hd" = held ]; then echo "conveyor: card $c had an open record and its process was gone after it split issue #$n; it is blocked, and #$n stays held as the umbrella of the slices that card filed: Conveyor closes it once each of them lands or is done on main; a slice with no GitHub issue also ends when you shut its current card, unless it was cut from a grown slice"
     elif [ -n "$hd" ]; then echo "conveyor: card $c had an open record and its process was gone after it split issue #$n; it is blocked, and #$n could not be held (${x:0:300}). Hold it with \`conveyor.sh control hold $n\`, and do not retry it: given back, it would be built whole beside its slices. Held, Conveyor closes it once each of them lands or is done on main; a slice with no GitHub issue also ends when you shut its current card, unless it was cut from a grown slice"
-    else echo "conveyor: card $c had an open record and its process was gone; it is blocked, its work kept, and issue #$n is given back"; locked retry "$n"; fi
+    elif [ "$n" = 0 ]; then echo "conveyor: card $c had an open record and its process was gone: machine-restart --now stopped it; it is blocked, its work kept, and it is given back"; locked retry "$c"; else echo "conveyor: card $c had an open record and its process was gone; it is blocked, its work kept, and issue #$n is given back"; locked retry "$n"; fi
     stdbkeeps
   done < <(jq -rs '[group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not))
       | (last | if .step == "start" then .of else .step end) as $s | any(.[]; .step == "split" and (.split.filed // false) != false) as $split
       | map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last | select(.)
-      | [.card, .issue, .pid, .started, $s, $split] | @tsv] | .[]' < <(turncards) 2>/dev/null)
+      | [.card, .issue, .pid, .started, $s, $split] | @tsv] | .[]' < <(turncards) 2>/dev/null); restartnowdrop "$back"
 }
 # A card of the loop: card() in a process of its own, under this one, which writes that process's exit status to
 # <cards>/<card>.exit when it ends (128 + N when signal N killed it), so the loop can say why a card that wrote no
