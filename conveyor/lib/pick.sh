@@ -129,16 +129,11 @@ NOBENEFIT='no live benefit: the issue says no live case is known or the gain was
 # reads only the lines past them, not every line of the records each time (#398).
 upnext() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
   local k
-  # pick() reads the queue once under the records' lock (UPKEPT, its list, and UPKEY, upkey() of the call it answers):
+  # pick() reads the queue once a pass, its plan outside the records' lock and its commit under it (UPKEPT, its list, and UPKEY, upkey() of the call it answers, lib/pickplan.sh: pickread(), below):
   # its own pick and lanequeue() ask with the same issues and mode, and get that list. Another call reads the queue.
   upkey k "$@"; if [ -n "${UPKEPT:-}" ] && [ "${UPKEY:-}" = "$k" ]; then printf '%s\n' "$UPKEPT"; return 0; fi
   upread "$@"
 }
-# The key of an upnext() call: its arguments and every variable besides the records that it reads, set in <variable>.
-upkey() { # <variable> <upnext()'s arguments>
-  printf -v "$1" '%s\n' "${ONLY:-}" "${RELONLY:-}" "${READ:-}" "${UPREC:-}" "${UPOLD:-}" "${3:-}" "${4:-}" "${5:-}" "$2"
-}
-tckept() { [ -n "$1" ] && [ "${TCKEPT%%$'\n'*}" = "$1" ] && printf '%s\n' "${TCKEPT#*$'\n'}"; } # <key>: the reading of the cards with no GitHub issue pick() keeps (TCKEPT, testpick()) less its key line, when its key is <key>; else false
 # upnext()'s reading of the queue, every time it is called.
 upread() { # <open issues json> [retried] [all] [the control record, when the caller has read it]
   local c=${4:-} sh cards old gd n tsv e
@@ -438,9 +433,9 @@ edited() { # <control record> <open issues json>
 # text of the yes (relfixtexts(), lib/relfix.sh). It is kept while a card of it is open: that card's split check and
 # brief (relbody()) refuse the issue's text while the body is kept with no sum, and would read the edited text as
 # approved once the body is gone.
-rehold() { # <open issues json>
+rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan read, and reads none]
   local c new f n o r
-  { c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1; } && relrevs "$1" "$new"
+  { c=$(ctl) && new=$(edited "$c" "$1") && [ -n "$new" ] && ctlput "$c" "$new" || return 1; } && relrevs "$1" "$new" "${2:-}"
   for f in "$RELBODIES"/*.md; do
     [ -e "$f" ] || continue
     [ -n "${o:-}" ] || o=" $(jq -r '[.[].number] | join(" ")' <<<"$1") $(jq -r '[.released // {} | to_entries[] | select(.value | objects | .sum | strings) | .key] | join(" ")' <<<"$new") " || return 1
@@ -484,21 +479,25 @@ relbody() { # <issue> <the issue json, as gh issue view prints it>
   [ "$k" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
   relyes "$1" "$2"
 }
-# The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept().
-# relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
+# The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept(). relyes() there adds the owner's `Visible change approved:` lines since the release to relbody()'s kept text.
 . "${BASH_SOURCE[0]%/*}/relfix.sh" || return 1
 # The lanes (lib/cardlanes.sh): with LANESHELD (the lanes the loop's cards hold, lanestaken(): set by the loop's picks
 # below the cap, turnpick(), lib/run.sh), a card starts only on a free lane that starts its kind (laneplan()), and its picked line names its kind and lane. A pick with no LANESHELD (past the cap, outside the loop, a dry pick) names none.
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
-pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
+. "${BASH_SOURCE[0]%/*}/pickplan.sh" || return 1 # pick() runs pickrun() in two passes, PICKPASS: its plan outside the records' lock (plan), then its commit under it (commit). With no PICKPASS (the caller holds the lock), all of it at once.
+pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once a pass, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end, so that its gh calls are those of the commit's picks
+pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
+  # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
   local issues=${3:-} n card l again c u m f s RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT=''
   local -A ik=()
   m=''
   check && c=$(ctl) || return 1
-  [ -z "$issues" ] || { adopt "$issues" "${4:-}" && rehold "$issues"; } || return 1 # the loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted())
+  # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
+  [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${4:-}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${4:-}" || return 1; fi
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
+  [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$4" --argjson b "$c" --argjson d "$CAP0" '($b.cap // $d) >= ($a.cap // $d)' > /dev/null 2>&1 || { echo wait; return 0; } # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count. Not a pick beyond the cap (BEYOND)
   s=$(state "$c" "${2:-}"); [ "$s" = running ] || { [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below)
   [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
@@ -514,7 +513,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
       LANEON=1
       pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
       # The queue, read once (upnext()): lanequeue() and the pick below get this list; it ends with this pick. So are the cards with no GitHub issue, when the pick below asks for one (testpick(), lib/testaction.sh: TCKEPT): lanequeue()'s look and that pick read it.
-      UPKEPT=$(upnext "$issues" "${1:-}") || return 1; upkey UPKEY "$issues" "${1:-}"; [ -n "${1:-}" ] || [ ! -s "${TACARDS:-}" ] || TCKEPT=$(TCKEEP=1 testpick "$issues") || TCKEPT=''
+      pickread "$issues" "${1:-}" "$c" || return 1
       l=$(lanequeue "$c" "$LANESHELD" "$issues" "${1:-}") || return 1
       UPKINDS=${l#*$'\n'}; [ "$UPKINDS" != "$l" ] || UPKINDS=''; l=${l%%$'\n'*}
       LANEOF=$(jq -c .of <<<"$l") && LANETAKE=" $(jq -r '.take | join(" ")' <<<"$l") " || return 1
@@ -525,17 +524,18 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
   # toward max-cards (not in `pick retried`), and a run limited by --only takes none. One that cannot be picked leaves
   # the queue to go on. The loop's pick of the record's now list (NOWONLY, turnpick(), lib/run.sh) takes none either.
   if [ -z "${1:-}" ] && [ -z "$ONLY${NOWONLY:-}" ] && [ -s "${MAINRED:-}" ] && { [ -z "${BEYOND:-}" ] || [ -n "${REDONLY:-}" ]; } && { [ -z "$LANEON" ] || [[ $LANETAKE == *" red "* ]]; } \
-    && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi
+    && [ "${PICKPASS:-}" != plan ] && n=$(redpick) && [ -n "$n" ]; then echo "$n"; return 0; fi # the plan reads on: redpick() reads no GitHub, so the commit asks it
   # A pick for the slot beyond the project's cap (BEYOND, set by run(): redfix(), redtests()) takes a main-red fix card or nothing:
   # REDONLY's, or a Tests page card about a file of REDFILES (testpick()); with NOWONLY (control now), an issue of now (below).
   if [ -n "${BEYOND:-}" ] && [ -z "${NOWONLY:-}" ]; then
-    [ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(testpick "$issues") && [ -n "$n" ] && echo "$n"; return 0
+    [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && { TCKEEP=1 testpick "$issues" > /dev/null; echo plan; }; return 0; }; [ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(testpick "$issues") && [ -n "$n" ] && echo "$n"; return 0
   fi
   # The release limit (rellimit(), above): while it is on, the cards with no GitHub issue and the issues below are only that release's.
   # The same-file check judged the queue under the limit it read (RELSEEN, its OVLREL, given by turnpick(): unset when
   # it judged nothing): a limit that changed since (a stop, a run that began or ended, a fix filed) gives other issues,
   # which it never judged. Nothing is picked; the next turn checks again. The lanes may have read it already (above).
   [ -n "$LANEON" ] || pickrel "$issues" || { k=$?; [ "$k" = 3 ] || return 1; echo wait; return 0; }
+  [ "${PICKPASS:-}" != plan ] || { [ -n "$LANEON" ] || pickread "$issues" "${1:-}" "$c" || return 1; echo plan; return 0; } # the readings made (with the lanes, above), the plan ends: what follows is the commit's
   # Then a card with no GitHub issue (testpick(), lib/testaction.sh), asked for at once, ahead of the queue, the same way.
   # A run limited by --only takes only the review follow-ups and split parts of the issues it names (testpick() reads ONLY).
   # It holds back a card as an issue is held: one that depends on an open issue, or has a label the owner set to never build.
@@ -567,7 +567,7 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2
   done <<<"$u"
   # The machine's yes (room()): a card it holds back waits, and the loop asks again at its next turn.
-  [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; }
+  ! ghmissed || { echo again; return 0; }; [ -z "$n" ] || room "${n% *}" >/dev/null || { echo wait; return 0; } # a pick's commit that lacked a GitHub read (lib/pickplan.sh) picks nothing
   if [ -z "$n" ]; then
     [ -z "$RUNNING" ] || slotturn "$RUNNING" # nothing to pick: no card of it waits for a slot
     [ -n "$ONLY" ] && upnext "$issues" "${1:-}" all | jq -e --arg nb "$NOBENEFIT" 'any(.[]; (.rule == null or .rule == $nb) and (.stuck | not) and (.hold or .waits != [] or .before or .rule == $nb))' >/dev/null && echo wait

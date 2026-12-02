@@ -283,7 +283,16 @@ goes turn after turn. Each turn calls these functions in this order:
   loop after the turn read its list of issues. With no wake, the turn fills every free slot, however old that list is. The next turn then starts at once
   and reads the issues again, so a new, released or ordered issue does not wait until every free slot is full. When the picks started a card, the loop writes `loop.json` again, with those cards counted.
 
-A pick holds the card records' lock, and while it holds the lock, no card can write its records. A pick can hold the
+A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, and it asks
+GitHub what the queue needs. Then it takes the lock and chooses again from the records, the control record and the
+release run as they are then, with the answers GitHub gave to the plan. It does not ask GitHub again. While a pick
+holds the lock, no card can write its records, but no card waits for a GitHub read. So the pick does not take an issue
+or a card that was held, shut or picked by another process during the plan, and it obeys a cap, a rule, a pause or a
+release run that changed during the plan. If the second choice needs a GitHub answer that the plan did not get, the
+pick takes nothing and makes a new plan, one time. If that happens again, the pick takes nothing, and the turn ends.
+The pick counts a card with no GitHub issue that is due to be tried again as given back, so it can take that card at
+once. The card's old records move to the retried file after the pick. A pick while the loop is paused, and a pick for
+the slot past the cap, make a plan in the same way. A pick can hold the
 lock for 120 seconds at most. A pick that runs longer is stopped with all the programs it started, and the lock is
 free again. The turn counts the pick as failed, and the next turn picks again. The loop's log shows
 `conveyor: pick ran out of time`. A snapshot that holds new issues has the same limit, and the log shows

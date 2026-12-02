@@ -395,6 +395,9 @@ t_lanesprobe() {
 # under the lock gave back a Tests page card due for its retry and so read one. Card 2 (test fixes, then GitHub issues)
 # then went to the test card, Card 3 started the release fix #7, and the check had judged the plain #5. The check now
 # reads the card due for its retry as given back: Card 2 starts it, and the check judges #7, the issue the pick starts.
+# Bug it catches too: the pick's plan (lib/pickplan.sh), outside the lock, read that card as it was, not given back, so
+# its commit gave Card 2 to GitHub issues and started #5, which the check never judged. The loop's pick starts the
+# card on Card 2, and its lines move out after.
 t_lanesretry() {
   setup "$(jq -cs . <(issue 5 2026-01-01) <(issue 7 2026-03-01 | jq -c '.body = "Fix it.\n\nRelease fix: 1.2.0"'))"; : > "$ST/cards.jsonl"
   local c=c20261101T000100-p-0
@@ -404,6 +407,11 @@ t_lanesretry() {
   CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" LANESHELD='[1]' lanefn overlap "$(cat "$STUB/issues.json")" '' "$(cat "$ST/control.json")"
   grep -q '^#7 ' "$T/$CASE/asked" && ! grep -q '^#5 ' "$T/$CASE/asked" \
     || fail "Card 1 held, $c due for its retry: the same-file check did not judge #7 alone: $(cat "$T/$CASE/asked" 2>&1) $(cat "$T/$CASE/err")"
+  # The picked line as the engine writes a Tests page card's (testFile): retry() gives back no other card with no issue.
+  jq -c --arg c "$c" 'if .card == $c and .step == "picked" then .testFile = "f.test.sh" else . end' "$ST/cards.jsonl" > "$ST/cards.new" && mv "$ST/cards.new" "$ST/cards.jsonl" || fail "the picked line could not be written"
+  lanepick '[1]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
+  [ "$(pickline 'lane, testFile, issue')" = '{"lane":2,"testFile":"f.test.sh","issue":0}' ] && ! grep -q "\"card\":\"$c\"" "$ST/cards.jsonl" \
+    || fail "Card 1 held, $c due for its retry: the loop's pick did not start it on Card 2 and give its lines back: $(pickline 'lane, testFile, issue') $(cat "$T/$CASE/err")"
 }
 # --only 5's queue: #5 a plain issue, #6 a flaky-test issue outside it, a main-red fix and a Tests page card of #6.
 onlyfixture() {

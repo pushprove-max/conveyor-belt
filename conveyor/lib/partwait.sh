@@ -66,6 +66,19 @@ partfree() { # <the record's cards json> <the card lines read, one a line> [look
   [ ${#b[@]} != 0 ] && f=$(jq -Rc --args 'fromjson? | objects | select(.card | IN($ARGS.positional[]) | not)' "${b[@]}" <<<"$2") || f=$2
   printf '%s' "$f"
 }
+# A jq def: cardends, the last end line (landed, closed, blocked or pushed) of each card of the card lines on jq's
+# input, by card (tcfirst(), below; tcback(), lib/pickplan.sh).
+CARDENDS='def cardends: [inputs | fromjson? | objects | select(.step | IN("landed", "closed", "blocked", "pushed"))] | group_by(.card) | map({key: .[0].card, value: last}) | from_entries; '
+# The cards testpick() gives back with no one asked (TCRETRY below, its reason), one a line: each card of an entry of
+# <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
+# shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
+# sibling (waitsOn); with <keep> a json list, only a card whose entry's id or card it names.
+tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep: a json list, or null>
+  printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --argjson keep "$3" "$CARDENDS"'input | fromjson as $r | cardends as $end
+    | $r[] | select(.card != null and ((.was // []) - (.depBlocks // [])) == []) | select($keep == null or ([.id, .card] | any(IN($keep[])))) | $end[.card] | select(. != null and .step == "blocked" and .waitsOn == null and ((.reason // "") | startswith($yes) or startswith($lintyes) or (sub("^[a-z-]+: "; "") | startswith($asks) or startswith($need)) | not)) | .card'
+}
+TCRETRY='retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner'
+tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo "conveyor: card $1: $TCRETRY" >&2; } # <card>: a card of tcfirst() given back, under the records' lock and the record's
 # The `Depends on:` lines of the parent issue of each review follow-up testpick() may pick (an entry not held, with a
 # parent and the label "Review follow-up of ...", whose card has not landed: one given back is picked again): a follow-up has no issue body of
 # its own to carry the line, so it waits on each open issue its parent's lines name, as the parent would. They are read
