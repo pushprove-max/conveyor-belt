@@ -317,15 +317,18 @@ t_tacodexcompact() {
   # stub: the stand-in codex keeps its arguments by the worktree it ran in, which the shared codex does not
   cat > "$STUB/codex" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$*" > "$STUB/cx-args.${PWD##*/}"; cat > /dev/null
+printf '%s\n' "$@" > "$STUB/cx-args.${PWD##*/}"; cat > /dev/null
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"done"}}'
 EOF
   chmod +x "$STUB/codex"
   fx_in '. "$SRC/lib/testdebug.sh" && c=$(git -C "$MAIN" rev-parse HEAD) && mkdir -p "$TESTACTS" && for h in explain debug; do
     git -C "$MAIN" worktree add -q --detach "$CARDS/$h" && tarun "$(jq -cn --arg h "$h" --arg c "$c" "{id: (\"cx-\" + \$h), cli: \"codex\", model: \"m\", effort: \"low\", action: \$h, commit: \$c}")" "$CARDS/$h" question || exit 1; done'
   [ "$RC" = 0 ] || fail "tarun of a Codex explain and debugger failed: $(cat "$T/$CASE/run.out")"
+  # The stub keeps one argument a line, and each flag and its value must be two whole lines in a row: one argument
+  # '-c model_auto_compact_token_limit=240000', which Codex refuses, must fail this check.
   for h in explain:read-only debug:workspace-write; do
-    grep -qF -- "-s ${h#*:} " "$STUB/cx-args.${h%%:*}" && grep -qF -- '-c model_auto_compact_token_limit=240000 ' "$STUB/cx-args.${h%%:*}" \
+    grep -xF -A1 -- '-s' "$STUB/cx-args.${h%%:*}" | grep -qxF -- "${h#*:}" \
+      && grep -xF -A1 -- '-c' "$STUB/cx-args.${h%%:*}" | grep -qxF -- 'model_auto_compact_token_limit=240000' \
       || fail "the Codex ${h%%:*} session (tarun, sandbox ${h#*:}) did not start with -c model_auto_compact_token_limit=240000: $(cat "$STUB/cx-args.${h%%:*}" 2>&1)"
   done
 }
