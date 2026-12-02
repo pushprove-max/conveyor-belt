@@ -36,18 +36,18 @@ STEPFILES=1
 # changes one of them, reads another form of step files (STEPFILES), or its files do not load or do not make the card's rules, header and settings. All this is for a commit that changes an engine file: one that changes none since the card's (noengine(), lib/install.sh) moves the card to it with no reload, and only its rules, header and settings are made again.
 # shellcheck disable=SC2034 # CONVEYOR_MAIN and NAMED: read by paths.sh and names() (lib/prompts.sh)
 switchcode() { # <card> <the step it begins>
-  local s p d v old why='' light='' tmp f i k o=() nv=()
+  local s p d v old new why='' light='' tmp f i k o=() nv=()
   s=$(jq -r --argjson p "$$" 'select(.pid == $p) | [.commit // "", .checkout // ""] | @tsv' "$SAYS" 2>/dev/null) || return 0
   IFS=$'\t' read -r p d <<<"$s"
   [ -n "$p" ] && [ -n "$RAN" ] && [ "$p" != "$RAN" ] && [ "$p" != "${CODESEEN:-}" ] && { [ -n "$OWN" ] || [ -z "$d" ] || [ "$(git -C "$d" rev-parse -q --verify HEAD 2>/dev/null)" = "$p" ]; } || return 0 # a checkout's record is a switch only to the commit the checkout holds, the code loaded below: a stale loop's own older commit is not (a card it started on the checkout's new code, cardload(), lib/install.sh), nor one the checkout has moved on from
   CODESEEN=$p; [ -n "$d" ] || d=$VERSIONS/$p/conveyor; tmp=$(mktemp -d) || return 0
   ! noengine "${d%/*}" "$RAN" "$p" || { light=1; : > "$tmp/load"; } # a commit that changes no engine file since RAN (noengine(), lib/install.sh, in the plugin folder that holds it): the card's code is already its code, so nothing loads (an empty $tmp/load) and the card moves to it with no archive and no codediff(); its start lines name it (began()) and a restart hands it on (cardcode(), lib/run.sh). Its rules, header and settings are made again below all the same, as they read the project's files too (.conveyor/card-rules.md and the area rule files in cardrules(), .conveyor/hooks.json in cardsettings()). One that changes an engine file, or that git cannot compare, is loaded.
   v=$(sed -n 's/^STEPFILES=\([0-9][0-9]*\)$/\1/p' "$d/lib/card.sh" 2>/dev/null)
-  if [ -n "$light$OWN" ]; then old=$HERE # the old code's files, to compare with (none with no engine file changed): an install's own folder, or the checkout's engine folder at the card's commit (git archive, run in a folder of the checkout, gives that folder's files alone)
-  else old=$tmp/old; mkdir "$old" && git -C "$HERE" archive -o "$tmp/old.tar" "$RAN" && tar -xf "$tmp/old.tar" -C "$old" || old=''; fi
+  if [ -n "$light$OWN" ]; then old=$HERE new=$d # the old and new code's files, to compare (none with no engine file changed): each install's own read-only folder, or from a checkout the engine folders of the two commits that all cards share (codecache(), lib/install.sh), the new one loaded to run from the checkout ($d)
+  else old=$(codecache "$RAN") && new=$(codecache "$p" "${d%/*}") || old=''; fi
   if [ -n "$light" ]; then :
   elif [ "$v" != "$STEPFILES" ]; then why="the new code cannot read the step files that the old code saved (form $STEPFILES; the new code reads form ${v:-none})"
-  elif [ -z "$old" ] || ! ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$d" ) > "$tmp/load" 2>/dev/null || ! ( . "$tmp/load" && NAMED='' && names ) >/dev/null 2>&1; then
+  elif [ -z "$old" ] || ! ( CONVEYOR_MAIN=$MAIN; codediff "$old" "$new" '' "$d" ) > "$tmp/load" 2>/dev/null || ! ( . "$tmp/load" && NAMED='' && names ) >/dev/null 2>&1; then
     why="the new code's engine files did not load"
   else
     # The functions running now, from began() up to card(): declare -f heads each one the new code changes "<name> () ".
@@ -65,7 +65,7 @@ switchcode() { # <card> <the step it begins>
     k=$(judgeon 2>/dev/null) && [ "$k" != '[]' ] && k=$(jq -r 'join(", ")' <<<"$k") || k=''
     o=("${hdr-}" "${rules-}" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     . "$tmp/load"; NAMED=''; names >/dev/null 2>&1
-    if [ -n "$light" ]; then RAN=$p; else codeoff "$1"; CODE=$HERE; fi # with an engine file changed, its copy of the old commit goes (cardload(), lib/install.sh); with none, it keeps its code and that copy
+    RAN=$p; [ -n "$light" ] || { codeoff "$1"; CODE=$HERE; } # RAN set here, as the load may not: a cached copy in a checkout (the state folder's default place) reads that checkout's HEAD as its RAN, the new commit's too. With an engine file changed, its copy of the old commit goes (cardload(), lib/install.sh); with none, it keeps its code and that copy
     nv=("$(<"$tmp/hdr")" "$(<"$tmp/rules")" "$REVIEWOFF" "$REVIEW" "$INHERIT" "$HELD" "${k:+${KINDS//'<kinds>'/"$k"}}")
     for i in "${!o[@]}"; do [ -z "${o[i]}" ] || [ "${o[i]}" = "${nv[i]}" ] || { SWAPOLD+=("${o[i]}"); SWAPNEW+=("${nv[i]}"); }; done
     hdr=${nv[0]}; rules=${nv[1]}
@@ -74,24 +74,24 @@ switchcode() { # <card> <the step it begins>
   elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
 }
-# The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder>.
+# The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder> and HERE on <run folder> (a cached copy's commit runs from its own folder: codecache(), lib/install.sh).
 # shellcheck disable=SC1090,SC2034 # the engine folder is named at run time; CONVEYOR_CODE is read by paths.sh
-codeload() { # <engine folder> [<code folder>]
-  local f CONVEYOR_CODE=${2:-$1}
-  HERE=$1; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" serve && . "$1/lib/records.sh" serve || return 1
+codeload() { # <engine folder> [<code folder>] [<run folder>, the engine folder by default]
+  local f CONVEYOR_CODE=${2:-${3:-$1}}
+  HERE=${3:-$1}; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" serve && . "$1/lib/records.sh" serve || return 1
   for f in $(sed -n 's/^\. "\$HERE\/\(lib\/[a-z]*\.sh\)" || exit 1$/\1/p' "$1/commands/serve.sh"); do . "$1/$f" serve || return 1; done
 }
 # In a subshell of the card: the declarations, to load with `.`, of what the new folder's engine files load other than
 # the old folder's do: the variables named in capitals (the engine's own; the rest are the shell's or a function's)
-# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function. <code folder>: codeload()'s.
-codediff() { # <old engine folder> <new engine folder> [<code folder>]
+# and the functions. A top-level declare in an engine file needs -g, as this loads inside a function. <code folder> and <run folder>: codeload()'s, for the new folder.
+codediff() { # <old engine folder> <new engine folder> [<code folder>] [<run folder>]
   local n d wd=$PWD sh='BASH.*|EPOCH.*|S?RANDOM|SECONDS|LINENO|PIPESTATUS|FUNCNAME|PWD|OLDPWD|OPTIND|OPTARG|PPID|UID|EUID|GROUPS|DIRSTACK|HISTCMD|SHLVL|COLUMNS|LINES|IFS'
   local -A snap=() # snap: the old folder's declarations; not `was`, card()'s string, which shellcheck takes for this array
   # Both from the card's folder: records.sh moves into the main checkout, and paths.sh and records.sh read where they start.
   codeload "$1" >/dev/null 2>&1 && cd "$wd" || return 1
   for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do snap[v$n]=$(declare -p "$n" 2>/dev/null); done
   for n in $(compgen -A function); do snap[f$n]=$(declare -f "$n"); done
-  codeload "$2" "${3:-}" >/dev/null 2>&1 || return 1
+  codeload "$2" "${3:-}" "${4:-}" >/dev/null 2>&1 || return 1
   for n in $(compgen -v | grep -xE '[A-Z][A-Z0-9_]*' | grep -vxE "$sh"); do
     d=$(declare -p "$n" 2>/dev/null) && [ "$d" != "${snap[v$n]-}" ] && [[ ! $d =~ ^declare\ -[a-zA-Z]*r ]] || continue
     case $d in "declare -- "*) printf '%s\n' "declare -g ${d#declare -- }" ;; *) printf '%s\n' "declare -g${d#declare -}" ;; esac

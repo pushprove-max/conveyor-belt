@@ -753,7 +753,8 @@ one control, and the value in force is the selected part.
    shape sets each lane shown, so a lane that had kinds before the Board read the project gets the shape too. On a screen 720 px wide or less, the lanes stack, one lane to a row, so each kind shows its full name and its ↑ ↓ × buttons.
    **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude use reaches this percent. The use now is beside it. **Test files at once**
    is the most test files a parallel release suite runs together. The default is 2, and the next parallel run reads
-   it. If the number is above the machine's test slots, the row says the suite runs at the slots
+   it. A **Run full test suite** or **Push landed** run holds at most this many test slots, its test files and their
+   test cases together. If the number is above the machine's test slots, the row says the suite runs at the slots
    ([Releases](releases.md#a-release-from-the-board)). On a devbox or a Linux box, the row says the suite machine's
    slots cap it. **Release suite mode** is how a release runs its test files when its press asks no other: **One by
    one** (the default) or **In parallel**. **Release suite runs on** is the machine a release's full suite runs on: **This machine** (the
@@ -1073,8 +1074,9 @@ Overview. Each one shows its kind, for example "Review follow-up of #12", and it
   issue**.
 - Under its issues, the Queue column of **Held and queued issues** shows the review follow-up cards in two open
   groups: **Follow-up cards to build next (N)**, the cards that are not held and can start, and **Held follow-up
-  cards (N)**, the held ones. A card that a rule skips, or that waits on an open issue, is in neither group, also
-  when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
+  cards (N)**, the held ones. A third open group, **Cards with no GitHub issue to build next (N)**, shows the other
+  cards with no GitHub issue that are not held and can start, such as a part of a split issue. A card that a rule
+  skips, or that waits on an open issue, is in none of these groups, also when it is held. Each group is a numbered list in the order that Conveyor picks the cards: a card that you pinned
   comes first. The Board's filter applies to these rows too, and the count shows "N of M" when the filter hides some.
   A group with no card does not show. When Queue has no issue but a card to build next, it does not show "Nothing
   queued". When the filter hides every issue and follow-up card in Queue, Queue shows "Nothing queued matches the
@@ -1151,7 +1153,7 @@ stopped project, a loop that does not run, the weekly-limit guard and the daily 
 which one stops it and how to start the picks again.
 
 A card with no GitHub issue also has **Start now**, in the group **Held cards with no GitHub issue** of Held and in the
-follow-up groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
+groups of Queue. It shows "Click again to start <card id> now", and the second click sends `conveyor.sh
 control now` with the card id. A card that waits on an open issue has no **Start now**. When the card takes a slot
 beyond **Cards at once**, its row in On the belt shows "beyond the cap: control now" and the card id.
 

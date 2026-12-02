@@ -413,7 +413,9 @@ its build step again and leaves Needs you.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
 it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
-`auto decide` leaves it to you. An answer in the ledger goes to the card in the same way as a button. When the card
+`auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question
+with a recommended option that nothing reserves, logs it, and sends that option to the card. It lists every other one
+once under "Waiting for the owner" in its log. An answer in the ledger goes to the card in the same way as a button. When the card
 no longer waits on the question, the decision closes.
 `conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
 card and its issue: when they are spent, the answer blocks the card.

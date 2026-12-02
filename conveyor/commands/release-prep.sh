@@ -778,7 +778,10 @@ if [ "$CMD_ARG" = release ]; then
   relrun release "$ver"
 elif [ "$CMD_ARG" = release-run ]; then
   if [ "$*" = stop ] || { [ $# = 2 ] && [ "$1" = stop ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$|^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; }; then releasestop "${2:-}"
-  elif [ $# = 4 ] && [ "$1" = skip ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then RELSKIP=1 RELBY=$4; mkdir -p "$CARDS/release" && relskip "$2"
+  # skip's --allow-commit <sha> (any number, after --by): pushed commits whose privacy hits the owner passes over, as release's.
+  elif [ $# -ge 4 ] && [ "$1" = skip ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]] \
+      && { sa=("${@:5}"); while [ ${#sa[@]} -ge 2 ] && [ "${sa[0]}" = --allow-commit ] && [[ ${sa[1]} =~ ^[0-9a-f]{7,40}$ ]]; do RELALLOW+=("${sa[1]}"); sa=("${sa[@]:2}"); done; [ ${#sa[@]} = 0 ]; }; then
+    RELSKIP=1 RELBY=$4; mkdir -p "$CARDS/release" && relskip "$2"
   elif [ "$*" = atonce ] || [ "$*" = 'atonce --machine local' ]; then
     # With --machine local: the number of a run here, as `release-run ... --machine local` runs it, whatever the rule says.
     if [ $# = 3 ]; then export CONVEYOR_RELEASE_MACHINE=local; else unset CONVEYOR_RELEASE_MACHINE; fi
@@ -790,7 +793,7 @@ elif [ "$CMD_ARG" = release-run ]; then
     if [ $# -ge 2 ] && [ "$1" != anyway ] && [[ ${!#} =~ ^--(parallel|serial)$ ]]; then RELMODE=${BASH_REMATCH[1]}; set -- "${@:1:$#-1}"; fi
     if [ $# = 2 ] && [ "$1" = prep ]; then how=prep; shift
     elif [ $# = 4 ] && [ "$1" = anyway ] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then how=anyway by=$4; set -- "$2"; fi
-    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local]" >&2; exit 2; }
+    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> [--allow-commit <sha>]... | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local]" >&2; exit 2; }
     mkdir -p "$CARDS/release" && releasego "$1" $how "$by"
   fi
 else

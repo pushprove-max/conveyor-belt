@@ -11,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 
 # Six workers of a run, taken as the runner takes them (../conveyor.test.sh: slot_take, slot_mine in the worker,
 # slot_free), from a free pool of 10 slots of the case's own (fewer on a machine with fewer cores), each holding its
@@ -99,4 +100,78 @@ t_sessionslotsqueue() {
   [ -e "$d/main" ] || fail "a whole-suite run with no mark waited for its turn behind a session's run that waited for a permit"
   i=0; while [ ! -e "$d/session" ] && [ $i -lt 200 ]; do i=$((i + 1)); sleep 0.05; done
   [ -e "$d/session" ] || fail "the session's whole-suite run did not take its turn once a permit was free"
+}
+
+# Bug: the Board's full test run (lib/fulltest.sh fullrun()) held the control record's suiteAtOnce of files at most,
+# but the engine's runner took a slot of the free pool for each case of its case files, so a run with suiteAtOnce 4
+# held every slot of the pool. fullrun() runs here, called direct, the real suite (.conveyor/test-full.sh) on a fixture
+# checkout of the real engine with two case files of six cases each, with the pack's test settings of this project
+# (the test cache and a run of each file alone, as the Board's run has them). The run holds its home slot (tests())
+# from before its first case to after its last, and its cases each hold a slot of the pool or a turn on the home slot.
+# Each case counts the pool's slots held as it starts and again before it ends, under one lock, and a case on a slot of
+# the pool gives that slot back (flock -u) under that lock: no slot is given back while a count runs, so each slot a
+# count sees was held when the count ended, and a count is never above the slots held at one time. Without the run's
+# budget it held 6: the suite runs one file at a time, and each of a file's six cases held a slot (one a turn on the
+# home slot).
+# The real suite and engine runner: the budget is read where they take their slots (lib.sh's slot_pool, run_case's
+# slot_take), which no direct call of those functions shows to keep to it.
+t_fullslots() {
+  local d=$T/$CASE p f i c
+  export XDG_CONFIG_HOME=$d/config FSLOTS=$d
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 10, \"testSlotsDir\": \"$d/slots\", \"testTmpMB\": 256}" > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the case's host file could not be written"
+  slot_pool || fail "the pool could not be read"
+  [ "$SLOT_N" -ge 5 ] || return 0 # a pool of 4 slots or fewer cannot show a run above 4
+  setup '[]'
+  ftengine "$R" || fail "the suite and engine could not be put in the fixture"
+  # fxcount: the slots held, counted under the lock. A case's slot is a descriptor (CONVEYOR_TEST_SLOT), given back by
+  # the case itself, or a turn on the run's home slot (<descriptor>.t, slots.sh slot_take), which the run gives back at its end.
+  c='fxcount() { exec {l}>>"$FSLOTS/count.lock" && flock "$l" && slot_used >> "$FSLOTS/used"; }'
+  c+=$'\nfxhold() { fxcount && exec {l}>&- && sleep 1 && fxcount && { [[ $CONVEYOR_TEST_SLOT =~ ^[0-9]+(\.t)+$ ]] || { [[ $CONVEYOR_TEST_SLOT =~ ^[0-9]+$ ]] && flock -u "$CONVEYOR_TEST_SLOT"; }; } || fail "the case could not count the slots held or give its own slot ($CONVEYOR_TEST_SLOT) back"; exec {l}>&-; }' # sleep: each case holds its slot 1 s, so the cases run side by side and are counted together
+  # Each case file starts as this one does, so it runs its cases when the suite runs it alone (test.fullPerFile).
+  for f in a b; do
+    { echo '# timeout: 60'; grep -A1 '^\[ "${BASH_SOURCE\[0\]}" != "$0" \]' "$SRC/tests/sessionslots.test.sh"; echo "$c"
+      for i in 1 2 3 4 5 6; do echo "t_fx$f$i() { fxhold; }"; done; } > "$R/conveyor/tests/$f.test.sh"
+  done
+  # conveyor/ and .conveyor/ are ignored in the fixture's main (lib.sh fixture): the suite's files are added by name.
+  git -C "$R" add -f conveyor .conveyor/test-full.sh .conveyor/test-share.sh && git -C "$R" commit -qm 'the suite and engine' \
+    && jq -c '.suiteAtOnce = 4' "$ST/control.json" > "$d/c.new" && mv "$d/c.new" "$ST/control.json" \
+    && tune ".test += $(jq -c '.test | {full, cache, fullPerFile}' "$SRC/../.conveyor/project.json")" || fail "the case's suite could not be written"
+  # With no slot of the outer run's (CONVEYOR_TEST_SLOT and the rest unset), as the Board's run holds none.
+  ( unset CONVEYOR_TEST_SLOT CONVEYOR_CARD CONVEYOR_TEST_WHOLE CONVEYOR_TEST_POOL CONVEYOR_TEST_LOG; cd "$R" \
+    && fx_load 'deps() { :; }; suitereuse() { return 1; }; suiterec() { :; }; suitekeep() { return 1; }
+      fullrun run "$(git rev-parse HEAD)" "bash .conveyor/test-full.sh" ""' ) > "$d/run.out" 2>&1
+  [ "$(ftl .state)" = '"passed"' ] || fail "the full run did not pass: $(ftl .) $(tail -c 2000 "$d/run.out")"
+  [ "$(wc -l < "$d/used")" = 24 ] || fail "not every case of the run's two case files counted twice: $(wc -l < "$d/used") of 24"
+  p=$(sort -n "$d/used" | tail -n 1)
+  [ "$p" -le 4 ] || fail "a full run with suiteAtOnce 4 held $p test slots at once, not at most 4: $(tr '\n' ' ' < "$d/used")"
+  [ "$p" -ge 2 ] || fail "a full run with suiteAtOnce 4 held one test slot at most: its budget gave it no slot of the pool"
+}
+
+# A run's budget it cannot read is refused, with the value it was given, and no slot is taken: a run that took a value
+# it half read (no tag, a count with a sign, no pool folder) as no budget would hold the whole pool again. A budget of
+# 0 permits (a run with suiteAtOnce 1) is read: its workers keep to its home slot. Bug it catches too: a full run's
+# budget held a test's pool of its own (.conveyor/test-full-pool.test.sh, CONVEYOR_TEST_POOL) to the run's permits, so
+# that test's two-slot pool ran one worker at a time; a budget of another pool's folder holds this one to nothing.
+t_fullslotsbad() {
+  local d=$T/$CASE v out
+  export XDG_CONFIG_HOME=$d/config
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": 2, \"testSlotsDir\": \"$d/slots\"}" > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the case's host file could not be written"
+  for v in '' 3 '3:' ':run' '-1:run' '3:a/b' '3:run x' '3:run' '3:run:' '3:run:slots' ":run:$d/slots" "3:a/b:$d/slots"; do
+    out=$(CONVEYOR_TEST_BUDGET=$v slot_pool 2>&1) && fail "slot_pool with CONVEYOR_TEST_BUDGET='$v' did not fail"
+    [[ $out == *"CONVEYOR_TEST_BUDGET is '$v'"* ]] || fail "slot_pool with CONVEYOR_TEST_BUDGET='$v' did not name it: $out"
+  done
+  CONVEYOR_TEST_BUDGET=0:run:$d/slots slot_pool || fail "slot_pool with CONVEYOR_TEST_BUDGET='0:run:$d/slots' failed"
+  [ "$SLOT_CAP" = "$d/slots/budget/run" ] && [ "$SLOT_CAPN" = 0 ] || fail "CONVEYOR_TEST_BUDGET='0:run:$d/slots' gave the permits $SLOT_CAP, $SLOT_CAPN of them"
+  ! slot_permit || fail "CONVEYOR_TEST_BUDGET='0:run:$d/slots' gave a permit for a slot of the pool"
+  CONVEYOR_CARD='' CONVEYOR_TEST_BUDGET=0:run:$d/other slot_pool || fail "slot_pool with CONVEYOR_TEST_BUDGET='0:run:$d/other' failed"
+  [ -z "$SLOT_CAP" ] && [ "$SLOT_CAPN" = 0 ] || fail "CONVEYOR_TEST_BUDGET='0:run:$d/other', of another pool, held the pool $d/slots to the permits $SLOT_CAP"
+  # slot_budget, fullrun()'s budget: a slot count it cannot read stops the run, never runs it with no budget or none
+  # to take; a good one is read with no budget set (a bad one set does not stop it) and cuts the tag to a name.
+  for v in '' 0 x 4.5 '4 4'; do
+    out=$(slot_budget "$v" run) && fail "slot_budget with the slot count '$v' did not fail: $out"
+    [[ $out == *"'$v'"* ]] || fail "slot_budget with the slot count '$v' did not name it: $out"
+  done
+  out=$(CONVEYOR_TEST_BUDGET=bad slot_budget 4 'a/b') && [ "$out" = "3:a_b:$d/slots" ] || fail "slot_budget 4 a/b gave '$out', not 3:a_b:$d/slots"
 }

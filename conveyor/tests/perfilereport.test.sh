@@ -11,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 
 # Bug it catches: the runner had no per-file mode, so a pool of area files ran each file in a runner of its own (or
 # took --per-file-report for a case name, exit 2). The runner, run with --per-file-report on three of four fixture
@@ -66,15 +67,12 @@ the output: $(cat "$d/out")"
 # c's cases are the slowest (conveyor.slowest): on one slot the runner ends c before a and b, not in the suite's order.
 pfs_fixture() {
   local d=$1 r=$1/repo f
-  mkdir -p "$r/conveyor/tests" "$r/.conveyor" "$r/lib" "$d/log" || fail "the fixture could not be made"
+  mkdir -p "$r/lib" "$d/log" || fail "the fixture could not be made"
   export XDG_CONFIG_HOME=$d/config PFRT_DIR=$d
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && echo "{\"testSlots\": $2, \"testSlotsDir\": \"$d/slots\", \"testTmpMB\": 256}" > "$XDG_CONFIG_HOME/conveyor/host.json"
-  cp "$SRC/../.conveyor/test-full.sh" "$SRC/../.conveyor/test-share.sh" "$r/.conveyor/" || fail "the suite could not be copied"
-  # The engine as it is, with only the fixture case files in its tests/ (and the files lib.sh sources from tests/ and
-  # the stub CLIs its setup copies), and no test file of its own but the runner, which the suite would run.
-  for f in "$SRC"/*; do case ${f##*/} in conveyor.test.sh) ln -s "$f" "$r/conveyor/" ;; tests | *.test.sh | conveyor.slowest) ;; *) ln -s "$f" "$r/conveyor/" ;; esac; done
+  # The engine as it is, with the suite (ftengine): the runner is its only test file, which the suite would run.
+  ftengine "$r" || fail "the suite and engine could not be put in the fixture"
   printf '%s\n' 'fxc1 9' 'fxc2 8' > "$r/conveyor/conveyor.slowest"
-  ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/zygcall.sh" "$SRC/tests/casemarks.sh" "$SRC/tests/zygote.sh" "$SRC/tests/ckpt.sh" "$SRC/tests/stubs" "$r/conveyor/tests/"
   for f in a b c; do
     printf '%s\n' '# timeout: 60' "echo \"$f \$\$\" >> \"\$PFRT_DIR/sourced\"" "t_fx${f}1() { echo \"$f says\"; }" > "$r/conveyor/tests/$f.test.sh"
   done
