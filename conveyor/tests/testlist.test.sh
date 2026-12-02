@@ -104,7 +104,8 @@ t_testlistlinkdocs() {
 # step (FAILSLEFT): the list's files in $T/$CASE/got, [files, left] of .testlist in $T/$CASE/rec and .testlist in
 # $T/$CASE/list. With CAPOWN, a test file of <file>..., the card also changes its case t_one; with CAPLINK,
 # .conveyor/test-links.json links doc.md to the case x0.test.sh#t_one; CAPREAD, the last passes (cachelistrun()'s
-# LASTPASS), else one of z.test.sh that read z.txt; CAPRERUN, a file whose case t_one failed in the card's last run.
+# LASTPASS), else one of z.test.sh that read z.txt; CAPRERUN, a file whose case t_one failed in the card's last run;
+# CAPTUNE, a jq filter of more pack settings.
 capsetup() { # <failed> <sel.list> <also.list> <linked> <file>...
   setup '[]'
   local f
@@ -112,7 +113,7 @@ capsetup() { # <failed> <sel.list> <also.list> <linked> <file>...
   [ -z "${CAPOWN:-}" ] || printf 't_one() {\n  :\n}\n' > "$R/$CAPOWN"
   printf '%s\n' 'cat sel.list > "$CONVEYOR_TEST_LIST"; [ -z "${CONVEYOR_TEST_NARROWED:-}" ] || : > "$CONVEYOR_TEST_NARROWED"' \
     '[ -z "${CONVEYOR_TEST_ALSO:-}" ] || grep . also.list > "$CONVEYOR_TEST_ALSO"; exit 0' > "$R/sel.sh"
-  tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh" | .test.cardFiles = 4'
+  tune '.test.changed = "sel.sh" | .test.command = "bash sel.sh" | .test.cardFiles = 4'"${CAPTUNE:+ | $CAPTUNE}"
   local i=0
   for f in $1; do
     i=$((i + 1)); echo '{"card":"c'"$i"'","issue":'"$i"',"step":"test","time":"2026-11-10T12:00:0'"$i"'Z","result":"fail","failures":{"of":1,"files":[{"file":"'"$f"'","cases":[]}],"timeout":null}}' >> "$ST/cards.jsonl"
@@ -181,4 +182,33 @@ t_testlistselcapunder() {
   [ "$(cat "$T/$CASE/got" 2>&1)" = "${ls[*]:0:12}" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[12,8]' ] \
     && jq -e '.why | contains("It selects") | not' "$T/$CASE/list" > /dev/null \
     || fail "doc.md changed, test.cardFiles is 4, the map gives l00 to l19 and the narrowed command selects l00 to l11: the list is '$(cat "$T/$CASE/got" 2>&1)', want l00 to l11, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 12, left 8 and no note of a selection left out: $(head -c 600 "$T/$CASE/run.out")"
+}
+# #2202. Bug it catches: readersin() added each test file whose last pass read a changed file, with no cap, so a change
+# to a page most mock-card cases read (conveyor/rules/card-core.md) ran 36 more files; a cap that put an older failure
+# before a newer one; a left or note that did not count the files the cap left out; a suite runner that took a place
+# of the cap and was then taken off the list; and a cap that stopped the card's own file, run for its changed case
+# alone, from running whole when its last pass read the changed file too. The card changes o.test.sh's t_one and
+# doc.md; the last passes of o.test.sh and r0 to r6.test.sh read doc.md, r0 is a suite runner (test.wholeCommands), r5
+# failed and then r6: o.test.sh runs whole (no case of it on the list), then r6, r5, r1 and r2 (test.cardFiles is 4);
+# .testlist's left says 2 did not run, and the note says the cap chose 4 of 6, with no count of the files that ran (bug:
+# the note counted the readers that ran twice, as listown()'s whole files and as the cap's).
+t_testlistreadcap() {
+  local f rs=(r0.test.sh r1.test.sh r2.test.sh r3.test.sh r4.test.sh r5.test.sh r6.test.sh) rd=$'o.test.sh\tdoc.md'
+  for f in "${rs[@]}"; do rd+=$'\n'$f$'\t'doc.md; done
+  CAPTUNE='.test.wholeCommands = ["r0.test.sh"]' CAPOWN=o.test.sh CAPREAD=$rd capsetup 'r5.test.sh r6.test.sh' '' '' '' "${rs[@]}"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "o.test.sh r6.test.sh r5.test.sh r1.test.sh r2.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[5,2]' ] \
+    && jq -e '.cases == null and .reasons["r6.test.sh"] == "reader:doc.md"
+      and .why == "Of the 6 test files whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
+    || fail "o.test.sh's t_one and doc.md changed, test.cardFiles is 4, the last passes of o.test.sh and r0 to r6.test.sh read doc.md, r0 is a suite runner, r5 failed and then r6: the list is '$(cat "$T/$CASE/got" 2>&1)', want o.test.sh, r6, r5, r1 and r2, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 5, left 2, no cases and a note that the cap of 4 chose 4 of 6: $(head -c 600 "$T/$CASE/run.out")"
+}
+# #2202. Bug it catches: when the changed-tests command named each reader file the cap left out (alsoin() added it
+# back), .testlist had no left, as it should, but no why either, so the list did not say the cap chose 4 of 6. The last
+# passes of r1 to r6.test.sh read doc.md, r5 failed and then r6, and CONVEYOR_TEST_ALSO names r3 and r4.
+t_testlistreadcapalso() {
+  local f rs=(r1.test.sh r2.test.sh r3.test.sh r4.test.sh r5.test.sh r6.test.sh) rd=''
+  for f in "${rs[@]}"; do rd+=${rd:+$'\n'}$f$'\t'doc.md; done
+  CAPREAD=$rd capsetup 'r5.test.sh r6.test.sh' '' $'r3.test.sh\nr4.test.sh' '' "${rs[@]}"
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "r6.test.sh r5.test.sh r1.test.sh r2.test.sh r3.test.sh r4.test.sh" ] && [ "$(cat "$T/$CASE/rec" 2>&1)" = '[6,null]' ] \
+    && jq -e '.why == "the card ran 2 test files that the test command names for the change. Of the 6 test files whose last pass read a file that the change touches, the cap of test.cardFiles chose 4, those that failed most recently first."' "$T/$CASE/list" > /dev/null \
+    || fail "doc.md changed, test.cardFiles is 4, the last passes of r1 to r6.test.sh read doc.md, r5 failed and then r6, and the command names r3 and r4 in CONVEYOR_TEST_ALSO: the list is '$(cat "$T/$CASE/got" 2>&1)', want r6, r5, r1, r2, r3 and r4, and .testlist is $(cat "$T/$CASE/list" 2>&1), want files 6, no left and a note that the cap chose 4 of 6: $(head -c 600 "$T/$CASE/run.out")"
 }
