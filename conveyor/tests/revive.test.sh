@@ -270,11 +270,18 @@ t_shutopen() {
   sleep 600 & p7=$!; sleep 600 & p8=$! # sleep: stand-ins for two cards' processes that run
   gonecard $c7 7 $p7 "$(p_started $p7)"; gonecard $c8 8 $p8 "$(p_started $p8)"; wtchange $c7; wtchange $c8
   for c in $c7 $c8; do echo '{"step":"build","at":"2026-01-01T00:00:00Z","last":null,"turns":0}' > "$T/$CASE/cards/$c.live"; done
+  # #5 blocked before: the count the shuts must leave as it is, as a card shut by the owner is not counted.
+  echo '[{"card":"c20260101T000000-t-5","show":5}]' > "$ST/blockrun.json"
   out=$(loop shut 7 2>&1) || fail "shut 7 exited non-zero: $out"
   grep -qF "card $c7 was open in its build step (its process running, now ended); it is blocked, its work kept" <<<"$out" \
     && grep -qF "card $c7 was shut by the owner; the card is closed" <<<"$out" || fail "shut 7 did not say it stopped and closed the card: $out"
+  # Bug (#2567): shut's own closed line, written where YES was not set, failed in blockstep(), so each shut of an open
+  # card said the count could not be written, and that line was missed by the count.
+  ! grep -qF 'could not be written' <<<"$out" || fail "shut 7 of an open card said the count was not written: $out"
   out=$(loop shut $c8 2>&1) || fail "shut $c8 exited non-zero: $out"
   grep -qF "card $c8 was shut by the owner" <<<"$out" || fail "shut $c8 did not say it closed the card: $out"
+  ! grep -qF 'could not be written' <<<"$out" || fail "shut $c8 of an open card said the count was not written: $out"
+  [ "$(jq -c 'map(.show)' "$ST/blockrun.json")" = '[5]' ] || fail "after shut of #7 and #8, the count is not #5 alone: $(cat "$ST/blockrun.json" 2>&1)"
   for c in $c7 $c8; do
     [ "$(st "select(.card == \"$c\") | [.step, .reason] | @tsv" | tail -n 2)" = $'blocked\tshut by the owner\nclosed\tshut by the owner' ] \
       && [ "$(git apply --numstat "$ST/kept/$c/$c.patch" | cut -f3)" = a.txt ] || fail "$c was not blocked with its work kept and closed as shut: $(st "select(.card == \"$c\")")"
