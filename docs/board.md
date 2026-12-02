@@ -1111,7 +1111,8 @@ slice has landed, it says "each slice landed; the loop closes it at its next tur
 when you shut one.
 
 In Queue forecast, on the Overview tab, "waiting on another card" opens the waiting list. It shows each waiting card with the cards it waits
-on, as "waits on #12 (testing), #13 (landed)". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
+on, as "waits on #12 (testing), #13 (landed)". A review follow-up waits on its parent's `Depends on:` lines when
+Conveyor cannot read them, as "waits on the Depends on: lines of #7, which Conveyor cannot read". The **Wait for the issues it depends on** row sets the guard On or Off. With it Off,
 each card of the waiting list has **Queue anyway**, which asks once and then sends `control force`.
 
 Each card in the Held and Queue columns has **Depends on…**: type or pick open issues, or remove one (×). The host

@@ -172,10 +172,14 @@
       depControls(li, x);
       ul.append(li);
     });
-    // A card with no GitHub issue waits on issues, or on a card that has none, which it names by its id.
-    const on = (n) => (typeof n === 'number' ? `#${n} (${where(n)})` : n.includes('#') ? `${n} (another repository)` : `card ${n}`);
+    // A card with no GitHub issue waits on issues, or on a card that has none, which it names by its id. A review
+    // follow-up whose parent's Depends on: lines cannot be read waits on those lines (fromParent.unread), not on the
+    // parent, which can be closed.
+    const on = (x) => (n) => (typeof n !== 'number' ? (n.includes('#') ? `${n} (another repository)` : `card ${n}`)
+      : x.fromParent && x.fromParent.unread === true && x.fromParent.parent === n ? `the Depends on: lines of #${n}, which Conveyor cannot read`
+        : `#${n} (${where(n)})`);
     ul.append(...folded('waiting', waitingCards(), (x) => cardRow('rules-wait', x,
-      h('span', 'board-from', `waits on ${x.waitsFor.map(on).join(', ')}`),
+      h('span', 'board-from', `waits on ${x.waitsFor.map(on(x)).join(', ')}`),
       ...(x.held ? [h('span', 'board-from', 'also held')] : []),
       ...(x.rule ? [h('span', 'board-from', `also skipped: ${why(x.rule)}`)] : []))));
     return ul;
