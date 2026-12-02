@@ -101,10 +101,15 @@
       window.setTimeout(() => { el.style.transition = ''; }, MOTION_MS + 20);
     });
   }
-  function applyLayout() {
-    const root = doc.documentElement, l = lay();
+  // The density and theme kept in Customize, on the page's root: the Board's and a page with the head alone (startHead()).
+  function applyLook() {
+    const root = doc.documentElement;
     root.dataset.density = app.prefs.density;
     if (app.prefs.theme === 'system') delete root.dataset.theme; else root.dataset.theme = app.prefs.theme;
+  }
+  function applyLayout() {
+    const l = lay();
+    applyLook();
     // A panel already in its place is left in the page: taking it out and putting it back would drop the keyboard
     // focus from the control the owner just used, and play the body's entrance again. The other tab's panels are not drawn
     // and take no space: they are out of the page.
@@ -492,7 +497,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { wantOf, setLength, tabOf, partOf, arrangeSoon, arranged, idsOf, say, applyLayout, arrange, widthsOf, save, lay,
+    return { wantOf, setLength, tabOf, partOf, arrangeSoon, arranged, idsOf, say, applyLayout, applyLook, arrange, widthsOf, save, lay,
       flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, pack, watchPanel };
   });
 })();

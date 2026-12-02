@@ -266,6 +266,8 @@ const window = { location: { assign() {}, origin: '' }, fetch(url) {
   return url === 'me' ? json({ user: 'ana', role, created: null, lastLogin: null, mfa: false, password: true, devices: [] }) : json({ me: 'ana', users: [] });
 } };
 document.getElementById('panel-users').hidden = true; // as account.html serves it
+// The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
+window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
 require('vm').runInNewContext(src, { window, document });
 const p = els['panel-users'];
 setTimeout(() => console.log(`${asked.join(',')} ${p.removed ? 'removed' : p.hidden ? 'hidden' : 'shown'}`), 100);
@@ -292,6 +294,8 @@ const window = { location: { assign(to) { went = to; }, origin: 'https://example
   if (reset) return Promise.resolve({ ok: false, status: 401, text: () => Promise.resolve('') });
   return url === 'me' ? json(u('max')) : json({ me: 'max', users: [u('ana'), u('max')] });
 } };
+// The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
+window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
 require('vm').runInNewContext(src, { window, document });
 setTimeout(() => {
   // A reset acts on the second click: the first only arms the button (no browser dialog).
@@ -322,6 +326,8 @@ const window = { location: { assign() {}, origin: 'https://example.com' }, fetch
 } };
 const chips = (meta) => meta.children.filter((c) => /chip/.test(c.className)).map((c) => c.textContent).join('+');
 const row = () => (role === 'admin' ? ` users:${chips(els['users-body'].children[0].children[0].children[1])}` : '');
+// The Board's shared chip and text parts (app.js, parts/app-text.js), which account.js draws with: their words alone.
+window.DASH_APP = { chip: (w, t) => Object.assign(document.createElement('span'), { className: `chip chip-${t}`, textContent: w }), text: { fill: (e, s) => Object.assign(e, { textContent: s }) } };
 require('vm').runInNewContext(src, { window, document });
 setTimeout(() => {
   const info = els['me-body'].children[1], before = chips(info);

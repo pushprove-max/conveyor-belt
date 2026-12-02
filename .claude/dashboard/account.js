@@ -19,7 +19,12 @@
     if (text !== undefined && text !== null) el.textContent = String(text);
     return el;
   }
-  const chip = (text, tone) => h('span', `chip chip-${tone}`, text);
+  // The Board's own chip (its word and the icon of its tone) and text parts (DASH_APP.text, parts/app-text.js): text the
+  // page was given (a device's name, the server's words) drawn as the Board draws it, a span in backticks as code. The
+  // text parts load after this file (boot.js): what the server sends is drawn once the page has loaded them (shared()).
+  const chip = window.DASH_APP.chip;
+  const say = (el, text) => { el.replaceChildren(); return window.DASH_APP.text.fill(el, String(text), null, new Set(), 'notes'); };
+  const shared = () => (window.DASH_APP.text ? Promise.resolve() : new Promise((r) => window.addEventListener('load', r, { once: true })));
   // A stored time, in local time as the Board's main page shows it (its Time and Date, set in Customize): the time of
   // day, with the date when it is not today.
   function when(t) {
@@ -27,7 +32,7 @@
     if (Number.isNaN(ms)) return 'never';
     return window.DASH_APP.stamp(ms, { date: new Date(ms).toDateString() !== new Date().toDateString() });
   }
-  const note = (text) => { byId('note').textContent = text; };
+  const note = (text) => { say(byId('note'), text); };
   function button(text, label, onClick, cls) {
     const b = h('button', `btn ${cls || 'btn-quiet'}`, text);
     b.type = 'button'; b.setAttribute('aria-label', label);
@@ -47,7 +52,10 @@
     return l;
   }
   function loggedOut(r) { if (r.status === 401) window.location.assign('/login'); return r; }
-  function get(path) { return window.fetch(path).then(loggedOut).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`))))); }
+  function get(path) {
+    const read = window.fetch(path).then(loggedOut).then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t.trim() || `the server answered ${r.status}`)))));
+    return Promise.all([read, shared()]).then(([d]) => d);
+  }
   // A write; then(ok, text, data): the server's answer.
   function send(path, body) {
     return window.fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(loggedOut)
@@ -67,7 +75,7 @@
     const ul = h('ul', 'rows compact devices');
     list.forEach((d) => {
       const li = h('li', 'row'), main = h('div', 'row-main'), name = deviceName(d), label = `Revoke the device ${name}`;
-      main.append(h('span', 'title', unnamed(d) ? `device ${name}` : name));
+      main.append(say(h('span', 'title'), unnamed(d) ? `device ${name}` : name));
       if (d.current) main.append(chip('This device', 'info'));
       main.append(h('span', 'foot', `trusted ${when(d.created)}, last used ${d.used ? when(d.used) : 'not recorded'}`),
         ask ? final('Revoke', label, ask(d), () => revoke(d)) : button('Revoke', label, () => revoke(d)));
@@ -170,7 +178,7 @@
     const reset = () => { window.clearTimeout(timer); timer = null; b.textContent = label; b.setAttribute('aria-pressed', 'false'); delete b.dataset.armed; };
     b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', () => {
-      if (timer === null) { b.textContent = ask; b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; timer = window.setTimeout(reset, ARM_MS); return; }
+      if (timer === null) { say(b, ask); b.setAttribute('aria-pressed', 'true'); b.dataset.armed = ''; timer = window.setTimeout(reset, ARM_MS); return; }
       reset();
       go();
     });

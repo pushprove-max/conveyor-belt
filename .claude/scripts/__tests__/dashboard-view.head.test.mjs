@@ -6,7 +6,7 @@
 // setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next, clone } from './dashboard-view.helpers.mjs';
+import { T0, STORE, OVERVIEW, read, boot, bootFiles, panel, deliver, settle, pending, tick, full, fig, tile, act, cases, pickProject, heading, kept, next, clone, iso, P } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -213,6 +213,87 @@ test('the account page\'s head follows the live feed\'s changes, not only its sn
   es.emit('panel', { id: 'needs', part, updatedAt: new Date(T0).toISOString() });
   assert.equal(needs(), '0', 'the change redraws the tile');
   assert.equal(w.document.getElementById('status').textContent, 'Live');
+});
+
+// accountHead(store): account.html with the scripts it lists before boot.js run in order, then boot.js and the files it
+// loads; store: this browser's kept layout and settings. sources: the live feeds it opened (emit(type, data) sends one event).
+function accountHead(store = {}) {
+  const { JSDOM, VirtualConsole } = createRequire(import.meta.url)('jsdom');
+  const w = new JSDOM(read('account.html'), { url: 'https://dash.test/account.html', runScripts: 'outside-only', virtualConsole: new VirtualConsole() }).window;
+  for (const [k, v] of Object.entries(store)) w.localStorage.setItem(k, v);
+  w.setInterval = () => 0;
+  w.Date.now = () => T0;
+  w.matchMedia = () => ({ matches: false, addEventListener() {} });
+  w.fetch = () => new Promise(() => {});
+  w.sources = [];
+  w.EventSource = class {
+    constructor(url) { this.url = url; this.on = {}; w.sources.push(this); }
+    addEventListener(type, fn) { (this.on[type] = this.on[type] || []).push(fn); }
+    close() {}
+    emit(type, data) { for (const fn of this.on[type] || []) fn(data === undefined ? { type } : { type, data: JSON.stringify(data) }); }
+  };
+  Object.defineProperty(w.document, 'hidden', { get: () => false });  // jsdom's page is hidden: this one is in view
+  const srcs = Array.from(w.document.querySelectorAll('body script[src]'), (s) => s.getAttribute('src'));
+  srcs.slice(0, srcs.indexOf('boot.js')).forEach((src) => w.eval(read(src)));
+  bootFiles(w);
+  return w;
+}
+
+// Bug it catches (review of #2640): the account page drew its tabs as links with their names alone, so with two cards
+// for the owner, one more blocked and the loop paused the Board said "Overview · 4" and Account said "Overview".
+// Each tab link carries the count and the words the Board's own tab has for the same data.
+test('the account page\'s tab links show the Board\'s counts for the same data', () => {
+  const data = full();
+  data.panels.needs.data.cards.blocked.push({ ...clone(data.panels.needs.data.cards.blocked[0]), card: 'c2-14', issue: 14 });
+  data.panels.board.data.state = 'paused';
+  const board = boot();
+  deliver(board, data);
+  const w = accountHead();
+  assert.deepEqual(w.scriptErrors, [], 'the panel files load on the account page');
+  w.sources[0].emit('open');
+  w.sources[0].emit('snapshot', data);
+  const counts = (els) => els.map((e) => [e.dataset.tab, e.querySelector('.tab-count').textContent, e.getAttribute('aria-label')]);
+  const want = counts(Array.from(board.document.querySelectorAll('#tabs button.tab')));
+  assert.ok(want.find(([t]) => t === 'overview')[1] !== '', 'the Board counts something on Overview');
+  assert.deepEqual(counts(Array.from(w.document.querySelectorAll('#tabs a.tab'))), want);
+  assert.ok(!w.document.getElementById('grid') && !w.document.querySelector('.panel[data-panel]'), 'the account page draws no Board panel');
+  // A later part from the feed changes the count, as on the Board.
+  const part = clone(data.panels.needs);
+  part.data.cards.waiting = []; part.data.cards.blocked = [];
+  w.sources[0].emit('panel', { id: 'needs', part, updatedAt: new Date(T0).toISOString() });
+  assert.equal(w.document.querySelector('#tabs a.tab[data-tab="overview"] .tab-count').textContent, '· 1', 'only the pause is left');
+});
+
+// Bug it catches (review of #2640): the live feed's snapshot holds no Self-heals list, and the account page asked only
+// for the parts of the tab it names (Overview), so with one live entry the Board said "Self-heals · 1" and Account
+// said "Self-heals". The account page asks for the list too, and its tab link counts the entry.
+test('the account page asks for the Self-heals list the snapshot leaves out, and counts it', async () => {
+  const data = full(), heals = [{ repo: 'sample', repoUrl: P, sorted: null, days: 30, areas: [], dropped: [],
+    entries: [{ repo: 'sample', repoUrl: P, id: 'h000000000001', card: 'c3-63', issue: 63, url: `${P}/63`, from: 'review', seen: null, sightings: null,
+      area: 'area:board', time: iso(T0 - 86400000), why: 'a slower redraw', finding: '[P2] heal.js:1 a heal finding', effect: 'self-heals' }] }];
+  const w = accountHead(), asks = [];
+  w.fetch = (url) => {
+    asks.push(url);
+    const panels = { declined: { data: { ...clone(data.panels.declined.data), heals } } };
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ panels }) });
+  };
+  const snap = clone(data);
+  delete snap.panels.declined.data.heals;  // as the live feed sends it (shown_only() in dashboard_server_base.py)
+  w.sources[0].emit('open');
+  w.sources[0].emit('snapshot', snap);
+  assert.ok(asks.some((u) => /^part\?repo=[^&]+&tab=heals$/.test(u)), `the page asks for the list: ${asks.join(', ')}`);
+  await settle(); await settle();
+  const link = w.document.querySelector('#tabs a.tab[data-tab="selfheals"]');
+  assert.equal(link.querySelector('.tab-count').textContent, '· 1');
+  assert.equal(link.getAttribute('aria-label'), 'Self-heals: 1 entry on the list');
+});
+
+// Bug it catches (review of #2640): the account page applied the kept theme but not the density, so with Compact chosen
+// in Customize it kept Comfortable and fitted its At a glance tiles at other widths than the Board.
+test('the account page takes the density kept in Customize', () => {
+  const w = accountHead({ [STORE]: JSON.stringify({ density: 'compact', theme: 'dark' }) });
+  assert.equal(w.document.documentElement.dataset.density, 'compact');
+  assert.equal(w.document.documentElement.dataset.theme, 'dark');
 });
 
 // Issue 1538: the cap counts every card on the belt but a landed one, a card that waits on another card too. Bug it

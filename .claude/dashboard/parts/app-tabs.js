@@ -267,7 +267,10 @@
   // data it was asked for and does not hold it yet; then the panels are drawn again.
   function askParts() {
     if (!/^https?:$/.test(window.location.protocol) || typeof window.fetch !== 'function') return;
-    partsNeeded(app.tab).forEach(([tab, repo]) => {
+    // Every page counts every tab from the same data (the Board on each tab, and a page with the head alone): Self-heals
+    // counts its list, which the snapshot leaves out, so each page asks for it whatever tab is in view. The other tabs
+    // count the project in view, which the snapshot holds.
+    (app.tab === 'selfheals' ? [app.tab] : [app.tab, 'selfheals']).flatMap(partsNeeded).forEach(([tab, repo]) => {
       const k = `${tab} ${repo}`, from = app.last;
       if (partOut.get(k) === from) return;
       partOut.set(k, from); partFailed.delete(k);
@@ -388,14 +391,32 @@
     while (last && last !== box && helpLine(last)) last = last.previousElementSibling;
     if (last !== box) el.append(box);
   }
+  // A page with the head alone (account.html) draws no panel: the panel files it loads are kept here, apart from
+  // modules, for one use, each tab's count (attention()). startHead() in app.js moves them here (countOnly()) before
+  // anything reads modules.
+  const counters = new Map();
+  function countOnly() { modules.forEach((mod, id) => counters.set(id, mod)); modules.clear(); }
   // What needs attention on a tab: each of its panels may say how many things (attention(data) of its module).
+  // A page with the head alone (no grid) counts with the panel files it keeps apart (counters).
   function attention(t) {
     if (!app.last || !app.last.panels) return 0;
-    return idsOf(t).reduce((n, id) => {
-      const mod = modules.get(id), part = app.last.panels[partOf(id)];
-      if (typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(partOf(id))) return n;
+    const mods = app.grid ? modules : counters;
+    return Array.from(mods).reduce((n, [id, mod]) => {
+      const p = mod.part || id, part = app.last.panels[p];
+      if (mod.tab !== t || typeof mod.attention !== 'function' || !part || !part.data || typeof part.data !== 'object' || lacks(p)) return n;
       try { const k = Number(mod.attention(part.data)); return n + (Number.isFinite(k) && k > 0 ? k : 0); } catch { return n; }
     }, 0);
+  }
+  // A tab whose count is not of things that need the owner: what its count is of, for the tab's spoken name.
+  const COUNTED = { selfheals: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} on the list` };
+  // Tab b of tab t (a button on the Board, a link on a page with the head alone: drawTabs() in app.js): its count and
+  // its words. Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.
+  function countTab(b, t) {
+    const name = TABS.find((x) => x[0] === t)[1], n = attention(t), count = b.querySelector('.tab-count');
+    // Part of the tab's words, "Overview · 4", so the count is read on every tab.
+    setText(count, n ? `· ${n}` : '');
+    setHidden(count, !n);
+    setAttr(b, 'aria-label', !n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
   }
   // The tab in view: its panels are put in the page and drawn from the last data; the other tab's are taken out.
   function setTab(t, push) {
@@ -533,7 +554,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention,
+    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countOnly, countTab,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,

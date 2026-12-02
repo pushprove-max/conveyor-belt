@@ -12,11 +12,11 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 const json = (d, status = 200) => Promise.resolve({ ok: status < 400, status, headers: { get: () => 'application/json' }, json: () => Promise.resolve(d) });
 const LINE = 'Opening the Board on the machine it runs on needs no login. Other devices on the network always log in.';
 
-// page(me, users, layout) -- account.html with app.js (its shared time formatter) and account.js run on it; GET me and
+// page(me, users, layout, late) -- account.html with app.js (its shared time formatter) and account.js run on it; GET me and
 // users answer these, every POST is kept in w.posts and answered by w.answer (200 by default). layout: the Board's kept
 // layout and settings (Customize) in this browser. w.navigations counts the page leaving (jsdom does not navigate).
 // A browser dialog (confirm()) throws: the page has none (issue 407).
-async function page(me, users, layout) {
+async function page(me, users, layout, late) {
   const virtualConsole = new VirtualConsole();
   const dom = new JSDOM(read('account.html'), { url: 'https://localhost:8443/account.html', runScripts: 'outside-only', virtualConsole });
   const w = dom.window;
@@ -31,6 +31,14 @@ async function page(me, users, layout) {
   };
   w.confirm = () => { throw new Error('no browser dialog'); };
   w.eval(read('app.js'));
+  // app.js's parts, as boot.js loads them: account.js draws its text with their shared text parts (DASH_APP.text).
+  // late: they load after account.js has its answers, as on a slow network; w.loadParts() loads them and fires load.
+  // jsdom fires its own load with no regard to them, where a browser holds it for the scripts boot.js adds: held here.
+  const parts = () => w.DASH_APP.parts.forEach((src) => w.eval(read(src)));
+  if (late) {
+    w.addEventListener('load', (e) => { if (!w.DASH_APP.text) e.stopImmediatePropagation(); });
+    w.loadParts = () => { parts(); w.dispatchEvent(new w.Event('load')); };
+  } else parts();
   w.eval(read('account.js'));
   await settle(); await settle();
   return w;
@@ -277,6 +285,49 @@ test('Every device reads apart by its id, the one in use is marked, no Revoke sa
   assert.equal(other.textContent, 'Click again: revoke the device Chrome on Windows (g7h8i9) of max');
   // The armed Revoke forgets its first click after a while: its timer ends with the page.
   w.close();
+});
+
+// Bugs it catches (review of #2640): a device named with a word in backticks showed the backticks, in both device lists,
+// in the Users panel's Revoke confirmation and in its success note, where the Board shows a code span; and the page's
+// chips, "This device" too, were its own copy with no icon, where every chip of the Board carries one.
+test('A device name in backticks shows as code in every place, and each chip carries its icon', async () => {
+  const mine = { ...admin, devices: [{ id: 'a1b2c3', label: 'Work `laptop`', created: null, used: null, current: true }] };
+  const w = await page(() => json(mine), () => ({ me: 'max', users: [mine] }));
+  const asCode = (el, where) => {
+    assert.doesNotMatch(el.textContent, /`/, `${where}: no backtick in "${el.textContent}"`);
+    assert.deepEqual(Array.from(el.querySelectorAll('code'), (c) => c.textContent), ['laptop'], `${where}: the code span`);
+  };
+  for (const li of w.document.querySelectorAll('ul.devices > li')) {
+    asCode(li.querySelector('.title'), li.closest('.panel').id);
+    const chip = li.querySelector('.chip');
+    assert.equal(chip.textContent, 'This device');
+    assert.ok(chip.querySelector('svg.ico'), `${li.closest('.panel').id}: "This device" carries its icon`);
+  }
+  assert.equal(w.document.querySelectorAll('ul.devices > li').length, 2, 'Your account, then the Users panel');
+  assert.ok(Array.from(w.document.querySelectorAll('.row-meta .chip')).every((c) => c.querySelector('svg.ico')), 'the role and authenticator chips carry theirs');
+  const revoke = rowOf(w, 'max').querySelector('ul.devices button');
+  revoke.click();
+  await settle();
+  asCode(revoke, 'the confirmation');
+  w.answer = () => json({ done: 'revoke' });
+  revoke.click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts, [['users', { action: 'revoke', user: 'max', device: 'a1b2c3' }]]);
+  asCode(w.document.getElementById('note'), 'the success note');
+  assert.equal(w.document.getElementById('note').textContent, 'The device Work laptop (a1b2c3) of max is revoked.');
+});
+
+// Bug it catches (review of #2640): /me and users answered before boot.js had loaded the shared text parts, so drawing
+// a device's name called a renderer that was not there and the device lists stayed empty. The page waits for them.
+test('Answers that come before the shared text parts load are drawn once they load', async () => {
+  const mine = { ...admin, devices: [{ id: 'a1b2c3', label: 'Work `laptop`', created: null, used: null, current: true }] };
+  const w = await page(() => json(mine), () => ({ me: 'max', users: [mine] }), null, true);
+  assert.equal(w.document.querySelectorAll('ul.devices > li').length, 0, 'nothing drawn before the text parts load');
+  w.loadParts();
+  await settle(); await settle();
+  const titles = Array.from(w.document.querySelectorAll('ul.devices > li .title'));
+  assert.equal(titles.length, 2, 'Your account, then the Users panel');
+  titles.forEach((t) => assert.deepEqual(Array.from(t.querySelectorAll('code'), (c) => c.textContent), ['laptop'], `the code span in "${t.textContent}"`));
 });
 
 // The account page's head is the Board's: the User Guide link as on the Board, and Account marked as the page shown.

@@ -13,7 +13,8 @@
 </head>
 <body>
 <!-- The Board's own head (index.html's), drawn by app.js and head.js from the same data: the tiles, the status mark,
-     the times and the tabs, each tab a link back to the Board. -->
+     the times and the tabs, each tab a link back to the Board with the Board's count. The panel files load only
+     for those counts: the page draws no panel. -->
 <header class="top">
   <div class="brand">
     <svg class="brand-mark" aria-hidden="true" viewBox="0 0 64 64">
@@ -64,6 +65,7 @@
 </main>
 <script src="app.js"></script>
 <script src="head.js"></script>
+<script src="panels/index.js"></script>
 <script src="boot.js"></script>
 <script src="account.js"></script>
 </body>

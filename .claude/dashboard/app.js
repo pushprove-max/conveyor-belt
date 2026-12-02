@@ -21,8 +21,6 @@
   // than act on, beside it (#87); then Rules, each thing set once; then Tests, the test files and the test limits
   // (#520); then Self-heals, the self-heals list (#1562); then Benchmarks, the SWE-bench runs and their arms (#326).
   const TABS = [['overview', 'Overview'], ['belt3d', '3D View'], ['rules', 'Rules'], ['tests', 'Tests'], ['selfheals', 'Self-heals'], ['bench', 'Benchmarks']];
-  // A tab whose count is not of things that need the owner: what its count is of, for the tab's spoken name.
-  const COUNTED = { selfheals: (n) => `${n} ${n === 1 ? 'entry' : 'entries'} on the list` };
   const SIZES = ['small', 'wide', 'full'];
   const DENSITIES = ['comfortable', 'compact'];
   const THEMES = ['system', 'light', 'dark'];
@@ -68,7 +66,7 @@
   // The head line's tiles: head.js states them (DASH_APP.head); headView is what they are drawn in.
   let headMod = null, headView = null;
   // What app.js uses of its parts (parts/app-*.js), bound as each loads (core).
-  let PAGE, address, answerer, applyLayout, arrangeSoon, attention, behind, buildHead, cap, change, clip, clock, depPicked,
+  let PAGE, address, answerer, applyLayout, applyLook, arrangeSoon, behind, buildHead, cap, change, clip, clock, countOnly, countTab, depPicked,
     depRef, details, draw, drawHead, dur, earlierTip, failure, failureLine, failureShort, findingText, findings,
     fixNow, flip, follow, fresh, goTo, idsOf, inRow, issueLink, joined, judged, keep, keptGet, keptScope,
     lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack, pageOf,
@@ -311,7 +309,9 @@
   }
   function drawTabs() {
     const bar = byId('tabs');
-    if (!bar || !grid) return;  // a page with the head alone has the tabs as links (startHead)
+    if (!bar) return;
+    // A page with the head alone has the tabs as links (startHead): each takes its count, as the Board's tab does.
+    if (!grid) { bar.querySelectorAll('a.tab').forEach((a) => countTab(a, a.dataset.tab)); return; }
     if (!bar.firstChild) {
       const list2 = h('div', 'tabs-list');
       list2.setAttribute('role', 'tablist'); list2.setAttribute('aria-label', 'Dashboard views');
@@ -334,15 +334,11 @@
       });
       bar.append(list2);
     }
-    TABS.forEach(([t, name]) => {
-      const b = byId(`tab-${t}`), on = t === tab, n = attention(t);
+    TABS.forEach(([t]) => {
+      const b = byId(`tab-${t}`), on = t === tab;
       // Each value written only when it differs (app.setAttr and the others): each refresh draws the tabs.
       app.setAttr(b, 'aria-selected', on); app.setAttr(b, 'tabindex', on ? 0 : -1);
-      const count = b.querySelector('.tab-count');
-      // Part of the tab's words, "Overview · 4", so the count is read on every tab.
-      app.setText(count, n ? `· ${n}` : '');
-      app.setHidden(count, !n);
-      app.setAttr(b, 'aria-label', !n ? name : COUNTED[t] ? `${name}: ${COUNTED[t](n)}` : `${name}: ${n} ${n === 1 ? 'thing needs' : 'things need'} attention`);
+      countTab(b, t);
     });
     app.setAttr(grid, 'role', 'tabpanel'); app.setAttr(grid, 'aria-labelledby', `tab-${tab}`);
     showTab();  // after the counts: they change the tabs' widths
@@ -631,16 +627,19 @@
     return { id, title: id, size: 'small', tab: 'overview', rows: 'all', statedRows: true, isEmpty: () => false, render: block, empty: block, error: block };
   }
   // A page with the Board's head and no panels (account.html): the same tiles, status mark, times and restart, from the
-  // same data, and the tabs as links to the Board. A tile links to its panel on the Board.
+  // same data, and the tabs as links to the Board, each with the Board's count (drawTabs()). A tile links to its panel
+  // on the Board.
   function startHead() {
+    countOnly();  // the panel files loaded only for the tabs' counts: nothing else on this page sees them
     watchMotion();
     readLayout();
-    if (prefs.theme !== 'system') doc.documentElement.dataset.theme = prefs.theme;
+    applyLook();
     const bar = byId('tabs');
     if (bar) {
       const links = h('div', 'tabs-list');
-      TABS.forEach(([t, name]) => { const a = h('a', 'tab'); a.href = `index.html?tab=${t}`; a.dataset.tab = t; a.append(h('span', 'tab-name', name)); links.append(a); });
+      TABS.forEach(([t, name]) => { const a = h('a', 'tab'); a.href = `index.html?tab=${t}`; a.dataset.tab = t; a.append(h('span', 'tab-name', name), h('span', 'tab-count')); links.append(a); });
       bar.append(links);
+      drawTabs();  // no data yet: each count hidden
     }
     buildHead();
     wireMenu();
@@ -761,7 +760,7 @@
   Object.defineProperty(app, 'view', { get: () => view, set: (v) => { view = v; } });
   function core(fn) {
     Object.defineProperties(app, Object.getOwnPropertyDescriptors(fn(app)));
-    ({ PAGE, address, answerer, applyLayout, arrangeSoon, attention, behind, buildHead, cap, change, clip, clock,
+    ({ PAGE, address, answerer, applyLayout, applyLook, arrangeSoon, behind, buildHead, cap, change, clip, clock, countOnly, countTab,
       depPicked, depRef, details, draw, drawHead, dur, earlierTip, failure, failureLine, failureShort, findingText,
       findings, fixNow, flip, follow, fresh, goTo, idsOf, inRow, issueLink, joined, judged, keep, keptGet,
       keptScope, lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack,
@@ -795,6 +794,6 @@
     sending(by) { ctlOut += by; },
     get out() { return ctlOut > 0; },
   };
-  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, get overlay() { return overlay; },
+  window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, get overlay() { return overlay; },
     get pack() { return pack; }, get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; } };
 }());
