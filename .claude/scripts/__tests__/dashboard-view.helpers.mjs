@@ -933,6 +933,16 @@ export const figure = (w, k) => produced(w).querySelector(`[data-figure="${k}"] 
 export const nextUp = (w) => Array.from(produced(w).querySelectorAll('.rules-next'), (x) => [Number(x.dataset.issue), x.querySelector('.rules-marks').textContent]);
 export const issuesP = (w) => expand(w, 'rules-issues').querySelector('.rules-issues');
 export const pricesP = (w) => panel(w, 'rules-prices').querySelector('.rules-prices');
+// The rules under each part heading among el's children, in order: [[heading text, [data-rule, ...]], ...]. A heading
+// (a child that matches head) starts a part; each .rules-row after it is in that part. A row before any heading throws.
+export const rulesByPart = (el, head) => Array.from(el.children).reduce((out, c) => {
+  if (c.matches(head)) out.push([c.textContent, []]);
+  else if (c.matches('.rules-row')) {
+    if (!out.length) throw new Error(`the row ${c.dataset.rule} comes before any heading ${head}`);
+    out[out.length - 1][1].push(c.dataset.rule);
+  }
+  return out;
+}, []);
 
 // A long list: the first five, then "Show 5 more" and "Show all (N)".
 // The lines of the output box in el, each a row (output() in parts/app-text.js draws no raw text block), joined as

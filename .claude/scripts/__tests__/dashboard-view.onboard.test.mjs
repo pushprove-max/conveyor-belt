@@ -4,7 +4,7 @@
 // Where it is drawn, its focus moves and the mark of the Rules tab: dashboard-view.setup-b.test.mjs.
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { clone, boot, deliver, next, settle, key, full, act, rulesP, record, pickProject, CONTROL, cases } from './dashboard-view.helpers.mjs';
+import { clone, boot, deliver, next, settle, key, full, act, rulesP, record, pickProject, CONTROL, cases, rulesByPart } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const box = (w) => w.document.getElementById('onboard');
@@ -62,7 +62,8 @@ test('Setup: a project with no onboarded shows the setup; Later closes it for th
   assert.equal(step(w), '1. Queue & intake');
   assert.deepEqual(asked(w), ['build', 'never', 'dep-guard', 'start']);
   // Bug (#2535): the setup's steps had no part headings, unlike the Rules tab's groups: each part asked has its own.
-  assert.deepEqual(Array.from(box(w).querySelectorAll('.onboard-body > h5.rules-group-name'), (x) => x.textContent), ['Issue filtering', 'Where new issues start']);
+  // Bug (#2535 review): the check read the headings only, so a rule drawn under another part's heading passed.
+  assert.deepEqual(rulesByPart(box(w).querySelector('.onboard-body'), 'h5.rules-group-name'), [['Issue filtering', ['build', 'never', 'dep-guard']], ['Where new issues start', ['start']]]);
   assert.equal(count(w), '0 of 16 rules set');
   leavesNothing(w, () => act(box(w), 'onboard-later').click(), 'Later');
   assert.ok(!shown(w), 'Later closes it');
