@@ -966,6 +966,10 @@ q '.panels.cost.data.cards | [.todayEstimate, .weekEstimate, .perLandedEstimate,
   "Cost's three figures, each project's and each card's row carry how many of their steps are estimates"
 q '[(.panels.metrics.data.compare | (.projects | map(.usdEstimate)), .machine.usdEstimate), (.panels.machine.data | .todayEstimate, (.projects | map(.todayEstimate)))]
   == [[2, 1], 3, 1, [1, 0]]' "the side-by-side cost and the machine's cost today carry their estimates"
+# Bug it catches: the Board's paused-by-daily-limit line showed cost.today with its estimated steps as the guard's spend;
+# the Board part carries the estimate count so the line can leave such a figure out (null when the snapshot gives none).
+q '.panels.board.data | [.todayEstimate, .others.widgetshop.todayEstimate]
+  == [1, null]' "the Board part gives each record's count of today's estimated steps as todayEstimate"
 q '.panels.landed.data.cards | map([.issue, .estimate == true]) == [[4, false], [7, true]]' "the Landed panel's cards keep their estimate marks"
 q '.panels.metrics.data.cards | map(select(.repo == "sample")) | (map([.issue, .metrics.estimate == true]) == [[1, true], [2, false], [3, false]])
   and (.[0].metrics.timeline | map(.estimate)) == [null, "the tokens it counted, at its model'"'"'s price"]' "a Metrics card keeps its estimate mark, and each step how it was priced"

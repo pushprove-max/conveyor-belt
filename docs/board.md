@@ -105,7 +105,8 @@ the note under **Pause all projects** say what the button does, at each width.
     When today's spend reaches 90% of the daily limit (the rule `dayusd`), the state shows **Paused by daily limit**, on
     **Pause and stop** and on the project's row of **Projects and Foremen**. A line under it shows today's spend and the
     limit: "Paused: today's spend $9.20 reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules
-    tab, or wait for midnight." Cards in progress finish. Conveyor starts no new card until the next day, or until you
+    tab, or wait for midnight." When some of today's steps have an estimated price, the line shows no spend, because
+    the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
     shows **Paused by guard**. A line under it shows the guard, the reading and when picks resume: "Paused by the

@@ -60,7 +60,7 @@
     const d = S.d, c = ctl(), mode = c ? c.mode : null;
     const st = S.ctl && mode !== (d.control || {}).mode ? { run: 'running', pause: 'paused', stop: 'stopped' }[mode] : d.state;
     return { st, why: S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null,
-      { spent: d.todayUsd, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
+      { spent: d.todayUsd, estimate: d.todayEstimate, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
   }
   // Start now's line once the host took it: a loop that does not run, Pause all projects (the machine's state: it leaves
   // the project's own state as it was), a paused or stopped project, the weekly-limit guard and the daily dollar limit

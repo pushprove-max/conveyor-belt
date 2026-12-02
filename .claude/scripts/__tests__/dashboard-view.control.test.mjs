@@ -81,11 +81,11 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
 // Bug it catches: the engine's state "paused by daily limit" had no entry in the Board's states, so This project showed
 // the raw words in a grey chip, and no line said what paused the loop, what was spent or how to pick again.
 test('paused by the daily limit: a warn pill "Paused by daily limit" and a line with today\'s spend and the limit', () => {
-  const day = (spent, dayusd) => {
+  const day = (spent, dayusd, todayEstimate = 0, reason = null) => {
     const d = full(), b = d.panels.board.data, p = d.panels.machine.data.projects[0];
     const rules = dayusd === undefined ? { ...CONTROL.rules } : { ...CONTROL.rules, dayusd };
-    Object.assign(b, { state: 'paused by daily limit', todayUsd: spent, control: { ...CONTROL, rules } });
-    Object.assign(p, { state: 'paused by daily limit', todayUsd: spent, rules });
+    Object.assign(b, { state: 'paused by daily limit', reason, todayUsd: spent, todayEstimate, control: { ...CONTROL, rules } });
+    Object.assign(p, { state: 'paused by daily limit', reason, todayUsd: spent, todayEstimate, rules });
     return d;
   };
   const pill = (el, sel) => { const c = el.querySelector(sel); return [c.textContent, c.className]; };
@@ -101,6 +101,19 @@ test('paused by the daily limit: a warn pill "Paused by daily limit" and a line 
   const bare = 'Paused: today\'s spend reached 90% of the daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.';
   assert.equal(loop(w).querySelector('.board-paused').textContent, bare, 'This project, spend null, no dayusd');
   assert.equal(project(w).querySelector('.project-paused').textContent, bare, 'Projects, spend null, no dayusd');
+  // Bug it catches: with a $10 limit, $9 of priced steps and $2 estimated for an unread step, cost.today is $11 but the
+  // guard (daywhy(), which counts no estimate) paused at $9: the line showed $11 beside the guard's $9 reason. A spend
+  // with an estimate in it, or with no estimate count (an older snapshot), is not the guard's: the line names none.
+  const guard = 'today\'s spend $9.00 is 90% or more of the $10 daily limit';
+  const limitOnly = 'Paused: today\'s spend reached 90% of the $10.00 daily limit. Raise or turn off the limit on the Rules tab, or wait for midnight.';
+  for (const [est, what] of [[1, 'spend 11 with 1 estimated step'], [undefined, 'spend 11, estimate count not given']]) {
+    const d = day(11, 10, est, guard);
+    if (est === undefined) { delete d.panels.board.data.todayEstimate; delete d.panels.machine.data.projects[0].todayEstimate; }
+    next(w, d);
+    assert.equal(loop(w).querySelector('.board-paused').textContent, limitOnly, `This project, ${what}, guard reason "${guard}"`);
+    assert.equal(project(w).querySelector('.project-paused').textContent, limitOnly, `Projects, ${what}, guard reason "${guard}"`);
+    assert.equal(project(w).querySelector('.reason').textContent, guard, `Projects keeps the guard's reason, ${what}`);
+  }
 });
 
 // Bug (issue 135): a loop that paused itself on an expired sign-in was shown as "Paused by you", with no word of the
