@@ -913,6 +913,14 @@ issue, with or without such a line, needs a failing run that shows a test failin
 run stopped by its time limit with a file that was still running. A run that exits non-zero with no test failing is
 no proof, also when its output holds the issue's error text.
 
+When the check proves the card's tests, the test files that failed without the fix are locked for the card's fix and
+test-fix sessions. A test file that passed without the fix is not locked. The paths go in `.claude/bugfix-lock` in the
+card's worktree, and the `bugfix-test-lock.sh` hook refuses an Edit, Write or MultiEdit of them and of the lock file
+itself. The session can still change the code. The build session is not locked. The lock file is not part of the
+card's change. When the judge accepts a review finding whose own file and line are in a locked test file, that file is
+unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
+proof, or an `UNPROVEN:` line, unlocks nothing.
+
 When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check
 flags in a line the card itself adds gets one more fix round instead of a follow-up.

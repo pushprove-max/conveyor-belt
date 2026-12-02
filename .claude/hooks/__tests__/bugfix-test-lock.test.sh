@@ -79,6 +79,21 @@ check "glob entry warns"                       0 \
 lock "$TMP/$OTHER_REL" "$LOCKED_REL"
 check "a valid entry beside a malformed one still blocks" 2 "$(run "$(json Edit "$LOCKED_REL")")"
 
+# --- Conveyor's lock: it lists its own path ----------------------------------
+# Bug it catches: a card's fix session edited the engine's lock to take its proved test out, as the refusal told it,
+# with no accepted review finding that names the test.
+lock .claude/bugfix-lock "$LOCKED_REL"
+check "an engine lock refuses an Edit of the lock itself"      2 "$(run "$(json Edit .claude/bugfix-lock)")"
+check "an engine lock refuses a Write of the lock itself"      2 "$(run "$(json Write "$TMP/.claude/bugfix-lock")")"
+check "an engine lock refuses an Edit of its test"             2 "$(run "$(json Edit "$LOCKED_REL")")"
+check "an engine lock's refusal does not offer the lock edit"  1 \
+  "$(run_err "$(json Edit "$LOCKED_REL")" | grep -qF "use the Edit tool on .claude/bugfix-lock" && echo 0 || echo 1)"
+check "an engine lock's refusal names the accepted finding"    0 \
+  "$(run_err "$(json Edit "$LOCKED_REL")" | grep -qF "only a review finding that names it, once the judge accepts it, unlocks it" && echo 0 || echo 1)"
+check "an engine lock still allows the code"                   0 "$(run "$(json Edit "$OTHER_REL")")"
+lock "$LOCKED_REL"
+check "a hand-made lock still allows an Edit of the lock"      0 "$(run "$(json Edit .claude/bugfix-lock)")"
+
 # --- absent and empty lock files ---------------------------------------------
 : > "$TMP/.claude/bugfix-lock"
 check "an empty lock file passes"              0 "$(run "$(json Edit "$LOCKED_REL")")"

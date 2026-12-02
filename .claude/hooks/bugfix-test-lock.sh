@@ -18,6 +18,12 @@
 #
 # Unlock is PROCESS, not mechanism: the path comes out of the lock file after
 # the fix is verified. Nothing here enforces the timing; briefs and review do.
+#
+# A lock that lists its own path (.claude/bugfix-lock) is the Conveyor
+# engine's lock of a card's proved tests (conveyor/lib/bugproof.sh buglock()):
+# the lock file itself is then refused too, and the refusal does not offer the
+# edit-the-lock route. Only an accepted review finding whose own file:line is
+# in a test unlocks it, and the engine takes the line out (bugunlock()).
 
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
@@ -71,12 +77,29 @@ done < "$LOCK"
 
 [ ${#LOCKED[@]} -eq 0 ] && exit 0
 
+SELF=$(canon .claude/bugfix-lock) ENGINE=''
+for L in "${LOCKED[@]}"; do [ "$L" != "$SELF" ] || ENGINE=1; done
+
 while IFS= read -r TARGET; do
   [ -z "$TARGET" ] && continue
   ABS=$(canon "$TARGET")
   for L in "${LOCKED[@]}"; do
     [ "$ABS" = "$L" ] || continue
     REL="${ABS#"$ROOT"/}"
+    if [ "$ABS" = "$SELF" ]; then
+      cat >&2 <<EOF
+BLOCKED (bugfix-test-lock): .claude/bugfix-lock is Conveyor's lock of this card's proved tests. Do not change it.
+A test leaves the lock only when the judge accepts a review finding that names it: Conveyor then unlocks it before the fix round.
+EOF
+      exit 2
+    fi
+    if [ -n "$ENGINE" ]; then
+      cat >&2 <<EOF
+BLOCKED (bugfix-test-lock): $REL is a proved failing test of this card, locked by Conveyor. Fix the code, not the test.
+If the test itself is wrong, say so in your reply: only a review finding that names it, once the judge accepts it, unlocks it.
+EOF
+      exit 2
+    fi
     cat >&2 <<EOF
 BLOCKED (bugfix-test-lock): $REL is a locked failing test. Fix the code, not the test.
 If your brief or a review finding names this change to the test, no question is needed:

@@ -52,9 +52,12 @@ serenarole() { # <step> <seat>
 # place, and a card's staged change is the whole worktree (git add -A, emptychange() in lib/card.sh): git's exclude
 # file for the repository (read by every worktree of it) names /.serena/, once, so those files never join a change. A
 # file the project tracks there is not touched, as an exclude names untracked files alone.
-serenaexclude() { # <worktree>
+serenaexclude() { excludeadd "$1" /.serena/; } # <worktree>
+# Adds the line <pattern> once to git's exclude file for the repository of <worktree>, read by every worktree of it
+# (serenaexclude(); the bug-card lock, bugproof.sh buglock()).
+excludeadd() { # <worktree> <pattern>
   local x; x=$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
-    && { grep -qxF /.serena/ "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && echo /.serena/ >> "$x"; }; }
+    && { grep -qxF -- "$2" "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && printf '%s\n' "$2" >> "$x"; }; }
 }
 # The session's Serena, when the rule names <role> and the agent is Claude, or Codex for a review or judge (an OpenCode
 # or Antigravity session gets none, nor does a Codex build, fix or testfix session, whose guard hook, codex/guard.mjs,
