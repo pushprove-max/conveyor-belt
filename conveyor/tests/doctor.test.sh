@@ -81,6 +81,8 @@ t_doctor() {
   ! grep -q '^missing' <<<"$out" && grep -q '^ok: the pinned commit' <<<"$out" && grep -q '^ok: codex' <<<"$out" && grep -q '^ok: the terms file' <<<"$out" \
     && grep -q "^ok: segno, in the Board's virtualenv " <<<"$out" && ! grep -q 'no test times' <<<"$out" \
     && grep -qx 'ok: the plugin mattpocock-skills@claude-plugins-official, for /conveyor-belt:plan' <<<"$out" || fail "doctor with everything in place: $out"
+  # #2118. Bug: setup wrote no commit-graph and did not set core.commitGraph, so doctor warned after setup.
+  grep -qxF "ok: git's commit-graph of $S, which git log, merge-base and rebase read" <<<"$out" || fail "doctor after setup did not say the commit-graph is in use: $out"
   # Bug (#91), with both files there: setup prints an ok: line for each of CLAUDE.md and AGENTS.md, doctor the same
   # lines, and neither changes them.
   [ "$(agentlines "$said")" = "ok: CLAUDE.md, the project's instructions for Conveyor's Claude sessions (builder, fixer, Foreman, lanes)
@@ -223,4 +225,23 @@ t_doctorlink() {
   l=$(grep "^missing: the install of the pinned commit $B (.*); fix: remove it (" <<<"$out") || fail "doctor gave no fix that removes a dangling link: $out"
   l=${l#*fix: remove it (}; eval "${l%%), then run /conveyor-belt:setup*}" && [ ! -e "$q/conveyor/versions/$B" ] && [ ! -L "$q/conveyor/versions/$B" ] \
     || fail "doctor's removal did not remove the dangling link under a data folder with an apostrophe: $out"
+}
+# #2118. Bugs: doctor said nothing when git's commit-graph was not in use, or gave no command that fixes it, or warned
+# once it was built. doctorgraph() on the fixture's main, in a folder with an apostrophe (the fix command is the
+# owner's to paste): with core.commitGraph false and no commit-graph a warning names both and its fix, run as given,
+# makes the next run say ok; with core.commitGraph false only, the fix sets that alone. An empty repository with
+# core.commitGraph true says ok: it has no commit to write a commit-graph of.
+graphline() { ( export MAIN=$1; . "$SRC/lib/setup.sh" || exit 9; doctorgraph ); } # <main>: doctorgraph's output there
+t_doctorgraph() {
+  local m="$T/$CASE/owner's main" e=$T/$CASE/empty out l
+  setup '[]'; cp -a "$R" "$m" && git init -q "$e" && git -C "$m" config --local core.commitGraph false || fail "the repositories"
+  out=$(graphline "$m") && l=$(grep -xF "warning: git's commit-graph of $m is not in use (core.commitGraph is not true; there is no commit-graph file), so git log, merge-base and rebase read each commit; fix: git -C $(printf %q "$m") config --local core.commitGraph true && git -C $(printf %q "$m") commit-graph write --reachable --changed-paths" <<<"$out") \
+    || fail "doctorgraph on $m (core.commitGraph false, no commit-graph) gave no warning with its fix: $out"
+  eval "${l#*; fix: }" >/dev/null 2>&1 || fail "doctor's fix failed: ${l#*; fix: }"
+  out=$(graphline "$m"); [ "$out" = "ok: git's commit-graph of $m, which git log, merge-base and rebase read" ] || fail "doctorgraph on $m after its fix did not say ok: $out"
+  git -C "$m" config --local core.commitGraph false || fail "core.commitGraph false"
+  out=$(graphline "$m"); [[ $out == *"(core.commitGraph is not true), so "*"; fix: git -C $(printf %q "$m") config --local core.commitGraph true" ]] \
+    || fail "doctorgraph on $m (core.commitGraph false, a commit-graph) did not name the key alone: $out"
+  git -C "$e" config --local core.commitGraph true || fail "the empty repository's core.commitGraph"
+  out=$(graphline "$e"); [ "$out" = "ok: git's commit-graph of $e, which git log, merge-base and rebase read" ] || fail "doctorgraph on the empty repository $e did not say ok: $out"
 }

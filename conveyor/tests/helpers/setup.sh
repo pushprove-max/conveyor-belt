@@ -36,6 +36,9 @@ samplemake() { # <folder>: what sample copies, in <folder>: sample, origin.git, 
     && echo '# Sample' > "$S/CLAUDE.md" && echo 'Read CLAUDE.md.' > "$S/AGENTS.md" && echo true > "$S/a.test.sh" && git -C "$S" add CLAUDE.md AGENTS.md a.test.sh \
     && git -C "$S" -c user.name=t -c user.email=t${AT}example.com commit -q -m one && git -C "$S" push -q origin feature:trunk \
     || return 1
+  # core.untrackedCache set (keep, git's default), so setup's gitspeed() skips git's test of the file system, which
+  # waits about 6 s in each case's setup run; t_setupgitspeed runs that test.
+  git -C "$S" config --local core.untrackedCache keep || return 1
   printf '%s\n' Bug Feature > "$G/labels"
   # stub: setup's host gh, in $G and not $STUB, with the labels, releases and issues setup reads and writes
   cat > "$G/gh" <<'EOF'

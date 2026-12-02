@@ -367,6 +367,15 @@ the same question when it finds the pack not committed. `doctor` prints one `ok:
 `missing:` line, with its fix, for each thing that is not. You can run `setup` again: it changes only what is not there
 yet.
 
+Setup also turns on Git settings that make Git faster in your main checkout and in each card's worktree. It writes
+them only in the main checkout's own Git config, never in `~/.gitconfig`. It does not change a key that this config
+already sets. It sets `core.commitGraph`, `gc.writeCommitGraph`, `fetch.writeCommitGraph` and `core.preloadIndex` to
+`true`. It sets `core.untrackedCache` to `true` only when Git's own test of your file system passes. This test takes
+some seconds. Then setup writes Git's commit-graph, which all the worktrees use. When you set `core.commitGraph` to
+`false`, setup writes no commit-graph. When Git cannot write it, setup shows a warning and continues.
+`conveyor.sh doctor` shows a `warning:` line, with the command that fixes it, when `core.commitGraph` is not `true` or
+the repository has no commit-graph.
+
 Setup and `doctor` also check the root of your main checkout for the two files that give Conveyor's sessions your
 project's context. When you run setup from a linked worktree, that is the main checkout, not the worktree.
 `conveyor.sh setup` only reports a missing file. `/conveyor-belt:setup` writes it in the main checkout when you say
