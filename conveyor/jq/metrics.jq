@@ -162,7 +162,7 @@
     # under the cap, for the release, for the landing turn, for its seat's CLI or for a test slot runs no hour). A step
     # with no price adds no dollars and 1 to leftOut of the hour of its end, one priced as an estimate 1 to estimate. A rate is a sum over the
     # running hours, null with none. byStep: build (a rebuild too), review, judge (the judge of a review, a step of its
-    # own in the card's steps, so not in the review's dollars, and the judge's call of the rule Pick settings, seats) and
+    # own in the card's steps, so not in the review's dollars, and the judge's call of the rule Pick settings, seats, and of Split large issues, split) and
     # fix; a test runs no model. byOrigin (h24 and d7, not prev): the cards, landed, blocked and usd of each card origin.
     # Only the 14 days from $t0p are read.
     # $cs: every card (the retried ones too), with its metrics and its runs' sums; $laterk: the cards a later run of their
@@ -173,7 +173,7 @@
       def r4: . * 10000 | round / 10000;
       def lday: strflocaltime("%Y-%m-%d");
       ($now | hstart) as $h0 | ($t0p | hstart) as $hp
-      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", fix: "fix"} as $kind
+      | {build: "build", rebase: "build", review: "review", judge: "judge", seats: "judge", split: "judge", fix: "fix"} as $kind
       # Each hour a step from $b to $e ran in, with the share of its seconds in it.
       | def spans($b; $e): if $e <= $b then {h: ($e | hstart), f: 1}
           else range([($b | hstart), $hp] | max; $e; 3600) as $h | (([$h + 3600, $e] | min) - ([$h, $b] | max)) as $o | select($o > 0) | {h: $h, f: ($o / ($e - $b))} end;

@@ -4,10 +4,12 @@ the card records (pylib.views rows, as rows() of lib/views.sh gives them to the 
 asked (splitcall(), lib/slices.sh: it has sec) is a step of its card, priced at its model into the card's total and, in
 the last 24 hours, into the models the window counts. Bugs caught: a split line was no step of its card, so the split
 judge's calls were priced at $0 in the card's total and missing from the 24 hours; a split line whose judge was not
-asked (no sec, no usage) became an unpriced step, so its card had no total."""
+asked (no sec, no usage) became an unpriced step, so its card had no total; Metrics (rates() of
+pylib/snapshot/timerates.py and of jq/metrics.jq) left split steps out, so their dollars were $0 in its 24 hours."""
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 import unittest
@@ -19,6 +21,10 @@ spec = importlib.util.spec_from_file_location('dashboard_limit', os.path.join(HE
 d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(d)
 from pylib import views  # after the path to it is set
+from pylib.snapshot.timerates import rates
+
+with open(os.path.join(HERE, '..', '..', '..', 'conveyor', 'jq', 'metrics.jq'), encoding='utf-8') as f:
+    METRICS = f.read()
 
 NOW = time.time()
 # The judge j at $1 input and $2 output a million tokens: 1,000,000 input and 500,000 output tokens are $2.
@@ -67,6 +73,18 @@ class SplitPriced(unittest.TestCase):
                          'c3-9: a split line with no judge asked (no sec) became a step of its card')
         self.assertEqual(seen.get('j'), 1,
                          f'the 24 hours do not count the one split judge call within them (c1-7), or count the one of two days ago: {seen}')
+        # Bug caught: Metrics' step kinds (KIND of snapshot/timerates.py, $kind of jq/metrics.jq) had no split, so the
+        # $2 of c1-7's split judge was in its card total but $0 in Metrics -> 24 hours. Both the port and the jq run.
+        cs = list(cards.values())
+        got = rates(cs, {}, [], [], 60, [], NOW, NOW - 7 * 86400, NOW - 14 * 86400, {}, {}, None)
+        got = [got['h24']['usd'], got['h24']['byStep']['judge']['usd'], got['h24']['prev']['usd'], got['d7']['usd']]
+        prog = METRICS + ('\nrates($cs; {}; []; []; 60; []; $now; $now - 604800; $now - 1209600; {}; {}; null)'
+                          ' | [.h24.usd, .h24.byStep.judge.usd, .h24.prev.usd, .d7.usd]')
+        out = subprocess.run(['jq', '-nc', '--argjson', 'cs', json.dumps(cs), '--argjson', 'now', str(NOW), prog],
+                             capture_output=True, text=True, check=True).stdout
+        for who, v in (('timerates.py', got), ('metrics.jq', json.loads(out))):
+            self.assertEqual(v, [2, 2, 0, 4],
+                             f'{who}: Metrics [24 hours, its judge, the 24 hours before, 7 days] do not count the $2 of each split judge call: {v}')
 
 
 if __name__ == '__main__':

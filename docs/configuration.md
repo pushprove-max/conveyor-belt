@@ -762,8 +762,8 @@ The judge answers keep, or split into 2 to 6 slices:
 When the answer breaks one of these rules, or the call fails, Conveyor keeps the issue whole. The card's `split` line
 records the verdict, the slices and the reason. When Conveyor asked the judge, the line also has the judge's model and
 the seconds of the call (`sec`). It has the tokens and the token split (`usage`) only when the judge's program gave
-them; otherwise it has `unread`, with the reason. The Board counts a priced call in the cost of the card, and counts it
-as a session of the judge's model.
+them; otherwise it has `unread`, with the reason. The Board counts a priced call in the cost of the card, in the dollars of
+**Metrics** (under judge in the cost by step), and as a session of the judge's model.
 
 - **Off**: Conveyor checks no issue.
 - **Shadow**: the card's `split` line records the verdict and the slices, and Conveyor builds the issue as one card.
