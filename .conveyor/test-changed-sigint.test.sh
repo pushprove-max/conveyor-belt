@@ -18,6 +18,14 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t
 unset CONVEYOR_TEST_LOG CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_FILE CONVEYOR_TEST_FILELIST BASH_ENV CONVEYOR_TEST_RERUN CONVEYOR_TEST_SLOT CONVEYOR_TEST_SLOTS CONVEYOR_TEST_POOL CONVEYOR_TEST_CASES
 fails=0
 no() { echo "not ok - $1"; fails=1; }
+# Each run's host file (XDG_CONFIG_HOME, read by share_init in .conveyor/test-share.sh) is the test's own, cfg, with a
+# share (testTmpMB) of 1 MB that any space holds; the test's own environment has a machine's host file, host, with a
+# share no space holds and a long wait for room (testTmpWaitSec), as .conveyor/test-changed-timeout.test.sh uses. Bug
+# it catches: a run that read the machine's host file waited for room in share_take, its case file never started, and
+# the read of UP failed with no signal tested.
+mkdir -p "$T/cfg/conveyor" "$T/host/conveyor" && echo '{"testTmpMB": 1}' > "$T/cfg/conveyor/host.json" \
+  && echo '{"testTmpMB": 9999999, "testTmpWaitSec": 3600}' > "$T/host/conveyor/host.json" || no "the host files"
+export XDG_CONFIG_HOME=$T/host
 
 # A scratch repo: the real script, a map of two areas (a: x.sh and a.test.sh's case; c: z.sh and c.test.sh's, which
 # the change does not select, so a is not every case file and runs as a case file of its own), and a runner stub that
@@ -49,7 +57,7 @@ os.execvp(sys.argv[1], sys.argv[1:])')
 sigrun() {
   local d=$T/$1 pid='' rc w
   cp -a "$R" "$d" && mkfifo "$d/up" || { no "the copy for $1"; return; }
-  set -m; ( cd "$d" && UP=$d/up exec "${dflt[@]}" bash .conveyor/test-changed.sh ) > "$d.out" 2>&1 & p=$!; set +m
+  set -m; ( cd "$d" && UP=$d/up XDG_CONFIG_HOME=$T/cfg exec "${dflt[@]}" bash .conveyor/test-changed.sh ) > "$d.out" 2>&1 & p=$!; set +m
   read -r -t "$(loadlimit 30)" pid <> "$d/up"
   if [ -z "$pid" ]; then kill -KILL -- "-$p" 2>/dev/null; wait "$p"; no "the run for $1 did not start its case file: $(head -c 1000 "$d.out")"; return; fi
   # A run that does not end on the signal is killed with its group (its case file's stub) after the limit, and fails.
