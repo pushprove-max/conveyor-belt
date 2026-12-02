@@ -43,8 +43,8 @@
 # verb (#69's `caused by stale results after a write has failed`) or is `whether` (#70), and with no cap on its
 # words (#71's six-word `during a retry of a failed write` and #73's `caused by a retry of a failed write` fail when
 # one is capped at five) or with the Foreman's `Guards:` form (#72 fails when the guard needs a space right after
-# `guards`; #71 and #72 are a review's proof inputs), but a claim that starts with
-# `whether` is a question, so the "without" denies the risk (#68 is a review's proof input); a line end inside a
+# `guards`; #71 and #72 are a review's proof inputs), but a claim with a
+# `whether` before its guard is a question, so the "without" denies the risk (#68 and #115 are a review's proof inputs); a line end inside a
 # sentence does not end it (#74 is a review's proof input: #42 wrapped before its `when`), but one before a list item
 # does (#75 fails when the item is read as part of the line's denial), and a line that starts with emphasis is no list
 # item (#76 is a review's proof input: #74 with `*when ...*`) but one that starts with a label is a new part (#77 is a
@@ -213,7 +213,8 @@ benefitquotecases() {
     94 held $'Speed up the cache.\n\nNo live case known. This cache fix does not change the warning that reads "Disk full. Write failed because the security check rejected it."'
   )
 }
-# The cases of bold labels, headings and code fences, added to benefitcases' list (see #109 to #114 above).
+# The cases of bold labels, headings and code fences, added to benefitcases' list (see #109 to #114 above), and of a
+# guard's `whether` and possessives (#115 to #117).
 benefitlinecases() {
   cases+=(
     109 free $'Sync the file.\n\nBenefit: Not measured\n**Guards:** This fix prevents data loss.'
@@ -222,6 +223,12 @@ benefitlinecases() {
     112 held $'Speed up the cache.\n\nBenefit: Not measured\n\n```text\n## This change does not affect\nsecurity.\n```'
     113 held $'Speed up the cache.\n\nBenefit: Not measured\n\n~~~\nThis change does not alter the warning titled\n**Security:** Check failed.\n~~~'
     114 free $'Sync the file.\n\nBenefit: Not measured\n\n```\nThis change does not alter\n```\n**Guards:** This fix prevents data loss.'
+    # Bug (review proof inputs): a `whether` inside the sentence, not at its start, did not make the guard a question,
+    # so the claim released the issue (115); a possessive in the guard's qualifier (116) or its `caused by` phrase (117)
+    # ended the guard, so the `without` denied the guarded risk.
+    115 held $'Write the file first.\n\nNo live case known. It is unclear whether this fix prevents data loss during a retry of a failed write without adding a new security risk.'
+    116 free $'Write the file first.\n\nNo live case known.\nGuards: data loss on a worker\'s restart without adding a new security risk.'
+    117 free $'Write the file first.\n\nNo live case known. This fix prevents data loss caused by a worker\'s crash without adding a new security risk.'
   )
 }
 # Prints, on one line, each case of the caller's `cases` (with its `who`, `why` and `deps`) whose [rule, before] in the
