@@ -54,7 +54,7 @@ class Rules(Shape):
     pushbatchwhen: float | str = ABSENT
     pushbatchtests: Literal["linked", "all"] = ABSENT
     teststep: Literal["on", "solo"] = ABSENT
-    mutwhen: Literal["off", "test"] = ABSENT
+    mutwhen: Literal["off", "test", "build", "both"] = ABSENT
     mutmin: float = ABSENT
     serena: list[Literal["build", "fix", "testfix", "review", "judge"]] = ABSENT
 

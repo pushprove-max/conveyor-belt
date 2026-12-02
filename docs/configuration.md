@@ -440,18 +440,28 @@ Cards at once is 1: no test ran`. With no Test step, the run before a push has n
 linked test file. The Rules tab's row in Capacity sets the rule, as do `conveyor.sh control rules teststep=solo` and
 `teststep=on`.
 
-The rule **Mutation checks** is off in a new project. `conveyor.sh control rules mutwhen=test` turns it on, and
-`mutwhen=off` turns it off. When it is on, the Test step runs a mutation check on each test file that the card adds
-or changes, after the card's selected tests pass. A card that waits to land in a batch gets the check when its tests
-pass while it waits. The check makes small changes (mutants) to the source files that the
-test file covers, and runs the test file on each one ([Mutation checks](../conveyor/README.md#mutation-checks)). A
-file's score is the percent of mutants that it caught. Mutants that gave no result do not count. The minimum score is
-70 at first, and `conveyor.sh control rules mutmin=<1-100>` sets it. When a file scores under the minimum, the Test
-step fails. Its reason names the file, its score and each mutant that the file did not catch, as `source:line: before
--> after`. The card's test fix round gets that reason. A file gets no score and passes when it does not pass with no
-mutant, or when it covers no shell, JavaScript or TypeScript source. Its entry in the test line's `mutation` field
-says why. The check adds up to 21 runs of each changed test file to the Test step. With **Skip the Test step** on, the
-check does not run, and the skipped test line says so.
+The rule **Mutation checks** is off in a new project. `conveyor.sh control rules mutwhen=<off|test|build|both>` sets
+it. A mutation check looks at each test file that the card adds or changes. It makes small changes (mutants) to the
+source files that the test file covers, and runs the test file on each one
+([Mutation checks](../conveyor/README.md#mutation-checks)). A file's score is the percent of mutants that it caught.
+Mutants that gave no result do not count. The minimum score is 70 at first, and
+`conveyor.sh control rules mutmin=<1-100>` sets it. A file gets no score and passes when it does not pass with no
+mutant, or when it covers no shell, JavaScript or TypeScript source. Its entry in the line's `mutation` field says
+why. Each check adds up to 21 runs of each changed test file. A card that changes no test file gets no check.
+
+- `off`: no step runs a check. This costs nothing.
+- `test`: the Test step runs the check after the card's selected tests pass. A card that waits to land in a batch gets
+  the check when its tests pass while it waits. When a file scores under the minimum, the Test step fails. Its reason
+  names the file, its score and each mutant that the file did not catch, as `source:line: before -> after`. The
+  card's test fix round gets that reason. This costs one check in each Test step. With **Skip the Test step** on, the
+  check does not run, and the skipped test line says so.
+- `build`: the check runs after each build session, and after each review fix or test fix session that changed the
+  card. When a file scores under the minimum, the session is resumed with the mutants that its tests did not catch,
+  and the check runs again, at most 2 times. A score that is still under the minimum does not fail the step. The
+  build or fix line keeps the last check as `mutation` and the number of resumes as `mutationResumes`. This costs up
+  to 3 checks and 2 more sessions for each session.
+- `both`: the `build` and the `test` checks both run, and the Test step fails under the minimum. This costs the two
+  together.
 
 When a run fails, the card runs again only the files that did not pass. After a fix session that changed the card's
 change, every file of its list runs again. A test file with a failed case in the run before the fix can also run

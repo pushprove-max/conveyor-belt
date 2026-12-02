@@ -161,8 +161,9 @@ its own, and the Board's Rules tab sets them in its Judge row.
   new follow-up (`conveyor.sh control rules followupdepth=<1-5>`; [Declined findings and follow-ups](../docs/cards.md#declined-findings-and-follow-ups)).
 - `blockrun`: how many cards in a row can end blocked before the loop starts no new card, a whole number from 0 to
   100; `0` turns the pause off (`conveyor.sh control rules blockrun=<0-100>`; [Blocked cards in a row](../docs/configuration.md#blocked-cards-in-a-row)).
-- `mutwhen` and `mutmin`: the rule Mutation checks, `off` or `test`, and its minimum score, a whole number from 1 to
-  100 (`conveyor.sh control rules mutwhen=<off|test>` and `mutmin=<1-100>`; [Mutation checks](#mutation-checks)).
+- `mutwhen` and `mutmin`: the rule Mutation checks, `off`, `test`, `build` or `both`, and its minimum score, a whole
+  number from 1 to 100 (`conveyor.sh control rules mutwhen=<off|test|build|both>` and `mutmin=<1-100>`;
+  [Mutation checks](#mutation-checks)).
 - `cardusd` and `issueusd`: the dollars a card, and all the cards of one issue together, can spend before a session
   does not start and the card is blocked, a whole number from 1 to 100000, or `off`
   (`conveyor.sh control rules cardusd=<dollars|off>`; [Dollar limits](../docs/configuration.md#dollar-limits)).
@@ -966,7 +967,7 @@ Each run of a card's changed tests writes one `test` line to the card records, `
 - `refused`: `refused full run: <the reason seen>`, when the step refused to run the whole selection (below, When a
   full test run is allowed).
 - `mutation`: the Test step's mutation check of the card's changed test files, when the rule Mutation checks is at
-  `test` and the check ran (below, Mutation checks).
+  `test` or `both` and the check ran (below, Mutation checks).
 - `tests`: the counts a host's runner prints; a failed run also has `failures`, `reason` and `tail`. In `failures`, a
   file that failed with no case line has `output`: the last lines that the file printed, up to 1500 characters. Only
   the first 20 such files of a run can have it, and a file that printed nothing has none.
@@ -2638,6 +2639,17 @@ line keeps the check as `mutation`: for each file, `file`, `seed`, `tried`, `kil
 and `why` when it has no score. With the rule Skip the Test step on, the check does not run, and the skipped test
 line says so. Each mutant adds one run of the test file to the card's Test step, so the rule costs up to 21 runs of
 each changed test file.
+
+With the rule at `build` (`conveyor.sh control rules mutwhen=build`), the same check runs after each build session,
+and after each review fix or test fix session that changed the card, before the session's Done-when check. When a
+file scores under `mutmin`, the session is resumed (the card's warm session, as a fix resumes it, else a new one with
+the brief) and told the check's reason: each mutant its tests did not catch, and to make its tests catch them. Then
+the check runs again, at most 2 resumes for each session. A score still under the minimum does not fail the step. The
+build or fix line keeps the last check as `mutation` and the number of resumes as `mutationResumes`. The rule costs up
+to 3 checks (each up to 21 runs of each changed test file) and 2 more sessions for each session. With the rule at
+`both`, the build and fix sessions get this check and the Test step gets its check too, which fails under the minimum:
+the cost of the two together. With the rule at `off` (`mutwhen=off`), or for a card that changes no test file, no step
+starts a mutation run.
 
 `conveyor.sh mutate <test file>` checks one test file of main now. A path that is not a test file of main (a file
 whose own name has `.test.` or `.spec.` in it, or a file the pack's own `tests.patterns` match) is refused (exit 2), and so is a second check while one runs. One

@@ -561,11 +561,13 @@ session1() {
   # Every session, each fix round too, runs at the effort of its seat.
   f=$(seatwait "$role" "$s" "$1" "${3:-build}") || { echo "$f"; return 1; }
   # OpenCode takes no effort here; OpenCode, Codex and agy run on no Claude account. A Codex model named by its family is the newest of it (codexmodel()).
+  local fxok=''; # fxok: resume the warm session (fixresume()): a review or test fix, or a Mutation checks resume (MUTRESUME: mutsession(), lib/mutate.sh)
+  { [ -n "${MUTRESUME:-}" ] || { [ "${3:-build}" = fix ] && [[ $role =~ ^(fix|testFix)$ ]]; }; } && fxok=1
   case $agent in
-    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "" opencode) ;; # ocv: OpenCode's major version, for builder(); fx: the warm OpenCode session a review fix or a test fix resumes (--session)
-    antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "" antigravity) ;; # fx: the warm agy conversation a review fix or a test fix resumes (--conversation)
-    codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "" codex) ;;
-    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ "${3:-build}" != fix ] || [[ ! $role =~ ^(fix|testFix)$ ]] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix or a test fix resumes (lib/claudelast.sh)
+    opencode) effort=''; read=$OPENCODEREAD; ocv=$(ocready "$1") || { echo "$ocv"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "" opencode) ;; # ocv: OpenCode's major version, for builder(); fx: the warm OpenCode session a review fix or a test fix resumes (--session)
+    antigravity) read=$AGYREAD; f=$(agyready "$1") || { echo "$f"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "" antigravity) ;; # fx: the warm agy conversation a review fix or a test fix resumes (--conversation)
+    codex) read=$CODEXREAD; model=$(codexmodel "$model") || { echo "$model"; return 1; }; f=$(cxready "$1") || { echo "$f"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "" codex) ;;
+    *) dir=$(acctenv "$ACCT") || { echo "$dir"; return 1; }; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir") ;; # fx: the warm session a review fix or a test fix resumes (lib/claudelast.sh)
   esac
   [ "$agent" != codex ] || : > "$1.out.codex" # a try on Codex: apitries() reads its words as Codex's (session() removes it)
   rm -f "$1.spent" "$1.stalled"; serenaargs "$1" "$(serenarole "${3:-build}" "$role")" "$agent" # Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder()

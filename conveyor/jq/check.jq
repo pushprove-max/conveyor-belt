@@ -22,7 +22,7 @@ def mutfiles: type == "array" and all(.[]; type == "object" and (keys - ["why"])
 def need: ["card", "issue", "reason", "result", "sha", "step", "time", "tokens"];
 def known: ["product", "title", "usage", "kept", "leftover", "followups", "outside", "sec", "visible", "branch", "base", "created", "counts", "of", "model", "effort",
   "stats", "tests", "diff", "limit", "depth", "spent", "unread", "retriedAt", "head", "yesFrom", "paths", "pid", "started", "tail", "firstTry", "doneWhen", "doneWhenItems", "doneWhenHolds", "excerpts", "batch", "failures", "rerun", "repo", "account", "reviewAccount", "engine", "stalls", "judge", "patch", "main", "seen", "reused", "cost", "survived", "sameClass", "answers", "trust",
-  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "lockSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
+  "wait", "slotWait", "run", "slotsFree", "selected", "ended", "list", "coverage", "slow", "timed", "times", "clocks", "carried", "partial", "kind", "check", "why", "wholeSuite", "ranCases", "ranWhole", "caseTotal", "verdicts", "mainRun", "refused", "mainRed", "testFile", "noIssue", "beyond", "lane", "cardKind", "lockSec", "entry","speed", "testedits", "route", "speedcheck", "retriedWhy", "retriedBy", "waitSec", "wide", "pr", "doneLines", "ran", "checks", "mutation", "mutationResumes", "split", "grown", "rollout", "plan", "pick","lint", "stop", "pass", "rounds", "flaky", "waitFor", "log", "brokeMain", "class", "waitsOn", "resumed", "resumedFix", "resumeLost", "port", "alsoUsed", "cacheFirst", "misses", "proofLines", "waits", "before", "replaces", "slices", "handed", "tip", "done", "amend", "decision", "skipped"];
 def steps: ["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed", "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge", "amend", "decision"];
 # Each required field's own test.
 def needok($k): if $k == "issue" then .issue | type == "number" elif $k == "time" then (try (.time | fromdate | type == "number") catch false)
@@ -169,8 +169,10 @@ def ok: . as $r | (keys - known) == need
         and (.ranWhole // [] | type == "array" and all(type == "string"))
         # A test line of a run the owner's skip-tests ended (lib/skiptests.sh): skipped "owner", on a skipped (land) or a failed (fix) line alone.
         and (.skipped == null or (.step == "test" and .skipped == "owner" and (.result | IN("skipped", "fail"))))
-        # The Test step's mutation check (mutgate(), lib/mutate.sh), on a test line alone.
-        and ((.mutation // null) == null or .step == "test") and (.mutation // [] | mutfiles)
+        # The Test step's mutation check (mutgate(), lib/mutate.sh), on a test line; a build or fix session's
+        # (mutsession()) on its build or fix line, with mutationResumes, how many times the session was resumed.
+        and ((.mutation // null) == null or (.step | IN("test", "build", "fix"))) and (.mutation // [] | mutfiles)
+        and ((.mutationResumes // null) == null or ((.step | IN("build", "fix")) and (.mutationResumes | type == "number" and . >= 0 and . == floor) and (.mutation // null) != null))
         # A full run the test step refused (tests()): "refused full run: <why>".
         and (.refused // "refused full run: " | type == "string" and startswith("refused full run: "))
         # A picked line's slot beyond the cap (pick(): a main-red fix, issue 612, or an issue of the control record's now): why it took one.
@@ -311,7 +313,7 @@ def typed:
   def strs: type == "array" and all(.[]; type == "string");
   def nums: type == "array" and all(.[]; type == "number");
   def date: type == "string" and (try (fromdate | type == "number") catch false);
-  all(.sec, .cost, .limit, .depth, .yesFrom, .stalls, .resumed, .speedcheck, .waitSec, .pr, .pid; alt(type == "number"))
+  all(.sec, .cost, .limit, .depth, .yesFrom, .stalls, .resumed, .mutationResumes, .speedcheck, .waitSec, .pr, .pid; alt(type == "number"))
   and all(.visible, .branch, .base, .created, .model, .effort, .unread, .head, .started, .tail, .repo, .account, .reviewAccount,
     .engine, .patch, .main, .seen, .mainRed, .entry, .retriedWhy, .retriedBy, .log, .check; alt(type == "string"))
   and all(.paths, .batch, .carried, .partial, .ran, .ranWhole, .doneLines; alt(strs)) and all(.followups, .doneWhenHolds; alt(nums))

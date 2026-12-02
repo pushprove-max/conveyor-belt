@@ -61,6 +61,8 @@ GOOD = [
                                  "slices": [{"title": "t", "dependsOn": [], "doneWhen": [], "files": ["a"]}]}),
     line("amend", amend={"card": None, "entry": "e", "old": ["a"], "new": ["b"]}),
     line("decision", decision={"question": "q", "options": ["a", "b"]}),
+    line("build", mutationResumes=2, mutation=[{"file": "a", "seed": 1, "tried": 3, "killed": 2, "noresult": 0, "score": 66,
+                                                "survived": [{"source": "s", "line": 3, "kind": "k", "before": "b", "after": "c"}]}]),
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"]}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn"),
@@ -117,7 +119,10 @@ def fixtures():
     return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
                     json.dumps(line("picked", newField=1)), json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
                     json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
-                    json.dumps(line("picked", lane=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+                    json.dumps(line("picked", lane=1.5)),
+                    # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
+                    json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
+                    json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
 
 
