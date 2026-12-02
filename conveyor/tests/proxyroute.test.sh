@@ -336,6 +336,15 @@ t_pxjudge() {
   [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 2' 2>/dev/null)" = true ] \
     || fail "the judge's sec after a 2 s failed login and a proxy retry did not count the failed call: $(cat "$T/$CASE/out")"
 }
+# Bug: a Claude review's retry through the proxy after a failed login gave the proxy call's sec alone, so bookSec held
+# the failed first call as time outside the calls. The same 2 s failed login (PXSLOW) as t_pxjudge's.
+t_pxreviewsec() {
+  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && PXSLOW=2 claudereview "$w" brief instructions m low' \
+    || fail "claudereview \"\$w\" brief instructions m low failed: $(cat "$T/$CASE/out")"
+  pxtwice "the Claude review"
+  [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 2' 2>/dev/null)" = true ] \
+    || fail "claudereview's sec after a 2 s failed login and a proxy retry did not count the failed call: $(cat "$T/$CASE/out")"
+}
 # Bug: the same-file check (askmodel()) on an expired login never tried the builder's fallback proxy.
 t_pxask() {
   pxone 'd=$(mktemp -d) && askmodel "$d" 60 low "" question' || fail "askmodel failed: $(cat "$T/$CASE/out")"

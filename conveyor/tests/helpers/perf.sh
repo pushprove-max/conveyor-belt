@@ -28,9 +28,10 @@ rangefix() {
 # A UTC time, as the records write it, <seconds> ago.
 perfago() { jq -rn --argjson s "$((EPOCHSECONDS - $1))" '$s | todate'; } # <seconds>
 # A line of a Codex session file (put's text), written <seconds> ago: its turn's start (task_started), or with <type> a
-# response_item of that type.
-rollline() { # <seconds> [<type>]
-  if [ -n "${2:-}" ]; then printf '{"timestamp":"%s","type":"response_item","payload":{"type":"%s"}}\\n' "$(perfago "$1")" "$2"
+# response_item of that type, with <call id> its call_id.
+rollline() { # <seconds> [<type> [<call id>]]
+  if [ -n "${3:-}" ]; then printf '{"timestamp":"%s","type":"response_item","payload":{"type":"%s","call_id":"%s"}}\\n' "$(perfago "$1")" "$2" "$3"
+  elif [ -n "${2:-}" ]; then printf '{"timestamp":"%s","type":"response_item","payload":{"type":"%s"}}\\n' "$(perfago "$1")" "$2"
   else printf '{"timestamp":"%s","type":"event_msg","payload":{"type":"task_started"}}\\n' "$(perfago "$1")"; fi
 }
 # perf_ai of <records> from <since>, with perf_streams' readings of the session outputs from <since> on.
