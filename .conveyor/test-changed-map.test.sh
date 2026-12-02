@@ -248,6 +248,26 @@ p_mchkhelper() {
   [ "$(cat "$T/rc")" = 0 ] && ! grep -q 'sources' "$T/out" && ok "--checks passes once the helper's area lists the case file" \
     || no "helper-zzb lists wait.test.sh: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
 }
+# This checkout's own chain, setupprogress.test.sh to helpers/setup.sh to helpers/install.sh (their source lines as
+# they are), with only the helper-install line for setupprogress.test.sh taken from the map. Bug it catches (#2054's
+# review): a map-only change selects only the map's own tests and the case files it newly lists, not
+# testcountrunner.test.sh's t_helperareas, so that change landed with no check and a later change to helpers/install.sh
+# ran none of setupprogress.test.sh's cases; the map check in --checks, on every card, must refuse it.
+p_mchkdrop() {
+  local t=conveyor/tests line='{"area": "helper-install", "test": "setupprogress.test.sh"}' f
+  for f in setupprogress.test.sh helpers/setup.sh helpers/install.sh; do
+    grep -E '^(\.|source)[[:space:]].*(helpers/|BASH_SOURCE)' "$ROOT/$t/$f" >> "$M/$t/$f"
+  done
+  grep -qF 'helpers/setup.sh"' "$M/$t/setupprogress.test.sh" && grep -qF '/install.sh"' "$M/$t/helpers/setup.sh" \
+    && [ "$(grep -cxF "$line" "$M/.conveyor/engine-areas.json")" = 1 ] \
+    && grep -vxF "$line" "$HERE/engine-areas.json" > "$M/.conveyor/engine-areas.json" \
+    || { no "the fixture could not be made: this checkout no longer has the chain or the map line of the proof"; return; }
+  mchecks
+  [ "$(cat "$T/rc")" = 1 ] && [ "$(grep -c ': sources conveyor/tests/helpers/' "$T/out")" = 1 ] \
+    && grep -qx "$t/setupprogress.test.sh: sources $t/helpers/install.sh (itself or through another helper), but the area of .conveyor/engine-areas.json that names the helper does not list setupprogress.test.sh: a change to the helper would not run it" "$T/out" \
+    && ok "--checks fails when a map change drops the helper-install line of setupprogress.test.sh, and names both files" \
+    || no "the map line '$line' removed, nothing else: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+}
 # A line that sources a helper in another form is refused, named with its file and line: the check cannot follow it.
 # So is a helper's own `helpers/<name>.sh`, a helpers/helpers/ path that no helper is at: read as such, it was skipped.
 # So is a source command after `&&` (bug it catches: the check read source commands at the start of a line alone, so
@@ -313,5 +333,5 @@ p_mchkgone() {
 # Each of these runs loops over every case file of the map, so they are the slowest parts, and the file takes about as
 # long as the last of them to end.
 for p in mtestrun mreview mclaim msnapshot mall mdisp mdispcode mbase mbaserule mbasevalue mmap mmaplib mfuncs mfuncsall \
-  mcmds mcmdsusage mcmdsadd mcmdsall mdefaults mdefaultsmode mchkhelper mchkform mchkfnclash mchkspdx mchkgone; do part "$p" m; done
+  mcmds mcmdsusage mcmdsadd mcmdsall mdefaults mdefaultsmode mchkhelper mchkdrop mchkform mchkfnclash mchkspdx mchkgone; do part "$p" m; done
 results
