@@ -45,6 +45,10 @@ case $2 in
     # listed is closed, as above); with $STUB/body-fail.<n>, it cannot be read.
     *'--json body') [ ! -e "$STUB/body-fail.$3" ] || exit 1
       issues | jq -c --argjson n "$3" --rawfile b <(cat "$STUB/body.$3" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})' ;;
+    # An issue's labels (gh issue view <n> --json labels): an open issue's, else those $STUB/issuelabels.<n> names (a
+    # JSON array of names: a closed issue's), else none; with $STUB/issuelabels-fail.<n>, they cannot be read.
+    *'--json labels') [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
+      issues | jq -c --argjson n "$3" --argjson l "$(cat "$STUB/issuelabels.$3" 2>/dev/null || echo '[]')" 'first((.[] | select(.number == $n) | {labels}), {labels: ($l | map({name: .}))})' ;;
     *) issues | jq --argjson n "$3" '.[] | select(.number == $n)' ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
   # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o; with it, editor {login}: the issue's editor login, else null) and its parent and sub-issues

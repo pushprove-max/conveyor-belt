@@ -208,6 +208,27 @@ t_pwrestorebadlabels() {
     && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] \
     || fail "retry $PWA --fresh with split line labels that are a string was not refused, naming the line: exit $RC, $(cat "$T/$CASE/run.out")"
 }
+# Bug it catches: a split line written before split lines kept labels has none for A, and the entry put back read them
+# from the open-issue list alone, where #7, closed, is not (setup '[]'): A came back with no area label, and the pick
+# took it with area:engine set to never build. Now #7's own labels are read from GitHub (closed, it keeps them).
+t_pwrestoreoldlabels() {
+  # Made before setup, which copies the fixture's stub folder over it and keeps it.
+  mkdir -p "$T/$CASE/stub" && echo '["area:engine","bug","area-other"]' > "$T/$CASE/stub/issuelabels.7"
+  pwgone "$PWSLICES"
+  [ "$RC" = 0 ] && jq -e --arg a "$PWA" '[.cards[] | select(.id == $a) | .labels | index("area:engine") != null and index("area-other") == null] == [true]' "$ST/testactions/cards.json" > /dev/null \
+    || fail "retry $PWA --fresh, #7 closed and its split line with no labels, did not put A back with #7's area label: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+  loop control rules area:engine=off > /dev/null || fail "control rules area:engine=off failed"
+  pwpick
+  [ "$(cat "$T/$CASE/run.out")" = 'pick: ' ] || fail "the pick took a card with A's area:engine set to never build: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: when #7's labels could not be read either, A came back with no area label (as above). Now the retry
+# is refused, naming #7, and no entry is added, so the owner can retry when GitHub answers.
+t_pwrestorenolabels() {
+  mkdir -p "$T/$CASE/stub" && touch "$T/$CASE/stub/issuelabels-fail.7"
+  pwgone "$PWSLICES"
+  [ "$RC" = 1 ] && grep -qF 'the labels of #7' "$T/$CASE/run.out" && [ "$(jq -c --arg a "$PWA" '[.cards[] | select(.id == $a)]' "$ST/testactions/cards.json")" = '[]' ] \
+    || fail "retry $PWA --fresh with #7's labels unread was not refused, naming #7: exit $RC, $(cat "$T/$CASE/run.out") $(cat "$ST/testactions/cards.json")"
+}
 # Bug it catches: once the archive run moved #7's split line to the ended list, `retry A --fresh` said A "has no card",
 # as the split line was looked for in the card records and the retried file alone. Now A's entry is put back from it.
 t_pwrestoreended() {
