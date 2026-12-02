@@ -55,6 +55,22 @@ t_restartwaits() {
   [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "with no card left the service was not restarted once ($(kick)): $(cat "$T/$CASE/kicks" 2>&1)"
   [ ! -e "$MARK" ] || fail "the marker was left after the restart: $(cat "$MARK")"
 }
+# Bug it catches: machine-restart counted only cards, so with no card running it restarted the service over a
+# release run that the project's loop started (relfixes(), lib/fulltest.sh), and the restart stopped that run's
+# suite with the loop. No project has a card; beta's release lock (in the cards folder its state folder keeps) is
+# held as a release run holds it: at the first wait no restart was asked and beta is named. Once the lock is let go,
+# the service is restarted once.
+t_restartrelease() {
+  mrsetup 0 0
+  echo conveyor-cards-beta > "$B/conveyor/state/cards-folder" && mkdir -p "$T/$CASE/conveyor-cards-beta/release" || fail "beta's cards folder"
+  mrrun 'exec 6>>"$T/$CASE/conveyor-cards-beta/release/lock"; flock -n 6 || exit 8
+    sleep() { [ ! -e "$T/$CASE/kicks" ] || cp "$T/$CASE/kicks" "$T/$CASE/early"; : > "$T/$CASE/looked"; exec 6>&-; }
+    machinerestart'
+  [ "$RC" = 0 ] || fail "machine-restart with no card and beta's release lock held, then let go, failed (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ -e "$T/$CASE/looked" ] && [ ! -e "$T/$CASE/early" ] || fail "the service was restarted while beta's release run held its lock: $(cat "$T/$CASE/early" "$T/$CASE/run.out" 2>&1)"
+  grep -qF 'beta (a release run is under way)' "$T/$CASE/run.out" && ! grep -q alpha "$T/$CASE/run.out" || fail "the wait did not name beta alone, for its release run: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/kicks" 2>/dev/null)" = "$(kick)" ] || fail "with the release run ended the service was not restarted once ($(kick)): $(cat "$T/$CASE/kicks" 2>&1)"
+}
 # Bug it catches: --now waited for the cards like the plain command, or left the marker of a restart that waits,
 # which then held every project's picks. With alpha's 2 cards running and a waiting restart's marker, --now restarts
 # the service once at once and removes the marker. While it restarts, the marker is its own going one, so the

@@ -336,7 +336,8 @@ the issues filed after the failed suite ended. The record of the run (`release/r
 them under `fixes`, each with its state: `open`, `landed`, or `closed` (closed with no landed card). When each fix
 card has landed, its commit is in the commit that step 4 tests, and no card is on the belt, Conveyor runs
 `conveyor.sh release-run prep <version>` itself, one time. With Land as `pr` and the rule Merge PR set to `button` or
-`idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
+`idle`, step 4 tests `main` on GitHub, so this waits until the pull request is merged. While a `conveyor.sh
+machine-restart` waits, this waits too, and starts after the restart. The record of the new run says `by: "fixes landed"`. The run uses the passes of the earlier suite, as step 4 does. A
 fix card that was closed with no landed card stops this. Then run step 4 again yourself.
 
 ### Which cards start while a release waits

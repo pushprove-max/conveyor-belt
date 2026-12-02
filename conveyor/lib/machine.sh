@@ -201,7 +201,7 @@ machinemode() { # <pause | resume>
 # conveyor.sh machine-restart [--now | --cancel] (docs/setup.md, Run): a restart of the machine's Conveyor that ends no
 # card. It writes the restart's marker (RESTARTF, lib/pick.sh) under the machine's lock, where each loop's room()
 # reads it, so no project starts a card from then on, and a card granted a slot before it is in its project's slot
-# file. Every MACHINE_RESTART_POLL seconds it reads each project's cards (restartbusy()); once none runs, it restarts
+# file. Every MACHINE_RESTART_POLL seconds it reads each project's cards and release run (restartbusy()); once none runs, it restarts
 # the service once, then removes the marker, both under the machine's lock (restartgo()), so a loop of the old service
 # starts no card in between.
 # With a card still running at the limit (CONVEYOR_RESTART_LIMIT minutes, RESTART_LIMIT when unset), it removes the
@@ -214,7 +214,9 @@ machinemode() { # <pause | resume>
 # the service is restarted; the cancel refuses a marker that is going. And no card a loop starts after the marker is
 # stopped by the restart: the other writer is each loop's roomed() (lib/pick.sh), which takes its slot under the same
 # lock. A loop on an older pin does not read the marker, so the go counts every project's cards again under the lock
-# (restartbusy()) and keeps the lock until the service is restarted: such a loop cannot take a slot in between.
+# (restartbusy()) and keeps the lock until the service is restarted: such a loop cannot take a slot in between. And no
+# release run a loop starts is stopped, nor its start lost: the other writer is the loop's relfixes()
+# (lib/fulltest.sh), which marks the run and starts it in one hold of this same lock, and not while a restart waits.
 MACHINE_RESTART_POLL=15 RESTART_LIMIT=120
 machinerestart() { # [--now | --cancel]
   local me=$BASHPID mine go end busy rc told='' lim=${CONVEYOR_RESTART_LIMIT:-$RESTART_LIMIT}
@@ -265,7 +267,9 @@ restartgoing() { restarting >/dev/null && [ "$(jq -r '.go // false' "$RESTARTF" 
 # slot under this lock, so a card it started after the last restartbusy() is seen here, and none starts until the old
 # service is stopped. Such a card that waits by now has left its slot file's count, but its loop's turn wrote it in
 # loop.json (turncount(), lib/run.sh) before it wrote the slot file under this lock (slotturn()), so it is in one count
-# or the other. It fails with 3 when the service could not be restarted.
+# or the other. A loop starts a release run (relfixes(), lib/fulltest.sh) under this lock too, so a run is seen here
+# (its release lock held) or starts only after the service is restarted. It fails with 3 when the service could not
+# be restarted.
 restartgo() {
   local b rc
   if [ -n "$1" ]; then [ "$(cat "$RESTARTF" 2>/dev/null)" = "$1" ] || return 1
@@ -286,7 +290,8 @@ restartcancel() {
 # file's (the cards granted since that turn), each while its loop lives. A loop that lives and gives no count (its
 # record between turns, sayself() in lib/run.sh, as it moves to another engine: a card that waits is in no count then)
 # counts as busy. A loop that is gone counts while its run lock is held (its cards run on). A state folder that cannot
-# be named counts as busy: its cards are not known.
+# be named counts as busy: its cards are not known. A record whose release run is under way (relunder(), lib/pick.sh,
+# on the cards folder its state folder keeps) is named too, "<repo> (a release run is under way)".
 # A slot file that no record names (its record renamed or removed, and its loop not yet stopped by machineloop()),
 # or that a record names but whose run is another checkout's (the name given to a new record), counts too: while
 # its loop lives, by its count, or at 0 by its loop.json's (busy when that loop.json is not the loop's: its
@@ -314,6 +319,9 @@ restartbusy() {
     if [ "$n" != 0 ]; then out+=", $r ($n card$([ "$n" = 1 ] || echo s) running)"
     elif [ "$gone" = live ]; then out+=", $r (its loop's cards are not known: it moves to another engine)"
     elif [ -n "$gone" ]; then out+=", $r (cards of a loop that ended)"; fi
+    # A release run of the project holds it too, with no card running: its loop starts the run (relfixes(),
+    # lib/fulltest.sh) and the restart would end it with the loop. Read as relanywhere() (lib/install.sh) reads it.
+    if k=$(keptcards "$s/cards-folder") && CARDS=$(dirname "$m")/$k relunder; then out+=", $r (a release run is under way)"; fi
   done <<<"$recs"
   for f in "$MACH"/slots/*.json "$MACH"/slots/.*.json; do # a project's name can start with a dot
     [ -f "$f" ] && [[ $seen != *$'\n'"${f##*/}"$'\n'* ]] || continue

@@ -661,7 +661,8 @@ relstopwaiting() { # [<version> | <since>]
 # release): a push still owed, or a pull request of Land as pr not merged. The record is read, and the issues and
 # card records with it, before the release lock is taken; the record is written only while this holds that lock, and
 # only when the record is still that red run's. The lock is then let go, and `release-run prep` takes it as from the
-# Board. The loop (`serve`) calls it once every IDLE seconds, a job beside the cards.
+# Board; that write and the start are made in one hold of the machine's lock (relfixgo()). The loop (`serve`) calls it
+# once every IDLE seconds, a job beside the cards.
 # A release-prep that waits on its notes card (state waiting: a record an older engine left, relother()) is not read:
 # release-prep runs the suite with no wait on its notes, so nothing starts that run again. Each write sets fixesRead (epoch seconds). `relfixes
 # record` (the release limit, rellimit(), lib/pick.sh) only writes fixes, fixesOwn and fixesRead: it waits up to 10 s for the
@@ -695,7 +696,7 @@ relfixown() {
   printf '%s\n' "$out"
 }
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy lk go='' sha hd rec=${1:-}
+  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha hd rec=${1:-}
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
@@ -714,6 +715,19 @@ relfixes() { # [record]
     while IFS= read -r sha; do [ -n "$hd" ] && [ -n "$sha" ] && git merge-base --is-ancestor "$sha" "$hd" 2>/dev/null || busy=true
     done < <(printf '%s' "$ce" | jq -r --argjson x "$fx" '($x | map(.issue | numbers)) as $l | ($x | map(.ids // [] | .[])) as $k | select(.step == "landed" and ((.issue | IN($l[])) or (.card | IN($k[])))) | .sha // ""')
   fi
+  # The mark and the start in one hold of the machine's lock, and neither while a restart of the machine's Conveyor
+  # waits (restarting(), lib/pick.sh): machine-restart's go (restartgo(), lib/machine.sh) reads each project's release
+  # lock and restarts the service under that same lock, so a run is seen there or starts only after the restart, and
+  # the restart never ends the loop between the mark and the run's start (a mark with no run, which nothing starts
+  # again). `relfixes record` starts no run, and with no host file there is no machine's Conveyor to restart.
+  if [ -n "$rec" ] || nohost; then relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec"
+  else mlocked relfixgo "$f" "$r" "$s" "$v" "$fx" "$own" "$busy" "$rec"; fi
+}
+relfixgo() { # <record file> <record> <since> <version> <fixes> <fixesOwn> <busy> <record mode>
+  local f=$1 r=$2 s=$3 v=$4 fx=$5 own=$6 busy=$7 rec=$8 lk go=''
+  if [ -z "$rec" ] && ! nohost && restarting > /dev/null; then
+    echo "conveyor: a restart of the machine's Conveyor waits: release $v's failed suite is looked at again after it" >&2; return 0
+  fi
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null || return 1
   if [ -n "$rec" ]; then flock -w 10 "$lk" || { exec {lk}>&-; return 1; }; else flock -n "$lk" || { exec {lk}>&-; return 0; }; fi
   go=$(jq -c --arg s "$s" --arg st "$(jq -r .state <<<"$r")" --argjson x "$fx" --argjson o "$own" --argjson b "$busy" --arg t "$(clock)" --arg rec "$rec" 'select(.since == $s and .state == $st and .restarted == null)
@@ -723,7 +737,8 @@ relfixes() { # [record]
   [ -z "$rec" ] || return 0
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0
   echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again" >&2
-  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run prep "$v" < /dev/null && return
+  # 4>&-: the machine's lock (mlocked(), lib/pick.sh) is not the run's to keep.
+  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run prep "$v" < /dev/null 4>&- && return
   # The release-run was refused and started nothing (the lock was held a moment, as by a `release-run stop`): the mark
   # is taken off the record it left as it was, so the next pass starts the run again and a stop can end its wait;
   # marked, the run would never start.
