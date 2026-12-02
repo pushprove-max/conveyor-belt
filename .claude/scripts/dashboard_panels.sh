@@ -102,7 +102,7 @@
 #           stopped, paused by guard, paused by daily limit, control record unreadable), reason (why it picks nothing; null when
 #           health gives none), todayUsd (the snapshot's cost.today: the paused-by-daily-limit line's spend; null when
 #           it has none), todayEstimate (how many of today's steps it prices as an estimate; null when not given), loop, commit (the Conveyor commit the running loop started on, else null), control (the control record), cap (in force), guard ({at, reading, readAt,
-#           missing}), modelSettings (the build and review models: the snapshot's, null from one without them), areaPrefix, limit
+#           missing, said}), modelSettings (the build and review models: the snapshot's, null from one without them), areaPrefix, limit
 #           ({pct, from: loop (the guard's reading) or dashboard (this machine's reading)} | null), and the columns:
 #           held, queue (pick order), skipped and waits (the issues that wait on an open issue they depend on,
 #           with waitsFor; each null, with issuesError, when GitHub did not list the issues), cards (the snapshot's

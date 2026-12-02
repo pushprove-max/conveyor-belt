@@ -59,6 +59,12 @@
   function pickState() {
     const d = S.d, c = ctl(), mode = c ? c.mode : null;
     const st = S.ctl && mode !== (d.control || {}).mode ? { run: 'running', pause: 'paused', stop: 'stopped' }[mode] : d.state;
+    // The guard's hold in the engine's one line, health's guard.said (guardhold(), lib/control.sh), made a sentence:
+    // it names the reading the guard must go above. It speaks of the guard it was read at (guard.at): once Rules saves
+    // another guard, until the next snapshot, and when the snapshot has none, pausedSaid's line with the guard in force.
+    const gs = st === 'paused by guard' && d.guard && typeof d.guard.said === 'string' && c && num(c.guard) !== null && c.guard === d.guard.at
+      ? d.guard.said.trim() : '';
+    if (gs) return { st, why: `${gs[0].toUpperCase()}${gs.slice(1)}${/[.!?]$/.test(gs) ? '' : '.'}` };
     return { st, why: S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null,
       { spent: d.todayUsd, estimate: d.todayEstimate, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
   }

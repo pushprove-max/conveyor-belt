@@ -212,7 +212,7 @@
     const resume = name ? `Resume ${name}` : 'Resume all projects';
     if (state === 'paused' && reason) return `Paused by Conveyor for the reason shown. Fix it, then ${resume} to pick again.`;
     if (state === 'paused') return name ? `Paused by you (Pause ${name}). ${resume} to pick again.` : `Every project paused by you (Pause all projects). ${resume} to pick again.`;
-    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you raise or turn off` : 'Raise or turn off'} "Pause at the weekly Claude limit" in Rules${num(guard) ? '' : ' to pick again'}.`;
+    if (state === 'paused by guard') return `Paused by the weekly-limit guard${num(guard) ? ` at ${guard}%` : ''}${num(day.reading) ? `: the weekly reading is ${Math.round(day.reading * 10) / 10}%` : ''}. ${num(guard) ? `Picks resume when the weekly reading falls under ${guard}%, or when you set "Pause at the weekly Claude limit" in Rules above ${num(day.reading) ? `${Math.round(day.reading * 10) / 10}%` : 'the weekly reading'}, or turn it off.` : 'Raise or turn off "Pause at the weekly Claude limit" in Rules to pick again.'}`;
     if (state === 'stopped' && name) return `Stopped by Stop now: the cards in progress went back to the queue. ${resume} to pick again.`;
     return null;
   }

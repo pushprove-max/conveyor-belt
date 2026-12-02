@@ -4,7 +4,7 @@
 // (UX19); one filter row, and a column the filter empties saying so with Clear (UX20).
 // Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, boot, deliver, next, settle, panel, expand, P, CONTROL, full, board, loopP, bcard, column, inCol, act, note, cases } from './dashboard-view.helpers.mjs';
+import { T0, iso, boot, deliver, next, settle, panel, expand, P, CONTROL, full, board, loopP, bcard, column, inCol, act, note, cases, record, rulesP } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const head = (w) => w.document.getElementById('machine-head');
@@ -46,7 +46,7 @@ test('UX10: the machine and the Board name what each pause stops; Stop now carri
   assert.equal(act(loop(w), 'stop').textContent, 'Stop now and requeue 0 cards');
 });
 
-test('UX10: paused, paused by the guard or stopped, each says in one line who did it and how to resume', () => {
+test('UX10: paused, paused by the guard or stopped, each says in one line who did it and how to resume', async () => {
   const at = (state, mode, guard = 90) => {
     const d = full(), b = d.panels.board.data, p = d.panels.machine.data.projects[0];
     Object.assign(b, { state, control: { ...CONTROL, mode, guard } });
@@ -61,12 +61,35 @@ test('UX10: paused, paused by the guard or stopped, each says in one line who di
   assert.equal(act(loop(w), 'resume').textContent, 'Resume sample', 'the button the line names');
   // Bug it catches: at 62% with the guard at 50%, the Board's line gave only the 50% and the manual ways out, not the
   // reading nor that picks resume once it falls under the guard. Projects has no reading, so it says when picks resume.
-  const g = boot(), gd = at('paused by guard', 'run', 50);
-  gd.panels.board.data.guard = { ...gd.panels.board.data.guard, at: 50, reading: 62 };
+  // Bug it catches: at 97% with the guard at 90%, the Board and Projects said any raise of the guard resumes picks, but
+  // a guard of 95% still holds them (state(), lib/control.sh). The Board shows health's guard.said (guardhold()), the
+  // engine's one line, never its own copy; Projects, with no reading, says to set the guard above the reading.
+  const g = boot(), gd = at('paused by guard', 'run', 90);
+  const gsaid = 'picks held by the usage guard: 97% of 90%; picks resume when the weekly reading falls under 90%, or the guard is set above 97% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)';
+  gd.panels.board.data.guard = { ...gd.panels.board.data.guard, at: 90, reading: 97, said: gsaid };
   deliver(g, gd);
-  const back = 'Picks resume when the weekly reading falls under 50%, or when you raise or turn off "Pause at the weekly Claude limit" in Rules.';
-  assert.equal(loop(g).querySelector('.board-paused').textContent, `Paused by the weekly-limit guard at 50%: the weekly reading is 62%. ${back}`, 'Board line at reading 62, guard 50');
-  assert.equal(project(g).querySelector('.project-paused').textContent, `Paused by the weekly-limit guard at 50%. ${back}`, 'Projects line at guard 50, no reading');
+  assert.equal(loop(g).querySelector('.board-paused').textContent, `P${gsaid.slice(1)}.`, 'Board line at reading 97, guard 90: health\'s guard.said');
+  assert.equal(project(g).querySelector('.project-paused').textContent,
+    'Paused by the weekly-limit guard at 90%. Picks resume when the weekly reading falls under 90%, or when you set "Pause at the weekly Claude limit" in Rules above the weekly reading, or turn it off.',
+    'Projects line at guard 90, no reading');
+  // The finding's proof: select 95% in Rules. Until the next snapshot, guard.said still speaks of 90%, so the Board says
+  // the guard in force with the reading it must go above; it never says the raise to 95% resumes picks.
+  on(g, 'rules');
+  g.reply = record({ guard: 95 });
+  act(rulesP(g), 'guard-95').click();
+  await settle();
+  assert.deepEqual(g.posts.splice(0).map((p) => p.body), [{ action: 'guard', args: ['95'], repo: 'sample' }], 'Rules saves 95%');
+  const held95 = 'Paused by the weekly-limit guard at 95%: the weekly reading is 97%. Picks resume when the weekly reading falls under 95%, or when you set "Pause at the weekly Claude limit" in Rules above 97%, or turn it off.';
+  assert.equal(loop(g).querySelector('.board-paused').textContent, held95, 'Board line once Rules saved 95%, the snapshot still at guard 90 and reading 97');
+  // The next snapshot: the engine still holds the picks at 95% (state()), and guard.said speaks of 95%.
+  const g95 = at('paused by guard', 'run', 95), said95 = gsaid.replace('97% of 90%', '97% of 95%').replace('under 90%', 'under 95%');
+  g95.panels.board.data.guard = { ...g95.panels.board.data.guard, at: 95, reading: 97, said: said95 };
+  next(g, g95);
+  assert.equal(loop(g).querySelector('.board-paused').textContent, `P${said95.slice(1)}.`, 'Board line at reading 97, guard 95: health\'s guard.said');
+  // A snapshot with no guard.said (an engine before it): the Board's own line.
+  g95.panels.board.data.guard = { ...g95.panels.board.data.guard, said: null };
+  next(g, g95);
+  assert.equal(loop(g).querySelector('.board-paused').textContent, held95, 'Board line at reading 97, guard 95, guard.said null');
   const s = boot();
   deliver(s, at('stopped', 'stop'));
   assert.match(loop(s).querySelector('.board-paused').textContent, /^Stopped by Stop now: the cards in progress went back to the queue\. Resume sample to pick again\.$/);
