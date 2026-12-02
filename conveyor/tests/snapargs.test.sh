@@ -36,14 +36,45 @@ t_snapargs() {
   [[ $err == *'Argument list too long'* ]] || fail "jq with the padded snapshot program as one argument failed for another reason: ${err:0:300}"
 }
 
+# The engine's shell files under <dir>, one a line, sorted: each *.sh and each file with no dot in its name whose first
+# line is a bash #! line (lanes/research-file), in every folder but tests/ and state/ (the default state folder, where
+# codecache() keeps copies of older engine versions: not the source the engine loads); no *.test.sh (a test).
+jqargs_files() { # <dir>
+  local f
+  find "$1" \( -path "$1/tests" -o -path "$1/state" \) -prune -o -type f ! -name '*.test.sh' \( -name '*.sh' -o ! -name '*.*' \) -print | LC_ALL=C sort \
+    | while IFS= read -r f; do
+      [[ $f == *.sh || $(head -n 1 "$f") =~ ^\#!(/usr/bin/env\ |/bin/)bash ]] || continue; printf '%s\n' "$f"
+    done
+}
+
 # Bug it catches (#2609): a jq call anywhere in the engine whose inline program is over 64 KiB, half the limit on one
 # argument: a long def written into a filter, or a shared def variable that grew, as the snapshot's did. The check,
 # tools/jqargs.py, reads the engine's shell files, not one run, so a call on a path no case takes is checked too. Every
-# engine file is read (the globs below) because the check is of the whole engine. Fixture fx.sh holds the shapes it
+# engine file is read (jqargs_files) because the check is of the whole engine. Fixture fx.sh holds the shapes it
 # must flag (lines 2, 4, 5 and 6) and must not (3: -f, the big value only an --arg; 8: a name of another function).
+# Bug it catches too (follow-up of #2609): the scan read only conveyor/*.sh, lib/ and commands/, so a 70 KiB def in the
+# swe_vlist() filter of bench/swe.sh (which snapshot() reaches through swe_versionsnow) or a jq call in foreman/ or
+# lanes/ passed. The real engine files must be clean (first scan); then padded copies of those three stand in for the
+# real ones in the engine's list, and each must be flagged (second scan): a file the list leaves out is not read.
+# A cached engine version under state/ is not read (eng/ fixture): its appends to a shared def would count twice.
 t_jqargs() {
-  local fx=$T/$CASE/fx.sh bad=$T/$CASE/bad.sh pad out rc
-  mkdir -p "$T/$CASE"; pad=$(printf '%*s' 70000 '' | tr ' ' x)
+  local fx=$T/$CASE/fx.sh bad=$T/$CASE/bad.sh eng=$T/$CASE/eng pad out rc f i want=() files=() real=()
+  mkdir -p "$T/$CASE"/{bench,foreman,lanes} "$eng"/{state/v1/lib,tests}; pad=$(printf '%*s' 70000 '' | tr ' ' x)
+  printf '%s\n' '#!/usr/bin/env bash' > "$eng/tool"; printf '%s\n' 'notes' > "$eng/notes"
+  touch "$eng/a.sh" "$eng/state/v1/lib/b.sh" "$eng/tests/c.sh" "$eng/d.test.sh"
+  [ "$(jqargs_files "$eng")" = "$(printf '%s\n' "$eng/a.sh" "$eng/tool")" ] \
+    || fail "jqargs_files on $eng (a.sh, tool with a bash #!, notes, state/v1/lib/b.sh, tests/c.sh, d.test.sh) listed other files than a.sh and tool: $(jqargs_files "$eng")"
+  sed "/^swe_vlist() {/,/^}/s/'split(/'def padvlist: \"$pad\"; split(/" "$SRC/bench/swe.sh" > "$T/$CASE/bench/swe.sh" \
+    && f=$(grep -n padvlist "$T/$CASE/bench/swe.sh" | cut -d: -f1) && [ -n "$f" ] || fail "the swe_vlist() filter of bench/swe.sh was not padded"
+  want+=("$T/$CASE/bench/swe.sh:$f")
+  for f in foreman/foreman.sh lanes/research-file; do
+    { cat "$SRC/$f" && printf '%s\n' "fx_pad() { jq -n 'def fxpad: \"$pad\"; 1'; }"; } > "$T/$CASE/$f" || fail "the padded copy of $f was not made"
+    want+=("$T/$CASE/$f:$(wc -l < "$T/$CASE/$f" | tr -d ' ')")
+  done
+  mapfile -t files < <(jqargs_files "$SRC"); real=("${files[@]}")
+  for i in "${!files[@]}"; do
+    case ${files[i]#"$SRC"/} in bench/swe.sh | foreman/foreman.sh | lanes/research-file) files[i]=$T/$CASE/${files[i]#"$SRC"/} ;; esac
+  done
   printf '%s\n' "FXBIG='def fxbig: \"$pad\";'" \
     'fx_inline() { jq -n "$FXBIG"'"' 1'; }" \
     'fx_file() { jq -n --arg v "$FXBIG" -f "$1"; }' \
@@ -52,11 +83,14 @@ t_jqargs() {
     "fx_lit() { jq -n 'def fxlit: \"$pad\"; 1'; }" \
     'fx_scope() { local q; q=$FXBIG; }' \
     'fx_small() { jq -n "$q"; }' > "$fx" || fail "the fixture was not made"
-  out=$(python3 "$SRC/tools/jqargs.py" "$SRC"/*.sh "$SRC"/lib/*.sh "$SRC"/commands/*.sh "$fx" 2>&1); rc=$?
+  out=$(python3 "$SRC/tools/jqargs.py" "${real[@]}" "$fx" 2>&1); rc=$?
   [ "$rc" = 1 ] || fail "jqargs.py on the engine and $fx exited $rc, not 1: ${out:0:600}"
   [ "$(cut -d: -f1,2 <<<"$out")" = "$(printf '%s\n' "$fx:2" "$fx:4" "$fx:5" "$fx:6")" ] \
     || fail "jqargs.py on the engine and $fx flagged other lines than fx.sh 2, 4, 5 and 6 (an engine line here is a jq program over 64 KiB as an argument): ${out:0:900}"
   [[ $out == *"$fx:2: the jq program here is 70016 bytes as one argument, over 65536"* ]] || fail "jqargs.py measured fx.sh line 2 wrong: ${out:0:300}"
+  out=$(python3 "$SRC/tools/jqargs.py" "${files[@]}" 2>&1); rc=$?
+  [ "$rc" = 1 ] && [ "$(cut -d: -f1,2 <<<"$out")" = "$(printf '%s\n' "${want[@]}")" ] \
+    || fail "jqargs.py on the engine with padded copies (${want[*]}) gave exit $rc and flagged other lines than those (a padded one missing is a file the list leaves out): ${out:0:900}"
   # A file it cannot follow is refused with its line, never read as it guesses.
   printf '%s\n' 'ok=1' "jq -n 'def x: 1;" > "$bad"
   out=$(python3 "$SRC/tools/jqargs.py" "$bad" 2>&1); rc=$?
