@@ -64,7 +64,8 @@
 - Before it picks issues, the loop asks the builder's cheapest model whether an issue and a card on the belt change
   the same part of the same file. One check per turn covers every free slot: it asks about the queued issues that the
   free slots can take, in queue order, against the cards on the belt and against the issues before them in that list.
-  After the turn starts a card with no GitHub issue, the check runs again only when the next card to start is an issue.
+  After the turn starts a card with no GitHub issue, or the last issue that the check looked at, the turn continues
+  with the free slots. The check runs again only when the next card to start is an issue.
   If an issue and card or issue #N do, it adds `Depends on: #N` to the issue, with a comment. The issue then waits on
   #N. If you released the issue, the line does not take your yes away. If you release a new text of the issue while
   the check runs, your yes stays on that text with the line added. Until its next turn, the loop then starts only an

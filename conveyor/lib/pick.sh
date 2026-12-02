@@ -612,7 +612,7 @@ drypick() { # <open issues file> <state folder>
 # fresh (apifresh(), as turnask() does), reads the records the card started with (stdbkeeps), stops when a wake came since the turn's issue read (ISSUESWOKE), then runs every check
 # the first one ran (turnpick(): the lanes, the machine's room, the control record under the records' lock) but the
 # same-file check: that runs once a turn (OVLTURN), on the first pick below the cap, and judges the issues of every free
-# slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again, but only when no other such card comes first: OVLTURN again, turnpick()). The turn's own control
+# slot in one model call (overlap()); the picks after it start those it judged, OVLN at most (after one that starts a card with no GitHub issue, which takes a lane, the next runs the check again, but only when no other such card comes first: OVLTURN again, turnpick(); so does the start of the last issue it judged). The turn's own control
 # record (ctl) is kept: the guard's reading (pct) was taken for it. The picks share one plan (PICKTURN, pick(), lib/pickplan.sh), but in a turn that began while a release run was under way (relunder()), where each plans its own and the check runs again after each card with no GitHub issue.
 # Its status is 0 when it started a card, 1 when it started none, and 2 when a pick found the loop's code stale (no more picks this turn; the next one picks on while the loop may pick on its stale code, and restarts once its restart is due: due and new, turnopen() and turncount(), lib/run.sh).
 # No pick after the first is made once a wake came after the turn's issue read began (nudged, run()'s URG trap: a count of wakes, not ISSUESWOKE, the count as the read began), whatever the age of that read; checked just before each pick, after stdbkeeps; run() starts the next turn at once, which reads the issues again
@@ -643,7 +643,7 @@ turnpicks() {
 # `Depends on: #N` (depends(), the Board's "Depends on…", which refuses a cycle) and a one-line comment naming the file
 # and #N; the open issues the pick reads then hold that line, so it takes the next issue, and this one waits on #N as
 # any dependency does. OVLN is the count of judged issues with no dependency added: the turn starts no more issues than
-# that (turnpick(); a card with no GitHub issue it starts does not count, and the next pick judges again). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
+# that on this judgement (turnpick(); a card with no GitHub issue it starts does not count, and the next pick judges again, as it does once that many have started: an issue then next is judged before it starts). A call that fails, times out or answers anything else, or a dependency that cannot be written, leaves
 # the issues to be picked as they are (OVLN empty: no count). An issue is judged once against the same cards on the
 # belt (OVL_SEEN), so a pick the machine holds back is not asked again at every turn; one that got a dependency is
 # never judged again by this loop, so the owner's × on the Board is not undone. That line is the engine's own edit: an

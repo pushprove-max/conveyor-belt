@@ -222,14 +222,16 @@ t_turnfollowupcap() {
     || fail "one turn with room for 1, a ready follow-up and #2 queued started other than the follow-up alone: started $(started); $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: a turn that started more issues than the same-file check judged (OVLN) started one never judged
-# beside the others. Room for 2 (cap 3) judges #2 and #3; the cap is raised to 6 after each start, so only the count
-# of judged issues ends the turn: #4 does not start.
+# beside the others; and (issue 2564) a turn ended once its judged issues had started, with slots free. Room for 1
+# (cap 2) judges #2 alone; the cap is raised to 3 after each start, so a slot is free after #2: the turn asks the
+# model about #3 (the stub notes each issue it is asked about, beside the starts) before it starts it.
 t_turnjudgedcount() {
-  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh' 'Change d() in d.sh')" 3
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh' 'Change c() in c.sh')" 2
+  export CONVEYOR_OVERLAP_CMD='p=$(cat); sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" <<<"$p" | grep -oE "^#[0-9]+" | sed "s/^/judged /" >> "$STUB/../started"; echo NONE'
   turnrun 'eval "$(declare -f turnpick | sed "1s/^turnpick /realturnpick /")"
-    turnpick() { local r; realturnpick; r=$?; jq -c ".cap = 6" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"; return $r; }'
-  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "2 3 " ] \
-    || fail "one turn that judged #2 and #3 (room for 2, cap raised to 6 after each start) started other than #2 and #3: started $(started); $(cat "$T/$CASE/run.out")"
+    turnpick() { local r; realturnpick; r=$?; jq -c ".cap = 3" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json"; return $r; }'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "judged #2 2 judged #3 3 " ] \
+    || fail "one turn that judged #2 alone (room for 1, cap raised to 3 after each start) did not ask the model about #2, start it, ask about #3, then start #3: started $(started); $(cat "$T/$CASE/run.out")"
 }
 # Bug (issue 2031, review): the follow-up a turn started took a lane, so the next pick's free lane started an issue the
 # same-file check never judged. Lanes [issue], [followup, test], [followup, test], [issue] at cap 4, #1 on Card 1, a
@@ -364,6 +366,32 @@ t_turnnoissuecheck() {
   turnrun "$turncount"
   grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 0 0 check 2 " ] \
     || fail "one turn with room for 3, 2 ready cards with no GitHub issue and #2 queued did not check, start both cards, check, then start #2: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches (issue 2564): once the last issue the same-file check judged had started (OVLN 0), the turn picked
+# nothing more, so cards with no GitHub issue waited a turn with slots free. Cap 4 (room for 3), #1 in flight, #2 first
+# in the control record's order, 2 ready cards with no GitHub issue after it: one turn checks, starts #2, then both.
+t_turnissuefirst() {
+  issuefirst
+  turnrun "$turncount"
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 2 0 0 " ] \
+    || fail "one turn with room for 3, #2 first in the order and 2 ready cards with no GitHub issue did not check, start #2, then both cards: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches (issue 2564): the same stop in a turn with no shared plan (a release run under way, the release lock
+# held: each pick plans its own and judges again after each start). The belt of t_turnissuefirst: the turn checks,
+# starts #2, then checks before each card with no GitHub issue (no issue queued, so nothing to judge) and starts both.
+t_turnissuefirstrel() {
+  issuefirst
+  turnrun "$turncount"'
+    mkdir -p "$CARDS/release" && exec 7>>"$CARDS/release/lock" && flock 7 || exit 1'
+  grep -qx 'status 0' "$T/$CASE/run.out" && [ "$(started)" = "check 2 check 0 check 0 " ] \
+    || fail "a release-run turn with room for 3, #2 first in the order and 2 ready cards with no GitHub issue did not start #2, then both cards, each after a check: started $(started); $(cat "$T/$CASE/run.out")"
+}
+# issuefirst: the belt of the issue-first cases. Cap 4 (room for 3), #1 in flight, #2 first in the control record's
+# order, 2 ready cards with no GitHub issue after it, and the same-file check stub of turnsetup (NONE).
+issuefirst() {
+  turnsetup "$(turnissues 'Change a() in a.sh' 'Change b() in b.sh')" 4
+  turnnoissue 2
+  jq -c '.order = [2]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"
 }
 # Bug it catches: a turn that began while a release run was under way (the release lock held) shared one plan and
 # skipped the same-file check after a card with no GitHub issue, against the release turn's own rules. The setup of
