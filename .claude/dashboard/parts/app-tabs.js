@@ -19,6 +19,19 @@
       return t === 'control' ? 'overview' : TABS.some((x) => x[0] === t) ? t : null;
     } catch { return null; }
   };
+  // An address ending #<anchor> names the panel whose module declares that anchor (its anchor: Release's
+  // release-notes, which the /units link ends with). At start (start(), after readLayout()) that panel's tab is the one
+  // in view and the panel is expanded, though it starts collapsed; one the owner hid stays hidden. Gives back the
+  // panel's tab, or null when no module declares the address's anchor.
+  function anchored() {
+    let a = '';
+    try { a = decodeURIComponent(window.location.hash.slice(1)); } catch { return null; }
+    const mod = a ? Array.from(modules.values()).find((m) => m.anchor === a) : null;
+    if (!mod) return null;
+    const l = app.layouts[mod.tab];
+    if (l) l.collapsed = l.collapsed.filter((id) => id !== mod.id);
+    return mod.tab;
+  }
   function address(t, push) {
     try {
       const u = new URL(window.location.href);
@@ -483,7 +496,7 @@
     return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
-      setProjectSort, closeTip, tabFromAddress, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,
+      setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, waiting, keepAsked, lacks, feedAsk, refollow,
       get histVer() { return histVer; } };
   });
 })();

@@ -74,7 +74,7 @@
     lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack, pageOf,
     panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh, refusal,
     restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab, shownAgain, since,
-    skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
+    skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle, took, tool, track,
     trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchPanel, watchView, when, widthsOf, wireTips;
 
   const now = () => Date.now();
@@ -599,8 +599,8 @@
   // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded
   // (true: a report panel that starts collapsed to its heading on a phone, until the owner opens it: defaults()), and
-  // closed (true: it starts collapsed to its heading at every width: defaults()), and order (its place in its tab's
-  // default order, a number; a panel with none follows those with one, in the list's order: start()), and
+  // closed (true: it starts collapsed to its heading at every width: defaults()), and anchor (an address ending #<anchor> opens
+  // it at start: anchored()), and order (its place in its tab's default order, a number; a panel with none follows those with one, in the list's order: start()), and
   // older(live, history) (its live part with the older entries of the history laid in: withOlder())}, and part (the id
   // of the panel on the list whose part it is drawn from: one file's part shown as more than one panel, such as the
   // Rules tab's; default its own id), and widths (the sizes it can take, its size among them; default every size:
@@ -696,7 +696,7 @@
     sendKeptTime();
     let kept = null;
     try { kept = window.localStorage.getItem(TAB_KEY); } catch (e) { kept = null; }
-    tab = tabFromAddress() || (TABS.some((x) => x[0] === kept) ? kept : 'overview');
+    tab = anchored() || tabFromAddress() || (TABS.some((x) => x[0] === kept) ? kept : 'overview');
     address(tab, false);
     grid.replaceChildren();
     grid.classList.add('fresh');
@@ -767,7 +767,7 @@
       keptScope, lay, lengthDrag, lengthOk, list, loopEnd, machineWord, machineState, modelName, move, output, overlay, pack,
       pageOf, panelFaults, panelHref, param, params, partOf, pickRepo, project, projectSort, readLayout, refresh,
       refusal, restart, restartHere, retryText, reviewChip, rowsAbove, save, say, setLength, setTab,
-      shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, tabOf, tag, testProgress, tick, tip, toggle,
+      shownAgain, since, skeleton, stateBlock, survived, tabFromAddress, anchored, tabOf, tag, testProgress, tick, tip, toggle,
       took, tool, track, trackDetail, trackShell, filedOf, unread, verdictSaid, wantOf, watchMotion, watchView, when, widthsOf,
       watchPanel, wireTips } = app);
     binds.forEach((f) => f());

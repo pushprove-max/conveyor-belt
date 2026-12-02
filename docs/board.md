@@ -1240,6 +1240,12 @@ one narrow column. It shows one card for each project that releases with
 Conveyor: a project whose `main` has a `docs/releases/` folder. Other projects do not show. When no project releases
 with Conveyor, the panel says "No project releases with Conveyor."
 
+An address that ends with `#release-notes` opens the Release panel, though the panel starts collapsed. The release
+notes link in `/units` has this address. With `?notes=<version>` in the address, the version field of the project that
+`?notesOf=` names shows that version, while its notes draft is in the state folder. With no `?notesOf=`, each project
+with that draft shows it. The other projects show their next version. The page then goes to the notes of that version:
+of the project that `?notesOf=` names, or of the first project that shows that version.
+
 The top row of a card shows the project, its newest release tag (or "No release yet"), the number of changes since that
 tag, and one status. The status is the first of these that applies: Suite failed or Suite passed while the run makes
 the coverage map, Suite running, Drafting notes, Suite failed, Main moved since the suite, Notes card under way,

@@ -4,7 +4,7 @@
 // text back (POST release-notes), Cancel drops the edit, and the style check's findings show under the box without
 // stopping the Save. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, full, panel, act, settle, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, full, panel, act, settle, cases, cssAt, STORE } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const page = () => boot({ list: ['release'], open: ['release'] });
@@ -108,6 +108,58 @@ test('a version typed in the field keeps the #release-notes address on the notes
   await settle(); await settle();
   assert.ok(notesOf(w), 'the notes of the version typed still carry the id release-notes');
   assert.equal(panel(w, 'release').querySelectorAll('#release-notes').length, 1, 'one part has the id');
+});
+
+// The /units link: ?notesOf=<project>&notes=<version>#release-notes. Two projects, plugin then other, next 1.1.0 and
+// its draft each, and the draft 1.2.0 in the projects `has` names; the page boots on the link's address with Release
+// collapsed by default (at the length `rows` when given), and each scroll is kept as the node scrolled to, with
+// whether the panel was cut to its length then (jsdom has no scrollIntoView). The frames run once the data is drawn.
+function linkData(has) {
+  const d = data(true), rec = d.panels.release.data.records[0];
+  const drafted = (repo) => ({ ...rec.release, drafts: has.includes(repo) ? ['1.1.0', '1.2.0'] : ['1.1.0'] });
+  d.panels.release.data.records = ['plugin', 'other'].map((repo) => ({ ...rec, repo, release: drafted(repo) }));
+  return d;
+}
+async function linkOpened(query, d, rows) {
+  const store = rows ? { [STORE]: JSON.stringify({ tabs: { overview: { lengths: { release: rows } } } }) } : {};
+  const w = boot({ list: ['release'], query, store });
+  w.scrolled = [];
+  w.Element.prototype.scrollIntoView = function () { w.scrolled.push({ node: this, cut: panel(w, 'release').querySelector('.panel-body').classList.contains('scrolls') }); };
+  w.notesBody = () => ({ source: 'draft', text: DRAFT });
+  deliver(w, d);
+  await settle(); await settle();
+  while (w.frames.length) w.frames.shift()();
+  return w;
+}
+const fieldOf = (w, repo) => panel(w, 'release').querySelector(`[data-project="${repo}"] [data-field="version"]`).value;
+
+// Bug this guards: the /units link opened the Board with Release collapsed (closed by default) and the next version in
+// the field, so the owner saw neither the draft it named nor its notes, and the page did not go to them. And (E1) the
+// one scroll ran as the panel was drawn, before arrange() cut it to its length: with Release at one row, the notes of
+// the second project were left below the cut.
+test('the /units link opens the collapsed Release panel at the named project\'s draft and scrolls to its notes once', async () => {
+  const w = await linkOpened('?notesOf=other&notes=1.2.0#release-notes', linkData(['plugin', 'other']), 1);
+  const p = panel(w, 'release');
+  assert.equal(p.dataset.collapsed, 'false', 'the panel that declares the anchor release-notes is open at start');
+  assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other')], ['1.1.0', '1.2.0'], 'the named project shows the draft; the other keeps its next version, though it has that draft too');
+  const notes = notesOf(w);
+  assert.ok(notes && notes.closest('[data-project="other"]'), 'the id release-notes is on the named project\'s notes');
+  assert.equal(p.querySelectorAll('#release-notes').length, 1, 'one part has the id');
+  assert.deepEqual(w.scrolled, [{ node: notes, cut: true }], 'the page scrolls to those notes once they are drawn and the panel is cut to its one row');
+  next(w, linkData(['plugin', 'other']));
+  await settle(); await settle();
+  while (w.frames.length) w.frames.shift()();
+  assert.equal(w.scrolled.length, 1, 'a later draw does not scroll the page again');
+  assert.equal(fieldOf(w, 'other'), '1.2.0', 'a later draw keeps the version the link put in');
+});
+
+// Bug this guards: with no ?notesOf=, the link's version must go to each project whose draft it is, and never to a
+// project with no such draft in the state folder (a stale link), which keeps its next version. And (E2) the id went to
+// the first project's notes, of its own next version, not to the notes of the draft the link names.
+test('with no ?notesOf=, the link\'s version goes to each project that has its draft, and the id to its notes', async () => {
+  const w = await linkOpened('?notes=1.2.0#release-notes', linkData(['other']));
+  assert.deepEqual([fieldOf(w, 'plugin'), fieldOf(w, 'other')], ['1.1.0', '1.2.0']);
+  assert.ok(notesOf(w).closest('[data-project="other"]'), 'the id is on the notes of the draft 1.2.0, not on plugin\'s notes of 1.1.0');
 });
 
 // Bug this guards: a Save the server refuses must keep the owner's text in the open box and say why.
