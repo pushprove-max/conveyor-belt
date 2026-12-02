@@ -646,19 +646,17 @@ turnask() {
   RUNNING=$inuse; slotturn "$inuse" "$([ "$asking" = 1 ] && [ "$now" = running ] && echo 1)"
   # A blocked card whose issue was closed leaves the blocked lists (shut), and the issue leaves the open list this
   # turn's pick reads. Closed is decided from the issue's own state on GitHub, never from its absence in the open
-  # list (a filter or --only narrows that): each blocked card's issue is asked at every turn until it is seen
-  # closed, so it leaves within one turn of closing; a closed answer is kept (shuts) until its card is shut. No
-  # answer is no answer: nothing moves. The shut card ends closed in the card records, so pick does not take its
-  # issue from an open list asked before it closed; once it is opened again, a later turn gives it back (reopened(),
-  # below). The issue leaves ISSUES too, so the sample does not count it queued.
-  while read -r n; do
-    [ "${n:-0}" != 0 ] && [ -z "${shuts[$n]:-}" ] || continue
-    t=$(timeout 20 gh issue view "$n" --json closed 2>/dev/null | jq -r '.closed' 2>/dev/null) || t=''
-    [ "$t" != true ] || shuts[$n]=1
-  done < <(jq -rs 'map(select(.step != "push")) | group_by(.card)[]
+  # list (a filter or --only narrows that): each blocked card's issue that is not in the open list read this turn is
+  # asked at every turn until it is seen closed, all in one GraphQL question (closedissues(), lib/partwait.sh), so it
+  # leaves within one turn of closing; a closed answer is kept (shuts) until its card is shut. No answer is no answer:
+  # nothing moves. The shut card ends closed in the card records, so pick does not take its issue from an open list
+  # asked before it closed; once it is opened again, a later turn gives it back (reopened(), below). The issue leaves
+  # ISSUES too, so the sample does not count it queued.
+  t=$(jq -rs 'map(select(.step != "push")) | group_by(.card)[]
     | select((map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
         | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked"))))] | last | .step) == "blocked")
     | .[0].issue' < <(turncards) 2>/dev/null | sort -un)
+  for n in $(closedissues "$(for p in $t; do [ -n "${shuts[$p]:-}" ] || echo "$p"; done)" "$([ "$asking" != 1 ] || [ "$now" != running ] || printf '%s' "$issues")"); do shuts[$n]=1; done
   if [ ${#shuts[@]} != 0 ]; then
     t=$(printf '%s\n' "${!shuts[@]}" | jq -cs .)
     [ -z "$issues" ] || issues=$(jq -c --argjson s "$t" 'map(select(.number | IN($s[]) | not))' <<<"$issues")

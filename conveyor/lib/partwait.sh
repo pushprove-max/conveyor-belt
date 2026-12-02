@@ -108,6 +108,26 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
           (if ($s[$k] | type) == "string" then .pdeps = $s[$k] else .punread = true end) else . end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
 }
+# One GraphQL question of this repository's issues, `i<n>: issue(number: <n>) { <fields> }` each: GitHub's answer as
+# gh prints it, {"data": {"repository": {"i<n>": {...}}}}, an issue it cannot give null with an error beside; nothing
+# when the question failed. Its callers batch 100 issues a question.
+issuesask() { # <the issue fields of one question>
+  timeout 30 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$1 } }" 2>/dev/null
+}
+# The issues of the blocked cards that GitHub says are closed (turnask(), lib/run.sh), one a line. An issue in the open
+# list read this turn is open and is not asked again; the others are asked in one GraphQL question for each 100 of
+# them, not one `gh issue view` each, as parentbodies() below. Only an answer of closed: true counts: an issue the
+# answer lacks (deleted, a pull request) or a question that failed is no answer, so it is not printed.
+closedissues() { # <the issue numbers, one a line> <the open issues read this turn, a json list, or '' when none was read>
+  local n i=0 q; local -a asks=()
+  for n in $(jq -Rrn --slurpfile o <(printf '%s' "${2:-[]}") '($o[0] // [] | map(.number)) as $o | inputs | tonumber? | select(. >= 1 and (IN($o[]) | not))' <<<"$1"); do
+    asks[i / 100]+=" i$n: issue(number: $n) { closed }"; i=$((i + 1))
+  done
+  for q in "${asks[@]}"; do
+    issuesask "$q" | jq -r '.data.repository | objects | to_entries[] | select((.key | test("^i[1-9][0-9]*$")) and (.value | objects | .closed) == true) | .key[1:]' 2>/dev/null
+  done
+  return 0
+}
 # The parent lines tcparents() reads, as {"<parent>": "<its Depends on: lines>"}, for the parent of each review follow-up
 # not held whose card has not landed; null for a parent whose body cannot be read, or that has a `Depends on:` line
 # that is not a list of #N (baddeps, DEPS in lib/prompts.sh, as the issue pick refuses it), each said on stderr naming
@@ -117,7 +137,7 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
 parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of one question>
   local a
-  a=$(timeout 30 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$2 } }" 2>/dev/null)
+  a=$(issuesask "$2")
   jq -c --argjson s "$1" '$s + ((.data.repository // {}) | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))' <<<"${a:-null}" 2>/dev/null || printf '%s\n' "$1"
 }
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>

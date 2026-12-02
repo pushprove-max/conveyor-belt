@@ -110,23 +110,53 @@ t_startagainbig() {
 
 # t_shut calls shut() and reopened() with the issues it names; this case runs the loop, as only a turn shows run()
 # (lib/run.sh) asking GitHub for each blocked card's issue and taking the closed ones out of the open list it read.
-# Bugs: the stale open list still shows the closed #7, and the turn picks it again or leaves it in the sample's list
-# (issues.json); #8, open but left out of the list, is taken for closed and shut; once #7 is opened again, its new
-# card does not start from the kept patch.
+# Bugs: the closed #7 is not shut, and the turn picks it again or leaves it in the sample's list (issues.json); #8,
+# open but left out of the list, is taken for closed and shut; once #7 is opened again, its new card does not start
+# from the kept patch.
 t_shutturn() {
   local c7=c0-7 c8=c0-8
-  setup "[$(issue 7 2026-01-01)]"; shutrec 7 8; cp "$STUB/issues.json" "$STUB/closed-issues.json"
+  setup '[]'; shutrec 7 8; echo "[$(issue 7 2026-01-01)]" > "$STUB/closed-issues.json"
+  # loop: only a whole turn shows run() asking GitHub for the blocked cards' issues and taking the closed ones out.
   loop run 1 >/dev/null 2>&1
-  [ "$(sort -n "$STUB/closed-viewed" 2>&1 | tr '\n' ' ')" = '7 8 ' ] || fail "the turn did not ask GitHub for each blocked card's issue: $(cat "$STUB/closed-viewed" 2>&1)"
+  [ "$(cat "$STUB/closed-batch" 2>&1)" = '7 8' ] && [ ! -e "$STUB/closed-viewed" ] \
+    || fail "the turn did not ask GitHub for each blocked card's issue in one question: $(cat "$STUB/closed-batch" "$STUB/closed-viewed" 2>&1)"
   [ "$(st "select(.card == \"$c7\") | .step" | tail -n 1)" = closed ] && [ "$(st 'select(.issue == 7) | .card' | sort -u)" = "$c7" ] \
     || fail "the turn did not shut #7's card, or picked the closed #7 again: $(st 'select(.issue == 7) | "\(.card) \(.step)"' | tr '\n' ,)"
   [ "$(jq -c 'map(.number)' "$ST/issues.json")" = '[]' ] || fail "the sample's open list still counts the closed #7: $(cat "$ST/issues.json")"
   [ "$(st "select(.card == \"$c8\") | .step" | tr '\n' ' ')" = 'picked blocked ' ] || fail "#8, open but not in the open list, was shut: $(grep "$c8" "$ST/cards.jsonl")"
-  echo '[]' > "$STUB/closed-issues.json"; echo 'cat a.txt > "$STUB/resumed"; exit 1' > "$STUB/build"
+  echo '[]' > "$STUB/closed-issues.json"; echo "[$(issue 7 2026-01-01)]" > "$STUB/issues.json"; echo 'cat a.txt > "$STUB/resumed"; exit 1' > "$STUB/build"
+  # loop: only a whole turn shows reopened() giving #7 back and the pick starting it from the kept patch.
   loop run 1 >/dev/null 2>&1
   grep -q "\"card\":\"$c7\"" "$ST/retried.jsonl" && ! grep -q "\"card\":\"$c7\"" "$ST/cards.jsonl" || fail "the turn did not give back the reopened #7"
   [ -n "$(st "select(.issue == 7 and .step == \"worktree\" and (.reason | contains(\"kept patch of card $c7\"))) | .card")" ] \
     && [ "$(cat "$STUB/resumed" 2>&1)" = $'one\ntwo' ] || fail "#7, reopened, did not start from its kept patch: $(st 'select(.issue == 7) | "\(.step) \(.reason)"'; cat "$STUB/resumed" 2>&1)"
+}
+
+# Bug (each blocked card's issue asked with its own `gh issue view` at every turn, which spent the account's hourly
+# GraphQL limit): turnask() with 5 blocked cards, #11 to #13 in the open list it read, asks GitHub once, for #14 and
+# #15 alone. #14 closed is shut; #15, open, and the listed three stay blocked.
+t_shutturnbatch() {
+  local n
+  setup "$(jq -cs . <(issue 11 2026-01-01) <(issue 12 2026-01-02) <(issue 13 2026-01-03))"; shutrec 11 12 13 14 15
+  echo "[$(issue 14 2026-01-04)]" > "$STUB/closed-issues.json"
+  fx_in 'cd "$R" || exit 8; declare -A shuts=() mine=() took=(); cap=1 building=0 now=running inuse=0 running=0 sampled=$SECONDS old= nopack= nocli= mhold= bhold= guard= waits= issues= ctl=
+    left=1 pct= serve= pusher= started=0; turnask; echo "asking: $asking"'
+  grep -qx 'asking: 1' "$T/$CASE/run.out" || fail "the turn did not read the open list, so it shows nothing of the list's issues: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/closed-batch" 2>&1)" = '14 15' ] && [ ! -e "$STUB/closed-viewed" ] \
+    || fail "turnask() with #11 to #13 in the open list did not ask GitHub once for #14 and #15 alone: $(cat "$STUB/closed-batch" "$STUB/closed-viewed" 2>&1)"
+  [ "$(st 'select(.card == "c0-14") | .step' | tail -n 1)" = closed ] || fail "#14, closed on GitHub, was not shut: $(grep c0-14 "$ST/cards.jsonl")"
+  for n in 11 12 13 15; do [ "$(st "select(.card == \"c0-$n\") | .step" | tail -n 1)" = blocked ] || fail "#$n, open, was shut: $(grep "c0-$n" "$ST/cards.jsonl")"; done
+}
+# closedissues() on odd input. Bugs: 101 issues went in one question (GitHub's limit is 100 nodes); a question that
+# failed, or an issue GitHub cannot give (deleted), counted as closed; an issue 0, a non-number or a number in the
+# open list was asked.
+t_closedissues() {
+  setup '[]'; jq -cn '[range(1; 103) | {number: .}]' > "$STUB/closed-issues.json"; echo 5 > "$STUB/deleted"
+  fx_in 'closedissues "$(seq 1 102; printf "0\nnull\n\n")" "[{\"number\": 3}]" | tr "\n" " "; echo; : > "$STUB/closed-fail"; closedissues 7 ""; echo "rc $?"'
+  [ "$(awk '{print NF}' "$STUB/closed-batch" | tr '\n' ' ')" = '100 1 1 ' ] && [ "$(head -n 1 "$STUB/closed-batch" | cut -d' ' -f1-4)" = '1 2 4 5' ] \
+    || fail "closedissues() of 102 numbers, #3 in the open list, did not ask 100 then 1, nor leave #3 out: $(cut -c1-80 "$STUB/closed-batch")"
+  [ "$(cat "$T/$CASE/run.out")" = "$(seq 1 102 | grep -vx '[35]' | tr '\n' ' ')"$'\nrc 0' ] \
+    || fail "closedissues() printed other than the closed issues GitHub answered, or a failed question printed one: $(cut -c1-300 "$T/$CASE/run.out")"
 }
 
 # The Board's Close shuts the card itself (`shut`), with no turn of the loop: a stopped loop would leave it under
