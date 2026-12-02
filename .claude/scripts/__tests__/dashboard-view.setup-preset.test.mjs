@@ -96,6 +96,27 @@ test('Setup preset: a record already at the Pack\'s setting is sent no change fo
     `Next on Landing and push (record pushCheck, landAs and prMerge null, Factory default picked) sends no push-check, land-as or pr-merge: ${JSON.stringify(sends)}`);
 });
 
+// Bug it catches: a preset that holds Lanes, the accounts and the suite machine (presets.json holds them since presets
+// keep every setting) had them sent by the setup: another machine's logins and suite machine, and lanes for another
+// project. Its Cards at once is still sent.
+test('Setup preset: Finish sends no lanes, account, review-account or suite-machine of a preset, and sends its cap', async () => {
+  const MACHINE = { id: 'machine', name: 'Machine', from: null, version: 1, set: { cap: 2, lanes: [['issue'], ['test']], laneLend: true,
+    account: 'second', reviewAccount: 'second', suiteMachine: { kind: 'ssh', target: 'box.example.com' } } };
+  const w = await setupAt({ cap: 3 }, [MACHINE], 'machine', /./);
+  const input = 'record cap 3, preset cap 2, lanes [["issue"],["test"]], laneLend, account and reviewAccount second, suiteMachine ssh';
+  const sends = [];
+  for (let i = 0; i < 12; i += 1) {
+    const last = act(box(w), 'onboard-next').textContent === 'Finish';
+    sends.push(...await click(w, 'onboard-next'));
+    if (last) break;
+  }
+  assert.ok(sends.some((p) => p.action === 'onboarded'), `the setup (${input}) reached Finish: ${JSON.stringify(sends)}`);
+  // The accounts keep their default (no args, as with None: the record holds null); none is the preset's second.
+  assert.deepEqual(sends.filter((p) => ['lanes', 'account', 'review-account', 'suite-machine'].includes(p.action)).map((p) => [p.action, p.args]),
+    [['account', []], ['review-account', []]], `the setup (${input}) sends no lanes, suite-machine or account of the preset: ${JSON.stringify(sends)}`);
+  assert.deepEqual(sends.filter((p) => p.action === 'cap').map((p) => p.args[0]), ['2'], `the setup (${input}) sends the preset's cap 2: ${JSON.stringify(sends)}`);
+});
+
 // Bug it catches: with None, the defaults of Test before a push and Send landed cards to were sent as the pack's
 // values now (push-check on, land-as main), fixed settings in place of the pack's. The record holds neither (null): a
 // record that holds one keeps it (#1968, dashboard-view.setup-asks.test.mjs).

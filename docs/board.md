@@ -663,8 +663,9 @@ selected choice or the **default: <value>** button. A rule with no default in th
 **Keep this value** button.
 **Start from a preset or a project**, at the top of the setup, lists **None: the defaults**, the other projects on
 this machine and each preset of the **Presets** panel. With no other project and no preset, it lists **None: the
-defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. Each other rule shows the
-same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
+defaults** only. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
+a preset's Lanes, Card account, Review account or Release suite runs on: they belong to this project and its build
+machine. Each other rule shows the same value as with **None: the defaults**: its default, or its value now when it has no default in the setup. When the
 preset holds only one of **Skip Test step at 1 card at once** and **Run tests in the Test step only**, and the other has a value now that the
 engine does not accept with it, the other shows the value that it accepts: **Skip Test step at 1 card at once** Off, or **Run tests in the Test
 step only** Off. Pick a project, and each step shows
@@ -689,13 +690,13 @@ The same occurs for **Test before a push**, **Send landed cards to** and **Merge
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
 The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
 row shows a chip that says so and one lane that runs every kind.
-Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. A preset
-that holds no lanes gives no lanes to copy, so with such a preset Lanes shows the lanes for the value in force. If the value copied would remove
+Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project or a preset. The setup
+copies no lanes from a preset, so with a preset Lanes shows the lanes for the value in force. If the value copied would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
 now or at the value copied from a project, so that **Next** does not cut the lanes you set. A copied value that would
 remove a lane with kinds is not copied: Cards at once stays at its value now.
 If Lanes and Cards at once are both not set, and a lane past the Cards at once shown has kinds, **Next** does not set
-them. This occurs when Cards at once shows its default, or a value from a preset that holds no lanes. That value
+them. This occurs when Cards at once shows its default, or a value from a preset. That value
 would remove that lane. The setup names the lane. Click
 **Keep this value** on Lanes, then click **Next** again. Do not change Cards at once first: its row shows that value,
 and each change there removes the lanes past the value it saves.
