@@ -4,7 +4,7 @@
 // or the live feed): nothing is collected for them. A figure that is not there is a dash, never 0.
 // A tile states the panel it opens and, unless it always shows, `drop`: when the bar is too narrow, the tile with the
 // lowest drop goes first. read(part, ctx) gives {value (a number, or null: a dash), fmt, sub (the small text after
-// the figure), tone (ok or bad), left (a figure that leaves something out: a mark, its words on hover, to a screen
+// the figure), tone (ok, warn: the small text in the warning colour, or bad), left (a figure that leaves something out: a mark, its words on hover, to a screen
 // reader and under the figure at a tap), said (words for the hover and a screen reader only), dash (why a figure that
 // was read is a dash, under it at a tap; without it a dash says it was not read)}. app.js draws the tiles,
 // counts their figures and fits them to the bar. Only Needs you has a colour (red above zero), and Needs you is never
@@ -34,7 +34,19 @@
   // project picker: the Board and the Rules show the project it picks), and the
   // sort that keeps each project's rows together. It is drawn again only when what it shows changed, so the control
   // keeps the focus; what the host answered stays until the state it changed is read.
-  const STATE = { running: ['Running', 'ok'], paused: ['Paused', 'warn'], stopped: ['Stopped', 'bad'], 'not read': ['Not read', 'warn'] };
+  // With the all-projects daily dollar limit on (the host file's dayUsd: the part's dayUsd, 0 for off), the cost
+  // names it; once it pauses the picks (the part's state LIMIT), the head has its chip, a link to the All projects
+  // panel (ALL, panels/machine.js) and the line that says what waits and until when.
+  const LIMIT = 'paused by all-projects daily limit', ALL = 'machine-all';
+  const STATE = { running: ['Running', 'ok'], paused: ['Paused', 'warn'], stopped: ['Stopped', 'bad'], 'not read': ['Not read', 'warn'],
+    [LIMIT]: ['Paused by the all-projects daily limit', 'warn'] };
+  // The line of a machine the all-projects limit paused (machinedaywhy(), conveyor/lib/records.sh). Its spend is named
+  // only when no step of today is priced as an estimate: the limit counts no estimated step (as pausedSaid() in app.js).
+  function limitSaid(d, ctx) {
+    const k = n(d.used), spent = n(d.todayUsd) !== null && d.todayEstimate === 0 ? `, ${ctx.money(d.todayUsd)},` : '';
+    const running = k === null ? 'The cards running finish.' : k === 0 ? 'No card is running.' : k === 1 ? 'The 1 card running finishes.' : `The ${k} cards running finish.`;
+    return `Paused: today's spend of every project${spent} reached 90% of the${n(d.dayUsd) > 0 ? ` ${ctx.money(d.dayUsd)}` : ''} all-projects daily limit. ${running} No project starts a new card until midnight, or until you raise or turn off the limit on the Rules tab.`;
+  }
   let sent = null;  // the machine control sent last: {text, state: the state it was sent in, to: the state the host took it to, or null}
   let folded = true;  // on a phone, the machine head is its one line (app.css) until tapped open
   function machine(el, d, ctx) {
@@ -42,7 +54,7 @@
     if (sent && sent.state !== d.state) sent = null;
     // "Build machine" only when one is set up; on one machine Conveyor runs on this one (#112).
     const where = ctx.answerer === 'the build machine' ? 'Build machine' : 'This machine';
-    const key = JSON.stringify([d.host, where, d.state, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
+    const key = JSON.stringify([d.host, where, d.state, d.cap, d.used, d.todayUsd, d.todayLeftOut, d.todayEstimate, d.dayUsd, repos, ctx.project(), ctx.sorted(), sent && sent.text]);
     if (el.dataset.key === key) return;
     const held = el.contains(el.ownerDocument.activeElement) ? el.ownerDocument.activeElement.dataset.act : null;
     el.dataset.key = key;
@@ -52,12 +64,14 @@
     const slots = h('span', 'machine-slots'), cost = h('span', 'machine-cost');
     slots.append(h('strong', null, n(d.used) === null ? '—' : n(d.cap) !== null ? `${d.used} of ${d.cap}` : String(d.used)),
       h('span', null, n(d.cap) !== null ? ' cards building now' : ' cards building now, no limit for the machine'));
-    cost.append(h('strong', null, n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0)),
-      h('span', null, n(d.todayLeftOut) > 0 ? ` today, every project (${plural(d.todayLeftOut, 'step has', 'steps have')} no price)` : ' today, every project'));
+    const limit = n(d.dayUsd) > 0 ? ctx.money(d.dayUsd) : null;
+    const said = n(d.todayLeftOut) > 0 ? ` today, every project (${plural(d.todayLeftOut, 'step has', 'steps have')} no price)` : ' today, every project';
+    cost.append(h('strong', null, n(d.todayUsd) === null ? 'not priced' : ctx.money(d.todayUsd, n(d.todayEstimate) > 0)), h('span', null, limit ? `${said}, ` : said));
+    if (limit) cost.append(h('strong', null, `of ${limit}`), h('span', null, ' all-projects limit'));
     // On a phone (app.css) the head is this one line until a tap opens the rest; wider, the line is not shown.
     const fold = h('button', 'machine-fold'), act = h('span', 'machine-fold-act');
     fold.type = 'button'; fold.dataset.act = 'machine-fold';
-    fold.append(h('span', null, [d.host || where, word, `${slots.firstChild.textContent} cards`, `${cost.firstChild.textContent} today`].join(' · ')), act);
+    fold.append(h('span', null, [d.host || where, word, `${slots.firstChild.textContent} cards`, `${cost.firstChild.textContent}${limit ? ` of ${limit}` : ''} today`].join(' · ')), act);
     const unfold = (on) => { folded = !on; el.classList.toggle('open', on); fold.setAttribute('aria-expanded', String(on)); act.textContent = on ? 'Hide' : 'Show'; };
     unfold(!folded);
     fold.addEventListener('click', () => unfold(folded));
@@ -74,7 +88,7 @@
         : [`Not changed: ${String(t).trim() || `${ctx.answerer} answered ${r.status}`}`, null, null])),
       () => [`Not changed: ${ctx.answerer} did not answer. Check it is on, then try again.`, null, null]).then(([text, undo, to]) => say(text, undo, to));
     };
-    if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped') && !(sent && sent.undo)) {
+    if ((d.state === 'paused' || d.state === 'running' || d.state === 'stopped' || d.state === LIMIT) && !(sent && sent.undo)) {
       const act = d.state === 'paused' ? 'resume' : 'pause';
       // Named by its scope, so it is not taken for one project's pause or the Board's.
       const b = h('button', 'btn', act === 'pause' ? 'Pause all projects' : 'Resume all projects');
@@ -84,8 +98,15 @@
       // What it does, printed at phone width (app.css, .phone-note), where no hover text shows.
       parts.push(b, h('span', 'phone-note', b.title));
     }
-    // Paused: who paused it and how to start it again, in one line.
-    const why = ctx.pausedSaid(d.state, null, null);
+    // Paused: who paused it and how to start it again, in one line. By the all-projects limit, a link to where it is
+    // set first: on the Board it opens that panel (a click with a key held opens it as a link, as a tile does).
+    if (d.state === LIMIT) {
+      const raise = h('a', 'machine-raise', 'Raise or turn off the limit');
+      raise.href = ctx.panelHref(ALL); raise.dataset.act = 'machine-raise';
+      raise.addEventListener('click', (e) => { if (!(e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) && ctx.goTo(ALL)) e.preventDefault(); });
+      parts.push(raise);
+    }
+    const why = d.state === LIMIT ? limitSaid(d, ctx) : ctx.pausedSaid(d.state, null, null);
     if (why) parts.push(h('span', 'machine-paused', why));
     if (repos.length > 1) {
       const pick = h('label', 'machine-filter'), sel = h('select', 'field'), all = h('option', null, 'All projects');
@@ -114,8 +135,13 @@
     // (machineState in parts/app-tabs.js): the panels see a pause the host took before the snapshot shows it.
     machine: { part: 'machine', draw: machine, set: (read) => (sent && sent.to && sent.state === read ? sent.to : null) },
     tiles: [
+      // With the all-projects daily limit on (the machine part's dayUsd), "of $<limit>" after the figure, in the warning
+      // colour once that limit paused the picks.
       { key: 'today', label: 'Cost today', panel: 'cost',
-        read: (part, ctx) => cost(part('cost') && part('cost').cards, 'todayUsd', 'todayLeftOut', 'todayEstimate', ctx) },
+        read: (part, ctx) => {
+          const r = cost(part('cost') && part('cost').cards, 'todayUsd', 'todayLeftOut', 'todayEstimate', ctx), m = part('machine');
+          return m && n(m.dayUsd) > 0 ? Object.assign(r, { sub: `of ${ctx.money(m.dayUsd)}`, tone: m.state === LIMIT ? 'warn' : null }) : r;
+        } },
       { key: 'week', label: 'Cost, 7 days', panel: 'cost', drop: 1,
         read: (part, ctx) => cost(part('cost') && part('cost').cards, 'weekUsd', 'weekLeftOut', 'weekEstimate', ctx) },
       { key: 'per', label: 'Cost per landed card', panel: 'cost', drop: 2,

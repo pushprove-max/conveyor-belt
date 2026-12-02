@@ -585,6 +585,27 @@ answer "$(jq -c '.health.loop = false' <<<"$P")" "$P_URL" 1794000000 "$C" "$C_UR
 run
 q '.panels.machine.data.state == "stopped"' "no project's loop running: the machine is stopped"
 q '.panels.belt3d.data.deck.state == "stopped"' "Belt 3D's deck: no loop running is stopped"
+# Bug it catches: a host file with no dayUsd read as a limit (null, or a number the head would show).
+q '.panels.machine.data.dayUsd == 0' "no all-projects daily limit set: the machine part's dayUsd is 0 (off)"
+# The all-projects daily dollar limit (the host file's dayUsd, as health.machine names it): the machine part carries
+# it, and while the machine runs and a project says that limit paused its picks, the machine's state says so (the
+# machine head's chip and line). Bug it catches: the head with no limit to show, or Running over a machine the limit holds.
+MD='{"cap": 10, "paused": false, "dayUsd": 800}'
+answer "$(with_machine "$MD" "$(jq -c '.health.state = "paused by all-projects daily limit"' <<<"$P")")" "$P_URL" 1794000000 "$(with_machine "$MD" "$C3")" "$C_URL" 0
+run
+q '.panels.machine.data | [.state, .dayUsd, (.projects | map(.state))] == ["paused by all-projects daily limit", 800, ["paused by all-projects daily limit", "running"]]' \
+  "a project paused by the all-projects daily limit: the machine says so and carries the limit; each project's state stays its own"
+# The live feed holds the first project's older snapshot (its limit $500, paused by it) and the second's newer one,
+# read after the limit was raised to $800 (or turned off). Bug it catches: the head pairing the old pause with the
+# limit in force, or showing the first snapshot's old limit (or Off) over one newly set.
+answer "$(with_machine '{"cap": 10, "paused": false, "dayUsd": 500}' "$(jq -c --arg t "$(ago 120)" '.health.time = $t | .health.state = "paused by all-projects daily limit"' <<<"$P")")" "$P_URL" 1794000000 \
+  "$(with_machine "$MD" "$C3")" "$C_URL" 0
+run
+q '.panels.machine.data | [.state, .dayUsd] == ["running", 800]' "snapshots of two limits: the newest one's limit, and no pause from the older one"
+answer "$(with_machine '{"cap": 10, "paused": false, "dayUsd": 500}' "$(jq -c --arg t "$(ago 120)" '.health.time = $t | .health.state = "paused by all-projects daily limit"' <<<"$P")")" "$P_URL" 1794000000 \
+  "$(with_machine '{"cap": 10, "paused": false}' "$C3")" "$C_URL" 0
+run
+q '.panels.machine.data | [.state, .dayUsd] == ["running", 0]' "the limit turned off since the older snapshot: Off, and no pause from that snapshot"
 # Metrics side by side: each project's 7 days, then the machine's. Its time to land is the median over both
 # projects' landed cards (100, 300, 500: 300), never the mean of the two medians (200, 500: 350); a blocked card
 # has none.

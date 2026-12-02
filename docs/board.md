@@ -76,6 +76,9 @@ see a thing and act on it there. Rules holds each thing that you set once.
 The head line has the tiles **Cost today**, **Cost, 7 days**, **Cost per landed card**, **Cards building**, **Waiting
 to build**, **Landed today** and **Needs you**. When the head line is too narrow for all of them, tiles drop from the
 line. **Cost today** and **Needs you** always show. The machine head shows "N of M cards building now".
+When the all-projects daily dollar limit is on ([All projects](#all-projects)), the machine head shows "$412.30
+today, every project, of $800.00 all-projects limit", and **Cost today** shows "of $800.00" after its figure. On a
+phone, the folded machine line ends "$412.30 of $800.00 today".
 The **Landed today** tile counts each card that landed today in all projects. It shows a dash when a project does not
 give its count. The card that split an issue into slices landed nothing, so no landed count or rate counts it.
 
@@ -108,6 +111,12 @@ the note under **Pause all projects** say what the button does, at each width.
     tab, or wait for midnight." When some of today's steps have an estimated price, the line shows no spend, because
     the daily limit counts only exact prices: the reason under it shows the spend that the limit counts. Cards in progress finish. Conveyor starts no new card until the next day, or until you
     raise or turn off the limit.
+    When today's spend of every project reaches 90% of the all-projects daily limit, the machine head shows the chip
+    **Paused by the all-projects daily limit**, the link **Raise or turn off the limit**, which opens
+    [All projects](#all-projects), and the line "Paused: today's spend of every project, $720.40, reached 90% of the
+    $800.00 all-projects daily limit. The 3 cards running finish. No project starts a new card until midnight, or
+    until you raise or turn off the limit on the Rules tab." **Cost today** shows its "of $800.00" in the warning
+    colour. Each project and Foreman that this limit pauses shows the same chip on its row of **Projects and Foremen**.
     When the weekly Claude reading reaches the percent of **Pause at the weekly Claude limit** (Rules tab), the state
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
@@ -249,7 +258,8 @@ the note under **Pause all projects** say what the button does, at each width.
     The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
     can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
-- **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
+- **Rules**: **All projects** first, above each view ([All projects](#all-projects)), then the panels **Presets**,
+  **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
   project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
@@ -767,6 +777,24 @@ Under the view buttons, a summary strip shows five tiles: **Active preset**, **B
 it, the cards at once, the Builder model, where landed cards go, and the weekly limit pause. Click **Active preset** to
 show the Presets view. Click another tile to show the Rules view at that group. When the panel of a view is hidden in
 **Customize**, a line under the bar says so and tells you to use **Customize** to show it again.
+
+### All projects
+
+**All projects** is the first panel of the Rules tab, full width, with the chip **This machine**. It shows above each
+view of the bar. It has three rows:
+
+- **All-projects daily dollar limit**: **Off** or **On**, a `$` field in whole dollars from 1 to 100000, and **Save**.
+  When today's spend of every project on the machine together reaches 90% of the limit, no project starts a new card.
+  Cards running finish. Picking starts again at midnight, or when you raise or turn off the limit. A bar shows today's
+  spend, with a mark at the 90% point, and a line under it: "Today $412.30 of $800.00 (52%). The pause comes at
+  $720.00." The bar shows in the warning colour when the limit paused the picks. The pause counts only the steps
+  with an exact price, so a day with estimated steps can pass the mark before it pauses. **Save** runs `conveyor.sh machine daylimit` on the build machine. A line under the bar says what the
+  build machine answered. A value that is not a whole number of dollars from 1 to 100000 is not sent.
+- **Each project's own limit**: each project, its spend today and its own daily limit (the rule `dayusd`), or Off. You
+  set a project's own limit on its Rules panel. Whichever limit is reached first pauses.
+- **Where it is kept**: the host file of the build machine (`dayUsd`). Another machine keeps its own limit.
+
+### The Rules panel
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the

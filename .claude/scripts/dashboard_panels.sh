@@ -647,8 +647,13 @@ PANELS_JQ='
    machine: (if $R == null then {error: $cerr, data: null} else
         def used: [([.snap.belt[] | select(.landed != true)] | length) - ([.] | idle), 0] | max;
         def inforce: if type == "object" then {model: (.model // null), effort: (.effort // null)} else null end;
-      {error: null, data: {host: $conv.host,
-        state: ($R | mstate),
+        # dayUsd: the host file'"'"'s limit (whole dollars, 0 when off) the newest snapshot (health.time) read: another may be older than a change
+        # of it. The head'"'"'s state is mstate, but "paused by all-projects daily limit" while it would run and a project whose snapshot read that
+        # same limit, on, says it paused its picks (machinedaywhy(), conveyor/lib/records.sh): an old pause never pairs with a limit changed since.
+        def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
+        ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
+      {error: null, data: {host: $conv.host, dayUsd: $dl,
+        state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
         cap: ($R | slots), used: ([$R[] | used] | add), todayUsd: ([$R[].snap.cost.today] | total),
         todayLeftOut: ([$R[].snap.cost.todayLeftOut | numbers] | add // 0), todayEstimate: ([$R[].snap.cost.todayEstimate | numbers] | add // 0), repos: [$R[].repo],
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,

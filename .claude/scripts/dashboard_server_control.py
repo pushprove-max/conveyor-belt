@@ -133,8 +133,7 @@ def control_ok(body):
             return n == 1 and d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 4 and int(d) <= 3650
         # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to 100000, or off.
         if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
-            d = v[0].partition('=')[2]
-            return n == 1 and (d == 'off' or (d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 6 and int(d) <= 100000))
+            return n == 1 and USD.fullmatch(v[0].partition('=')[2]) is not None
         return 1 <= n <= 10 and all(RULE.fullmatch(x) for x in v)
     if a == 'judge' and v in (['on'], ['off']):  # the review's judge, on or off
         return True
@@ -337,6 +336,7 @@ def test_files(action, args):
 RULE_GUARDS = frozenset({'perDay', 'maxOpen', 'quietDays', 'burst'})
 RULE_KEYS = frozenset({'on', 'measure', 'limit', 'runs', 'minRuns', 'days', 'minClock'})
 RULE_VALUE = re.compile(r'true|false|usual|clock|flaky|failed|[0-9]{1,6}(\.[0-9]{1,3})?')
+USD = re.compile(r'off|[1-9][0-9]{0,4}|100000')  # a dollar limit `control rules` and `machine daylimit` take: whole dollars 1 to 100000, or off
 TEST_ISSUE_BODY = 2500  # the most characters of an issue body the Tests page files: 3 bytes each still fit MAX_CONTROL_BODY
 # The most files of one Tests page action on a list of files; such a body may be TEST_FILES_MAX times MAX_CONTROL_BODY.
 TEST_FILES_MAX = 20
@@ -380,17 +380,17 @@ def test_settings_ok(v):
 
 
 def machine_ok(body):
-    """Whether the page's body is one machine action POST /machine takes: {action: pause | resume} and nothing else.
+    """Whether the page's body is one machine action POST /machine takes: {action: pause | resume} and nothing else, or {action: daylimit, usd: <whole dollars 1 to 100000 | "off">} (`conveyor.sh machine daylimit`; a usd that is a bool, a float or a text of digits is refused).
     It names no project: an action for a project goes to /control, which refuses one without its repo."""
     if not isinstance(body, dict):
         return False
-    return set(body) == {'action'} and body['action'] in ('pause', 'resume')
+    return (set(body) == {'action'} and body['action'] in ('pause', 'resume')) or (set(body) == {'action', 'usd'} and body['action'] == 'daylimit' and (body['usd'] == 'off' or type(body['usd']) is int) and USD.fullmatch(str(body['usd'])) is not None)
 
 
-def machine_script(action, main, target):
-    """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()), steered as this checkout's (board_main(): ValueError when not found) on one machine (no target)."""
+def machine_script(action, main, target, usd=None):
+    """The host's command for a checked POST /machine action: main's `conveyor.sh machine <action>` (conveyor_host()), steered as this checkout's (board_main(): ValueError when not found) on one machine (no target); daylimit with its usd after it."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
-    return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}'
+    return f'CONVEYOR_MAIN={q(main if target else board_main())} bash {q(main + "/conveyor/conveyor.sh")} machine {q(action)}{f" {q(str(usd))}" if action == "daylimit" else ""}'
 
 
 def board_main():

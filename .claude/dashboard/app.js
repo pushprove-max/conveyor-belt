@@ -600,7 +600,7 @@
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded
   // (true: a report panel that starts collapsed to its heading on a phone, until the owner opens it: defaults()), and
   // closed (true: it starts collapsed to its heading at every width: defaults()), and anchor (an address ending #<anchor> opens
-  // it at start: anchored()), and order (its place in its tab's default order, a number; a panel with none follows those with one, in the list's order: start()), and
+  // it at start: anchored()), and order (its place in its tab's default order, a number; a panel with none follows those with one, in the list's order: start(); one below 0, added since a layout was kept, goes first in it: tidy()), and
   // older(live, history) (its live part with the older entries of the history laid in: withOlder())}, and part (the id
   // of the panel on the list whose part it is drawn from: one file's part shown as more than one panel, such as the
   // Rules tab's; default its own id), and widths (the sizes it can take, its size among them; default every size:

@@ -475,6 +475,10 @@
   // typed text marks the field a draft (data-draft), so the setup waits for it (onbDrafted). A record without a limit
   // gets no row for it.
   const USD_RANGE = 'a whole number of dollars from 1 to 100000';
+  // A dollar limit typed: the whole number of dollars from 1 to 100000 it says, or null for any other text. The All
+  // projects panel (panels/machine.js) checks its limit with it too (DASH_APP.usd, below).
+  const usdWhole = (t) => { const v = String(t).trim(); return /^[1-9][0-9]{0,5}$/.test(v) && Number(v) <= 100000 ? Number(v) : null; };
+  window.DASH_APP.usd = { whole: usdWhole, range: USD_RANGE };
   const USD_OTHER = new Map();  // by '<repo>|<row key>': {text: the field's text, bad: Set refused it}
   const USD_STEPS = [5, 10, 20, 50, 100];  // the presets of the card and issue rows
   const USD_ROWS = [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],

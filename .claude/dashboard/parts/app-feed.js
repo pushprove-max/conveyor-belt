@@ -424,7 +424,7 @@
     if (!d) return;
     try {
       mod.draw(el, d, { h, chip, money, post, undoLine, pausedSaid, project: projectOnly, sorted: projectSort, setProject, setProjectSort,
-        updatedAt: () => app.updatedAt, get answerer() { return answerer(); } });
+        updatedAt: () => app.updatedAt, get answerer() { return answerer(); }, panelHref, goTo: (id) => (modules.has(id) ? (goTo(id), true) : false) });
     } catch { setHidden(el, true); }
   }
   // When the bar is too narrow for every tile, tiles go by their drop, lowest first; one with none always shows, and

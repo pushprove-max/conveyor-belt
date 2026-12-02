@@ -146,6 +146,8 @@ h1 { font-size: var(--fs-lg); font-weight: 700; letter-spacing: -0.01em; }
 .stat-gap { font-size: var(--fs-xs); color: var(--muted); white-space: nowrap; }
 .stat[data-tone="ok"] .stat-value { color: var(--ok); }
 .stat[data-tone="bad"] .stat-value { color: var(--bad); }
+/* Cost today's "of $<limit>" once the all-projects daily limit paused the picks (head.js). */
+.stat[data-tone="warn"] .stat-sub { color: var(--warn); font-weight: 650; }
 .stat[data-known="false"] .stat-value { color: var(--muted); }
 .top-meta { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-2) var(--sp-4); white-space: nowrap; }
 .top-actions { display: flex; gap: var(--sp-2); }
@@ -961,6 +963,16 @@ strong.text-pill { font-weight: 700; }
 .board-meter .meter { display: block; }
 .board-meter.over .meter-fill { background: var(--warn); }
 .board-guard { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--bad); transform: translateX(-1px); }
+/* All projects (panels/machine.js) in the Rules rows' parts: its limit's lines one under another, its bar wider than
+   the Board's, and on a phone each row's label over its control. */
+.allp-top { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); }
+.rules-ctl.allp-ctl { display: grid; justify-items: start; }  /* over .rules-ctl's flex row, which comes later */
+.allp-line, .allp-money { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.allp-money { gap: var(--sp-1); }
+.allp-usd { flex: 0 1 10ch; width: 10ch; }
+.allp-meter { width: 420px; max-width: 100%; }
+.allp-own { width: auto; margin-bottom: 0; }
+@media (max-width: 700px) { .allp .rules-row { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); } }
 .board-select { flex: 0 1 auto; min-height: 32px; }
 .board-note { margin-top: var(--sp-2); font-size: var(--fs-sm); color: var(--muted); }
 .board-note:empty { display: none; }

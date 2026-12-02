@@ -139,7 +139,7 @@ test('Presets: the Rules tab draws Presets before Rules, no old preset panel, an
   deliver(w, data());
   for (const id of ['rules-preview', 'rules-preset-edit', 'rules-preset-projects']) assert.equal(panel(w, id), null, `no panel ${id}`);
   const ids = order(w);
-  assert.ok(ids.indexOf('rules-presets') === 0 && ids.indexOf('rules') === 1, `Presets, then Rules: ${ids.join(', ')}`);
+  assert.ok(ids.indexOf('machine-all') === 0 && ids.indexOf('rules-presets') === 1 && ids.indexOf('rules') === 2, `All projects, Presets, then Rules: ${ids.join(', ')}`);
   assert.equal(rulesP(w).querySelector('.pre-bar'), null, 'no preset bar in Rules');
   assert.equal(act(rulesP(w), 'rules-set-presets'), null, 'no index item Presets');
   assert.equal(act(rulesP(w), 'preset-export-rules'), null, 'no Export these rules');
@@ -245,13 +245,13 @@ const keptOrder = (ids) => ({ [STORE]: JSON.stringify({ tabs: { rules: { order: 
 test('Presets: a layout kept by the old Board shows Presets before Rules', () => {
   const w = boot({ query: '?tab=rules&project=sample', store: keptOrder(['rules', 'rules-presets', 'rules-preview', 'rules-preset-edit', 'rules-preset-projects', 'machine', 'rules-prices']) });
   deliver(w, data());
-  assert.deepEqual(order(w), ['rules-presets', 'rules', 'machine', 'rules-prices']);
+  assert.deepEqual(order(w), ['machine-all', 'rules-presets', 'rules', 'machine', 'rules-prices']);
 });
 // The other side: a layout kept since, with Presets moved under Rules by the owner, is theirs.
 test('Presets: a layout kept since, with Presets under Rules, keeps that order', () => {
   const w = boot({ query: '?tab=rules&project=sample', store: keptOrder(['machine', 'rules', 'rules-presets', 'rules-prices']) });
   deliver(w, data());
-  assert.deepEqual(order(w), ['machine', 'rules', 'rules-presets', 'rules-prices']);
+  assert.deepEqual(order(w), ['machine-all', 'machine', 'rules', 'rules-presets', 'rules-prices']);  // All projects: newer than the layout
 });
 
 // The phone layout of a preset row and a diff box is a stylesheet rule: jsdom has no layout, so the rule is read.

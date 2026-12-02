@@ -194,6 +194,20 @@ class Control(unittest.TestCase):
                   '["pause"]', '{"action":"load","value":"20"}', '{"action":"load","value":"off"}', '{"action":"pause","value":"20"}'):
             fresh_control()
             self.assertEqual((self.mctl(b), calls(), self.f('ssh-calls')), (400, '', ''), f'machine_takes_pause_or_resume_alone: {b}')
+        # The All projects panel's Save: {action: daylimit, usd} runs `conveyor.sh machine daylimit <usd>`. Bug it
+        # catches: the limit sent to the host as another action, or with no value, so the host file never changes.
+        for u in (800, 'off'):
+            fresh_control()
+            self.assertEqual((self.mctl({'action': 'daylimit', 'usd': u}), calls()), (200, f'CONVEYOR_MAIN={HM} machine daylimit {u}'),
+                             f'machine_daylimit_reaches_its_command: usd {u!r}')
+        self.assertIn('dashboard: control machine daylimit off by max from 127.0.0.1', dh.LOG.getvalue(), 'machine_daylimit_is_logged')
+        # Bug it catches: a value the command refuses (or a shape it cannot read) sent to the host anyway: 0 and over
+        # 100000, a text of digits, a fraction, a bool, no usd, and a usd on another action.
+        for b in ('{"action":"daylimit","usd":0}', '{"action":"daylimit","usd":100001}', '{"action":"daylimit","usd":"800"}',
+                  '{"action":"daylimit","usd":1.5}', '{"action":"daylimit","usd":true}', '{"action":"daylimit"}',
+                  '{"action":"pause","usd":800}', '{"action":"daylimit","usd":800,"repo":"sample"}'):
+            fresh_control()
+            self.assertEqual((self.mctl(b), calls(), self.f('ssh-calls')), (400, '', ''), f'machine_daylimit_takes_whole_dollars_or_off: {b}')
         # A project's action with no project is refused, never taken as the machine's or as main's.
         self.refused(('{"action":"pause","args":[]}', '{"action":"hold","args":["12"]}', '{"action":"cap","args":["3"]}',
                       '{"action":"machine","args":["pause"],"repo":"sample"}'), 'project_action_needs_its_project')

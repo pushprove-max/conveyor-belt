@@ -252,7 +252,11 @@ t_dayusdmachineset() {
   mkdir -p "${H%/*}" && jq -n --arg m "$R" '{records: [{repo: "main", main: $m}]}' > "$H" || fail "the host file could not be written"
   loop machine daylimit 800 >/dev/null && [ "$(jq -c '[.dayUsd, (.records | length)]' "$H")" = '[800,1]' ] || fail "machine daylimit 800 did not keep 800 and the record: $(cat "$H")"
   loop machine daylimit off >/dev/null && [ "$(jq -c '[.dayUsd, (.records | length)]' "$H")" = '[0,1]' ] || fail "machine daylimit off did not keep 0 and the record: $(cat "$H")"
+  # The machine settings health and the Board read (mhost(), lib/pick.sh). Bug it catches: the Board's machine head
+  # and All projects panel told of a limit turned off, or not told of one that is on.
+  fx_in 'mhost'; [ "$(cat "$T/$CASE/run.out")" = '' ] || fail "with the limit off, the machine settings name it: $(cat "$T/$CASE/run.out")"
   loop machine daylimit 800 >/dev/null; before=$(cat "$H")
+  fx_in 'mhost'; [ "$(cat "$T/$CASE/run.out")" = '{"cap":null,"paused":false,"dayUsd":800}' ] || fail "with the limit at 800, the machine settings do not name it: $(cat "$T/$CASE/run.out")"
   for v in 0 100001 1.5 -5 ''; do
     out=$(loop machine daylimit "$v" 2>&1); [ $? = 2 ] && [ "$(cat "$H")" = "$before" ] || fail "machine daylimit '$v' was not refused with the host file unchanged: $out $(cat "$H")"
   done
