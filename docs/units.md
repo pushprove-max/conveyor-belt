@@ -417,8 +417,9 @@ there, the next buttons go on one more line. Dim text after the buttons, for exa
 suite, goes on the next line, indented, when it does not fit; the buttons stay. In a pane under 30 columns wide, each
 button has a line of its own.
 
-Each press sends the same command as the Board's button. The file `.claude/dashboard/actions.json` sets which actions
-take two presses, the Undo of each action and its key:
+Each press sends the same command as the Board's button. The pane does not show the buttons that a card has in On
+the belt on the Board: Skip tests, land, Skip tests, fix, Stop, keep work and Start over ([The Board](board.md)). The
+file `.claude/dashboard/actions.json` sets which actions take two presses, the Undo of each action and its key:
 
 - Stop now, Push landed, Push now, Run full test suite, Merge, Release without tests, Retry, Retry fresh, Fix,
   Close, Approve and Decline take two presses. After the first press the button reads `Press s again: stop now and requeue 3 cards`. A button

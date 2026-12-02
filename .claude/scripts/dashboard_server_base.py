@@ -195,6 +195,20 @@ REPO = re.compile(r'[A-Za-z0-9._-]+')  # a record's repo, as dashboard.sh checks
 ISSUE = re.compile(r'[1-9][0-9]{0,8}')
 REDCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0')  # a main-red fix card, which has no issue, as conveyor.sh's retry and shut take it
 CARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]{1,200}')  # any card id, as the engine makes it
+# The buttons of a card on the belt (On the belt, actions.json), each sent with its card id (BELTCARD) alone: the
+# conveyor.sh commands each runs, in order, a command only once the one before it passed. Each names the card by its
+# id, but retry: it takes the card id of a card with no GitHub issue (issue 0, the id's last part) and the issue of any
+# other (commands/retry.sh), as shut.sh reads the issue from the id.
+BELTCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+')  # a card id as conveyor.sh shut takes it
+CARD_ACTS = {'skip-tests-land': (('skip-tests', 'land'),), 'skip-tests-fix': (('skip-tests', 'fix'),), 'stop-card': (('shut',),),
+             'start-over': (('shut',), ('retry', '--fresh'))}
+
+
+def card_act_script(conv, action, card):
+    """The command of a card's button on the belt (CARD_ACTS): Start over is shut <card> && retry <card, or its issue> --fresh."""
+    issue = card.rpartition('-')[2]
+    of = {'retry': card if issue == '0' else issue}
+    return ' && '.join(' '.join([conv, c[0], shlex.quote(of.get(c[0], card)), *c[1:]]) for c in CARD_ACTS[action])
 
 
 def order_ok(a, v):
@@ -343,6 +357,7 @@ CONTROL_TIMEOUT = {'approve': 120, 'decline': 120, 'retry': 60, 'unblock': 60, '
                    'suite-machine-check': 240,  # an ssh box's check waits for its connect, then its facts; a devbox's, for its login, its list and a box leased and given back
                    'replay': 60,  # the judge replay's estimate reads every review line of the records
                    'bench': 600,  # bench diff makes one model call a flipped task; its stop waits up to 90 s (another Stop, then the run's end)
+                   'stop-card': 60, 'start-over': 120,  # shut ends the card's processes; Start over then retries it
                    'card': 360}  # Pick for me (card <issue> pick) waits up to conveyor.sh's PICK_TIMEOUT, 300 s, for the judge
 # A control waits first for the card records lock, and the loop's idle merge holds that lock while its merge runs,
 # up to gh_write()'s `timeout 60 gh` (conveyor/lib/issues.sh). Each action gets that wait on top of its own time: without

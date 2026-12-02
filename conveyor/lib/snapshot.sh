@@ -81,7 +81,9 @@
 #   of kind followup or one whose open GitHub issue has the follow-up label (as the queue's followup), else false (and
 #   when the issues could not be read). testSkipped: true when its last test line has
 #   result skipped (no test ran: the rule Skip the Test step, or Test step at Off with 1 card (teststep=solo), testskip(), lib/testrun.sh),
-#   else false; a Test run started after that line leaves it true until its own line. reviews and track are as below.
+#   else false; a Test run started after that line leaves it true until its own line. acts: the commands its
+#   buttons send that take it now (actsnap(): land, fix, shut), [] on a card that has landed, closed or blocked.
+#   reviews and track are as below.
 # reviews (of a belt card and of a landed one): its finished reviews in order: round, verdict (GO, NO-GO, or none),
 #   counts (the findings by level; null for a review recorded before they were counted), sec, fixed (a fix round
 #   followed it), and judge, what the judge (judged()) made of it: {ran: true, accepted, declined, outside (how many findings of
@@ -939,6 +941,18 @@ snapkeys() { # <since>
   esac
   SK_MAP=$m$'\n'"map $tm"$'\n'$l$'\n'${st[2]}
 }
+# The commands each open card of the records (READ: no landed, closed or blocked line) takes now, as one object by
+# card ({<card>: ["land", "fix", "shut"]}): a belt card's acts, the Board's buttons on it. Each is named only when that
+# command's own check takes the card: land and fix, skip-tests's (skipmodes(), lib/skiptests.sh); shut, shut's
+# (stuckcard() and shutends(), lib/run.sh), for both Stop, keep work and Start over (shut, then retry --fresh).
+actsnap() {
+  local c s o=''
+  while IFS= read -r c; do
+    o+=$({ skipmodes "$c"; ! read -r _ s _ < <(stuckcard "$c" any) || ! shutends "$c" "$s" > /dev/null 2>&1 || echo shut; } < /dev/null \
+      | jq -cRs --arg c "$c" '{($c): split("\n") | map(select(. != ""))}')$'\n'
+  done < <(recs 2>/dev/null | jq -rs 'group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked") | not)) | .[0].card | strings' 2>/dev/null)
+  jq -cs 'add // {}' <<<"$o"
+}
 # `<size> <mtime> <ctime> <inode> <path>` of each file, a line each, from one GNU find (a stat a file was a program a
 # file, and the test actions' records are one a file); a file that is not there, or a glob that matched none, gives none.
 snapfiles() { find -L "$@" -maxdepth 0 -printf '%s %T@ %C@ %i %p\n' 2>/dev/null || :; } # <file>...
@@ -1311,7 +1325,7 @@ snapshot() (
          tid: (try ([$e[] | select(.id | type == "string") | {key: .id, value: {card: (.card // null), all: ([.id, .card] + (.was // []) | map(strings))}}] | from_entries) catch {}),
          queued: (if (.cards | type) == "array" then $e else null end)}' "$TACARDS" 2>/dev/null; } \
       || echo '{"tac":{},"tid":{},"queued":null}') \
-    --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
+    --slurpfile acts <(actsnap) --arg shut0 "$SHUT" --arg shut1 "$OWNSHUT" --arg shut2 "$ENGSHUT" --slurpfile soff <(printf '[%s]' "$soffj") --slurpfile fl <(printf '%s' "$fl") --slurpfile ft <(printf '%s' "$ft") --slurpfile su <(printf '%s' "$su") --slurpfile rl "$d/rl" --argjson rq "$rq" --argjson rw "${rw:-null}" --argjson dr "$dr" --argjson eng "$eng" --argjson tr "$tr" --argjson np "$np" --argjson m "$models" --argjson next "$next" --slurpfile built <(printf '%s' "$built") \
     --slurpfile iss "$d/issues" --slurpfile cf "$cardfar" --slurpfile cp "$cardparents" --slurpfile ua "$d/upall" --slurpfile rb <(relbodies "$control") --arg builtl "$BUILT" --arg fu "$FOLLOWUP" --argjson ow "${PACKOWNERS:-[]}" --argjson prio "$PRIOS" --arg area "$AREA" --argjson ww "$ww" --arg pla "$pla" --arg ppm "$ppm" --arg pef "$pef" --argjson efforts "$EFFORTS" --argjson psp "$psp" --argjson pst "${pst:-null}" \
     --argjson control "$control" --argjson settings "$settings" --argjson accts "$(acctnames)" --argjson ga "$ga" --slurpfile q <(printf '%s' "$queue") --slurpfile lim "$d/limit" --slurpfile smp "$d/samples" --slurpfile pu "$d/pushes" --argjson every "$SAMPLE" --argjson priced "$pricedok" --argjson pn "$pn" --argjson cr "$cr" --argjson ts "$ts" \
     --argjson max "$MAX_REVIEWS" --argjson wait "$((CLOSE_WAIT + 300))" --arg yes "$yes" --arg lintyes "$lintyes" --arg nobenefit "$NOBENEFIT" --arg day "$day" --arg since "$since" --arg prev "$prev" \
@@ -1737,7 +1751,8 @@ snapshot() (
          parent: parent, reviews: reviews, track: track($max; $perr), metrics, doneWhen: .x.doneWhen, split: .x.split, seats: seatsof, stalls: (.x.stalls + (if .live.stalled then 1 else 0 end)),
          beyond: (if $landed then null else .x.beyond end), lane: (if $landed then null else .x.lane end), cardKind: .x.cardKind,
          followup: (.x.cardKind == "followup" or (.issue as $n | ($n | type) == "number" and $n > 0 and any(($open // [])[]; .number == $n and ((.labels // []) | map(.name) | index($fu) != null)))),
-         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped")} + umbrella + byof + times + partof(.name)],
+         testSkipped: ([.x.log[]? | select(.step == "test")] | last | .result == "skipped"),
+         acts: (if $landed then [] else $acts[0][.card] // [] end)} + umbrella + byof + times + partof(.name)],
        queue: ({next: ($next | if . == null then null else map(. + {parent: parent} + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) end), order: ($q.order | if type == "array" then map(. + umbrella + byof + (if $h.room.issue == .issue then {room: $h.room.reason} else {} end)) else null end),
          holding: ($q.holding // null | if . == null then null else map(. + umbrella + byof) end), skipped: ($q.skipped // null | if . == null then null else map(. + umbrella + byof) end),
          waiting: ($q.waiting // null | if . == null then null else map(. + {waitsOn: [.waitsFor[] | numbers | {issue: ., state: depstate(.)}]} + umbrella + byof) end),

@@ -199,6 +199,24 @@ the note under **Pause all projects** say what the button does, at each width.
     queued". The line of open issues counts the follow-up issues in its queued figure too, but no card with no
     GitHub issue. A card that is on the belt and still in the queue counts once, on the belt. The filter does not
     change these figures. With no follow-up card, the Board shows none of these chips, groups or lines.
+  - Card buttons: in **On the belt**, a card has a row of buttons under its steps. A button shows only while its
+    command can act on the card now. Each button acts on the second press. The first press
+    changes its text to say what the second press does.
+    - **Skip tests, land** shows while the test run of the card's Test step runs. It does not show while the card
+      waits for a test slot, or while it runs its tests before its first review. It stops the test run, and the card
+      lands with no more tests (`conveyor.sh skip-tests <card id> land`).
+    - **Skip tests, fix** shows when that run has a failure: a test failed, a file went past its own time limit, or
+      the run's first try failed before the run again. It stops the test run, and the card goes to a fix round with
+      the failures that the run found (`conveyor.sh skip-tests <card id> fix`).
+    - **Stop, keep work** stops the card and keeps its work (`conveyor.sh shut <card id>`). The loop does not pick
+      the card again until you retry it.
+    - **Start over** stops the card, then builds it again without its kept work (`conveyor.sh shut <card id>`, then
+      `conveyor.sh retry <issue> --fresh`, or `conveyor.sh retry <card id> --fresh` for a card with no GitHub issue).
+    - **Stop, keep work** and **Start over** do not show on a card that `shut` leaves as it is: a card in its land
+      step (unless it waits for room under the cap), or one that has begun filing its follow-ups or slices.
+
+    The build machine's answer shows under the buttons. When the build machine refuses, the answer says why, and you
+    can press the button again. On a phone, the buttons wrap onto more lines.
 - **3D View**: the belt drawn as a conveyor line, each card on the track of its step (`conveyor/README.md`, Belt 3D).
 - **Rules**: the panels **Presets**, **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**. Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each

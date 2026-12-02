@@ -341,19 +341,15 @@ unstick() { # <issue>
 }
 # `shut <issue | card id>` (#1030): each open card named, every one of the issue's or the one card, is ended as
 # endcard() ends a card stuck in flight, whatever its step and whether its process runs, outside the records' lock,
-# and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is: its change may be going onto main (but one whose landing failed and that waits for room under the cap, caphold() in
-# lib/cardland.sh, is ended: no landing of it is under way, and its follow-ups were withdrawn first; w is cap then). So is one that has begun filing issues (its last start line is of file: its follow-ups, or the
-# slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a
-# split's umbrella not held. A card that has filed them and begun its next step (a grown split's fix, growcheck()) is
-# ended as any other. Bug: shut ended a card while it filed the
-# slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
+# and blocked with OWNSHUT, its work kept; shut() then closes it. A card in its land step is left as it is (shutends()): its change may be going onto main (but one whose landing failed and that waits for room under the cap, caphold() in lib/cardland.sh, is ended: no landing of it is under way, and its follow-ups were withdrawn first; its waitFor is cap then). So is one that has begun filing issues (its last start line is of file: its follow-ups, or the slices of a split, lib/slices.sh), as halt() leaves it: ended there, it would leave some of them open on GitHub, or a split's umbrella not held.
+# A card that has filed them and begun its next step (a grown split's fix, growcheck()) is ended as any other. Bug: shut ended a card while it filed the slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
 # (freeze()) before its step is read, so a card that runs writes no line between that read and its end; one left is
 # started again (unless a signal had stopped it before). A database call of the card's (pylib.state; state.py on an older engine) is let finish: it
 # starts no other, and stopped, it would hold the database's write transaction, so the reads here would wait for it
 # until they time out. Bug (issue 1385): shut read the step, the card then began filing, and shut ended it with a slice
 # filed. Prints a line for each card it ended; a card left in its land or filing step is said on stderr, as is one whose records cannot be read. Fails (1), the others ended, when endcard() could not end one: gonewt() left it open, saying so on stdout, among the lines of the cards ended.
 shutopen() { # <issue | card id>
-  local c n p q s t how k w rc=0
+  local c n p q s t how k rc=0
   [ -n "${NAMED:-}" ] || names || return 1
   if [[ $1 =~ ^[0-9]+$ ]]; then c=$(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u)
   else c=$1; fi
@@ -363,16 +359,20 @@ shutopen() { # <issue | card id>
     for q in $k; do case $(ps -o args= -p "$q" 2>/dev/null) in *pylib.state*|*/state.py*) kill -CONT "$q" 2>/dev/null ;; esac; done
     # A card the loop blocked meanwhile has no step now: it is ended as before (endcard() reads it closed), shut's own.
     ! read -r _ t _ < <(stuckcard "$c" any) || s=$t
-    n=''; read -r n q w < <(stdb ask card "$c" 2>/dev/null | jq -rs --arg c "$c" 'map(select(.card == $c)) | "\(first | .issue) \(map(select(.step == "start")) | last | .of // "none") \(last | if .step == "start" then .waitFor // "none" else "none" end)"' 2>/dev/null)
-    if [[ ! $n =~ ^[0-9]+$ ]]; then echo "conveyor: card $c: its records could not be read; it is left as it is" >&2; s=''
-    elif [ "$s" = land ] && [ "$w" != cap ]; then echo "conveyor: card $c is in its land step; it is left to land" >&2; s=''
-    elif [ "$q" = file ]; then echo "conveyor: card $c has begun filing its follow-ups or the slices of its issue; it is left to finish" >&2; s=''; fi
+    n=$(shutends "$c" "$s") || s=''
     [ -n "$s" ] || { [ "$how" != running ] || [ -z "$k" ] || kill -CONT $k 2>/dev/null; continue; }
     [ "$how" != gone ] || p=''
     { printf '%s %s\n' "$$" "$(p_started $$)" > "$CARDS/$c.shut"; } 2>/dev/null # shut's from before the kill till blocked: revive() leaves it
     if endcard "$c" "$n" "$p" "$s" "$OWNSHUT"; then echo "conveyor: card $c was open in its $s step ($([ "$how" = gone ] && echo "its process gone" || echo "its process $how, now ended")); it is blocked, its work kept"; else rc=1; fi
     rm -f "$CARDS/$c.shut"
   done; return $rc
+}
+# shutopen()'s check (above) of an open card in that step (stuckcard()'s): prints its issue when shut ends it; else fails, saying why on stderr. The Board shows Stop, keep work and Start over only then (actsnap(), lib/snapshot.sh).
+shutends() { # <card id> <step>
+  local n q w; read -r n q w < <(stdb ask card "$1" 2>/dev/null | jq -rs --arg c "$1" 'map(select(.card == $c)) | "\(first | .issue) \(map(select(.step == "start")) | last | .of // "none") \(last | if .step == "start" then .waitFor // "none" else "none" end)"' 2>/dev/null)
+  if [[ ! $n =~ ^[0-9]+$ ]]; then echo "conveyor: card $1: its records could not be read; it is left as it is" >&2; return 1
+  elif [ "$2" = land ] && [ "$w" != cap ]; then echo "conveyor: card $1 is in its land step; it is left to land" >&2; return 1
+  elif [ "$q" = file ]; then echo "conveyor: card $1 has begun filing its follow-ups or the slices of its issue; it is left to finish" >&2; return 1; fi; echo "$n"
 }
 # run()'s cards in progress (running), set in run()'s own variables: its jobs less the push (pusher) and the other
 # jobs beside the cards, and the cards it took over (took). A push so leaves its builder slot free. runcards: the card

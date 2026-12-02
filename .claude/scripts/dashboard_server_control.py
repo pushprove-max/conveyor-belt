@@ -130,8 +130,7 @@ def control_ok(body):
         if any(x.startswith('healsdays=') for x in v):
             d = v[0].removeprefix('healsdays=')
             return n == 1 and d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 4 and int(d) <= 3650
-        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to
-        # 100000, or off.
+        # The dollar limits of a card, of an issue and of the project's day go alone too: a whole number from 1 to 100000, or off.
         if any(x.startswith(('cardusd=', 'issueusd=', 'dayusd=')) for x in v):
             d = v[0].partition('=')[2]
             return n == 1 and (d == 'off' or (d.isascii() and d.isdigit() and d[0] != '0' and len(d) <= 6 and int(d) <= 100000))
@@ -316,7 +315,7 @@ def control_ok(body):
         return n == 1 and globals()['REDCARD'].fullmatch(v[0]) is not None
     if a == 'part' or a.startswith('suite-plan'):  # Needs you's Change Done-when on a blocked split part, the Tests page's suite plan (part_ok(), suite_plan_ok(), the base part)
         return globals()['part_ok'](v) if a == 'part' else globals()['suite_plan_ok'](a, v)
-    return False
+    return a in globals()['CARD_ACTS'] and n == 1 and globals()['BELTCARD'].fullmatch(v[0]) is not None  # a card's button on the belt, by its card id (the base part's)
 
 
 def test_files(action, args):
@@ -582,8 +581,7 @@ def control_script(action, args, main, today, record=None, user=None):
     its patch kept and is not built until it is released. An issue waiting before its build has no card to retry:
     approved, it is picked in its turn; declined, it is held. A waiting card with no issue is named by its card id: its
     line goes on the body that stands in for its issue (conveyor.sh cardyes), then it is retried (approve) or shut
-    (decline) by that id. unlabel ("Remove the label and queue it", after the owner
-    confirmed it on the Board) removes the labels that hold the issue back, on GitHub, then releases the issue, so
+    (decline) by that id. unlabel ("Remove the label and queue it", after the owner confirmed it on the Board) removes the labels that hold the issue back, on GitHub, then releases the issue, so
     the record holds it no more either; the reply is the record. close ("Close" on a blocked card of Needs you, or on a pipeline change
     held there, once the owner confirmed it) closes the issue with a comment that says so, then shuts its blocked card, if any (conveyor.sh shut). build files a declined finding of the record's list
     as an ordinary issue (conveyor.sh declined build: once, however often it is asked); dismiss marks lines of that list
@@ -742,7 +740,8 @@ def control_script(action, args, main, today, record=None, user=None):
                 ' && printf \'%%s\\n\\nVisible change approved: %%s%%s\\n\' "$b" "$o" %s'
                 ' | %s gh-write issue edit %s --body-file - >/dev/null && %s' % (
                     q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
-    return '%s control %s' % (conv, ' '.join(q(x) for x in [action] + args))
+    # A card's button on the belt runs the base part's card_act_script; every other action is a control command.
+    return globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}'
 
 
 def answer_ok(body):

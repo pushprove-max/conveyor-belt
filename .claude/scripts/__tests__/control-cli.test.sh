@@ -66,6 +66,9 @@ SENT = {
     'close': (['12'], 'close', ['12']), 'approve': (['12', 'after the release'], 'approve', ['12', 'after the release']),
     'decline': (['12', 'not this one'], 'decline', ['12', 'not this one']), 'release': (['12'], 'release', ['12']),
     'hold': (['12'], 'hold', ['12']), 'release-skip': (['1.2.0'], 'release-run', ['skip', '1.2.0']),
+    # The buttons of a card on the belt, which only the Board offers: each by its card id.
+    'skip-tests-land': ([card], 'skip-tests-land', [card]), 'skip-tests-fix': ([card], 'skip-tests-fix', [card]),
+    'stop-card': ([card], 'stop-card', [card]), 'start-over': ([card], 'start-over', [card]),
 }
 MACHINE = {'machine-pause': 'pause', 'machine-resume': 'resume'}
 names = [a['id'] for a in acts] + [a['undo'] for a in acts if a['undo']]

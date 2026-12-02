@@ -420,6 +420,10 @@ a.tab { text-decoration: none; }  /* the account page's tabs: links back to the 
 .field { flex: 1 1 14ch; min-width: 0; min-height: 36px; padding: var(--sp-1) var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .answer-note { margin-top: var(--sp-1); font-size: var(--fs-sm); color: var(--muted); }
 .answer-note:empty { display: none; }
+/* A card's buttons on the belt (belt.js cardActs) are an .answer row under its track, which wraps; on a phone each button is a 44px tap target. */
+@media (max-width: 700px) {
+  .card-acts .btn { min-height: 44px; }
+}
 /* A visible change waiting for the owner's yes: the files it changed, the list on demand. */
 .yes-files { margin-top: var(--sp-2); font-size: var(--fs-sm); }
 .yes-paths summary { cursor: pointer; color: var(--muted); }

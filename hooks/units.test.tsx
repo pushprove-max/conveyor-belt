@@ -2296,8 +2296,11 @@ const same = (paused: boolean) => snapshot({
 })
 // Bug it catches (issue 2011): the pane and the Board out of step, an action of actions.json that the pane never
 // sends, a button that sends nothing, or one the pane sends that the file does not name. The Board's case asserts the
-// same set for this snapshot. Each button of the Actions tab, running then paused, is pressed (twice for a two-press
+// same set for this snapshot, with BOARD_ONLY too. Each button of the Actions tab, running then paused, is pressed (twice for a two-press
 // one) while the host refuses, so every button of a line stays, and each must send one command.
+// BOARD_ONLY: the ids of actions.json the pane does not offer, by the owner's choice: the buttons of a card on the belt
+// (docs/board.md, Tabs and panels: Card buttons; docs/units.md says the pane has none).
+const BOARD_ONLY = ['skip-tests-land', 'skip-tests-fix', 'stop-card', 'start-over']
 test('the Actions tab sends every action of actions.json for the snapshot of the Board\'s case, running then paused', async ($, on) => {
   const w = world(on, 'main', answer(same(false)))
   await start($, 'main')
@@ -2326,6 +2329,8 @@ test('the Actions tab sends every action of actions.json for the snapshot of the
       expect(acts(w).length, `commands after pressing ${k} for the snapshot\n${same(paused)}`).toBe(sent + 1)
     }
   }
-  const want = [...new Set((JSON.parse(ACTIONS) as { id: string }[]).map(d => d.id))].sort()
+  const ids = (JSON.parse(ACTIONS) as { id: string }[]).map(d => d.id)
+  expect(BOARD_ONLY.filter(id => !ids.includes(id)), 'BOARD_ONLY names only ids of actions.json').toEqual([])
+  const want = [...new Set(ids.filter(id => !BOARD_ONLY.includes(id)))].sort()
   expect([...new Set(acts(w).map(a => a[1]))].sort(), `the actions the Actions tab sent for the snapshot, running then paused\n${same(false)}`).toEqual(want)
 })
