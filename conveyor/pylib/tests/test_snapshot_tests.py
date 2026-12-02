@@ -34,6 +34,10 @@ enc = jqv.enc
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
 DEAD = 2 ** 22 + 7
+# The project's test action limit, set as tunables.testActionTimeout in the full fixture's pack only: not the schema's
+# default, so a port that always gives the default is seen; the other cases leave it unset, so a port that gives null
+# in place of the default is seen.
+TALIMIT = 1234
 PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
         "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
                    "nonProductAreas": []},
@@ -143,13 +147,16 @@ def records(st, s2, s3):
 
 def fixture(d, full, kept=False):
     """Main's checkout (its state folder inside it, as the shell finds it with no host file) and the facts the Python
-    snapshot is asked with; full: the records and files records() writes, else the state folder left empty; kept: the
+    snapshot is asked with; full: the records and files records() writes and the pack's tunables.testActionTimeout
+    (TALIMIT), else the state folder left empty and the tunable unset; kept: the
     pack's test.map names a map the project keeps itself (KEPT), with fields a made map has, which are not read."""
     main = os.path.join(d, "main")
     st = os.path.join(main, "conveyor", "state")
     pack = json.loads(json.dumps(PACK))
     if kept:
         pack["test"]["map"] = KEPT
+    if full:
+        pack["tunables"] = {"testActionTimeout": TALIMIT}
     write(os.path.join(main, ".conveyor", "project.json"), json.dumps(pack))
     subprocess.run(["git", "init", "-q", "-b", "main", main], check=True, capture_output=True)
     kmap = {KEPT: json.dumps({"sources": {"src/a.py": ["t/a.test.sh"]}, "tests": ["t/a.test.sh"], "made": "2026-11-09T00:00:00Z",
@@ -239,8 +246,9 @@ class Same(unittest.TestCase):
         state, age, tool and build; or the actions' list, texts, the Tests seat and an action's time limit (null where
         the shell gives the pack's tunables.testActionTimeout)."""
         py, want = self.compare(True)
-        # The limit the shell compared is the tunable names() loaded, not the null of an unset one.
-        self.assertIsInstance(want["testActions"]["limit"], int)
+        # Bug caught: the limit is the schema's default (or null), not the project's tunables.testActionTimeout; the
+        # comparison above then holds the Python limit to the same override.
+        self.assertEqual((want["testActions"]["limit"], py["testActions"]["limit"]), (TALIMIT, TALIMIT))
         t = py["tests"]
         # The fixture reaches the branches it is built for: without them the comparison above proves little.
         a = next(x for x in t["files"] if x["file"] == "t/a.test.sh")
@@ -261,7 +269,8 @@ class Same(unittest.TestCase):
     def test_no_source_state(self):
         """Bug caught: with no record, flaky list, suite run, filing, action or map in the state folder, the Python
         snapshot gives these fields otherwise than the shell (a list for none where the shell has none, a field
-        missing, a state other than none)."""
+        missing, a state other than none), or, with the pack's tunables.testActionTimeout unset, a null action limit in
+        place of the schema's default."""
         py, _ = self.compare(False)
         self.assertEqual((py["testMap"]["state"], py["testActions"]["actions"], py["tests"]["edits"]), ("none", [], []))
 
