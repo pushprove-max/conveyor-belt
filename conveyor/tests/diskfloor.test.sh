@@ -20,9 +20,10 @@ dfsetup() { # <issues json>
   echo "$T/$CASE/cards" > "$STUB/dir"
   # df as an exported bash function, not a program on PATH: on macOS p_path puts Homebrew's df first on PATH, and the
   # engine's bash runs a function of that name before any program. The case sets the free space; the host's is not read.
+  # DFFREE, when set, names another readings file for one command alone, in place of $STUB/free.
   df() { [ "$*" = "-Pk $(cat "$STUB/dir")" ] || return 1
-    local f; f=$(head -n 1 "$STUB/free"); [ "$f" != fail ] || return 1
-    [ "$(wc -l < "$STUB/free")" -le 1 ] || { tail -n +2 "$STUB/free" > "$STUB/free.n" && mv "$STUB/free.n" "$STUB/free"; }
+    local r=${DFFREE:-$STUB/free} f; f=$(head -n 1 "$r"); [ "$f" != fail ] || return 1
+    [ "$(wc -l < "$r")" -le 1 ] || { tail -n +2 "$r" > "$r.n" && mv "$r.n" "$r"; }
     echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/x 99999999 1 $f 1% /"; }
   export -f df
 }
@@ -52,8 +53,14 @@ t_diskfloor() {
   kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null
   # Bug: health reads df once for its state and again for its Disk row, so one report shows two free spaces. df gives
   # 2.5 GB, then 4 GB: both parts of the one report show the first.
-  printf '%s\n' $((GB * 5 / 2)) $((GB * 4)) > "$STUB/free"
-  h=$(loop health | jq -c '[.state, .diskFreeKb]')
+  # Bug: the killed loop's sample of the minute runs detached (turnask(), lib/run.sh), so wait does not wait for it, and
+  # its df read can come first and take the 2.5 GB line meant for health. Health reads a file of its own (DFFREE), and
+  # the late sample's read is made here, before health's, on the shared file. Bug: two readers that cut one file of
+  # two lines can leave it empty for the 1e1 check below, so the shared file keeps its one line (4 GB, from atturn),
+  # which no read cuts.
+  printf '%s\n' $((GB * 5 / 2)) $((GB * 4)) > "$STUB/free.health"
+  df -Pk "$(cat "$STUB/dir")" > /dev/null
+  h=$(DFFREE=$STUB/free.health loop health | jq -c '[.state, .diskFreeKb]')
   [ "$h" = "[\"paused: free disk 2.5 GB under the 3 GB floor\",$((GB * 5 / 2))]" ] || fail "health with df giving 2.5 GB then 4 GB: $h"
   # Bug: a floor written as 1e1 (packget gives 1E+1) is read as no number and the 3 GB default holds: 4 GB free picks.
   # The pack's floor of 10 GB puts 4 GB free under it.
