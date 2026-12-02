@@ -1302,6 +1302,7 @@
 {"area": "pick", "test": "pickplan.test.sh"}
 {"area": "pick", "test": "cardlanes.test.sh"}
 {"area": "pick", "test": "cardorigin.test.sh"}
+{"area": "pick", "test": "pickorigin.test.sh"}
 {"area": "pick", "file": "conveyor/lib/benefit.sh"}
 {"area": "pick", "file": "conveyor/jq/upnext.jq"}
 {"area": "pick", "file": "conveyor/lib/ghlimit.sh"}
