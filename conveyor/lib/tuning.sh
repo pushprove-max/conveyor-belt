@@ -217,28 +217,39 @@ tn_pyhooks() {
 # The fork check reads the hook scripts' lines that are not comments. conveyor.sh runs on bash 5.1 or later, so a
 # bash 5 is always there for the scripts to use.
 tn_shellhooks() {
-  local id=shell-hook-forks t='Shell hooks that start date, uname or perl' c w=() f=() hit=() shown=() p
-  local -A seen=()
+  local id=shell-hook-forks t='Shell hooks that start date, uname or perl' c w=() f=() hit=() shown=() viash=() p fix
+  local -A seen=() other=()
   for c in "${TN_HOOK[@]}"; do
     read -ra w <<< "$c"; [ ${#w[@]} -gt 0 ] || continue
     w=("${w[@]//[\"\']/}")
     if [[ ${w[0]} == *.sh ]]; then tn_path "${w[0]}"
     elif [[ ${w[0]##*/} =~ ^(bash|sh|zsh|dash)$ && ${w[1]-} == *.sh ]]; then tn_path "${w[1]}"
     else continue; fi
-    [ ! -f "$TN" ] || seen[$TN]=1
+    [ -f "$TN" ] || continue
+    seen[$TN]=1
+    # A shell named before the script ignores its first line: sh, dash and zsh do not have the Bash 5 values.
+    [[ ! ${w[0]##*/} =~ ^(sh|zsh|dash)$ ]] || other[$TN]=1
   done
   f=("${!seen[@]}")
   [ ${#f[@]} -gt 0 ] || { tn_fine $id shared "$t" 'no shell hook'; return; }
   mapfile -t hit < <(awk -v re='(^|[^[:alnum:]_./$-])(date|uname|perl)([[:space:]);|&`]|$)' \
     '/^[[:space:]]*#/ { next } $0 ~ re { print FILENAME; nextfile }' "${f[@]}" 2> /dev/null)
   [ ${#hit[@]} -gt 0 ] || { tn_fine $id shared "$t" "${#f[@]} scripts, no fork"; return; }
-  for p in "${hit[@]}"; do shown+=("$(tn_tilde "$p")"); done; tn_join "${shown[@]}"
+  for p in "${hit[@]}"; do
+    shown+=("$(tn_tilde "$p")"); [ -z "${other[$p]-}" ] || viash+=("$(tn_tilde "$p")")
+  done
+  fix=''
+  if [ ${#viash[@]} -gt 0 ]; then
+    tn_join "${viash[@]}"
+    fix=" In the hooks block of $(tn_tilde "$TN_SET"), change the command of each hook that runs $TN through sh, dash or zsh: put the full path of a bash of version 5 or later in place of that shell (\`<path> --version\` shows its version). That shell does not read the first line of the script, and a bare \`bash\` can find an older bash first."
+  fi
+  tn_join "${shown[@]}"
   tn_item $id shared shell "$t" low "${#hit[@]} scripts" \
     "${#hit[@]} Claude Code hook scripts start date, uname or perl: $TN." \
     'Bash 5 gives these values with no new process ($EPOCHSECONDS, $EPOCHREALTIME, printf %(...)T, $OSTYPE). Each hook call gets faster.' \
     'A script that must also run under an older shell (sh, or Bash 3.2 on macOS) loses these values. Keep the old command in such a script.' \
     false '' true \
-    "In each of these scripts, replace \`date +%s\` with \`\$EPOCHSECONDS\`, other \`date\` formats with \`printf '%(<format>)T'\`, \`uname\` with \`\$OSTYPE\` or \`\$HOSTTYPE\`, and perl time calls with \`\$EPOCHREALTIME\`: $TN. Make sure that the first line of each script names bash, and that the bash it finds is version 5 or later."
+    "In each of these scripts, replace \`date +%s\` with \`\$EPOCHSECONDS\`, other \`date\` formats with \`printf '%(<format>)T'\`, \`uname\` with \`\$OSTYPE\` or \`\$HOSTTYPE\`, and perl time calls with \`\$EPOCHREALTIME\`: $TN. Make sure that the first line of each script names bash, and that the bash it finds is version 5 or later.$fix"
 }
 tn_mcp() {
   local id=mcp-npx-uvx t='MCP servers that start through npx or uvx' l n c slow=()

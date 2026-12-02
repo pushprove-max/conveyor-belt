@@ -160,6 +160,13 @@ t_tuninglinux() {
     and (.["linux-unused-daemons"] | contains("bluetooth, cups.") and (contains("oomd") | not))
     and (.["log-bloat"] | contains("~/.claude takes 6.0 GB") and (contains(".codex") | not))' \
     'each item must name each entry that needs the change, and none that does not'
+  # Bug it catches: a hook run as `/bin/sh <script>` ignores the script's first line, so the prompt's Bash 5 values are
+  # empty there unless the prompt also has that shell in the hook command replaced by a bash 5 named by its full path (a
+  # bare `bash` can find Bash 3.2 first); a script run by bash is not named for it.
+  tnhas '.items[] | select(.id == "shell-hook-forks") | .promptStep
+    | capture("change the command of each hook that runs (?<l>[^:]*) through sh, dash or zsh: put the full path of a bash of version 5 or later in place of that shell").l
+    | split(", ") == ["~/.orca/agent-hooks/claude-hook.sh"]' \
+    'the shell-hook prompt must have the /bin/sh of the hook that runs a script replaced by the full path of a bash 5, and name no script bash runs'
 }
 
 # Bugs it catches: a check that reports a change on a machine already tuned (each threshold read the wrong way, a
