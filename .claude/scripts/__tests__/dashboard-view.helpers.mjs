@@ -272,6 +272,15 @@ export function cssRule(sel) {
   assert.ok(block, `app.css has a rule for ${sel}`);
   return Object.fromEntries(block[1].split(';').filter((d) => d.includes(':')).map((d) => [d.slice(0, d.indexOf(':')).trim(), d.slice(d.indexOf(':') + 1).trim()]));
 }
+// The text of app.css's first block that starts with `start` (a theme's :root), and the --variables it sets, as
+// { name: value }; and the WCAG contrast ratio of two #rrggbb colours, for the cases that check text against its ground.
+export const cssBlock = (start) => { const i = css.indexOf(start); assert.ok(i >= 0, `no ${start}`); return css.slice(i, css.indexOf('}', i)); };
+export const cssVars = (text) => Object.fromEntries(Array.from(text.matchAll(/--([a-z0-9-]+):\s*([^;]+);/g), (m) => [m[1], m[2].trim()]));
+function luminance(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+export const contrast = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
 const PAGE_LISTS = (() => { const window = {}; new Function('window', read('panels/index.js'))(window); return window; })();
 export const LIST = PAGE_LISTS.DASH_PANELS;
 export const PARTS = PAGE_LISTS.DASH_PARTS;
@@ -933,6 +942,16 @@ export const figure = (w, k) => produced(w).querySelector(`[data-figure="${k}"] 
 export const nextUp = (w) => Array.from(produced(w).querySelectorAll('.rules-next'), (x) => [Number(x.dataset.issue), x.querySelector('.rules-marks').textContent]);
 export const issuesP = (w) => expand(w, 'rules-issues').querySelector('.rules-issues');
 export const pricesP = (w) => panel(w, 'rules-prices').querySelector('.rules-prices');
+// The rules under each part heading among el's children, in order: [[heading text, [data-rule, ...]], ...]. A heading
+// (a child that matches head) starts a part; each .rules-row after it is in that part. A row before any heading throws.
+export const rulesByPart = (el, head) => Array.from(el.children).reduce((out, c) => {
+  if (c.matches(head)) out.push([c.textContent, []]);
+  else if (c.matches('.rules-row')) {
+    if (!out.length) throw new Error(`the row ${c.dataset.rule} comes before any heading ${head}`);
+    out[out.length - 1][1].push(c.dataset.rule);
+  }
+  return out;
+}, []);
 
 // A long list: the first five, then "Show 5 more" and "Show all (N)".
 // The lines of the output box in el, each a row (output() in parts/app-text.js draws no raw text block), joined as

@@ -68,6 +68,18 @@ cxsince() { # <now> <before>
   [ -n "$1" ] || return 0; [ -n "$2" ] || { printf '%s\n' "$1"; return 0; }
   jq -cn --argjson r "$1" --argjson b "$2" 'if $r == $b then empty else $r | with_entries(if (.value | type) == "number" then .value -= (($b[.key] | numbers) // 0) else . end) end' 2>/dev/null
 }
+# The usage of the Codex try whose stream is <output file>, from session file <file>'s running total <now>: less the
+# total that file held as the try began when the try resumed its thread (<output file>.cxbase, {file, total}, which
+# session1() writes for a resumed try alone), else <now> whole. session1(), watch() (its live usage) and stopped() read
+# it, as a resumed fix shares the build's session file: a resumed try with no new count used nothing, so its usage is
+# <now> with each count 0 (a line priced at $0, not one with no usage read, which the Board prices at a median).
+cxtry() { # <output file> <file> <now>
+  local b u
+  b=$(jq -cn --arg f "$2" 'first(inputs) | select(.file == $f) | .total | objects' "$1.cxbase" 2>/dev/null) || b=''
+  u=$(cxsince "$3" "$b")
+  if [ -z "$u" ] && [ -n "$b" ] && [ -n "$3" ]; then u=$(jq -c 'with_entries(if (.value | type) == "number" then .value = 0 else . end)' <<<"$3" 2>/dev/null); fi
+  [ -z "$u" ] || printf '%s\n' "$u"
+}
 # The session file Codex keeps of the stream <events file> (its thread, cxthread()); nothing when there is none yet:
 # a review's running total (watch(), lib/session.sh), and a card's context now (busy_context(), lib/busy.sh).
 rollout() { # <events file>

@@ -26,7 +26,7 @@ D["benefitverb"] = T("<<benefitaux>>|stays?|stayed|remains?|remained|happens?|ha
                      "resulted|leads?|led|causes?|caused|becomes?|became|gets?|got|goes|went|comes?|came|persists?|persisted|continues?|"
                      "continued|starts?|started|begins?|began|exists?|existed|appears?|appeared|arises?|arose|recurs?|recurred")
 D["benefitsubject"] = T("<<benefitdet>>|any|this|these|those|his|<<benefitpronoun>>")
-D["benefitdeny"] = r"\b(no|not|never|none|nothing|nor|neither|cannot)\b|n[^[:alnum:][:space:]]t\b"
+D["benefitdeny"] = r"(^|[^[:alnum:]_])_*(no|not|never|none|nothing|nor|neither|cannot)_*($|[^[:alnum:]_])|n[^[:alnum:][:space:]_]t_*($|[^[:alnum:]_])"
 D["benefitblock"] = r"\n|$|([-*+]|[0-9]+[.)]|#{1,6})([ \t]|$)|[>|]|```|~~~|(-{3,}|\*{3,}|_{3,})[ \t]*(\n|$)"
 D["benefitwrap"] = T(r"\n(?![ \t]*(<<benefitblock>>))")
 D["benefitlabel"] = T(r"<<benefitword>>:|\*\*<<benefitword>>:\*\*")
@@ -41,17 +41,17 @@ D["benefitharm"] = T(r"^\s*while\b.*\b(causes?|caused|causing|leads?\s+to|led\s+
                      r"(occur(s|red)?|happen(s|ed)?|recur(s|red)?|arises?|arose|persist(s|ed)?|exists?|possible|likely)\b")
 JOIN = T(r"^\s*(,|\b(and|or)\b)\s*(nor\s+)?((a|an|any|the|its)\s+)?(<<benefitrisk>>)(\s+risks?)?(\s+(caused|followed|led)\s+by"
          r"(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+){1,5})?(\s+(<<benefitprep>>)(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+){1,5})?"
-         r"(\s+(that|which|who|whom|whose|where)((\s+((<<benefitaux>>|not|never|cannot)\b|\s+[a-z]+n[^[:alnum:][:space:]]t\b))*"
+         r"(\s+(that|which|who|whom|whose|where)((\s+((<<benefitaux>>|not|never|cannot)\b|\s+[a-z]+n[^[:alnum:][:space:]_]t\b))*"
          r"(\s+(?!(<<benefitaux>>)\b)(<<benefitverb>>)\b)?(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+)*|(\s+(?!((<<benefitverb>>|"
-         r"<<benefitguardverb>>|not|never|cannot)\b|[a-z]+n[^[:alnum:][:space:]]t\b))[a-z0-9-]+)+((\s+((<<benefitaux>>|not|never|cannot)\b|"
-         r"\s+[a-z]+n[^[:alnum:][:space:]]t\b))+(\s+(?!(<<benefitaux>>)\b)(<<benefitverb>>)\b)?|\s+(?!(<<benefitaux>>)\b)(<<benefitverb>>)\b)"
+         r"<<benefitguardverb>>|not|never|cannot)\b|[a-z]+n[^[:alnum:][:space:]_]t\b))[a-z0-9-]+)+((\s+((<<benefitaux>>|not|never|cannot)\b|"
+         r"\s+[a-z]+n[^[:alnum:][:space:]_]t\b))+(\s+(?!(<<benefitaux>>)\b)(<<benefitverb>>)\b)?|\s+(?!(<<benefitaux>>)\b)(<<benefitverb>>)\b)"
          r"(\s+(<<benefitadverb>>)\b)*(\s+(<<benefitprep>>)(\s+(?!(<<benefitverb>>)\b)[a-z0-9-]+){1,5})?))?\s*$")
 DENY3 = T(r"^\s*((,|\b(and|or|<<benefitcond>>)\b)\s*)?((a|an|any|the|its|this|that)\s+([a-z-]+\s+)?)?(<<benefitrisk>>)(\s+[a-z]+){0,2}\s+"
-          r"(that|which|who|whom|whose|where)\b(?!(\s+(<<benefitadverb>>)\b)*\s+(((<<benefitverb>>)\s+(not|never)|[a-z]+n[^[:alnum:][:space:]]t|"
-          r"cannot)\b))(?!\s+((<<benefitdet>>)\s+(?!((<<benefitverb>>|not|never|cannot)\b|[a-z]+n[^[:alnum:][:space:]]t\b))[a-z-]+|"
+          r"(that|which|who|whom|whose|where)\b(?!(\s+(<<benefitadverb>>)\b)*\s+(((<<benefitverb>>)\s+(not|never)|[a-z]+n[^[:alnum:][:space:]_]t|"
+          r"cannot)\b))(?!\s+((<<benefitdet>>)\s+(?!((<<benefitverb>>|not|never|cannot)\b|[a-z]+n[^[:alnum:][:space:]_]t\b))[a-z-]+|"
           r"(<<benefitpronoun>>))\s+((do|does|did|can|could|will|would|may|might|must|shall|should)\s+(not|never)|(?!(is|are|was|were|has|have|"
-          r"had)n)[a-z]+n[^[:alnum:][:space:]]t|cannot)\s+[a-z-]+\s+(?!(<<benefitsubject>>|<<benefitprep>>)\b)[a-z-]+).*\s"
-          r"(?!(that|which|who|whom|whose|where)\b)[a-z-]+\s+(((<<benefitverb>>)\s+(not|never)|[a-z]+n[^[:alnum:][:space:]]t|cannot)\b)"
+          r"had)n)[a-z]+n[^[:alnum:][:space:]_]t|cannot)\s+[a-z-]+\s+(?!(<<benefitsubject>>|<<benefitprep>>)\b)[a-z-]+).*\s"
+          r"(?!(that|which|who|whom|whose|where)\b)[a-z-]+\s+(((<<benefitverb>>)\s+(not|never)|[a-z]+n[^[:alnum:][:space:]_]t|cannot)\b)"
           r"(\s+(?!(<<benefitverb>>)\b)\S+)*(\s+(that|which|who|whom|whose|where)\b.*)?\s*$")
 BULLET = re.compile(r"([-*+]|[0-9]{1,9}[.)]) +")
 

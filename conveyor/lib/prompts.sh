@@ -781,10 +781,10 @@ DEPS='def deprepo: "(?<![A-Za-z0-9_./#-])(?=[0-9_.-]*[A-Za-z])([A-Za-z0-9_.-]+)[
   def ups($cards; $o): def grow: . as $s | $s + [$cards[] | select(.followups and (.issue | IN($s[]))) | .followups[]] | unique;
     def whole: grow as $n | if $n == . then . else $n | whole end; $o | unique | whole;
   def landed($cards): reduce ($cards[] | select(.issue | type == "number")) as $l ({};
-      ($l.issue | tostring) as $k | ($l.step | IN("landed", "pushed")) as $d
+      ($l.issue | tostring) as $k | ($l.step | IN("landed", "pushed")) as $d | ($l.card | tojson) as $c
       | if .[$k].card == $l.card then .[$k].done = (.[$k].done or $d)
-        elif .[$k].seen // [] | any(. == $l.card) then .
-        else .[$k] = {card: $l.card, done: $d, seen: ((.[$k].seen // []) + [$l.card])} end)
+        elif .[$k].seen[$c] then .
+        else .[$k].card = $l.card | .[$k].done = $d | .[$k].seen[$c] = true end)
     | [to_entries[] | select(.value.done) | .key | tonumber];
   def waitsof($fc; $open; $done): [ups($fc; needs)[] | select(IN($open[]) and (IN($done[]) | not))] + [farneeds[] as $r | select(.far[$r].open != false) | $r];
   def waits($cards; $open): waitsof($cards; $open; landed($cards));

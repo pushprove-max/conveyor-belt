@@ -67,6 +67,13 @@ BODIES = [
     "## Benefit\nNo live case is known. The gain was not measured.\nBenefit approved: yes",
     "## Benefit\n```\nNo live case is known. The gain was not measured.\n```\n> No live case is known.",
     "## Benefit\nA live case: #12 failed twice. Measured: 40% faster.",
+    # The port read `_` as a word edge or as the apostrophe of `n't` other than the jq does: a name such as
+    # `.metadata_never_index` or `region_t` is no denial, `__never__` emphasis is one, and `region_t` in a `that`
+    # clause is no `n't` either.
+    "## Benefit\nNo live case known. Handling .metadata_never_index prevents data loss.",
+    "## Benefit\nNo live case known. Checking each region_t prevents data loss.",
+    "## Benefit\nNo live case known. This change renames the option __never__ because security checks run.",
+    "## Benefit\nNo live case known. Data loss that region_t sees does not matter.",
     "", None,
 ]
 
@@ -286,6 +293,86 @@ class OpenCards(unittest.TestCase):
     def test_record_lines(self):
         # Only the lines that read as JSON objects, in order: a torn last line or a stray value is left out.
         self.assertEqual(records.loads(['{"a":1}', "[1]", "", '{"b"', '{"c":2}']), [{"a": 1}, {"c": 2}])
+
+    def test_moved_note_said_once(self):
+        """Bug caught (#2558): qsay() said a moved entry's note at each read of the records; it says it once, a
+        second entry set aside later once too, and keeps in QUARANTINE.said the key the shell's qsay() writes."""
+        import io
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"))
+            e5 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5", "note": "é"})}
+            e6 = {"line": 3, "field": "rerun", "time": "t", "record": json.dumps({"card": "c6"})}
+            err = io.StringIO()
+            # Bug caught (#2558, review): an err of /dev/null (no one reads it) marked the note said.
+            with open(os.devnull, "w", encoding="utf-8") as null:
+                records.qsay(f, [("moved", e5)], null)
+            for _ in range(3):
+                records.qsay(f, [("moved", e5), ("keep", e6)], err)
+            records.qsay(f, [("moved", e5), ("moved", e6)], err)
+            records.qsay(f, [("moved", e5), ("moved", e6)], err)
+            self.assertEqual(re.findall(r"record of card (\S+) ", err.getvalue()), ["c5", "c6"])
+            sh = subprocess.run(["bash", "-c", "jq -c . | while IFS= read -r l; do printf '%s\\n' \"$l\" | cksum; done"],
+                                input=json.dumps(e5) + "\n" + json.dumps(e6) + "\n", capture_output=True, text=True, check=True)
+            with open(os.path.join(d, "q.jsonl.said"), encoding="utf-8") as s:
+                self.assertEqual(s.read(), sh.stdout)
+
+    def test_moved_note_two_at_once(self):
+        """Bug caught (#2558, review): two qsay() at once each read QUARANTINE.said before the other added the key, and
+        both said the note. One is held at its lock (a flock wrapper marks it); the other adds the key meanwhile."""
+        import fcntl
+        import io
+        import threading
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), path=lambda n: os.path.join(d, "q.jsonl"))
+            e5 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5"})}
+            real, at, err = fcntl.flock, threading.Event(), io.StringIO()
+
+            def flock(fd, op):
+                at.set()
+                real(fd, op)
+
+            def run():
+                try:
+                    records.qsay(f, [("moved", e5)], err)
+                finally:
+                    at.set()
+            with open(f.path("") + ".said", "a", encoding="utf-8") as other:
+                real(other, fcntl.LOCK_EX)
+                with mock.patch.object(records.fcntl, "flock", flock):
+                    t = threading.Thread(target=run)
+                    t.start()
+                    self.assertTrue(at.wait(30), "qsay() neither took the said file's lock nor ended")
+                    other.write(records.cksum((records.qline(e5) + "\n").encode("utf-8")) + "\n")
+                    other.flush()
+                    real(other, fcntl.LOCK_UN)
+                    t.join(30)
+            self.assertEqual(err.getvalue(), "")
+
+    def test_putback_keeps_said_of_entries_that_stay(self):
+        """Bug caught (#2558): a put-back kept the said line of an entry that left QUARANTINE, so that record set aside
+        again for its card's move was never said; with none left, it left QUARANTINE.said behind."""
+        import io
+        import types
+        with tempfile.TemporaryDirectory() as d:
+            q = os.path.join(d, "q.jsonl")
+            f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"), st=d, locklimit=5, path=lambda n: q)
+            e2 = {"line": 2, "field": "rerun", "time": "t", "record": json.dumps({"card": "c2"})}
+            e5 = {"line": 3, "field": "rerun", "time": "t", "record": json.dumps({"card": "c5"})}
+            k5 = records.cksum((records.qline(e5) + "\n").encode("utf-8"))
+            with open(q + ".said", "w", encoding="utf-8") as s:
+                s.write(f"stale 1\n{k5}\n")
+            err = io.StringIO()
+            with mock.patch.object(records, "ask", return_value=([],)), mock.patch.object(records.state, "rewrite", return_value=0):
+                with mock.patch.object(records, "qsplit", return_value=[("back", e2), ("moved", e5)]):
+                    self.assertTrue(records.putback(f, err))
+                with open(q + ".said", encoding="utf-8") as s:
+                    self.assertEqual(s.read(), k5 + "\n")
+                self.assertNotIn("card c5", err.getvalue())
+                with mock.patch.object(records, "qsplit", return_value=[("back", e5)]):
+                    self.assertTrue(records.putback(f, err))
+            self.assertFalse(os.path.exists(q) or os.path.exists(q + ".said"))
 
 
 class Machine(unittest.TestCase):

@@ -20,7 +20,7 @@ import json
 import re
 from collections.abc import Callable, Iterable
 
-from .readers import Refused, eng, src, tst
+from .readers import Refused, eng, src
 
 HUB = 50  # covlines: a changed line that more units ran is a hub line; the lines its condition guards stand for it
 CASE = re.compile(r"[A-Za-z0-9_-]+")
@@ -239,12 +239,13 @@ def line_units(rows: Rows, path: str, q: dict, guards: dict[str, list[int]]) -> 
     return out
 
 
-def links_live(links: dict, passed: Iterable[str]) -> dict:
+def links_live(links: dict, passed: Iterable[str], tests: Iterable[str]) -> dict:
     """jq/linkslive.jq: the links less each to a test file with a pass on record (<passed>), but a `main:` key's, an
-    engine case or library file's to an engine case file, and a test file's to another test file."""
-    p = set(passed)
+    engine case or library file's to an engine case file, and a test file's (one of <tests>: the project's,
+    testpaths()) to another test file."""
+    p, t = set(passed), set(tests)
     return {k: v if k.startswith("main:") or not isinstance(v, list) else [
-        x for x in v if isinstance(x, str) and (x not in p or (eng(x) and src(k)) or (tst(x) and tst(k) and x != k))]
+        x for x in v if isinstance(x, str) and (x not in p or (eng(x) and src(k)) or (x in t and k in t and x != k))]
         for k, v in links.items()}
 
 

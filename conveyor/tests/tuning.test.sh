@@ -15,7 +15,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 TN_SHARED='telemetry-port proxy-env python-hooks-S shell-hook-forks mcp-npx-uvx node-compile-cache log-bloat disk-full git-commit-graph git-loose-objects ipv6-slow'
 TN_LINUX='linux-bash-startup linux-cpu-governor linux-ext4-atime linux-tcp-bbr linux-swappiness linux-sched-autogroup linux-inotify linux-limit-nofile linux-nvme-scheduler linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemons linux-systemd-oomd'
 TN_OPTIN='linux-tmpfs-tmp linux-mitigations linux-crashkernel linux-unused-daemons linux-systemd-oomd'
-TN_MACOS='macos-zsh-startup macos-spotlight macos-ulimit-nofile macos-homebrew-auto-update macos-git-fsmonitor macos-bash-order macos-ripgrep macos-app-nap macos-developer-mode macos-ac-sleep'
+TN_MACOS='macos-zsh-startup macos-spotlight macos-ulimit-nofile macos-homebrew-auto-update macos-bash-order macos-ripgrep macos-app-nap macos-developer-mode macos-ac-sleep'
 TN_MACOPTIN='macos-app-nap macos-developer-mode macos-ac-sleep'
 
 # The scan in a subshell, with the fixture root, home and main checkout given, and lib/tuning.sh's probes defined again
@@ -238,7 +238,7 @@ t_tuningmacos() {
   [ "$RC" = 0 ] || fail "the scan of a Mac that needs each change failed: exit $RC, $(cat "$T/$CASE/tn.err")"
   [ "$(tnstate "$T/$CASE/root" "$h" "$m" "$T/$CASE/cards")" = "$before" ] || fail 'the scan on macOS changed a file of the machine it read'
   tnids "$TN_SHARED $TN_MACOS"
-  tnhas '.os == "macos" and .fine == [] and (.items | length) == 21 and (.items[] | select(.id == "ipv6-slow") | .promptStep | contains("networksetup"))' \
+  tnhas '.os == "macos" and .fine == [] and (.items | length) == 20 and (.items[] | select(.id == "ipv6-slow") | .promptStep | contains("networksetup"))' \
     'macOS must have the shared and the macOS checks, each one with its change, and its own step for IPv6'
   tnhas "[.items[] | select(.defaultChecked == false) | .id] | sort == ([$(printf '"%s", ' $TN_MACOPTIN | sed 's/, $//')] | sort)" \
     'the macOS trade-off items must not be checked by default; every other item must be'
@@ -252,16 +252,18 @@ t_tuningmacos() {
     and (.["macos-developer-mode"].found | startswith("com.example.term is not turned on"))
     and (.["macos-spotlight"].found | endswith(": \($main), \($cards)."))
     and (.["macos-ulimit-nofile"].metric == "soft limit 256")
-    and (.["macos-git-fsmonitor"].metric == "core.fsmonitor not set")
     and (.["macos-bash-order"] | (.found | contains("is /bin/bash, Bash 3. Bash 5, at /opt/homebrew/bin/bash,")) and (.promptStep | contains("/opt/homebrew/bin:$PATH")))
     and (.["macos-ac-sleep"].found | startswith("On power, the Mac sleeps after 1 minutes"))' \
     'each macOS item must name what it found: the startup files with a process and their lines, each work folder, the limit, the first Bash 5'
   # Each `git -C` step of the checkout at a path with a space, run as the agent would run it, must change that checkout.
   while IFS= read -r c; do
     bash -c "$c" > /dev/null 2>&1 || fail "the step \`$c\` failed on the checkout $m"
-  done < <(jq -r '.items[] | select(.id == "macos-git-fsmonitor" or .id == "git-commit-graph") | .promptStep | scan("`(git -C [^`]*)`")[0]' "$T/$CASE/tn.json")
-  [ "$(git -C "$m" config core.fsmonitor)" = true ] && [ -e "$m/.git/objects/info/commit-graph" ] \
-    || fail "the git steps did not set core.fsmonitor and write the commit graph of $m: $(jq -r '.items[] | select(.id | test("git")) | .promptStep' "$T/$CASE/tn.json")"
+  done < <(jq -r '.items[] | select(.id == "git-commit-graph") | .promptStep | scan("`(git -C [^`]*)`")[0]' "$T/$CASE/tn.json")
+  [ -e "$m/.git/objects/info/commit-graph" ] \
+    || fail "the git steps did not write the commit graph of $m: $(jq -r '.items[] | select(.id | test("git")) | .promptStep' "$T/$CASE/tn.json")"
+  # Bug it catches: tuning tells the user to turn on core.fsmonitor; its monitor daemons hung a card's git write-tree.
+  tnhas '[.items[].id, .fine[].id, (.items[].promptStep | strings) | select(test("fsmonitor"))] == []' \
+    'the macOS scan must not check or recommend core.fsmonitor'
 }
 
 # Bugs it catches: the probes of the macOS checks read the wrong thing: the AC sleep read from the Battery Power part of
@@ -301,8 +303,7 @@ case \"\$*\" in *\"$r/Library/\"*\"service = 'kTCCServiceDeveloperTool' AND clie
   [ ! -e "$h/sqlite.log" ] || fail "the Developer Tools probe let ~/.sqliterc (.output $h/sqlite.log) write a file"
 }
 
-# Bugs it catches: a macOS check that reports a change on a Mac already tuned (a soft limit of 257, core.fsmonitor
-# true, Bash 5 first, App Nap off, Developer Mode on, no sleep on power), and a zsh startup line read as one that
+# Bugs it catches: a macOS check that reports a change on a Mac already tuned (a soft limit of 257, Bash 5 first, App Nap off, Developer Mode on, no sleep on power), and a zsh startup line read as one that
 # starts a process when it is a comment, $(( )) or quoted text (`echo 'ready; uname'`, `echo "ready\"; uname; done"`),
 # or when its only $( is zsh's `$(<file)`, which reads the file and starts no program (a quoted path with a space
 # too); and a shell started to read NODE_COMPILE_CACHE from the profile on a machine with no Node.js.

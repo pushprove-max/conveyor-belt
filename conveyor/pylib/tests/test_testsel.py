@@ -169,30 +169,48 @@ class Narrowing(unittest.TestCase):
 LAST = {"t/a.test.sh":["src/x.sh", "src/y.sh"], "t/b.test.sh": ["src/"],
         "conveyor/tests/c.test.sh": ["conveyor/lib/z.sh", "conveyor/tests/d.test.sh", "e.txt"],
         "t/big.test.sh": ["src/x.sh", "a", "b", "c"]}
+# The test files of LAST, as the engine's testpaths() gives them in each request (cachetests()).
+TESTS = {*LAST, "conveyor/tests/d.test.sh"}
 
 
 class Readers(unittest.TestCase):
     def test_a_pass_reads_an_input_a_listed_folder_and_no_engine_file(self):
-        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3), ["t/a.test.sh"])
-        self.assertEqual(rd.readers([("A", "src/new.sh")], LAST, 3), ["t/b.test.sh"])
+        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, TESTS), ["t/a.test.sh"])
+        self.assertEqual(rd.readers([("A", "src/new.sh")], LAST, 3, TESTS), ["t/b.test.sh"])
         # Bug caught: a change to a library file picked each engine case file, whose trace names every library file.
-        self.assertEqual(rd.readers([("M", "conveyor/lib/z.sh")], LAST, 3), [])
-        self.assertEqual(rd.readers([("M", "conveyor/tests/d.test.sh")], LAST, 3), [])
-        self.assertEqual(rd.readers([("M", "e.txt")], LAST, 3), ["conveyor/tests/c.test.sh"])
+        self.assertEqual(rd.readers([("M", "conveyor/lib/z.sh")], LAST, 3, TESTS), [])
+        self.assertEqual(rd.readers([("M", "conveyor/tests/d.test.sh")], LAST, 3, TESTS), [])
+        self.assertEqual(rd.readers([("M", "e.txt")], LAST, 3, TESTS), ["conveyor/tests/c.test.sh"])
         # A pass of more than <whole> inputs read most of the repository; empty changes read nothing.
-        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 4), ["t/a.test.sh", "t/big.test.sh"])
-        self.assertEqual(rd.readers([], LAST, 3), [])
+        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 4, TESTS), ["t/a.test.sh", "t/big.test.sh"])
+        self.assertEqual(rd.readers([], LAST, 3, TESTS), [])
 
     def test_a_test_file_of_any_type_brings_no_reader_and_keeps_its_link(self):
         # Bug caught: an edit to hooks/sources.test.tsx picked each test whose pass read it (a fixture copy of hooks/), and
         # its link to such a test was dropped, as only .test.sh, .test.mjs and .test.py named a test file.
         last = {"t/v.test.sh": ["hooks/sources.test.tsx", "hooks/u.test.d.ts", "hooks/s.tsx"]}
+        tests = {"t/v.test.sh", "hooks/sources.test.tsx", "hooks/u.test.d.ts"}
         for p in ("hooks/sources.test.tsx", "hooks/u.test.d.ts"):
             with self.subTest(changed=p):
-                self.assertEqual(rd.readers([("M", p)], last, 3), [])
-        self.assertEqual(rd.readers([("M", "hooks/s.tsx")], last, 3), ["t/v.test.sh"])
+                self.assertEqual(rd.readers([("M", p)], last, 3, tests), [])
+        self.assertEqual(rd.readers([("M", "hooks/s.tsx")], last, 3, tests), ["t/v.test.sh"])
         links = {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": ["t/v.test.sh"]}
-        self.assertEqual(sl.links_live(links, ["t/v.test.sh"]), {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": []})
+        self.assertEqual(sl.links_live(links, ["t/v.test.sh"], tests),
+                         {"hooks/sources.test.tsx": ["t/v.test.sh"], "hooks/s.tsx": []})
+
+    def test_a_test_file_is_one_the_projects_patterns_match_not_one_by_its_name(self):
+        # Bug caught: readers() and links_live() told a test file by a private rule (<name>.test.<type>), not the
+        # pack's tests.patterns (testpaths()): conveyor/pylib/tests/test_testsel.py, a test file by the default
+        # patterns, brought t/v.test.sh, whose pass read it, and lost its link to it; and x.test.sh, which the
+        # patterns do not match, brought no reader.
+        py = "conveyor/pylib/tests/test_testsel.py"
+        last = {py: [py, "conveyor/pylib/testsel/readers.py"], "t/v.test.sh": [py, "conveyor/pylib/testsel/readers.py", "x.test.sh"]}
+        tests = {py, "t/v.test.sh"}
+        self.assertEqual(rd.readers([("M", py)], last, 3, tests), [py])
+        self.assertEqual(rd.readers([("M", "x.test.sh")], last, 3, tests), ["t/v.test.sh"])
+        self.assertEqual(rd.readers([("M", "conveyor/pylib/testsel/readers.py")], last, 3, tests), [py, "t/v.test.sh"])
+        self.assertEqual(sl.links_live({py: ["t/v.test.sh"], "x.test.sh": ["t/v.test.sh"]}, ["t/v.test.sh"], tests),
+                         {py: ["t/v.test.sh"], "x.test.sh": []})
 
     def test_lines_on_record_narrow_a_reader_of_an_edited_file(self):
         # Bug caught: each page test that read a script ran for a change to one function none of them ran.
@@ -200,8 +218,8 @@ class Readers(unittest.TestCase):
         for h, want in (([(10, 1, 1)], []), ([(4, 1, 1)], ["t/a.test.sh"]), ([(5, 0, 2)], ["t/a.test.sh"]),
                         ([(7, 0, 2)], []), (None, ["t/a.test.sh"])):
             with self.subTest(hunks=h):
-                self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, rec, {"src/x.sh\tb1": h}), want)
-        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, rec, {}), ["t/a.test.sh"])
+                self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, TESTS, rec,{"src/x.sh\tb1": h}), want)
+        self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, TESTS, rec,{}), ["t/a.test.sh"])
         self.assertEqual(rd.ran_lines([("t", "s", "b", "3-", "")], {"s\tb": [(3, 1, 1)]}), ["t"])
 
     def test_the_files_refuse_lines_they_do_not_know(self):
@@ -267,7 +285,7 @@ class Links(unittest.TestCase):
         # Catches #1829: a link to a test file whose last pass did not read the linked file ran it anyway.
         live = sl.links_live({"src/x.sh": ["t/a.test.sh", "t/b.test.sh"], "conveyor/lib/l.sh": ["conveyor/tests/e.test.sh"],
                               "main:src/x.sh": ["t/a.test.sh"], "t/u.test.sh": ["t/a.test.sh"], "k": "v"},
-                             ["t/a.test.sh", "conveyor/tests/e.test.sh"])
+                             ["t/a.test.sh", "conveyor/tests/e.test.sh"], {"t/a.test.sh", "t/u.test.sh", "conveyor/tests/e.test.sh"})
         self.assertEqual(live, {"src/x.sh": ["t/b.test.sh"], "conveyor/lib/l.sh": ["conveyor/tests/e.test.sh"],
                                 "main:src/x.sh": ["t/a.test.sh"], "t/u.test.sh": ["t/a.test.sh"], "k": "v"})
 
@@ -322,7 +340,7 @@ def facts(**k):
 
 def since(f, last=None, head="h1", text=OLD):
     return rr.since(rr.read(text, ".rerun"), "id2", head, "t2", f,
-                    lambda ch: set(rd.readers(ch, last or PASSES, 50)))
+                    lambda ch: set(rd.readers(ch, last or PASSES, 50, {"t/c.test.sh", "t/r.test.sh", "t/a.test.sh"})))
 
 
 class Rerun(unittest.TestCase):
@@ -393,12 +411,14 @@ class Rerun(unittest.TestCase):
 
 class Cli(unittest.TestCase):
     """The CLI in-process (main() with stdin and stdout swapped), one worktree for the file."""
+    # The worktree's test files, a request's tests (cachetests()).
+    TESTS = ("t/a.test.sh", "t/b.test.sh", "t/c.test.sh", "t/own.test.sh", "t/m1.test.sh")
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.wt = cls.tmp.name
-        for f in ("t/a.test.sh", "t/b.test.sh", "t/c.test.sh", "t/own.test.sh", "t/m1.test.sh"):
+        for f in cls.TESTS:
             os.makedirs(os.path.dirname(os.path.join(cls.wt, f)), exist_ok=True)
             open(os.path.join(cls.wt, f), "w").close()
         hub = list(range(100, 100 + sl.HUB + 1))
@@ -432,7 +452,7 @@ class Cli(unittest.TestCase):
         w = self.wt
         rc, out, err = self.run_cli("select", {"worktree": w, "changes": [["M", "src/x.sh"]], "fs": ["t/a.test.sh"],
                                                "links": f"{w}/links.json", "passes": f"{w}/passes.tsv",
-                                               "by": {"by": "map", "age": 3}, "cardFiles": 5})
+                                               "by": {"by": "map", "age": 3}, "cardFiles": 5, "tests": self.TESTS})
         self.assertEqual(rc, 0, err)
         got = json.loads(out)
         why = got.pop("why")
@@ -442,7 +462,7 @@ class Cli(unittest.TestCase):
         self.assertTrue(why.startswith("the change adds or changes no test file, so the cap chose 1 of the 1 "), why)
 
     def select(self, **req):
-        rc, out, err = self.run_cli("select", {"worktree": self.wt, "cardFiles": 5} | req)
+        rc, out, err = self.run_cli("select", {"worktree": self.wt, "cardFiles": 5, "tests": self.TESTS} | req)
         self.assertEqual(rc, 0, f"{req}: {err}")
         return json.loads(out)
 
@@ -499,7 +519,7 @@ class Cli(unittest.TestCase):
                                "reasons": {"t/b.test.sh": "also", "t/c.test.sh": "also"},
                                "cases": [{"file": "t/c.test.sh", "case": "x"}],
                                "why": "the card ran 2 test files that the test command names for the change"})
-        rc, _, err = self.run_cli("select", {"worktree": self.wt, "also": [["a", "b", "c"]]})
+        rc, _, err = self.run_cli("select", {"worktree": self.wt, "also": [["a", "b", "c"]], "tests": self.TESTS})
         self.assertEqual(rc, 3, err)
         self.assertIn("also line 1", err)
 
@@ -523,13 +543,17 @@ class Cli(unittest.TestCase):
         # Catches a .rerun the CLI writes in another order or with `off` lines, and a failure with no why or exit.
         w = self.wt
         req = {"rerun": f"{w}/rerun", "change": "id2", "head": "h1", "tree": "t2", "changed": ["src/x.sh"],
-               "status": [["M", "src/x.sh"]], "passes": f"{w}/passes.tsv"}
+               "status": [["M", "src/x.sh"]], "passes": f"{w}/passes.tsv", "tests": self.TESTS}
         self.assertEqual(self.run_cli("rerun", req), (0, OLD.replace("change\tid1\nbase\th1\ntree\tt1\n",
                          "change\tid2\nbase\th1\ntree\tt2\ntested\tt1\n").replace("off\tt/c.test.sh\tfour\n", "")
                          + "changed\tsrc/x.sh\n", ""))
         self.assertEqual(self.run_cli("rerun", req | {"rerun": f"{w}/none"})[0::2],
                          (1, "no list of what the last run passed\n"))
         self.assertEqual(self.run_cli("rerun", "[]")[0], 3)
+        # Bug caught: a request with no test files of the engine's read each path as no test file, in silence.
+        for bad in ({k: v for k, v in req.items() if k != "tests"}, req | {"tests": "t/b.test.sh"}):
+            with self.subTest(tests=bad.get("tests")):
+                self.assertEqual(self.run_cli("rerun", bad)[0::2], (3, "testsel: the request: tests is no list of strings\n"))
         self.assertEqual(self.run_cli("nope", "{}")[0], 3)
 
 

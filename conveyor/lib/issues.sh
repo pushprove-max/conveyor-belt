@@ -57,7 +57,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
         p=$(strays | while IFS= read -r f; do jq -Rne --argjson n "$n" 'any(inputs | fromjson? | objects; .issue == $n)' "$f/cards.jsonl" >/dev/null 2>&1 && printf ' %s' "$f"; done)
         echo "conveyor: $what has no card in the state folder $ST; nothing to retry.${p:+ A card of it is in another state folder, which an older engine wrote to and this belt does not read:$p (doctor names it).} If the issue is held, release it with \`conveyor.sh control release $n\`, which starts a new card" >&2; return 1; fi ;;
     # A card whose process is gone or stopped was ended before the lock (unstick(), lib/run.sh): one still open runs.
-    open) echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry" >&2; return 1 ;;
+    open) { cardprocs <<<"$l"; echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry"; } >&2; return 1 ;; # cardprocs(): its pid and the processes under it; the reason last, the line the Board shows
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
   esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its

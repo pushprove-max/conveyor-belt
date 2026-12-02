@@ -5,7 +5,7 @@
 // Shared setup: dashboard-view.helpers.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, deliver, settle, full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, pickProject } from './dashboard-view.helpers.mjs';
+import { boot, deliver, settle, full, act, rulesP, ruled, panel, clone, iso, T0, CONTROL, pickProject, rulesByPart } from './dashboard-view.helpers.mjs';
 
 const SOLO = { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card at a time.', builtin: true,
   set: { cap: 1, pushCheck: true, rules: { teststep: 'solo', teststeponly: false, pushbatch: false } } };
@@ -173,11 +173,16 @@ test('Presets: the editor steps Cards at once and takes a combined run at a UTC 
   const ed = () => pp(w).querySelector('.pre-detail');
   // Bug (#2535): the editor's groups were its own five, with no part headings: each is a group of the Rules tab, in its
   // order, each rule under the heading of its part (the Tests seat, with no Rules row, under its group's first part).
-  assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, Array.from(g.querySelectorAll('h6'), (x) => x.textContent)]), [
-    ['queue', 'Queue & intake', ['Issue filtering', 'Where new issues start', 'Large issue splitting']],
-    ['models', 'Models & AI', ['Card seats', 'Automatic model routing']], ['belt', 'Belt & lanes', ['Belt concurrency']],
-    ['testing', 'Testing & checks', ['Card checks', 'Release test suite']], ['landing', 'Landing & push', ['Approvals & publishing', 'Pre-push verification']],
-    ['spend', 'Spend & limits', ['Usage guardrails', 'Dollar budgets']], ['automation', 'Automation & Foreman', ['Skip GitHub issues for', 'Self-heals & maintenance']]]);
+  // Bug (#2535 review): the check read the headings only, so a rule drawn under another part's heading passed; it reads
+  // the rules under each heading.
+  assert.deepEqual(Array.from(ed().querySelectorAll('.rules-group[data-set]'), (g) => [g.dataset.set, g.querySelector('h5').textContent, rulesByPart(g, 'h6')]), [
+    ['queue', 'Queue & intake', [['Issue filtering', ['P0', 'P1', 'P2', 'P3', 'followups', 'depGuard']], ['Where new issues start', ['start']], ['Large issue splitting', ['split']]]],
+    ['models', 'Models & AI', [['Card seats', ['model', 'tests', 'reviewer', 'judge', 'judgeOn', 'judgeRare', 'judgeAlways']], ['Automatic model routing', ['pick']]]],
+    ['belt', 'Belt & lanes', [['Belt concurrency', ['cap']]]],
+    ['testing', 'Testing & checks', [['Card checks', ['lint', 'testskip', 'teststep', 'teststeponly', 'failfast']], ['Release test suite', ['suiteMode', 'suiteAtOnce']]]],
+    ['landing', 'Landing & push', [['Approvals & publishing', ['visible', 'push', 'landAs', 'prMerge']], ['Pre-push verification', ['pushCheck', 'pushbatch', 'pushbatchwhen', 'pushbatchtests']]]],
+    ['spend', 'Spend & limits', [['Usage guardrails', ['guard']], ['Dollar budgets', ['cardusd', 'issueusd']]]],
+    ['automation', 'Automation & Foreman', [['Skip GitHub issues for', ['testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues']], ['Self-heals & maintenance', ['healsdays']]]]]);
   // Bug (#2536 follow-up): each row showed its rule key (`pick` under Auto-pick models by card group) in place of what
   // the rule does; a row from the Rules tab's ROWCOPY and a row with its own words both show the description, no key.
   const key = (k) => ed().querySelector(`.rules-row[data-rule="${k}"] .rules-key`);

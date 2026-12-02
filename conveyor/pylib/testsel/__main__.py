@@ -16,11 +16,13 @@ there. Its request:
   [[old start, old count, new start, new count, changes code]], guards: {line: [line]}}]}: the files the map
   selects go after selected, and the list is narrowed; a file it selects only by cases runs those cases;
   links: <.conveyor/test-links.json>; passes: <$TESTCACHE>;
-  testlines: <$TESTLINES>; hunks: <ranlines.jq's $d>; whole: cachewhole(); shared: the test map's shared files;
+  testlines: <$TESTLINES>; hunks: <ranlines.jq's $d>; whole: cachewhole(); tests: of the changes' files, the passes'
+  test files and the links' keys, the project's test files (testpaths(): lib/testlines.sh cachetests(), a list the
+  request must hold); shared: the test map's shared files;
   sources: the test map's sources; testPaths: the changed files that are test files; mainChanged: the files main
   changed since the list was tested (MAINFROM).
 rerun prints the list for a run again (rerunsince()): its request names rerun: <worktree>.rerun, change, head,
-tree, and the Facts of rerun.py by their names, with passes, testlines, hunks and whole as above; exit 1 or 2 as
+tree, and the Facts of rerun.py by their names, with passes, testlines, hunks, whole and tests as above; exit 1 or 2 as
 rerunsince() fails, its why on stderr. lib/testlist.sh rerunsince() runs it.
 cov prints covof's math of one changed shell file (cov(), below; .conveyor/test-changed.sh covpy runs it): its request
 names map, file, fns (the functions the map stands on), old (the changed functions TXFROM has) with their sums there,
@@ -92,7 +94,8 @@ def _readers(req: dict):
     rec = rd.testlines(_text(req.get("testlines")), "testlines.tsv") or None
     hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
     whole = int(req.get("whole", 50))
-    return last, whole, lambda ch: set(rd.readers(ch, last, whole, rec, hs))
+    tests = set(_strs(req.get("tests"), "tests"))
+    return last, whole, lambda ch: set(rd.readers(ch, last, whole, tests, rec, hs)), tests
 
 
 def _lines(rows: sl.Rows, c: dict) -> tuple[dict[str, dict], list[str]]:
@@ -238,9 +241,9 @@ def _readers_in(changes, shared, last, readers_of, exists, nocase, fs, case_file
 
 def readers(req: dict) -> dict:
     """readersin() (lib/testlist.sh): _readers_in() of the request's changes ([[status, file]]), shared, fs, cases
-    (the files on the list with only some cases), nocase, with passes, testlines, hunks and whole as select's, and
+    (the files on the list with only some cases), nocase, with passes, testlines, hunks, whole and tests as select's, and
     worktree, where a test file is one only while it is there. read false: it adds nothing (readersin() returns)."""
-    last, _, readers_of = _readers(req)
+    last, _, readers_of, _ = _readers(req)
     changes = [(s, p) for s, p in req.get("changes", [])]
 
     def exists(p):
@@ -382,11 +385,11 @@ def select(req: dict) -> dict:
         return os.path.isfile(os.path.join(req["worktree"], p))
     lst = _List(req, exists)
     paths = [p for _, p in lst.changes]
-    last, whole, readers_of = _readers(req)
+    last, whole, readers_of, tests = _readers(req)
     links = json.loads(_text(req.get("links")) or "{}")
     if not isinstance(links, dict):
         raise Refused(".conveyor/test-links.json line 1: no JSON object")
-    live = sl.links_to(sl.links_live(links, [f for f, i in last.items() if len(i) <= whole]), paths, exists,
+    live = sl.links_to(sl.links_live(links, [f for f, i in last.items() if len(i) <= whole], tests), paths, exists,
                        lambda m: print(m, file=sys.stderr))
     alls = sl.links_to(links, paths, exists, lambda m: None)  # warned once, by the live links above
     off = set(sl.change_links(alls)) - set(sl.change_links(live)) - set(lst.nocase)
@@ -472,7 +475,7 @@ def rerun(req: dict) -> tuple[int, str, str]:
     facts = rr.Facts(**{k: v for k, v in req.items() if k in names})
     if facts.status is not None:
         facts.status = [(s, p) for s, p in facts.status]
-    _, _, readers_of = _readers(req)
+    _, _, readers_of, _ = _readers(req)
     rc, new, why, _ = rr.since(old, req.get("change", ""), req.get("head", ""), req.get("tree", ""), facts, readers_of)
     return rc, rr.write(new) if new else "", why
 

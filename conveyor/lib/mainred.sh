@@ -655,7 +655,7 @@ redopen() { # <card id, or "">
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
 # no commit waits for a card; asked to look only (REDPROBE, lanequeue(), lib/cardlanes.sh), red when it would pick one, picking none.
 redpick() {
-  local lock rec s c l p w card='' o=()
+  local lock rec s c l p w card='' o=() seen
   [ -s "$MAINRED" ] || return 0
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null || { echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be locked; its fix card waits" >&2; return 1; }
@@ -673,8 +673,8 @@ redpick() {
   # The record goes to jq on its input, not as an argument: Linux refuses one over 128 KiB (issue 369).
   [ "$s" = "$rec" ] || { jq -c '{reds: .}' <<<"$s" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" && rec=$s; } \
     || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
+  seen=$(jq -r '.[] | .card | strings | select(. != "")' <<<"$rec" | cardsseen) || { exec {lock}>&-; return 0; } # failed, as a failed cardall() did, no pick
   while IFS=$'\t' read -r s p c; do # The card goes last: read drops an empty tab-separated field between two others.
-    if [ -n "$c" ]; then l=$(cardall "$c") && [ -z "$l" ] || continue; fi
     # A push block (pushred()) whose commit origin holds now (pushed by hand) is none: its entry loses it, and goes with no case.
     [ "$p" != true ] || ! atorigin "$s" || { jq -c --arg s "$s" '{reds: map(if .sha == $s then del(.push) else . end | select(.cases != [] or .push != null))}' <<<"$rec" > "$MAINRED.new" \
       && mv -f "$MAINRED.new" "$MAINRED" && rec=$(jq -c .reds "$MAINRED") || { exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; its fix card waits" >&2; return 1; }
@@ -688,7 +688,7 @@ redpick() {
         + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: "red"} + ($of.red // null | if . == null then {} else {lane: .} end) end' <<<"$rec")") \
       && append "$(lockstamp "$l")" || { exec {lock}>&-; echo "conveyor: the fix card of main's commit $s could not be picked" >&2; return 1; }
     exec {lock}>&-; echo "$card 0 false"; return 0
-  done < <(jq -r --arg o "${REDONLY:-}" '.[] | select($o == "" or .sha == $o) | [.sha, .push != null, .card // ""] | @tsv' <<<"$rec")
+  done < <(jq -r --arg o "${REDONLY:-}" --argjson seen "$seen" '.[] | select(($o == "" or .sha == $o) and (.card // "" | . == "" or (IN($seen[]) | not))) | [.sha, .push != null, .card // ""] | @tsv' <<<"$rec")
   exec {lock}>&-
 }
 # Whether the main-red record (mainred()) holds main red for any of <case>...: an entry of any commit lists one, and

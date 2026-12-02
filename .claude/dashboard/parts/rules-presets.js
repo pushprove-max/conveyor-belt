@@ -288,6 +288,12 @@
         button('Put back', 'btn-undo', `preset-putback-${r.dataset.rule}`, `Put ${keys.map(nameOf).join(', ')} back to ${named(f)}`, () => putBack(f, keys)));
     });
   }
+  // The preset in force for the Rules tab's views (parts/rules-studio.js): its name, and how many rows of the Rules
+  // panel differ from it (the rows presetMarks marks); null when none is in force.
+  function presetNow() {
+    const f = inForce(ctlNow());
+    return f ? { name: named(f), drift: Object.values(ROWS).filter((ks) => ks.some((k) => f.changed.includes(k))).length } : null;
+  }
   // ---- Presets: one panel above the rules (redesign B, #1885) ----
   // The panel: the line Preset in use, then the list and the preset picked side by side (one under the other on a
   // tablet or a phone: app.css). With no presets in the snapshot (an older Conveyor) it says so.
@@ -668,6 +674,6 @@
   window.DASH_APP.part('rules-presets', function (shared) {
     ({ S, SETS, partOf, list, same, plural, button, choice, seg, stepper, run, draw, say, guarded, relength, lastRead, lastLine, OVERLAP, OTHER } = shared);
     [['suiteMode', 'suite-mode'], ['teststep'], ['teststeponly'], ['start'], ['pick']].forEach(([k, at = k]) => { [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[at]; });
-    return { presetMarks, presetsPanel };
+    return { presetMarks, presetsPanel, presetNow };
   });
 })();

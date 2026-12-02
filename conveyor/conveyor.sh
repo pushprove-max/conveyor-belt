@@ -37,6 +37,17 @@ HERE=.; [[ ${BASH_SOURCE[0]} != */* ]] || HERE=${BASH_SOURCE[0]%/*}; HERE=$(cd "
 # with this PATH and this bash.
 . "$HERE/lib/portable.sh" && p_path && p_bash 5.1 "$HERE/conveyor.sh" "$@" && p_tools || exit 1
 exec {LOGFD}>&2 # the engine's own stderr: gh_write's privacy warnings, whatever a caller does with its stderr
+# Every git the engine and its card sessions run reads core.fsmonitor=false, whatever the checkout's config says: a
+# monitor daemon a worktree's git talks to can hang a card's git call with no error. One pair goes after the pairs
+# already in GIT_CONFIG_COUNT (a later pair wins), none when the last one is already this one (a nested conveyor.sh).
+# An empty count is none, as git reads it; one that is not a number is refused, as git would refuse every call.
+fm_n=${GIT_CONFIG_COUNT:-0}
+[[ $fm_n =~ ^(0|[1-9][0-9]{0,5})$ ]] || { echo "conveyor: GIT_CONFIG_COUNT=$GIT_CONFIG_COUNT is not a count" >&2; exit 1; }
+fm_k=GIT_CONFIG_KEY_$((fm_n - 1)) fm_v=GIT_CONFIG_VALUE_$((fm_n - 1))
+if ((fm_n == 0)) || [ "${!fm_k-}=${!fm_v-}" != core.fsmonitor=false ]; then
+  export GIT_CONFIG_COUNT=$((fm_n + 1)) "GIT_CONFIG_KEY_$fm_n=core.fsmonitor" "GIT_CONFIG_VALUE_$fm_n=false"
+fi
+unset fm_n fm_k fm_v
 # Every git the engine runs, without the loop's run lock (fd 8): the project's hooks git starts (pre-commit, post-checkout,
 # reference-transaction...) are not the loop, and one given the lock could pass it on to a second loop (run()).
 git() { command git "$@" 8>&-; }
@@ -162,6 +173,7 @@ cmd split-limits split-limits.sh 'split-limits [doneWhen|files|areas|chars=<n | 
 cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices clear <model>'
 cmd mockup mockup.sh 'mockup <issue> <file | ->'
 cmd testrules testrules.sh -
+cmd testpaths testpaths.sh -
 cmd watch watch.sh -
 cmd github github.sh -
 cmd main-test main-test.sh -

@@ -4,7 +4,7 @@ window.DASH_PANELS = ['machine', 'board','rules', 'needs', 'belt', 'belt3d', 'te
 // The files split from the panel files (parts/), loaded after app.js's own parts (app.js, DASH_APP.parts) and before
 // the panels: each panel file's, in the order that file asks for them.
 window.DASH_PARTS = ['parts/board-rows.js', 'parts/board-filters.js', 'parts/board-push.js', 'parts/board-cards.js', 'parts/board-followups.js', 'parts/belt-reviews.js',
-  'parts/rules-prices.js', 'parts/rules-moves.js', 'parts/rules-suite.js', 'parts/rules-lanes.js', 'parts/rules-presets.js', 'parts/rules-rows.js', 'parts/rules-produce.js', 'parts/rules-setup.js', 'parts/rules-place.js',
+  'parts/rules-prices.js', 'parts/rules-moves.js', 'parts/rules-suite.js', 'parts/rules-lanes.js', 'parts/rules-presets.js', 'parts/rules-rows.js', 'parts/rules-produce.js', 'parts/rules-setup.js', 'parts/rules-place.js', 'parts/rules-studio.js',
   'parts/tests-mutation.js', 'parts/tests-actions.js', 'parts/tests-debug.js', 'parts/tests-suite.js', 'parts/tests-rows.js',
   'parts/bench-score.js', 'parts/bench-versions.js', 'parts/bench-run.js', 'parts/bench-plan.js',
   'parts/heals-cards.js', 'parts/heals-sheet.js', 'parts/heals-page.js', 'parts/metrics-read.js', 'parts/metrics-spark.js', 'parts/metrics-rates.js', 'parts/needs-amend.js', 'parts/needs-ask.js','parts/health-steps.js', 'parts/health-perf.js', 'parts/health-tuning.js','parts/release-skip.js', 'parts/release-notes.js'];

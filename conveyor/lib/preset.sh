@@ -10,7 +10,11 @@
 #   from, or null. A missing file, or one that is not that shape, lists the built-ins only, with a line that says so.
 # - set: the rules a preset sets, in the control record's own shape ({cap, guard, start, ..., rules: {...}}): only the
 #   keys PRESETTOP and PRESETRULES name. A key this version does not know is listed as skipped, never dropped silently.
-#   A preset never holds a project's or a machine's own settings (held, order, never, the accounts, suiteMachine...).
+#   A preset never holds the per-card settings (cards), filing, pickBack, testsFrom or the record's state (held, order,
+#   now, picks, startHeld, preset...), nor a devbox suite machine's setupAt. Apply keeps an account the host file does
+#   not list, a devbox suite machine on a machine with no devbox command or a named box the account does not have, a
+#   seat whose CLI is not installed and, from a Board member (CONVEYOR_PRESET_MEMBER), any suite machine (presetdiff()).
+#   A devbox suite machine is applied under this project's tag (suitetag(), lib/control.sh).
 # - The record's preset: {id, version, at, set, was}: the preset applied last, its version then, when, the set of that
 #   version that the apply took, the changes it left as they are taken out (what the record is compared with, and what
 #   Put back puts back), and in was the value before of each rule
@@ -19,14 +23,17 @@
 PRESETS0=$CODE/lib/presets.json
 PRESETS=${HOST%/*}/presets.json
 PRESETVERSIONS=20 # the versions kept of one preset of yours, the one in force included
-PRESETTOP='["cap","guard","suiteAtOnce","suiteMode","pushCheck","model","reviewer","judge","tests","judgeOn","judgeRare","judgeAlways","start","depGuard","landAs","prMerge"]'
-PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues"]'
+PRESETTOP='["cap","lanes","laneLend","guard","suiteAtOnce","suiteMode","suiteMachine","pushCheck","model","reviewer","judge","tests","fix","testFix","judgeOn","judgeRare","judgeAlways","start","startCollaborator","depGuard","landAs","prMerge","account","reviewAccount"]'
+PRESETRULES='["P0","P1","P2","P3","followups","push","visible","lint","failfast","teststeponly","testskip","teststep","pushbatch","pushbatchwhen","pushbatchtests","split","pick","cardusd","issueusd","dayusd","healsdays","testissues","foremanissues","followupissues","releaseissues","splitissues","blockrun","followupdepth","docsweeps","harmbatch","flakyheld","mutwhen","mutmin","never","serena"]'
 # pflat: a set as a list of {key, path, value}, one a rule; pset: such a list as a set again; pknown: whether this
-# version knows the rule; pseat: whether it is a seat (a CLI, a model, an effort).
-PRESETJQ='def pflat: [(del(.rules) | to_entries[] | {key, path: [.key], value}), ((.rules // {}) | to_entries[] | {key, path: ["rules", .key], value})];
+# version knows the rule; pseat: whether it is a seat (a CLI, a model, an effort); pmachine($c; $tag): the entry with
+# a devbox suite machine as this project's (the record $c's, its tag $tag): its setupAt that of the record's when it
+# is the same box (suitekeep(), lib/control.sh), else none.
+PRESETJQ=$SUITEKEEP'def pflat: [(del(.rules) | to_entries[] | {key, path: [.key], value}), ((.rules // {}) | to_entries[] | {key, path: ["rules", .key], value})];
   def pset: reduce .[] as $e ({}; setpath($e.path; $e.value));
   def pknown($t; $r): .path as $p | if $p[0] == "rules" then ($r | index([$p[1]])) != null else ($t | index([$p[0]])) != null end;
-  def pseat: .path | length == 1 and (.[0] | IN("model", "reviewer", "judge", "tests"));
+  def pseat: .path | length == 1 and (.[0] | IN("model", "reviewer", "judge", "tests", "fix", "testFix"));
+  def pmachine($c; $tag): if .path == ["suiteMachine"] and (.value.kind? // null) == "devbox" then .value |= (del(.setupAt) | .tag = $tag | suitekeep($c.suiteMachine)) else . end;
   '
 PRESETID='^[a-z0-9][a-z0-9-]{0,63}$'
 
@@ -41,6 +48,9 @@ presetcheck() { # <set json>
           (if ($e.path | length) == 1 and ($d | has($e.key)) or ($e.path[0] == "rules" and ($d.rules | has($e.path[1]))) then "a preset never holds it: it belongs to one project or one machine"
            else "this version of Conveyor has no such rule" end)
         elif pseat then (.value | if . == null then null
+          # A fix or testFix seat can name a model alone, one of the pack'"'"'s models.allowed (as `control` writes it).
+          elif ($e.key | IN("fix", "testFix")) and type == "object" and (keys - ["effort"]) == ["model"] and (.effort == null or (.effort | type) == "string") then
+            (if .model | type == "string" and test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") then null else "not a model name" end)
           elif type != "object" or ((keys - ["effort"]) != ["cli", "model"]) or (.cli | type != "string" or (IN($cl | split(" ")[]) | not)) then "not a seat: it names a CLI Conveyor runs, a model and an effort"
           elif (.model | type != "string" or (test("^[A-Za-z0-9][]A-Za-z0-9._:/@[-]{0,191}$") | not)) then "not a model name"
           elif .effort != null and .cli == "opencode" and $e.key == "model" then "an OpenCode builder takes no effort: name the model alone"
@@ -53,7 +63,9 @@ presetcheck() { # <set json>
         elif .key == "judgeRare" and (.value | type != "array" or length != (unique | length)) then "not a list of P0 to P3, none twice"
         else null end)}
       # A seat as control model writes it: an effort not named is null, never the default of the seed (a record that leaves it out reads that).
-      | if .why == null and pseat and .value != null then .value = {cli: .value.cli, model: .value.model, effort: (.value.effort // null)} else . end)
+      | if .why == null and pseat and .value != null then .value = (.value | (if has("cli") then {cli} else {} end) + {model, effort: (.effort // null)}) else . end
+      # A devbox suite machine with no setupAt: when its box last ran the setup is that box'"'"'s, never a preset'"'"'s.
+      | if .why == null and .path == ["suiteMachine"] and (.value | type) == "object" then .value |= del(.setupAt) else . end)
     | if any(.[]; .path == ["rules", "teststep"] and .value == "solo" and .why == null) then map(if .path == ["rules", "teststeponly"] and .value == true then .why = $sb else . end) else . end' <<<"$1" 2>/dev/null) && [ -n "$s" ] || return 1
   # The rest at once on the defaults (start apart: the record holds its spans with it), then one by one when that fails.
   v=$(jq -c "$PRESETJQ"'map(select(.why == null and .key != "start" and (pseat | not))) | pset' <<<"$s")
@@ -93,19 +105,34 @@ presetsmine() {
 # lib/control.sh).
 # Its preset <action> on the record at <file> (CONTROL, or a copy of it), each hold it drops logged to <hold log>:
 # what it prints, and its exit. An apply, putback or undo that opens or ends a New issues span reads the newest issue's
-# number (presetnewest()), then asks again with it.
+# number (presetnewest()), one that moves startCollaborator from queue to held the open issues a collaborator opened
+# (presetcollab()), one that sets a devbox suite machine of a named box the account's devboxes (presetboxes()), then
+# asks again with it: each is read once.
 presetpy() { # <file> <hold log> <action> [args]
-  local cl=() x rc n
-  for x in $CLINAMES; do command -v "${CLIBIN[$x]:-$x}" >/dev/null || cl+=("$x"); done
-  presetcall "$1" "$2" "${cl[*]}" '' "${@:3}"; rc=$?
-  [ "$rc" = 3 ] || return "$rc"
-  n=$(presetnewest) || return 1
-  presetcall "$1" "$2" "${cl[*]}" "$n" "${@:3}"
+  local cl rc n='' p='' b=''
+  cl=$(presetmissing)
+  while :; do
+    presetcall "$1" "$2" "$cl" "$n" "$p" "$b" "${@:3}"; rc=$?
+    case $rc in
+      3) [ -z "$n" ] || return 1; n=$(presetnewest) || return 1 ;;
+      4) [ -z "$p" ] || return 1; p=$(presetcollab) || return 1 ;;
+      5) [ -z "$b" ] || return 1; b=$(presetboxes) || return 1 ;;
+      *) return "$rc" ;;
+    esac
+  done
 }
-presetcall() { # <file> <hold log> <CLIs not installed> <newest issue or ""> <action> [args]
-  ctlrun preset "$1" "$CODE/lib/control-defaults.json" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
+presetcall() { # <file> <hold log> <commands not installed> <newest issue or ""> <collaborators' open issues or ""> <devboxes or ""> <action> [args]
+  ctlrun preset "$1" "$CODE/lib/control-defaults.json" cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" \
     cardidre="$CARDIDRE" holdlog="$2" clock="${CONVEYOR_NOW:-}" presets0="$PRESETS0" presets="$PRESETS" presettop="$PRESETTOP" \
-    presetrules="$PRESETRULES" efforts="$EFFORTS" clinames="$CLINAMES" missing="$3" ${4:+"top=$4"} -- "${@:5}"
+    presetrules="$PRESETRULES" efforts="$EFFORTS" clinames="$CLINAMES" missing="$3" host="$HOST" suitetag="$(suitetag)" \
+    ${CONVEYOR_PRESET_MEMBER:+member=1} ${4:+"top=$4"} ${5:+"collab=$5"} ${6:+"boxes=$6"} -- "${@:7}"
+}
+# The CLIs (CLINAMES) and the devbox command (a devbox suite machine's, lib/suitehost.sh) this machine has not
+# installed, as words.
+presetmissing() {
+  local x cl=()
+  for x in $CLINAMES devbox; do command -v "${CLIBIN[$x]:-$x}" >/dev/null || cl+=("$x"); done
+  printf '%s\n' "${cl[*]}"
 }
 # list, show <id> or diff <id>: what it prints, and its exit.
 presetread() { pysame "preset $1" presetask presetsh "$@"; } # <list | show | diff> [<id>]
@@ -155,17 +182,38 @@ presetgetsh() { # <id>
 }
 
 # What applying <preset> to the record <c> would change: {id, name, version, changes: [{key, path, now, after, kept}],
-# same: [keys], notin: the rules a preset can set that this one does not}. kept: why a change is left as it is (a
-# seat whose CLI this machine has not installed; or the change the record's checks refuse with the record's own
-# rules: teststep solo or testskip on onto teststeponly on, or teststeponly on onto either, SOLOBAD and TESTSKIPBAD),
-# which Apply leaves as it is and applies the others.
+# same: [keys], notin: the rules a preset can set that this one does not}. A devbox suite machine is compared and
+# applied as this project's (pmachine()). kept: why a change is left as it is (a suite machine from a Board member,
+# CONVEYOR_PRESET_MEMBER: only an admin chooses where a release's suite runs, as the Board's suite-machine action
+# says; a seat whose CLI this machine has not installed; an account the host file does not list (acctdir()); a devbox
+# suite machine on a machine with no devbox command, or of a box the account's devboxes do not name (presetboxes());
+# or the change the record's checks refuse with the record's own rules: teststep solo or testskip on onto teststeponly
+# on, or teststeponly on onto either, SOLOBAD and TESTSKIPBAD), which Apply leaves as it is and applies the others.
+# The lanes change also has removed: [{lane, kinds}], each lane of the record past the preset's lanes that names
+# kinds (Card 1 is lane 1), which Apply drops.
 presetdiff() { # <control record> <preset>
-  local cl=() x
-  for x in $CLINAMES; do command -v "${CLIBIN[$x]:-$x}" >/dev/null || cl+=("$x"); done
-  jq -c --argjson p "$2" --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" --arg sb "$SOLOBAD" --arg tb "$TESTSKIPBAD" --args "$PRESETJQ$PRESETSOLO"'. as $c | ($p.set | pflat) as $f
+  local cl=() x na bx='[]' tg
+  read -ra cl <<<"$(presetmissing)"
+  tg=$(suitetag)
+  na=$(jq -r '.set | objects | .account, .reviewAccount | strings' <<<"$2" | while IFS= read -r x; do acctdir "$x" >/dev/null 2>&1 || printf '%s\n' "$x"; done \
+    | jq -Rsc 'split("\n") | map(select(. != ""))') || return 1
+  # The account's devboxes are read only for a change to a named box that no other rule keeps.
+  if [ -z "${CONVEYOR_PRESET_MEMBER:-}" ] && [[ " ${cl[*]} " != *" devbox "* ]] && jq -e --argjson p "$2" --arg tag "$tg" "$PRESETJQ"'. as $c
+      | any($p.set | pflat[] | pmachine($c; $tag); .path == ["suiteMachine"] and (.value.kind? // null) == "devbox" and (.value.box | type) == "string" and .value != $c.suiteMachine)' <<<"$1" >/dev/null; then
+    bx=$(presetboxes) || return 1
+  fi
+  jq -c --argjson p "$2" --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" --argjson na "$na" --argjson bx "$bx" --arg tag "$tg" --arg m "${CONVEYOR_PRESET_MEMBER:-}" \
+    --arg sb "$SOLOBAD" --arg tb "$TESTSKIPBAD" --args "$PRESETJQ$PRESETSOLO"'. as $c | [$p.set | pflat[] | pmachine($c; $tag)] as $f
     | {id: $p.id, name: $p.name, version: $p.version,
        changes: ([$f[] | . as $e | ($c | getpath($e.path)) as $now | select($now != $e.value)
-         | {key, path, now: $now, after: .value, kept: (if pseat and .value != null and (.value.cli | IN($ARGS.positional[])) then "kept: the CLI is not installed" else null end)}]
+         | {key, path, now: $now, after: .value, kept: (if .path == ["suiteMachine"] and $m != "" then "kept: only an admin changes where the release suite runs"
+             elif pseat and .value != null and (.value.cli | IN($ARGS.positional[])) then "kept: the CLI is not installed"
+             elif .path == ["account"] or .path == ["reviewAccount"] then (if .value | IN($na[]) then "kept: the host file lists no such account" else null end)
+             elif .path == ["suiteMachine"] and (.value.kind? // null) == "devbox" then
+               (if "devbox" | IN($ARGS.positional[]) then "kept: the devbox command is not installed"
+                elif (.value.box | type) == "string" and (.value.box | IN($bx[]) | not) then "kept: the account has no devbox of that name" else null end)
+             else null end)}
+         + (if .path == ["lanes"] then {removed: [$now // [] | to_entries[] | select(.key >= ($e.value // [] | length) and .value != []) | {lane: (.key + 1), kinds: .value}]} else {} end)]
          | solokept($c; .; "kept: refused, \($sb)") | testskipkept($c; .; "kept: refused, \($tb)")),
        same: [$f[] | . as $e | select(($c | getpath($e.path)) == $e.value) | .key],
        notin: (($t | length) + ($r | length) - ($f | length))}' "${cl[@]}" <<<"$1"
@@ -182,9 +230,10 @@ PRESETSOLO='def pairkept($c; $x; $k; $v; $why): def aft($r): ($x | map(select(.k
   '
 
 # The record <c> with <entries> ([{path, after}]) written into it, each start through its span (as `control start`
-# keeps startHeld, lib/control.sh: <top> is the newest issue's number), and its preset field set to <preset field>.
-presetput() { # <control record> <entries> <top> <preset field>
-  jq -c --argjson x "$2" --argjson n "$3" --argjson pf "$4" 'reduce $x[] as $e (.;
+# keeps startHeld, lib/control.sh: <top> is the newest issue's number), the issues <seen> (presetseen()) added to
+# startSeen, and its preset field set to <preset field>.
+presetput() { # <control record> <entries> <top> <preset field> <seen>
+  jq -c --argjson x "$2" --argjson n "$3" --argjson pf "$4" --argjson s "$5" 'if $s == [] then . else .startSeen = (.startSeen + $s | unique) end | reduce $x[] as $e (.;
       if $e.path == ["start"] then (if .start == $e.after then . elif $e.after == "held" then .start = "held" | .startHeld += [{from: $n, to: null}]
         else .start = "queue" | .startHeld[(.startHeld | length) - 1].to = $n end)
       else setpath($e.path; $e.after) end) | .preset = $pf' <<<"$1"
@@ -194,9 +243,27 @@ presettop() { # <control record> <entries>
   jq -en --argjson c "$1" --argjson x "$2" 'any($x[]; .path == ["start"] and .after != $c.start)' >/dev/null || { echo 0; return; }
   presetnewest
 }
+# When <entries> move startCollaborator from queue to held: the open issues a collaborator opened, but those opened
+# after the filing hooks' mark, which `control start collaborator held` adds to startSeen so that neither adopted() nor
+# the pick holds one (lib/control.sh); else [].
+presetseen() { # <control record> <entries>
+  local p
+  jq -en --argjson c "$1" --argjson x "$2" '$c.startCollaborator == "queue" and any($x[]; .path == ["startCollaborator"] and .after == "held")' >/dev/null || { echo '[]'; return; }
+  p=$(presetcollab) || return 1
+  jq -c --argjson c "$1" '[.[] | select($c.filing == null or . <= $c.filing)]' <<<"$p"
+}
 # Read once in a CONVEYOR_PY_VERIFY run (pyonce(), lib/control.sh): an issue that opens between its two sides' reads
 # would make them differ.
 presetnewest() { pyonce newest presetnewestgh; }
+presetcollab() { pyonce collab presetcollabgh; }
+presetcollabgh() { collabopen || { echo "conveyor: cannot read who opened the open issues; nothing changed" >&2; return 1; }; }
+# The names of the account's devboxes, a JSON list (hostboxes(), lib/suitehost.sh), which a suite machine of a named
+# box needs: Apply never sets a box the account does not have.
+presetboxes() { pyonce boxes presetboxesls; }
+presetboxesls() {
+  hostboxes || { echo "conveyor: cannot read the account's devboxes ($SH_WHY), which a preset that names a devbox needs; nothing changed" >&2; return 1; }
+  printf '%s\n' "$SH_BOXES"
+}
 presetnewestgh() {
   timeout 60 gh issue list --state all --limit 1 --json number 2>/dev/null | jq -e '.[0].number // 0 | numbers' \
     || { echo "conveyor: cannot read the newest issue number, which New issues start in needs; nothing changed" >&2; return 1; }
@@ -241,41 +308,55 @@ presetputbacksh() { # [<rule>]...
 # preset field {id, version, at, set, was} set. An apply's set is the preset's but each change it left as it is
 # (skipped, a seat whose CLI is not installed, refused): the project did not take it, so it shows as no rule changed
 # since and Put back never writes it. A putback's set stays the one in force: a rule it did not name is still that set's.
+# One that writes the cap or the lanes is refused whole when the record it would make has more lanes than its cap
+# (CAP0 when that is null), whichever of the two it writes or leaves as it is. The cap is written first.
 presetapply_() { # <preset> <apply|putback> [<rule to skip>]...
-  local p=$1 w=$2 c d x top new pf; shift 2
+  local p=$1 w=$2 c d x y top new pf sn; shift 2
   c=$(ctl) || return 1
   d=$(presetdiff "$c" "$p") || return 1
   # A rule skipped can leave a change the record refuses with another (teststep solo or testskip on applied,
   # teststeponly on kept): it is kept too.
   x=$(jq -c --argjson c "$c" --args "$PRESETSOLO"'[.changes[] | select(.kept == null) | .kept = (if .key | IN($ARGS.positional[]) then "skipped" else null end)]
-    | [solokept($c; .; "refused") | testskipkept($c; .; "refused") | .[] | select(.kept == null) | {key, path, after}]' "$@" <<<"$d") || return 1
+    | [solokept($c; .; "refused") | testskipkept($c; .; "refused") | .[] | select(.kept == null) | {key, path, after}]
+    | map(select(.path == ["cap"])) + map(select(.path != ["cap"]))' "$@" <<<"$d") || return 1
+  y=$(jq -r --argjson x "$x" --argjson d "$CAP0" 'select(any($x[]; .path == ["cap"] or .path == ["lanes"])) | reduce $x[] as $e (.; setpath($e.path; $e.after))
+    | (.cap // $d) as $n | select((.lanes | type) == "array" and (.lanes | length) > $n) | "the record would have \(.lanes | length) lanes, more than its cap of \($n)"' <<<"$c") || return 1
+  [ -z "$y" ] || { echo "conveyor: preset $w $(jq -r .id <<<"$p"): $y; nothing changed" >&2; return 2; }
   top=$(presettop "$c" "$x") || return 1
-  pf=$(jq -c --argjson p "$p" --argjson x "$x" --argjson d "$d" --arg w "$w" --arg at "$(clock)" "$PRESETJQ"'
-    (if $w == "apply" then ([$d.changes[].path] - [$x[].path]) as $left | [$p.set | pflat[] | select(.path as $q | $left | index([$q]) | not)] | pset else $p.set end) as $set
+  sn=$(presetseen "$c" "$x") || return 1
+  pf=$(jq -c --argjson p "$p" --argjson x "$x" --argjson d "$d" --arg w "$w" --arg at "$(clock)" --arg tag "$(suitetag)" "$PRESETJQ"'. as $c
+    | (if $w == "apply" then ([$d.changes[].path] - [$x[].path]) as $left | [$p.set | pflat[] | pmachine($c; $tag) | select(.path as $q | $left | index([$q]) | not)] | pset else $p.set end) as $set
     | {id: $p.id, version: $p.version, at: $at, set: $set,
     was: (. as $c | reduce $x[] as $e ({preset: ($c.preset | if . == null then null else del(.was) end)}; setpath($e.path; $c | getpath($e.path))))}' <<<"$c")
-  new=$(presetput "$c" "$x" "$top" "$pf") || return 1
+  new=$(presetput "$c" "$x" "$top" "$pf" "$sn") || return 1
   presetwrite "$c" "$new" "$w $(jq -r .id <<<"$p")"
 }
 # Under the lock: Undo of the last apply: each rule it changed back to its value before, and the preset in force before.
 # With --at, only while the last apply is the one made at that time (the record's preset.at): the Board's Undo of its
 # own apply never undoes one made since, from a shell or another Board.
 presetundosh() { # [--at <time>]
-  local c x top new pf
+  local c x top new pf sn
   [ $# = 0 ] || { [ $# = 2 ] && [ "$1" = --at ]; } || { echo "usage: conveyor.sh preset undo [--at <time>]" >&2; return 2; }
   c=$(ctl) || return 1
   [ $# = 0 ] || jq -e --arg a "$2" '.preset.at == $a' <<<"$c" >/dev/null \
     || { echo "conveyor: the last preset apply is not the one made at $2: $(jq -r '.preset | if . == null then "no preset is in force" else "the apply in force is \(.id) at \(.at)" end' <<<"$c"); nothing changed" >&2; return 2; }
+  # Only an admin chooses where a release's suite runs (presetdiff()): a Board member's Undo never puts one back.
+  [ -z "${CONVEYOR_PRESET_MEMBER:-}" ] || ! jq -e '.preset.was | objects | has("suiteMachine")' <<<"$c" >/dev/null \
+    || { echo "conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed" >&2; return 2; }
   x=$(jq -ce "$PRESETJQ"'.preset.was | objects | del(.preset) | pflat | map({key, path, after: .value})' <<<"$c") \
     || { echo "conveyor: no preset apply to undo; nothing changed" >&2; return 1; }
   pf=$(jq -c '.preset.was.preset' <<<"$c")
   top=$(presettop "$c" "$x") || return 1
-  new=$(presetput "$c" "$x" "$top" "$pf") || return 1
+  sn=$(presetseen "$c" "$x") || return 1
+  new=$(presetput "$c" "$x" "$top" "$pf" "$sn") || return 1
   presetwrite "$c" "$new" undo
 }
 
-# The rules of the record <c> that a preset can hold, as a set: each seat only when `control model` (or reviewer,
-# judge, tests) set it, naming its CLI; one that names none is the seed's default, which no other machine need share.
+# The rules of the record <c> that a preset can hold, as a set: the builder's, reviewer's, judge's and tests seats
+# only when `control model` (or reviewer, judge, tests) set it, naming its CLI; one that names none is the seed's
+# default, which no other machine need share. The fix and testFix seats always: null is the builder's, and one that
+# names a model alone is one of the pack's models.allowed. A key the record does not hold (lanes, laneLend) is saved
+# as null, as the record reads it.
 presetrules() { # <control record>
   jq -c --argjson t "$PRESETTOP" --argjson r "$PRESETRULES" '. as $c | ([$t[] | select(IN("model", "reviewer", "judge", "tests") and ($c[.].cli? | type) != "string" | not) | {key: ., value: $c[.]}] | from_entries)
     + {rules: ([$r[] | select(. as $k | $c.rules | has($k)) | {key: ., value: $c.rules[.]}] | from_entries)}' <<<"$1"
@@ -346,10 +427,12 @@ presetdelete_() { # <id>
   presetsputfile "$(jq -c --arg i "$1" '.presets |= map(select(.id != $i)) | .gone = ((.gone // []) + [$i] | unique)' <<<"$f")"
 }
 # One file of one preset, to keep or share: {"conveyorPreset": 1, id, name, what, from, version, set}; with no id, this
-# project's rules now (presetrules()), saved nowhere. It holds no account, no path and no issue number.
+# project's rules now (presetrules()), checked as a save checks them (presetcheck()), saved nowhere. It holds no issue
+# number, no per-card setting and no devbox's setupAt: an account by its name only, never its folder.
 presetexport() { # [<id>]
   local p c
-  if [ $# = 0 ]; then c=$(ctl) || return 1; p=$(jq -cn --argjson s "$(presetrules "$c")" '{id: "these-rules", name: "These rules", what: "", from: null, version: 1, set: $s}')
+  if [ $# = 0 ]; then c=$(ctl) && c=$(presetcheck "$(presetrules "$c")") || return 1
+    p=$(jq -c '{id: "these-rules", name: "These rules", what: "", from: null, version: 1, set}' <<<"$c")
   else p=$(presetget "$1") || return 1; fi
   jq '{conveyorPreset: 1, id, name, what: (.what // ""), from, version, set}' <<<"$p"
 }

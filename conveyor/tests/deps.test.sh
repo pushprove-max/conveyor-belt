@@ -77,6 +77,21 @@ t_dependsnear() {
   [ "$(cat "$T/$CASE/run.out")" = '[[20,[],["Depends on #12"]],[21,[],["- Depends on: #12"]],[22,[],["**Depends on:** #12"]],[23,[],["depends on: #12"]],[24,[12],[]],[25,[],[]],[26,[],[]],[27,[12],["* depends on #13"]],[28,[],["Depends  on: #12"]]]' ] \
     || fail "a Depends on line in a near form was not read as a bad-form line, or another line changed how it reads: $(cat "$T/$CASE/run.out")"
 }
+# landed($cards) gives the issues whose newest card has a landed line (#1); it must keep that answer while the cards it
+# has seen are a set (#2561). Bug caught: an older card's late landed line after a newer card's first line marks its
+# issue landed (#2); a card that is a number and the same text as a string (#3), a null card and the string "null"
+# (#4), or a line with no card and an empty card (#5) taken for one card, so a waiting issue starts or stays held.
+t_landedset() {
+  setup '[]'
+  fx_in 'jq -nc "$DEPS"'"'"'[{card: "a", issue: 1, step: "picked"}, {card: "a", issue: 1, step: "landed"},
+    {card: "a", issue: 2, step: "picked"}, {card: "b", issue: 2, step: "picked"}, {card: "a", issue: 2, step: "landed"},
+    {card: 5, issue: 3, step: "picked"}, {card: "5", issue: 3, step: "picked"}, {card: "5", issue: 3, step: "landed"},
+    {card: "null", issue: 4, step: "picked"}, {card: null, issue: 4, step: "picked"}, {card: "null", issue: 4, step: "landed"},
+    {card: "", issue: 5, step: "picked"}, {issue: 5, step: "picked"}, {card: "", issue: 5, step: "landed"}] as $c
+    | [landed($c), landed([])]'"'"''
+  [ "$(cat "$T/$CASE/run.out")" = '[[1,3],[]]' ] \
+    || fail "landed() gave a wrong set: an older card's late line counted, or a number, null or missing card was taken for a string one: $(cat "$T/$CASE/run.out")"
+}
 # Bug: an issue whose Depends on line had no colon was picked at once. #20 is P0 and older than #12, so an issue whose
 # line is ignored is picked first; held, it is not picked even once #12 has landed, and its rule quotes the line.
 t_dependsnearpick() {

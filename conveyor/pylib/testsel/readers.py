@@ -8,7 +8,6 @@ from collections.abc import Iterable
 
 ENG = re.compile(r"^conveyor/tests/[^/]+\.test\.sh$")
 LIB = re.compile(r"^conveyor/lib/[^/]+\.sh$")
-TST = re.compile(r"(^|/)[^/]+\.test\.[^/]+$")
 TREE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 Change = tuple[str, str]
@@ -27,11 +26,6 @@ def eng(p: str) -> bool:
 def src(p: str) -> bool:
     """An engine case file or library file."""
     return eng(p) or bool(LIB.match(p))
-
-
-def tst(p: str) -> bool:
-    """A test file by its name."""
-    return bool(TST.search(p))
 
 
 def _tsv(text: str, name: str, least: int, shape: str, most: int = 0) -> list[list[str]]:
@@ -122,9 +116,10 @@ def less_shared(changes: list[Change], shared: Iterable[str]) -> list[Change]:
     return [c for c in changes if c[1] not in s]
 
 
-def _marks(changes: list[Change]) -> tuple[set[str], set[str], set[str], set[str]]:
-    """cachereaders()'s ch (what the change touches), ct (less what a test file of it touches), cx (less what an
-    engine case or library file touches too) and ed (the files it edits). A file added or deleted marks its folder."""
+def _marks(changes: list[Change], tests: set[str]) -> tuple[set[str], set[str], set[str], set[str]]:
+    """cachereaders()'s ch (what the change touches), ct (less what a test file of it, one of <tests>, touches), cx
+    (less what an engine case or library file touches too) and ed (the files it edits). A file added or deleted marks
+    its folder."""
     ch, ct, cx, ed = set(), set(), set(), set()
 
     def mark(p, e, t):
@@ -135,7 +130,7 @@ def _marks(changes: list[Change]) -> tuple[set[str], set[str], set[str], set[str
                 cx.add(p)
     for st, p in changes:
         e = src(p)
-        mark(p, e, tst(p))
+        mark(p, e, p in tests)
         if st.startswith("M"):
             ed.add(p)
         if st.startswith(("A", "D")):
@@ -143,14 +138,16 @@ def _marks(changes: list[Change]) -> tuple[set[str], set[str], set[str], set[str
     return ch, ct, cx, ed
 
 
-def readers(changes: list[Change], last: dict[str, list[str]], whole: int,
+def readers(changes: list[Change], last: dict[str, list[str]], whole: int, tests: Iterable[str],
             rec: dict | None = None, hs: Hunks | None = None) -> list[str]:
     """cachereaders(): the test files whose last pass (<last>, passes()) read a file of <changes> ((status, path)): an
     input, a folder it listed that a file is added to or deleted from, a path it looked for that a file is added under.
-    An engine case or library file brings no engine case file; a test file brings no other test file; a pass of more
-    than <whole> inputs is not read. With <rec> (testlines()) and <hs> (hunks()), a reader only by a file the change
-    edits whose lines its pass ran on record is one when the change touches one of them (ran_lines())."""
-    ch, ct, cx, ed = _marks(changes)
+    An engine case or library file brings no engine case file; a test file (one of <tests>: the project's,
+    cachetests() in lib/testlines.sh) brings no other test file; a pass of more than <whole> inputs is not read. With
+    <rec> (testlines()) and <hs> (hunks()), a reader only by a file the change edits whose lines its pass ran on record
+    is one when the change touches one of them (ran_lines())."""
+    tests = set(tests)
+    ch, ct, cx, ed = _marks(changes, tests)
 
     def hit(p, e, t, f):
         return (p in cx) if e else ((p in ct) or (p == f and p in ch)) if t else (p in ch)
@@ -158,7 +155,7 @@ def readers(changes: list[Change], last: dict[str, list[str]], whole: int,
     for f, ins in last.items():
         if len(ins) > whole:
             continue
-        e, t, q = eng(f), tst(f), []
+        e, t, q = eng(f), f in tests, []
         for a in ins:
             own = hit(a, e, t, f)
             if not own and (a.endswith("/") or not hit(a + "/", e, t, f)):

@@ -243,6 +243,16 @@ endedrecs() { local f=${READ_ENDED:-$ENDED}; [ ! -e "$f" ] || cat -- "$f"; }
 cardall() { # <card>
   { endedrecs | grep -F "{\"card\":\"$1\"," || [ $? = 1 ]; } && stdb ask card "$1"
 }
+# Of the cards on the input (one a line), those with a line in the ended list or the card records (as cardall()), as a
+# JSON array: one read of each for all of them, not one cardall() each (95 cards took 5 s of each main-red pick, #2562).
+cardsseen() {
+  local ids o=() c
+  mapfile -t ids
+  for c in "${ids[@]}"; do [ -z "$c" ] || o+=(card "$c" --); done
+  [ ${#o[@]} != 0 ] || { echo '[]'; return 0; }
+  unset 'o[-1]'
+  { endedrecs && stdb ask "${o[@]}"; } | jq -Rcn --args '([inputs | fromjson? | objects | .card | strings] | unique) as $h | [$ARGS.positional[] | select(IN($h[]))] | unique' "${ids[@]}"
+}
 # The archive run, which moves finished cards' lines there (archiverun(), at the start of a loop turn).
 . "$HERE/lib/archive.sh" || exit 1
 # The attempts record of each issue (attempt(), attempts()): its writers and readers are in several files.
@@ -442,8 +452,11 @@ leftkeep() { # <worktree>
   done
 }
 unpricedleft() { # <worktree>: an earlier try with no price left its output (outfirst()); a try refused on stderr alone leaves an empty one
+  # A Codex try's empty output counts with its stderr kept beside it (<worktree>.outerr.first, -2 and on), as outkeep()
+  # keeps the two. Bug: with every Codex try refused on stderr alone, a stop in a retry's wait wrote no line, and clean()
+  # removed that stderr.
   local x
-  for x in "$1".out.first "$1".out.first-*; do [ ! -s "$x" ] || return 0; done
+  for x in "$1".out.first "$1".out.first-*; do [ ! -s "$x" ] && { [ ! -e "$x" ] || [ ! -s "$1.outerr${x#"$1.out"}" ]; } || return 0; done
   return 1
 }
 outkeep() { # <card> <step> <the line>

@@ -90,6 +90,21 @@ cardsending() {
   jq -Rrn '[inputs | fromjson? | objects] | group_by(.card)[] | map(select(.step == "worktree" and (.pid | type) == "number")) | last | select(.)
     | "\(.card)\t\(.pid)\t\(.started // "")"' | while IFS=$'\t' read -r c p t; do ! p_alive "$p" "$t" || printf '%s\t%s\n' "$c" "$p"; done
 }
+# The process of each open card on its input (card lines; open: none of its lines is a landed, pushed, closed or blocked
+# one), for retry()'s refusal (lib/issues.sh): "card <card>: pid <pid>", the pid of its last worktree line, or before
+# that line, of the start line of its split judge (splitpid(), lib/slices.sh), then, while that process runs
+# (p_alive()), one line for each process under it (tree(), lib/run.sh): "  pid <pid>: <its command line, cut to 120
+# characters>". A process that ended between the two looks is left out.
+cardprocs() {
+  local c p t k a
+  jq -Rrn '[inputs | fromjson? | objects] | group_by(.card)[] | select(all(.step | IN("landed", "pushed", "closed", "blocked") | not))
+    | (map(select(.step == "worktree" or (.step == "start" and .of == "split"))) | last) as $w | "\(.[0].card)\t\($w.pid // "")\t\($w.started // "")"' | while IFS=$'\t' read -r c p t; do
+    [[ $p =~ ^[1-9][0-9]*$ ]] || { printf 'card %s: no pid in its lines\n' "$c"; continue; }
+    p_alive "$p" "$t" || { printf 'card %s: pid %s, not running\n' "$c" "$p"; continue; }
+    printf 'card %s: pid %s\n' "$c" "$p"
+    for k in $(tree "$p" | tail -n +2); do a=$(ps -ww -o args= -p "$k" 2>/dev/null) && printf '  pid %s: %s\n' "$k" "${a:0:120}"; done
+  done
+}
 TCRETRY='retried once with its kept work: a card with no GitHub issue is tried again once before it goes to the owner'
 tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo "conveyor: card $1: $TCRETRY" >&2; } # <card>: a card of tcfirst() given back, under the records' lock and the record's
 # The `Depends on:` lines of the parent issue of each review follow-up testpick() may pick (an entry not held, with a

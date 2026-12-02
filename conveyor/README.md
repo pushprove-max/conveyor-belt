@@ -616,7 +616,8 @@ the last output, and usage: the running total from the session file Codex keeps 
 then the turn's own usage once it completes, as input, cache reads and output (reasoning counted in it). Codex reports
 no cache writes, so write and write1h are 0. The step's line holds its tokens under `codex` and the same split, and
 the Board prices it at the model's list price, as a Codex review. A session stopped or timed out before its turn
-completed is read from that session file's running total. Codex's session file is removed once read, as a review's is.
+completed is read from that session file's running total. A fix that resumes the build's session uses the same
+file, so its live usage and its stopped line count only the tokens added after it resumed. Codex's session file is removed once read, as a review's is.
 
 Claude accounts (`control account`) and the weekly limit apply to Claude sessions only: a Codex session runs on no
 Claude account, and while the builder is Codex the usage-limit guard does not read the builder's account.
@@ -1625,8 +1626,8 @@ of these rules, for an inputs line and a `TESTRUN reads` line alike: a change to
 file. A whole run of the engine's runner loads every case file, and every case loads every library file, so a pass of a
 case file can read all of them. A run of one case file loads only that file, `conveyor/tests/lib.sh` and the
 `conveyor/tests/helpers/*.sh` files it names. The test map gives a card the case files of a library file. A test file that is not an engine case
-file and read the changed file still gets on the list, unless the changed file is a test file too (a path that ends
-`.test.sh`, `.test.mjs` or `.test.py`): a change to one test file adds no other test file through the cache. The test
+file and read the changed file still gets on the list, unless the changed file is a test file too (a path that
+`tests.patterns` in `.conveyor/project.json` match): a change to one test file adds no other test file through the cache. The test
 map and the test links give a card the tests of a test file. A kept pass that names more inputs than half the files
 that the repository tracks (and more than `TESTCACHE_WHOLE` in `lib/testcache.sh`) adds no test file at all: such a
 test file reads most of the repository, and it would get on every card's list. The card's test log, and the log of the test run

@@ -6,9 +6,13 @@ record's own checks (core: load_control() and unwhole(), as ctlcheck()) and a se
 
 What the files cannot tell is the caller's (the keys of pylib/control/__init__.py): presets0 and presets (PRESETS0 and
 PRESETS), presettop and presetrules (PRESETTOP and PRESETRULES), efforts and clinames (EFFORTS and CLINAMES), missing
-(the CLIs not installed on this host, presetdiff()'s), clock (CONVEYOR_NOW) and top (the newest issue's number). An
-apply, putback or undo that opens or ends a New issues span with no top= exits 3 and changes nothing: the caller reads
-that number from GitHub (presetnewest(), lib/preset.sh) and asks again with it.
+(the CLIs not installed on this host, presetdiff()'s), host (HOST: the accounts it lists, acctdir()'s), clock
+(CONVEYOR_NOW), cap0 (CAP0), suitetag (this project's devbox tag, suitetag()), member (set for a Board member,
+CONVEYOR_PRESET_MEMBER), top (the newest issue's number), collab (the open issues a collaborator opened) and boxes (the
+names of the account's devboxes). An apply, putback or undo that opens or ends a New issues span with no top= exits 3
+and changes nothing: the caller reads that number from GitHub (presetnewest(), lib/preset.sh) and asks again with it.
+One that moves startCollaborator from queue to held with no collab= exits 4 the same way (collabopen(),
+lib/control.sh); a diff or apply that sets a suite machine of a named devbox with no boxes= exits 5 (presetboxes()).
 """
 import os
 import re
@@ -17,12 +21,16 @@ from ..schema import SchemaError, load_control
 from .checks import isnum, unwhole
 from .core import Refused, clock, dump, load, merge, read, readfile, write
 from .jq import Fails, alt, canon, dot, first, getpath, index, same, setpath, text
+from .routes import folder
 from .rules import SOLOBAD, TESTSKIPBAD, testrulesbad, trio
 from .seats import KIND, MODEL
 
 PRESETID = r"^[a-z0-9][a-z0-9-]{0,63}$"
-SEATS = ("model", "reviewer", "judge", "tests")
+SEATS = ("model", "reviewer", "judge", "tests", "fix", "testFix")
+FIXSEATS = ("fix", "testFix")
 NEEDTOP = 3
+NEEDCOLLAB = 4
+NEEDBOXES = 5
 
 
 def pflat(s):
@@ -61,6 +69,10 @@ def seatwhy(e, o):
     v = e["value"]
     if v is None:
         return None
+    # A fix or testFix seat can name a model alone, one of the pack's models.allowed (as `control` writes it).
+    if e["key"] in FIXSEATS and isinstance(v, dict) and sorted(set(v) - {"effort"}) == ["model"] \
+            and (v.get("effort") is None or isinstance(v["effort"], str)):
+        return None if isinstance(v["model"], str) and re.search(f"^{MODEL.pattern}$", v["model"]) else "not a model name"
     if not isinstance(v, dict) or sorted(set(v) - {"effort"}) != ["cli", "model"] or not isinstance(v["cli"], str) \
             or v["cli"] not in o["clinames"]:
         return "not a seat: it names a CLI Conveyor runs, a model and an effort"
@@ -111,7 +123,10 @@ def check(s, o):
         e = {**e, "why": why(e, o, d)}
         if e["why"] is None and pseat(e) and e["value"] is not None:
             v = e["value"]
-            e["value"] = {"cli": v["cli"], "model": v["model"], "effort": alt(v.get("effort"), None)}
+            e["value"] = {**({"cli": v["cli"]} if "cli" in v else {}), "model": v["model"], "effort": alt(v.get("effort"), None)}
+        # A devbox suite machine with no setupAt: when its box last ran the setup is that box's, never a preset's.
+        if e["why"] is None and e["path"] == ["suiteMachine"] and isinstance(e["value"], dict):
+            e["value"] = {k: x for k, x in e["value"].items() if k != "setupAt"}
         es.append(e)
     if any(e["path"] == ["rules", "teststep"] and e["value"] == "solo" and e["why"] is None for e in es):
         es = [{**e, "why": SOLOBAD} if e["path"] == ["rules", "teststeponly"] and e["value"] is True else e for e in es]
@@ -227,14 +242,70 @@ def pairkept(c, x, k, v, why):
                                                         or e["path"] == ["rules", "teststeponly"] and same(e["after"], True)) else e for e in x]
 
 
+def suitekeep(m, o):
+    """SUITEKEEP's suitekeep($o), lib/control.sh: the devbox suite machine m with the setupAt of the record's machine
+    o when it is the same box."""
+    if isinstance(o, dict) and same(o.get("kind"), "devbox") and same(o.get("tag"), m.get("tag")) \
+            and same(alt(o.get("box"), ""), alt(m.get("box"), "")) and (not same(alt(m.get("box"), ""), "") or same(o.get("size"), m.get("size"))) \
+            and alt(o.get("setupAt"), False) is not False:
+        return {**m, "setupAt": o["setupAt"]}
+    return m
+
+
+def pmachine(e, c, o):
+    """PRESETJQ's pmachine($c; $tag): the entry e with a devbox suite machine as the record c's project's (its tag
+    suitetag=), its setupAt that of the record's when it is the same box, else none."""
+    v = e["value"]
+    if e["path"] != ["suiteMachine"] or not isinstance(v, dict) or not same(v.get("kind"), "devbox"):
+        return e
+    m = {k: x for k, x in v.items() if k != "setupAt"}
+    return {**e, "value": suitekeep({**m, "tag": o["suitetag"]}, c.get("suiteMachine"))}
+
+
+def boxed(e, c):
+    """Whether the entry e sets a devbox suite machine of a named box that the record c does not hold."""
+    v = e["value"]
+    return e["path"] == ["suiteMachine"] and isinstance(v, dict) and same(v.get("kind"), "devbox") \
+        and isinstance(v.get("box"), str) and not same(v, c.get("suiteMachine"))
+
+
+def keptwhy(e, o):
+    """Why presetdiff() keeps the record's value for the entry e (a `kept: ...` text), or None when apply writes it."""
+    v = e["value"]
+    if e["path"] == ["suiteMachine"] and o.get("member"):
+        return "kept: only an admin changes where the release suite runs"
+    if pseat(e) and v is not None and dot(v, "cli") in o["missing"]:
+        return "kept: the CLI is not installed"
+    if e["path"] in (["account"], ["reviewAccount"]):
+        if isinstance(v, str) and folder(o["host"], v, "") is None:
+            return "kept: the host file lists no such account"
+    elif e["path"] == ["suiteMachine"] and isinstance(v, dict) and same(v.get("kind"), "devbox"):
+        if "devbox" in o["missing"]:
+            return "kept: the devbox command is not installed"
+        if isinstance(v.get("box"), str) and v["box"] not in o["boxes"]:
+            return "kept: the account has no devbox of that name"
+    return None
+
+
+def dropped(now, v):
+    """The lanes of now (1-based, with their kinds) that the lanes v drop while they still hold kinds."""
+    n = len(v) if isinstance(v, list) else 0
+    return [{"lane": i + 1, "kinds": k} for i, k in enumerate(now if isinstance(now, list) else []) if i >= n and k != []]
+
+
 def diff(c, p, o):
-    """presetdiff(): what applying the preset p to the record c would change."""
-    f, ch = pflat(dot(p, "set")), []
+    """presetdiff(): what applying the preset p to the record c would change. Refused with NEEDBOXES when it needs
+    the account's devboxes and the caller gave none."""
+    f, ch = [pmachine(e, c, o) for e in pflat(dot(p, "set"))], []
+    if not o.get("member") and "devbox" not in o["missing"] and o.get("boxes") is None and any(boxed(e, c) for e in f):
+        raise Refused("", NEEDBOXES)
     for e in f:
-        now = getpath(c, e["path"])
-        if not same(now, e["value"]):
-            gone = pseat(e) and e["value"] is not None and dot(e["value"], "cli") in o["missing"]
-            ch.append({"key": e["key"], "path": e["path"], "now": now, "after": e["value"], "kept": "kept: the CLI is not installed" if gone else None})
+        now, v = getpath(c, e["path"]), e["value"]
+        if not same(now, v):
+            x = {"key": e["key"], "path": e["path"], "now": now, "after": v, "kept": keptwhy(e, o)}
+            if e["path"] == ["lanes"]:
+                x["removed"] = dropped(now, v)
+            ch.append(x)
     ch = pairkept(c, pairkept(c, ch, "teststep", "solo", f"kept: refused, {SOLOBAD}"), "testskip", True, f"kept: refused, {TESTSKIPBAD}")
     return {"id": p["id"], "name": p.get("name"), "version": p.get("version"), "changes": ch,
             "same": [e["key"] for e in f if same(getpath(c, e["path"]), e["value"])], "notin": len(o["presettop"]) + len(o["presetrules"]) - len(f)}
@@ -250,8 +321,23 @@ def newest(c, x, o):
     return o["top"]
 
 
-def put(c, x, top, pf):
-    """presetput(): the record c with the entries x written into it (start through its span) and its preset pf."""
+def seen(c, x, o):
+    """presetseen(): when the entries x move startCollaborator from queue to held, the open issues a collaborator
+    opened (collab=), but those opened after the filing hooks' mark, as `control start collaborator held` adds them
+    to startSeen; else []. Refused with NEEDCOLLAB when they do and the caller gave none."""
+    if not same(c.get("startCollaborator"), "queue") or not any(e["path"] == ["startCollaborator"] and same(e["after"], "held") for e in x):
+        return []
+    if o.get("collab") is None:
+        raise Refused("", NEEDCOLLAB)
+    m = c.get("filing")
+    return [n for n in o["collab"] if m is None or n <= m]
+
+
+def put(c, x, top, pf, sn=()):
+    """presetput(): the record c with the entries x written into it (start through its span), the issues sn (seen())
+    added to startSeen and its preset pf."""
+    if sn:
+        c = {**c, "startSeen": sorted({*c["startSeen"], *sn})}
     for e in x:
         if e["path"] != ["start"]:
             c = setpath(c, e["path"], e["after"])
@@ -277,16 +363,27 @@ def save(o, c, new, held, what, err):
 
 def applied(o, c, held, p, w, sk, err):
     """presetapply_(): the changes of the preset p ({id, version, set}) but the rules sk, written once, the record's
-    preset field set; w is apply or putback."""
+    preset field set; w is apply or putback. One that writes the cap or the lanes is refused whole when the record
+    it would make has more lanes than its cap (cap0 when that is null), whichever of the two it writes or leaves as it
+    is; the cap is written first."""
     d = diff(c, p, o)
     x = [{**e, "kept": "skipped" if e["key"] in sk else None} for e in d["changes"] if e["kept"] is None]
     x = [{"key": e["key"], "path": e["path"], "after": e["after"]}
          for e in pairkept(c, pairkept(c, x, "teststep", "solo", "refused"), "testskip", True, "refused") if e["kept"] is None]
+    x = [e for e in x if e["path"] == ["cap"]] + [e for e in x if e["path"] != ["cap"]]
+    if any(e["path"] in (["cap"], ["lanes"]) for e in x):
+        after = c
+        for e in x:
+            after = setpath(after, e["path"], e["after"])
+        n, ls = alt(after.get("cap"), o["cap0"]), after.get("lanes")
+        if isinstance(ls, list) and len(ls) > n:
+            raise Refused(f"conveyor: preset {w} {text(p['id'], dump)}: the record would have {len(ls)} lanes, more than its cap of {text(n, dump)}; nothing changed", 2)
     top = newest(c, x, o)
+    sn = seen(c, x, o)
     st = p["set"]
     if w == "apply":
         left = [e["path"] for e in d["changes"] if e["path"] not in [y["path"] for y in x]]
-        st = pset([e for e in pflat(p["set"]) if e["path"] not in left])
+        st = pset([e for e in (pmachine(e, c, o) for e in pflat(p["set"])) if e["path"] not in left])
     pre = dot(c, "preset")
     if pre is not None and not isinstance(pre, dict):
         raise Fails("cannot delete a field of a preset that is not an object")
@@ -294,7 +391,7 @@ def applied(o, c, held, p, w, sk, err):
     for e in x:
         was = setpath(was, e["path"], getpath(c, e["path"]))
     pf = {"id": p["id"], "version": p.get("version"), "at": clock(o.get("clock")), "set": st, "was": was}
-    return save(o, c, put(c, x, top, pf), held, f"{w} {text(p['id'], dump)}", err)
+    return save(o, c, put(c, x, top, pf, sn), held, f"{w} {text(p['id'], dump)}", err)
 
 
 def apply(o, args, err):
@@ -336,13 +433,16 @@ def undo(o, args, err):
         said = "no preset is in force" if pre is None else f"the apply in force is {text(pre.get('id'), dump)} at {text(pre.get('at'), dump)}"
         raise Refused(f"conveyor: the last preset apply is not the one made at {args[1]}: {said}; nothing changed", 2)
     was = dot(pre, "was")
+    # Only an admin chooses where a release's suite runs (diff()): a Board member's Undo never puts one back.
+    if o.get("member") and isinstance(was, dict) and "suiteMachine" in was:
+        raise Refused("conveyor: preset undo: only an admin undoes an apply that changed where the release suite runs; nothing changed", 2)
     try:
         if not isinstance(was, dict):
             raise Fails("no was")
         x = [{"key": e["key"], "path": e["path"], "after": e["value"]} for e in pflat({k: v for k, v in was.items() if k != "preset"})]
     except Fails as e:
         raise Refused("conveyor: no preset apply to undo; nothing changed") from e
-    new = put(c, x, newest(c, x, o), was.get("preset"))
+    new = put(c, x, newest(c, x, o), was.get("preset"), seen(c, x, o))
     return save(o, c, new, held, "undo", err)
 
 

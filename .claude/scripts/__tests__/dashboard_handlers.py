@@ -310,6 +310,8 @@ printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 printf '%s\n' "$@" > "F/conveyor-args"
 # A call with the Board's mark of a release after the label came off (unlabel), which control release reads.
 [ -z "${CONVEYOR_UNLABELED:-}" ] || printf '%s\n' "$*" >> "F/unlabeled-calls"
+# A call with the Board's mark of a member (not an admin), which preset reads.
+[ -z "${CONVEYOR_PRESET_MEMBER:-}" ] || printf '%s\n' "$*" >> "F/member-calls"
 [ ! -e "F/conveyor-refuse" ] || { echo "conveyor: $(cat "F/conveyor-refuse")" >&2; exit 2; }
 case $1 in
   # The waiting card is c1 of the issue in F/waiting, or the card of no issue in F/waiting-card.
@@ -345,7 +347,7 @@ SSH_STUB = '''#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "F/ssh-calls"
 sh -c "${@: -1}"
 '''
-FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
+FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
                  'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked',
                  'flaky-saw', 'flaky-pwd')
 

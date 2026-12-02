@@ -106,6 +106,54 @@ t_givewaylate() {
   [ "$(gwc 7 '[.held, .away, .to]')" = '[false,true,8]' ] || fail "#7 does not name #8, which came after it gave way: $(cat "$CARDS/c7-7.claim")"
 }
 
+# Bug: settle()'s give-way while a session fits the card onto main (its `claimpy giveway` call) read the other claims
+# with no lock on the card records, or under another lock than the one claim() takes ($STATE): a claim() of a card on
+# the same file at that time was lost both ways (it waited on a card that had gone away for no card). #7's change no
+# longer applies to main, so the real settle() runs to its give-way. Events, with no sleep: <worktree>.patch and .base,
+# which settle()'s move writes after its claim, are FIFOs, so the case knows that claim has ended; c9-9.claim, which
+# only the give-way reads after that, is then a FIFO too, and holds the give-way inside its read of the claims. The
+# records lock must be held there. #8's real claim() then comes to that lock (its flock tells the case, at8) and waits
+# for the give-way: it claims a.txt once #7 is away, and #7's claim names it (to). The fitting session waits for that
+# claim (go) before it keeps #7's claim. Bug: settle() gave its own cap, not GIVEWAY, to the give-way: #7 has given way
+# GIVEWAY - 1 times, so a lower cap keeps its claim.
+# Background jobs: only a second process at the give-way's weak point shows that it holds the lock.
+t_givewaysettle() {
+  local wt fd='' s c f g go
+  gwcards 7 8; gwchg 7 8s/.*/seven-8/; gwchg 8 1s/.*/eight/; wt=$CARDS/c7-7
+  # shellcheck disable=SC2329 # called by gweng
+  gwcap() { echo "$GIVEWAY"; }
+  g=$(gweng gwcap) && [ "$g" -gt 1 ] || fail "the engine's give-way cap could not be read, or lets no card give way twice: $g"
+  gwclaim 7 "\"held\":true,\"gave\":$((g - 1))"
+  sed -i 8s/.*/main-8/ "$R/a.txt" && git -C "$R" commit -qam "main changes line 8" && mkfifo "$wt.patch" "$wt.base" "$STUB/go" "$STUB/at8" || fail "main did not move"
+  # go is held open both ways by the case to its end: a line put there never blocks, and waits for the session's read.
+  exec {go}<>"$STUB/go"
+  # shellcheck disable=SC2329,SC2034 # called by gweng, caught being card()'s, which settle() reads: the fitting session keeps #7's claim once #8 has claimed, and fails
+  # A claim that did not give way does not wait for go: the case waits there for the give-way, and only settle()'s end frees it.
+  gwfit() { local caught=''; session() { [ "$(jq .away "$1.claim")" != true ] || read -r _ < "$STUB/go"; cp "$1.claim" "$STUB/claim7"; return 1; }; settle "$@"; }
+  # Once settle() ends, each FIFO left is opened read and write: a settle() that never opened one lets the case go on.
+  ( gweng gwfit c7-7 7 "$wt" '' land '{}' > "$STUB/settle.out" 2>&1; echo $? > "$STUB/settle.rc"
+    for f in "$wt.patch" "$wt.base" "$CARDS/c9-9.claim"; do [ ! -p "$f" ] || exec {c}<>"$f"; done ) & s=$!
+  # A failure lets the give-way's read of c9-9.claim and the session end, and settle() with them.
+  gwstop() { [ -z "$fd" ] || exec {fd}>&-; echo >&"$go"; wait "$s"; fail "$1"; }
+  gwend() { gwstop "settle() did not give #7's claim way before its fitting session: $(cat "$STUB/settle.out")"; }
+  settle_moved "$wt" "$STUB/settle.rc" "$CARDS/c9-9.claim" || gwend
+  exec {fd}>"$CARDS/c9-9.claim"; rm -f "$CARDS/c9-9.claim"
+  [ ! -e "$STUB/settle.rc" ] || gwend
+  ! flock -n "$ST/cards.jsonl" true || gwstop "settle()'s give-way read the other claims with no lock on the card records, which claim() takes"
+  # shellcheck disable=SC2329 # called by gweng: locked()'s flock tells the case that #8 is at the records lock, then takes it
+  gw8() { flock() { unset -f flock; echo > "$STUB/at8"; command flock "$@"; }; locked claim c8-8 "$CARDS/c8-8" $$; }
+  # The FIFO's write end shut there: its read ends then. at8 is opened read and write once #8 ends, as above.
+  ( exec {fd}>&-; gweng gw8 > "$STUB/claim8" 2>&1; echo $? > "$STUB/claim8.rc"; [ ! -p "$STUB/at8" ] || exec {f}<>"$STUB/at8" ) & c=$!
+  read -r _ < "$STUB/at8"
+  [ ! -e "$STUB/claim8.rc" ] || gwstop "#8's claim() ended before it came to the records lock: $(cat "$STUB/claim8")"
+  printf '{}' >&"$fd"; exec {fd}>&-; fd=''
+  wait "$c"; echo >&"$go"; wait "$s"; exec {go}>&-
+  [ "$(jq -c '[.held, .away, .gave, .to]' "$STUB/claim7" 2>/dev/null)" = "[false,true,$g,8]" ] \
+    || fail "settle() did not give #7's claim way for its fitting session (its give-way $g of $g), or it does not name #8, which claimed while it gave way: $(cat "$STUB/claim7" "$STUB/settle.out" 2>&1)"
+  [ "$(cat "$STUB/claim8.rc")" = 0 ] && [ ! -s "$STUB/claim8" ] && [ "$(gwc 8 .held)" = true ] \
+    || fail "#8, claiming while #7 gave way, did not claim a.txt once #7 was away: $(cat "$STUB/claim8" "$CARDS/c8-8.claim")"
+}
+
 # Bug: a card that gave way could take its turn back before the card it gave way to looked again. #7 gave way to #8,
 # which waits and has not looked again: #7, back at its claim, waits for #8 and stays away; once #8 holds a.txt, #7
 # waits on it as on any holder; once #8 has landed (its change on main, its landed line, its worktree and claim gone,

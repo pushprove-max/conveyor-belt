@@ -40,7 +40,7 @@ lineskeep() { # <passes> <tree> <log>...
 # engine case file: the runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so
 # the trace of each one names every other one, and its folder, as read, and a change to one case file picked every
 # engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). No test file (a path
-# named <name>.test.<any type>: .test.sh, .test.tsx) that changes brings another test file as its reader either: a change to
+# the project's tests.patterns match: cachetests(), below) that changes brings another test file as its reader either: a change to
 # conveyor/e2e.test.sh picked 16 test files whose traces named it, one of them a case file that failed on main. Only
 # the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file. A case file's own read of
 # another (testcountrunner.test.sh's check of function names) cannot be told from the runner's, so it brings no
@@ -56,21 +56,23 @@ lineskeep() { # <passes> <tree> <log>...
 # listed ./ or conveyor/). Given <worktree>, a test file of which $TESTLINES holds the lines it ran of a file the change
 # edits is a reader of that file only when the change touches one of those lines (lineshit(), below: the change as
 # staged, which is the tree rerunsince() compares with); without it, each reader. Given <tree> too, only a $TESTLINES
-# row of the source as <tree> has it is read (lineshit()).
+# row of the source as <tree> has it is read (lineshit()). Fails when the pack cannot be read (cachetests()).
 cachereaders() { # <changes> [<worktree>] [<tree>]
   [ -s "$TESTCACHE" ] && [ -n "$1" ] || return 0
-  local out m lr=''
+  local out m lr='' ts
+  ts=$(cachetests "$1") || return 1
   [ -z "${2:-}" ] || [ ! -s "$TESTLINES" ] || lr=$TESTLINES
   # ch: what the change touches; cx: the same, less what an engine case file or library file of it touches, for an
   # engine case file. A file whose only reason is a file the change edits (status M) of which $TESTLINES holds the
   # lines it ran is not printed at once: a line `?\t<file>\t<source>\t<blob>\t<lines>\t<gaps>` for each such source,
   # and lineshit() says whether the change touches one of them.
-  out=$(C=$1 awk -F'\t' -v LR="$lr" -v W="$(cachewhole "${2:-${MAIN:-.}}")" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
+  out=$(C=$1 TS=$ts awk -F'\t' -v LR="$lr" -v W="$(cachewhole "${2:-${MAIN:-.}}")" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
     function src(p) { return eng(p) || p ~ /^conveyor\/lib\/[^\/]+\.sh$/ }
-    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.[^\/]+$/ }
+    function tst(p) { return p != "" && (p in ts) }
     function mark(p, e, t) { ch[p] = 1; if (t) return; ct[p] = 1; if (!e) cx[p] = 1 }
     function hit(p, e, t, f) { return e ? (p in cx) : t ? ((p in ct) || (p == f && (p in ch))) : (p in ch) }
-    BEGIN { n = split(ENVIRON["C"], l, "\n")
+    BEGIN { n = split(ENVIRON["TS"], l, "\n"); for (i = 1; i <= n; i++) ts[l[i]] = 1
+      n = split(ENVIRON["C"], l, "\n")
       for (i = 1; i <= n; i++) { if (split(l[i], x, "\t") < 2) continue; e = src(x[2]); mark(x[2], e, tst(x[2])); if (x[1] ~ /^M/) ed[x[2]] = 1; if (x[1] !~ /^[AD]/) continue
         q = x[2]; if (sub(/[^\/]+$/, "", q) && q == "") q = "./"; mark(q, e, 0) } }
     LR != "" && FILENAME == LR { rec[$1, $2] = $3 "\t" $4 "\t" $5 (NF > 5 ? "\t" $6 : ""); next }
@@ -83,6 +85,13 @@ cachereaders() { # <changes> [<worktree>] [<tree>]
         if (sure) print f; else printf "%s", q } }' ${lr:+"$lr"} "$TESTCACHE")
   m=$(grep $'^?\t' <<<"$out" | cut -f2-)
   { grep -v $'^?\t' <<<"$out"; [ -z "$m" ] || lineshit "$2" "$m" "${3:-}"; } | awk NF | LC_ALL=C sort -u
+}
+# The test files (testpaths(), lib/issues.sh: the pack's tests.patterns) among the files of <changes> (`<status>\t<file>`
+# lines) and the test files of the passes in $TESTCACHE (none while it is not there), one a line, A to Z: what
+# cachereaders() and pylib.testsel's readers (its request's tests: pyreaders(), rerunsince()) take for a test file.
+# Fails when the pack, or a $TESTCACHE that is there, cannot be read.
+cachetests() { # <changes>
+  { cut -f2 <<<"$1"; [ ! -e "$TESTCACHE" ] || cut -f3 "$TESTCACHE"; } | awk NF | LC_ALL=C sort -u | testpaths
 }
 # Of <rows> (`<test file>\t<source>\t<blob>\t<lines>\t<gaps>[\t<tree>]`, $TESTLINES's), the test files whose lines the
 # staged change in <worktree> touches (jq/ranlines.jq, which a project's own selector of the changed tests can read
@@ -220,20 +229,20 @@ editedhunks() { # <worktree> <changes> [<tree>]
 # (conveyor/pylib/testsel/__main__.py readers(), #2193; lib/testlist.sh readersin() and nocaseask()): readers, the test
 # files whose last pass read a file of the changes less the test map's shared files (cachereaders()); of them, add,
 # those still there that the list (fs, TEST_CASES, NOCASEOFF) does not hold, and whole, those it holds with only some
-# cases; shared, those files; read false when each change is one. It gives it $TESTCACHE, $TESTLINES and the hunks of
-# each source the change edits (editedhunks()). Fails, saying why on stderr, when pylib.testsel refuses a line of them
-# (exit 3, naming it) or cannot run; under CONVEYOR_PY_VERIFY=1, when its bash twin (readerssh()) gives another
-# answer, saying both.
+# cases; shared, those files; read false when each change is one. It gives it $TESTCACHE, $TESTLINES, the hunks of
+# each source the change edits (editedhunks()) and the test files among the paths it reads (cachetests()). Fails,
+# saying why on stderr, when the pack cannot be read, when pylib.testsel refuses a line of them (exit 3, naming it) or
+# cannot run; under CONVEYOR_PY_VERIFY=1, when its bash twin (readerssh()) gives another answer, saying both.
 # shellcheck disable=SC2154 # fs is listcmd()'s
 pyreaders() { # <worktree> <changes>
   local q t rc=0
   READERS=''
   editedhunks "$1" "$2" > "$1.readers.hunks"
-  q=$(jq -cn --arg w "$1" --arg c "$2" --arg s "$(mapread "$1" 2>/dev/null | jq -r '.shared // [] | .[] | strings' 2>/dev/null)" \
+  t=$(cachetests "$2") && q=$(jq -cn --arg w "$1" --arg c "$2" --arg ts "$t" --arg s "$(mapread "$1" 2>/dev/null | jq -r '.shared // [] | .[] | strings' 2>/dev/null)" \
       --arg fs "$(printf '%s\n' "${fs[@]}")" --arg cs "$(cut -f1 <<<"${TEST_CASES:-}")" --arg n "${NOCASEOFF:-}" --arg p "$TESTCACHE" \
       --arg l "$TESTLINES" --arg h "$1.readers.hunks" --argjson wh "$(cachewhole "$1")" 'def files: split("\n") | map(select(. != ""));
       {worktree: $w, changes: ($c | files | map(split("\t") | .[0:2])), shared: ($s | files), fs: ($fs | files), cases: ($cs | files | unique),
-       nocase: ($n | files), passes: $p, testlines: $l, hunks: $h, whole: $wh}') \
+       nocase: ($n | files), passes: $p, testlines: $l, hunks: $h, whole: $wh, tests: ($ts | files)}') \
     && READERS=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel readers <<<"$q" 2> "$1.readers.why") || rc=$?
   [ "$rc" = 0 ] || echo "conveyor: pylib.testsel readers could not read the readers of the change in $1 (exit $rc), so the list adds none: $(cat "$1.readers.why" 2>/dev/null)" >&2
   if [ "$rc" = 0 ] && [ "${CONVEYOR_PY_VERIFY:-}" = 1 ] && t=$(readerssh "$1" "$2") && [ "$t" != "$(jq -c '{readers, shared, add, whole, read}' <<<"$READERS")" ]; then

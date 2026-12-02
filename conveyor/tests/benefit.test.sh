@@ -244,12 +244,14 @@ benefitquotecases() {
     160 held $'Speed up the cache.\n\nNo live case known. The audit says `security stays untouched`.'
     # Bug: a risk said to be unchanged with a modal verb (`will be`, `would be`, `should stay`) was not read as unchanged,
     # so the risk word released the issue: in plain text (154), a quote (155), a code span (156) and with `would be`
-    # (157); `should stay` (158) already held, as its modal counts as a word of the subject before `stay`.
+    # (157), `should stay` (158) and `may remain` (166). The subjects of 158 and 166 have three words before the modal, so
+    # the modal cannot count as a fourth subject word before a bare `stay` or `remain`.
     154 held $'Speed up the cache.\n\nNo live case known. Security checks will be unchanged.'
     155 held $'Speed up the cache.\n\nNo live case known. The audit says "Security checks will be unchanged".'
     156 held $'Speed up the cache.\n\nNo live case known. The audit says `Security checks will be unchanged`.'
     157 held $'Speed up the cache.\n\nNo live case known. Security checks would be unchanged.'
-    158 held $'Speed up the cache.\n\nNo live case known. Security checks should stay unchanged.'
+    158 held $'Speed up the cache.\n\nNo live case known. Security checks for writes should stay unchanged.'
+    166 held $'Speed up the cache.\n\nNo live case known. Security checks for writes may remain unchanged.'
     # Bug: an `unchanged` said of something else in a quote (146) or code span (147) dropped the risk the pair names,
     # so an issue that guards data loss was held.
     146 free $'Write the file first.\n\nNo live case known. The audit says "This fix prevents data loss and leaves the public API unchanged".'
@@ -286,6 +288,10 @@ benefitlinecases() {
     # found inside `__not__` or `__never__`, no denial carried into the reason part and the risk released the issue.
     163 held $'Rename the option.\n\nNo live case known. This change renames the option __not__ because security checks run.'
     164 held $'Rename the option.\n\nNo live case known. This change renames the option __never__ because security checks run.'
+    # Bug (review proof inputs): `_` read as a word edge or as the `'` of `n't`, so a name (`.metadata_never_index`, `region_t`) denied the guarded data loss and held the issue (167, 168), and `region_t` in a `that` clause hid its real `does not matter` (169).
+    167 free $'Skip the index.\n\nNo live case known. Handling .metadata_never_index prevents data loss.'
+    168 free $'Check the region.\n\nNo live case known. Checking each region_t prevents data loss.'
+    169 held $'Check the region.\n\nNo live case known. Data loss that region_t sees does not matter.'
     # Bug (review proof inputs): a comma near `but because` decided whether it starts a new claim, so a new claim with
     # no comma in it kept the guarded risk denied (123, and 127 with no comma before `but`), and a denial with
     # `, as designed` after it (124) or a comma before `but` (126) named the denied risk. Only a main clause after the

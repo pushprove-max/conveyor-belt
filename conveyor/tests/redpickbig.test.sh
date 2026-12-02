@@ -47,3 +47,19 @@ t_redpickretried() {
   [ -z "$out" ] && [ "$(jq -c '.reds' "$ST/mainred.json")" = '[]' ] \
     || fail "with its fix card given back by retry, the document-only entry was kept, or a card was picked for it: $out $(cat "$ST/mainred.json")"
 }
+# Issue 2562. Bug it catches: redpick() reads the record's cards in one read of the ended list and the card records,
+# not one cardall() each; a read that missed either source would pick a card again for an entry whose fix card has
+# lines (ca only in the ended list, cb only in the card records), or skip the entry whose card cc was given back (no
+# line anywhere). The pick takes cc's entry, the last, only.
+t_redpickonce() {
+  setup "[]"
+  local out c s=2222222222222222222222222222222222222222
+  jq -cn --arg s "$s" '{reds: [{sha: "1111111111111111111111111111111111111111", card: "ca"}, {sha: "3333333333333333333333333333333333333333", card: "cb"}, {sha: $s, card: "cc"}]}
+    | .reds[] += {cases: [{case: "a.test: one", file: "a.test", by: "c1", files: ["a.test"], last: ""}]}' > "$ST/mainred.json"
+  mkdir -p "$ST/archive" && jq -cn '{card: "ca", issue: 0, step: "landed", time: "2026-01-01T00:00:00Z", result: "ok"}' > "$ST/archive/ended.jsonl" \
+    && eng 'append "$(line cb 0 picked ok "{\"title\":\"Main is red\"}")"' || fail "the cards' lines could not be written"
+  out=$(eng 'locked redpick' 2>&1) || fail "redpick failed: $out"
+  c=${out%% *}
+  [[ $out == *-0\ 0\ false ]] && [ "$(jq -c --arg c "$c" '[.reds[] | [.sha[:1], if .card == $c then "new" else .card end]]' "$ST/mainred.json")" = '[["1","ca"],["3","cb"],["2","new"]]' ] \
+    || fail "redpick with ca ended, cb in the records and cc given back did not pick cc's entry only: $out $(jq -c '[.reds[] | [.sha, .card]]' "$ST/mainred.json")"
+}

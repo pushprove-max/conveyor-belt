@@ -163,8 +163,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
       [ -n "$roll" ] || roll=$(rollout "$f")
       if [ -n "$roll" ] && now=$(p_stat "$roll") && [ "${now% *}" != "$rsize" ]; then
         rsize=${now% *}; rn=$(grep -c '"token_count"' "$roll")
-        new=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c --argjson st "$st" --argjson t "${now#* }" '.payload.info.total_token_usage | select(type == "object")
-            | {input: ((.input_tokens // 0) - (.cached_input_tokens // 0)), read: (.cached_input_tokens // 0), output: (.output_tokens // 0)} as $u
+        new=$(cxtry "$f" "$roll" "$(cxtotal "$roll")" | jq -c --argjson st "$st" --argjson t "${now#* }" '{input: ((.input_tokens // 0) - (.cached_input_tokens // 0)), read: (.cached_input_tokens // 0), output: (.output_tokens // 0)} as $u
             | $st + {usage: (if $st.step == "review" then $u else {input: $u.input, write: 0, write1h: 0, read: $u.read, output: $u.output} end),
                      last: ([($t | todate), ($st.last // "")] | max)}' 2>/dev/null) \
           && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out" \
@@ -340,7 +339,7 @@ stopped() { # <card> <issue>
     [ -n "$m" ] || m=$(jq -r '.spent.model // ""' "$ft" 2>/dev/null); f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{tokens: {}, usage: {}, model: $m, sec: $s}')
   # A Codex build, fix or rebase: its output opens as Codex's does. Its usage is its session file's running total.
   elif [ "$of" != review ] && head -n 1 "$wt.out" 2>/dev/null | grep -q '"thread.started"'; then
-    roll=$(rollout "$wt.out"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }
+    roll=$(rollout "$wt.out"); [ -z "$roll" ] || { run=$(cxtry "$wt.out" "$roll" "$(cxtotal "$roll")"); rm -f "$roll"; } # a resumed fix's less the build's total (cxtry())
     f=$(jq -cRn --arg m "$m" --arg e "" --argjson s "${s:-0}" --argjson run "${run:-null}" "$CODEXREAD" "$wt.out" 2>/dev/null | tail -n 1 | jq -c 'del(.ok) | del(.effort)' 2>/dev/null); elif [ "$of" != review ] && [ ! -s "$wt.out" ] && unpricedleft "$wt"; then f=$(jq -ce --argjson s "${s:-0}" 'objects | del(.step, .ok, .effort, .start) | .sec = $s' "$wt.spent" 2>/dev/null) || f=''; [ -n "$m" ] || m=$(jq -r '.model // ""' <<<"${f:-null}" 2>/dev/null) # stopped in a later try's wait, or before it began (watch() removed the live file, apitries() not yet written it again: the model is .spent's), that try with no output (refused on stderr alone), and a try before it with no price left its output (unpricedleft(), lib/records.sh): the line is what apitries() folded of the tries ($wt.spent), its seconds from the step's start as the waits count too, and outkeep() keeps that output before clean() removes it
   elif ! f=$(agystopped "$wt" "$of" "$m" "$e" "${s:-0}"); then case $of:$m in # an agy build, fix or rebase, or review: agystopped() (lib/agy.sh)
     build:opencode:* | fix:opencode:* | rebase:opencode:*) [ -s "$wt.out" ] || return 0
@@ -463,7 +462,7 @@ apitries() { # <worktree> <step> <output file> <command ...>
 session() { # <worktree> <prompt> [step: build (when none is given), fix or rebase] [seat: builder (the default), fix or testFix]
   local p=$2; newtexts p; usdstop "$1" || return 1; rm -f "$1/$ASKFILE"
   treeof "$1" > "$1.before" 2>/dev/null || rm -f "$1.before"; rm -f "$1.out.first" "$1.out.first-"* "$1.outerr.first" "$1.outerr.first-"* "$1.out.unpriced" "$1.out.codex"; claudedyn # claude --help read here, in the step's shell, once for each try's builder() (apitries() runs each try in a subshell of its own; lib/control.sh)
-  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex" "$1.out.tried"; [ -n "${ASKOK:-}" ] || rm -f "$1/$ASKFILE"; replyout "$1"; assumedkeep "$1"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
+  apitries "$1" "${3:-build}" "$1.out" session1 "$1" "$p" "${@:3}"; local rc=$?; rm -f "$1.out.unpriced" "$1.out.codex" "$1.out.tried" "$1.out.cxbase"; [ -n "${ASKOK:-}" ] || rm -f "$1/$ASKFILE"; replyout "$1"; assumedkeep "$1"; return $rc # replyout: the draft reply precheck left out, out of the change; assumedkeep: the reply's Assumed: lines, for the review (lib/donewhen.sh). <worktree>.out.unpriced marks one try for apitries() and session1() alone: removed here, as a blocked card keeps the worktree's other files and clean() (lib/push.sh) does not run for it
 }
 # The texts of a card's prompts that its old code made, each with the one the new code makes in its place, in the
 # order of its switches (switchcode(), lib/card.sh); newtexts() puts the new ones in a prompt, in that order.
@@ -581,12 +580,13 @@ session1() {
     sec=$SECONDS; p=$pw rid=${ASKRESUME:-} rt=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx=''; }; rm -f "$1.guardfail"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && ri=$(resumeid "$1.out" "$agent") && rid=$ri p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" rd=1 && { [ "$agent" = claude ] || rt=1; } # resumeid(): the session of a Claude, OpenCode, Codex or agy build cut off after an answer (lib/claudelast.sh); rt: a resumed OpenCode, Codex or agy build that finds no session runs once more fresh (fixlost())
     # <worktree>.out.tried: the prompt-cache misses of the step's tries before this one (apitries()'s refused tries, APIUSED, and a stalled try of this call, x), for stopped(), as the output names this try's answers alone. Written after the output is emptied, so a stop never reads a try's misses both there and in the output.
     : > "$1.out"; mt=$(jq -cn --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" "$TRYFOLD"' {} | addmisses($a // {}) | addmisses($x.spent // {}) | select(.misses)' 2>/dev/null); if [ -n "$mt" ]; then printf '%s\n' "$mt" > "$1.out.tried"; else rm -f "$1.out.tried"; fi
-    rb='' rbt=''; [ "$agent" != codex ] || [ -z "$rid" ] || { rb=$(cxroll "$rid"); [ -z "$rb" ] || rbt=$(cxtotal "$rb"); }; builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$! # rb, rbt: the session file of the Codex thread this try resumes, and the running total it held before the try
+    rb='' rbt=''; [ "$agent" != codex ] || [ -z "$rid" ] || { rb=$(cxroll "$rid"); [ -z "$rb" ] || rbt=$(cxtotal "$rb"); }
+    if [ -n "$rbt" ]; then jq -cn --arg f "$rb" --argjson t "$rbt" '{file: $f, total: $t}' > "$1.out.cxbase"; else rm -f "$1.out.cxbase"; fi; builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$! # rb, rbt: the session file of the Codex thread this try resumes, and the running total it held before the try, in <worktree>.out.cxbase for cxtry() (lib/claudelast.sh)
     watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID # watch()'s own wait: lost the exit status, and what it said
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }; [ "$agent" != opencode ] || ocidkeep "$1"; [ "$agent" != antigravity ] || agyidkeep "$1" "$1.out" # the card's OpenCode sessions and agy conversations, which tidy() deletes (ocpurge(), agypurge(), lib/claudelast.sh)
-    # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (a resumed try's less rbt: cxsince(),
+    # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (a resumed try's less rbt: cxtry(),
     # lib/claudelast.sh). The last try's file stays (rk) for a resume (claudelast() keeps or removes it); an earlier try's of another thread goes.
-    run=''; [ "$agent" != codex ] || { roll=$(rollout "$1.out"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); [ "$roll" != "$rb" ] || run=$(cxsince "$run" "$rbt"); [ -z "$rk" ] || [ "$rk" = "$roll" ] || rm -f "$rk"; rk=$roll; }; }
+    run=''; [ "$agent" != codex ] || { roll=$(rollout "$1.out"); [ -z "$roll" ] || { run=$(cxtry "$1.out" "$roll" "$(cxtotal "$roll")"); [ -z "$rk" ] || [ "$rk" = "$roll" ] || rm -f "$rk"; rk=$roll; }; }
     # The step's fields, however it ended (SESSIONREAD, OPENCODEREAD, CODEXREAD): one JSON object, always, so the line is always written.
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$read" "$1.out" 2>/dev/null | tail -n 1)
     jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \

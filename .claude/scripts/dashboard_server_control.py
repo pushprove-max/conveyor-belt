@@ -623,8 +623,8 @@ def control_script(action, args, main, today, record=None, user=None):
         # A devbox's check asks the account for a box, which can create one: only an admin's check does; a member's reads.
         return (f'o=$({conv} suite-machine check --json{"" if user and globals()["is_admin"](user) else " --no-create"})'
                 ' || [ $? = 1 ]; [ -n "$o" ] || exit 1; printf "%s\\n" "$o"')
-    if action in ('preset', 'part', 'suite-plan', 'suite-plan-apply', 'suite-plan-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, run in this namespace
-        return globals()[action + '_script'](args, conv) if action in ('preset', 'part') else globals()['suite_plan_script'](action, args, conv, record or main)
+    if action in ('preset', 'part', 'suite-plan', 'suite-plan-apply', 'suite-plan-file'):  # preset_script(), part_script() or suite_plan_script(), the base part's, run in this namespace; a member's preset action is marked (CONVEYOR_PRESET_MEMBER, lib/preset.sh): where a release's suite runs is an admin's choice, so its apply, putback and Undo keep it
+        return globals()[action + '_script'](args, ('CONVEYOR_PRESET_MEMBER=1 ' if action == 'preset' and not (user and globals()['is_admin'](user)) else '') + conv) if action in ('preset', 'part') else globals()['suite_plan_script'](action, args, conv, record or main)
     if action == 'build':
         return '%s declined build %s' % (conv, q(args[0]))
     if action == 'dismiss':

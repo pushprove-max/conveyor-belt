@@ -21,6 +21,7 @@
 # tracked files ran on every card; a change to conveyor/e2e.test.sh ran 16 test files whose traces named it, and a
 # change to hooks/sources.test.tsx each test whose pass read it, as a test file was one of .test.sh, .mjs or .py alone;
 # and a link to a test file whose pass the cache no longer reads was dropped, so the test it links ran for no change.
+# The pack's tests.patterns (*.test.*) name the test files here: t_testcachewholepaths reads the default ones.
 t_testcachewholepass() {
   setup '[]'
   local i w k l=$T/$CASE/cards/c7.testlog/run.log
@@ -29,6 +30,8 @@ t_testcachewholepass() {
   mkdir -p "$R/conveyor" && echo e2e > "$R/conveyor/e2e.test.sh" && git -C "$R" add -f conveyor/e2e.test.sh || fail "conveyor/e2e.test.sh could not be added"
   linkset '{"e.txt": ["k.test.sh", "w.test.sh"], "x.test.mjs": ["n.test.sh"], "hooks/sources.test.tsx": ["n.test.sh"]}'
   cachelistsetup n.test.sh k.test.sh w.test.sh e.txt x.test.mjs y.test.py hooks/sources.test.tsx $(seq -f 'f%g' 118)
+  # The pack's tests.patterns, which decide a test file (testpaths()), name each of those test files.
+  tune '.tests.patterns = ["*.test.*"]'
   w=$(git -C "$R" ls-files | paste -sd '\t' -); k=e.txt$(printf '\tf%d' $(seq 54))
   mkdir -p "${l%/*}" && { printf -- '-- ok %s\n' w.test.sh k.test.sh; printf 'TESTRUN inputs\t%s\t%s\n' w.test.sh "$w" k.test.sh "$k"; } > "$l" && : > "${l%/*/*}/c7.test" || fail "the run's log could not be written"
   LASTPASS=$'w.test.sh\t'"$w"$'\nk.test.sh\t'"$k"$'\nn.test.sh\te.txt\tconveyor/e2e.test.sh\tx.test.mjs\ty.test.py\thooks/sources.test.tsx' cachelistrun '
@@ -42,4 +45,32 @@ t_testcachewholepass() {
   [ "$(cat "$T/$CASE/links" 2>&1)" = $'e.txt: w.test.sh\nx.test.mjs: n.test.sh\nhooks/sources.test.tsx: n.test.sh' ] \
     || fail "the links kept are not e.txt's to w.test.sh, whose pass names every tracked file, and x.test.mjs's and hooks/sources.test.tsx's to n.test.sh (<changed file>: <linked>): $(cat "$T/$CASE/links" "$T/$CASE/run.out" 2>&1)"
   [ "$(cut -d' ' -f1-3 "${l%/*/*}/c7.test" 2>&1)" = 'conveyor: w.test.sh read' ] || fail "the run's log does not name w.test.sh's pass of every tracked file alone: $(cat "${l%/*/*}/c7.test" "$T/$CASE/run.out" 2>&1)"
+}
+
+# The pack sets no tests.patterns, so the default ones decide a test file (testpaths()): conveyor/pylib/tests/test_testsel.py
+# is one, docs/a.test.md is none (a page). The last pass of n.test.sh read both and readers.py; of test_testsel.py,
+# itself and readers.py. A change to test_testsel.py picks itself alone, in bash (cachereaders()) and in pylib.testsel
+# readers (pyreaders()); a change to docs/a.test.md picks n.test.sh; the link of test_testsel.py to n.test.sh stands
+# (linkslive()); `conveyor.sh testpaths`, which .conveyor/test-changed.sh asks, names test_testsel.py alone. Bug it
+# catches: the three selectors told a test file by a rule of their own (<name>.test.<type>), not the pack's patterns,
+# so a change to test_testsel.py ran n.test.sh, its link to n.test.sh was dropped, and a change to the page ran none.
+t_testcachewholepaths() {
+  setup '[]'
+  local py=conveyor/pylib/tests/test_testsel.py rs=conveyor/pylib/testsel/readers.py
+  mkdir -p "$R/${py%/*}" "$R/${rs%/*}" "$R/docs" && echo n > "$R/n.test.sh" && echo p > "$R/$py" && echo r > "$R/$rs" && echo d > "$R/docs/a.test.md" \
+    && git -C "$R" add -f "$py" "$rs" || fail "main's files could not be written"
+  linkset '{"'"$py"'": ["n.test.sh"]}'
+  cachelistsetup n.test.sh docs/a.test.md
+  tune 'del(.tests.patterns)'
+  LASTPASS="n.test.sh	$py	$rs	docs/a.test.md
+$py	$py	$rs" cachelistrun '
+    for f in '"$py"' docs/a.test.md; do printf "%s: %s\n" "$f" "$(cachereaders "M	$f" "$wt" | paste -sd " " -)"; done > "$T/$CASE/got"
+    fs=(); pyreaders "$wt" "M	'"$py"'" && printf "py: %s\n" "$(jq -r ".readers | join(\" \")" <<<"$READERS")" >> "$T/$CASE/got"
+    printf "links: %s\n" "$(echo '"$py"' | linksto "$wt" | paste -sd " " -)" >> "$T/$CASE/got"
+    printf "cli: %s\n" "$(printf "%s\n" '"$py"' docs/a.test.md '"$rs"' | bash "$SRC/conveyor.sh" testpaths | paste -sd " " -)" >> "$T/$CASE/got"'
+  [ "$(cat "$T/$CASE/got" 2>&1)" = "$py: $py
+docs/a.test.md: n.test.sh
+py: $py
+links: n.test.sh
+cli: $py" ] || fail "with the default tests.patterns, a change to $py did not pick itself alone (bash, then pylib.testsel), a change to docs/a.test.md n.test.sh, the link stand or the command name $py alone (<changed file>: <picked>): $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
 }
