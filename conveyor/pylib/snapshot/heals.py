@@ -222,7 +222,9 @@ def cardsended(ls):
 
 def healsended(f, es, cards, ended):
     """healsended(): {<filed, as text>: True} of the harm marks of es (the dropped record's and the list's lines) whose
-    card has ended, in the card lines cards or the ended list's text ended; {} when no mark names a card."""
+    card has ended, in the card lines cards or the ended list's text ended; {} when no mark names a card. An entry with
+    no GitHub issue has ended when its card in testactions/cards.json, or a card whose picked line names it as its
+    entry (tcput() trims a picked entry out of the queue), has a landed or closed line."""
     ids = unique([tostring(x[k]["filed"]) for x in es for k in _harms(x) if isnum(x[k].get("filed")) or isinstance(x[k].get("filed"), str)])
     if not ids:
         return {}
@@ -232,22 +234,24 @@ def healsended(f, es, cards, ended):
                                    if isinstance(x, dict) and isinstance(x.get("id"), str) and isinstance(x.get("card"), str)}
     except JqError:
         tc = {}
-    cs = [tc[i] for i in ids if not test(i, "^[0-9]+$") and i in tc]
+    no = [i for i in ids if not test(i, "^[0-9]+$")]
     ls = []
     for t in (ended or "").split("\n") + list(cards or ()):
         try:
             o = jload(t)
         except ValueError:
             continue
-        if isinstance(o, dict) and ((isnum(o.get("issue")) and tostring(o["issue"]) in ids) or (isinstance(o.get("card"), str) and o["card"] in cs)):
+        if isinstance(o, dict) and ((isnum(o.get("issue")) and tostring(o["issue"]) in ids) or (no and isinstance(o.get("card"), str) and (
+                jin(o.get("step"), ("landed", "closed")) or (o.get("step") == "picked" and isinstance(o.get("entry"), str) and o["entry"] in no)))):
             ls.append(o)
+    over = {x["card"] for x in ls if isinstance(x.get("card"), str) and jin(x.get("step"), ("landed", "closed"))}
 
     def done(i):
         if test(i, "^[0-9]+$"):
             n = tonumber(i)
             return cardsended([x for x in ls if jcmp(x.get("issue"), n) == 0])
-        c = tc.get(i)
-        return c is not None and any(x.get("card") == c and jin(x.get("step"), ("landed", "closed")) for x in ls)
+        cs = ([tc[i]] if i in tc else []) + [x["card"] for x in ls if x.get("step") == "picked" and x.get("entry") == i and isinstance(x.get("card"), str)]
+        return any(c in over for c in cs)
     return {i: True for i in ids if done(i)}
 
 

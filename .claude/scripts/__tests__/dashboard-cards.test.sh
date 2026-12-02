@@ -192,7 +192,10 @@ P=$(snap '{"needsYou": {"waiting": [{"card": "c1-12", "issue": 12, "title": "But
     "finding": "[P2] a.sh:3 a slow poll", "why": "the next turn picks it up", "effect": "self-heals", "heal": "again", "from": "review", "seen": "'"$TODAY_ISO"'T08:45:00Z", "sightings": 2,
     "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 812}}],
     "dropped": [{"id": "h0000000000dd", "time": "2026-10-01T00:00:00Z", "card": "c3-700", "issue": 700, "repo": "sample", "area": "area:engine",
-      "finding": "[P2] a.sh:9 an old wait", "why": "a longer wait", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-01T00:00:00Z", "why": "expired"}}],
+      "finding": "[P2] a.sh:9 an old wait", "why": "a longer wait", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-01T00:00:00Z", "why": "expired"}},
+      {"id": "h0000000000de", "time": "2026-10-02T00:00:00Z", "card": "c3-701", "issue": 701, "repo": "sample", "area": "area:engine",
+      "finding": "[P2] a.sh:12 a lost lock", "why": "a retry", "effect": "self-heals", "from": "review", "dropped": {"time": "2026-11-03T00:00:00Z", "why": "drop"},
+      "expired": {"time": "2026-11-02T00:00:00Z", "why": "harm", "filed": 813, "ended": false}}],
     "areas": [{"area": "area:engine", "count": 1}], "sorted": {"time": "'"$TODAY_ISO"'T07:00:00Z", "ended": "'"$TODAY_ISO"'T07:01:00Z", "items": 2, "moved": 1},
     "docs": {"entries": [{"id": "d0123456789ab", "time": "'"$TODAY_ISO"'T08:40:00Z", "card": "c3-801", "issue": 801, "repo": "sample", "area": "area:board",
       "finding": "[P3] docs/board.md:9 omits the docs list", "why": "the page omits it", "effect": "docs drift", "heal": "docs", "from": "review"}], "areas": [{"area": "area:board", "count": 1}]}},
@@ -323,8 +326,14 @@ q '.panels.declined.data.heals | map([.days, (.entries | map([.from, .seen, .sig
 # Issue 1561: the entries that expired off the list reach the Declined part with their dates. Bug it catches: the panel's
 # data left out the snapshot's selfheals.dropped, so the Board could not show what expired.
 # Issue 1614: each carries left, the time it left the list, which the panel sorts and shows them by.
-q '.panels.declined.data.heals | map(.dropped | map([.id, .url, .finding, .dropped.why, .dropped.time, .left, .seen])) == [[["h0000000000dd", "'"$PU"'/700", "[P2] a.sh:9 an old wait", "expired", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", null]]]' \
+q '.panels.declined.data.heals | map(.dropped | map([.id, .url, .finding, .dropped.why, .dropped.time, .left, .seen])) == [[["h0000000000dd", "'"$PU"'/700", "[P2] a.sh:9 an old wait", "expired", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", null],
+  ["h0000000000de", "'"$PU"'/701", "[P2] a.sh:12 a lost lock", "drop", "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z", null]]]' \
   "the entries that expired off the self-heals list, with when they left and why"
+# Bug (a review of issue 2619): an entry moved up to harm, seen again and then dropped again keeps its harm mark under
+# expired, which the panel left out of the dropped rows, so the Self-heals page's Moved up to harm tile lost a move
+# whose card is still open (harmsOf(), parts/heals-page.js, reads dropped and expired).
+q '.panels.declined.data.heals | map(.dropped | map([.id, .expired])) == [[["h0000000000dd", null], ["h0000000000de", {time: "2026-11-02T00:00:00Z", why: "harm", filed: 813, ended: false}]]]' \
+  "a dropped entry keeps its earlier move up to harm (expired), with whether its card ended"
 # Issue 1563: the docs list of a record reaches the Declined part beside its self-heals list, so the Board shows it
 # and files an area's docs sweep card on the right record. Bug it catches: the docs list left out of the panel's data.
 q '.panels.declined.data.heals | map(.docs | [.areas, (.entries | map([.id, .url, .area, .finding, .effect]))]) == [[[{area: "area:board", count: 1}],

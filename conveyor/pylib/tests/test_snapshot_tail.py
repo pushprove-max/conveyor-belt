@@ -275,6 +275,32 @@ class Heals(unittest.TestCase):
         self.assertEqual([[(x.get("dropped") or {}).get("ended") for x in got["dropped"]], got["entries"][0]["expired"]["ended"]],
                          [[True, False, True, True, None, None, None], False])
 
+    def test_harm_ended_after_the_queue_trim(self):
+        """Bug caught: a move up to harm of an entry with no GitHub issue whose card landed read as not ended once
+        tcput() trimmed the entry out of testactions/cards.json, as healsended() found its card there alone; the
+        card's picked line names its entry too. t-9's first card was given back and its second landed (in the
+        ended list); t-8's card is open; t-7's picked line has no landed line of its card; t-6 has no picked line;
+        t-1 is still in the queue, its card closed."""
+        with tempfile.TemporaryDirectory() as st:
+            harm = lambda k, i: json.dumps({k: {"time": "a", "why": "harm", "filed": i}}) + "\n"
+            write(os.path.join(st, "healsdropped.jsonl"), harm("dropped", "t-1") + harm("dropped", "t-9") + harm("dropped", "t-8") + harm("dropped", "t-6"))
+            write(os.path.join(st, "selfheals.jsonl"), json.dumps({"time": "b", "finding": "f"}) + "\n" + harm("expired", "t-7"))
+            write(os.path.join(st, "testactions", "cards.json"), '{"cards":[{"id":"t-1","card":"ct1"}]}')
+            line = lambda c, s, **k: json.dumps({"card": c, "issue": None, "step": s, **k})
+            recs = [line("ct9a", "picked", entry="t-9"), line("ct9a", "retry"), line("ct9b", "picked", entry="t-9"), line("ct8", "picked", entry="t-8"),
+                    line("ct7", "picked", entry="t-7"), line("cx", "landed"), line("ct6x", "picked", entry=6), line("ct6x", "landed"), "{bad", line("ct1", "closed")]
+            ended = line("ct9b", "landed") + "\n"
+            write(os.path.join(st, "recs"), "".join(x + "\n" for x in recs))
+            write(os.path.join(st, "ended"), ended)
+            env = {"SELFHEALS": f"{st}/selfheals.jsonl", "HEALSDROPPED": f"{st}/healsdropped.jsonl", "TACARDS": f"{st}/testactions/cards.json",
+                   "HEALSENDEDJQ": snapfix.quoted("lib/healsharmbatch.sh", "HEALSENDEDJQ")}
+            rc, out, err = bash(f'recs() {{ cat "{st}/recs"; }}; endedrecs() {{ cat "{st}/ended"; }}\n' + shfn("healsended") + "\nhealsended", **env)
+            self.assertEqual(rc, 0, err)
+            es = [{"dropped": {"time": "a", "why": "harm", "filed": i}} for i in ("t-1", "t-9", "t-8", "t-6")] + [{"expired": {"time": "a", "why": "harm", "filed": "t-7"}}]
+            got = heals.healsended(F(st), es, recs, ended)
+        self.assertEqual(json.loads(out), {"t-1": True, "t-9": True}, "the shell's healsended()")
+        self.assertEqual(got, {"t-1": True, "t-9": True}, "the Python healsended()")
+
     def test_map_read(self):
         """Bug caught: the test map a batch reads is taken otherwise than mapread(): lines of areas give each source
         its area's tests (a test named alone is the one tracked test of that name), a source of an area with tests

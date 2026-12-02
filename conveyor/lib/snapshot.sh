@@ -812,9 +812,10 @@ ARCHPUSH='fromjson? | objects | select(.step == "push" or .step == "pushed") | {
 declare -F healsbatch > /dev/null || . "$HERE/lib/heals.sh" || exit 1
 # The cards the moves up to harm filed that have ended, as {<filed, as text>: true}: of each harm mark (dropped on a
 # line of the dropped record, expired on a line of the self-heals list) its filed, an issue number that has ended
-# (healscardsended, lib/healsharmbatch.sh) or the id of a card with no GitHub issue (TACARDS) whose card has a landed or closed
-# line, both in the card records or the ended list (recs(), endedrecs(), lib/records.sh). The records are read once for
-# all the marks, and not at all when no mark names a card. A filed that has not ended is not in it.
+# (healscardsended, lib/healsharmbatch.sh) or the id of an entry with no GitHub issue one of whose cards (its card in
+# TACARDS, or a card whose picked line names it as its entry: tcput() trims a picked entry out of TACARDS) has a landed
+# or closed line, all in the card records or the ended list (recs(), endedrecs(), lib/records.sh). The records are read
+# once for all the marks, and not at all when no mark names a card. A filed that has not ended is not in it.
 healsended() {
   local ids tc='{}'
   ids=$({ jq -c 'objects' "$HEALSDROPPED"; jq -c 'objects' "$SELFHEALS"; } 2>/dev/null | jq -cn '[inputs | (.dropped, .expired) | objects
@@ -823,10 +824,13 @@ healsended() {
   [ ! -e "${TACARDS:-}" ] || tc=$(jq -c '[.cards[]? | objects | select((.id | type) == "string" and (.card | type) == "string") | {key: .id, value: .card}]
     | from_entries' "$TACARDS" 2>/dev/null) || tc='{}'
   { endedrecs; recs; } 2>/dev/null | jq -Rcn --argjson ids "$ids" --argjson tc "$tc" "$HEALSENDEDJQ"'
-    [$ids[] | select(test("^[0-9]+$") | not) | $tc[.] // empty] as $cs
-    | [inputs | fromjson? | objects | select(((.issue | numbers | tostring | IN($ids[])) // false) or ((.card | strings | IN($cs[])) // false))] as $l
+    [$ids[] | select(test("^[0-9]+$") | not)] as $no
+    | [inputs | fromjson? | objects | select(((.issue | numbers | tostring | IN($ids[])) // false) or ($no != [] and (.card | type) == "string"
+        and ((.step | IN("landed", "closed")) or (.step == "picked" and ((.entry | strings | IN($no[])) // false)))))] as $l
+    | ([$l[] | select(.step | IN("landed", "closed")) | .card | strings] | INDEX(.)) as $ended
     | [$ids[] | select(if test("^[0-9]+$") then tonumber as $n | [$l[] | select(.issue == $n)] | healscardsended
-        else $tc[.] as $c | $c != null and any($l[]; .card == $c and (.step | IN("landed", "closed"))) end) | {key: ., value: true}] | from_entries'
+        else . as $i | any(($tc[$i] // empty), ($l[] | select(.step == "picked" and .entry == $i) | .card | strings); $ended[.] != null) end)
+      | {key: ., value: true}] | from_entries'
 }
 healssnap() {
   local m en
