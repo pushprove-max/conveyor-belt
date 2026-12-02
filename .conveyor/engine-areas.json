@@ -2346,6 +2346,7 @@
 {"area": "helper-resume", "test": "reviewback.test.sh"}
 {"area": "helper-resume", "test": "review.test.sh"}
 {"area": "helper-resume", "test": "resume.test.sh"}
+{"area": "helper-resume", "test": "pushrule.test.sh"}
 {"area": "helper-warmfix", "file": "conveyor/tests/helpers/warmfix.sh"}
 {"area": "helper-warmfix", "test": "stall.test.sh"}
 {"area": "helper-warmfix", "test": "sessionenv.test.sh"}

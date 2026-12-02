@@ -189,6 +189,10 @@
   ".conveyor/project.json": [
     "conveyor/tests/snapexec.test.sh"
   ],
+  ".conveyor/spdx.sh": [
+    ".conveyor/test-changed-map.test.sh",
+    "spdx.test.sh"
+  ],
   ".conveyor/test-changed-areas.test.sh": [
     ".claude/scripts/__tests__/dashboard-view.page-live.test.mjs",
     "conveyor/tests/snapexec.test.sh"

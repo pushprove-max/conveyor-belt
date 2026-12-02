@@ -25,7 +25,8 @@ as the commit's author. To sign off commits you made already, run `git rebase --
 - Every source file the project writes (shell, Python, JavaScript, TypeScript, CSS, HTML and the YAML under
   `.github/`) starts with `SPDX-License-Identifier: Apache-2.0` in that language's comment form, after the shebang
   or the HTML doctype where there is one. Vendored files keep their own license. `spdx.test.sh` fails, naming the
-  file, on a source file without it.
+  file, on a source file without it, and the checks of each card (`bash .conveyor/test-changed.sh --checks`) fail on
+  a source file the change adds or changes without it.
 - The smallest change that fully solves the issue; no feature flags, no compatibility code for old data.
 - shellcheck is the linter of the shell files: the pack's `lint` field runs `.conveyor/lint-shell.sh` on each changed
   `.sh` file, and `bash .conveyor/test-changed.sh` fails on a warning on a line the change added or changed. A file
@@ -101,7 +102,8 @@ A test says why the behaviour matters and fails when it breaks; an existing test
   files whose naming changed: each case file an area lists that it did not list at `HEAD`, and every case file of an
   area whose `files` list changed (the whole engine test if that area's tests are `"all"`, or if the map cannot be
   read at `HEAD` or in the worktree). A map edit that wrongly drops a case file from an area is not caught by the
-  card; the map check and the whole suite are the net. A change in one engine file that breaks a case mapped only to
+  card; the map check and the whole suite are the net. The map check also fails a case file that sources a helper
+  under `conveyor/tests/helpers/`, itself or through another helper, when the helper's area does not list it. A change in one engine file that breaks a case mapped only to
   another is found by the whole suite at the next release (`conveyor.sh release`), not by the card.
 - The coverage map, `.conveyor/coverage.jsonl`, lists for each function of the engine's shell files, of
   `.claude/scripts/dashboard.sh` and of the hooks the test cases that ran it (engine cases, parts of

@@ -271,8 +271,38 @@ FNR == 1 { end = "" }
 end != "" { l = $0; if (dash) sub(/^\t+/, "", l); if (l == end) end = ""; next }
 /^[A-Za-z_][A-Za-z0-9_]*\(\) *[{(]/ { k = $0; sub(/\(.*/, "", k)
   if (!((k, FILENAME) in seen)) { seen[k, FILENAME] = 1; nf[k]++; at[k] = at[k] (nf[k] > 1 ? ", " : "") FILENAME } }
-{ end = opener($0) }
+index($0, "<<") { end = opener($0) }
 END { for (k in nf) if (nf[k] > 1) print k "(): defined in " nf[k] " case files (" at[k] "); a whole run sources them all, so one replaces the others: rename it" }'
+# SRCLINE and SRCSCAN (issue 2173): of the `<file>:<line>:<text>` lines grep -Hn prints for SRCLINE, each line of the
+# case files and helpers with a `.` or `source` command (at its start, or after a blank, `;`, `&`, `|`, `(`, `{` or
+# `!`: `true && . <file>` too) whose line names helpers/ or BASH_SOURCE, `e<TAB><file><TAB><path>` for a line in the
+# one form mapcheck reads, `. "$(dirname "${BASH_SOURCE[0]}")/<path>"` alone (a comment may follow), the path taken
+# from the file's folder; nothing for a line where such a command is only in its comment; and `x<TAB><file>:<line>:
+# ...` for any other, which mapcheck cannot follow and so refuses: a helper's own `helpers/<name>.sh` (a
+# helpers/helpers/ path) too.
+SRCLINE='(^|[[:space:];&|({!])(\.|source)[[:space:]].*(helpers/|BASH_SOURCE)'
+SRCSCAN='{ f = $0; sub(/:.*/, "", f); n = substr($0, length(f) + 2); l = n; sub(/^[0-9]+:/, "", l); sub(/:.*/, "", n)
+  sub(/^[ \t]+/, "", l); c = l; sub(/(^|[ \t])#.*/, "", c)
+  if (l ~ /^(\.|source)[ \t]+"\$\(dirname "\$\{BASH_SOURCE\[0\]\}"\)\/(helpers\/)?[a-z0-9_-]+\.sh"([ \t]+#.*)?$/ &&
+      !(f ~ /\/helpers\/[^\/]*$/ && l ~ /\)\/helpers\//)) {
+    p = l; sub(/^[^)]*\)\//, "", p); sub(/".*/, "", p); d = f; sub(/\/[^\/]*$/, "", d); print "e\t" f "\t" d "/" p }
+  else if (c ~ /(^|[ \t;&|({!])(\.|source)[ \t].*(helpers\/|BASH_SOURCE)/)
+    print "x\t" f ":" n ": a line that sources a helper in a form the check of " map " cannot follow (write it . \"$(dirname \"${BASH_SOURCE[0]}\")/helpers/<name>.sh\" on a line of its own): " l }'
+# caselists (issue 2173): once a run, the files of conveyor/tests/ the engine's test runner loads that are here (tracked
+# or new, not ignored): TF, tests/lib.sh, each case file and each helper, in git's order; CF, the case files; HF, the
+# helpers. -z: a path git would quote (a name of other than ASCII letters) is read as the file it names.
+TF=(); CF=(); HF=(); CLREAD=
+caselists() {
+  local a=() f
+  [ -z "$CLREAD" ] || return 0
+  CLREAD=1
+  mapfile -d '' -t a < <(git ls-files -z -co --exclude-standard conveyor/tests \
+    | grep -zE '^conveyor/tests/(lib\.sh|[^/]+\.test\.sh|helpers/[^/]+\.sh)$')
+  for f in "${a[@]}"; do
+    [ -e "$f" ] || continue
+    TF+=("$f"); case $f in conveyor/tests/helpers/*) HF+=("$f") ;; *.test.sh) CF+=("$f") ;; esac
+  done
+}
 mapcheck() {
   local bad
   [ -n "$AMAP" ] && bad=$(git ls-files -co --exclude-standard conveyor | while read -r f; do [ -e "$f" ] && echo "$f"; done \
@@ -305,9 +335,26 @@ mapcheck() {
   # A function two case files define (#871: watched() in views.test.sh and stall.test.sh, of other arguments): the
   # runner, conveyor/conveyor.test.sh, sources every case file before any case runs, so the later file's replaces the
   # other's for the cases of both.
-  local cf=() f
-  while read -r f; do [ -e "$f" ] && cf+=("$f"); done < <(git ls-files -co --exclude-standard 'conveyor/tests/*.test.sh' | grep -E '^conveyor/tests/[^/]+\.test\.sh$')
-  [ ${#cf[@]} = 0 ] || bad=$bad${bad:+$'\n'}$(awk -v q="'" "$FNSCAN" "${cf[@]}" | sort)
+  caselists
+  [ ${#CF[@]} = 0 ] || bad=$bad${bad:+$'\n'}$(awk -v q="'" "$FNSCAN" "${CF[@]}" | sort)
+  # A helper a case file sources, itself or through another helper (issue 2173; #2054: setupprogress.test.sh reaches
+  # helpers/install.sh through helpers/setup.sh): the helper's area lists the case file, or its tests are "all";
+  # else a change to the helper runs none of the file's cases. testcountrunner.test.sh's t_helperareas checked it
+  # only as a test file, so a card could land a source line with no map line and a later card found main red.
+  # $g: each file to the files it sources; $ht: each helper to the tests of each area that names it.
+  [ -z "$AMAP" ] || [ ${#CF[@]} = 0 ] || bad=$bad${bad:+$'\n'}$(grep -HnE "$SRCLINE" "${CF[@]}" "${HF[@]}" | awk -v map="$MAP" "$SRCSCAN" \
+    | jq -Rrn --argjson m "$AMAP" --arg map "$MAP" '[inputs | split("\t")] as $l
+      | ($l[] | select(.[0] == "x") | .[1]),
+        (reduce ($l[] | select(.[0] == "e")) as $e ({}; .[$e[1]] += [$e[2]]) as $g
+        | (reduce ($m.areas[] | .tests as $ts | .files[] | select(startswith("conveyor/tests/helpers/")) | [., $ts])
+            as $p ({}; .[$p[0]] += [$p[1]])) as $ht
+        | def reach: . as $s | ([$s[] | $g[.] // [] | .[]] | unique - $s) as $n | if $n == [] then $s else $s + $n | reach end;
+          [$l[] | select(.[0] == "e") | .[1] | select(test("^conveyor/tests/[^/]+[.]test[.]sh$"))] | unique[] as $t
+        | ($t | split("/")[-1]) as $b
+        | ([$t] | reach) - [$t] | .[] | select(test("^conveyor/tests/helpers/[^/]+[.]sh$")) as $h
+        | if $ht[$h] == null then "\($t): sources \($h), which no area of \($map) names; its area lists the case files that source it"
+          elif any($ht[$h][]; . == "all" or (arrays | any(. == $b))) then empty
+          else "\($t): sources \($h) (itself or through another helper), but the area of \($map) that names the helper does not list \($b): a change to the helper would not run it" end)')
   bad=${bad%$'\n'}
   [ -z "$bad" ] || { echo "engine area map check failed:"; echo "$bad"; return 1; }
 }
@@ -350,9 +397,42 @@ metarunners() {
   done
 }
 if [ "${1:-}" = --check ]; then mapcheck; r=$?; covage; metarunners; exit $r; fi
-mapfile -t changed < <({ git diff --name-only HEAD; git ls-files --others --exclude-standard; } | sort -u)
+# -z (issue 2173): a path git would quote (a name of other than ASCII letters) is read as the file it names, not as
+# git's quoted spelling, which names no file, so the checks below skipped it.
+mapfile -d '' -t changed < <({ git diff -z --name-only HEAD; git ls-files -z --others --exclude-standard; } | sort -zu)
+# scannerhere <path>: 0 when the scanner a check runs is here; 1 when it is not, nor at HEAD (the repository has no such
+# check); 2, saying so, when HEAD has it and the tree has not (issue 2173: a change that removes it passed its check).
+scannerhere() {
+  [ ! -f "$1" ] || return 0
+  git cat-file -e "HEAD:$1" 2>/dev/null || return 1
+  echo "$1: the scanner of a check is at HEAD, but this change removes it, so the check cannot run"; return 2
+}
+# fnclashcheck, with the map check in checks() (issue 2173: testcountrunner.test.sh's t_casefnclash ran only as a test
+# file, so a card could land a clash and a later card found main red): conveyor/tools/fnclash.sh on tests/lib.sh, each
+# case file and each helper, which the engine's test runner loads into one shell; a name two files define, or one file
+# twice, fails it. A repository with no fnclash.sh at HEAD or here has no such check; one the change removes fails it.
+fnclashcheck() {
+  local out
+  scannerhere conveyor/tools/fnclash.sh || return $(($? - 1))
+  caselists
+  [ ${#TF[@]} -gt 0 ] && ! out=$(bash conveyor/tools/fnclash.sh "${TF[@]}" 2>&1) || return 0
+  echo "a function name defined twice in the files the engine's test runner loads (conveyor/tools/fnclash.sh):"; echo "$out"; return 1
+}
+# spdxcheck, with the map check in checks() (issue 2173: spdx.test.sh, which reads every tracked file, ran only as a
+# test file): .conveyor/spdx.sh on the files the change adds or changes that are there, which skips the files of other
+# kinds; a source file without the SPDX line in its comment form fails it. A repository with no spdx.sh at HEAD or
+# here has no such check; one the change removes fails it.
+spdxcheck() {
+  local ff=() f out
+  scannerhere .conveyor/spdx.sh || return $(($? - 1))
+  for f in "${changed[@]}"; do [ ! -f "$f" ] || ff+=("$f"); done
+  [ ${#ff[@]} -gt 0 ] && ! out=$(bash .conveyor/spdx.sh "${ff[@]}" 2>&1) || return 0
+  echo "a source file this change adds or changes does not start with the SPDX-License-Identifier: Apache-2.0 line in its comment form (.conveyor/spdx.sh):"
+  echo "$out"; return 1
+}
 # checks: the checks every run makes (the unit cases of the changed engine files, the map check, the test lint, no browser
-# tests, no records split, shellcheck, the plugin's validate when the change touches it), printing what they
+# tests, no records split, no function name the engine's test runner loads twice, the SPDX line of the changed source
+# files, shellcheck, the plugin's validate when the change touches it), printing what they
 # find; exit 1 when one fails. In one-file mode in a test step they run once a tree (below), not on every run.
 checks() {
 local rc=0 scfiles scrc scout keep new f pv pvout moved pvhead pvmain
@@ -368,6 +448,8 @@ bash .conveyor/no-browser-tests.sh || rc=1
 # No engine code splits a whole card records file in jq (no-records-split.sh, issue 1427: one such jq held the records'
 # lock for minutes and stopped the belt), with the map check too.
 bash .conveyor/no-records-split.sh || rc=1
+fnclashcheck || rc=1
+spdxcheck || rc=1
 # The shellcheck of each changed .sh file, with the map check too (issue 525): a warning or error (-S warning) on a
 # line the change added or changed (every line of a new file) fails the run, printed with its file and line; one on a line it
 # did not touch does not (the engine's files hold old ones). shellcheck runs through .conveyor/lint-shell.sh, the

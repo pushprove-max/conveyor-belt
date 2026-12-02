@@ -23,6 +23,10 @@ jq -r '.areas[].files[]' "$HMAP" | while read -r f; do echo one > "$M/$f"; done
 # The real conveyor/lib/code.awk, which test-changed.sh reads as its program of the code lines: with the stub above,
 # each change of a shell file would read as a change of its comments alone.
 cp "$ROOT/conveyor/lib/code.awk" "$M/conveyor/lib/"
+# conveyor/tools/fnclash.sh, which the checks run on the case files and helpers, does nothing: with the stub above,
+# every run's checks would fail, and a fixture's case file may define a lib.sh function (mcmdsfix). p_mchkfnclash
+# copies the real one.
+: > "$M/conveyor/tools/fnclash.sh"
 for c in "$ROOT"/conveyor/tests/*.test.sh; do s=${c##*/}; s=${s%.test.sh}; printf 't_%s() {\n  :\n}\n' "$s" > "$M/conveyor/tests/$s.test.sh"; done
 echo 'echo "${CONVEYOR_SHELL_TEST_CASE:-ALL}" >> "${0%/*}/../ran"' > "$M/conveyor/conveyor.test.sh"
 cp "$R/.conveyor/project.json" "$M/.conveyor/"
@@ -220,8 +224,94 @@ p_mmaplib() {
   [ "$got" = ALL ] && ok "a map change with a change to conveyor/tests/lib.sh runs the whole engine test" || no "map and tests/lib.sh changed: ran '$got': $(cat "$T/out")"
 }
 
+# Issue 2173: three checks of the tree that ran only as test files (testcountrunner.test.sh's t_helperareas and
+# t_casefnclash, spdx.test.sh) run in `test-changed.sh --checks`, the pack's test.checkCommand on every card. Bug they
+# catch: a card broke one, landed, and a later card found main red. mchecks: one --checks run of M, its output in
+# $T/out and its exit in $T/rc.
+mchecks() { (cd "$M" && bash .conveyor/test-changed.sh --checks) > "$T/out" 2>&1; echo $? > "$T/rc"; }
+# A case file that reaches a helper through another helper, where the second helper's area does not list it, fails the
+# map check, named with that helper and not the first; a map line for it passes.
+p_mchkhelper() {
+  local h=$M/conveyor/tests/helpers
+  # shellcheck disable=SC2016 # the source line is written as it is, for the check to read
+  printf '. "$(dirname "${BASH_SOURCE[0]}")/zzb.sh"\n' > "$h/zza.sh"; : > "$h/zzb.sh"
+  printf '%s\n' '{"area": "helper-zza", "file": "conveyor/tests/helpers/zza.sh"}' '{"area": "helper-zza", "test": "wait.test.sh"}' \
+    '{"area": "helper-zzb", "file": "conveyor/tests/helpers/zzb.sh"}' '{"area": "helper-zzb", "test": "slots.test.sh"}' >> "$M/.conveyor/engine-areas.json"
+  # shellcheck disable=SC2016 # as above; the comment after it is a form the check takes
+  printf '. "$(dirname "${BASH_SOURCE[0]}")/helpers/zza.sh" # zzb() of it\n' >> "$M/conveyor/tests/wait.test.sh"
+  mchecks
+  [ "$(cat "$T/rc")" = 1 ] && [ "$(grep -c ': sources conveyor/tests/helpers/' "$T/out")" = 1 ] \
+    && grep -q '^conveyor/tests/wait.test.sh: sources conveyor/tests/helpers/zzb.sh (itself or through another helper), but the area of .conveyor/engine-areas.json that names the helper does not list wait.test.sh' "$T/out" \
+    && ok "--checks fails when a case file reaches a helper, through another, whose area does not list it, and names them" \
+    || no "wait.test.sh sources helpers/zza.sh, which sources zzb.sh, whose area lists slots.test.sh alone: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+  echo '{"area": "helper-zzb", "test": "wait.test.sh"}' >> "$M/.conveyor/engine-areas.json"; mchecks
+  [ "$(cat "$T/rc")" = 0 ] && ! grep -q 'sources' "$T/out" && ok "--checks passes once the helper's area lists the case file" \
+    || no "helper-zzb lists wait.test.sh: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+# A line that sources a helper in another form is refused, named with its file and line: the check cannot follow it.
+# So is a helper's own `helpers/<name>.sh`, a helpers/helpers/ path that no helper is at: read as such, it was skipped.
+# So is a source command after `&&` (bug it catches: the check read source commands at the start of a line alone, so
+# `true && . <helper>` loaded a helper with no map line and passed); one in a comment alone is no source line.
+p_mchkform() {
+  # shellcheck disable=SC2016 # the source lines are written as they are, for the check to read
+  printf '  source "$SRC/tests/helpers/wait.sh"\n' >> "$M/conveyor/tests/slots.test.sh"
+  # shellcheck disable=SC2016 # as above
+  printf '. "$(dirname "${BASH_SOURCE[0]}")/helpers/slices.sh"\n' > "$M/conveyor/tests/helpers/wait.sh"
+  local n; n=$(wc -l < "$M/conveyor/tests/slots.test.sh")
+  # shellcheck disable=SC2016 # as above
+  printf '%s\n' 'true && . "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh"' '  : # a note: . "$(dirname "${BASH_SOURCE[0]}")/helpers/x.sh" is how' \
+    >> "$M/conveyor/tests/slots.test.sh"
+  mchecks
+  [ "$(cat "$T/rc")" = 1 ] && grep -qF "conveyor/tests/slots.test.sh:$n: a line that sources a helper in a form the check of .conveyor/engine-areas.json cannot follow" "$T/out" \
+    && grep -qF "conveyor/tests/helpers/wait.sh:1: a line that sources a helper in a form the check of .conveyor/engine-areas.json cannot follow" "$T/out" \
+    && grep -qF "conveyor/tests/slots.test.sh:$((n + 1)): a line that sources a helper in a form the check of .conveyor/engine-areas.json cannot follow" "$T/out" \
+    && ! grep -qF "conveyor/tests/slots.test.sh:$((n + 2)):" "$T/out" \
+    && ok "--checks refuses a line that sources a helper in a form it cannot follow, after && too, and a helper's helpers/ path, naming each line" \
+    || no "slots.test.sh:$n sources \$SRC/tests/helpers/wait.sh, :$((n + 1)) is 'true && . .../helpers/resume.sh', :$((n + 2)) a comment, helpers/wait.sh:1 sources helpers/slices.sh: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+# A case defined twice in one case file, and a helper that defines a case file's function: the map check's own scan
+# reads case files alone and one name a file, so it saw neither; tools/fnclash.sh, run by the checks, names both.
+p_mchkfnclash() {
+  cp "$ROOT/conveyor/tools/fnclash.sh" "$M/conveyor/tools/"
+  printf 't_wait() {\n  echo second\n}\n' >> "$M/conveyor/tests/wait.test.sh"
+  printf 't_slots() { :; }\n' > "$M/conveyor/tests/helpers/wait.sh"
+  mchecks
+  [ "$(cat "$T/rc")" = 1 ] && grep -qx 't_wait: wait.test.sh wait.test.sh' "$T/out" && grep -qx 't_slots: wait.sh slots.test.sh' "$T/out" \
+    && ok "--checks fails on a case defined twice in a case file and on a case file's function a helper defines too" \
+    || no "t_wait twice in wait.test.sh, t_slots in helpers/wait.sh: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+# The SPDX line of the files the change adds or changes: a new and a changed source file without it are named; one
+# with it, a page, a deleted file and the unchanged source files without it (each of M's engine files) are not. A
+# staged name git quotes (tool/café.py) is named too: bug it catches, the check read git's quoted spelling, which is
+# no file, and skipped it.
+p_mchkspdx() {
+  cp "$HERE/spdx.sh" "$M/.conveyor/"
+  mkdir -p "$M/tool" && printf '#!/usr/bin/env bash\necho gone\n' > "$M/tool/gone.sh" \
+    && git -C "$M" add -A && git -C "$M" commit -qm 'spdx.sh, a tool' && rm "$M/tool/gone.sh" || { no "the fixture could not be made"; return; }
+  printf 'echo new\n' > "$M/tool/new.sh"; printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: Apache-2.0\n' > "$M/tool/good.sh"
+  echo '# Notes' > "$M/tool/notes.md"; echo two >> "$M/conveyor/lib/testrun.sh"
+  echo 'print(1)' > "$M/tool/café.py"; git -C "$M" add tool/café.py
+  mchecks
+  [ "$(cat "$T/rc")" = 1 ] && grep -qx 'tool/new.sh' "$T/out" && grep -qx 'conveyor/lib/testrun.sh' "$T/out" \
+    && grep -qx 'tool/café.py' "$T/out" && ! grep -qE 'good\.sh|notes\.md|gone\.sh|conveyor/lib/review\.sh' "$T/out" \
+    && ok "--checks names the added and changed source files without the SPDX line, a quoted name too, and no other file" \
+    || no "tool/new.sh and a staged tool/café.py added and conveyor/lib/testrun.sh changed without the SPDX line: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+# A change that removes a check's scanner fails the checks, naming it. Bug it catches: with .conveyor/spdx.sh removed,
+# a new tool/new.sh with no SPDX line passed, as the check returned success when its scanner was not there.
+p_mchkgone() {
+  cp "$HERE/spdx.sh" "$M/.conveyor/" && git -C "$M" add -A && git -C "$M" commit -qm 'spdx.sh' \
+    && git -C "$M" rm -q .conveyor/spdx.sh conveyor/tools/fnclash.sh || { no "the fixture could not be made"; return; }
+  mkdir -p "$M/tool" && printf 'echo new\n' > "$M/tool/new.sh"
+  mchecks
+  [ "$(cat "$T/rc")" = 1 ] && grep -qx '.conveyor/spdx.sh: the scanner of a check is at HEAD, but this change removes it, so the check cannot run' "$T/out" \
+    && grep -qx 'conveyor/tools/fnclash.sh: the scanner of a check is at HEAD, but this change removes it, so the check cannot run' "$T/out" \
+    && ok "--checks fails when the change removes the SPDX or the function-name scanner, and names each" \
+    || no ".conveyor/spdx.sh and conveyor/tools/fnclash.sh removed, tool/new.sh added with no SPDX line: --checks exit $(cat "$T/rc"): $(cat "$T/out")"
+}
+
 # Each of these runs loops over every case file of the map, so they are the slowest parts, and the file takes about as
 # long as the last of them to end.
 for p in mtestrun mreview mclaim msnapshot mall mdisp mdispcode mbase mbaserule mbasevalue mmap mmaplib mfuncs mfuncsall \
-  mcmds mcmdsusage mcmdsadd mcmdsall mdefaults mdefaultsmode; do part "$p" m; done
+  mcmds mcmdsusage mcmdsadd mcmdsall mdefaults mdefaultsmode mchkhelper mchkform mchkfnclash mchkspdx mchkgone; do part "$p" m; done
 results

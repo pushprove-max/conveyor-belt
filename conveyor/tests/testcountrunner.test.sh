@@ -210,26 +210,15 @@ t_runnercaseonly() {
 # Bug it catches (#2054): a helper's area in the Test step's map (test-changed.sh --map) named only the case files that
 # source it, not those that source it through another helper (setupprogress.test.sh reaches helpers/install.sh through
 # helpers/setup.sh), so a change to that helper ran none of them. Each case file is followed through the helpers it
-# sources, and each helper it reaches must have the file in its area's tests.
+# sources, and each helper it reaches must have the file in its area's tests. The map check of test-changed.sh
+# (mapcheck(), issue 2173) is the one reader of the source lines; .conveyor/test-changed-map.test.sh's p_mchkhelper
+# and p_mchkform show it fails on a missing map line and on a form it cannot follow.
 t_helperareas() {
-  local d=$T/$CASE t h miss seen next
-  local src='s|^\. "$(dirname "${BASH_SOURCE\[0\]}")/\(helpers/\)\{0,1\}\([a-z0-9]*\.sh\)"$|\2|p'
-  mkdir -p "$d" && (cd "$SRC/.." && bash .conveyor/test-changed.sh --map) > "$d/map.json" || fail "test-changed.sh --map failed"
-  # Each case file and each helper it reaches, one pair a line: the helpers a file sources, then theirs, each once.
-  for t in "$SRC"/tests/*.test.sh; do
-    seen=" "; next=$(sed -n "$src" "$t")
-    while [ -n "$next" ]; do
-      h=${next%%$'\n'*}; [ "$h" = "$next" ] && next= || next=${next#*$'\n'}
-      case $seen in *" $h "*) continue ;; esac
-      seen+="$h "; echo "${t##*/} $h"
-      next+=$'\n'$(sed -n "$src" "$SRC/tests/helpers/$h"); next=$(grep . <<<"$next")
-    done
-  done > "$d/pairs"
-  [ -s "$d/pairs" ] || fail "no case file sources a helper: the source lines were not read"
-  miss=$(jq -rR --slurpfile m "$d/map.json" 'split(" ") as [$t, $h] | "conveyor/tests/helpers/\($h)" as $f
-    | [$m[0].areas[] | select(.files | index($f))] as $a
-    | if $a == [] then "\($t) -> helpers/\($h): no area names the helper"
-      elif any($a[]; .tests == "all" or (.tests // [] | index($t))) then empty
-      else "\($t) -> helpers/\($h): not in the helper area'"'"'s tests" end' "$d/pairs")
-  [ -z "$miss" ] || fail "test-changed.sh --map: a case file is missing from the area of a helper it reaches: $miss"
+  local out miss
+  # Why the real script on this checkout: the case is of this tree's own source lines and map, which only the map
+  # check reads; a fixture would check a copy of them.
+  out=$(cd "$SRC/.." && bash .conveyor/test-changed.sh --check 2>&1)
+  grep -q '^coverage map' <<<"$out" || fail "test-changed.sh --check did not run to its end: $out"
+  miss=$(grep -E ': sources conveyor/tests/helpers/|: a line that sources a helper in a form' <<<"$out")
+  [ -z "$miss" ] || fail "test-changed.sh --check: a case file is missing from the area of a helper it reaches: $miss"
 }
