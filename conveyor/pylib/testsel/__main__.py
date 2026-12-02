@@ -5,7 +5,7 @@ select prints the <worktree>.testlist object (lib/cardlist.sh listcmd(), listown
 reasons, left, why, cases, notTests, noCase and sharedRead; why's sentences are lib/prompts.sh's texts, read from
 there. Its request:
   worktree: the card's worktree (a test file is one only while it is there);
-  changes: [[status, file]] of the staged change; fs: testsel()'s narrow list; by: {by, age}; own: the card's own
+  changes: [[status, file]] of the staged change; fs: testsel()'s narrow list; by: {by, age}, used only with no own; own: the card's own
   test files (owntests()); owncases: {file: [case]}, the cases the change adds or changes of each own file
   (owncases(); a file it names none of runs whole); nocase: NOCASEOFF; also: ALSOADD's lines, [file] or [file,
   case], test files alone (nocaseask()); suiteRunners; testRunners: TESTRUNNERS; cardFiles; cardLinked
@@ -324,7 +324,9 @@ def select(req: dict) -> dict:
         if c and f not in whole_cov and rs.get(f, "").startswith("cov:") and (f, c) not in lst.cases:
             lst.cases.append((f, c))
     rn = [p for p in paths if p in set(req.get("testRunners", []))]
-    return _shape(lst, req.get("by") or {"by": "map", "age": None}, rs, left, rn)
+    # listcmd(): a card with test files of its own is by own with no map age; only one with none takes testsel()'s by
+    by = {"by": "own", "age": None} if lst.own else req.get("by") or {"by": "map", "age": None}
+    return _shape(lst, by, rs, left, rn)
 
 
 def _also_in(lst: _List, also: list[tuple[str, str]]) -> tuple[list[str], list[str]]:
