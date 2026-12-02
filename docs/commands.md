@@ -110,6 +110,13 @@
   `amend` line on the card that split the issue keeps the old items and the time in the card records. The next card
   of the part builds against the new items: give it back with `conveyor.sh retry <card id> --fresh`, or with
   `retry <card id>` to keep its work. If you change a part twice, the second change replaces the first one.
+- `conveyor.sh skip-tests <card id> land|fix` ends a card's Test step while its test run runs. With `land`, the
+  card lands with no more tests, and its landed record and its pull request line say "Tests: skipped by the owner".
+  The card runs no more tests for the same change, also when main moves or when it waits for another card.
+  With `fix`, the card goes to a fix round with the test failures found so far, also when main moved. When the run
+  is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
+  `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started
+  or has ended. When it refuses, it changes nothing and exits 4.
 - `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card, a split part card or a release
   notes card that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part

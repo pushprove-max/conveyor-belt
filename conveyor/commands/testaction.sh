@@ -8,6 +8,7 @@
 # (cardissue(), the same file); `conveyor.sh cardyes <card id> <line>`, the Board's Approve or Decline of a card with no
 # GitHub issue that waits for the owner's yes (cardyes(), lib/testcardact.sh); `conveyor.sh decide <card id> <decision>`, the
 # owner's decision kept on a review follow-up card, a split part card or a release notes card that blocked on it (carddecide(), the same file), unless the card waits on a decision its build session asked, which `conveyor.sh decide <card id> <option number> [--asked <time>]` answers (decideanswer(), lib/decision.sh; with --asked, never carddecide()); `conveyor.sh card [--release <version>] <title> <body>`, a card the Foreman's owner ordered (cardnew(), the same file); and `conveyor.sh mutate <test file>`, a mutation check of one test file (mutate(), lib/mutate.sh).
+# `conveyor.sh skip-tests <card id> land|fix`, the owner's end of a card's Test step while its test run runs (skiptests(), lib/skiptests.sh);
 # Each runs the function of its name. Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -35,4 +36,4 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 names || exit 1
-case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; esac
+case $1 in testaction) shift; testaction "$@" ;; testissue) shift; testissue "$@" ;; card) shift; cardnew "$@" ;; cardissue) shift; cardissue "$@" ;; cardyes) shift; cardyes "$@" ;; decide) shift; decideanswer "$@"; r=$?; [ "$r" = 3 ] || exit "$r"; locked carddecide "$@" ;; mutate) shift; mutate "$@" ;; skip-tests) shift; skiptests "$@" ;; esac

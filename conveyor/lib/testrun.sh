@@ -16,7 +16,7 @@
 . "${BASH_SOURCE[0]%/*}/failat.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/loadfactor.sh" && . "${BASH_SOURCE[0]%/*}/testgit.sh" && . "${BASH_SOURCE[0]%/*}/testtmpfs.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/fileeach.sh" || return 1
-. "${BASH_SOURCE[0]%/*}/cardlist.sh" || return 1
+. "${BASH_SOURCE[0]%/*}/cardlist.sh" && . "${BASH_SOURCE[0]%/*}/skiptests.sh" || return 1 # skiptests.sh: the owner's skip-tests
 # Only the lines the jq of testfails() acts on reach it, so a log of millions of lines of noise (a loop, a stuck retry)
 # costs it no more than the same output without them: a `== ` line, a result line (`FAIL [`, `ok`, `not ok`, `✔`,
 # `✖`), the `---` of a TAP block (only straight after a result line, as tapyaml reads it) and its `...`, the
@@ -303,7 +303,7 @@ testrec() { # <worktree> <exit> <seconds>
 # run left <worktree>.stop.
 tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alone|pretest]
   local cmd at rc r p='' b='' t='' f o l=() wn wb w=$SECONDS t0 ob mf mw off kp ko ka kc cw='' rl='' x RUNOFF='' TEST_DEPS='' TEST_BEFORE='' LISTNONE='' CAPNOTE='' TEST_CASES='' TEST_GIVEN=${TEST_GIVEN:-} TEST_FAST=''
-  TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult"
+  TEST_WAIT=''; TEST_RUN=''; TEST_FREE=''; TEST_REFUSED=''; TEST_FILES=''; TEST_OWNSKIP=''; rm -f "$1.testlist" "$1.stop" "$1.wide" "$1.noresult"
   # The files the run before timed (testlist.sh timed()): kept below when this run keeps its passes and so may not run them; not when a pass line holds those times already (<worktree>.timesrec, cardland.sh pretest(): the Tests page would count that run twice).
   mapfile -t l < <(testlogs "$1"); o=''; [ -e "$1.timesrec" ] || o=$({ cat "$1.oldtimes" "$1.times" "$1.reported"; [ ${#l[@]} = 0 ] || grep -h '^TESTRUN sec' "${l[@]}"; } 2>/dev/null)
   # The commit the last run's list was tested on (ob: its `base`; mf, for main's change, its `from` when it has one, as a batch's
@@ -356,7 +356,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
   testonce "$1" "$cmd"; rc=$?; cachekeep "$1"; cardstore "$1" "$TEST_DEPS"; runnernote "$RUNOFF" >> "$1.test"
   # What a card's run passed, by the run that passed it (testlist.sh keptadd()), before a run again clears its logs.
   [ -z "$p" ] || keptadd "$1" "$rc" "$b"
-  testagain "$1"
+  ownskip "$1" "$rc" "${2:-}${3:-}"; [ -n "$TEST_OWNSKIP" ] || { testagain "$1"; ownskip "$1" "$rc" "${2:-}${3:-}"; } # the owner's skip-tests ended the run (lib/skiptests.sh): it does not run again
   TEST_RUN=$((SECONDS - w))
   # A card's run that passed with a file whose filter ran no case (nocases()) gave no result: its exit is 1 and
   # <worktree>.noresult says why (voidrun()). Its list stays, and nothing of it is a pass on re-run (flakyrun(): f).

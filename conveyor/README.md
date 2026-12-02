@@ -906,6 +906,14 @@ A card whose tests already passed on what it holds, while it waited to land, is 
 `pass` with `reused: true` and no run. No passing output is kept. The Board's card shows the Test step's time as
 its wait and its run.
 
+`conveyor.sh skip-tests <card id> land|fix` ends a card's Test step while its test run runs. It stops the run, and
+the run is not run again. With `land`, the card's `test` line has the result `skipped` and `skipped: "owner"`, and
+the card lands. Its `landed` line has the reason `Tests: skipped by the owner`, and its pull request line says the
+same. The card runs no more tests for the same change, also when main moves or when it waits for another card. With
+`fix`, the card's `test` line is a `fail` with `skipped: "owner"` and the failures found so far, and the card goes to
+a fix round with them, also when main moved. Nothing of that run runs on main. When the run is a batch's run, the
+batch stops, and the other cards of the batch wait to be tested again.
+
 A card's test step runs each test file of its list alone through the pack's `test.fileCommand`, in its worktree. A run that ends with cases that did not pass (they
 failed, or never finished because the run was killed or timed out) runs once more, straight away and on the same test
 slot, for those cases alone: the cases that passed are not run again when the test command can leave them out. A

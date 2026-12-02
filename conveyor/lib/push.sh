@@ -339,7 +339,7 @@ landingprs() { # [seconds to wait for gh, default 60]
 # in it, in landing order (the cards whose pushed line names it, and those still on LANDING of another one closed
 # unmerged, then those this push carries), each with its
 # "Closes #N" (a card of no issue has none), title, card id, Done-when check with its D<n> lines (doneLines, each with
-# its state), fix rounds and the tests it ran (each file, with the cases it selected of it). Prints the
+# its state), fix rounds and the tests it ran (each file, with the cases it selected of it; "skipped by the owner" when its Test step ended on skip-tests land). Prints the
 # pull request's number, or why it failed. $LANDPR then names it, with its link, for the Board's Merge (prstate()).
 landpr() { # <"card issue sha" of each card this push carries>...
   local n out text url car
@@ -369,6 +369,7 @@ landpr() { # <"card issue sha" of each card this push carries>...
           ($d.failed // [] | .[] | "  - not met: \(.[0:300])"),
           "- Fix rounds: \([$c[] | select(.step == "fix")] | length)",
           (if $x == null then "- Tests: none ran"
+           elif $x.result == "skipped" and $x.skipped == "owner" then "- Tests: skipped by the owner"
            else "- Tests: \($x.ended // $x.result)\($x.tests // {} | to_entries | map(select(.value != null) | ", \(.value) \(.key)") | join(""))",
              ([$r[] | (.ran // [] | arrays | .[] | strings), (.times, .clocks, .ranCases | objects | keys[])] | unique[]
                | . as $f | "  - `\($f)`\([$r[] | .ranCases | objects | .[$f] | arrays | .[] | strings] | unique
@@ -852,7 +853,7 @@ pushended() {
 
 # A card's worktree and the files beside it removed as the card ends, and the transcripts its Claude sessions kept
 # (claudepurge(), on the account its worktree line names), first, while the worktree's real path can still be read.
-tidy() { local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; git worktree remove --force "$1" 2>/dev/null; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".carried "$1".base "$1".live "$1".live.tmp "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".assumed "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".covered "$1".stabilised "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".first "$1".rerun "$1".rerun.new "$1".keptat "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before; rm -rf "$1".rv "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps; }
+tidy() { local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; git worktree remove --force "$1" 2>/dev/null; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".carried "$1".base "$1".live "$1".live.tmp "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".assumed "$1".assumed.new "$1".unfixed "$1".out.unpriced "$1".covered "$1".stabilised "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".first "$1".rerun "$1".rerun.new "$1".keptat "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".ownland; rm -rf "$1".rv "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps; }
 # The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
 # writes (Conveyor takes none). Each is copied to <kept>/shots named by its content (git hash-object), the first
