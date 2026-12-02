@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The definitions the snapshot's last jq (lib/snapshot.sh snapshot()) builds its record with: the dollars of a list of
+steps (priced, leftout, estimated, usd, gap), a card's seats (seatsof) and cost so far (sofar), and Snap, the inputs
+with what that jq works out of them once ($c, $runsOf, $laterk, the times of a card, its parent, umbrella, split part,
+who opened its issue, a landed card's row and the forecast). The comments in lib/snapshot.sh say what each means."""
+import math
+import time
+
+from . import cards
+from .cards import seatsof
+from .jqv import (
+    add,
+    alt,
+    capture,
+    each,
+    fromdate,
+    g,
+    group_by,
+    isnum,
+    jadd,
+    jcmp,
+    jin,
+    jround,
+    r4,
+    sort_by,
+    sub,
+    tostring,
+    truth,
+)
+from .metrics import landed, med
+from .track import reviews, track
+from .upnext import openedby
+
+FROMLINE = r"(?m)^From: (?<l>[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?), who opened the issue this follows up\.$"
+
+
+def priced(xs):
+    return r4(alt(add([s.get("usd") for s in xs if isnum(s.get("usd"))]), 0))
+
+
+def leftout(xs):
+    return sum(1 for s in xs if s.get("usd") is None)
+
+
+def estimated(xs):
+    return sum(1 for s in xs if s.get("estimate") is not None)
+
+
+def usd(xs):
+    """usd: 0 of none, null when one has no price, else their sum to 4 places."""
+    if not xs:
+        return 0
+    if any(s.get("usd") is None for s in xs):
+        return None
+    return r4(add([s["usd"] for s in xs]))
+
+
+def gap(c):
+    rs = each(c.get("runSteps"))
+    return {"usdKnown": priced(rs), "notPriced": leftout(rs), "estimate": any(s.get("estimate") is not None for s in rs)}
+
+
+def day(t):
+    return time.strftime("%Y-%m-%d", time.localtime(fromdate(t)))
+
+
+def sofar(c):
+    """sofar: a belt card's tokens and dollars so far, its running step's too."""
+    lv = alt(c.get("live"), {})
+    u = alt(g(lv, "usage"), None)
+    lu = g(c, "live", "usd")
+    reading = any(s.get("step") != "test" for s in each(c.get("steps"))) or jcmp(alt(add(list(alt(u, {}).values())), 0), 0) > 0
+    tk = g(c, "x", "tokens")
+    if u is not None:
+        tk = dict(alt(tk, {}))
+        if g(c, "live", "step") == "review" and not alt(g(c, "live", "model"), "").startswith("claude-"):
+            tk["codex"] = jadd(tk.get("codex"), jadd(u.get("input"), u.get("output")))
+        else:
+            tk["claude"] = jadd(tk.get("claude"), jadd(jadd(jadd(u.get("input"), alt(u.get("write"), 0)), alt(u.get("write1h"), 0)), u.get("output")))
+    us = None if not reading or c.get("usd") is None or (u is not None and lu is None) else r4(c["usd"] + alt(lu, 0))
+    gp = gap(c)
+    return {"reading": reading, "atEnd": not reading and g(c, "live", "zero") is True, "tokens": tk, "usd": us,
+            "usdKnown": r4(gp["usdKnown"] + alt(lu, 0)), "notPriced": gp["notPriced"] + (1 if u is not None and lu is None else 0),
+            "estimate": gp["estimate"]}
+
+
+def fromline(x):
+    m = capture(alt(g(x, "body"), ""), FROMLINE)
+    return None if m is None else m.get("l")
+
+
+def runsof(al):
+    out = {}
+    for grp in group_by([c for c in al if c.get("issue") != 0], lambda c: c.get("issue")):
+        run = []
+        for k in sort_by(grp, lambda c: [c.get("startedAt"), c.get("card")]):
+            run = [*run, k]
+            out[k.get("card")] = run
+            if landed(k):
+                run = []
+    return out
+
+
+def reasonof(c):
+    n = "; " + alt(g(c, "x", "retriedWhy"), "")
+    r = alt(c.get("reason"), "")
+    if n != "; " and r.endswith(n):
+        r = r[:len(r) - len(n)]
+    if len(r) <= 800:
+        return r
+    return sub(r[:400], r"\s+\S*$", "") + " … " + sub(r[-400:], r"^\S*\s+", "")
+
+
+def secof(s, e):
+    return 0 if e is None else max(fromdate(e) - fromdate(s), 0)
+
+
+class Snap:
+    """The inputs (i: the jq's named arguments) and what the jq works out of them once."""
+
+    def __init__(self, i):
+        self.i, self.h, self.ctl = i, i["hs"], i["control"]
+        self.all0, self.waits = i["all"][0], i["all"][1]
+        self.iss, self.mx, self.tracks = i["iss"], i["max"], {}
+        self.tac, self.tid = i["tt"]["tac"], i["tt"]["tid"]
+        self.runsOf = runsof(self.all0)
+        self.laterk = {tostring(k["card"]): True for r in self.runsOf.values() for k in r[:-1]}
+        self.un = [g(u, "sha") for u in each(self.h.get("unpushed"))]
+        self.c = [self.after(dict(c)) for c in self.all0 if not truth(g(c, "x", "retried"))]
+        self.bycard = {c.get("card"): {"s": c.get("startedAt"), "e": g(c, "x", "endAt"), "from": g(c, "x", "from")} for c in self.all0}
+        froms = [g(c, "x", "from") for c in self.all0 if isinstance(g(c, "x", "from"), str)]
+        self.rowof = {c.get("card"): c for c in self.all0 if jin(c.get("card"), froms)}
+        self.parents = {tostring(f): c.get("issue") for c in self.all0 if g(c, "x", "followups") is not None for f in each(c["x"]["followups"])}
+        self.ums = {tostring(x.get("number")): x["umbrella"] for x in alt(self.iss, []) if x.get("umbrella") is not None}
+        self.bys = {tostring(x.get("number")): self.byis(x) for x in alt(self.iss, [])}
+        self.splits, self.places = self.splitsof()
+        pe = self.h.get("pushError")
+        self.perr = None if pe is None else ". ".join(
+            ([f"{pe['check']} failed"] if isinstance(pe.get("check"), str) else []) + ([f"Log: {pe['log']}"] if isinstance(pe.get("log"), str) else [])
+            + [tostring(alt(pe.get("reason"), "the push of main failed"))])
+
+    def after(self, c):
+        """$c: a card not given back, with x.shut (its issue known closed) and x.after (its push and issue close)."""
+        x = c["x"] = dict(alt(c.get("x"), {}))
+        iss = self.iss
+        x["shut"] = c.get("issue") != 0 and iss is not None and not any(jcmp(y.get("number"), c.get("issue")) == 0 for y in iss)
+        x["after"] = self.afterof(c)
+        return c
+
+    def afterof(self, c):
+        if c.get("step") != "landed":
+            return None
+        h = self.h
+        if jin(c.get("sha"), self.un):
+            pe = h.get("pushError")
+            if pushoff(self.ctl):
+                return "wait"
+            if pe is not None and jcmp(pe.get("time"), g(c, "x", "endAt")) >= 0:
+                return "pushheld" if pe.get("kind") == "check" else "pushfail"
+            return "push"
+        log = each(g(c, "x", "log"))
+        p = ([y for y in log if y.get("step") == "pushed"] or [None])[-1]
+        il = ([y for y in log if y.get("step") == "issue"] or [None])[-1]
+        if c.get("issue") == 0 or p is None or p.get("pr") is not None or truth(c["x"].get("shut")):
+            return None
+        if il is None:
+            return "issue" if fromdate(h.get("time")) - fromdate(p.get("time")) < self.i["wait"] else "issuefail"
+        return "issuefail" if il.get("result") != "ok" else None
+
+    def track(self, c, perr):
+        k = (id(c), perr)
+        if k not in self.tracks:
+            self.tracks[k] = (c, track(c, self.mx, perr))
+        return self.tracks[k][1]
+
+    def row(self, k, s, e):
+        return {"card": k.get("card"), "start": k.get("startedAt"), "end": g(k, "x", "endAt"), "sec": secof(s, e), "reason": reasonof(k),
+                "retried": alt(g(k, "x", "retriedWhy"), None), "track": self.track(k, None)}
+
+    def chain(self, f, n):
+        p = self.bycard.get(f) if f is not None else None
+        if f is None or n > 20 or p is None:
+            return {"sec": 0, "start": None, "earlier": []}
+        r = self.chain(p["from"], n + 1)
+        return {"sec": r["sec"] + secof(p["s"], p["e"]), "start": alt(r["start"], p["s"]),
+                "earlier": [*r["earlier"], self.row(self.rowof[f], p["s"], p["e"])]}
+
+    def times(self, c):
+        """times: the card's start, pick-up, the seconds and rows of the earlier cards whose work it resumes, total."""
+        r = self.chain(g(c, "x", "from"), 0)
+        seen = [e["card"] for e in r["earlier"]]
+        more = [k for k in alt(self.runsOf.get(c.get("card")), [])[:-1] if not jin(k.get("card"), seen)]
+        prior = r["sec"] + alt(add([secof(k.get("startedAt"), g(k, "x", "endAt")) for k in more]), 0)
+        st = [s for s in [r["start"], *[k.get("startedAt") for k in more], c.get("startedAt")] if isinstance(s, str)]
+        e = g(c, "x", "endAt")
+        return {"start": min(st) if st else None, "pickedAt": c.get("startedAt"), "priorSec": prior,
+                "earlier": sort_by(r["earlier"] + [self.row(k, k.get("startedAt"), g(k, "x", "endAt")) for k in more], lambda x: x["start"]),
+                "totalSec": None if e is None else prior + max(fromdate(e) - fromdate(c.get("startedAt")), 0)}
+
+    def parent(self, c):
+        return self.parents.get(tostring(c.get("issue")))
+
+    def umbrella(self, c):
+        u = self.ums.get(tostring(c.get("issue")))
+        return {} if u is None else {"umbrella": u}
+
+    def splitsof(self):
+        """$splits (each split issue's slice cards, the grown ones after them) and $places (cards.places())."""
+        grown = [{"card": c.get("card"), "cards": y["grown"]["cards"]} for c in self.all0 for y in each(g(c, "x", "log"), True)
+                 if isinstance(g(y, "grown", "cards"), list)]
+        sp = [c for c in self.c if isinstance(g(c, "x", "split", "cards"), list) and c["x"]["split"]["cards"] != []]
+        splits = {tostring(grp[0].get("issue")): cards.splitgrown(grp[-1]["x"]["split"]["cards"], grown, self.tid)
+                  for grp in group_by(sp, lambda c: c.get("issue"))}
+        return splits, cards.places(self.c, self.all0, self.tid)
+
+    def partof(self, c, label):
+        return cards.partof(c, label, self.places)
+
+    def byis(self, x):
+        b = openedby(x, self.i["ow"])
+        fl = fromline(x) if b["role"] == "you" else None
+        return {"by": b, **({"from": fl} if fl is not None else {})}
+
+    def byof(self, c):
+        if c.get("issue") == 0:
+            t = self.tac.get(c["card"]) if isinstance(c.get("card"), str) else None
+            fl = fromline(alt(t, {}))
+            return {} if fl is None else {"from": fl}
+        return alt(self.bys.get(tostring(c.get("issue"))), {})
+
+    def landedrow(self, c):
+        x = alt(c.get("x"), {})
+        r = {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": c.get("step"), "time": x.get("endAt"), "usd": c.get("usd"),
+             **gap(c), "reviews": c.get("runReviews"), "followups": x.get("followups"), "parent": self.parent(c), "rounds": reviews(c),
+             "fixes": c.get("runFixes"), "track": self.track(c, self.perr), "sha": c.get("sha"),
+             "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else not jin(c.get("sha"), self.un), "metrics": c.get("metrics"),
+             "doneWhen": x.get("doneWhen"), "split": x.get("split"), "seats": seatsof(c), "stalls": x.get("stalls"), "batch": x.get("batch"),
+             "rollout": x.get("rollout"), **self.times(c)}
+        if c.get("issue") == 0:
+            r.update(alt(self.tac.get(c.get("card")), {}))
+        r.update(self.partof(c, c.get("name")))
+        return r
+
+    def forecast(self):
+        """forecast: the queue's cards and dollars at the landed cards' median, and where the guard would pause it."""
+        h, o = self.h, alt(g(self.i["q"], "order"), None)
+        pu = med([c["usd"] for c in self.all0 if c.get("step") == "landed" and c.get("usd") is not None])
+        seg = []
+        for r in self.i["lim"]:
+            if fromdate(r.get("time")) >= fromdate(h.get("time")) - 7 * 86400:
+                seg = [r] if seg and jcmp(r.get("pct"), seg[-1].get("pct")) < 0 else [*seg, r]
+        per = None
+        if len(seg) >= 2:
+            a, b = seg[0].get("time"), seg[-1].get("time")
+            n = sum(1 for c in self.c if g(c, "x", "endAt") is not None and jcmp(c["x"]["endAt"], a) >= 0 and jcmp(c["x"]["endAt"], b) <= 0)
+            if n != 0 and jcmp(seg[-1].get("pct"), seg[0].get("pct")) > 0:
+                per = (seg[-1]["pct"] - seg[0]["pct"]) / n
+        gd, p = g(h, "guard", "at"), g(h, "guard", "reading")
+        k = None
+        if o is not None and gd is not None and p is not None:
+            k = 0 if jcmp(p, gd) >= 0 else None if per is None else math.ceil((gd - p) / per)
+        return {"cards": None if o is None else len(o), "usd": None if o is None or pu is None else jround(pu * len(o) * 100) / 100,
+                "perCard": {"usd": pu, "pct": None if per is None else jround(per * 100) / 100}, "guard": gd, "reading": p,
+                "pausesAt": None if k is None or k >= len(o) else o[k].get("issue")}
+
+
+def dollars(v):
+    if v is None:
+        return "not known"
+    c = int(jround(v * 100))
+    return f"${math.floor(c / 100)}.{str(c % 100).rjust(2, '0')}"
+
+
+def pushoff(ctl):
+    """$pushOff: the rule Push when a card lands is off."""
+    r = g(alt(ctl, {}), "rules")
+    return isinstance(r, dict) and r.get("push") is False

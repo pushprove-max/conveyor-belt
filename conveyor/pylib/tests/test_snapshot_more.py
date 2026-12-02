@@ -1,0 +1,306 @@
+# SPDX-License-Identifier: Apache-2.0
+"""More of the snapshot's port (pylib/snapshot/) on fixtures: the benefit hold of the pick (BENEFIT, lib/pick.sh),
+the files a failed test case counts for (OWNERS, lib/testfiles.sh) and the dollars of a list of steps (lib/snapshot.sh),
+each against that jq run on the same fixtures; the cards folder's live records, claims and main-red titles; the loop's
+state; and the machine's processes and disk. Run by conveyor/unit/unit.sh when a module named below changes, or from
+the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_more.py."""
+# unit: conveyor/pylib/snapshot/benefitwait.py
+# unit: conveyor/pylib/snapshot/testfiles.py
+# unit: conveyor/pylib/snapshot/snapdefs.py
+# unit: conveyor/pylib/snapshot/livefiles.py
+# unit: conveyor/pylib/snapshot/healthin.py
+# unit: conveyor/pylib/snapshot/procs.py
+# unit: conveyor/pylib/snapshot/snapmain.py
+# unit: conveyor/pylib/snapshot/snapbelt.py
+# unit: conveyor/pylib/snapshot/snapcost.py
+# unit: conveyor/pylib/snapshot/snapneeds.py
+# unit: conveyor/pylib/snapshot/snapopen.py
+# unit: conveyor/pylib/snapshot/timerates.py
+# unit: conveyor/pylib/snapshot/healthrun.py
+# unit: conveyor/pylib/snapshot/release.py
+# unit: conveyor/pylib/snapshot/stuck.py
+# unit: conveyor/pylib/snapshot/records.py
+import importlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+benefitwait = importlib.import_module("pylib.snapshot.benefitwait")
+testfiles = importlib.import_module("pylib.snapshot.testfiles")
+snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
+livefiles = importlib.import_module("pylib.snapshot.livefiles")
+healthin = importlib.import_module("pylib.snapshot.healthin")
+procs = importlib.import_module("pylib.snapshot.procs")
+metrics = importlib.import_module("pylib.snapshot.metrics")
+snapmain = importlib.import_module("pylib.snapshot.snapmain")
+snapfix = importlib.import_module("pylib.tests.snapfix")
+healthrun = importlib.import_module("pylib.snapshot.healthrun")
+upnext = importlib.import_module("pylib.snapshot.upnext")
+release = importlib.import_module("pylib.snapshot.release")
+stuck = importlib.import_module("pylib.snapshot.stuck")
+records = importlib.import_module("pylib.snapshot.records")
+enc = importlib.import_module("pylib.snapshot.jqv").enc
+
+
+jq, quoted = snapfix.jq, snapfix.quoted
+
+
+# Issue texts the benefit hold reads: no live case and no measured gain, with no risk named (held); the same with a
+# risk it guards against (security); a risk named only to deny it (DENY3 and the other denials: the risk is not what
+# the change guards); an approval line with no benefitYes from GitHub (still held); the claims only inside a code
+# block or a quote; a measured gain; and none at all.
+BODIES = [
+    "## Benefit\nNo live case is known. The gain was not measured.",
+    "## Benefit\nNo live case is known. The gain was not measured. It guards against a security hole.",
+    "## Benefit\nNo live case is known. The gain was not measured. A security flaw that the change does not touch stays.",
+    "## Benefit\nNo live case is known. The gain was not measured. This is unrelated to security.",
+    "## Benefit\nNo live case is known. The gain was not measured. Data loss, which it can't cause, is not the point.",
+    "## Benefit\nNo live case is known. The gain was not measured.\nBenefit approved: yes",
+    "## Benefit\n```\nNo live case is known. The gain was not measured.\n```\n> No live case is known.",
+    "## Benefit\nA live case: #12 failed twice. Measured: 40% faster.",
+    "", None,
+]
+
+
+class Hold(unittest.TestCase):
+    def test_benefitwait_is_jq(self):
+        # Whether the pick holds an issue for its benefit (BENEFIT, lib/pick.sh): a wrong answer either picks an issue
+        # the owner must approve first or holds one that is free to build.
+        xs = [{"number": i, "body": b} for i, b in enumerate(BODIES)]
+        want = jq(quoted("lib/pick.sh", "BENEFIT") + " map(benefitwait)", xs)
+        self.assertEqual(enc([benefitwait.benefitwait(x) for x in xs]), want)
+
+
+class Owners(unittest.TestCase):
+    def test_caseowners_is_jq(self):
+        # The files a failed case counts for (OWNERS): its own file, and each file that defines the case and that file
+        # sources; the flaky list and the Tests page charge a failure to these.
+        defs = {"t_a": ["lib/a.sh", "lib/b.sh"], "t_b": ["tests/x.test.sh"]}
+        refs = {"lib/a.sh": ["x.test.sh"], "lib/b.sh": ["y.test.sh"]}
+        names = ["tests/x.test.sh: t_a", "tests/x.test.sh: t_b", "tests/x.test.sh: t_none", "tests/x.test.sh", "a: b: c", ""]
+        with tempfile.TemporaryDirectory() as d:
+            for k, v in (("defs", defs), ("refs", refs)):
+                with open(os.path.join(d, k), "w", encoding="utf-8") as f:
+                    json.dump(v, f)
+            want = jq(quoted("lib/testfiles.sh", "OWNERS") + " map(caseowners)", names, "--slurpfile", "defs", os.path.join(d, "defs"),
+                      "--slurpfile", "refs", os.path.join(d, "refs"))
+        self.assertEqual(enc([testfiles.caseowners(defs, refs, s) for s in names]), want)
+
+
+class Dollars(unittest.TestCase):
+    def test_step_dollars_are_jq(self):
+        # usd, priced, leftout and estimated of a list of steps (the snapshot's jq): a card's dollars are null while
+        # a step has no price, and the totals count that step out; each rounds to 4 places as jq does.
+        with open(os.path.join(CONVEYOR, "lib", "snapshot.sh"), encoding="utf-8") as f:
+            text = f.read()
+        defs = "".join(m[0] for m in re.finditer(r"^    def (usd|priced|leftout|estimated): [^\n]*;$", text, re.MULTILINE))
+        self.assertEqual(len(re.findall(r"def ", defs)), 4, "the four defs in lib/snapshot.sh")
+        lists = [[], [{"usd": 0.12345}, {"usd": 1.00005, "estimate": 1}], [{"usd": 1}, {"usd": None}], [{"usd": 2.5}, {}]]
+        want = jq(defs + " map([usd, priced, leftout, estimated])", lists)
+        self.assertEqual(enc([[snapdefs.usd(x), snapdefs.priced(x), snapdefs.leftout(x), snapdefs.estimated(x)] for x in lists]), want)
+        self.assertEqual([snapdefs.dollars(v) for v in (None, 0, 1.006, 12.3)], ["not known", "$0.00", "$1.01", "$12.30"])
+
+
+class CardsFolder(unittest.TestCase):
+    def test_live_claims_and_red(self):
+        # Each card's live record (the last value of its file), each claim that gave way, and a main-red fix card's
+        # title as its entry is now: a file that does not read gives nothing, never a stop of the snapshot.
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("c1.live", '{"step":"build"}\n{"step":"fix"}'), ("c2.live", "{"), ("c3.claim", '{"away":true,"to":0,"toCard":"c9"}'),
+                               ("c4.claim", '{"away":true,"to":7,"fixing":true}'), ("c5.claim", '{"away":false,"to":1}'), ("c6.claim", '{"away":true,"to":true}')):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            self.assertEqual(livefiles.live(d), {"c1": {"step": "fix"}})
+            self.assertEqual(livefiles.aways(d), {"c3": {"to": 0, "toCard": "c9", "fixing": False}, "c4": {"to": 7, "toCard": None, "fixing": True}})
+            red = os.path.join(d, "red.json")
+            with open(red, "w", encoding="utf-8") as f:
+                json.dump({"reds": [{"card": "r1", "cases": [{"case": "a"}, {"case": "b"}]}, {"card": "r2", "push": {"check": "lint"}, "cases": []},
+                                    {"card": "r3", "cases": [{"case": "x" * 300}]}, {"cases": []}]}, f)
+            t = livefiles.redtitles(red)
+            self.assertEqual([t["r1"], t["r2"], len(t["r3"]), sorted(t)], ["Main is red: a, b", "Push blocked: lint fails on main", 200, ["r1", "r2", "r3"]])
+            self.assertEqual(livefiles.redtitles(os.path.join(d, "none.json")), {})
+
+
+class LoopState(unittest.TestCase):
+    def test_statenow(self):
+        # The loop's state as state() words it: the record unread, paused, stopped, the guard, the disk floor and the
+        # daily dollar limit, in that order.
+        f = mock.Mock()
+        f.get.return_value = 2
+        gb = 1048576
+        cases = [(None, None, None, "control record unreadable"), ({"mode": "pause"}, None, None, "paused"), ({"mode": "stop"}, None, None, "stopped"),
+                 ({"guard": 80}, 85, None, "paused by guard"), ({"guard": 80}, 79, None, "running"),
+                 ({}, None, gb, "paused: free disk 1 GB under the 2 GB floor"), ({}, None, 3 * gb, "running"),
+                 ({"rules": {"dayusd": 10}}, None, None, "paused by daily limit"), ({"rules": {"dayusd": 20}}, None, None, "running")]
+        for c, pct, free, want in cases:
+            self.assertEqual(healthin.statenow(f, c, pct, free, lambda: {"usd": 9.5, "unpriced": 0}), want, (c, pct, free))
+        self.assertEqual(healthin.daywhy({"rules": {"dayusd": 10}}, {"usd": 9.5}), "today's spend $9.50 is 90% or more of the $10 daily limit")
+        self.assertIsNone(healthin.daywhy({"rules": {"dayusd": 10}}, None))
+
+
+def inputs(cards, waits):
+    """The last jq's inputs (Snap's i) of the snapshot of the cards: nothing else known, no GitHub issue but three."""
+    return {"hs": {"time": "2026-11-10T12:00:00Z", "unpushed": []}, "control": {}, "all": [cards, waits], "max": 2, "lim": [],
+            "iss": [{"number": n, "title": t, "labels": [], "body": ""} for n, t in ((4, "four"), (5, "five"), (11, "eleven"))],
+            "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",
+            "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "fu": "follow-up",
+            "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [],
+            "q": {"order": [], "holding": [], "skipped": [], "waiting": []}, "rb": [], "rq": [], "rw": None, "mt": None, "ft": None, "su": [],
+            "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": snapfix.SAMPLES, "pu": [], "every": 60,
+            "t0d": 1794268800, "t0w": 1793750400, "t0p": 1793145600, "priced": True, "m": {}, "ow": [], "wait": 600, "nobenefit": "benefit",
+            "area": "area:", "settings": None, "accts": [], "ga": None, "pla": "", "ppm": "", "pef": "{}", "efforts": [], "psp": None, "pst": None,
+            "ww": 10, "ts": None, "cr": {}, "soff": [], "acts": {}, "allp": {}, "shots": {}, "onm": []}
+
+
+class Record(unittest.TestCase):
+    def setUp(self):
+        # Today and a card's day are the local day (the snapshot's TZ): the fixtures' times are UTC.
+        tz = os.environ.get("TZ")
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+        self.addCleanup(lambda: (os.environ.__setitem__("TZ", tz) if tz is not None else os.environ.pop("TZ", None), time.tzset()))
+
+    def test_out(self):
+        # The record the snapshot prints, made of the card runs (metrics.cardruns): the open card on the belt at its
+        # step now, the card landed today in Landed and counted, each open issue's column; and the belt, the queue,
+        # Needs you, cost and metrics all made, with no input a part stops on.
+        cs, ws = metrics.cardruns(snapfix.RUNS, snapfix.NOW, snapfix.SAMPLES, 60, "needs yes:")
+        r = snapmain.out(inputs(cs, ws))
+        self.assertEqual([c["card"] for c in r["belt"]], ["r3"])
+        self.assertEqual(r["belt"][0]["track"]["steps"][0], {"name": "Build", "state": "now", "sec": 100})
+        self.assertEqual([(c["card"], c["time"]) for c in r["landed"]], [("r2", "2026-11-10T04:00:00Z")])
+        self.assertEqual(r["landedCount"], 1)
+        self.assertEqual({k: v["col"] for k, v in r["cols"].items()}, {"4": "belt", "5": "held", "11": "held"})
+        self.assertEqual(r["open"]["count"], 3)
+        self.assertEqual(r["metrics"]["today"]["landed"], 1)
+        empty = snapmain.out(inputs([], []))
+        self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
+
+
+# Open issues that wait on each other (1 and 2; 3, 4 and 5 through 4's other repository line, open), one waiting on a
+# landed issue (6 on 9) and one on an issue that is not open (7 on 8).
+DEPS = [{"number": 1, "body": "Depends on: #2"}, {"number": 2, "body": "Depends on: #1"}, {"number": 3, "body": "Depends on: #4"},
+        {"number": 4, "body": "Depends on: #5\nDepends on: x/y#1", "far": {"x/y#1": {"open": True}}}, {"number": 5, "body": "Depends on: #3"},
+        {"number": 6, "body": "Depends on: #9"}, {"number": 9, "body": ""}, {"number": 7, "body": "Depends on: #8"}]
+LANDED = [{"card": "k9", "issue": 9, "step": "landed"}]
+
+
+class Deps(unittest.TestCase):
+    def test_cycles_are_jq(self):
+        # The sets of open issues that wait on each other (DEPS cycles, lib/prompts.sh): health says each is stuck,
+        # and the pick list marks them; one cycle missed holds its issues for good without a word.
+        want = jq(quoted("lib/prompts.sh", "DEPS") + " cycles($cards)", DEPS, "--argjson", "cards", json.dumps(LANDED))
+        self.assertEqual(enc(healthrun.cycles(LANDED, DEPS)), want)
+        self.assertEqual(enc(upnext.cyclesof(upnext.graph(LANDED, DEPS))), want)
+
+
+CHECKRUNS = [('{"name":"ci","sha":"abc","started":"2026-11-10T01:00:00.5Z","ended":null,"result":null,"lanes":[{"name":"a","state":"running",'
+              '"started":"2026-11-10T01:00:00Z","sec":null}]}'),
+             '{"name":"ci","sha":"abc","started":"2026-11-10T01:00:00Z","ended":"x","result":"pass","lanes":[]}',
+             '{"name":"ci","sha":"abc","started":"2026-11-10T01:00:00Z","ended":null,"result":null,"lanes":[{"name":"a","state":"odd","started":null,"sec":1}]}',
+             '{"a":1}\n{"b":2}', '[]', '{"name":"ci","sha":"abc","started":"2026-11-10T01:00:00Z","ended":null,"result":"pass"}']
+
+
+class CheckRun(unittest.TestCase):
+    def test_checkok_and_took_are_jq(self):
+        # The check run's progress read as the Belt shows it (CHECKRUN_OK, CHECKRUN_SHOW's took): a run of another
+        # shape is said to be unreadable, never drawn half.
+        prog = quoted("lib/snapshot.sh", "CHECKRUN_OK")
+        for out in CHECKRUNS:
+            r = subprocess.run(["jq", "-cs", prog], input=out.encode(), capture_output=True, check=True)
+            self.assertEqual(enc(release.checkok(out)), r.stdout.decode().strip(), out)
+        took = re.search(r"def took:.*?end;", quoted("lib/snapshot.sh", "CHECKRUN_SHOW"), re.DOTALL)
+        if took is None:
+            self.fail("no took in CHECKRUN_SHOW")
+        secs = [-5, 0, 59.9, 60, 3599, 3600, 3660, 7322.5]
+        self.assertEqual(enc([release.took(s) for s in secs]), jq(took[0] + " map(took)", secs))
+
+
+# The shell's driftof() of a records copy and a retried file ($1, $2): its STATE.drift key line, then its drift value.
+DRIFTSH = """k=$({ printf '%s\\n' "$(jq -cR "$DL" "$1")"; grep -hE '"step":"(worktree|landed|closed|blocked)"' -- "$2" || [ $? = 1 ]; } | cksum)
+printf '%s\\n' "$k"; jq -cR "$DI" "$1" | cat - "$2" | bash "$3" --json /dev/stdin"""
+# Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
+# a line with no card, an empty retried file and a quote in a title are the odd data.
+DRIFTCARDS = [json.dumps(o, separators=(",", ":")) for o in (
+    {"card": "a", "issue": 1, "step": "worktree", "time": "2026-11-10T01:00:00Z", "engine": "aaaa1111", "tokens": {"claude": 1}},
+    {"card": "a", "issue": 1, "step": "landed", "time": "2026-11-10T01:30:00Z", "waitSec": 30, "tokens": {"claude": 5}},
+    {"card": "b", "issue": 2, "step": "worktree", "time": "2026-11-10T02:00:00Z", "engine": "bbbb2222", "title": "say \"hi\""},
+    {"card": "b", "issue": 2, "step": "review", "time": "2026-11-10T02:10:00Z", "tokens": {"codex": 3}},
+    {"card": "b", "issue": 2, "step": "landed", "time": "2026-11-10T02:30:00Z", "waitSec": 120},
+    {"issue": 3, "step": "landed", "time": "2026-11-10T02:40:00Z"})]
+DRIFTOLD = [json.dumps(o, separators=(",", ":")) for o in (
+    {"card": "c", "issue": 4, "step": "worktree", "time": "2026-11-10T03:00:00Z", "engine": "bbbb2222"},
+    {"card": "c", "issue": 4, "step": "closed", "time": "2026-11-10T03:20:00Z", "waitSec": 60})]
+
+
+class Drift(unittest.TestCase):
+    def test_driftof_is_the_shells(self):
+        """driftof() keys STATE.drift as the shell does (bug: a zlib crc32 key, never the shell's `<cksum> <bytes>`,
+        so each side made the drift again) and keeps each closing line's waitSec and each worktree line's engine
+        (bug: both were dropped, so every wait was missing and no card had an engine)."""
+        sh = snapfix.source("lib/snapshot.sh")
+        dl, di = (re.search(rf"^{v}='(.*?)'$", sh, re.MULTILINE | re.DOTALL) for v in ("DRIFTLINE", "DRIFTIN"))
+        if dl is None or di is None:
+            self.fail("no DRIFTLINE or DRIFTIN in lib/snapshot.sh")
+        for old, waits in ((DRIFTOLD, 1.5), ([], 2)):
+            with tempfile.TemporaryDirectory() as t:
+                for n, ls in (("cards", DRIFTCARDS), ("retried", old)):
+                    with open(os.path.join(t, n), "w", encoding="utf-8") as f:
+                        f.write("".join(y + "\n" for y in ls))
+                r = subprocess.run(["bash", "-c", DRIFTSH, "drift", os.path.join(t, "cards"), os.path.join(t, "retried"),
+                                    os.path.join(CONVEYOR, "bench", "drift.sh")], capture_output=True, check=True,
+                                   env={**os.environ, "DL": dl[1], "DI": di[1]})
+                k, v = r.stdout.decode().split("\n", 1)
+                f = mock.Mock(state=os.path.join(t, "state"))
+                got = release.driftof(f, DRIFTCARDS, old)
+                self.assertEqual(enc(got), v.strip(), old)
+                self.assertEqual(got["after"]["waits"], waits, old)  # card b's 120 s, with c's 60 s when retried
+                with open(f.state + ".drift", encoding="utf-8") as kf:
+                    self.assertEqual(kf.readline().strip(), k.strip(), old)
+
+
+class OpenCards(unittest.TestCase):
+    def test_asks_and_output(self):
+        # An open card whose last line asks the owner (decision) is in asks with its question; one ended is not; a
+        # running card's output time is the newest of its live record's last and progress while its step runs.
+        rec = [{"card": "a", "issue": 1, "step": "picked", "time": "2026-11-10T01:00:00Z"},
+               {"card": "a", "issue": 1, "step": "decision", "time": "2026-11-10T02:00:00Z", "decision": {"question": "Which one?"}},
+               {"card": "b", "issue": 2, "step": "picked", "time": "2026-11-10T01:00:00Z"},
+               {"card": "b", "issue": 2, "step": "start", "of": "build", "time": "2026-11-10T01:01:00Z"},
+               {"card": "c", "issue": 3, "step": "decision", "time": "2026-11-10T01:00:00Z", "decision": {"question": "Q"}},
+               {"card": "c", "issue": 3, "step": "landed", "time": "2026-11-10T03:00:00Z"}]
+        live = {"b": {"step": "build", "last": "2026-11-10T01:05:00Z", "progress": "2026-11-10T01:09:00Z"}}
+        cs = stuck.opencards(rec, live, {}, {})
+        self.assertEqual(stuck.asks(cs), [{"card": "a", "issue": 1, "question": "Which one?", "since": "2026-11-10T02:00:00Z"}])
+        self.assertEqual({c["card"]: c["out"] for c in cs}["b"], "2026-11-10T01:09:00Z")
+
+    def test_record_lines(self):
+        # Only the lines that read as JSON objects, in order: a torn last line or a stray value is left out.
+        self.assertEqual(records.loads(['{"a":1}', "[1]", "", '{"b"', '{"c":2}']), [{"a": 1}, {"c": 2}])
+
+
+class Machine(unittest.TestCase):
+    def test_processes_and_disk(self):
+        # This process is alive at the start time it has; a start time it did not have is another process; a process
+        # that never ran is not alive; the disk and the cores read as numbers.
+        me = os.getpid()
+        st = procs.started(me)
+        self.assertTrue(st)
+        self.assertTrue(procs.alive(me, st))
+        self.assertFalse(procs.alive(me, "not-its-start"))
+        self.assertFalse(procs.alive(2 ** 22 + 7, st))
+        self.assertGreater(procs.dfk(tempfile.gettempdir()), 0)
+        self.assertGreater(procs.ncpu(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,316 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the snapshot's port reads beside the card lines (pylib/snapshot/): the benefit approvals of the open issues and
+the release fix lines, against the jq of lib/benefit.sh and lib/fulltest.sh run on the same fixtures; and, on fixtures
+with GitHub and the pack stood in for, the open issues and their far dependencies, the pick list's follow-ups, the pack
+check, the report a test command gives, a running card's live part, the Claude routes and the Rules presets. Run by
+conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
+python3 -S -m unittest conveyor/pylib/tests/test_snapshot_reads.py."""
+# unit: conveyor/pylib/snapshot/benefit.py
+# unit: conveyor/pylib/snapshot/rellimit.py
+# unit: conveyor/pylib/snapshot/issues.py
+# unit: conveyor/pylib/snapshot/upnext.py
+# unit: conveyor/pylib/snapshot/facts.py
+# unit: conveyor/pylib/snapshot/timesplan.py
+# unit: conveyor/pylib/snapshot/rowsio.py
+# unit: conveyor/pylib/snapshot/hostcli.py
+# unit: conveyor/pylib/snapshot/parts.py
+import importlib
+import json
+import os
+import re
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+benefit = importlib.import_module("pylib.snapshot.benefit")
+rellimit = importlib.import_module("pylib.snapshot.rellimit")
+issues = importlib.import_module("pylib.snapshot.issues")
+upnext = importlib.import_module("pylib.snapshot.upnext")
+facts = importlib.import_module("pylib.snapshot.facts")
+timesplan = importlib.import_module("pylib.snapshot.timesplan")
+rowsio = importlib.import_module("pylib.snapshot.rowsio")
+hostcli = importlib.import_module("pylib.snapshot.hostcli")
+parts = importlib.import_module("pylib.snapshot.parts")
+enc = importlib.import_module("pylib.snapshot.jqv").enc
+
+
+
+snapfix = importlib.import_module("pylib.tests.snapfix")
+jq, source, NOW = snapfix.jq, snapfix.source, snapfix.NOW
+
+
+def edit(by, text, at, deleted=None):
+    return {"editor": {"login": by}, "diff": text, "editedAt": at, "deletedAt": deleted}
+
+
+A = "Some text.\nBenefit approved: the owner"
+# GitHub's answer for five issues: an approval in a text never edited, by the owner; one the owner added to a
+# collaborator's text; one a stranger added; one whose edit was deleted; and one whose approval the owner's later edit
+# moved by a word, so it is still the owner's.
+ANSWER = {"data": {"viewer": {"login": "me"}, "repository": {"owner": {"login": "boss"},
+    "i1": {"number": 1, "body": A, "author": {"login": "boss"}, "userContentEdits": {"totalCount": 0, "nodes": []}},
+    "i2": {"number": 2, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
+        edit("me", A, "2026-11-02T00:00:00Z"), edit("col", "Some text.", "2026-11-01T00:00:00Z")]}},
+    "i3": {"number": 3, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
+        edit("col", "Some text.", "2026-11-01T00:00:00Z"), edit("eve", A, "2026-11-02T00:00:00Z")]}},
+    "i4": {"number": 4, "body": A, "author": {"login": "col"}, "userContentEdits": {"totalCount": 2, "nodes": [
+        edit("col", "Some text.", "2026-11-01T00:00:00Z"), edit("me", A, "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z")]}},
+    "i5": {"number": 5, "body": "Benefit approved: by the owner\nMore.", "author": {"login": "col"}, "userContentEdits": {
+        "totalCount": 3, "nodes": [edit("col", "More.", "2026-11-01T00:00:00Z"),
+                                   edit("boss", "Benefit approved: the owner\nMore.", "2026-11-02T00:00:00Z"),
+                                   edit("col", "Benefit approved: by the owner\nMore.", "2026-11-03T00:00:00Z")]}}}}}
+OPEN = [{"number": n, "title": f"t{n}", "body": A} for n in range(1, 6)] + [{"number": 6, "title": "t6", "body": "none"}]
+
+
+class Benefit(unittest.TestCase):
+    def test_benefityes_is_jq(self):
+        # Whether an issue's `Benefit approved:` line is the owner's (benefityes(), lib/benefit.sh): a line a stranger
+        # put there must not release the benefit hold of the pick.
+        m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) '([^']*)'", source("lib/benefit.sh"))
+        if m is None:
+            self.fail("no jq of benefityes() in lib/benefit.sh")
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(ANSWER, f)
+        try:
+            want = jq(m[1], OPEN, "--slurpfile", "r", f.name)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(enc(benefit.benefityes(OPEN, ANSWER)), want)
+        self.assertEqual(benefit.wanted(OPEN), [1, 2, 3, 4, 5])
+
+
+class ReleaseFix(unittest.TestCase):
+    def test_relfixre_is_jq(self):
+        # A `Release fix: <version>` line in an issue's or a card's text (relfixre(), lib/fulltest.sh): the dot is a
+        # dot, the line may be any line of the text, and only a whole line counts.
+        m = re.search(r"^RELFIXJQ='([^']*)'", source("lib/fulltest.sh"), re.MULTILINE)
+        if m is None:
+            self.fail("no RELFIXJQ in lib/fulltest.sh")
+        bodies = ["Release fix: 1.2.3", "Intro\n  Release fix: 1.2.3 \r\nmore", "Release fix: 1x2x3", "Release fix: 1.2.30",
+                  "x Release fix: 1.2.3", "Intro\nRelease fix: 1.2.3\n", ""]
+        want = jq(m[1] + ' map(test(relfixre("1.2.3")))', bodies)
+        rx = re.compile(rellimit.relfixre("1.2.3"))
+        self.assertEqual(enc([rx.search(b) is not None for b in bodies]), want)
+
+
+class Gh:
+    """gh as GitHub would answer the snapshot's asks, each ask kept."""
+
+    def __init__(self, answers):
+        self.answers, self.asked = answers, []
+
+    def __call__(self, f, args, timeout=None):
+        self.asked.append(args)
+        for k, v in self.answers.items():
+            if k in " ".join(args):
+                if isinstance(v, Exception):
+                    raise v
+                return v
+        raise issues.GhFailed(f"no answer for {args}")
+
+
+class F:
+    """The facts the readers take: the GitHub folder (none) and the clock."""
+
+    def __init__(self, github="", main=""):
+        self.github, self.main = github, main
+
+    def clock(self):
+        return NOW
+
+
+class OpenIssues(unittest.TestCase):
+    def test_far_dependencies(self):
+        # Each `Depends on:` line naming another repository's issue gets that issue's state; the owner of this
+        # repository is asked once however many lines name it, and a failed ask says why in the issue's far.
+        body = "Depends on: other/repo#4\nDepends on: repo #5\nDepends on: gone/x#6\nDepends on: kit #7"
+        gh = Gh({"repo view": "boss\n", "view 4 --repo other/repo": '{"state":"CLOSED"}', "view 5 --repo boss/repo": '{"state":"OPEN"}',
+                 "view 6": issues.GhFailed("Could not resolve\nto a repository"), "view 7 --repo boss/kit": '{"state":"MERGED"}'})
+        with mock.patch.object(issues, "gh", gh):
+            out = issues.farstates(F(), [{"number": 1, "body": body}, {"number": 2, "body": "none"}])
+        self.assertEqual(out, [{"number": 1, "body": body, "far": {
+            "gone/x#6": {"open": True, "error": "Could not resolve to a repository"}, "kit #7": {"open": False},
+            "other/repo#4": {"open": False}, "repo #5": {"open": True}}}, {"number": 2, "body": "none"}])
+        self.assertEqual(sum(1 for a in gh.asked if a[:2] == ["repo", "view"]), 1, gh.asked)
+
+    def test_owner_unread(self):
+        # This repository's owner unread: a line naming `repo#n` is open, with why, and no issue view is asked.
+        gh = Gh({"repo view": issues.GhFailed("HTTP 502")})
+        with mock.patch.object(issues, "gh", gh):
+            out = issues.farstates(F(), [{"number": 1, "body": "Depends on: repo #5, kit #6"}])
+        self.assertEqual(out[0]["far"]["repo #5"], out[0]["far"]["kit #6"])
+        self.assertEqual(out[0]["far"], {"kit #6": out[0]["far"]["repo #5"], "repo #5": {"open": True, "error": "this repository's owner could not be read (gh repo view): HTTP 502"}})
+        self.assertEqual(len(gh.asked), 1, gh.asked)
+
+    def test_openissues_with_authors(self):
+        # The list grows its limit while it comes back full, then each issue gets who opened it, its editor, umbrella
+        # and parts (OPENQ); readAt is the read's start. A GraphQL answer that does not read fails the whole read.
+        listed = [{"number": n, "title": f"t{n}", "body": ""} for n in (1, 2)]
+        page = {"data": {"repository": {"nameWithOwner": "boss/repo", "issues": {"nodes": [
+            {"number": 1, "authorAssociation": "OWNER", "author": {"login": "boss"}, "editor": {"login": "col"},
+             "parent": {"number": 9, "repository": {"nameWithOwner": "boss/repo"}},
+             "subIssues": {"nodes": [{"number": 3, "state": "OPEN", "repository": {"nameWithOwner": "boss/repo"}},
+                                     {"number": 4, "state": "CLOSED", "repository": {"nameWithOwner": "x/y"}}]}},
+            {"number": 2, "authorAssociation": "NONE", "author": None, "parent": {"number": 8, "repository": {"nameWithOwner": "x/y"}}}]}}}}
+        gh = Gh({"issue list": json.dumps(listed), "graphql --paginate": json.dumps(page)})
+        with mock.patch.object(issues, "gh", gh):
+            out = issues.openissues(F(), "number,title,body,authorAssociation")
+        self.assertEqual(out[0], {"number": 1, "title": "t1", "body": "", "authorAssociation": "OWNER", "author": {"login": "boss"},
+                                  "editor": "col", "umbrella": 9, "parts": [{"ref": "#3", "number": 3, "open": True},
+                                                                            {"ref": "x/y#4", "number": None, "open": False}],
+                                  "readAt": "2026-11-10T12:00:00Z"})
+        self.assertEqual(out[1], {"number": 2, "title": "t2", "body": "", "authorAssociation": "NONE", "author": None, "readAt": "2026-11-10T12:00:00Z"})
+        self.assertNotIn("authorAssociation", gh.asked[0][-1], "gh issue list cannot give authorAssociation")
+        with mock.patch.object(issues, "gh", Gh({"issue list": json.dumps(listed), "graphql --paginate": '{"data": {}}'})):
+            self.assertRaises(issues.GhFailed, issues.openissues, F(), "number,authorAssociation")
+
+    def test_openissues_kept(self):
+        # With a GitHub folder (`watch`), its copy is read and gh is never asked; an empty or broken copy fails.
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(issues, "gh", Gh({})) as gh:
+            with open(os.path.join(d, "issues"), "w", encoding="utf-8") as f:
+                f.write('[{"number": 1}]')
+            self.assertEqual(issues.openissues(F(github=d), "number"), [{"number": 1}])
+            for text in ("", "  \n", "[{"):
+                with open(os.path.join(d, "issues"), "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.assertRaises(issues.GhFailed, issues.openissues, F(github=d), "number")
+            self.assertEqual(gh.asked, [])
+
+
+O = {"mode": "", "all": "all", "ctl": {}, "sh": 99, "ow": [], "fu": "follow-up", "prio": ["P0", "P1", "P2"], "area": "area:", "np": [],
+     "guarded": [], "nobenefit": "benefit", "built": "built", "now": NOW}
+
+
+class PickList(unittest.TestCase):
+    def test_followup_line_first_only(self):
+        # A follow-up issue whose text starts `Follow-up to #<n> (Conveyor card ` waits for that card's landing; one
+        # whose such line is only further down is a plain follow-up (jq's ^ is the start of the text).
+        fu = [{"name": "follow-up"}]
+        xs = [{"number": 1, "title": "a", "body": "Follow-up to #9 (Conveyor card c1)", "labels": fu},
+              {"number": 2, "title": "b", "body": "Intro\nFollow-up to #9 (Conveyor card c1)", "labels": fu}]
+        self.assertEqual([x["number"] for x in upnext.upnext(xs, [], [], O)], [2])
+
+
+SCHEMA = {"type": "object", "required": ["a"], "additionalProperties": False, "properties": {
+        "a": {"type": "integer", "minimum": 1}, "s": {"type": "string", "pattern": "^x", "minLength": 2},
+        "l": {"type": "array", "items": {"type": "string", "enum": ["p", "q"]}, "maxItems": 1, "minItems": 1},
+        "m": {"type": "object", "additionalProperties": {"type": "boolean"}},
+        "plugin": {"type": "object"}, "lint": {"type": "object"}, "judge": {"type": "object"},
+        "pick": {"type": "object", "properties": {"builder": {"type": "object", "additionalProperties": {"type": "object", "properties": {
+            "min": {"enum": ["low", "medium", "high"]}, "max": {"enum": ["low", "medium", "high"]}}}}}}}}
+
+
+class Pack(unittest.TestCase):
+    def test_packcheck(self):
+        # Each mismatch of the pack against the schema, as lib/pack.sh's CHECK words it: a pack read with one is
+        # refused, so a wrong word or a missed check changes what a project may run.
+        v = {"a": 0.5, "s": "y", "l": ["p", "z"], "m": {"k": 1}, "x": 1, "judge": {}, "plugin": {"commit": "c", "follow": "main"},
+             "lint": {"commands": [{"run": "a", "size": 1}, {}]}, "pick": {"builder": {"opus": {"min": "high", "max": "low"}}}}
+        self.assertEqual(facts.packcheck(v, SCHEMA), [
+            ".a: number, not integer", ".s: shorter than 2", ".s: \"y\" does not match ^x", ".l: more than 1 items", '.l[1]: "z" is not one of ["p","q"]',
+            ".m.k: number, not boolean", ".x: not a field of the schema", (".plugin: both commit and follow are set: set one, commit (a full commit id: "
+            "the project runs that commit) or follow: \"releases\" (the project runs the plugin's newest release) or \"main\" (the plugin's main as it moves)"),
+            ".lint.commands[0]: both run and size are set: set one", ".lint.commands[1]: neither run nor size is set: set one",
+            ".pick.builder.opus: min high comes after max low (the efforts in order: low, medium, high)"])
+        self.assertEqual(facts.packcheck({"s": "xy"}, SCHEMA), [".a: missing (required)"])
+        self.assertEqual(facts.packcheck([], SCHEMA), [": array, not object"])
+        self.assertEqual(facts.packcheck({}, {"type": "object", "if": {}}), [": the schema uses if, which pack.sh does not check"])
+        self.assertRaises(facts.PackError, facts.packcheck, {"s": "x"}, {"properties": {"s": {"pattern": "("}}})
+
+
+class Report(unittest.TestCase):
+    def test_reportguess(self):
+        # The report a test command gives (path and format), or how to ask its runner for one (args or env): the plan
+        # of Record test times shows it, and a wrong one asks the owner to change a command that already reports.
+        cases = {
+            "pytest -q": {"runner": "pytest", "format": "junit", "env": {"PYTEST_ADDOPTS": "--junitxml=<file>"}},
+            "pytest --junitxml=out/r.xml": {"runner": "pytest", "format": "junit", "path": "out/r.xml"},
+            "pytest --junitxml=$OUT": {"runner": "pytest", "option": "--junitxml=<file>"},
+            "go test -json ./...": {"runner": "go test", "format": "go-json"},
+            "go test ./...": {"runner": "go test", "format": "go-text", "env": {"GOFLAGS": "-v"}},
+            "cargo test": {"runner": "cargo test", "format": "cargo"},
+            "mocha --reporter xunit --reporter-option output=x.xml": {"runner": "mocha", "format": "junit", "path": "x.xml"},
+            "mocha": {"runner": "mocha", "format": "mocha-times", "env": {"NODE_OPTIONS": "--require <mochatimes>", "CONVEYOR_MOCHA_REPORT": "<file>"}},
+            "node --test --test-reporter=junit --test-reporter-destination=out.xml t/": {"runner": "node --test", "format": "junit", "path": "out.xml"},
+            "rspec": {"runner": "rspec", "format": "rspec-json", "env": {"SPEC_OPTS": "--format progress --format json --out <file>"}},
+            "rspec -f json -o ./r.json": {"runner": "rspec", "format": "rspec-json", "path": "r.json"},
+            "vitest run --reporter=junit --outputFile=j.xml": {"runner": "vitest", "format": "junit", "path": "j.xml"},
+            "npm test": {"runner": "jest", "format": "jest-json", "path": "r.json"},
+            "npm run unit": {"runner": "vitest", "format": "jest-json", "args": "-- --reporter=default --reporter=json --outputFile.json=<file>"},
+            "npm run nope": None, "make test": None,
+        }
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "package.json"), "w", encoding="utf-8") as f:
+                json.dump({"scripts": {"test": "jest --json --outputFile=./r.json", "unit": "vitest run"}}, f)
+            for cmd, want in cases.items():
+                self.assertEqual(timesplan.reportguess(F(main=d), cmd), want, cmd)
+
+
+class Live(unittest.TestCase):
+    def test_withlive(self):
+        # A running card gets its live part from its live record only while its last line starts that step (or it
+        # waits for its CLI); a proof run only between steps; the card it gave way to by name; retried rows marked.
+        rows = [{"card": "a", "result": "", "title": "A", "x": {"log": [{"step": "start", "of": "build"}]}},
+                {"card": "b", "result": "", "title": "B", "x": {"log": [{"step": "build"}]}},
+                {"card": "c", "result": "landed", "title": "C", "x": {"log": [{"step": "start", "of": "review"}]}}]
+        old = [{"card": "o", "name": "Main is red (abc)", "x": {}}]
+        live = {"a": {"step": "build", "at": "t", "turns": 2, "zero": True, "model": "m", "effort": "", "stalled": "s", "stats": {"byModel": {"m": 1}}, "x": 9},
+                "b": {"step": "fix", "cli": "codex"}, "c": {"step": "review"}}
+        out = rowsio.withlive(rows, old, ["m"], live, {"b": {"at": "p", "files": 1, "x": 2}}, {"a": {"to": 0, "toCard": "o", "fixing": True}},
+                              {"b": True}, {"c": "Red title"})
+        a, b, c, o = out
+        self.assertEqual(a["live"], {**{k: None for k in rowsio.LIVEKEYS}, "step": "build", "at": "t", "turns": 2, "zero": True, "model": "m",
+                                     "stalled": "s", "stats": {"byModel": {"m": 1}}})
+        self.assertEqual([a["gaveWay"], a["gaveWayFixing"], b["offCap"], c["title"]], ["Main is red (abc)", True, True, "Red title"])
+        self.assertEqual(b["live"]["cli"], "codex")
+        self.assertEqual(b["proof"], {"at": "p", "files": 1, "tests": None, "list": None, "action": None})
+        self.assertNotIn("live", c)
+        self.assertEqual([o["x"], o["models"]], [{"retried": True}, ["m"]])
+
+
+class Routes(unittest.TestCase):
+    def test_routesnow(self):
+        # The Claude routes: with no proxy set, the subscription serves both seats; with one, each seat's role.
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(st=d)
+            with open(os.path.join(d, "routes.json"), "w", encoding="utf-8") as fh:
+                json.dump({"subscription": {"state": "ok"}, "proxy": {"state": "up"}}, fh)
+            with mock.patch.object(hostcli, "proxyset", return_value=None):
+                self.assertEqual(hostcli.routesnow(f), {"subscription": {"state": "ok", "roles": ["builder", "reviewer"]}, "proxy": {"state": "not set"}})
+            with mock.patch.object(hostcli, "proxyset", return_value={"baseUrl": "http://p", "roles": {"reviewer": "fallback"}}):
+                self.assertEqual(hostcli.routesnow(f), {"subscription": {"state": "ok", "roles": ["reviewer"]}, "proxy": {
+                    "state": "up", "baseUrl": "http://p", "roles": {"builder": "proxy", "reviewer": "fallback"}, "route": "fallback"}})
+            with mock.patch.object(hostcli, "proxyset", return_value={"baseUrl": "http://p"}):
+                self.assertEqual(hostcli.routesnow(f)["subscription"], {"state": "not used", "roles": []})
+
+
+class Presets(unittest.TestCase):
+    def test_presetlist_asks_top_once(self):
+        # A refusal with code 3 (the presets' top is needed) reads the list once more with the newest top; a second
+        # such refusal, or any other, gives no list. Bug caught: the newest issue looked up again before a retry (each
+        # lookup is a gh call), or a read with no top or a third read.
+        ctl = importlib.import_module("pylib.control")
+        f = mock.Mock(o={"presets0": "p0"}, clinames="", clibin={}, nowmax=1, lanesmax=1, lanekinds=[], cardidre="x", efforts=[], now="1",
+                      st="/nonexistent", code=CONVEYOR)
+        f.path.return_value = "/nonexistent/control.json"
+        seen = []
+
+        def opts(words, needed):
+            seen.append([w for w in words if w.startswith("top=")])
+            return {}
+        for runs, want, reads in (([ctl.Refused("top", 3), '{"presets": []}'], {"presets": []}, [[], ["top=v9"]]),
+                                  ([ctl.Refused("top", 3)] * 2, None, [[], ["top=v9"]]), ([ctl.Refused("no", 2)], None, [[]])):
+            seen.clear()
+            with mock.patch.object(ctl, "options", opts), mock.patch.object(ctl.core, "defaults", return_value={}), \
+                    mock.patch.object(parts.presetmod, "run", side_effect=runs), mock.patch.object(parts, "newest", return_value="v9") as nw:
+                self.assertEqual(parts.presetlist(f), want, runs)
+            self.assertEqual(seen, reads, runs)
+            self.assertEqual(nw.call_count, len(reads) - 1, runs)
+
+
+if __name__ == "__main__":
+    unittest.main()

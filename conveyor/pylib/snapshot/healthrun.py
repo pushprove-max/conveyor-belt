@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: Apache-2.0
+"""health (lib/views.sh) in one process: the record of the loop, the machine and the open cards the snapshot's
+health part is, made of the card lines (health.py, stuck.py), what the loop and the machine say (healthin.py), the
+open issues' dependency cycles and the issues waiting for the owner's yes before their build (DEPS's cycles and SEE's
+before, lib/prompts.sh), then the plan of Record test times (timesadd(), timesplan.py)."""
+import os
+import re
+
+from .. import views
+from . import health, healthin, hostcli, procs, stuck
+from .cards import landed, needs, ups
+from .facts import PackError, readjson, readtext, writeatomic
+from .jqv import fromdate_or, isnum, todate
+from .timesplan import timesadd
+
+SECTION = re.compile(r"^##[ \t\r\n\f\v]+What customers or staff will see[ \t\r\n\f\v]*:?[ \t\r\n\f\v]*$", re.IGNORECASE)
+ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]|^Visible change approved:")
+
+
+def rec(lines):
+    return views.health(views.records("".join(x + "\n" for x in lines).encode("utf-8")))
+
+
+def section(body):
+    """SEE's section: the text of the issue's section of what customers or staff will see, None with none."""
+    ls = re.split(r"\r?\n", body or "")
+    i = next((k for k, y in enumerate(ls) if SECTION.search(y)), None)
+    if i is None:
+        return None
+    ls = ls[i + 1:]
+    e = next((k for k, y in enumerate(ls) if ENDS.search(y)), None)
+    t = "\n".join(y for y in (ls if e is None else ls[:e]) if not y.startswith("Benefit approved:"))
+    t = re.sub(r"\A\s+", "", t)
+    t = re.sub(r"\s+\Z", "", t)
+    return t or None
+
+
+def before(x, area, np):
+    s = section(x.get("body"))
+    if s is None or re.search(r"\ANothing visible changes\.?\Z", s, re.IGNORECASE):
+        return False
+    if any(y.startswith("Visible change approved:") for y in re.split(r"\r?\n", x.get("body") or "")):
+        return False
+    ls = [y.get("name") for y in (x.get("labels") or []) if isinstance(y, dict) and isinstance(y.get("name"), str)
+          and y["name"].startswith(area)]
+    return not ls or any(y not in np for y in ls)
+
+
+def befores(f, issues, r, c):
+    """before: the open issues that wait for the owner's yes before their build, with no card and nothing else
+    holding them."""
+    taken = {str(x.get("issue")) for x in r}
+    c = c if isinstance(c, dict) else {}
+    rules = rl if isinstance(rl := c.get("rules"), dict) else {}
+    area, np, built = lab(f, "labels.areaPrefix"), lab(f, "labels.nonProductAreas") or [], lab(f, "labels.built")
+    out = []
+    for x in issues:
+        lb = [y.get("name") for y in x.get("labels") or []]
+        if rules.get("visible") is False or not before(x, area or "", np) or str(x.get("number")) in taken or built in lb \
+                or x.get("number") in (c.get("held") or []) or any(y in (rules.get("never") or []) for y in lb):
+            continue
+        out.append({"issue": x.get("number"), "title": (x.get("title") or "")[:200], "section": section(x.get("body")),
+                    "since": x.get("createdAt")})
+    return sorted(out, key=lambda o: o["issue"])
+
+
+def lab(f, k):
+    try:
+        return f.get(k)
+    except PackError:
+        return None
+
+
+def cycles(r, issues):
+    """cycles($cards): every set of open issues that wait on each other, lowest first in each."""
+    opn = [x.get("number") for x in issues]
+    done = landed(r)
+    fc = [x for x in r if x.get("followups")]
+    g = {}
+    for x in issues:
+        here, far = needs(x.get("body"))
+        w = [n for n in ups(fc, here) if n in opn and n not in done]
+        g[str(x.get("number"))] = w + [y for y in far if ((x.get("far") or {}).get(y) or {}).get("open") is not False]
+    reach = {}
+    for k in sorted(g):
+        seen, todo = [], list(g.get(k) or [])
+        while todo:
+            y, todo = todo[0], todo[1:]
+            if y not in seen:
+                seen.append(y)
+                todo += g.get(str(y)) or []
+        reach[k] = seen
+    out = []
+    for k, v in reach.items():
+        n = int(k)
+        if n in v:
+            cyc = sorted((m for m in v if n in (reach.get(str(m)) or [])), key=lambda m: (isinstance(m, str), m))
+            if cyc not in out:
+                out.append(cyc)
+    return sorted(out, key=lambda c: [(isinstance(m, str), m) for m in c])
+
+
+def opens(r):
+    """wt: each open card's process, as its last worktree line names it: (card, pid, started)."""
+    out = []
+    for ls in health.bycard(r):
+        if any(x.get("step") in ("landed", "closed", "blocked") for x in ls):
+            continue
+        w = [x for x in ls if x.get("step") == "worktree" and isnum(x.get("pid"))]
+        if w:
+            out.append((w[-1].get("card"), int(w[-1]["pid"]), w[-1].get("started") or ""))
+    return out
+
+
+def stopsince(f, ls, now):
+    """stopsince(): each stopped process "<pid> TAB <card> TAB <epoch>", dated from its first reading as stopped, with
+    STATE.stopped kept for the next reading."""
+    p = f.state + ".stopped"
+    if not ls:
+        try:
+            writeatomic(p, "")
+        except OSError:
+            pass
+        return ""
+    t = {}
+    for y in (readtext(p) or "").split("\n"):
+        a = y.split("\t")
+        if len(a) >= 3:
+            t[a[0] + "\t" + a[1]] = a[2]
+    kept, out = [], []
+    for pid, start, card in ls:
+        k = f"{pid}\t{start}"
+        t.setdefault(k, str(now))
+        if k not in kept:
+            kept.append(k)
+        out.append(f"{pid}\t{card}\t{t[k]}")
+    try:
+        writeatomic(p, "".join(f"{k}\t{t[k]}\n" for k in kept))
+    except OSError:
+        out = [f"{pid}\t{card}\t{now}" for pid, start, card in ls]
+    return "\n".join(out) + "\n"
+
+
+def stoppednow(f, wt, loop, sy, now):
+    en = None
+    if loop and isinstance(sy, dict) and isinstance(sy.get("pid"), int) and procs.alive(sy["pid"], sy.get("started")) \
+            and procs.stopped(sy["pid"]):
+        en = (sy["pid"], sy.get("started"))
+    ls = [(en[0], en[1], "")] if en else []
+    for k, p, t in wt:
+        if not procs.alive(p, t):
+            continue
+        if en:
+            ls.append((en[0], en[1], k))
+        if procs.stopped(p):
+            ls.append((p, t, k))
+    text = stopsince(f, ls, now)
+    if not text:
+        return {"engine": None, "cards": {}}
+    st = health.stopped(text, str(en[0]) if en else "", {})
+    pids = sorted({p for p in [(st["engine"] or {}).get("pid")] + [q for c in st["cards"].values()
+                                                                    for q in (c.get("pid"), (c.get("own") or {}).get("pid"))]
+                   if isinstance(p, int)})
+    return health.stopped(text, str(en[0]) if en else "", {str(p): procs.stoppedtree(p) for p in pids})
+
+
+def jsonfile(path, keep):
+    v = readjson(path)
+    return keep(v) if isinstance(v, dict) else None
+
+
+class Machine:
+    """What health reads of the loop, the machine and GitHub."""
+
+    def __init__(self, f, c, guard, spent, now):
+        self.loop = healthin.loopruns(f)
+        self.says = healthin.says(f) if self.loop else None
+        self.free = procs.dfk(f.cards)
+        pct = guard.get("pct") if guard else None
+        st = healthin.statenow(f, c, pct, self.free, spent)
+        why = "" if isinstance(c, dict) else f"{f.path('CONTROL')} is not a whole control record; nothing is picked while it stands"
+        if st == "paused":
+            why = c.get("signin") or ""
+        elif st == "paused by daily limit":
+            why = healthin.daywhy(c, spent()) or ""
+        elif st == "running":
+            why = healthin.ghwait(f) or ""
+        sy = self.says or {}
+        if self.loop and sy.get("state") == "control record unreadable" and isinstance(sy.get("pid"), int) and _alive(sy["pid"]):
+            st, why = "control record unreadable", sy.get("reason") or ""
+        self.state, self.why = st, why
+        self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
+        self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
+        ok = self.loop and isnum(sy.get("building")) and isnum(sy.get("waiting"))
+        self.bw = {"building": sy["building"], "waiting": sy["waiting"]} if ok else {"building": None, "waiting": None}
+        self.bpause = healthin.blocknow(f, c)
+        self.pushing = healthin.pushing(f, now)
+        self.pushlast = healthin.pushlast(f)
+        self.gh, self.ghwhy, self.ghread = healthin.ghok(f)
+        self.ghr = healthin.ghreach(f) if self.gh else None
+        rm = readjson(f.path("ROOMF")) if self.loop else None
+        self.room = rm if isinstance(rm, dict) and isnum(rm.get("issue")) and isinstance(rm.get("reason"), str) else None
+        self.mhost = healthin.mhost(f)
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def cores(f, pool):
+    return health.cores(pool.kept if pool else [], pool.n if pool else None, procs.reserve_why())
+
+
+def gitlist(f, *args):
+    return [y for y in (healthin.git(f, *args) or "").split("\n") if y]
+
+
+def pushes(f, c, pl, pu):
+    """(ahead, carry, pushLast): the commits main has that the remote lacks, those the push in progress carries."""
+    remote, branch = f.o.get("remote") or lab(f, "remote") or "", f.o.get("branch") or lab(f, "defaultBranch") or ""
+    f.o.setdefault("remote", remote)
+    f.o.setdefault("branch", branch)
+    nt = [a for a in (healthin.pushedsha(f, c), f"refs/remotes/{remote}/{branch}")
+          if a and healthin.git(f, "rev-parse", "-q", "--verify", a + "^{commit}") is not None]
+    if pl is not None and isinstance(pl.get("main"), str):
+        n = healthin.git(f, "rev-list", "--count", pl["main"], "--not", *nt)
+        if n is not None and n.strip().isdigit():
+            pl = {**pl, "ahead": int(n)}
+    carry = []
+    if pu is not None and isinstance(pu.get("sha"), str) and pu["sha"]:
+        carry = gitlist(f, "rev-list", pu["sha"], "--not", *(pu["base"] or nt))
+    return gitlist(f, "rev-list", f"refs/heads/{branch}", "--not", *nt), carry, pl
+
+
+def landprs(f):
+    v = readjson(f.path("LANDPR"))
+    if not isinstance(v, dict) or not isnum(v.get("number")):
+        return None, None
+    car = v.get("carried") if isinstance(v.get("carried"), list) else []
+    lp = {"number": v["number"], "url": v.get("url"), "merge": v.get("merge"), "carried": car} \
+        if v.get("merged") is None and v.get("closed") is None else None
+    lm = {"number": v["number"], "merged": v.get("merged"), "carried": car} if v.get("merged") is not None else None
+    return lp, lm
+
+
+def quarantined(f):
+    from .issues import docs
+    t = readtext(f.path("QUARANTINE")) or ""
+    try:
+        vs = docs(t)
+    except ValueError:
+        return []
+    return [{"line": v.get("line"), "field": v.get("field"), "time": v.get("time")} for v in vs if isinstance(v, dict)]
+
+
+def unknown(k):
+    u = getattr(k, "unknown", None)
+    if not u or not u.get("count"):
+        return None
+    n, t = u["count"], u["newest"]
+    return {"count": n, "newest": t, "line": f"{n} card records have fields or steps this engine does not know (newest {t}): "
+                                              "a newer engine wrote them; this engine skips them"}
+
+
+def pushwait(f):
+    v = readjson(os.path.join(f.st, "pushwait"))
+    return v if isinstance(v, dict) and isinstance(v.get("at"), str) and fromdate_or(v["at"]) is not None else None
+
+
+def tunables(f):
+    t = {k: f.tun(k) for k in ("stuck", "sessionStuck", "caseStuck", "waitLimitMin", "poll", "idle")}
+    return {"stuck": t["stuck"], "sstuck": t["sessionStuck"], "casestuck": t["caseStuck"], "waitlimit": t["waitLimitMin"],
+            "turn": max(t["poll"] or 0, t["idle"] or 0)}
+
+
+def health_(f, k, c, issues, host, files, pool):
+    """health: the record. files: the cards folder's {live, proof, testout}; k the copy; host the hostcli.Host."""
+    r, old = rec(k.cards), rec(k.retried)
+    wt = opens(r)
+    gone = [x for x, p, t in wt if not procs.alive(p, t)]
+    cyc = bf = None
+    if issues is not None:
+        cyc, bf = cycles(r, issues), befores(f, issues, r, c)
+    guard = hostcli.guardread(host, ask=True) if isinstance(c, dict) and c.get("guard") is not None else None
+    now = f.clock()
+    spent = {}
+
+    def daily():
+        if "v" not in spent:
+            spent["v"] = healthin.dayspent(f, k.cards + k.retried)
+        return spent["v"]
+    m = Machine(f, c, guard, daily, now)
+    n = int(f.now) if re.fullmatch("[0-9]+", f.now or "") else int(now)
+    st = stoppednow(f, wt, m.loop, m.says, n)
+    ahead, carry, pl = pushes(f, c, m.pushlast, m.pushing)
+    if not f.github:
+        healthin.prsync(f, c)
+    lp, lm = landprs(f)
+    return body(f, k, c, r, old, dict(locals()))
+
+
+def body(f, k, c, r, old, v):
+    m, now = v["m"], v["now"]
+    t = tunables(f)
+    _, yes, lintyes = f.names()
+    lv = v["files"]
+    cs = stuck.opencards(r, lv["live"], lv["proof"], lv["testout"])
+    x = stuck.Ctx(cs, old, lv["live"], v["gone"], m.loop, v["st"], t, now)
+    un = health.unpushed(r, set(v["ahead"]))
+    fail = health.fails(r, un)
+    pu = m.pushing
+    carried = None
+    if pu is not None:
+        cr, by = set(v["carry"]), {}
+        for y in r:
+            if y.get("step") == "landed" and y.get("sha") in cr:
+                by.setdefault(y.get("card"), {"card": y.get("card"), "issue": y.get("issue")})
+        carried = [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]
+    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes)
+    g = c.get("guard") if isinstance(c, dict) else None
+    rd = v["guard"]
+    try:
+        tr = f.get("test.report")
+    except PackError:
+        tr = None
+    mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
+    red = k.redpush or []
+    out = {"time": todate(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
+           "commit": m.commit, "state": m.state, "reason": m.why or None,
+           "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
+                     "said": m.gsaid or None},
+           "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
+           "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": stuck.stuck(x),
+           "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
+           "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c}),
+           "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
+           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried},
+           "pushLast": v["pl"],
+           "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),
+           "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,
+           "diskFreeKb": m.free, "builderCap": healthin.capnow(f, c), "building": m.bw["building"], "waitingCount": m.bw["waiting"]}
+    force = hostcli.inforce(v["host"])
+    out.update({"models": force["models"], "efforts": force["efforts"], "cycles": v["cyc"], "before": v["bf"],
+                "homes": hostcli.homes(v["host"]), "refused": lp_["refused"], "untimed": lp_["untimed"], "split": lp_["split"],
+                "unchecked": lp_["unchecked"], "report": tr, "routes": hostcli.routesnow(f), "quarantined": quarantined(f),
+                "unknownRecords": unknown(k), "serviceOld": healthin.machinerefuses(f), "machineHold": mh,
+                "blockPause": m.bpause or None, "landingPr": health.landingpr(r, v["lp"]), "landingMerged": health.landingmerged(r, v["lm"])})
+    return timesadd(f, health.withnames(out, health.names(r, old)))

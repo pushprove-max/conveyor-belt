@@ -1,0 +1,438 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What health reads beside the card lines (health(), lib/views.sh): the loop's state (state(), daywhy(), ghwait(),
+guardhold(), blocknow(), lib/control.sh, lib/records.sh, lib/ghlimit.sh, lib/blockrun.sh), whether the loop runs and
+what it said (SAYS), the push in progress and the last push (PUSHING, PUSHLAST), GitHub's sign-in (ghok(), ghreach(),
+lib/issues.sh), the host's cap (mhost(), lib/pick.sh), another engine's refusal of the pack (machinerefuses(),
+lib/install.sh), the last push that worked (pushed(), lib/push.sh) and the landing pull request's sync (prsync())."""
+import fcntl
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+import time
+
+from .. import views
+from . import procs, records
+from .facts import PackError, readjson, readtext, writeatomic
+from .jqv import floor, fromdate_or, isnum, jround, loads, tostring
+
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_DL = None
+
+
+def dashboard(f):
+    """The price script (.claude/scripts/dashboard_limit.py), loaded once."""
+    global _DL
+    if _DL is None:
+        p = os.path.join(os.path.dirname(f.code), ".claude", "scripts", "dashboard_limit.py")
+        if os.path.dirname(p) not in sys.path:
+            sys.path.append(os.path.dirname(p))
+        spec = importlib.util.spec_from_file_location("conveyor_dashboard_limit", p)
+        if spec is None or spec.loader is None:
+            raise OSError(f"{p} does not load")
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _DL = m
+    return _DL
+
+
+def path(f, name):
+    return os.path.join(f.st, name)
+
+
+def capnow(f, c):
+    """capnow(): the control record's cap, CAP0 when it has none; None when the record is no object."""
+    if not isinstance(c, dict):
+        return None
+    v = c.get("cap")
+    return v if v is not None and v is not False else f.cap0
+
+
+def prices(f):
+    try:
+        p = f.get("prices")
+    except PackError:
+        return {}
+    return p if p is not None and p != "" else {}
+
+
+def dayspent(f, lines):
+    """dayspent(): today's spend of the project's steps {usd, unpriced}; None when it cannot be read. lines: the card
+    lines and the retried ones, as text."""
+    try:
+        ls = views.records("".join(x + "\n" for x in lines).encode("utf-8"))
+        w = dashboard(f).work_cost({"steps": views.day(ls, f.repo, f.now or ""), "live": None, "prices": prices(f)})
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    u = w.get("usd") if isinstance(w, dict) else None
+    return {"usd": (u if isnum(u) else 0) + 0, "unpriced": w.get("unpriced") if isnum(w.get("unpriced")) else None}
+
+
+def usd(x):
+    c = jround(x * 100)
+    c = int(c)
+    return f"${c // 100}" + ("" if c % 100 == 0 else f".{c % 100:02d}")
+
+
+def daywhy(c, spent):
+    """daywhy(): why the daily dollar limit pauses the loop, None when it does not."""
+    d = ((c or {}).get("rules") or {}).get("dayusd") if isinstance(c, dict) and isinstance(c.get("rules"), dict) else None
+    if not isnum(d) or d <= 0 or spent is None:
+        return None
+    if spent["usd"] * 100 >= d * 90 - 1e-6:
+        return f"today's spend {usd(spent['usd'])} is 90% or more of the ${tostring(d)} daily limit"
+    return None
+
+
+def statenow(f, c, pct, free, spent):
+    """state(): the loop's state of the control record c, the guard's reading pct and the free KB; spent() gives
+    today's spend when the daily limit asks for it."""
+    try:
+        fl = f.get("tunables.minFreeDiskGb")
+    except PackError:
+        fl = None
+    fl = fl if isnum(fl) and fl >= 0 else 3
+    if not isinstance(c, dict):
+        return "control record unreadable"
+    if c.get("mode") == "pause":
+        return "paused"
+    if c.get("mode") == "stop":
+        return "stopped"
+    if c.get("guard") is not None and pct is not None and pct >= c["guard"]:
+        return "paused by guard"
+    if free is not None and free < fl * 1048576:
+        return f"paused: free disk {tostring(floor(free * 10 / 1048576) / 10)} GB under the {tostring(fl)} GB floor"
+    du = (c.get("rules") or {}).get("dayusd") if isinstance(c.get("rules"), dict) else None
+    if isnum(du) and du > 0:
+        return "paused by daily limit" if daywhy(c, spent()) else "running"
+    return "running"
+
+
+def ghwait(f):
+    """ghwait(): GitHub's limit is used up until a time to come; None when it is not (or GHLIMIT does not read)."""
+    p = path(f, "ghlimit")
+    if not os.path.exists(p):
+        return None
+    v = readjson(p)
+    u = v.get("until") if isinstance(v, dict) and list(v) == ["until"] else None
+    t = fromdate_or(u) if isinstance(u, str) else None
+    if t is None or t <= time.time():
+        return None
+    return f"GitHub's limit for this account is used up; picking again at {u}"
+
+
+def guardhold(st, guard, pct):
+    if st != "paused by guard":
+        return ""
+    g, p = tostring(guard), tostring(pct)
+    return (f"picks held by the usage guard: {p}% of {g}%; picks resume when the weekly reading falls under {g}%, or the "
+            f"guard is set above {p}% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)")
+
+
+def blocknow(f, c):
+    """blocknow(): the pause of the picks after cards blocked in a row, "" for none."""
+    k = ((c or {}).get("rules") or {}).get("blockrun") if isinstance(c, dict) and isinstance(c.get("rules"), dict) else None
+    k = int(k) if isnum(k) and k >= 0 and k == k // 1 else 0
+    if k <= 0:
+        return ""
+    p = path(f, "blockrun.json")
+    b = []
+    if os.path.exists(p):
+        b = readjson(p)
+        if not (isinstance(b, list) and all(isinstance(x, dict) and isinstance(x.get("card"), str)
+                                            and (isnum(x.get("show")) or isinstance(x.get("show"), str)) for x in b)):
+            return f"the count of the cards blocked in a row does not read ({p})"
+    if len(b) < k:
+        return ""
+    return f"{len(b)} cards in a row blocked: " + ", ".join(f"#{tostring(x['show'])}" if isnum(x["show"]) else x["show"] for x in b)
+
+
+def nohost(f):
+    up = f.host
+    while not os.path.lexists(up):
+        up = (up.rsplit("/", 1)[0] or "/") if "/" in up else "."
+    return up != f.host and os.path.isdir(up) and os.access(up, os.X_OK)
+
+
+def mhost(f):
+    """mhost(): the host's cap and pause, {unread: true} when the host file does not read; None with neither."""
+    if nohost(f):
+        return None
+    h = procs.hostjson(f)
+    if not isinstance(h, dict):
+        return {"unread": True}
+    cap = h.get("cap")
+    o = {"cap": int(cap // 1) if isnum(cap) and cap >= 1 else None, "paused": h.get("mode") == "pause"}
+    return o if o["cap"] is not None or o["paused"] else None
+
+
+def _run(args, timeout, cwd=None, env=None):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=timeout, cwd=cwd,
+                              env=env, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def ghok(f):
+    """ghok(): (signed in, why not, ghRead: the time of the GitHub read it is from)."""
+    if f.github and os.path.exists(os.path.join(f.github, "gh")):
+        rd = str(os.stat(os.path.join(f.github, "gh")).st_mtime_ns)
+        if (readtext(os.path.join(f.github, "gh")) or "").rstrip("\n") == "true":
+            return True, "", rd
+        w = (readtext(os.path.join(f.github, "ghwhy")) or "")[:300]
+        return False, w or "the GitHub folder says signed out, with no reason", rd
+    rd = str(int(time.time() * 1e6))
+    try:
+        r = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=20,
+                           cwd=f.main, check=False)
+    except subprocess.TimeoutExpired:
+        return False, "gh auth token timed out after 20 s", rd
+    except OSError as e:
+        return False, f"gh auth token failed (exit 127): {str(e)[:200]}", rd
+    o = (r.stdout + r.stderr).rstrip("\n")
+    if r.returncode == 0 and o:
+        return True, "", rd
+    if r.returncode == 0:
+        return False, "gh auth token gave an empty token", rd
+    o = re.sub(r"[\n\t\r]", " ", o)
+    return False, f"gh auth token failed (exit {r.returncode})" + (f": {o[:200]}" if o else ""), rd
+
+
+def ghreach(f):
+    if f.github:
+        return (readtext(os.path.join(f.github, "ghreach")) or "").rstrip("\n") == "true"
+    r = _run(["gh", "auth", "status"], 20, cwd=f.main)
+    return r is not None and r.returncode == 0
+
+
+def says(f):
+    """The loop's own record (SAYS), None when it does not read."""
+    v = readjson(f.path("SAYS"))
+    return v if isinstance(v, dict) else None
+
+
+def loopruns(f):
+    """Whether the loop runs: its lock on STATE.run is held."""
+    try:
+        fd = os.open(f.state + ".run", os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o644)
+    except OSError:
+        return True
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+    return False
+
+
+def projects(f):
+    h = procs.hostjson(f) if os.path.exists(f.host) else None
+    if h is None:
+        return [(f.repo, f.main)] if not os.path.exists(f.host) else []
+    rs = h.get("records") if isinstance(h, dict) else None
+    return [(r.get("repo"), r.get("main")) for r in rs if isinstance(r, dict)] if isinstance(rs, list) else [(f.repo, f.main)]
+
+
+def machinerefuses(f):
+    """machinerefuses(): {commit, refused, project} of the machine's engine on another commit whose own check refuses
+    this pack; None when it does not."""
+    vs = f.o.get("versions") or ""
+    if not vs or not any(isinstance(m, str) and os.path.exists(m) and os.path.samefile(m, f.main) for _, m in projects(f)):
+        return None
+    m = readjson(os.path.join(os.path.dirname(f.host), "machine", "loop.json"))
+    c = m.get("commit") if isinstance(m, dict) else None
+    if not isinstance(c, str) or not c or c == f.o.get("own", "") or not procs.alive(m.get("pid"), m.get("started")):
+        return None
+    pk = os.path.join(vs, c, "conveyor", "lib", "pack.sh")
+    if not os.path.isfile(pk):
+        return None
+    r = _run(["bash", pk, "check", f.pack], 60, cwd=f.main)
+    if r is None or r.returncode == 0:
+        return None
+    o = (r.stdout + r.stderr).rstrip("\n")
+    fs = re.findall(r"^conveyor pack: .*: (\.[^:]*): not a field of the schema$", o, re.MULTILINE)
+    try:
+        p = f.text("plugin.commit")
+        if f.text("plugin.follow"):
+            e = readjson(f.engine)
+            ec = e.get("commit") if isinstance(e, dict) else None
+            p = ec if isinstance(ec, str) and re.fullmatch("[0-9a-f]{40}", ec) else ""
+    except PackError:
+        p = ""
+    return {"commit": c, "refused": ", ".join(fs) or o.replace("\n", "; "), "project": p or None}
+
+
+def landas(f, c):
+    try:
+        d = f.text("push.landAs")
+    except PackError:
+        return None
+    x = c.get("landAs") if isinstance(c, dict) else None
+    return x if x is not None and x is not False else d
+
+
+def pushedsha(f, c):
+    """pushed(): the commit of the last push that worked to the branch it lands on, "" for none."""
+    t = (readtext(os.path.join(f.st, "pushed")) or "").split("\n", 1)[0].split()
+    la = landas(f, c)
+    to = (f.o.get("landing") or "conveyor/landing") if la == "pr" else f.o.get("branch", "")
+    return t[0] if len(t) >= 3 and t[1] == f.o.get("remote", "") and la is not None and t[2] == to else ""
+
+
+def git(f, *args, timeout=60):
+    r = _run(["git", *args], timeout, cwd=f.main)
+    return r.stdout if r is not None and r.returncode == 0 else None
+
+
+def pushing(f, now):
+    """The push in progress (PUSHING), with stale, sec and its log's last line; None with none."""
+    v = readjson(f.path("PUSHING"))
+    if not (isinstance(v, dict) and isnum(v.get("pid")) and isinstance(v.get("since"), str)):
+        return None
+    st = v.get("started")
+    o = {"pid": v["pid"], "since": v["since"], "started": st if isinstance(st, str) else v["since"], "sha": v.get("sha"),
+         "stage": v.get("stage"), "log": v.get("log"), "base": [x for x in (v.get("base") if isinstance(v.get("base"), list) else [])
+                                                                if isinstance(x, str)],
+         "files": v.get("files") if isinstance(v.get("files"), dict) else None}
+    try:
+        os.kill(int(v["pid"]), 0)
+        stale = False
+    except (OSError, ValueError, OverflowError):
+        stale = True
+    out = ""
+    if isinstance(o["log"], str) and o["log"]:
+        try:
+            with open(o["log"], "rb") as fh:
+                fh.seek(max(os.path.getsize(o["log"]) - 65536, 0))
+                out = fh.read().decode("utf-8", "replace")
+        except OSError:
+            out = ""
+    ls = [x for x in ANSI.sub("", out).replace("\r", "\n").split("\n") if re.search(r"\S", x)]
+    ps = [x for x in ls if re.search(r"\b[0-9]+/[0-9]+ passed\b", x)]
+    line = ps[-1] if ps else ls[-1] if ls else None
+    t = fromdate_or(o["since"])
+    if t is None:
+        return None
+    return {**o, "stale": stale, "sec": int(max(now - t, 0) // 1), "line": line[:300] if line else line}
+
+
+def pushlast(f):
+    v = readjson(f.path("PUSHLAST"))
+    return v if isinstance(v, dict) and isinstance(v.get("time"), str) else None
+
+
+def prstate(f, n, fn):
+    """prstate(): LANDPR rewritten for the pull request n by fn(record, now)."""
+    x = readjson(f.path("LANDPR"))
+    x = x if isinstance(x, dict) and x.get("number") == n else {"number": n, "url": None, "merge": None, "merged": None}
+    try:
+        writeatomic(f.path("LANDPR"), views.enc(fn(dict(x), f.clockstr())) + "\n")
+    except OSError:
+        pass
+
+
+def _ghjson(f, args, timeout):
+    r = _run(["gh", *args], timeout, cwd=f.main)
+    if r is None or r.returncode != 0:
+        return None
+    try:
+        return loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def prcarried(f, n):
+    """prcarried(): the cards pushed to an earlier pull request whose landed commits the branch has past the remote."""
+    try:
+        env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", **{k: str(v) for k, v in (f.get("push.env") or {}).items()}}
+    except PackError:
+        return None
+    rb = f"refs/remotes/{f.o.get('remote', '')}/{f.o.get('branch', '')}"
+    r = _run(["git", "fetch", "-q", f.o.get("remote", ""), f"+refs/heads/{f.o.get('branch', '')}:{rb}"],
+             f.tun("pushTimeout") or 600, cwd=f.main, env=env)
+    if r is None or r.returncode != 0 or git(f, "rev-parse", "-q", "--verify", rb + "^{commit}") is None:
+        return None
+    on = set((git(f, "rev-list", f"refs/heads/{f.o.get('branch', '')}", "--not", rb) or "").split())
+    (ls,) = records.ask(f.st, [("lines", ["cards"])])
+    rs = [o for o in (_obj(x) for x in ls) if o is not None]
+    landed = {o.get("card") for o in rs if o.get("step") == "landed" and o.get("sha") in on}
+    return sorted({o["card"] for o in rs if o.get("step") == "pushed" and isnum(o.get("pr")) and o["pr"] != n
+                   and o.get("card") in landed})
+
+
+def _obj(x):
+    try:
+        o = loads(x)
+    except ValueError:
+        return None
+    return o if isinstance(o, dict) else None
+
+
+def prsync(f, c):
+    """prsync(): LANDPR brought up to date with the landing pull request GitHub has (no GitHub folder)."""
+    lp = readjson(f.path("LANDPR"))
+    openpr = isinstance(lp, dict) and lp.get("merged") is None and lp.get("closed") is None and isnum(lp.get("number"))
+    if landas(f, c) != "pr" and not openpr:
+        return
+    with open(os.path.join(f.st, "pushed.lock"), "a") as lk:
+        try:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        _sync(f, lp)
+
+
+def _sync(f, lp):
+    import urllib.parse
+    b = urllib.parse.quote(f.o.get("branch", ""), safe="")
+    land = f.o.get("landing") or "conveyor/landing"
+    out = _ghjson(f, ["api", f"repos/{{owner}}/{{repo}}/pulls?head={{owner}}:{land}&base={b}&state=open&per_page=100"], 20)
+    if not isinstance(out, list):
+        return
+    out = [{"number": x.get("number"), "url": x.get("html_url")} for x in out
+           if isinstance(x, dict) and ((x.get("head") or {}).get("repo") or {}).get("full_name") is not None
+           and x["head"]["repo"]["full_name"] == ((x.get("base") or {}).get("repo") or {}).get("full_name")]
+    n = (out[0].get("number") if out else None) or 0
+    if not isnum(n):
+        return
+    if n != 0:
+        u = out[0].get("url") or ""
+        car = "keep" if isinstance(lp, dict) and lp.get("number") == n else prcarried(f, n)
+        if car is None:
+            return
+
+        def opened(x, t):
+            x = {**x, "closed": None, "url": u if u else x.get("url")}
+            return x if car == "keep" else {**x, "carried": car}
+        prstate(f, n, opened)
+    elif isinstance(lp, dict) and lp.get("merged") is None and isnum(lp.get("number")):
+        prclosed(f, lp)
+
+
+def prclosed(f, lp):
+    n = lp["number"]
+    out = _ghjson(f, ["pr", "view", str(n), "--json", "state,mergedAt,closedAt"], 20)
+    if not isinstance(out, dict) or not isinstance(out.get("state"), str):
+        return
+    u = out.get("mergedAt") if out["state"] == "MERGED" and isinstance(out.get("mergedAt"), str) else ""
+    m = None
+    if not u and isinstance(out.get("closedAt"), str):
+        ms = _ghjson(f, ["pr", "list", "--head", f.o.get("landing") or "conveyor/landing", "--base", f.o.get("branch", ""),
+                         "--state", "merged", "--limit", "200", "--json", "number,mergedAt,isCrossRepository"], 20)
+        if not isinstance(ms, list):
+            return
+        ms = [x for x in ms if x.get("isCrossRepository") is False and isinstance(x.get("mergedAt"), str)
+              and x["mergedAt"] >= out["closedAt"]]
+        if ms:
+            x = max(reversed(ms), key=lambda y: y["mergedAt"])
+            m = {"number": x.get("number"), "mergedAt": x.get("mergedAt")}
+    if m is None:
+        prstate(f, n, lambda x, t: {**x, "closed": x.get("closed") or t, "merged": u or None})
+        return
+    (ls,) = records.ask(f.st, [("lines", ["cards"])])
+    car = sorted({o.get("card") for o in (_obj(x) for x in ls) if o and o.get("step") == "pushed" and o.get("pr") == n}
+                 | set(lp.get("carried") if isinstance(lp.get("carried"), list) else []), key=str)
+    prstate(f, m["number"], lambda x, t: {**x, "closed": t, "merged": m["mergedAt"], "carried": car})

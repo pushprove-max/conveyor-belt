@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The open issues as the snapshot's last jq gives them (lib/snapshot.sh snapshot(), the comments above $cols and
+$openpart there): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
+card of an issue when the owner or the engine shut it (shutcard; depstate is cards.depstate())."""
+from .cards import needs
+from .jqv import alt, capture, each, g, jin, tonumber, tostring, truth, unique
+from .upnext import level, openedby
+
+
+def labels(i):
+    return [y.get("name") for y in each(i.get("labels"))]
+
+
+def isfu(ls, fu):
+    return fu in ls
+
+
+def onbelt(s):
+    return [c.get("issue") for c in s.c if c.get("result") == "" or (g(c, "x", "after") is not None and c["x"]["after"] != "wait")]
+
+
+def queued(s):
+    return [o.get("issue") for o in alt(g(s.i["q"], "order"), [])]
+
+
+def cols(s):
+    i, ob, qd = s.i, onbelt(s), queued(s)
+    if i["iss"] is None or i["ua"] is None or i["q"] is None:
+        return None
+    out = {}
+    for x in i["iss"]:
+        ls, n = labels(x), x.get("number")
+        out[tostring(n)] = {"col": "belt" if jin(n, ob) else "queue" if jin(n, qd) else "held",
+                            "by": {"labels": ls, "fu": isfu(ls, i["fu"]), "p": level(ls, i["prio"])}}
+    return out
+
+
+def lastcard(s, n, f=lambda c: True):
+    ks = [c for c in s.c if c.get("issue") == n and f(c)]
+    return ks[-1] if ks else None
+
+
+def reasons(s, x, e, rel, mine):
+    i, n, ls = s.i, x.get("number"), labels(x)
+    why = []
+    if jin(n, mine):
+        y = {"kind": "you"}
+        if isinstance(x.get("authorAssociation"), str) and openedby(x, i["ow"])["role"] == "outside":
+            y["outside"] = True
+        if isinstance(rel, dict) and rel.get("changed") is not None:
+            y["changed"] = rel["changed"]
+        why.append(y)
+    why += [{"kind": "label", "label": y} for y in ls if y == i["builtl"]]
+    r = g(e, "rule")
+    if r == i["nobenefit"]:
+        why.append({"kind": "standing", "rule": r})
+    elif r is not None:
+        why.append({"kind": "rule", "rule": r})
+    if alt(g(e, "waits"), []) != []:
+        why.append({"kind": "waits", "waitsFor": e["waits"]})
+    if truth(g(e, "before")):
+        why.append({"kind": "approve"})
+    k = lastcard(s, n, lambda c: c.get("result") != "")
+    if k is not None:
+        why.append({"kind": "card", "step": k.get("step"), "card": k.get("card"), **({"notPushed": True} if g(k, "x", "after") == "wait" else {})})
+    if why == [] and e is None:
+        return [{"kind": "parent"}] if isfu(ls, i["fu"]) else [{"kind": "other"}]
+    return why
+
+
+def plainshut(c, shut, own):
+    return c.get("step") == "closed" and alt(c.get("reason"), "") in (shut, own)
+
+
+def slicecards(s, n):
+    sp = s.splits.get(tostring(n))
+    if sp is None:
+        return None
+    shuts, soff, tid = s.i["shuts"], s.i["soff"], s.tid
+    lst = g(lastcard(s, n, lambda c: isinstance(g(c, "x", "split", "cards"), list) and c["x"]["split"]["cards"] != []), "x", "split", "cards")
+    out = []
+    for d in sp:
+        e = alt(tid.get(d) if isinstance(d, str) else None, {"card": d, "all": [d]})
+        now = alt(e.get("card"), d)
+        if any(jin(c.get("card"), each(e.get("all"))) and ((c.get("step") == "landed" and not jin(c.get("sha"), soff))
+                                                           or (c.get("step") == "closed" and not jin(c.get("reason"), shuts))) for c in s.c):
+            st = "landed"
+        elif jin(d, each(lst)) and any(c.get("card") == now and plainshut(c, shuts[0], shuts[1]) for c in s.c):
+            st = "ended"
+        elif any(c.get("card") == now and c.get("step") == "closed" and jin(c.get("reason"), shuts) for c in s.c):
+            st = "shut"
+        else:
+            st = "waiting"
+        out.append({"card": d, "state": st})
+    return out
+
+
+def heldrow(s, x, u, mine):
+    i, n, ls = s.i, x.get("number"), labels(x)
+    e = u.get(tostring(n))
+    rel = alt(g(alt(g(alt(s.ctl, {}), "released"), {}), tostring(n)), None)
+    why = reasons(s, x, e, rel, mine)
+    sc = slicecards(s, n)
+    if sc is not None and any(w.get("kind") == "card" and w.get("step") == "closed" for w in why):
+        why = [{**w, "split": True} if w.get("kind") == "you" else w for w in why]
+    pm = capture(alt(x.get("body"), ""), "^Follow-up to #(?<n>[0-9]+)")
+    fl = g(lastcard(s, n, lambda c: isinstance(g(c, "x", "split", "filed"), list)), "x", "split", "filed")
+    pn = [p.get("number") for p in alt(x.get("parts"), []) if isinstance(p.get("number"), (int, float))]
+    r = {"issue": n, "title": alt(x.get("title"), "")[:200], "priority": level(ls, i["prio"]), "followup": isfu(ls, i["fu"]), "labels": ls,
+         "created": x.get("createdAt"), "parent": None if pm is None else tonumber(pm["n"]), "reasons": why,
+         "released": rel.get("at") if isinstance(rel, dict) else rel, "umbrella": alt(fl, pn or None), "sliceCards": sc, **s.byis(x)}
+    if isinstance(rel, dict) and rel.get("changed") is not None and jin(n, mine):
+        r["changed"] = {"by": rel["changed"], "before": alt(i["rb"].get(tostring(n)), None), "now": alt(x.get("body"), "")}
+    return r
+
+
+def openpart(s):
+    """$openpart: every open issue, held or queued or on the belt; null when the issues were not listed."""
+    i = s.i
+    op, up, q = i["iss"], i["ua"], i["q"]
+    if op is None or up is None or q is None:
+        return None
+    ob, qd = onbelt(s), queued(s)
+    mine = alt(g(alt(s.ctl, {}), "held"), [])
+    u = {tostring(e.get("number")): e for e in up}
+    hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
+    you = sum(1 for h in hl if unique([w.get("kind") for w in h["reasons"]]) == ["you"])
+    unp = [h["issue"] for h in hl if any(w.get("notPushed") is True for w in h["reasons"])]
+    belt = sum(1 for x in op if jin(x.get("number"), ob))
+    ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
+            "done": sum(1 for p in x["parts"] if not truth(p.get("open")) or jin(p.get("number"), unp)), "all": len(x["parts"]),
+            "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
+            "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
+    iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "priority": level(labels(x), i["prio"]), "labels": labels(x),
+                   "created": x.get("createdAt"), "dependsOn": [*needs(x.get("body"))[0], *needs(x.get("body"))[1]], **s.byis(x)} for x in op],
+                 key=lambda r: r["issue"])
+    return {"count": len(op), "held": hl, "umbrellas": ums, "issues": iss,
+            "split": {"queued": len(op) - len(hl) - belt, "you": you, "labelOrRule": len(hl) - you - len(unp), "landed": len(unp), "belt": belt}}
+
+
+def shutcard(s, n):
+    k = lastcard(s, n)
+    return k if k is not None and k.get("step") == "closed" and jin(k.get("reason"), s.i["shuts"][1:]) else None

@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The cost and metrics parts of the snapshot's last jq (lib/snapshot.sh snapshot(), the comments there): the dollars of
+today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks and
+trials; the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, the rates and the
+projection."""
+import math
+import time
+
+from .jqv import (
+    add,
+    alt,
+    each,
+    fromdate,
+    g,
+    group_by,
+    isnum,
+    jmax,
+    jround,
+    r4,
+    sort_by,
+    todate,
+    tostring,
+    truth,
+    unique,
+)
+from .metrics import landed, r3, share, totals
+from .snapdefs import day, estimated, leftout, priced, usd
+from .timerates import rates
+
+
+def state(c):
+    return "retried" if truth(g(c, "x", "retried")) else "on the belt" if c.get("result") == "" else c.get("step")
+
+
+def after(cs):
+    return {"1": sum(1 for c in cs if c.get("reviews") == 1), "2": sum(1 for c in cs if c.get("reviews") == 2),
+            "3": sum(1 for c in cs if c.get("reviews") == 3), "more": sum(1 for c in cs if isnum(c.get("reviews")) and c["reviews"] > 3)}
+
+
+def steps(s):
+    return [x for c in s.all0 for x in each(c.get("steps")) if day(x.get("time")) >= s.i["since"]]
+
+
+def week(s):
+    return [c for c in s.c if landed(c) and day(g(c, "x", "endAt")) >= s.i["since"]]
+
+
+def costcards(s):
+    i, out = s.i, []
+    for c in s.all0:
+        if truth(s.laterk.get(tostring(c.get("card")))):
+            continue
+        st = [x for x in each(c.get("runSteps")) if day(x.get("time")) >= i["since"]]
+        if not st:
+            continue
+        td = [x for x in st if day(x.get("time")) == i["day"]]
+        out.append({"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c), "runs": g(c, "metrics", "runs"),
+                    "today": usd(td), "week": usd(st), "last": jmax([x.get("time") for x in st]), "todayEstimate": estimated(td), "weekEstimate": estimated(st)})
+    out = sort_by(out, lambda r: r["last"])[::-1]
+    return [{k: v for k, v in r.items() if k != "last"} for r in out]
+
+
+def picks(s):
+    xs = []
+    for c in s.all0:
+        if truth(s.laterk.get(tostring(c.get("card")))):
+            continue
+        ps = [g(r, "x", "pick") for r in alt(s.runsOf.get(c.get("card")), [c]) if isinstance(g(r, "x", "pick"), dict)]
+        if ps:
+            xs.append({**c, "pick": ps[-1]})
+    out = []
+    for grp in group_by(xs, lambda c: [g(c, "pick", "group"), g(c, "pick", "choice", "model"), g(c, "pick", "choice", "effort")]):
+        p, ld = grp[0]["pick"], [c for c in grp if landed(c)]
+        rs = [x for c in grp for x in each(c.get("runSteps"))]
+        out.append({"group": p.get("group"), "model": g(p, "choice", "model"), "effort": g(p, "choice", "effort"), "cards": len(grp), "landed": len(ld),
+                    "usd": usd(rs), "estimate": estimated(rs), "firstTry": sum(1 for c in ld if g(c, "metrics", "runs") == 1),
+                    "reviews": alt(add([c.get("runReviews") for c in ld]), 0),
+                    "open": sum(1 for c in grp if not truth(g(c, "x", "retried")) and (c.get("result") == "" or c.get("step") == "blocked"))})
+    return out
+
+
+def trials(s, pg):
+    picks_ = alt(g(alt(s.ctl, {}), "picks"), {})
+    xs = []
+    for c in s.all0:
+        x = alt(c.get("x"), {})
+        if not ((c.get("step") == "blocked" or x.get("blockedAt") is not None) and g(x.get("pick"), "trial") is True):
+            continue
+        at = alt(g(g(picks_, alt(x["pick"].get("group"), "")), "at"), "")
+        if alt(alt(x.get("blockedAt"), x.get("endAt")), "") > at:
+            xs.append(c)
+    dropped = []
+    for grp in group_by(xs, lambda c: c["x"]["pick"].get("group")):
+        ks = unique([c.get("card") for c in grp])
+        if len(ks) >= 2:
+            p = grp[0]["x"]["pick"]
+            dropped.append({"group": p.get("group"), "model": g(p, "choice", "model"), "effort": g(p, "choice", "effort"), "cards": ks})
+    flagged = [{"card": c.get("card"), "issue": c.get("issue"), "group": c["x"]["pick"].get("group"), "files": c["x"]["pick"]["pipeline"]}
+               for c in s.all0 if g(g(c, "x", "pick"), "trial") is True and isinstance(g(c, "x", "pick", "pipeline"), list)]
+    return {"dropped": dropped, "flagged": flagged, "groups": pg}
+
+
+def cost(s, pg):
+    """cost: the dollars of today, the 7 days, a landed card and each card, the steps with no price, picks and trials."""
+    i, st, wk = s.i, steps(s), week(s)
+    ok = i["priced"]
+    td = [x for x in st if day(x.get("time")) == i["day"]]
+    ks = [c.get("card") for c in wk]
+    ws = [x for c in s.all0 if c.get("card") in ks for x in each(c.get("runSteps"))]
+    fr = [v for v in (g(c, "metrics", "firstReview") for c in wk) if isinstance(v, str)]
+    return {"today": priced(td) if ok else None, "todayLeftOut": leftout(td), "todayEstimate": estimated(td), "week": priced(st) if ok else None,
+            "weekLeftOut": leftout(st), "weekEstimate": estimated(st),
+            "perLanded": None if not wk or not ok else r4(priced(ws) / len(wk)), "perLandedLeftOut": leftout(ws), "perLandedEstimate": estimated(ws),
+            "landedAfter": after(wk), "firstGo": share(fr, lambda v: v == "GO"), "firstGoOf": len(fr), "unpricedSteps": leftout(st),
+            "unpriced": [{"card": c.get("card"), "issue": c.get("issue"), "step": x.get("step"), "time": x.get("time"),
+                          "why": alt(x.get("unpriced"), "the price table could not be run")}
+                         for c in s.all0 for x in each(c.get("steps")) if day(x.get("time")) >= i["since"] and x.get("usd") is None],
+            "cards": costcards(s), "picks": picks(s), "trials": trials(s, pg)}
+
+
+def ended(s, f):
+    return [c for c in s.all0 if g(c, "x", "endAt") is not None and f(day(c["x"]["endAt"]))]
+
+
+def lday(t):
+    return time.strftime("%Y-%m-%d", time.localtime(t))
+
+
+def days(s):
+    i, out = s.i, []
+    for k in range(6, -1, -1):
+        dd = lday(i["t0d"] + 43200 - k * 86400)
+        t = totals(ended(s, lambda d, dd=dd: d == dd), [], [], i["every"], [], 0, 0)
+        pl = t["perLanded"]
+        out.append({"day": dd, "landed": t["landed"], "blocked": t["blocked"], "cycleSec": t["cycleSec"]["p50"], "firstReviewPass": t["firstReviewPass"],
+                    "perLandedUsd": None if pl is None or pl["leftOut"] > 0 or pl["estimate"] > 0 else pl["usd"]})
+    return out
+
+
+def slots(s):
+    i = s.i
+    xs = [{**x, "hour": int(time.strftime("%H", time.localtime(fromdate(x.get("time")))))} for x in i["smp"] if day(x.get("time")) == i["day"]]
+    return [{"hour": grp[0]["hour"], "slots": r3(add([x.get("slots") for x in grp]) / len(grp)),
+             "cap": jmax([x.get("cap") for x in grp if isnum(x.get("cap"))])} for grp in group_by(xs, lambda x: x["hour"])]
+
+
+def projection(s, r, nowt):
+    i = s.i
+    o = g(i["q"], "order")
+    qn = len(o) if isinstance(o, list) else None
+    cph = r.get("cardsPerHour")
+    qh = None if cph is None or qn is None else 0 if qn == 0 else None if cph == 0 else r3(qn / cph)
+    lt = time.localtime(math.floor(nowt))
+    st = steps(s)
+    du = priced([x for x in st if day(x.get("time")) == i["day"]]) if i["priced"] else None
+    uph = r.get("usdPerHour")
+    yd = lday(i["t0d"] - 43200)
+    b0 = fromdate(r["buckets"][0]["start"]) if r.get("buckets") else None
+    lim = [g(c, "metrics", "limit", "used") for c in s.all0 if g(c, "x", "endAt") is not None and b0 is not None and fromdate(c["x"]["endAt"]) >= b0]
+    return {"queued": qn, "queueEmptyHours": qh, "queueEmptyAt": None if qh is None else todate(math.floor(nowt + qh * 3600)), "dayUsd": du,
+            "dayUsdAtMidnight": None if du is None or uph is None else r4(du + uph * (86400 - (lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)) / 3600),
+            "yesterdayUsd": priced([x for x in st if day(x.get("time")) == yd]) if i["priced"] else None,
+            "limitPts24h": jround(alt(add([u for u in lim if isnum(u)]), 0) * 100) / 100}
+
+
+def metrics(s):
+    """metrics: the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, the rates and
+    the projection."""
+    i, h = s.i, s.h
+    nowt = fromdate(h.get("time"))
+    dy, sn, pv = i["day"], i["since"], i["prev"]
+
+    def inday(xs, f):
+        return [x for x in xs if f(day(x.get("time")))]
+
+    m = {"today": totals(ended(s, lambda d: d == dy), inday(i["smp"], lambda d: d == dy), inday(i["pu"], lambda d: d == dy), i["every"], s.waits,
+                         i["t0d"], nowt),
+         "week": totals(ended(s, lambda d: d >= sn), inday(i["smp"], lambda d: d >= sn), inday(i["pu"], lambda d: d >= sn), i["every"], s.waits,
+                        i["t0w"], nowt),
+         "prev": totals(ended(s, lambda d: pv <= d < sn), inday(i["smp"], lambda d: pv <= d < sn), inday(i["pu"], lambda d: pv <= d < sn), i["every"],
+                        s.waits, i["t0p"], i["t0w"]),
+         "days": days(s), "slots": slots(s),
+         "cards": sort_by([{"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c),
+                            "at": alt(g(c, "x", "endAt"), c.get("stepAt")), "sha": c.get("sha"), "metrics": c.get("metrics")}
+                           for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1]}
+    cu = alt(g(alt(g(alt(s.ctl, {}), "rules"), {}), "cardusd"), 0)
+    m["rates"] = rates(s.all0, s.laterk, i["smp"], i["pu"], i["every"], s.waits, nowt, i["t0w"], i["t0p"], m["week"], m["prev"], cu if cu > 0 else None)
+    m["projection"] = projection(s, m["rates"]["h24"], nowt)
+    return m
