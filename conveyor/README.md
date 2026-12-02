@@ -1917,7 +1917,8 @@ each changed to `N`, cut to 60 characters. When 3 different cards are blocked wi
 days, Conveyor files an issue with the label `<areaPrefix>engine` and holds it. Its title is "Repeated block:
 <signature> (<n> cards in 30 days)". Its body names each card with its issue, the time of its block and its cost,
 and quotes the reason of the newest card. Fix the cause in the engine, or add a check that stops it, then close the
-issue. A block that waits for the owner's yes is not counted. A block of a session that made no change and said why
+issue. A block that waits for the owner's yes is not counted. A card that you shut with `shut` while it ran ("shut by
+the owner") is not counted. A block of a session that made no change and said why
 in its last reply ("the session made no change, so there is nothing to review. ... Its last reply: ...") is not
 counted: the reply gives the cause of that card, and the cause is different for each card. This includes a main-red
 fix card whose cases still fail on main ("... Its cases on main as it is now: ... Its last reply: ..."). A block of a session that

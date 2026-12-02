@@ -8,7 +8,8 @@
 # closing count, and the new issue names that closed one. An issue is filed with the built label until it is held. At REPEAT_OPEN open repeat issues nothing is filed: the next block that reaches the count
 # files once one of them is closed. A block for the owner's yes (yesforms(), lib/records.sh) waits for a yes; it is no
 # failure, and is not counted; nor is a block of a session that changed nothing and said why (NOCHANGE, lib/records.sh),
-# a main-red fix card's whose cases still fail (NCRED) among them: its cause is the one its reply names, one a card. One writer at a time: a lock of its own, held through the filing, so two cards that
+# a main-red fix card's whose cases still fail (NCRED) among them: its cause is the one its reply names, one a card;
+# nor is the block of a card the owner shut while it ran (OWNSHUT, lib/issues.sh: shutopen(), lib/run.sh), the owner's own act. One writer at a time: a lock of its own, held through the filing, so two cards that
 # make the third block at once file one issue.
 REPEAT_DAYS=30 REPEAT_CARDS=3 REPEAT_OPEN=3
 # jq: the signature of a reason: its first line, with card ids, words that hold a /, commit ids (7 to 40 hex
@@ -27,7 +28,7 @@ repeatfile() { # <card> <issue> <the reason of its blocked line>
   local YES LINTYES; yesforms '*'
   # shellcheck disable=SC2053 # the yes forms as glob patterns: '*' stands for any owner, so an older line's owner counts too
   local l=${3%%$'\n'*} k; k=$(nckept "$1")$NCREPLY
-  [[ -n $l && $3 != $YES* && $3 != $LINTYES* && $l != "$NOCHANGE$k"* && $l != "$NOCHANGE$NCRED"*"$k"* ]] || return 0
+  [[ -n $l && $3 != $YES* && $3 != $LINTYES* && $l != "$NOCHANGE$k"* && $l != "$NOCHANGE$NCRED"*"$k"* && $l != "${OWNSHUT:?}"* ]] || return 0
   { exec {lock}>>"$f.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: card $1: the repeat record could not be locked; its block reason is not counted" >&2; return 1; }
   repeatcount "$f" "$1" "$3" || rc=1
   exec {lock}>&-; return $rc

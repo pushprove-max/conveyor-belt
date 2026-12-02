@@ -162,6 +162,16 @@ t_repeatyes() {
   [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three blocks for the owner's yes of each form filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
 }
 
+# `shut` ends an open card through endcard() (shutopen(), lib/run.sh), whose block() line has the reason OWNSHUT
+# (lib/issues.sh): the owner's own act, no failure of the engine. Bug it catches: each shut counted, so the owner's
+# shuts filed a repeat issue "Repeated block: shut by the owner" that no engine fix could close.
+t_repeatownshut() {
+  setup '[]'
+  echo OPEN > "$STUB/state"
+  rpblocks c20261101T000000-x-1 "shut by the owner" c20261101T000000-x-2 "shut by the owner" c20261101T000000-x-3 "shut by the owner"
+  [ "$(rpfiled)" = 0 ] && [ ! -e "$ST/repeats.json" ] || fail "three cards blocked by block() with the reason \"shut by the owner\" filed a repeat issue: $(cat "$STUB/filed" "$ST/repeats.json" 2>&1)"
+}
+
 # A session that changed nothing and said why in its last reply is blocked by nochange() (lib/followups.sh) with that
 # reply: its cause is the one the reply names, one a card, and the owner answers it on the card. Bug it catches: the
 # signature's 60 characters held only the reason's fixed start, so 23 cards that stopped for 23 different causes
