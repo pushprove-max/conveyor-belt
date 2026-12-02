@@ -51,11 +51,12 @@ test('All projects is first on the Rules tab with its three rows, and Save posts
     [['sample', '$351.80', '$900.00'], ['widgetshop', '$60.50', 'Off']]);
   assert.ok(flat(own).includes('Whichever limit is reached first pauses.'));
   assert.ok(flat(kept).includes('Another machine keeps its own limit.'));
-  // Bug it catches: the $ above its field (.allp-money wrapped, .rules-field's flex later in app.css widened the field).
-  // jsdom lays nothing out: the $ and the field are the two items of one flex row that does not wrap.
+  // Bug it catches: the $ above its field (.allp-money wrapped or set to flex-direction: column, .rules-field's flex
+  // later in app.css widened the field) or after it (row-reverse). jsdom lays nothing out: the $ and the field are the
+  // two items, in that order, of one flex row that does not wrap.
   const money = limit.querySelector('.allp-money'), ms = w.getComputedStyle(money);
-  assert.deepEqual([/flex$/.test(ms.display), ms.flexWrap, Array.from(money.children, (c) => c.tagName === 'INPUT' ? c.id : c.textContent), w.getComputedStyle(limit.querySelector('.allp-usd')).flexGrow],
-    [true, 'nowrap', ['$', 'allp-usd'], '0'],'the $ on its field\'s line');
+  assert.deepEqual([/flex$/.test(ms.display), ms.flexDirection, ms.flexWrap, Array.from(money.children, (c) => c.tagName === 'INPUT' ? c.id : c.textContent), w.getComputedStyle(limit.querySelector('.allp-usd')).flexGrow],
+    [true, 'row', 'nowrap', ['$', 'allp-usd'], '0'],'the $ on its field\'s line');
   // Bug it catches: Save on, and primary, with nothing changed (the limit as saved, or Off as it is): it is off then,
   // and on once a value differs; typed back to the limit saved, it is off again. Enter sends nothing unchanged either.
   const act = (a) => el.querySelector(`[data-act="${a}"]`);
