@@ -254,6 +254,7 @@ it up:
   cannot read these words on the host ([Standing yes](#standing-yes)).
 - A stopped process: the engine, or the process of a card, is stopped (state T in `ps`). The wake names it. Run
   `kill -CONT` with each process ID of the tree, as the wake gives it, on the machine where the engine runs to resume it.
+  When health gives the card `busy`, the wake also gives the time at which a program under the card last used CPU.
 - A card that is still blocked 30 minutes after its first wake: the wake says "#N has been blocked for <time> (since
   <time>)" and gives the reason. A card with no issue shows its name and its card ID in place of "#N", for example
   "Review follow-up of #7 (card <id>)". While the card stays blocked, the next wake comes one hour later, and then each hour. If one of

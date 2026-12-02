@@ -513,7 +513,8 @@ Reading the belt:
   not count. A card can still go on the list for other reasons, for example a stopped process or a test case that runs
   too long. A listed session says what runs in `process`. `gone` means that the card's process ended. `idle` means that
   a session runs, but uses no CPU. `busy` means that no session runs, but a program under the card used CPU at `cpuAt`.
-  Only a card on the list for a stopped process can show `busy`. `none` means that no session runs and that nothing
+  Only a card on the list for a stopped process can show `busy`, for example while it waits to try a session again
+  after the model API refused it. `none` means that no session runs and that nothing
   under the card used CPU in that time.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and

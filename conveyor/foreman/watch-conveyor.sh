@@ -141,7 +141,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
         + (if $held == [] then "" else " (it holds \($held | join(", ")))" end) + ($own | join(""))]),
     (.stuck[] | if .stopped.of? == "engine" then empty
       elif ((.stopped | objects | .pid) // null | type) == "number" then ["stopped:\(.card):\(.stopped.pid)", "stopped", ref,
-        "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it"]
+        "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
       elif .did then ["stuck:\(.card):\(.did)", "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it"]
       else ["stuck:\(.card)", "stuck", ref, "\(who) is stuck: " + (
       if (.waitedOn | type) == "array" then "it has waited on other cards for \(.waitedMin) minutes in all (\([.waitedOn[] | objects | ref] | join(", ")))"
@@ -149,7 +149,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
       # A session says which signs of life it lacks: live output (none recorded in the step) and a working process.
       else "no new step and \(if has("outputAt") and .outputAt == null then "no live output recorded" else "no output" end) since \(.since) (last step: \(.step))"
         + (if .process == "gone" then "; its process is gone" elif .process == "idle" then "; its process has used no CPU"
-          + (if (.cpuAt | type) == "string" then " since \(.cpuAt)" else "" end) elif .process == "busy" then "; a program under it last used CPU at \(.cpuAt)" elif .process == "none" then "; it runs no session now" else "" end) end)] end),
+          + (if (.cpuAt | type) == "string" then " since \(.cpuAt)" else "" end) elif .process == "none" then "; it runs no session now" else "" end) end)] end),
     # An awaited landing while another awaited issue of this record is on the belt, not blocked, is "held landing": poll() sends
     # the held ones in one wake once none is left (holdlandings()). A held landing kept in conveyor-held.txt that this
     # snapshot and its history no longer list (kept, which record() gives unless the history was asked for and did not

@@ -419,13 +419,13 @@ apihold() { # <worktree> <step> <output file>
   done
 }
 apitries() { # <worktree> <step> <output file> <command ...>
-  local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false oc said APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
+  local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false oc said tc='' APIRESUME='' APIRESUMED='' APIUSED=null; shift 3
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session a try of which ran on Codex
   # (<worktree>.out.codex, session1()): not the seat before the first try, as `control model` can move it in a wait.
   [ "$1" != codexreview ] || codex=true
   apihold "$wt" "$st" "$o"
   while :; do
-    rm -f "$wt.spent"; t=$("$@"); rc=$?
+    rm -f "$wt.spent" "$wt.treecpu"; t=$("$@"); rc=$?; [ ! -s "$wt.treecpu" ] || tc=$(<"$wt.treecpu"); rm -f "$wt.treecpu" # tc: the newest treeCpuAt a try's watch read (<worktree>.treecpu, session1()), as watch() removes its live record when the try ends; the record of the wait below keeps it, so health reads a card whose session the API refused as "busy", not "none", while that use is within its limit
     [ "$1" != session1 ] || [ ! -e "$wt.out.codex" ] || codex=true; oc=false; [ "$1" != opencodereview ] && ! jq -e '.model // "" | startswith("opencode:")' "$wt.spent" >/dev/null 2>&1 || oc=true # oc: this try ran on OpenCode (its own spent record's model, before the fold below), so its words stay out of the reason
     # What the tries the API refused before this one used is on the step's line too, or on the blocked one's spent.
     if [ "$used" != null ]; then
@@ -450,8 +450,8 @@ apitries() { # <worktree> <step> <output file> <command ...>
       printf 'the model API refused (%s) at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$api" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || [ $oc = true ] || jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)"; return 1; }
     read -r w at <<<"$(jq -rn --argjson p "$API_PAUSE" --argjson t "$try" '($p * pow(2; $t)) as $w | "\($w) \(now + $w | floor)"')"
     try=$((try + 1)); used=$(jq -c 'del(.step)' "$wt.spent"); APIUSED=$used APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork | jq -r '.usd // 0' 2>/dev/null)" # the next try's cap, less what the tries before it spent (usdleft(), lib/records.sh); each retry of a Claude, OpenCode, Codex or agy build resumes the refused session by the id its output names (session1(); other agents and steps run again from nothing), so a try refused before it named one leaves the resume to the next; a resumed try is the step's one resume, so no later try resumes (APIRESUMED)
-    jq -cn --arg s "$st" --arg a "waiting: the model API refused ($api); trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" \
-      '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
+    jq -cn --arg s "$st" --arg a "waiting: the model API refused ($api); trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" --arg tc "$tc" \
+      '{step: $s, at: (now | todate), last: null, turns: 0, model: $u[0].model, action: $a} + (if ($u[0].effort | type) == "string" and $u[0].effort != "" then {effort: $u[0].effort} else {} end) + (if $tc == "" then {} else {treeCpuAt: $tc} end)' > "$wt.live.tmp" && mv -f "$wt.live.tmp" "$wt.live"
     sleep "$w"; [ "$o" != "$wt.out" ] || [ ! -e "$wt.out.unpriced" ] || outfirst "$wt" # the refused try's output, when its own fields (session1(), not $wt.spent, which holds the tries before it too) have no price to read, before the next try writes over it: after the wait, as a stop in it (stopped()) keeps <worktree>.out itself, and a copy made before would be kept twice (outkeep(), lib/records.sh)
   done
 }
@@ -554,7 +554,7 @@ cxready() { # <worktree>
   [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: a Codex session would run without the command guards, so it does not start"; return 1; }
 }
 session1() {
-  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' ocv=''
+  local model effort agent rc s sec f dir='' x='' read=$SESSIONREAD roll run role=${4:-builder} fx='' rf='' lost='' ocv='' tc
   s=${ASKSEAT:-$(seat "$role")} && jqget "$s" model model effort effort agent agent || { echo "the pack's models.allowed lists no builder model"; return 1; } # ASKSEAT: the seat a build session that asked the owner ran on, which its answer resumes on (askowner(), lib/decision.sh)
   # The CLI the seat names, never another: one that is gone starts no session; one gone for a moment is waited for (seatwait()).
   # Every session, each fix round too, runs at the effort of its seat.
@@ -582,7 +582,7 @@ session1() {
     : > "$1.out"; mt=$(jq -cn --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" "$TRYFOLD"' {} | addmisses($a // {}) | addmisses($x.spent // {}) | select(.misses)' 2>/dev/null); if [ -n "$mt" ]; then printf '%s\n' "$mt" > "$1.out.tried"; else rm -f "$1.out.tried"; fi
     rb='' rbt=''; [ "$agent" != codex ] || [ -z "$rid" ] || { rb=$(cxroll "$rid"); [ -z "$rb" ] || rbt=$(cxtotal "$rb"); }
     if [ -n "$rbt" ]; then jq -cn --arg f "$rb" --argjson t "$rbt" '{file: $f, total: $t}' > "$1.out.cxbase"; else rm -f "$1.out.cxbase"; fi; builder "$1" "$p" "$model" "$effort" "$dir" "$agent" "$rid" & bp=$! # rb, rbt: the session file of the Codex thread this try resumes, and the running total it held before the try, in <worktree>.out.cxbase for cxtry() (lib/claudelast.sh)
-    watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID # watch()'s own wait: lost the exit status, and what it said
+    watch $bp "$1.out" "$1.live" "${3:-build}" "$model" "$agent" "$effort"; rc=$?; sec=$((SECONDS - sec)); wl=$WAITLOST ws=$WAITSAID; tc=$(jq -r 'objects | .treeCpuAt | strings' <<<"${WATCHED:-null}" 2>/dev/null) && [ -n "$tc" ] && printf '%s\n' "$tc" > "$1.treecpu" # watch()'s own wait: lost the exit status, and what it said; tc: the try's last treeCpuAt, for apitries()'s record of a wait after a refusal, as this shell's WATCHED does not reach it
     ! declare -F leftin >/dev/null || { k=$(for p in $(leftin "${1##*/}"); do freeze "$p"; done); [ -z "$k" ] || kill -KILL $k 2>/dev/null; }; [ "$agent" != opencode ] || ocidkeep "$1"; [ "$agent" != antigravity ] || agyidkeep "$1" "$1.out" # the card's OpenCode sessions and agy conversations, which tidy() deletes (ocpurge(), agypurge(), lib/claudelast.sh)
     # A Codex session cut off before its turn completed: its running total, from the session file Codex keeps (a resumed try's less rbt: cxtry(),
     # lib/claudelast.sh). The last try's file stays (rk) for a resume (claudelast() keeps or removes it); an earlier try's of another thread goes.

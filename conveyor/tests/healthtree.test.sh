@@ -64,3 +64,37 @@ EOF
   : > "$d/stop"; kill "$(cat "$d/session" 2>/dev/null)" 2>/dev/null; wait "$p" 2>/dev/null
   [ "$l" = '[true,null]' ] || fail "watch of a test step that prints nothing did not date the CPU use of a program under the card as treeCpuAt (not the sleeping command's cpuAt): $l"
 }
+
+# Review of issue 2585: health's "busy" (a session card whose live record names no session pid, with treeCpuAt) ran on
+# no record the engine writes. Only watch() writes treeCpuAt, always with the session's pid, and it removes that record
+# when the try ends; the record of the wait after the model API refused the build (apitries()) had no treeCpuAt, so a
+# stopped card in that wait was "none", not "busy". A real build session the API refuses once: the record of its wait
+# keeps the treeCpuAt the try's watch read, and health on that record says "busy" at that time.
+t_treecpuapi() {
+  local p s w; setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  echo 1 > "$STUB/refuse"; mkfifo "$STUB/looked"
+  # The refused try waits (the FIFO) until watch() has read the card's tree once, then ends as Claude Code ends one the
+  # API refused; the next try builds.
+  cat > "$STUB/build" <<'EOT'
+# fixed limit: no check reads the time, it only ends a try that watch() never looked at, so the case fails, not hangs
+[ "$(cat "$STUB/refuse")" -le 0 ] || { echo 0 > "$STUB/refuse"; timeout 30 cat "$STUB/looked" > /dev/null
+  jq -cn '{type: "result", is_error: true, result: "Failed to authenticate. API Error: 403 Attention Required! | Cloudflare", usage: {input_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 1}}'; exit 1; }
+echo two >> a.txt
+EOT
+  # p_cpurose: the tree's CPU always rose (t_treecpuwatch reads it from the real process table), and its first call
+  # lets the refused try end. The engine's sleep in apitries() keeps the live record of each wait first.
+  # The build, as the card's own process runs it: its worktree line names this shell, whose tree watch() reads.
+  local run='me=$BASHPID; jq -cn --argjson p "$me" --arg s "$(p_started "$me")" '"'"'{card: "c7", issue: 7, time: (now | todate), tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", step: "worktree", pid: $p, started: $s}'"'"' >> "$ST/cards.jsonl"
+    LIVE=0.1; session "$FXWT" "Build the issue."; echo "rc=$?"'
+  fx_in 'p_cpurose() { [ -e "$STUB/fed" ] || { : > "$STUB/fed"; : > "$STUB/looked"; }; echo 9; }
+    sleep() { [ "${FUNCNAME[1]}" != apitries ] || cat "$FXWT.live" >> "$STUB/waits"; command sleep "$@"; }; '"$run" # sleep: the wait of the engine, passed on unchanged
+  w=$(jq -c 'select(.action | strings | startswith("waiting: the model API refused"))' "$STUB/waits" 2>/dev/null)
+  jq -e '(.pid | not) and (.treeCpuAt | strings | fromdate > 0)' <<<"$w" >/dev/null \
+    || fail "the live record of the wait after a refused build has no treeCpuAt of the try (or names a pid): $w; $(cat "$T/$CASE/run.out")"
+  # That record, as health reads it, of card c7 in its build, its own process stopped.
+  printf '%s\n' "$w" > "$FXWT.live"; sleep 600 & p=$! # sleep: the card's own process, alive until the case ends it
+  jq -cn --argjson p "$p" --arg s "$(p_started "$p")" '{card: "c7", issue: 7, time: (now | todate), tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}
+    | (. + {step: "picked", title: "t", created: "2026-01-01T00:00:00Z"}), (. + {step: "worktree", pid: $p, started: $s}), (. + {step: "start", of: "build"})' >> "$ST/cards.jsonl"
+  kill -STOP "$p"; s=$(loop health | jq -c '.stuck | map([.card, .process, .cpuAt])'); kill -CONT "$p"; kill "$p"; wait "$p" 2>/dev/null
+  [ "$s" = "$(jq -c '[["c7", "busy", .treeCpuAt]]' <<<"$w")" ] || fail "health on the engine's record of a refused build's wait does not say busy at its treeCpuAt: $s; record: $w"
+}
