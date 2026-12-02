@@ -3,7 +3,7 @@
 # release <card id>...` and `shut <card id>`. The card is an entry of $TACARDS (testcard(), lib/testaction.sh), and the
 # pick (testpick()) reads that record under the lock of it: a card held here is passed over by the pick that comes
 # after, and a card shut here is not there for it to take. Also the Board's answer to a card with no GitHub issue that
-# waits for the owner's yes (cardyes()), and the owner's decision on a review follow-up, a split part or a release notes card (carddecide()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
+# waits for the owner's yes (cardyes()), and the owner's decision on a card with no GitHub issue (carddecide()). Sourced by commands/control.sh, commands/shut.sh and commands/testaction.sh,
 # after lib/testaction.sh.
 # One lock, one write, all or nothing: with any card id of the list not fit for the action, nothing changes. A card id
 # names an entry by its id or by its card. hold: an entry that waits to be picked; release: an entry that is held; shut:
@@ -116,27 +116,7 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
     exec {lock}>&-
   else
     if ! jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then
-      br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
-      [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
-      # The patch its block kept, which `retry` gives the next card (branchback()), gives the entry's area, and the tip
-      # it was picked at its body (branchkepttip()); with none, `retry` keeps the branch's tip as the patch. A decline
-      # of a card whose kept tip cannot be read (branchkepttip() refuses: Approve does too) is not refused, as the
-      # Board shuts the card after it: the kept patch moves to a dated folder under kept-dropped, and the entry takes
-      # the branch's tip now, so if the card is given back after all, `retry` makes its patch from the same tip as its body.
-      k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$l")
-      tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
-      if [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ]; then
-        if [[ $2 != "Visible change declined: "* ]]; then tip=$(branchkepttip "$1" "$l" "$tip") || return 1
-        elif kt=$(branchkepttip "$1" "$l" "$tip" 2>/dev/null); then tip=$kt
-        else
-          moved=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$1
-          mkdir -p "$moved" && mv "$ST/$k/$1.patch" "$moved/" \
-            || { echo "conveyor: the kept patch of card $1 could not be moved to $moved; nothing changed" >&2; return 1; }
-          moved=$moved/$1.patch; echo "conveyor: card $1 was picked before its picked line named its branch's tip, so its kept patch is moved to $moved" >&2
-        fi
-      fi
-      kp=${k:+$ST/$k/$1.patch}; [ -z "$moved" ] || kp=''
-      branchjoin "$1" "$l" "$br" "$tip" "$kp" || { [ -z "$moved" ] || mv "$moved" "$ST/$k/"; return 1; }
+      cardjoin "$1" "$l" "$([[ $2 != "Visible change declined: "* ]] || echo declined)" || return
     elif [[ $2 != "Visible change declined: "* ]]; then
       # An entry "Branch: <branch>" (an older engine's Approve made it) whose kept patch stays: `retry` gives it the
       # body of the tip that patch was made from (branchback()), so Approve refuses a tip that cannot be read, as with
@@ -158,6 +138,34 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
   fi
   echo "conveyor: card $1: ${2%%:*} is on its card"
 }
+# The entry of TACARDS that land-branch card <card> of issue 0, not given back yet, joins (branchjoin(), lib/lane.sh), so
+# the owner's line on it (cardyes()'s yes, carddecide()'s decision) has a body to go on, and `retry` picks the card
+# again by that entry (branchback()). The patch its block kept, which `retry` gives the next card, gives the entry's
+# area, and the tip it was picked at its body (branchkepttip()); with none, `retry` keeps the branch's tip as the patch.
+# A decline of a card whose kept tip cannot be read (branchkepttip() refuses: Approve and a decision do too) is not
+# refused, as the Board shuts the card after it: the kept patch moves to a dated folder under kept-dropped, and the
+# entry takes the branch's tip now, so if the card is given back after all, `retry` makes its patch from the same tip
+# as its body. Sets its caller's k, moved (the patch moved, or '') and BACKID (branchjoin()). Exit 2 and a line for a
+# card with no branch; 1 when the entry could not be made, the patch moved back.
+cardjoin() { # <card id> <its lines> <"declined" or "">
+  local br tip kt kp
+  br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$2")
+  [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
+  k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
+  tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+  if [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ]; then
+    if [ "$3" != declined ]; then tip=$(branchkepttip "$1" "$2" "$tip") || return 1
+    elif kt=$(branchkepttip "$1" "$2" "$tip" 2>/dev/null); then tip=$kt
+    else
+      moved=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$1
+      mkdir -p "$moved" && mv "$ST/$k/$1.patch" "$moved/" \
+        || { echo "conveyor: the kept patch of card $1 could not be moved to $moved; nothing changed" >&2; return 1; }
+      moved=$moved/$1.patch; echo "conveyor: card $1 was picked before its picked line named its branch's tip, so its kept patch is moved to $moved" >&2
+    fi
+  fi
+  kp=${k:+$ST/$k/$1.patch}; [ -z "$moved" ] || kp=''
+  branchjoin "$1" "$2" "$br" "$tip" "$kp" || { [ -z "$moved" ] || mv "$moved" "$ST/$k/"; return 1; }
+}
 # `conveyor.sh decide <card id> <decision>` (#1969): the owner's decision on what a review follow-up (an entry of
 # TACARDS of the kind followup, cardkind() of lib/cardlanes.sh: the follow-up label of fufile(), lib/fufile.sh, and no
 # split part) blocked on, which the Foreman records for it. It goes at the
@@ -174,24 +182,65 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
 # part blocked on the owner's question could only be given back with no answer. Also on a release notes card (#2146: kind
 # issue, labelled "Release notes", no parent, as release-prep of an older engine filed it), whose first decision
 # follows DECIDENOTES: bug, a notes card blocked on the owner's question was retried with no answer, and blocked again.
-# A card of a GitHub issue is refused.
+# Also on any other card with no GitHub issue, of any kind (a Tests page or suite plan card among them), whose first
+# decision follows DECIDECARD: bug, decide refused such a card by its kind, so a card blocked on the owner's question
+# could only be given back with no answer. A main-red fix card keeps it on its entry of MAINRED (carddecidered()); a
+# land-branch card not given back yet, which has no entry, on the entry it joins now (cardjoin()), whose body `retry`
+# makes again with the decisions kept (branchrebody(), lib/lane.sh). A card of a GitHub issue is refused.
 # Under the records' lock, as partamend() is, and TACARDS.lock from the read of the entry to its write, so no card
 # picks it in between. Exit 2 and a line when refused; 1 when a record does not read or is not written. Nothing changes then.
-DECIDEHEAD='## Owner decisions'
 DECIDENOTE='Scope: the Findings section above is the review finding, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and a finding differ, do what the decision says.'
 DECIDEPART='Scope: the text above is the split part, as it was made. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
 DECIDENOTES='Scope: the text above is the release notes card, as release-prep made it. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
+DECIDECARD='Scope: the text above is the card, as it was filed. Each decision below is the owner'"'"'s, recorded after it at the time its heading names; where a decision and that text differ, do what the decision says.'
+DECIDEONLY='a decision is kept only for a card with no GitHub issue that is blocked, shut or not picked yet'
+# A text with decision <d> of time <at> added at its end, under heading <h> and scope line <n> when it has no <h> line yet.
+DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | index([$h]) then "" else "\n\n" + $h + "\n\n" + $n end)
+  + "\n\n### The owner'"'"'s decision of " + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n";'
 carddecide() { # <card id> <decision>
   [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] && [[ -n ${2//[[:space:]]/} ]] \
     || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
-  local lock rc=0
+  local lock rc=0 rec l why k='' moved='' BACKID=''
+  # A main-red fix card: its entry of MAINRED stands in for its issue (redissue(), lib/redfix.sh).
+  if jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1; then carddecidered "$1" "$2"; return; fi
   mkdir -p "$TESTACTS" 2>/dev/null
+  if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
+  # A land-branch card not given back yet has no entry: it joins one (cardjoin()), which is taken off again
+  # (branchdrop(), lib/lane.sh) when the decision is not kept.
+  if [ "$(tcentry "$1" "$rec")" = null ]; then
+    l=$(stdb ask card "$1") || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+    if jq -se 'map(select(.step == "picked")) | first | .issue == 0 and (.branch | type) == "string" and .branch != ""' <<<"$l" >/dev/null 2>&1; then
+      why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+      [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
+      cardjoin "$1" "$l" "" || return
+    fi
+  fi
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
-    || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
+    || { [ -z "$BACKID" ] || branchdrop "$BACKID"; echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
   carddecideon "$1" "$2" || rc=$?
   exec {lock}>&-
+  [ "$rc" = 0 ] || [ -z "$BACKID" ] || branchdrop "$BACKID"
   return $rc
 }
+# The decision on a main-red fix card, on its entry of MAINRED (decided, which redissue() ends the body with), under
+# that record's lock, as cardyes() puts a yes there. Refused, naming its state (tcfixed()), for a card in flight, landed
+# or closed as already done.
+carddecidered() { # <card id> <decision>, under the records' lock (carddecide())
+  local why lock rec at
+  why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+  [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
+  { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the main-is-red record could not be locked; nothing changed" >&2; return 1; }
+  at=$(clock)
+  rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) \
+    && jq -c --arg c "$1" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg n "$DECIDECARD" "$DECIDEJQ"'{reds: map(if .card == $c
+      then .decided = ((.decided | strings) // "" | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$MAINRED.new" && mv -f "$MAINRED.new" "$MAINRED" \
+    || { rm -f "$MAINRED.new"; exec {lock}>&-; echo "conveyor: the main-is-red record could not be written; nothing changed" >&2; return 1; }
+  exec {lock}>&-
+  decidesaid "$1" "$at"
+}
+decidesaid() { echo "conveyor: card $1 keeps the owner's decision of $2: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $1 --fresh\`)"; } # <card> <time>
+
 carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
   local rec ent why cur at note
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
@@ -200,12 +249,9 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
   # An entry the engine trimmed (tcput(), lib/testaction.sh) after its card landed: its card lines name the state.
   if [ "$ent" = null ]; then
     why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
-    [ -z "$why" ] || { echo "conveyor: card $1 $why; a decision is kept only for a follow-up, a split part or a release notes card that is blocked, shut or not picked yet; nothing changed" >&2; return 2; }
+    [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
-  why=$(jq -r --arg c "$1" --arg fu "$FOLLOWUP" "$CARDKIND"'if . == null then "is in no entry of the record of the cards with no GitHub issue"
-    elif (cardkind($fu) == "followup" or (cardkind($fu) == "issue" and (((.label // "" | tostring | test("^Split part of #[1-9][0-9]*$")) and (.parent | type) == "number")
-        or (.label == "Release notes" and .parent == null)))) | not
-    then "is no review follow-up, no split part and no release notes card (its kind is \(cardkind($fu))): a decision is kept only on an entry with the \($fu) label that is no split part, on a split part with no GitHub issue, or on a release notes card"
+  why=$(jq -r --arg c "$1" 'if . == null then "is in no entry of the record of the cards with no GitHub issue"
     elif $c != .id and $c != .card then "is no longer the card of its entry: its card is \(.card); decide on that card"
     elif (.id | type) != "string" or (.body | type) != "string" then "has an entry with no id or no body"
     else "" end' <<<"$ent") || return 1
@@ -213,17 +259,21 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
   cur=$(jq -r '.card // "" | strings' <<<"$ent")
   if [ -n "$cur" ]; then
     why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
-    [ -z "$why" ] || { echo "conveyor: card $1 $why; a decision is kept only for a follow-up, a split part or a release notes card that is blocked, shut or not picked yet; nothing changed" >&2; return 2; }
+    [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
-  note=$DECIDENOTE
-  case $(jq -r '.label // "" | tostring' <<<"$ent") in
-    "Split part of #"*) note=$DECIDEPART ;;
-    "Release notes") note=$DECIDENOTES ;;
+  # The scope line of the card's kind: a follow-up's, a split part's or a release notes card's (as filed), else DECIDECARD.
+  case $(jq -r --arg fu "$FOLLOWUP" "$CARDKIND"'cardkind($fu) as $k | if $k == "followup" then "followup"
+      elif $k == "issue" and (.label // "" | tostring | test("^Split part of #[1-9][0-9]*$")) and (.parent | type) == "number" then "part"
+      elif $k == "issue" and .label == "Release notes" and .parent == null then "notes" else "card" end' <<<"$ent") in
+    followup) note=$DECIDENOTE ;;
+    part) note=$DECIDEPART ;;
+    notes) note=$DECIDENOTES ;;
+    card) note=$DECIDECARD ;;
+    *) echo "conveyor: the kind of card $1 could not be read; nothing changed" >&2; return 1 ;;
   esac
   at=$(clock)
-  jq -c --arg e "$(jq -r .id <<<"$ent")" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg n "$note" '{cards: map(if .id == $e then
-      .body = ((.body | sub("\n+\\z"; "")) + (if .body | split("\n") | index([$h]) then "" else "\n\n" + $h + "\n\n" + $n end)
-        + "\n\n### The owner'"'"'s decision of " + $at + "\n\n" + ($d | sub("\n+\\z"; "") | split("\n") | map(if test("^\\s*$") then ">" else "> " + . end) | join("\n")) + "\n") else . end)}' <<<"$rec" > "$TACARDS.new" \
+  jq -c --arg e "$(jq -r .id <<<"$ent")" --arg at "$at" --arg d "$2" --arg h "$DECIDEHEAD" --arg n "$note" "$DECIDEJQ"'{cards: map(if .id == $e
+      then .body = (.body | decided($h; $n; $at; $d)) else . end)}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the cards with no GitHub issue could not be written; nothing changed" >&2; return 1; }
-  echo "conveyor: card $1 keeps the owner's decision of $at: its next card is built and reviewed with it (give a blocked card back with \`conveyor.sh retry $1 --fresh\`)"
+  decidesaid "$1" "$at"
 }

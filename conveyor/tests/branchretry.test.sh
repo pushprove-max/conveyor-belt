@@ -442,3 +442,21 @@ t_branchyeslater() {
   grep -qF 'fix(tooling): lb more' <<<"$b" && grep -qF 'Depends on: #9' <<<"$b" && grep -qF 'Visible change approved: x' <<<"$b" \
     || fail "after cardyeson $BRC, retry $BRC and retry $BRC --fresh (the patch now of lb's tip, with its Depends on: #9), the entry's body lacks that tip's commit message, its Depends on: #9 or the yes: $b"
 }
+
+# D1 of #2586, review E1 and E2. Bugs it catches: decide refused a blocked land-branch card not given back yet, as it
+# has no entry of the cards with no GitHub issue; and `retry`, then `retry --fresh`, made the entry's body again from
+# the branch's commit messages (branchrebody()) and dropped the owner's decision while decide said it was kept. Now the
+# card joins an entry named by its branch (cardjoin()), and its body keeps the decision, once, through both retries.
+t_branchdecide() {
+  local out b
+  brsetup keep
+  out=$(CONVEYOR_NOW=1764470580 loop decide "$BRC" 'Keep the kept patch.' 2>&1) && [[ $out == *"card $BRC keeps the owner's decision of 2025-11-30T02:43:00Z"* ]] \
+    || fail "decide $BRC of a blocked land-branch card not given back yet failed: $out"
+  [ "$(jq -c --arg c "$BRC" '[.cards[] | select(.card == $c) | .label]' "$ST/testactions/cards.json")" = '["Branch: lb"]' ] \
+    || fail "decide $BRC did not join the land-branch card to one entry named Branch: lb: $(cat "$ST/testactions/cards.json")"
+  out=$(loop retry "$BRC" 2>&1) && out=$(loop retry "$BRC" --fresh 2>&1) || fail "retry $BRC, then retry $BRC --fresh, after decide $BRC failed: $out"
+  b=$(brbody "$BRC")
+  [[ $b == *"change of branch lb"*"## Owner decisions"$'\n\n'"Scope: the text above is the card, as it was filed."*"### The owner's decision of 2025-11-30T02:43:00Z"$'\n\n'"> Keep the kept patch." ]] \
+    && [ "$(grep -c '^## Owner decisions$' <<<"$b")" = 1 ] \
+    || fail "after decide $BRC, retry $BRC and retry $BRC --fresh, the entry's body lacks the branch's text or the decision, or holds the decisions twice: $b"
+}

@@ -131,14 +131,17 @@
   is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
   `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started
   or has ended. When it refuses, it changes nothing and exits 4.
-- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card, a split part card or a release
-  notes card that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
+- `conveyor.sh decide <card id> <decision>` keeps the owner's decision on any card that has no GitHub issue: a review
+  follow-up card, a split part card, a release notes card, a Tests page or suite plan card, a main-red fix card, a
+  land-branch card of a branch that names no issue, or a card of another kind. On a land-branch card, `retry` and
+  `retry --fresh` keep the decisions when they write the card's text again from the branch.
+  Use it, for example, when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
-  of the scope came from the finding (for a split part, from the part's text; for a release notes card, from the card's text) and which came from the owner. The next card of the follow-up, part or notes card is built and
+  of the scope came from the finding (for a split part, from the part's text; for a release notes card or a card of another kind, from the card's text) and which came from the owner. The next card is built and
   reviewed with it: give the card back with `conveyor.sh retry <card id> --fresh`, or with `retry <card id>` to keep
   its work. Each later decision is added below the earlier ones. The card must be blocked, shut or not picked yet.
-  The command refuses a card that is in flight or landed, a card that its review closed as already done, and a card
-  that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
+  The command refuses a card that is in flight or landed and a card that its review closed as already done, and says
+  which of these it is. It refuses a card with a GitHub issue
   too, and prints only its usage line: edit the text of that issue instead. It refuses a decision that is only a number
   when the card does not wait on a question that its build session asked: give the decision in words. When it refuses,
   it changes nothing and exits 2.
