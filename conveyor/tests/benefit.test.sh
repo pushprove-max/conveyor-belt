@@ -282,6 +282,10 @@ benefitlinecases() {
     # reason part's check, so `**even** while` and `**not** because` ended the denial and the risk released the issue.
     121 held $'Speed up the cache.\n\nNo live case known. This change does not touch the cache **even** while security checks run.'
     122 held $'Rename the option.\n\nNo live case known. This change renames the option **not** because security checks run.'
+    # Bug (163, a review's proof input; 164 the same gap): `_` is a word character, so the denial's word edge was not
+    # found inside `__not__` or `__never__`, no denial carried into the reason part and the risk released the issue.
+    163 held $'Rename the option.\n\nNo live case known. This change renames the option __not__ because security checks run.'
+    164 held $'Rename the option.\n\nNo live case known. This change renames the option __never__ because security checks run.'
     # Bug (review proof inputs): a comma near `but because` decided whether it starts a new claim, so a new claim with
     # no comma in it kept the guarded risk denied (123, and 127 with no comma before `but`), and a denial with
     # `, as designed` after it (124) or a comma before `but` (126) named the denied risk. Only a main clause after the
