@@ -115,6 +115,16 @@ t_relskip() {
 9.9.9 was released without the test suite by owner at $(jq -r .skipped.at "$RUN")." ] \
     || fail "the GitHub release's body of release-run skip 9.9.9 --by owner is not the notes with the Released without the test suite section: $(cat "$STUB/body" 2>&1)"
 }
+# #2148 (D2). Bug: release-run skip released the notes on main, though the owner saved an edit of them in the state
+# folder. The edit goes into the release commit as docs/releases/9.9.9.md, over main's, and is the GitHub release's body.
+t_relskipsaved() {
+  local O RUN out t e=$'# 9.9.9\n\n## Fixes\n\n- A fix, as the owner edited it'
+  relskipnotes 9.9.9; mkdir -p "$ST/release" && printf '%s\n' "$e" > "$ST/release/9.9.9.md" || fail "the fixture could not be made"
+  out=$(loop release-run skip 9.9.9 --by owner 2>&1) || fail "release-run skip 9.9.9 --by owner with an edit saved was refused: $out"
+  t=$(git -C "$T/$CASE/origin" rev-parse 'v9.9.9^{commit}') && [ "$(git -C "$T/$CASE/origin" show "$t:docs/releases/9.9.9.md")" = "$e" ] \
+    || fail "release-run skip 9.9.9 did not write the edit saved in the state folder over main's docs/releases/9.9.9.md: $(git -C "$T/$CASE/origin" show "$t:docs/releases/9.9.9.md" 2>&1)"
+  [ "$(head -n 5 "$STUB/body")" = "$e" ] || fail "the GitHub release's body of release-run skip 9.9.9 is not the edit saved: $(cat "$STUB/body" 2>&1)"
+}
 # Bugs (issue 2070): with no notes of the version on main, or with its tag there, release-run skip stops the run under
 # way before release refuses, or tags all the same.
 t_relskipnonotes() {
@@ -122,7 +132,7 @@ t_relskipnonotes() {
   relskipnotes 9.9.8; fakerun '.version = "9.9.9"'
   for v in 9.9.9 1.0.0; do
     out=$(loop release-run skip "$v" --by owner 2>&1); [ $? = 1 ] || { kill "$FAKE" 2>/dev/null; fail "release-run skip $v --by owner was not refused: $out"; }
-    if [ "$v" = 9.9.9 ]; then grep -qF 'refused, nothing stopped, tagged or released: there are no release notes: docs/releases/9.9.9.md is missing or empty' <<<"$out"
+    if [ "$v" = 9.9.9 ]; then grep -qF "refused, nothing stopped, tagged or released: there are no release notes: $ST/release/9.9.9.md is missing or empty, and docs/releases/9.9.9.md is not on origin/main" <<<"$out"
     else grep -qF 'refused, nothing stopped, tagged or released: the tag v1.0.0 already exists' <<<"$out"; fi \
       || { kill "$FAKE" 2>/dev/null; fail "release-run skip $v --by owner does not say why it is refused: $out"; }
     ! fakeended && jq -e '.state == "running" and .version == "9.9.9"' "$RUN" > /dev/null \

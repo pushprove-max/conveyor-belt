@@ -53,7 +53,7 @@
 #   while that map runs (the state its end holds, which it takes once the map ends or is stopped): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
-#   head, releases}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
+#   head, releases, drafts (reldrafts())}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
 #   the ended cards of the latest engine commit a card ran on against those of the one before, null while there are not two. The
 #   first two carry reviews
 #   and track, as below: a blocked card is off the belt, and its track is where the step it stopped in is failed,
@@ -510,6 +510,19 @@ suites() {
 # It is kept in $STATE.release beside its key (main's head, the newest tag's name and object, main's docs/releases/
 # tree) and made again only when the key changed: no git log, rev-list or jq on each snapshot of an unchanged main.
 relhigher() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; } # <X.Y.Z> <X.Y.Z>
+# releasemain()'s JSON with drafts: each X.Y.Z whose release notes are saved in the state folder (<state>/release/
+# <X.Y.Z>.md, not empty: relnotesfile(), lib/relskip.sh, which the snapshot loads), which `release` writes into its
+# release commit. Read on each snapshot, outside the kept JSON (a draft or an edit saved there changes no part of its
+# key), and added in the shell: each name is a plain X.Y.Z, so no jq runs on a snapshot of an unchanged main.
+reldrafts() { # <releasemain()'s JSON object>
+  local f v d='' dir re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  dir=$(relnotesfile 0.0.0) && dir=${dir%/*} || return
+  for f in "$dir"/*.md; do
+    v=${f##*/}; v=${v%.md}
+    [[ $v =~ $re ]] && grep -q '[^[:space:]]' "$f" 2>/dev/null && d+=${d:+,}\"$v\"
+  done
+  printf '%s,"drafts":[%s]}\n' "${1%\}}" "$d"
+}
 releasemain() {
   local h tag='' to='' o k ok='' c base next v w='' t rel=false re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' a b
   h=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo null; return; }
@@ -519,7 +532,7 @@ releasemain() {
   done < <(git tag -l --sort=-version:refname --format='%(refname) %(objectname)' 'v*')
   k="$h $tag $to $(git rev-parse -q --verify "$h:docs/releases" 2>/dev/null)"
   { IFS= read -r ok && IFS= read -r c; } 2>/dev/null < "$STATE.release" || :
-  if [ "$ok" = "$k" ] && [[ $c == \{* ]]; then printf '%s\n' "$c"; return; fi
+  if [ "$ok" = "$k" ] && [[ $c == \{*\} ]]; then reldrafts "$c"; return; fi
   base=${tag#v}; base=${base:-0.0.0}
   while IFS= read -r t; do
     rel=true; t=${t#docs/releases/}; [[ $t == *.md && ${t%.md} =~ $re ]] && w+=${t%.md}$'\n'
@@ -533,7 +546,7 @@ releasemain() {
     '{tag: (if $t == "" then null else $t end), count: $c, commits: [split("\n")[] | select(. != "") | split("\t") | {sha: .[0], subject: (.[1:] | join("\t"))}],
       next: $n, notes: $nt, written: [$w | split("\n")[] | select(. != "")], head: $h, releases: $rel}') || return
   { printf '%s\n%s\n' "$k" "$c" > "$STATE.release.$$" && mv -f "$STATE.release.$$" "$STATE.release"; } 2>/dev/null || rm -f "$STATE.release.$$"
-  printf '%s\n' "$c"
+  reldrafts "$c"
 }
 # The drift watch of the snapshot's copy of the records (bench/drift.sh --json), else null. It reads the worktree lines
 # (the engine commits, in order) and the cards that ended, and a card writes no line that it reads after its end line:

@@ -105,6 +105,23 @@ t_relcache() {
   printf '%s\n%s\n' "$(sed -n 1p "$f")" 'not json' > "$f"
   [ "$(relmain '[.next, .count]')" = '["1.2.0",1]' ] || fail "a kept release that is not JSON was given back: $(relmain '[.next, .count]')"
 }
+# #2148: the Release panel waits for a draft saved in the state folder (relnotesfile(), lib/relskip.sh), which the
+# snapshot's release names in drafts (reldrafts(), lib/snapshot.sh). Bugs it catches: drafts left out, a draft with no
+# text or a file that is no X.Y.Z named, and a draft saved or removed after main's release was kept (an unchanged
+# main gives the kept JSON back, here marked by hand so a remade one shows) not seen until main moved.
+t_reldrafts() {
+  local d f
+  setup '[]'
+  relmain() { relcall releasemain | jq -c "${1:-[.drafts, .marked]}"; }
+  d=$(relcall relnotesfile 1.1.0) && d=${d%/*} && f=$(relcall eval 'printf %s "$STATE.release"') || fail "the fixture could not be made"
+  [ "$(relmain)" = '[[],null]' ] || fail "with no state release folder, drafts is not []: $(relmain)"
+  mkdir -p "$d" && printf '# 1.2.0\n' > "$d/1.2.0.md" && printf '# 1.1.0\n' > "$d/1.1.0.md" && printf ' \n\n' > "$d/1.3.0.md" && printf 'x\n' > "$d/notes.md" \
+    || fail "the fixture could not be made"
+  [ "$(relmain)" = '[["1.1.0","1.2.0"],null]' ] || fail "drafts does not name 1.1.0 and 1.2.0 alone (1.3.0 is blank, notes.md no version): $(relmain)"
+  { sed -n 1p "$f"; sed -n 2p "$f" | jq -c '.marked = true'; } > "$f.new" && mv -f "$f.new" "$f" && printf '# 1.4.0\n' > "$d/1.4.0.md" && rm -f "$d/1.1.0.md" \
+    || fail "the fixture could not be made"
+  [ "$(relmain)" = '[["1.2.0","1.4.0"],true]' ] || fail "on an unchanged main (the kept release), a draft saved or removed since is not seen: $(relmain)"
+}
 # Bug it catches (E6): while a large failed suite's cases ran alone, suites() passed the suite's progress and the record
 # read again as one jq argument each; past Linux's 128 KiB limit of one argument jq did not start, and the Release
 # panel lost the run. Here 2,000 failed cases of 105 bytes are in both, with the release lock held as a running run holds it.

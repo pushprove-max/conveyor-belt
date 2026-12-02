@@ -2172,18 +2172,17 @@ A release's suite runs its test files one by one or in parallel. `release-prep` 
 <serial|parallel>`, or **Release suite mode** on the Rules tab), which is `serial` in a record that sets none. The
 record's `mode` keeps the mode the run used.
 
-When main has no `docs/releases/<version>.md`, `release-prep` writes a notes draft and runs no suite. A draft that
-passes the notes style check goes to main as a card with no GitHub issue, which adds the draft as it is. The run's
-record then has the state `waiting` and names the card in `notes`. The Board's Release panel shows the notes step in
-progress, with the card. Once the card has landed, its commit is on the branch the suite tests and no other card is
-open, `serve` starts the run again with its own mode and machine: `release-run prep <version>`, or `release-run
-<version>` when the release was asked for, which goes on to `release` after the suite passes. A mode not given then
-is the control record's `suiteMode`. A second run of the same version while the card is open starts no second card and writes no new draft.
-When the card is closed before it lands, nothing starts again, and the next run writes a new draft.
-A draft that still breaks the style after its rewrite stops the run as `refused`, with the check's lines as its
-reason, and starts no card. A draft that a test of `docs/releases/<version>.md` fails on is rewritten from the test's
-output, 2 times at most. When the test still fails, the run stops as `refused`, with the test's output as its reason,
-and starts no card.
+When the state folder has no `release/<version>.md` with text and main has no `docs/releases/<version>.md`,
+`release-prep` writes a notes draft to `release/<version>.md` in the state folder. Then it runs the suite on the
+same head. It starts no card and does not wait. A saved file in the state folder is kept: no new draft is written, so
+an edit is not lost. `release <version>` writes the file into its release commit as `docs/releases/<version>.md`,
+beside the `plugin.json` and `marketplace.json` changes. With no notes in the state folder and none on main, `release`
+stops and names the file. A version whose notes are on main already gets no draft, and its release keeps main's
+file unless an edit is saved in the state folder. A draft that breaks the notes style does not stop `release-prep`:
+`release` refuses it, and you edit the file. A draft that a test of `docs/releases/<version>.md` fails on is rewritten
+from the test's output, 2 times at most. When the test still fails, the run stops as `refused`, with the test's
+output as its reason. A run that an older engine left `waiting` on a notes card does not start again:
+`release-run stop` ends it.
 
 Run full test suite, Push landed and `release-prep` keep one record of results for each commit (`suites.jsonl` in the
 state folder): each test file's ok or fail, with the commit, the time and the run that made it. Each of them reads

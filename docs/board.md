@@ -1186,12 +1186,11 @@ Released, Notes missing, Suite not run, Ready to release.
 
 Under the top row are three numbered steps. Each step has a mark: done, failed, in progress or to do.
 
-1. **Release notes**: `docs/releases/<version>.md` on `main`, "written" or "missing: Draft notes writes them". While
-   a card adds the notes draft to `main`, the step is in progress and names the card. A line under it says that the
-   suite runs by itself once the card's commit is on the branch the suite tests and no other card is open, and then the
-   release when the run was started as a release. A push or a merge can hold that commit (step 2 of "To release from
-   the panel"), and a card still open delays the suite. When the card is closed before it lands, the step shows it
-   failed and names the card: click **Draft notes** again.
+1. **Release notes**: the notes draft `<version>.md` in the state folder, "drafted", or
+   `docs/releases/<version>.md` on `main`, "written". With neither, the step says "missing: Draft notes writes it".
+   The release writes the draft into its release commit as `docs/releases/<version>.md`. A run that an older version
+   of Conveyor started can still wait for a card that adds the notes to `main`. Then the step is in progress, names
+   the card and shows **Stop**.
 2. **Full suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
@@ -1219,15 +1218,15 @@ step 2, other reasons under step 3.
 
 The version field has the version to release. This is the newest `docs/releases/<version>.md` on `main` that is higher
 than the newest tag. If there is none, it is the next minor version after the newest tag. When you type another
-version, the card shows the steps and the buttons for that version. When `main` has no notes for the version, a line
-under the field says so.
+version, the card shows the steps and the buttons for that version. When the version has no notes draft in the state
+folder and no notes on `main`, a line under the field says so.
 
-The card has two buttons, in this order. The first writes the notes draft or runs the suite. Its label follows the state: **Draft notes**,
+The card has two buttons, in this order. The first writes the notes draft and runs the suite, or runs the suite. Its label follows the state: **Draft notes**,
 **Run the full test suite**, **Run suite again** or **Run again on the new main**. The second is **Release** with the version (for
 example **Release 1.0.0**). Click a button, then click again.
 
 When the button runs the suite, the second click asks "Run the test files one by one or in parallel?". This applies to
-**Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
+**Draft notes**, **Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
 one of the two choices, or **Cancel**:
 
 - **One by one**: slower, with the least load on the build machine. Conveyor adds `--serial` to the command.
@@ -1238,8 +1237,7 @@ When the chosen machine is the devbox or the ssh box of the rule, the two lines 
 machine, and **In parallel** does not say that the belt is slower.
 
 The choice that matches the rule **Release suite mode** (Rules tab, Limits) is pressed already and says "The rule's
-choice". **Draft notes** asks nothing and sends no mode: it runs no suite itself, so step 2 shows no mode for it. A
-suite that starts with no mode given uses the rule's mode. This includes the suite that runs after the notes card's commit is on the branch the suite tests and no other card is open.
+choice". A suite that starts with no mode given uses the rule's mode.
 
 When the project's rule sends the suite to another machine (a Namespace Devbox or a Linux box over ssh; see
 [Where the suite runs](releases.md#where-the-suite-runs)), the question also asks "On which machine?". The two choices
@@ -1264,15 +1262,14 @@ reason shows as a line, and only **Run suite again** shows.
 To release from the panel:
 
 1. Make sure that the field has the version to release.
-2. If **Release** says "needs release notes docs/releases/<version>.md", click **Draft notes**. Conveyor writes a
-   draft and starts a card that adds it to `main`. When the card's commit is in the commit the suite tests, the suite
-   runs by itself, when no other card is open. With **Push on landing** Off, that is after you press **Push landed** or **Push now**. With
-   **Send landed cards to** Pull request and **Merge PR** Button, that is after you click **Merge the pull request**. If the draft breaks the notes
-   style, the run stops and step 1 shows why: edit the draft, then commit it to `main`.
+2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
+   Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
+   No card starts, and nothing waits. To change the notes, edit that file before you release. The release checks the
+   notes style and refuses a draft that breaks it.
 3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run the full test suite**.
 4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails, **Release**
    says "the suite failed: <count> failures". Fix the failures, then run the suite again.
-5. When the notes are on `main` and the suite passed on the head of `main`, **Release** is enabled. Click it, then
+5. When the version has notes and the suite passed on the head of `main`, **Release** is enabled. Click it, then
    click again. A **Run full test suite** that passed on the head of `main` also counts: step 2 says "The full test
    suite passed on <commit>", and the release uses that pass.
 
@@ -1280,11 +1277,8 @@ To release from the panel:
 says "v<version> is already released".
 
 - **Draft notes**, **Run the full test suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
-  runs `conveyor.sh release-prep <version>` and nothing more. If `main` has no notes for the version, it writes a draft
-  of them. A draft in the notes style goes to `main` as a card with no GitHub issue, and the run waits for it. When the
-  card has landed, its commit is in the commit the suite tests and no other card is open, Conveyor runs `conveyor.sh release-prep <version>`
-  again, with the same mode and machine, and that run runs the suite. A push still owed holds it, and so does an open
-  pull request of Send landed cards to `pr` with Merge PR `button` or `idle`, until it is merged. A draft that breaks the notes style stops the run. Else it runs the suite on the head of `main`: the whole suite, or only some of its files
+  runs `conveyor.sh release-prep <version>` and nothing more. If the version has no notes in the state folder and none
+  on `main`, it writes a draft of them to the state folder. Then it runs the suite on the head of `main`: the whole suite, or only some of its files
   ([Releases](releases.md)). An earlier suite run is a release's, a Run full test
   suite's or a Push landed's. When one of them passed on that same commit, no test runs. Step 2 says which: "Reused
   the green run of <time> on <commit>", "Reran 1 file, reused 2 passed files from <commit>" or "Ran the whole suite".
@@ -1308,12 +1302,13 @@ says "v<version> is already released".
   and the release names you and the failures. The status of the suite stays failed
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
 
-**Stop** shows while a run is in progress, and while a run waits for its notes card or for other open cards. During a
+**Stop** shows while a run is in progress, and while a run waits for other open cards. During a
 run, a second click stops the processes of that run. Conveyor itself continues. During a run on a devbox, the line
 beside it says that Stop stops the run on the devbox and gives the box back.
 
-While a run waits, **Stop** shows in the notes step. After a second click, the run does not start again when the card
-lands. If the run started again before the click arrived, Conveyor stops nothing and the panel shows the reason. The card is not closed and can still land: `conveyor.sh shut` closes it.
+While a run that an older version of Conveyor started waits for its notes card, **Stop** shows in the notes step.
+After a second click, the wait ends. If the run started again before the click arrived, Conveyor stops nothing and the
+panel shows the reason. The card is not closed and can still land: `conveyor.sh shut` closes it.
 
 When a card lands while the suite runs, the status stays Suite running, and the suite step says that `main` moved. The
 two buttons stay disabled until the suite ends. Then the status is Main moved since the suite, and the button is **Run again

@@ -370,7 +370,7 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   ([.suites | arrays | .[] | objects] as $s | ($s | map(select(.ended == null))) as $run
     | if $run != [] then $run[] | suiteline($now)
       else $s | map(select(.ended != null)) | max_by(.ended) | objects | "last " + suiteline($now) end),
-  # A release that waits on its notes card (state waiting, notes.card: relnoteswait(), lib/fulltest.sh) while the loop is
+  # A release that waits on its notes card (state waiting, notes.card: a record an older engine left) while the loop is
   # paused, with that card still queued and not picked 2 minutes after release-prep queued it: an older engine picks
   # no card under a pause, and the release waits on it with no reason shown.
   (select(.control | objects | .mode == "pause") | (.queue.cards | arrays) as $q

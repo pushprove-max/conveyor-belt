@@ -202,8 +202,9 @@ see only that project. It shows:
   failed cases. While a release runs its failed cases again, the line also gives how many of the failed cases are
   done, and what runs now. With no run in progress, it shows how the last run ended.
 - `release: notes card <id> waits for the paused loop` when the belt is paused (`conveyor.sh control pause`) and the
-  release's notes card is still in the queue 2 minutes after `release-prep` added it. An older engine that still runs
-  does not start the notes card while the belt is paused. To let the card start, run `conveyor.sh control resume`.
+  release's notes card is still in the queue 2 minutes after `release-prep` added it. Only an older version of
+  Conveyor adds a notes card: this one keeps the notes draft in the state folder. The paused belt does not start the
+  card. To let the card start, run `conveyor.sh control resume`, or run `conveyor.sh release-run stop` to end the wait.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add

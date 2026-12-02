@@ -13,25 +13,22 @@
 # runs it) selects for those changes; every other file keeps its ok from that run (suitereuse()). It runs the whole
 # suite when there is no such run, or when the commits since change the pack's test settings (test.*) or a file their
 # commands name (.conveyor/test-full.sh, the engine's test runner). `release` takes that status's newest
-# state, success, as the suite's pass on the commit it releases. The suite runs only when that head holds
-# docs/releases/<version>.md in the release notes style (tools/notes-check.sh): `release` releases the commit with the
-# notes. When the head has no notes, release-prep has a model write a draft of them in that style (relnotes()), from
-# the issues landed and the commits since the newest vX.Y.Z tag (with no tag, an overview from the README and docs), to <state>/release/<version>.md (each line
-# checked against the issues and commits it names, reltrace(); a draft the style check refuses is rewritten once, relfix(); one the tests of
-# docs/releases/<version>.md fail is rewritten up to 2 times, reltested()) and prints its path. A draft that passes the style check goes to main as a card (relnotescard()), and the run
-# waits on it: once the card lands, release-prep starts again by itself and runs the suite (a run while the card is under way waits on it again with no new draft, relnoteskept()); a draft that still breaks the style stops the run, for the owner to edit and commit as docs/releases/<version>.md. It tags and releases nothing. With Land as pr and Merge PR release (lib/push.sh), it runs on
+# state, success, as the suite's pass on the commit it releases. The release notes are no part of that head: they are kept in the state folder, <state>/release/<version>.md (relnotesfile(), lib/relskip.sh), and `release` writes them into its release commit.
+# With no notes saved there, release-prep has a model write a draft of them in the release notes style (tools/notes-check.sh; relnotes()), from the issues landed and the commits since the newest vX.Y.Z tag
+# (with no tag, an overview from the README and docs), to that file (each line checked against the issues and commits it names, reltrace(); a draft the style check refuses is rewritten once, relfix(); one the tests of
+# docs/releases/<version>.md fail is rewritten up to 2 times, reltested()), prints its path and runs the suite: no card, no wait. Notes saved there are kept, and no draft is written. A head that holds docs/releases/<version>.md (committed
+# by hand) with none saved gets no draft either, and the suite runs only when those notes keep to the style. It tags and releases nothing. With Land as pr and Merge PR release (lib/push.sh), it runs on
 # the remote's head of the landing branch while that holds a commit the default branch lacks, and `release` checks that
 # head (release-prep's pass is on it) and merges the landing pull request only when every check passed (a refused merge
 # refuses the release), then makes the release commit on top of the merge and tags that commit.
-# Exit 0: passed and posted; 1: the suite failed (failure posted), the head has no notes yet (draft written, nothing
-# run; a notes card started when the draft passes the style check), its notes break the style, or a step could not be done; 2: refused at the ask.
+# Exit 0: passed and posted; 1: the suite failed (failure posted), the draft could not be written (nothing run), the head's notes break the style, or a step could not be done; 2: refused at the ask.
 # release, in the main checkout, refuses (exit 1), changing nothing and naming each reason, unless all of:
 # - the version is higher than the newest vX.Y.Z tag of the remote, and its tag does not exist;
 # - the checkout is on the default branch, at the remote's head of it, with no uncommitted change to a tracked file;
-# - docs/releases/<version>.md is on that commit, is not empty, and passes the notes style check (tools/notes-check.sh);
+# - there are release notes (relnonotes(), lib/relskip.sh): those saved in <state>/release/<version>.md, else (none saved) docs/releases/<version>.md on that commit; not empty, and they pass the notes style check (tools/notes-check.sh);
 # - the privacy check (privacy/check.sh, with the host file's terms file, as gh_write() runs it) finds nothing in the
 #   tracked files, nor in the changes since the newest tag: each commit's message and added lines, so a hit a later
-#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage). With the pack's privacy.mode private, not in the tracked files or commits, which are not published, but still in the release notes.
+#   commit removed is still one (a sign-off or co-author trailer's email that is the commit's own is not: relmessage), nor in notes saved in the state folder. With the pack's privacy.mode private, not in the tracked files or commits, which are not published, but still in the release notes.
 #   With --allow-commit <sha> (any number) --by <who>, the owner's choice: a hit in a named commit already on the
 #   remote's default branch is passed over (printed before the release; the record's allowed is {by, commits}); a
 #   named commit not on it is refused;
@@ -42,14 +39,14 @@
 #   failure. It prints the failed files and cases, and the GitHub release's body is the notes with a "Known test
 #   failures" section that says the release went out over a failed suite by <who> and lists them; the record's anyway
 #   says the same ({by, sha, files, cases}); and the commit tracks both .claude-plugin/plugin.json and marketplace.json (a Claude Code plugin, with an entry for it there) or neither (a project that is not a plugin).
-# Then: a commit (made only when either changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha (not a plugin: it holds only the coverage map, made only when that changes); the annotated tag
+# Then: a commit (made only when one of them changes) sets plugin.json's version and the marketplace entry's ref to v<version>, with no sha, and writes the notes saved in the state folder as docs/releases/<version>.md (not a plugin: only those notes and the coverage map); the annotated tag
 # v<version> is made on it, or on the commit released when nothing changed; a second commit, a plugin's only, sets the entry's sha to that
 # tagged commit, since a commit cannot hold its own id. The branch and the tag are pushed together (--atomic: if the
 # remote's branch moved, neither is, and the commits and the tag are undone here), then the GitHub release is made
 # with the notes file as its body (gh release create). Exit 0: released; 1: refused, or a step could not be done.
 # Each run of either keeps its record in $CARDS/release/run.json, which the snapshot reads (its suites and release):
 # {kind: "release", step (release-prep or release), version, since, ended (null while it runs), state (running, then
-# passed (release-prep), released (release), failed (the suite failed), not started (the suite's machine failed its start, setup or checkout: lib/suitehost.sh), waiting (release-prep's notes card is under way: relnotescard()), refused (any other refusal) or stopped), sha
+# passed (release-prep), released (release), failed (the suite failed), not started (the suite's machine failed its start, setup or checkout: lib/suitehost.sh), waiting (a release-prep an older engine left waiting on its notes card: relother(), lib/fulltest.sh), refused (any other refusal) or stopped), sha
 # (the commit the suite runs or ran on, null before it), mode (the suite's mode, serial or parallel, null before it:
 # release-prep's --serial or --parallel, which the suite's command is told as CONVEYOR_SUITE_MODE; a release keeps the
 # mode of the suite whose result it keeps, as relstart() does, and step 2 of the Board shows it), atOnce (the most test
@@ -67,8 +64,8 @@
 # the processes that carry its mark, `release-run stop` ends), red (a failed release-prep's suite a release may go over: {sha, files, cases}, else null)
 # and anyway (a release made over it: red with by, else null) and allowed (a release that passed over hits in named
 # commits: {by, commits}, else null), minver (the mod's check on its oldest Claude Code, relminver(): {version, state,
-# why}, else null) and by (what started the run when the owner did not: "fixes landed" or "notes landed", else null), notes (a waiting run's notes card: {card, then, mode, machine}, relnotescard())}; a
-# failed or waiting release-prep's record also gets fixes (its fix cards, or its notes card, each {issue, state}: open, landed or closed) and
+# why}, else null) and by (what started the run when the owner did not: "fixes landed", else null), notes (a waiting run's notes card: {card, then, mode, machine}, an older engine's)}; a
+# failed release-prep's record also gets fixes (its fix cards, each {issue, state}: open, landed or closed) and
 # restarted (when release-prep started again on them), relfixes() (lib/fulltest.sh). A release after a passed release-prep of the same
 # version keeps that run's suite (sha, done, failed, cases, alone, moved, reused, since); one after a failed release-prep of
 # it keeps that suite too, its files and timedout, and makes red of it; one after a refused release of it keeps that
@@ -315,7 +312,7 @@ relstart() { # <command name> <version>
   # runs an EXIT trap prints bash's "wait_for: No record of process" to the run's stderr, which the record took as a
   # passed run's reason.
   trap 'relsig 143' TERM; trap 'relsig 130' INT; trap 'relsig 129' HUP
-  unset CONVEYOR_RELEASE_PID CONVEYOR_RELEASE_BY CONVEYOR_RELEASE_THEN # the suite's own commands are no part of this run's record
+  unset CONVEYOR_RELEASE_PID CONVEYOR_RELEASE_BY # the suite's own commands are no part of this run's record
 }
 # A stop's signal: the run's processes reaped, then the exit <code>. A child that took the signal before it reset its
 # traps (relstart()) only exits: the reap is this shell's alone, as the child's would end the run's processes. The
@@ -557,12 +554,10 @@ relsuite() { # <command name> <commit>
   relsaid; if [ "$n" = release-prep ] || [ $rc != 0 ]; then ! relcovon || [ $sp != 0 ] || relrec '.coverage = "running"'; [ -z "${RELERR:-}" ] || relend $((rc != 0)) "$RELERR"; fi; if [ $sp = 0 ]; then relcov "$n" "$wt" "$sha"; elif relcovon; then echo "conveyor: $n: the whole suite failed, so no coverage map is made on ${sha:0:12}; a change runs by its area"; fi; hostfinish "$n"; git worktree remove --force "$wt" 2>/dev/null; [ $rc = 0 ]
 }
 releaseprep() { # <version>
-  local v=$1 cmd sha last d out was wn nx=${CONVEYOR_RELEASE_THEN:-prep} # nx: what follows a pass (relnoteswait()), as relstart() unsets it
+  local v=$1 cmd sha last d out
   packget test.full cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: release-prep: the pack names no full test suite (test.full); nothing run" >&2; return 2; }
   relother release-prep "$v" && rellock release-prep || return $? # relother: before the lock and its hold (a push under way); relstart() checks again
-  was=$(jq -r --arg v "$v" 'select(.step == "release-prep" and (.state | IN("waiting", "stopped")) and .version == $v) | .notes.card // empty' "$RELRUN" 2>/dev/null) wn=$(jq -c --arg v "$v" 'select(.step == "release-prep" and .state == "waiting" and .version == $v) | .notes | objects' "$RELRUN" 2>/dev/null) # the last run's notes card (waiting, or stopped while it waited: relstopwaiting()), and the notes of a run that waits on it (relnoteskept()), before relstart()
-  [ -n "$was" ] || was=$( . "$HERE/lib/testaction.sh" && jq -r --arg v "$v" '[.cards[]? | select(.label == "Release notes" and (.title | startswith("Release notes \($v): ")))] | last | .id // empty' "$TACARDS" 2>/dev/null) # another version's run in between leaves the record naming that run's card: the newest notes card of $v is then its one
   relstart release-prep "$v" || return 1
   # The commit `release` releases is the remote's head of the branch, and the tags are the remote's; with Merge PR release, the head of LANDING (relhead(), lib/push.sh), which relfixes() (lib/fulltest.sh) reads too.
   sha=$(relhead) || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
@@ -570,24 +565,23 @@ releaseprep() { # <version>
     || echo "conveyor: release-prep: the suite runs on $REMOTE/$LANDING (${sha:0:12}), which release merges before it tags"
   last=$(lasttag)
   d=$( . "$HERE/lib/heals.sh" && healsdocsopen ) || d=''; echo "conveyor: release-prep: open entries of the docs list, by area: ${d:-none}" # only counted: the loop (with rules.docsweeps on) or `heals docs` files their docs sweep cards between releases (healssweep(), lib/heals.sh), so main holds still here
-  # `release` releases the remote's head and reads the status of that commit, so the suite runs only on a head that
-  # holds the notes, in the notes style: a status posted on another commit is on one the release does not use.
-  if [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then
+  d=$(relnotesfile "$v") # the notes release writes into its commit: kept when saved; none drafted for a head that holds them (committed by hand), which must keep to the style
+  local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'
+  if [ -n "$(tr -d '[:space:]' 2>/dev/null < "$d")" ]; then echo "conveyor: release-prep: the release notes saved in $d are kept: no draft is written"
+  elif [ -n "$(git show "$sha:docs/releases/$v.md" 2>/dev/null | tr -d '[:space:]')" ]; then
     out=$(git show "$sha:docs/releases/$v.md" | "$HERE/tools/notes-check.sh" - "docs/releases/$v.md") \
       || { echo "conveyor: release-prep: docs/releases/$v.md on ${sha:0:12} breaks the release notes style, so the suite is not run and no status is posted: $(head -n 10 <<<"$out" | paste -sd ';' -)" >&2; return 1; }
-    echo "conveyor: release-prep: ${sha:0:12} holds docs/releases/$v.md"
-    relsuite release-prep "$sha"; return
+    echo "conveyor: release-prep: ${sha:0:12} holds docs/releases/$v.md: no draft is written"
+  else
+    mkdir -p "${d%/*}" && rm -f "$d" "${d%.md}.sources.json" "${d%.md}.raw.md" && out=$(relnotes "$v" "$last" "$sha" "$d") \
+      || { rm -f "$d" "${d%.md}.sources.json"; echo "conveyor: release-prep: the notes draft could not be written: $out; nothing run" >&2; return 1; }
+    [ -z "$last" ] || out+=" The issues and commits each line comes from are in ${d%.md}.sources.json."; echo "conveyor: release-prep: the notes draft, $from, is $d.$out The release of $v writes it into its release commit as docs/releases/$v.md."
   fi
-  ! relnoteskept "$v" "$was" "$nx" "$sha" "$wn" || return 1 # the last run's notes card is under way: it adds the draft it holds
-  d=${STATE%/*}/release/$v.md && mkdir -p "${d%/*}" && rm -f "$d" "${d%.md}.sources.json" "${d%.md}.raw.md" && out=$(relnotes "$v" "$last" "$sha" "$d") \
-    || { rm -f "$d" "${d%.md}.sources.json"; echo "conveyor: release-prep: the notes draft could not be written: $out; nothing run" >&2; return 1; }
-  [ -z "$last" ] || out+=" The issues and commits each line comes from are in ${d%.md}.sources.json."
-  local from="from the issues and commits since $last"; [ -n "$last" ] || from='an overview from the README and docs, as no release is tagged yet'
-  relnotescard "$v" "$d" "$nx" "the notes draft, $from, is $d.$out ${sha:0:12} ($REMOTE/$BRANCH) has no docs/releases/$v.md"
+  relsuite release-prep "$sha"
 }
 RELBY='' RELANY='' RELALLOW=() RELSKIP='' # release [--anyway] [--allow-commit <sha>]... --by <who>: the owner's choices, and who made them (RELSKIP: release-run skip, relskip(), lib/relskip.sh)
 release() { # <version>
-  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt skipat=''
+  local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
   local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
   relother release "$v" && rellock release || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
@@ -622,10 +616,12 @@ release() { # <version>
   if out=$(reltagged "$v"); then why+=("$out")
   elif [ -n "$last" ] && [ "$(printf '%s\n' "${last#v}" "$v" | sort -V | tail -n 1)" != "$v" ]; then why+=("the version $v is not higher than the newest release, $last")
   fi
+  src=$(relnotesfile "$v") # the notes: those saved in the state folder, which the release commit writes as $notes; with none saved, the $notes the commit holds, as it is
   if out=$(relnonotes "$v" "$sha" "${sha:0:12}"); then why+=("$out")
-  elif ! out=$(git show "$sha:$notes" | "$HERE/tools/notes-check.sh" - "$notes"); then
-    why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
-  fi
+  elif { [ -n "$(tr -d '[:space:]' 2>/dev/null < "$src")" ] && nt=$(cat "$src") && saved=$src; } || { src=$notes && nt=$(git show "$sha:$notes"); }; then
+    out=$(printf '%s\n' "$nt" | "$HERE/tools/notes-check.sh" - "$src") || why+=("the release notes break the release notes style: $(head -n 10 <<<"$out" | paste -sd ';' -)")
+  else why+=("the release notes $src could not be read"); fi
+  relloose() { [ -n "$saved" ] && { [ -e "$notes" ] || [ -L "$notes" ]; } && ! git cat-file -e "$sha:$notes" 2>/dev/null; }; ! relloose || why+=("$notes is in the checkout but not in ${sha:0:12}, and release would write the notes saved in $saved over it: move it out of the checkout") # saved notes are written over $notes: one in the checkout and not in the commit (written by hand) would be lost; read again after the suite
   # --allow-commit: a commit named by the owner whose hits the commit check passes over, only when it is already on
   # $REMOTE/$BRANCH, or the LANDING head released (pushed history, which only a rewrite could change). The tracked-files check passes over nothing.
   for a in "${RELALLOW[@]}"; do
@@ -635,8 +631,11 @@ release() { # <version>
   done
   terms=$(termsfile); packget privacy.mode pmode || why+=("the pack's privacy.mode cannot be read, so the privacy check cannot be made") # private: the tracked files and commits are not published, so they are not checked; the notes (the GitHub release's body) still are
   if [ -z "$terms" ] && termsnamed; then why+=("the host file's terms file cannot be read, so the privacy check cannot be made")
-  elif [ "$pmode" = private ]; then nt=$(git show "$sha:$notes" 2>/dev/null) && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1) && why+=("the privacy check finds something in the release notes, $notes, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
-  else out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
+  # The notes, which the GitHub release publishes: with privacy.mode private the one text checked; notes saved in the state folder are no tracked file, so in either mode.
+  elif [ -n "$nt" ] && { [ "$pmode" = private ] || [ -n "$saved" ]; } && ! out=$(printf '%s\n' "$nt" | "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} - 2>&1); then
+    why+=("the privacy check finds something in the release notes, $src, which the GitHub release publishes: $(head -n 5 <<<"$out" | paste -sd ';' -)")
+  fi
+  if [ "$pmode" != private ] && ! { [ -z "$terms" ] && termsnamed; }; then out=$(git ls-files -z | xargs -0 "$HERE/privacy/check.sh" ${terms:+--terms "$terms"} 2>&1) \
       || why+=("the privacy check finds something in the tracked files, or cannot read one: $(head -n 5 <<<"$out" | paste -sd ';' -)")
     if [ -n "$last" ]; then
       while read -r c; do # cut -c2-: the diff's "+" is no part of the line ("+@contextlib" read as an email); grep -a: a binary file's diff holds a NUL, and grep would print "binary file matches" (stderr: the record's reason, relend()), not its lines
@@ -689,8 +688,8 @@ release() { # <version>
     else relsuite release "$sha" || { echo "conveyor: release: refused, nothing tagged or released: the whole suite did not pass on ${sha:0:12}" >&2; return 1; }; fi
   fi
   # The suite takes long: a checkout that moved meanwhile would tag commits no check above read.
-  [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] \
-    || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran, or its status could not be read" >&2; return 1; }
+  [ "$(git rev-parse -q --verify HEAD)" = "$sha" ] && st=$(git status --porcelain --untracked-files=no) && [ -z "$st" ] && ! relloose \
+    || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought
   # to the merge (exit 3: an issue or main not brought in line after it, which the check below finds for main), and
   # the release is made on the merge, which must hold the files checked.
@@ -703,11 +702,13 @@ release() { # <version>
       || { echo "conveyor: release: refused, nothing tagged or released: pull request #$pr is merged, but the checkout is not at a merge holding the files checked on ${sha:0:12}, or its status could not be read" >&2; return 1; }
     ran=$sha sha=$t # ran: the commit the suite passed on, for release.after (relafter())
   fi
-  # A step that fails undoes what was made here: the tag, the commits, and the changes of the plugin's two files (a plugin only) and of the coverage map (relcovput()), nothing else.
-  relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && { [ ${#pm[@]} = 0 ] || git checkout -q "$sha" -- "${pm[@]}"; }; [ -z "$cov" ] || relcovundo "$sha"; }
+  # A step that fails undoes what was made here: the tag, the commits, and the changes of the plugin's two files (a plugin only), of the notes (saved) and of the coverage map (relcovput()), nothing else.
+  relundo() { git tag -d "v$v" > /dev/null 2>&1; git reset -q "$sha" && { [ ${#pm[@]} = 0 ] || git checkout -q "$sha" -- "${pm[@]}"; }; [ -z "$saved" ] || git checkout -q "$sha" -- "$notes" 2>/dev/null || rm -f "$notes"; [ -z "$cov" ] || relcovundo "$sha"; }
   relset() { jq "${@:2}" "$1" > "$1.new" && mv "$1.new" "$1"; } # <file> <jq arguments>
+  # The release commit: the plugin's version and pin, the notes saved in the state folder as $notes (over the commit's, if any; the text checked above, nt, not an edit saved since), and the coverage map; made only when one of them changes.
   { [ ${#pm[@]} = 0 ] || { relset "$P" --arg v "$v" '.version = $v' && relset "$M" --arg n "$name" --arg r "v$v" '(.plugins[] | select(.name == $n) | .source) |= (.ref = $r | del(.sha))'; }; } \
-    && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov" ] || git diff --quiet HEAD -- "${pm[@]}" ${cov:+"$cov"} || git commit -q -m "Release $v" -- "${pm[@]}" ${cov:+"$cov"}; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
+    && { [ -z "$saved" ] || { mkdir -p "${notes%/*}" && printf '%s\n' "$nt" > "$notes" && git add -- "$notes"; }; } \
+    && cov=$(relcovput "$sha" "$terms") && { [ -z "${pm[*]}$cov$saved" ] || git diff --quiet HEAD -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"} || git commit -q -m "Release $v" -- "${pm[@]}" ${saved:+"$notes"} ${cov:+"$cov"}; } && git tag -a "v$v" -m "Release $v" && t=$(git rev-parse HEAD) \
     && { [ ${#pm[@]} = 0 ] || { relset "$M" --arg n "$name" --arg s "$t" '(.plugins[] | select(.name == $n) | .source.sha) = $s' \
     && git commit -q -m "Release $v: the marketplace pins v$v at its commit" -- "$M"; }; } \
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
@@ -751,7 +752,7 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
     # and released again without the owner's second press.
     if [ "${2:-}" = anyway ]; then bash "$HERE/conveyor.sh" release "$1" --anyway --by "$3"
     elif [ -n "$ok" ]; then CONVEYOR_RELEASE_SHA=$ok bash "$HERE/conveyor.sh" release "$1"
-    else CONVEYOR_RELEASE_THEN=$([ "${2:-}" = prep ] || echo release) bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") bash "$HERE/conveyor.sh" release "$1"; fi ) >"$CARDS/release/run.log" 2>&1 < /dev/null 8>&- &
+    else bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") bash "$HERE/conveyor.sh" release "$1"; fi ) >"$CARDS/release/run.log" 2>&1 < /dev/null 8>&- &
   exec {lk}>&- # the run's process holds the lock now
   if [ "${2:-}" = prep ]; then echo "conveyor: release-run: release-prep $1 is running, and nothing is released; its output is in $CARDS/release/run.log"
   elif [ "${2:-}" = anyway ]; then echo "conveyor: release-run: release $1 is running over release-prep's failed suite, by $3; its output is in $CARDS/release/run.log"

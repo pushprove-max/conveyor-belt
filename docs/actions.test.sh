@@ -16,8 +16,11 @@ hits() {
   perl -ne 's/\b(?:This|The) project runs no GitHub Actions\b//g;
     print "$ARGV:$.: $1\n" while /(\bActions\b|\b[Ww]orkflows?\b|\bCI\b|[Ss]corecard)/g; close ARGV if eof' "$@"
 }
-# The text files git lists, but the tests, which name these words to check them.
-mapfile -t F < <(cd "$ROOT" && git ls-files README.md CONTRIBUTING.md docs | grep -vF '.test.' | while IFS= read -r f; do grep -Iq . "$f" && echo "$f"; done)
+# The text files git lists, but the tests, which name these words to check them, and the release notes
+# (docs/releases/*.md): `conveyor.sh release` writes them into its release commit as the owner saved them, with no card
+# that could change them, so a notes word such as "Actions" would fail every later card.
+listed() { grep -vF '.test.' | grep -v '^docs/releases/'; }
+mapfile -t F < <(cd "$ROOT" && git ls-files README.md CONTRIBUTING.md docs | listed | while IFS= read -r f; do grep -Iq . "$f" && echo "$f"; done)
 [ ${#F[@]} -gt 2 ] || fail "the README, the contributing guide and docs/ are not found: ${F[*]}"
 out=$(cd "$ROOT" && hits "${F[@]}") || fail "the pages could not be read: $out"
 [ -z "$out" ] || fail "a page names GitHub Actions, a workflow, CI or Scorecard: $out"
@@ -29,4 +32,7 @@ printf '%s\n' 'Open Actions, then Release.' 'Run the release workflow.' 'A CI ba
 out=$(cd "$T" && hits page.md | tr '\n' '|')
 [ "$out" = 'page.md:1: Actions|page.md:2: workflow|page.md:3: CI|page.md:4: Scorecard|page.md:6: CI|' ] \
   || fail "the check named [$out], not each word, with the allowed sentence alone left out"
+# Bug caught: release notes with a word such as "Actions" failed the check, though no card can change them.
+out=$(printf '%s\n' docs/board.md docs/releases/1.17.0.md docs/releases.md docs/actions.test.sh | listed | tr '\n' '|')
+[ "$out" = 'docs/board.md|docs/releases.md|' ] || fail "the pages read of docs/board.md, docs/releases/1.17.0.md, docs/releases.md and docs/actions.test.sh are [$out], not the two pages alone"
 echo "ok [actions]: no page names GitHub Actions, a workflow, CI or Scorecard"

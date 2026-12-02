@@ -17,8 +17,8 @@
 # its sources alone, so a draft the project's tests fail on started a notes card that could only wait for the owner.
 # First, a model that keeps the word in each rewrite: after the 2nd rewrite the run stops as refused, the test's output
 # (its last 40 lines, not the 45 before them) in its stderr and in the record's reasons, which the Foreman's wake
-# message reads, and no notes card starts. Then a model that rewrites the line: the card starts with a body the test
-# passes, and the run waits on it with no question for the owner.
+# message reads, and no notes card starts. Then a model that rewrites the line: the draft saved in the state folder is
+# one the test passes, and the run goes on to the suite (#2148: no card, no wait), with no question for the owner.
 t_relnotestests() {
   local out cards run s nc='[.cards[] | select(.title | contains("docs/releases/1.1.0.md"))]' bad='- You can hold a card on the Actions tab. [#5]'
   relsetup true nonotes; cards=$ST/testactions/cards.json run=$T/$CASE/cards/release/run.json
@@ -41,15 +41,15 @@ t_relnotestests() {
   [ ! -e "$T/$CASE/cards/release/wt" ] && ! git -C "$R" worktree list | grep -q release/wt || fail "the worktree the tests ran in was left: $(git -C "$R" worktree list)"
 
   relmodels $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n'"$bad" $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card from the Board. [#5]'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep with a rewritten draft its tests pass on did not run the suite and pass: $out"
   [ "$(cat "$STUB/notes-calls" 2>&1)" = 2 ] && grep -qF "The project's tests fail on these release notes" "$STUB/notes-prompt.2" \
     && grep -qF 'docs/releases/1.1.0.md:7:- You can hold a card on the Actions tab.' "$STUB/notes-prompt.2" && grep -qxF -- "$bad" "$STUB/notes-prompt.2" \
     || fail "the rewrite was not given the test's output on the draft and the lines with their sources: $(cat "$STUB"/notes-prompt.* 2>&1)"
-  s=$(jq -r "$nc"' | if length == 1 then .[0].body else "" end' "$cards" | sed -n '/^~~~$/,/^~~~$/p' | sed '1d;$d')
+  s=$(cat "$ST/release/1.1.0.md" 2>&1)
   [ "$s" = $'# 1.1.0\n\nCards can wait.\n\n## Cards\n\n- You can hold a card from the Board.' ] \
-    || fail "the notes card does not add the rewrite: $(cat "$cards" 2>&1); $out"
+    || fail "the draft saved in the state folder is not the rewrite: $s; $out"
   mkdir -p "$T/$CASE/body/docs/releases" && printf '%s\n' "$s" > "$T/$CASE/body/docs/releases/1.1.0.md" \
-    && (cd "$T/$CASE/body" && bash "$R/docs/words.test.sh" > /dev/null) || fail "the docs test fails on the notes card's body: $s"
-  jq -e '.state == "waiting" and (.notes.card | type) == "string"' "$run" > /dev/null && ! grep -q NEEDS-OWNER <<<"$out" && ! grep -q NEEDS-OWNER "$cards" \
-    || fail "the run does not wait on its notes card, or asks the owner: $out; $(cat "$run")"
+    && (cd "$T/$CASE/body" && bash "$R/docs/words.test.sh" > /dev/null) || fail "the docs test fails on the draft saved: $s"
+  jq -e '.state == "passed" and .notes == null' "$run" > /dev/null && ! grep -q NEEDS-OWNER <<<"$out" && ! grep -qs 'Release notes' "$cards" \
+    || fail "the run started a notes card, did not go on to the suite, or asks the owner: $out; $(cat "$run" "$cards" 2>&1)"
 }

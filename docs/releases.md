@@ -38,23 +38,19 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    to the tests that a change of `docs/releases/<version>.md` runs, with the draft at that path. When a test fails,
    the model rewrites the lines from the test's output, Conveyor checks the rewrite against its issues and commits,
    and the tests run again. The model rewrites the draft 2 times at most. When a test still fails, the command stops
-   with the test's output as its reason and starts no card. The head of `main` on GitHub has no notes yet, so no suite runs.
-   A draft in the style goes to `main` as a card with no GitHub issue, which adds it as it is. The card changes a line only
-   where a test fails on it, and keeps the meaning of that line. It does not stop to ask you about wording. The notes card runs
-   while the belt is paused (`conveyor.sh control pause`), and it is the only card that does. When its first build
-   fails, the paused belt tries it again once, as a running belt does. `conveyor.sh control stop`
-   stops it too. The usage guard (`conveyor.sh control guard`), the free disk floor (`tunables.minFreeDiskGb` in the
-   pack) and the lanes (`conveyor.sh control lanes`) still hold it, as they hold every card. When the card has
-   landed, its commit is in the commit that step 4 tests and no other card is open, `release-prep` starts again by itself, as
-   `conveyor.sh serve` sees it, and goes on to step 4. A push still owed holds it. With Land as `pr` and the rule
-   Merge PR set to `button` or `idle`, it waits until the pull request is merged. A draft that still breaks the style
-   stops there.
-3. When the draft breaks the style, read it and change what you need. Commit it as `docs/releases/<version>.md` on
-   `main`, and push it.
-4. You can run `conveyor.sh release-prep <version>` again. It runs the whole test suite (`test.full` in the pack, the
+   with the test's output as its reason, keeps no draft and runs no suite.
+   The draft is in `release/<version>.md` in the state folder (`conveyor/state/` of the main checkout, unless the
+   host file names another). No card adds it to `main`, and the command does not wait for the notes: it goes on to
+   step 4 at once. When the state folder already has notes for the version, the command keeps them and writes no
+   draft. When the head of `main` on GitHub already has `docs/releases/<version>.md`, the command writes no draft
+   either, and it runs no suite when those notes break the style.
+3. Read the draft and change what you need in the same file. When a note at its top lists the lines that break the
+   style, fix them and delete the note. You commit nothing: `conveyor.sh release` writes the file into its release
+   commit as `docs/releases/<version>.md`.
+4. Then the same command runs the whole test suite (`test.full` in the pack, the
    project's settings, `.conveyor/project.json`) on the head of `main` on GitHub, and posts the result on that commit
-   as the commit status `conveyor/release-suite`. It does not run the suite when the notes break the style. Push
-   nothing to `main` after this step and before the next.
+   as the commit status `conveyor/release-suite`. You can run `conveyor.sh release-prep <version>` again: it keeps the
+   notes you saved. Push nothing to `main` after this step and before the next.
 
    Before the suite, when the project is a Claude Code plugin and the commits since the last tag change `hooks/`,
    `types/` or `.claude-plugin/plugin.json`, this step checks the plugin on the oldest Claude Code version that
@@ -184,8 +180,13 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
    It stops, and changes nothing, when one of these is true:
    - the version is not higher than the newest tag, or its tag exists,
    - the checkout is not at the head of `main` on GitHub, or it has changes that are not committed,
-   - there is no notes file, or the notes break a rule of the style that the style check reads,
-   - the privacy check finds something in the tracked files or in a commit since the last tag (for a commit that is
+   - there are no notes: the state folder has no `release/<version>.md` with text (step 2), and the commit has no
+     `docs/releases/<version>.md`. The output names the file in the state folder,
+   - the state folder has notes, and the checkout has a `docs/releases/<version>.md` that the commit does not hold
+     (for example, one you wrote by hand). The release would write over it, so move it out of the checkout. This
+     check runs again after the suite,
+   - the notes break a rule of the style that the style check reads,
+   - the privacy check finds something in the notes in the state folder, in the tracked files or in a commit since the last tag (for a commit that is
      already on GitHub, see [Pushed commits the privacy check finds](#pushed-commits-the-privacy-check-finds)). When
      the pack's `privacy.mode` is `private`, the check does not read the tracked files or the commits, as they are not
      published. It still reads the release notes,
@@ -200,7 +201,10 @@ in chat. The project runs no GitHub Actions: every step runs on the build machin
 
    The output gives the reason.
 6. When all checks pass, the command sets the version in `plugin.json` and the tag in the marketplace entry. It does
-   this only for a plugin. When
+   this only for a plugin. The same commit writes the notes from the state folder as `docs/releases/<version>.md`,
+   over the file on `main` if there is one. It writes the text that the checks read before the suite. An edit that
+   you save in the state folder while the suite runs is not in the release. When the state folder has no notes and `main` has the file, the file
+   stays as it is. When
    step 4 kept a coverage map for this commit, the same commit adds the map. The release adds no map when the privacy
    check finds something in it, or when your checkout has a map at that path that is not committed. It also adds none
    when step 4 kept no map, for example when you stopped the run while the map's command ran. The output then tells
@@ -320,7 +324,6 @@ When **Push landed** finds the commit green, Conveyor does not push it, and the 
 
 When the run ends, the waiting cards land in their usual order. This is true when the release goes out, and also when
 the run fails, when a check stops it, and when you stop it (`conveyor.sh release-run stop`, or **Stop** on the Board).
-When `release-prep` asks for the release notes, the run ends. Thus the commit of the notes in step 3 does not wait.
 
 ## Fix cards of a failed suite
 
@@ -395,10 +398,11 @@ user, as `<who>`.
 ## A release without the test suite
 
 Use this only when the owner says so. Run `conveyor.sh release-run skip <version> --by <who>`, with the name of the
-person who decided. It stops, and changes nothing, when `main` on GitHub has no `docs/releases/<version>.md`, or
-when the tag `v<version>` exists. Then it stops the release run of that version, as `release-run stop <version>`
+person who decided. It stops, and changes nothing, when there are no notes (the state folder has no
+`release/<version>.md` with text, and `main` on GitHub has no `docs/releases/<version>.md`), or when the tag
+`v<version>` exists. Then it stops the release run of that version, as `release-run stop <version>`
 does, and runs `release` with no suite. All the other checks of step 5 apply, and so do the release hold and the
-pause. It tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
+pause. It writes the notes into the release commit as step 6 does, tags `v<version>` and makes the GitHub release. With Land as `pr` and the rule Merge PR set to `release`, it
 also merges the landing pull request, as step 5 does. The Board's Release panel then shows the suite as not run.
 
 It posts no `conveyor/release-suite` status, and the pack's `release.after` command does not run. The GitHub release
@@ -435,29 +439,27 @@ can use `--allow-commit` together with `--anyway`, with one `--by`.
 ## A release from the Board
 
 The Release panel on the Board's Overview tab does steps 4 to 6 ([The Board](board.md#release)). Type the version and
-click a button two times. The card has two buttons. The first writes the notes draft or runs the suite: **Draft notes**, **Run suite**, **Run
+click a button two times. The card has two buttons. The first writes the notes draft and runs the suite, or runs the suite: **Draft notes**, **Run suite**, **Run
 suite again** or **Run again on the new main**. The second is **Release** with the version. It is disabled, and says
-what it waits for, until `main` has the notes and the suite passed on the head of `main`. The first button runs
+what it waits for, until the version has notes and the suite passed on the head of `main`. The notes are the draft
+in the state folder, or a `docs/releases/<version>.md` that is on `main` already. The first button runs
 `conveyor.sh release-run prep <version>`: `release-prep` alone, which releases nothing. For **Release**, the second click is the owner's yes. Conveyor
 runs `conveyor.sh release-run <version>`: `release` alone when the suite of that version passed on the head of `main`
 and `main` did not move after it, else `release-prep`, then `release` when the suite passes. The output of the two
-is in `release/run.log` in the cards folder. When `main` has no notes, the run waits for the card that adds the
-notes draft, then goes on by itself after the push or the merge that puts the card's commit in the commit the suite
-tests, once no other card is open ([Making a release](#making-a-release), step 2). When a step stops, the panel shows each reason, and nothing more runs. `/units` shows the run while it is in
+is in `release/run.log` in the cards folder. When a step stops, the panel shows each reason, and nothing more runs. `/units` shows the run while it is in
 progress ([/units](units.md)). `conveyor.sh release-run stop <version>` stops only a run of that version. If a run of
-another version started after the panel showed it, nothing stops. While the run waits for the notes card, the panel's **Stop** is
-`conveyor.sh release-run stop <since>`, with the time that run started. It ends the wait: nothing starts when the card
-lands, or when the other open cards end. If the run has started again before the stop arrives, nothing is stopped, and
-the panel shows the reason. The card is not closed and can still land: `conveyor.sh shut` closes it. If you start the release again,
-it waits on that card and starts no second one. While a run waits for its notes card, Conveyor refuses a run of
-another version, as that run would end the wait. It also refuses one after the card lands, until the waiting run
-starts again. To release another version first, stop the waiting run. This is also true when its notes card is
-closed. The panel shows **Stop** for the waiting run whatever version you type, and names that run's version.
+another version started after the panel showed it, nothing stops.
+
+An older version of Conveyor added the notes draft to `main` with a card, and its run waited for that card. Nothing
+starts such a run again now. While it waits, Conveyor refuses a run of another version, and the panel shows **Stop**
+for it whatever version you type, with that run's version. **Stop** runs `conveyor.sh release-run stop <since>`, with
+the time that run started, and ends the wait. The card is not closed: `conveyor.sh shut` closes it.
 
 ## Release notes
 
 The release notes are for the people who use Conveyor. Each release has its notes in `docs/releases/<version>.md`,
-and the GitHub release shows them.
+and the GitHub release shows them. Until the release, the notes are a draft in `release/<version>.md` in the state
+folder. The release commit writes that draft as `docs/releases/<version>.md`.
 
 - The first line is the heading `# <version>`. The next line says in one sentence what the release is about.
 - `##` sections have the name of what a user does or sees, for example Cards, The Board, In Claude Code or Setup.

@@ -485,7 +485,8 @@ GitHub and releases:
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless
   set. `release-run [prep] <version>` takes the same choice at the end.
 - `release <version>` makes the release: the tag, the pinned marketplace entry and the GitHub release
-  ([Releases](releases.md)). Only the owner decides a release: the Foreman runs it only after the owner says yes in
+  ([Releases](releases.md)). Its release commit writes the notes draft `release/<version>.md` of the state folder as
+  `docs/releases/<version>.md`. Only the owner decides a release: the Foreman runs it only after the owner says yes in
   chat. `release <version> --anyway --by <who>` releases over the failed suite of `release-prep` on the same commit
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
   `release <version> --allow-commit <sha> [--allow-commit <sha>...] --by <who>` lets the privacy check pass over the
@@ -499,7 +500,7 @@ GitHub and releases:
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
   stops the run only when the run is of that version.
-  `release-run stop <since>` is the **Stop** of a run that waits for its notes card. It ends only the wait of the run
+  `release-run stop <since>` is the **Stop** of a run that an older version of Conveyor left waiting for its notes card. It ends only the wait of the run
   that started at `<since>`. If that run has started again, it stops nothing.
   `release-run atonce` prints the most test files a parallel suite runs at once on the machine it runs on.
   `release-run atonce --machine local` prints that number for a run on this machine.

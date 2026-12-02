@@ -161,7 +161,7 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
 # Also on a split part with no GitHub issue (#2108: kind issue, labelled "Split part of #<n>", with a parent, as
 # splitcards() and growparts() file it), whose first decision follows DECIDEPART, as it has no Findings section: bug, a
 # part blocked on the owner's question could only be given back with no answer. Also on a release notes card (#2146: kind
-# issue, labelled "Release notes", no parent, as relnotescard() of lib/fulltest.sh files it), whose first decision
+# issue, labelled "Release notes", no parent, as release-prep of an older engine filed it), whose first decision
 # follows DECIDENOTES: bug, a notes card blocked on the owner's question was retried with no answer, and blocked again.
 # A card of a GitHub issue is refused.
 # Under the records' lock, as partamend() is, and TACARDS.lock from the read of the entry to its write, so no card
