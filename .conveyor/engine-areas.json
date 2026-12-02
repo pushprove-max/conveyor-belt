@@ -2298,6 +2298,7 @@
 {"area": "helper-agy", "file": "conveyor/tests/helpers/agy.sh"}
 {"area": "helper-agy", "test": "antigravity-opt.test.sh"}
 {"area": "helper-agy", "test": "waitsaid.test.sh"}
+{"area": "helper-agy", "test": "antigravity.test.sh"}
 {"area": "helper-judge", "file": "conveyor/tests/helpers/judge.sh"}
 {"area": "helper-judge", "test": "antigravity.test.sh"}
 {"area": "helper-judge", "test": "antigravity-opt.test.sh"}

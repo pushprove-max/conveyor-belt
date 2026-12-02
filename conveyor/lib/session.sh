@@ -320,7 +320,7 @@ OPENCODEANSWER='[inputs | fromjson? // empty | objects | select(.type == "step_s
       | if $e.type == "text" then .[-1] += [$e.part.text | strings] else . end)
   | map(select(length > 0)) | last // [] | join("\n") | sub("\\s+$"; "") | select(. != "")'
 # A card that `control stop` ended with a session or review running: what that one used so far is written as
-# a line of its step, result stopped (its model the one the live file names, its seconds from its start line), so
+# a line of its step, result stopped (its model the one the live file names, else the one its output names, its seconds from its start line), so
 # it is priced and counted when the card's lines move to the retried file. Called by the loop before the worktree
 # goes; a line that cannot be written is said, and the stop goes on. A Claude build, fix or rebase gets its prompt-cache misses from its transcript (cachemisses(), lib/claudelast.sh), as a session's own line does, with those of the step's tries before the running one (<worktree>.out.tried, session1()) added. A build, fix or rebase whose output holds no usage yet is read from its transcript (transcribed()), on the account its worktree line names (the loop's own ACCT is the default), and one still with no price keeps its output (outkeep()), as a session's line does; a review still with no price keeps its events and err (reviewkeep()), and one stopped before its first event (its first attempt or one that runs again) keeps them when its err holds anything (clean() removes them next). A line with no usage read still names the model, so the Board can price it at that model's median (estimate_rest()). A review that got the security check (its <worktree>.trust, trustreview() in lib/trust.sh) has "trust": true, as its card's review line would.
 stopped() { # <card> <issue>
@@ -358,7 +358,7 @@ stopped() { # <card> <issue>
     *) return 0 ;;
   esac; fi
   [ -n "$f" ] || f=$(jq -cn --argjson s "${s:-0}" --arg m "$m" '{model: $m, sec: $s, unread: "the output of the stopped session could not be read"}')
-  [ -n "$m" ] || f=$(jq -c 'del(.model)' <<<"$f")
+  [ -n "$m" ] || f=$(jq -c 'if (.model | type) == "string" and .model != "" then . else del(.model) end' <<<"$f") # no live file (stopped in session1()'s wait before a stalled step runs again): the model its output names stays
   # Stopped while a review ran again: the failed first attempt (reviewed()) is on the line, its tokens counted. A review still with no price then keeps its events and err, which clean() removes next (reviewkeep(); outkeep() keeps no review's): its reason names them.
   [ "$of" != review ] || { { ! x=$(jq -ce objects "$ft" 2>/dev/null) || f=$(jq -c --argjson f "$x" "$BOTHTRIES" <<<"$f"); }; [ -n "$kn" ] || [ ! -e "$wt.events" ] || ! jq -e '(.usage | type) != "object" or (.unread | type) == "string"' <<<"$f" >/dev/null 2>&1 || kn=$(reviewkeep "$wt" ""); }
   f=$(line "$1" "$2" "$of" stopped "$(jq -c --arg k "$kn" --arg tr "$([ "$of" != review ] || [ ! -e "$wt.trust" ] || echo y)" '. + {reason: ("stopped by control stop while it ran" + $k)} + (if $tr == "y" then {trust: true} else {} end)' <<<"$f")") && locked append "$f" && { outkeep "$1" "$of" "$f" || :; } \

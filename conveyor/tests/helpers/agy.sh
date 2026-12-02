@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of antigravity-opt.test.sh, kept apart so that the case file stays under its size limit.
+# Case helpers of antigravity-opt.test.sh and antigravity.test.sh, kept apart so that the case files stay under their size limit.
 
 # A card stopped by `control stop` in an agy session: the stopped line's model and usage, read from <worktree><file>
-# (the events on stdin) as stopped() (lib/session.sh) reads them, the step <of> and the live file naming gem-1.
-agystopcase() { # <of: build, review or test> <file: .out or .events>
+# (the events on stdin) as stopped() (lib/session.sh) reads them, the step <of> and the live file naming gem-1; with
+# nolive, no live file (watch() removed it, as in session1()'s wait before a stalled step runs again).
+agystopcase() { # <of: build, review or test> <file: .out or .events> [nolive]
   local w=$T/$CASE/cards/c1-7
-  setup '[]'; mkdir -p "$w"; cat > "$w$2"; echo '{"model":"gem-1"}' > "$w.live"
+  setup '[]'; mkdir -p "$w"; cat > "$w$2"; [ "${3:-}" = nolive ] || echo '{"model":"gem-1"}' > "$w.live"
   jq -cn --arg of "$1" '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: $of}' >> "$ST/cards.jsonl"
   fx_in 'stopped c1-7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
-  # shellcheck disable=SC2034 # LINE is read by the t_agystop* cases of antigravity-opt.test.sh
+  # shellcheck disable=SC2034 # LINE is read by the t_agystop* cases of antigravity-opt.test.sh and antigravity.test.sh
   LINE=$(st "select(.step == \"$1\")" | jq -c '[.result, .model, .tokens.claude, .usage, has("unread")]')
 }
 

@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
@@ -477,4 +478,25 @@ t_agyjudgeeffort() {
   fx_in 'unset CONVEYOR_SPLIT_CMD; ans=""; splitcall "$(ctl)" "split it?"; echo "rc=$? $ans"'
   grep -qx -- '--model' "$STUB/agy-args" && ! grep -qx -- '--effort' "$STUB/agy-args" \
     || fail "splitcall with the judge gem-1 on agy, no effort: agy not asked, or given an effort: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
+}
+
+# Bug: a card stopped in session1()'s wait before a stalled agy build runs again had no live file (watch() removed it),
+# so stopped() dropped the model its reader took from the init event that stays in the .out, and the Board could not
+# price the stopped line. The line keeps the init event's model.
+t_agystopstalled() {
+  agystopcase build .out nolive <<'JSON'
+{"event":"init","init":{"model":"gem-3"}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
+JSON
+  [ "$LINE" = '["stopped","gem-3",65,{"input":60,"write":0,"write1h":0,"read":40,"output":5},false]' ] \
+    || fail "an agy build stopped with no live file after a step that ended (init model gem-3; 100 in, 40 of them cache reads, 5 out): its stopped line is not that usage on gem-3: $LINE"
+}
+# Guards the other side of the same line: with no live file and no init event no model is known, and the stopped line
+# names none (never an empty model, which the Board would take as one with no price).
+t_agystopnomodel() {
+  agystopcase build .out nolive <<'JSON'
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}
+JSON
+  [ "$(st 'select(.step == "build")' | jq -c 'has("model")')" = false ] \
+    || fail "an agy build stopped with no live file and no init event: its stopped line names a model: $(st 'select(.step == "build")')"
 }
