@@ -475,11 +475,13 @@ a role on an API route, which has no usage limit (see `roles` in [docs/configura
 every account it can read, on its own machine and on the host, each with its own usage and what it is used for.
 
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
-ran on the same account and model, the last session ended 280 seconds ago or less, and its context was under 120,000
-tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
+ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
+(`opencode run --session <id>`) only when both ran on the same model. For both, the last session must have ended 280
+seconds ago or less, with a context under 120,000 tokens. Otherwise the fix starts a new session. A resumed fix that the CLI cannot find runs once more as a new session
 ([Review and the judge](../docs/cards.md#review-and-the-judge)). When a card lands or stops and Conveyor removes its
 worktree, it also removes the card's session transcripts, the folder `projects/<the worktree path with dashes>` in that
-account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay.
+account's Claude folder (`~/.claude` for the default login). Other folders in `projects/` stay. It also deletes the
+card's OpenCode build, fix and rebase sessions (`opencode session delete <id>`). A session that OpenCode cannot delete stays.
 
 ## OpenCode builder
 
@@ -729,6 +731,9 @@ date.
 | `-m <provider>/<model>#<variant>` (2.x) | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--format json` | `builder()`, `ocrun()` | 2.4.1 | 2026-12-02 |
 | `--agent conveyor-readonly` | `lib/review.sh`: `ocrun()` | 2.4.1 | 2026-12-02: the call, asked to run a shell command, had no shell tool, and read the file with `read` |
+| `--session <id>`, and a run of an id OpenCode does not find that ends with no `text`, `tool_use` or `step_finish` event and no API error | `builder()`; `lib/claudelast.sh`: `fixlost()` | none | not run on a real OpenCode |
+| `opencode session delete <id>` | `lib/claudelast.sh`: `ocpurge()`, for `tidy()` | none | not run on a real OpenCode |
+| `sessionID` on each event | `lib/claudelast.sh`: `OCSESSID`, for `claudelast()`, `resumeid()` and `ocidkeep()` | none | not run on a real OpenCode |
 | `--auto` | `lib/session.sh`: `builder()` | 2.4.1 | 2026-12-02: the call ran a shell command with no prompt |
 | `--standalone`, `--archived` (2.x) | `builder()`, `ocrun()`; `lib/paths.sh`: `ocmajor()` finds them in `opencode run --help` | 2.4.1 | 2026-12-02 |
 | `--pure`, `-m <provider>/<model>` with `--variant` (1.x) | `lib/review.sh`: `ocrun()` | none | not run: no OpenCode 1.x is on the check machine |

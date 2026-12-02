@@ -226,11 +226,12 @@ A retried card gets a new copy. The copy goes when the card ends. With no mockup
 card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
-A Claude build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+A Claude or OpenCode build session that makes no progress, or that the model API refuses, continues once in the same session
+(`claude --resume`, `opencode run --session`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
-brief. A build step resumes once at most. When the
+brief. When OpenCode cannot find the session, the build runs one more time as a new session, and its line also shows
+`resumeLost: true`. A build step resumes once at most. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
@@ -601,8 +602,9 @@ A review after a fix gets the findings that the fix was told to fix and the find
 findings again only with a new, concrete reason.
 
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) while that session is still in the prompt cache. This happens when the last session ended 280 seconds ago or less, ran on the same
-model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
+(`claude --resume`) while that session is still in the prompt cache. An OpenCode fix session continues the card's last
+OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
+CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new

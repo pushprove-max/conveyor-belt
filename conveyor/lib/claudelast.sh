@@ -1,45 +1,102 @@
 # SPDX-License-Identifier: Apache-2.0
-# The card's last Claude session, so that a fix session (a review fix, seat fix, or a test fix, seat testFix) resumes
+# The card's last Claude or OpenCode session, so that a fix session (a review fix, seat fix, or a test fix, seat testFix) resumes
 # it while its prompt cache is warm (session1(), lib/session.sh, which sources this file, as lib/push.sh does for
-# claudepurge()). <worktree>.claudelast is one JSON object: id (the session id its output names, SESSID), end (epoch
-# seconds), ctx (the context of its last answer: input, cache read and cache write tokens),
-# model, account (the account folder it ran on, "" for the default login) and step. It is written when a Claude build,
+# claudepurge() and ocpurge()). <worktree>.claudelast is one JSON object: id (the session id its output names, SESSID
+# for Claude, OCSESSID for OpenCode), agent (claude or opencode), end (epoch seconds), ctx (the context of its last
+# answer: input, cache read and cache write tokens; for OpenCode its last step_finish's),
+# model, account (the account folder it ran on, "" for the default login and for OpenCode) and step. It is written when a Claude or OpenCode build,
 # fix (on either seat) or rebase session ends, and removed when a session on another agent ends, or when the output names no id or no
 # context. It goes with the card's other worktree files (tidy(), lib/push.sh).
 # FIXRESUMEAGE: a fix resumes a session that ended this many seconds ago at most, under the 5 minutes the card's
 # sessions keep their prompt cache (CLAUDE_CODE_PROMPT_CACHE_TTL, card-settings.json), with room for the start.
 # FIXRESUMECTX: and only one whose context is under this many tokens.
 FIXRESUMEAGE=280 FIXRESUMECTX=120000
+# OCIDRE: the form of an OpenCode session id the engine passes to `opencode run --session` and `opencode session
+# delete` (letters, digits, _ and -); OCSESSID: the first such id an OpenCode output's events name (their sessionID).
+OCIDRE='^[0-9A-Za-z_-]+$'
+OCSESSID='first(inputs | fromjson? | objects | .sessionID | strings | select(test("'"$OCIDRE"'")))'
+# OCANSWERED: whether an OpenCode output holds an answer of the model: a text, a tool call or a finished step.
+OCANSWERED='any(inputs | fromjson? | objects; .type | IN("text", "tool_use", "step_finish"))'
 claudelast() { # <worktree> <agent> <model> <account folder> <step>
   local id ctx
-  [ "$2" = claude ] || { rm -f "$1.claudelast"; return 0; }
-  id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
-  ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
-    | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
+  case $2 in
+    claude) id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
+      ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
+        | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add' "$1.out" 2>/dev/null) ;;
+    opencode) id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null)
+      ctx=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "step_finish") | .part.tokens? | objects] | last
+        | select(. != null) | [.input, .cache.read?, .cache.write?] | select(all(type == "number")) | add' "$1.out" 2>/dev/null) ;;
+    *) rm -f "$1.claudelast"; return 0 ;;
+  esac
   [ -n "$id" ] && [[ $ctx =~ ^[0-9]+$ ]] \
-    && jq -cn --arg id "$id" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --arg m "$3" --arg a "$4" --arg st "${5:-build}" \
-      '{id: $id, end: $end, ctx: $ctx, model: $m, account: $a, step: $st}' > "$1.claudelast.new" 2>/dev/null \
+    && jq -cn --arg id "$id" --arg ag "$2" --argjson end "$EPOCHSECONDS" --argjson ctx "$ctx" --arg m "$3" --arg a "$4" --arg st "${5:-build}" \
+      '{id: $id, agent: $ag, end: $end, ctx: $ctx, model: $m, account: $a, step: $st}' > "$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || rm -f "$1.claudelast" "$1.claudelast.new"
 }
-# The session id a fix on <model> and <account folder> resumes: the one <worktree>.claudelast names when that session
-# ran on the same model and account folder, ended FIXRESUMEAGE seconds ago or less, and its context (a number) is under
-# FIXRESUMECTX; else nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is
-# not of letters, digits and dashes).
-fixresume() { # <worktree> <model> <account folder>
-  jq -rs --arg m "$2" --arg a "$3" --argjson now "$EPOCHSECONDS" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
+# The session id a fix on <agent> (claude by default, or opencode), <model> and <account folder> resumes: the one
+# <worktree>.claudelast names when that session ran on the same agent (a record with no agent is a Claude one), model
+# and account folder, ended FIXRESUMEAGE seconds ago or less, and its context (a number) is under FIXRESUMECTX; else
+# nothing, and the fix starts fresh (a missing file, one that is not one JSON object, an id that is not of letters,
+# digits and dashes, or for OpenCode not of OCIDRE's form).
+fixresume() { # <worktree> <model> <account folder> [agent: claude or opencode]
+  jq -rs --arg m "$2" --arg a "$3" --arg ag "${4:-claude}" --arg ore "$OCIDRE" --argjson now "$EPOCHSECONDS" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
     'select(length == 1) | .[0] | objects
-      | select((.id | type) == "string" and (.id | test("^[0-9A-Za-z-]+$")) and .model == $m and .account == $a
+      | select((.agent // "claude") == $ag and ($ag == "claude" or $ag == "opencode")
+        and (.id | type) == "string" and (.id | test(if $ag == "opencode" then $ore else "^[0-9A-Za-z-]+$" end)) and .model == $m and .account == $a
         and (.end | type) == "number" and $now - .end <= $age and (.ctx | type) == "number" and .ctx < $cx) | .id' "$1.claudelast" 2>/dev/null
+}
+# The session id a build cut off (a stall, or an API refusal) resumes, from its output <file>: the one a Claude output
+# names (SESSID) when it holds an answer of the model (an assistant event whose model is not <synthetic>, the name
+# Claude Code gives the note of an API error no model answered), or an OpenCode output names (OCSESSID) when it holds
+# an answer of the model (OCANSWERED: a text, a tool call or a finished step); else nothing, and it fails (a session
+# cut off before its first answer holds no task).
+resumeid() { # <output file> <agent>
+  local id=''
+  case $2 in
+    claude) jq -Rne 'any(inputs | fromjson? | objects; .type == "assistant" and .message.model? != "<synthetic>")' "$1" >/dev/null 2>&1 && id=$(jq -rRn "$SESSID" "$1" 2>/dev/null) ;;
+    opencode) jq -Rne "$OCANSWERED" "$1" >/dev/null 2>&1 && id=$(jq -rRn "$OCSESSID" "$1" 2>/dev/null) ;;
+    *) return 1 ;;
+  esac
+  [ -n "$id" ] && printf '%s\n' "$id"
+}
+# Adds the session id an OpenCode try's output names (OCSESSID) to <worktree>.ocids, one id a line and each once, for
+# ocpurge(). Never fails.
+ocidkeep() { # <worktree>
+  local id
+  id=$(jq -rRn "$OCSESSID" "$1.out" 2>/dev/null) && [ -n "$id" ] || return 0
+  grep -qxF -- "$id" "$1.ocids" 2>/dev/null || printf '%s\n' "$id" >> "$1.ocids" 2>/dev/null || :
+}
+# Deletes the card's OpenCode sessions that <worktree>.ocids names (ocidkeep()), as claudepurge() removes its Claude
+# transcripts, so that they do not pile up on the host: `opencode session delete <id>` for each line of OCIDRE's form
+# (any other is skipped), in the worktree (where the engine runs when it is gone), with no project config, no input
+# and under 30 seconds each; one that fails is left. The id <worktree>.out names is added first: a try the loop
+# stopped (stopped() and clean(), lib/run.sh) ended before session1() could keep it. The file is then removed. Never fails.
+ocpurge() { # <worktree>
+  local id
+  ocidkeep "$1"; [ -s "$1.ocids" ] && command -v opencode >/dev/null && while IFS= read -r id; do
+    [[ $id =~ $OCIDRE ]] || continue
+    ( cd "$1" 2>/dev/null; OPENCODE_DISABLE_PROJECT_CONFIG=1 exec timeout --kill-after=5 30 opencode session delete "$id" </dev/null >/dev/null 2>&1 ) || :
+  done < "$1.ocids"
+  rm -f "$1.ocids"; return 0
 }
 # Whether a fix try that resumed a session (<resumed>: 1) ended with no result event in its output, or with only an
 # error result of no turns (the CLI's answer to an unknown --resume id, with exit 1), the CLI having found no such
-# session: then it runs once more fresh, and lost (session1()'s) is set so the step's line says so.
+# session: then it runs once more fresh, and lost (session1()'s) is set so the step's line says so. On OpenCode
+# (<agent> opencode), the same for a fix or a build try that resumed a session (--session) and holds no answer of the
+# model (OCANSWERED): OpenCode found no such session. Not one whose output names an API error (APIERROR, lib/session.sh:
+# a 429, a 5xx, an overload or a lost connection): the session was found, and apitries() waits and tries it again.
 # Not a try that was ended: one that stalled (it runs again fresh as it is), one a guard failure ended or that has a
 # guard failure on record (<worktree>.guardfail: session1() blocks the card on a guard that failed twice, and a fresh
 # try would start with none), or one that ran into BUILD_TIMEOUT or was killed (<exit> 124 or over: the step fails, its
 # usage recorded, as a fresh fix's does).
-fixlost() { # <worktree> <resumed: 1 or ""> <exit>
+fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default) or opencode]
   [ -n "$2" ] && [ ! -e "$1.stalled" ] && [ ! -s "$1.guardfail" ] && [[ $3 =~ ^[0-9]+$ ]] && [ "$3" -lt 124 ] || return 1
+  if [ "${4:-claude}" = opencode ]; then
+    ! jq -enR "$OCANSWERED" "$1.out" >/dev/null 2>&1 || return 1
+    [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
+    # shellcheck disable=SC2034 # lost is session1()'s, read there
+    lost=1; echo "conveyor: card ${1##*/}: its try resumed an OpenCode session (--session) and gave no answer (OpenCode found no such session): run once more fresh" >&2; return 0
+  fi
   ! jq -enR 'any(inputs | fromjson? | objects; .type == "result" and (.is_error != true or (.num_turns // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
   # shellcheck disable=SC2034 # lost is session1()'s, read there
   lost=1; echo "conveyor: card ${1##*/}: its fix resumed the card's last Claude session and gave no result, or an error of no turns (the CLI found no such session): run once more fresh" >&2

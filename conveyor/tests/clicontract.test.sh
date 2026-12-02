@@ -91,14 +91,14 @@ t_contractopencodenostandalone() {
   [ ! -e "$STUB/sessions" ] || fail "an OpenCode 2.3.0 with no --standalone ran: $(cat "$STUB/sessions")"
 }
 # A build session run alone (session1(): the seat's ready check, builder()'s call of the CLI and the usage reader the
-# seat's CLI takes) on a fresh worktree of the case's main; prints the step's usage, else why not.
-csession() { # <the builder seat's setup>
+# seat's CLI takes) on a fresh worktree of the case's main; prints the step's usage, else why not; then runs <after>.
+csession() { # <the builder seat's setup> [<after>: commands on the worktree $w]
   setup "[$(issue 7 2026-01-01)]"; export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME" "$T/$CASE/cards"
   eval "$1"
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names \
     && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo '{}' > "$w.settings" \
-    && session1 "$w" brief build | jq -c '.usage' ) > "$T/$CASE/out" 2>&1
+    && session1 "$w" brief build | jq -c '.usage' && eval "${2:-}" ) > "$T/$CASE/out" 2>&1
 }
 # Bug: a Claude build session's usage is read from the stream builder() asks for (--output-format stream-json,
 # SESSIONREAD); a builder that asks for another form, or a stub that answers in another, leaves a card's usage unread.
@@ -198,6 +198,15 @@ t_contractusageopencodev2() {
     || fail "the OpenCode v2.4.1 session did not run standalone, or its usage was not read: $(cat "$T/$CASE/out") $(cat "$STUB/sessions" 2>&1)"
   [ "$(cat "$STUB/opencode-config")" = "$w.opencode.json" ] && [ "$(jq -c .plugin "$w.opencode.json")" = "[\"file://$SRC/opencode/v2\"]" ] \
     || fail "the OpenCode v2.4.1 session was not given the config that loads the 2.x guard plugin folder: $(cat "$STUB/opencode-config") $(cat "$w.opencode.json" 2>&1)"
+}
+# Bug: an OpenCode fix resumes the build's session by the sessionID the events of `opencode run --format json` carry
+# (OCSESSID, claudelast()), with `opencode run --session <id>` (builder()), and the card keeps that id for tidy()
+# (<worktree>.ocids); a reader or a builder out of step with the stub leaves every OpenCode fix cold.
+t_contractresumeopencode() {
+  csession 'echo ok > "$STUB/opencode-answer"; tune ".models.allowed.opencode = [\"opencode:p/m\"]"; seatset model opencode:p/m' \
+    'session1 "$w" "the fix brief" fix fix > /dev/null && cat "$w.ocids"' || fail "the build or the fix failed: $(cat "$T/$CASE/out")"
+  [ "$(sed -n 2p "$STUB/sessions")" = 'run --session s1 --model p/m --format json --auto' ] && [ "$(tail -n 1 "$T/$CASE/out")" = s1 ] \
+    || fail "the OpenCode fix did not resume the stub's session s1, or the card did not keep its id: $(cat "$STUB/sessions") / $(cat "$T/$CASE/out")"
 }
 # Bug: openissues() reads the open issues from `gh issue list --json`; a gh stub that answers in another form leaves
 # the pick with no issues.
