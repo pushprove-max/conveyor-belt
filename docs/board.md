@@ -779,7 +779,7 @@ Until you set up the project, the Rules tab opens on its **Onboarding & Setup** 
 A bar at the top of the Rules tab shows one view at a time: **Rules**, **Presets**, **Onboarding & Setup**, **Model
 prices** and **Projects**. Each button shows a count: the rules that differ from the preset in force, the presets, the
 rules to review in the setup (**<n> new** for a project set up before), the models with no price, and the projects. The view you choose stays in the address (`?view=`),
-so a reload or a link opens it again. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
+so a reload or a link opens it again. Another tab removes `?view=` from the address. A link to a rule (`?rule=`) opens the Rules view at the group of that rule, and
 opens the Rules panel if it is closed. **Onboarding & Setup** opens the setup, also when the project has new rules to
 review.
 **Set up later** and **Finish** show the Rules view. **Projects** opens **Projects and Foremen**. On the right of the
@@ -2264,7 +2264,7 @@ comes here and gets no follow-up card, except a finding of a release fix card or
 With no entry, the tab says what the list is for.
 
 - **Title line**: on the right, a pill gives the days an entry stays on the list unseen, "An entry leaves after N
-  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it. Entries of
+  days unseen, a Real bug never". The days are the Rules setting **Self-heals expiry**, and **Rules › Self-heals** opens it, for the project that **Show** shows. Entries of
   kind harm (**Real bug**) do not expire: they stay on the list however long nobody sees them. Under them,
   the time when the Board read the list. When a read fails, the tab keeps the last list and that time. Under it, for
   each project, when the sort of the queued follow-ups last ran and how many findings it moved to the lists, or that it

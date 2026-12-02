@@ -214,7 +214,6 @@
     title.append(aboutEl());
     const pill = h('span', 'sh-pill');
     const link = h('a', 'btn btn-quiet sh-rules', 'Rules › Self-heals');
-    link.href = ctx.panelHref('rules').replace('#', '&view=rules#');  // opened in a new tab, the Rules view too
     link.addEventListener('click', (ev) => {
       ev.preventDefault();
       ctx.params({ view: 'rules' });  // the Rules tab's view that shows the Rules panel (parts/rules-studio.js)
@@ -232,6 +231,11 @@
   // The title line's values: the days, when the list was read (none when not known) and each project's sort line.
   function drawHead(m) {
     const ctx = S.ctx, head = S.parts.head, days = daysSaid(m), side = head.querySelector('.sh-head-side');
+    // Rules › Self-heals opened in a new tab: the Rules view (?view=, parts/rules-studio.js) at the group that holds the
+    // expiry setting (?rule=, rules-rows.js), for the project Show picked (?project= and ?repo=, as setProject writes
+    // them), so it opens that project's rules, not the project choice. Written at each draw: Show may change.
+    const only = ctx.param('project'), pick = only ? `&project=${encodeURIComponent(only)}&repo=${encodeURIComponent(only)}` : '';
+    ctx.setAttr(head.querySelector('.sh-rules'), 'href', ctx.panelHref('rules').replace('#', `&view=rules&rule=healsdays${pick}#`));
     ctx.setText(head.querySelector('.sh-pill'), days ? `An entry leaves after ${days} days unseen, a Real bug never` :`Days an entry stays: ${NOT_READ}`);
     ctx.setText(head.querySelector('[data-about="drop"]'), dropSaid(days));
     const at = S.at === null ? null : new Date(S.at).toISOString().replace(/\.\d{3}Z$/, 'Z'), read = side.querySelector('.sh-read');

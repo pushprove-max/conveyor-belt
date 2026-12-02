@@ -35,8 +35,10 @@
   function address(t, push) {
     try {
       const u = new URL(window.location.href);
-      if (u.searchParams.get('tab') === t) return;
+      // ?view= is the Rules tab's own (parts/rules-studio.js): another tab's address does not keep it.
+      if (u.searchParams.get('tab') === t && (t === 'rules' || !u.searchParams.has('view'))) return;
       u.searchParams.set('tab', t);
+      if (t !== 'rules') u.searchParams.delete('view');
       if (push) window.history.pushState({ tab: t }, '', u.toString()); else window.history.replaceState({ tab: t }, '', u.toString());
     } catch { /* a page opened from a file keeps the tab in this browser only */ }
   }
@@ -356,7 +358,7 @@
   }
   // The filter set from the machine head: one project (the Board and the Rules tab show it too), or every project (null).
   function setProject(repo) {
-    params(repo ? { project: repo, repo } : { project: null });
+    params(repo ? { project: repo, repo } : { project: null, repo: null });  // every project: no ?repo= kept to name one
     refollow();  // a feed lost before the switch reconnects for the project now in view
     askParts();
     redrawAll();
