@@ -3,7 +3,7 @@
 // with a live count, a search of every rule and the preset in force; ?view= and ?rule= pick the view, #grid's
 // data-rules-view names it, and the project choice (All projects) hides the bar. Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
-import { boot, deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cases, iso, T0, pickProject, contrast } from './dashboard-view.helpers.mjs';
+import { boot, deliver, next, settle, full, act, rulesP, panel, clone, cssRule, cssBlock, cssVars, cases, iso, T0, pickProject, contrast, STORE } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const grid = (w) => w.document.getElementById('grid');
@@ -134,6 +134,26 @@ test('Rules views: ?rule=lanes opens a collapsed Rules panel at Belt & lanes', (
   assert.equal(lanes.closest('.rules-set').hidden, false, 'the group of Lanes shows');
 });
 
+// Bug: with every Rules data panel collapsed none had drawn, so no panel's ctx could expand Rules: the rule link picked
+// the Rules view and left it shut. Kept collapsed in the stored layout, as a reload finds it.
+const DATA_FOLDED = { [STORE]: JSON.stringify({ tabs: { rules: { collapsed: ['rules-presets', 'rules', 'rules-prices', 'machine'] } } }) };
+test('Rules views: ?rule=lanes opens Rules when Presets, Rules and Model prices all start collapsed', () => {
+  const w = boot({ query: '?tab=rules&view=presets&rule=lanes', store: DATA_FOLDED });
+  assert.equal(rulesP(w).dataset.collapsed, 'true', 'Rules starts collapsed');
+  deliver(w, studio());
+  assert.equal(view(w), 'rules');
+  assert.equal(rulesP(w).dataset.collapsed, 'false', 'the rule link opens Rules');
+  assert.equal(rulesP(w).querySelector('.rules-row[data-rule="lanes"]').closest('.rules-set').hidden, false, 'the group of Lanes shows');
+});
+
+// Bug: the same layout left Projects and Foremen shut on a ?view=projects reload.
+test('Rules views: ?view=projects opens Projects and Foremen when the Rules data panels all start collapsed', () => {
+  const w = boot({ query: '?tab=rules&view=projects', store: DATA_FOLDED });
+  deliver(w, studio());
+  assert.equal(view(w), 'projects');
+  assert.equal(panel(w, 'machine').dataset.collapsed, 'false', 'the Projects view opens it');
+});
+
 // Bug: ?view=setup on a project set up before, with new rules to review, showed an empty view: the setup opened only
 // from the Setup button.
 test('Rules views: ?view=setup opens the review of new rules, as the Setup button does', () => {
@@ -230,6 +250,20 @@ test('Rules views: Set up later shows the Rules view and focuses its heading', (
   assert.equal(w.document.getElementById('onboard').hidden, true, 'the setup is shut');
   assert.equal(view(w), 'rules');
   assert.equal(w.document.activeElement, rulesP(w).querySelector('.panel-title'), `the focus is on ${w.document.activeElement.id || w.document.activeElement.className}`);
+});
+
+// Bug: with Rules hidden in Customize, Set up later still showed the Rules view, which then showed no panel, so the
+// focus went nowhere: the first view whose panel shows (Presets) must show, its heading focused.
+test('Rules views: Set up later with Rules hidden in Customize shows Presets and focuses its heading', () => {
+  const w = boot({ tab: 'rules', store: { [STORE]: JSON.stringify({ tabs: { rules: { hidden: ['rules'] } } }) } });
+  const d = studio();
+  d.panels.rules.data.control.onboarded = null;
+  deliver(w, d);
+  assert.equal(view(w), 'setup');
+  act(w.document.getElementById('onboard'), 'onboard-later').click();
+  assert.equal(view(w), 'presets');
+  const head = panel(w, 'rules-presets').querySelector('.panel-title');
+  assert.equal(w.document.activeElement, head, `the focus is on ${w.document.activeElement.id || w.document.activeElement.className}`);
 });
 
 // Bug: text in the bar under 4.5:1 on its own ground in either theme: the bar, a count, the picked view, the search's

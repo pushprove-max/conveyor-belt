@@ -6,7 +6,7 @@
 // while the project is not set up and its setup asks a rule, else Rules); #grid's data-rules-view names it, each of the
 // tab's panels not in it has data-view-off, and app.css shows only the view's panel (the setup's box, #onboard, for
 // Setup); the layout packs only the panels shown (app-layout.js). Setup opens the setup, by its button or the address,
-// and the setup shut (Later, Finish) shows Rules. ?rule= at load opens Rules, expanded, where rules-rows.js picks the
+// and the setup shut (Later, Finish) shows Rules (or, with Rules hidden, the first view shown). ?rule= at load opens Rules, expanded, where rules-rows.js picks the
 // rule's group (a link in the page sets ?view= with it: panels/needs.js). The bar is drawn again after each draw of
 // the Rules panels (panels/rules.js draw()), so its counts and preset follow a change made here. While the tab shows
 // the project choice (All projects), the bar hides and every panel shows, the choice with them.
@@ -92,8 +92,8 @@
     }
     if (N.nav) ctx.setHidden(N.nav, !on);
     // Once: a ?rule= left in the address must not hold every later pick. Rules shows, and opens when it is collapsed,
-    // so its draw takes the rule (once a Rules panel drew: its ctx expands it).
-    if (on && N.rule) { ctx.params({ view: 'rules' }); if (at) { N.rule = false; at.ctx.expand('rules'); } }
+    // so its draw takes the rule (the overlay's ctx expands it: a collapsed panel draws no ctx of its own).
+    if (on && N.rule) { N.rule = false; ctx.params({ view: 'rules' }); ctx.expand('rules'); }
     const v = on ? viewNow() : null, panel = v && VIEWS.find(([k]) => k === v)[2];
     ctx.setAttr(grid, 'data-rules-view', v);
     grid.querySelectorAll(':scope > .panel[data-tab="rules"]').forEach((p) => ctx.setAttr(p, 'data-view-off', v && p.id !== `panel-${panel}` ? 'true' : null));
@@ -105,7 +105,7 @@
     if (at) sh.placed(N.nav, () => parts(v), () => {}, at.ctx); else N.nav.replaceChildren(...parts(v));
     if (N.shown !== v && at) at.ctx.relength();  // another view: the tab is laid out with its panels only
     // Projects opens Projects and Foremen when it starts collapsed, once each time the view is picked.
-    if (v === 'projects' && N.shown !== 'projects') { if (!at) return; at.ctx.expand('machine'); }
+    if (v === 'projects' && N.shown !== 'projects') ctx.expand('machine');
     N.shown = v;
   }
   window.DASH_APP.part('rules-studio', function (shared) {
@@ -116,8 +116,13 @@
     }, true);
     document.addEventListener('input', syncFind);
     document.addEventListener('click', syncFind);
-    // The setup shut by Later or Finish (rules-setup.js onbToPanels): the Rules view, whose panel takes the focus.
-    sh.leaveSetup = () => { if (N.ctx && N.shown === 'setup') go('rules'); };
+    // The setup shut by Later or Finish (rules-setup.js onbToPanels): the Rules view, whose panel takes the focus; with
+    // Rules hidden in Customize, the first view whose panel shows (a view of a hidden panel shows none to focus).
+    sh.leaveSetup = () => {
+      if (!N.ctx || N.shown !== 'setup') return;
+      const v = VIEWS.find(([, , id]) => { const p = id && document.getElementById(`panel-${id}`); return p && !p.hidden; });
+      go(v ? v[0] : 'rules');
+    };
     sh.paintViews = paint;  // after each draw of the Rules panels (panels/rules.js draw())
     window.DASH_APP.overlay({ part: 'rules', draw(d, ctx) { N.d = d; N.ctx = ctx; paint(); } });
     return {};
