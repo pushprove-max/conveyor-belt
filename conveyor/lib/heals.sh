@@ -731,28 +731,27 @@ healsexpiry() {
       && { [ ! -s "$f.drop" ] || cat "$f.drop" >> "$HEALSDROPPED"; } && { cmp -s "$f" "$f.new" || mv -f "$f.new" "$f"; }
     rc=$?; rm -f "$f.new" "$f.drop"; exit $rc ) 9>>"$f.lock"
 }
-# Once: each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh)
+# Each open entry of the self-heals list (no batch card holds it) whose why is FUCAP or FULOW (lib/followups.sh)
 # and whose effect is self-heals, as such a parked finding was written before capheals() and followups() wrote it as
 # harm, gets effect harm; no other entry changes. Under the list's lock, as healsadd() takes it; a turn that finds the
 # lock held changes nothing and tries at the next. The mark (HEALSPARKED, lib/paths.sh) is written last, so a failure
-# leaves the fix to run again at the next turn, and the fix then finds none it already marked. It does not run while
+# leaves the fix to run again at the next turn, and the fix then finds none it already marked. Before the mark, it does not run while
 # <old cards> is not 0: the cards the loop adopted from the loop before it (took, run(), lib/run.sh) run the code they
 # started on, which can write a parked finding as self-heals after the fix ran. Nor while the process a card's worktree
 # line names (p_alive()) runs on another commit than the loop's (RAN), whether or not the card has its landed line, as
 # capheals() writes after it: switchcode() (lib/card.sh) never moves a `land-branch` card to the loop's commit; nor while
 # an open card picked in the last hour names no process yet, or the records (read anew, not as the turn kept them, and
-# before the processes) or processes cannot be read. An older mark (not HEALSPARKEDAS) can be early. turnask() (lib/run.sh) calls it at each turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
+# before the processes) or processes cannot be read. After the mark, each turn runs it with none of these waits and says nothing when it finds none: a card on older code (a `land-branch` card whose pick the turn could not yet see) can still write such an entry. An older mark (not HEALSPARKEDAS) is no mark. turnask() (lib/run.sh) calls it at each turn; it says on stderr how many it marked (0 too) as it writes the mark, and when it could not fix the list.
 healsparked() { # <old cards>
-  local f=$SELFHEALS l o p t
+  local f=$SELFHEALS l o p t m
   [[ ${1:-} =~ ^[0-9]+$ ]] || { echo "conveyor: healsparked was given '${1:-}', not a count of adopted cards" >&2; return 2; }
-  [ "$(cat "$HEALSPARKED" 2>/dev/null)" != "$HEALSPARKEDAS" ] && [ "$1" = 0 ] || return 0
-  o=$(stdb ask lines cards) && l=$(ps -A -o pid= | jq -Rn '[inputs | gsub(" "; "") | select(test("^[0-9]+$")) | {(.): 1}] | add // {}') || return 0
+  m=$(cat "$HEALSPARKED" 2>/dev/null); [ "$m" = "$HEALSPARKEDAS" ] || [ "$1" = 0 ] || return 0
+  [ "$m" = "$HEALSPARKEDAS" ] || { o=$(stdb ask lines cards) && l=$(ps -A -o pid= | jq -Rn '[inputs | gsub(" "; "") | select(test("^[0-9]+$")) | {(.): 1}] | add // {}') || return 0
   o=$(jq -rs --arg r "$RAN" --argjson l "$l" '[group_by(.card)[] | (map(select(.step == "worktree" and (.pid | type) == "number"
     and (.started | type) == "string")) | last) as $w | if $w == null then select(all(.step | IN("landed", "closed", "blocked") | not)
     and any(.[]; .step == "picked" and (.time | fromdateiso8601? // 0) > now - 3600)) | "starting" else select(($w.engine // "") != $r and $l[$w.pid | tostring]) | "\($w.pid)\t\($w.started)" end] | .[]' <<<"$o") || return 0
-  while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"
+  while IFS=$'\t' read -r p t; do [ -z "$p" ] || { [ "$p" != starting ] && ! p_alive "$p" "$t"; } || return 0; done <<<"$o"; }
   ( flock -n 9 || exit 0
-    [ "$(cat "$HEALSPARKED" 2>/dev/null)" != "$HEALSPARKEDAS" ] || exit 0
     # FUCAP at any cap ($a, the number, $c): one written under another rule Follow-up depth names that cap (fudepthcap(), lib/paths.sh).
     q='def parked: type == "object" and .batched == null and .effect == "self-heals"
       and (.why == $b or (.why | type == "string" and startswith($a) and endswith($c) and (ltrimstr($a) | rtrimstr($c) | test("^[0-9]+$"))));'
@@ -760,6 +759,7 @@ healsparked() { # <old cards>
     n=0; [ ! -s "$f" ] || n=$(jq -n --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'[inputs | select(parked)] | length' "$f") || exit 1
     [ "$n" = 0 ] || { jq -c --arg a "$1" --arg c "$2" --arg b "$FULOW" "$q"'if parked then .effect = "harm" else . end' "$f" > "$f.new" && mv -f "$f.new" "$f"; } \
       || { rm -f "$f.new"; exit 1; }
+    if [ "$m" = "$HEALSPARKEDAS" ] && [ "$n" = 0 ]; then exit 0; fi
     echo "$HEALSPARKEDAS" > "$HEALSPARKED" || exit 1
     echo "conveyor: marked $n parked findings on the self-heals list as harm" >&2 ) 9>>"$f.lock" \
     || { echo "conveyor: the self-heals list could not be checked for parked findings to mark as harm" >&2; return 1; }

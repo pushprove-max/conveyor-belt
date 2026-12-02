@@ -362,7 +362,7 @@ t_fugroupsort() {
     || fail "healsitems with the grouped follow-up card of $(fumany 2 | jq -Rsc .) and a card with no Kind: line queued did not list the second alone (exit $RC): $(cat "$T/$CASE/run.out") cards: $(cat "$ST/testactions/cards.json" 2>&1)"
 }
 
-# The entries of the one-time fix's cases (healsparked(), lib/heals.sh): fupe <id> <why> <effect> <more json> prints
+# The entries of the parked-findings fix's cases (healsparked(), lib/heals.sh): fupe <id> <why> <effect> <more json> prints
 # one, dated now so the turn's expiry (healsexpire()) leaves it as it is; fuparklist writes the list of six.
 fupe() { jq -cn --arg id "$1" --arg w "$2" --arg e "$3" --arg t "$(date -u +%FT%TZ)" --argjson m "$4" \
   '{id: $id, card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: ("[P2] a.txt:1 " + $id), why: $w, effect: $e, from: "review", time: $t} + $m'; }
@@ -380,10 +380,10 @@ futurn() { # <adopted>
 }
 fumark() { [ -e "$HEALSPARKED" ] && echo yes || echo no; }
 
-# The one-time fix at the loop's turn: each open entry of the self-heals list parked by FUCAP or FULOW with effect
+# The parked-findings fix at the loop's turn: each open entry of the self-heals list parked by FUCAP or FULOW with effect
 # self-heals (h1, h2) becomes harm, and every other entry (h3 a batch card holds, h4 of another kind, h5 of another
-# why, h6 already harm) stays as it was, each field of it. Once the fix ran, a later turn changes nothing, nor a
-# later self-heals entry with that why (h7), and says nothing. Bug it catches: the findings parked before they were
+# why, h6 already harm) stays as it was, each field of it. Once the fix ran, a later turn changes nothing and says
+# nothing, and a later self-heals entry with that why (h7) becomes harm too. Bug it catches: the findings parked before they were
 # written as harm stayed on the list as self-heals, so no Board count or batch card saw them as real bugs. h8 is
 # parked by FUCAP at the cap of 2, as the engine wrote it before the rule Follow-up depth (3 by default) and h9 by an
 # FUCAP with no cap in it. Bug it catches too: h8 stayed self-heals because FUCAP now names the cap 3, or h9 was marked.
@@ -393,9 +393,10 @@ t_fuparkedonce() {
   fx_in 'fuparklist && fupe h8 "$(printf "$FUCAPAT" 2)" self-heals "{}" >> "$SELFHEALS" && fupe h9 "$(printf "$FUCAPAT" "")" self-heals "{}" >> "$SELFHEALS" \
     && cp "$SELFHEALS" "$T/$CASE/before" || exit 1
     futurn ""; futurn ""; fupe h7 "$FUCAP" self-heals "{}" >> "$SELFHEALS"; futurn ""
-    jq -n --slurpfile a "$T/$CASE/before" --slurpfile b "$SELFHEALS" "[\$a[] | if .id | IN(\"h1\", \"h2\", \"h8\") then .effect = \"harm\" else . end] == \$b[:-1] and \$b[-1].id == \"h7\" and \$b[-1].effect == \"self-heals\""
+    jq -n --slurpfile a "$T/$CASE/before" --slurpfile b "$SELFHEALS" "[\$a[] | if .id | IN(\"h1\", \"h2\", \"h8\") then .effect = \"harm\" else . end] == \$b[:-1] and \$b[-1].id == \"h7\" and \$b[-1].effect == \"harm\""
     echo "mark=$(fumark)"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: marked 3 parked findings on the self-heals list as harm
+conveyor: marked 1 parked findings on the self-heals list as harm
 true
 mark=yes" ] || fail "three turns on a self-heals list of FUCAP and FULOW self-heals entries (h1, h2), a batched one (h3), a cleanup one (h4), another why (h5), a harm one (h6), an FUCAP one at the cap of 2 (h8) and one at no cap (h9), with an FUCAP self-heals entry (h7) added before the third, did not mark h1, h2 and h8 alone, once, with every other field and entry as it was (exit $RC): $(cat "$T/$CASE/run.out") list: $(cat "$ST/selfheals.jsonl" 2>&1)"
 }
@@ -544,21 +545,26 @@ after: harm mark=yes" ] || fail "a turn while land-branch $br on old1 was betwee
 }
 
 # The fix at the loop's turn on a list it cannot read, then on no list, then given no count. Bug it catches: a list jq
-# cannot read was marked fixed, so its parked findings never became harm; no list left the fix to run later, on
-# entries written after it, or printed no receipt; and a call with no count of adopted cards ran the fix.
+# cannot read was marked fixed, so its parked findings never became harm; no list printed no receipt; and a call with
+# no count of adopted cards ran the fix. The later entry is the finding's proof: a card on older code (a `land-branch`
+# whose pick the turn could not yet see, or an adopted card, here still running) wrote its parked finding as
+# self-heals after the mark. Bug it catches too: the mark made every later turn skip the fix, so it stayed self-heals.
 t_fuparkednone() {
   setup '[]'
   fx_in 'printf "%s\n" "not json" > "$SELFHEALS"; futurn ""; echo "bad: mark=$(fumark)"
     rm -f "$SELFHEALS"; futurn ""; echo "none: mark=$(fumark)"
-    fupe h1 "$FUCAP" self-heals "{}" > "$SELFHEALS"; futurn ""; echo "later: $(jq -r .effect "$SELFHEALS")"
+    fupe h1 "$FUCAP" self-heals "{}" > "$SELFHEALS"; futurn "[4242]=0123abc"; echo "later: $(jq -r .effect "$SELFHEALS")"
+    futurn ""; echo "again: $(jq -r .effect "$SELFHEALS")"
     healsparked; echo "no count: rc=$?"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "conveyor: the self-heals list could not be checked for parked findings to mark as harm
 bad: mark=no
 conveyor: marked 0 parked findings on the self-heals list as harm
 none: mark=yes
-later: self-heals
+conveyor: marked 1 parked findings on the self-heals list as harm
+later: harm
+again: harm
 conveyor: healsparked was given '', not a count of adopted cards
-no count: rc=2" ] || fail "turns on a list holding the line 'not json', then on no list, then on a list an FUCAP self-heals entry was written to after the fix ran, then healsparked with no count, did not fail with no mark, mark it run with 0, leave the later entry and refuse the call (exit $RC): $(cat "$T/$CASE/run.out")"
+no count: rc=2" ] || fail "turns on a list holding the line 'not json', then on no list, then (with an adopted card) on a list an FUCAP self-heals entry was written to after the fix ran, then again, then healsparked with no count, did not fail with no mark, mark it run with 0, mark the later entry harm once and refuse the call (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # The finding's proof: an older version wrote its mark, an empty file, before a `land-branch` card on that code wrote
@@ -573,5 +579,6 @@ t_fuparkedearly() {
 mark "": harm mark=2
 conveyor: marked 1 parked findings on the self-heals list as harm
 mark "1": harm mark=2
-later: harm,self-heals' ] || fail "turns on a list with an FUCAP self-heals entry and an older mark (empty, then \"1\"), then one after a later such entry, did not mark the entry harm and write the mark 2 each time, then leave the later entry (exit $RC): $(cat "$T/$CASE/run.out")"
+conveyor: marked 1 parked findings on the self-heals list as harm
+later: harm,harm' ] || fail "turns on a list with an FUCAP self-heals entry and an older mark (empty, then \"1\"), then one after a later such entry, did not mark the entry harm and write the mark 2 each time, then mark the later entry harm too (exit $RC): $(cat "$T/$CASE/run.out")"
 }
