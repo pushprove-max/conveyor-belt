@@ -188,11 +188,11 @@ speedretry() {
 # patch: its next card's run goes on from there (card()); so does a list an earlier run of it left. Then its issue is
 # given back as `retry` gives it, with no one asked, so it is picked again from its kept work, or from the start when
 # its worktree was gone too. One whose change could not be kept stays blocked, its worktree where it is, and so does a
-# card of issue 0 (a branch, land-branch: no issue to pick again), unless `machine-restart --now` stopped it (restartnowcards(), lib/machine.sh): it is given back by its card id, as `retry <card>` gives it, and its entry goes once it is open no more (restartnowdrop()). So does one whose split line filed slices (splitcheck(), lib/slices.sh): its issue is held as their umbrella, before its blocked line (a later revive() skips a blocked card), and never given back (`retry` moves the split line that umbrellas() closes it by). Bugs: held after that line, a stop between left it unheld; given back unheld, it was built whole beside its slices; given back held, it stayed open after they landed.
+# card of issue 0 (a branch, land-branch: no issue to pick again), unless `machine-restart --now` stopped it (restartnowcards(), lib/machine.sh): it is given back by its card id, as `retry <card>` gives it, and its entry goes once it is open no more (restartnowdrop()); one a stopped look blocked but did not give back is given back by the next (restartnowback()). So does one whose split line filed slices (splitcheck(), lib/slices.sh): its issue is held as their umbrella, before its blocked line (a later revive() skips a blocked card), and never given back (`retry` moves the split line that umbrellas() closes it by). Bugs: held after that line, a stop between left it unheld; given back unheld, it was built whole beside its slices; given back held, it stayed open after they landed.
 GONE='its process was gone: the machine or the loop stopped'
 . "$HERE/lib/gonewt.sh" || return 1 # gonewt(): the worktree of a card whose process is gone, made ready for block() to keep
 revive() { # <the loop's own cards, one a line>
-  local c n p t step split x hd wt sp st back; back=$(restartnowcards) # the cards of this project that machine-restart --now stopped
+  local c n p t step split x hd wt sp st back; back=$(restartnowcards); restartnowback "$back" # the cards of this project that machine-restart --now stopped; those a stopped look blocked, given back
   while IFS=$'\t' read -r c n p t step split; do
     [ -n "$c" ] && ! grep -qxF "$c" <<<"$1" && ! p_alive "$p" "$t" || continue
     # A card a live `shut` is ending (its mark, shutopen()) is shut's: given back here, the issue the owner shut would
