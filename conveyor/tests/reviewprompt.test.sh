@@ -153,8 +153,9 @@ t_reviewagentslink() {
   ln -sfn "$T/$CASE/outside" "$w/AGENTS.md"
   ! p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; noshell "$w" "the brief" "the instructions") \
     || fail "noshell did not fail on AGENTS.md -> $T/$CASE/outside, a link out of the worktree: $p"
-  ! grep -qF 'host secret' <<<"$p" && grep -qF 'AGENTS.md' <<<"$p" \
-    || fail "noshell on AGENTS.md -> $T/$CASE/outside gave the host file's text, or did not name AGENTS.md: $p"
+  # Bug: a changed refusal (one that only names AGENTS.md) passed here: the whole message, with the link's target, is held.
+  [ "$p" = "the worktree's AGENTS.md could not be read, is a link to $(. "$SRC/lib/portable.sh"; p_realpath "$T/$CASE/outside") out of the worktree, or changed while it was read: it is not given to the review" ] \
+    || fail "noshell on AGENTS.md -> $T/$CASE/outside gave the host file's text, or another refusal than the one that names the link out: $p"
 }
 
 # Bug: noshell() checked where AGENTS.md pointed, then opened the path again to read it, so a link changed to point out
