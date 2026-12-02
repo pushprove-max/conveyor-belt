@@ -507,6 +507,20 @@ t_benefitowner() {
       | if .edits then .edits = [.edits | to_entries[] | .value + {at: "2026-11-0\(.key + 1)T00:00:00Z"}] else . end)')"
   benefitpicked
 }
+# Bugs: the owner's line that takes a whole word out of a collaborator's approval line, or puts one in, beside a word
+# that starts with it, was read as a typo fix of two words written as one, so it gave no yes (#1: `dd, ddrescue` to
+# `ddrescue`, `dd` to `d` and `ddrescue` to `drescue` with doubled letters taken out; #2: the other way; #3: `d,
+# ddrescue` to `ddrescue`, one letter taken out). Each of these is held when the bug is back. A typo fix of two
+# words written as one, where the one word is a fix of either word alone with a letter of the other kept, gives no
+# yes (#4: `cache dd` to `cached`, which a rule that the one word is no fix of either word alone released).
+t_benefitjoined() {
+  setup "$(jq -cn --argjson base "$(issue 0 2026-01-01)" '"Speed up the cache.\n\nNot measured." as $a
+    | [[1, false, "dd, ddrescue", "ddrescue"], [2, false, "ddrescue", "dd, ddrescue"], [3, false, "d, ddrescue", "ddrescue"], [4, true, "cache dd", "cached"]]
+    | map(.[0] as $n | .[1] as $h | (.[2:] | map("\($a)\n\nBenefit approved: \(.) timings measured.")) as [$c, $o]
+      | $base + {number: $n, title: "title \($n)", body: $o, held: $h, author: "c", authorAssociation: "COLLABORATOR",
+        edits: [{by: "c", text: $c, at: "2026-11-01T00:00:00Z"}, {by: "o", text: $o, at: "2026-11-02T00:00:00Z"}]})')"
+  benefitpicked
+}
 benefitpicked() { # Picks the stub's issues as a pick reads them; fails on each issue whose held state is not its `held`.
   fx_in 'openissues "$FIELDS" > "$T/$CASE/asked.json" && upnext "$(cat "$T/$CASE/asked.json")" "" all | jq -c "map([.number, (.rule != null)])"'
   local bad
