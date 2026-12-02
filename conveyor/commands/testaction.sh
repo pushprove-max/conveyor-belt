@@ -2,7 +2,8 @@
 # `conveyor.sh testaction <judge | explain | run> <test file> | testaction stop <id>`: a session of the Tests seat about
 # one test file, a run of one test file, or the stop of one (testaction(), lib/testaction.sh); `conveyor.sh testaction
 # debug <test file> <case> <cli>:<model>:<effort>...`, 1 to 3 root-cause debuggers of one case (tadebug(),
-# lib/testdebug.sh); and `conveyor.sh
+# lib/testdebug.sh); `conveyor.sh testaction suite-plan [--target <min>]`, a session that plans the whole suite
+# (suiteplan(), lib/suiteplan.sh); and `conveyor.sh
 # testissue <test file> <title> <body>`, an issue about one test file filed from the Board's Tests page (testissue(),
 # the same file); `conveyor.sh cardissue <card id>`, the Board's File on GitHub on a landed card with no GitHub issue
 # (cardissue(), the same file); `conveyor.sh cardyes <card id> <line>`, the Board's Approve or Decline of a card with no
@@ -25,6 +26,7 @@
 . "$HERE/lib/flaky.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/testdebug.sh" || exit 1
+. "$HERE/lib/suiteplan.sh" || exit 1
 . "$HERE/lib/testcardact.sh" || exit 1
 . "$HERE/lib/testfiles.sh" || exit 1
 . "$HERE/lib/mutate.sh" || exit 1

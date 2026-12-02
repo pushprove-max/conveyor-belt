@@ -2336,6 +2336,32 @@ Each action keeps two files in `testactions/` of the state folder, which stay af
 limit applies to every action: the pack's `tunables.testActionTimeout`, 900 seconds by default. An action that runs
 past it is ended, and its record says timed out.
 
+`conveyor.sh testaction suite-plan [--target <minutes>]` asks the Tests seat for a plan that makes the whole test
+suite run in the target time (the default of `suiteaudit.py`, below, when you give none). The target is a whole
+number of minutes from 1 to 1440. Any other value is refused (exit 2), and so is a Tests seat that is not set. It
+runs as a judge does: the same tools, copy of main, queue, time limit, text file and `testaction stop`. When it
+starts, `conveyor/tools/suiteaudit.py` writes the facts of the suite to `<id>.facts` in `testactions/`. The session
+gets the facts, the 5 slowest files and the cheapest file of one case. The session names each setting to change on
+a line `TOGGLE: <setting> | <value> | <one-line reason>`, where the setting is one of the speed-ups in the facts.
+It gives each card as a block of lines:
+
+```
+CARD: <title>
+WAVE: <n>
+DEPENDS: <card numbers, comma-separated, or none>
+SAVES: <CPU seconds that one whole-suite run saves>
+<the text of the issue>
+END CARD
+```
+
+The cards are numbered from 1 in the order of their `CARD` lines. A card depends only on cards of an earlier wave.
+When the session ends, its record (`action` suite-plan, `file` null) holds `target`, `accelerators` (the speed-ups
+in the facts, on or off, as they were at its start), `toggles` (`[{setting, value, reason}]`), `cards`
+(`[{n, title, wave, depends, saves, body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read
+goes in `skipped`, with its line in the text and the reason. A block that has no `END CARD`, a bad field or no text
+is not kept as a card. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
+not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null.
+
 `conveyor.sh testaction run <test file>` times one test file now, with no card: is it slow, or was the machine busy?
 It is an engine command, not a session, so it needs no Tests seat. It runs the file alone through the pack's
 `test.fileCommand`, on main as it is at the ask, in a worktree of that commit (removed when the run ends), on one of the
