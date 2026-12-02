@@ -738,9 +738,9 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 # slices. With no open issue that has parts and no split line in the records, none
 # can be closed: no program starts (it runs at each turn that asks GitHub).
 umbrellas() { # <open issues, a json list>
-  local k n s w x m b cs off
+  local k n s w cur x m b cs off
   # The ended list (endedrecs()) first, as older cards: a slice whose lines went to the archive is still done. Then the records now (recs(), not the turn's turncards(): a `retry <umbrella>` while the turn asked GitHub moves a
-  # shut slice's line out; one after this read is as one after the close. Bug: the kept shut line closed the umbrella).
+  # shut slice's line out; one after this read umbrellagate() (lib/partwait.sh) reads again before the close. Bug: the kept shut line closed the umbrella).
   cs=$(endedrecs && echo && recs) || return 0
   [[ $1 == *'"parts"'* || $cs == *'"split"'* ]] || return 0
   # The grown lines of the retried records (olds(), lib/records.sh) too: `retry` moves a blocked part's lines there,
@@ -749,11 +749,11 @@ umbrellas() { # <open issues, a json list>
   x=$(olds | jq -cR 'fromjson? | objects | select(.step == "grown")') || return 0; cs=$x$'\n'$cs
   b=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main ($BRANCH) could not be read; no parent is closed this turn" >&2; return 0; }
   off=$(jq -r 'select(.step == "landed") | .sha | strings' <<<"$cs" | offmain "$b") || return 0
-  while IFS=$'\t' read -r k n s w; do
+  while IFS=$'\t' read -r k n s w cur; do
     if [ "$k" = unlanded ]; then echo "conveyor: #$n is not closed: each of its slices has a landed line, but the landed commit of $s is not on main ($BRANCH), so it is read as not landed" >&2; continue; fi
     if [ "$k" = parts ]; then m="Conveyor: each part of this issue is closed or landed ($s), so this issue is closed too."; elif [ -n "$w" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed. These were shut without landing, so their Done-when items are not built: $w. \`conveyor.sh retry $n\` builds them again."
     else m="Conveyor: the last follow-up of this issue is done ($s), so each of its Done-when items is built."; fi
-    x=$(gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
+    x=$(CUT=$cur GHGATE=$([ -z "$w" ] || echo umbrellagate) gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
       || { echo "conveyor: #$n is $([ "$k" = parts ] && echo "a parent whose parts are all closed or landed" || echo "an umbrella whose follow-ups have all landed, are already done on main or were shut"), and it could not be closed (${x:0:300}); the next turn tries again" >&2; continue; }
     CONVEYOR_RELEASEBY=closed locked control release "$n" >/dev/null 2>&1 || :
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$DEPS$SPLITGROWN$PLAINSHUT"'$open[0] as $open
@@ -774,7 +774,7 @@ umbrellas() { # <open issues, a json list>
       | group_by(.issue)[] | last | splitgrown(.split.cards; $grown; . as $d | ., ($tac[0][]? | select(.id == $d) | .card, (.was // [])[] | strings), ($pk[$d] // [])[]) as $all
       | [$all[] | . as $d | [$d, ($tac[0][]? | select(.id == $d) | .card, (.was // [])[]), ($pk[$d] // [])[]] | {d: $d, ids: ., cur: first(($tac[0][]? | select(.id == $d) | .card | strings), $d)}] as $ids
       | .split.cards as $lst | [$ids[] | select(any(.ids[]; IN($lc[])) | not)] as $not | [$not[] | select((.d | IN($lst[])) and (.cur | IN($psh[])))] as $cut | ($not - $cut) as $not # $cut: a slice the split line lists whose current card (.cur: the card of its entry, which land-branch can make a new one) was plainly shut (PLAINSHUT): not waited for
-      | if $not == [] then "split\t\(.issue)\t\($all | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))" end)"
+      | if $not == [] then "split\t\(.issue)\t\($all | join(", "))\(if $cut == [] then "" else "\t\($cut | map(.d) | join(", "))\t\($cut | map(.cur) | join(" "))" end)"
         elif all($not[]; any(.ids[]; IN($lc0[]))) then "unlanded\t\(.issue)\t\($not | map(.d) | join(", "))" else empty end)' \
     --slurpfile tac <([ ! -s "${TACARDS:-}" ] || jq -c '.cards | arrays' "$TACARDS" 2>/dev/null) <<<"$cs" 2>/dev/null)
 }

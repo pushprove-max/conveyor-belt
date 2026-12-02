@@ -3,9 +3,10 @@
 # Sourced, never run: by lib/testlist.sh. It reads $STATE (lib/paths.sh), $HERE (conveyor.sh) and $TESTCACHE
 # (lib/testcache.sh).
 
-# $TESTLINES, `<test file>\t<source>\t<blob>\t<lines>\t<gaps>`: of a test file kept in $TESTCACHE, the lines it ran of
-# a source in that pass, as its log names them (`TESTRUN lines`: the lines with code that ran, and the lines whose
-# end ran, as ranges, `3-7,12`, `-` for none; the blob is the source's content in that run). cachekeep() writes them
+# $TESTLINES, `<test file>\t<source>\t<blob>\t<lines>\t<gaps>[\t<tree>]`: of a test file kept in $TESTCACHE, the lines
+# it ran of a source in that pass, as its log names them (`TESTRUN lines`: the lines with code that ran, and the lines
+# whose end ran, as ranges, `3-7,12`, `-` for none; the blob is the source's content in that run; the tree is the
+# worktree's index in that run, none when it could not be read). cachekeep() writes them
 # with the pass, in place of the file's earlier ones, and cachereaders() lists the file for a change to that source
 # only when the change touches one of those lines (lineshit()). Bug: every page test of the Board reads every script
 # of the page, so a change to one function of one script listed each of them (96 test files for card 1798, of which
@@ -15,14 +16,16 @@ TESTLINES=${STATE%/*}/testlines.tsv
 # cachekeep()'s part for $TESTLINES, under its lock: of each file kept now (<passes>: `<file>\t<input>...` lines), the
 # lines are those its log names in this pass (`TESTRUN lines`, in <log>...), none when its log names none. The kept
 # files go to awk as a file: the passes of one step, with their inputs, are longer than one argument, or one variable
-# of a program's environment, can be.
-lineskeep() { # <passes> <log>...
-  local add=$1 ln
-  shift
-  ln=$(cat "$@" 2>/dev/null | awk -F'\t' 'function bad(p) { return p == "" || p ~ /^\// || p ~ /(^|\/)\.\.(\/|$)/ }
+# of a program's environment, can be. Each line ends with <tree>, the tree of the run, when it is given: lineshit()
+# reads a line on a retest only when the test file and its inputs are the same there as in the tree the card last
+# tested.
+lineskeep() { # <passes> <tree> <log>...
+  local add=$1 tr=$2 ln
+  shift 2
+  ln=$(cat "$@" 2>/dev/null | awk -F'\t' -v tr="$tr" 'function bad(p) { return p == "" || p ~ /^\// || p ~ /(^|\/)\.\.(\/|$)/ }
     NR == FNR { keep[$1] = 1; next }
     $1 == "TESTRUN lines" && NF == 6 && ($2 in keep) && !bad($3) && $4 ~ /^[0-9a-f]+$/ && $5 ~ /^[0-9,-]+$/ && $6 ~ /^[0-9,-]+$/ && !seen[$2, $3]++ {
-      print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }' <(cut -f1 <<<"$add") -)
+      print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 (tr == "" ? "" : "\t" tr) }' <(cut -f1 <<<"$add") -)
   [ -z "$ln" ] && [ ! -s "$TESTLINES" ] || { { [ ! -f "$TESTLINES" ] || awk -F'\t' 'NR == FNR { keep[$1] = 1; next } !($1 in keep)' <(cut -f1 <<<"$add") "$TESTLINES"
       [ -z "$ln" ] || printf '%s\n' "$ln"; } > "$TESTLINES.new" && mv -f "$TESTLINES.new" "$TESTLINES" || rm -f "$TESTLINES.new"; }
 }
@@ -37,7 +40,7 @@ lineskeep() { # <passes> <log>...
 # engine case file: the runner sources every case file to find its cases (conveyor.test.sh: `. tests/*.test.sh`), so
 # the trace of each one names every other one, and its folder, as read, and a change to one case file picked every
 # engine case file with a traced pass (34 for a 6-line change to review.test.sh, 2026-11-27). No test file (a path
-# that ends .test.sh, .test.mjs or .test.py) that changes brings another test file as its reader either: a change to
+# named <name>.test.<any type>: .test.sh, .test.tsx) that changes brings another test file as its reader either: a change to
 # conveyor/e2e.test.sh picked 16 test files whose traces named it, one of them a case file that failed on main. Only
 # the test map and the test links (.conveyor/test-changed.sh) give a card the tests of a test file. A case file's own read of
 # another (testcountrunner.test.sh's check of function names) cannot be told from the runner's, so it brings no
@@ -64,13 +67,13 @@ cachereaders() { # <changes> [<worktree>] [<tree>]
   # and lineshit() says whether the change touches one of them.
   out=$(C=$1 awk -F'\t' -v LR="$lr" -v W="$(cachewhole "${2:-${MAIN:-.}}")" 'function eng(p) { return p ~ /^conveyor\/tests\/[^\/]+\.test\.sh$/ }
     function src(p) { return eng(p) || p ~ /^conveyor\/lib\/[^\/]+\.sh$/ }
-    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.(sh|mjs|py)$/ }
+    function tst(p) { return p ~ /(^|\/)[^\/]+\.test\.[^\/]+$/ }
     function mark(p, e, t) { ch[p] = 1; if (t) return; ct[p] = 1; if (!e) cx[p] = 1 }
     function hit(p, e, t, f) { return e ? (p in cx) : t ? ((p in ct) || (p == f && (p in ch))) : (p in ch) }
     BEGIN { n = split(ENVIRON["C"], l, "\n")
       for (i = 1; i <= n; i++) { if (split(l[i], x, "\t") < 2) continue; e = src(x[2]); mark(x[2], e, tst(x[2])); if (x[1] ~ /^M/) ed[x[2]] = 1; if (x[1] !~ /^[AD]/) continue
         q = x[2]; if (sub(/[^\/]+$/, "", q) && q == "") q = "./"; mark(q, e, 0) } }
-    LR != "" && FILENAME == LR { rec[$1, $2] = $3 "\t" $4 "\t" $5; next }
+    LR != "" && FILENAME == LR { rec[$1, $2] = $3 "\t" $4 "\t" $5 (NF > 5 ? "\t" $6 : ""); next }
     { last[$3] = $0 }
     END { for (f in last) { k = split(last[f], a, "\t"); if (k - 3 > W + 0) continue; e = eng(f); t = tst(f); sure = 0; q = ""
         for (i = 4; i <= k && !sure; i++) {
@@ -81,24 +84,38 @@ cachereaders() { # <changes> [<worktree>] [<tree>]
   m=$(grep $'^?\t' <<<"$out" | cut -f2-)
   { grep -v $'^?\t' <<<"$out"; [ -z "$m" ] || lineshit "$2" "$m" "${3:-}"; } | awk NF | LC_ALL=C sort -u
 }
-# Of <rows> (`<test file>\t<source>\t<blob>\t<lines>\t<gaps>`, $TESTLINES's), the test files whose lines the staged
-# change in <worktree> touches (jq/ranlines.jq, which a project's own selector of the changed tests can read too):
-# each source is compared, as the change has it, with the blob the test ran. A blob that is gone, or a rule that
+# Of <rows> (`<test file>\t<source>\t<blob>\t<lines>\t<gaps>[\t<tree>]`, $TESTLINES's), the test files whose lines the
+# staged change in <worktree> touches (jq/ranlines.jq, which a project's own selector of the changed tests can read
+# too): each source is compared, as the change has it, with the blob the test ran. A blob that is gone, or a rule that
 # cannot be read, counts as touched: the file is listed, as with no lines on record. Given <tree> (the tree a card's
 # own pass ran on, rerunsince()), a row whose blob is not the source in <tree> counts as touched too: the row is of a
 # run on another tree (another card's, as $TESTLINES keeps one row a test file and source), not of the pass it would
 # keep. Bug: a card's fix that put a file back as another card's passing run had it kept the card's own pass, which
-# ran another version of the file.
+# ran another version of the file. So does each row of a test file whose row has no tree, or a tree that differs from
+# <tree> in the test file or an input of its last pass in $TESTCACHE (or that cannot be read, or with no pass there):
+# another card's version of the test file, or of a helper it reads, can run other lines of the same blob. Bug: a card
+# whose test file ran no line of a source kept the row of that source's blob, and another card's edit of that line,
+# which its own test file ran, kept its pass.
 lineshit() { # <worktree> <rows> [<tree>]
-  local p b d=''
+  local p b d='' t r rows=$2 off='' ip=()
+  if [ -n "${3:-}" ]; then
+    while IFS=$'\t' read -r t r; do
+      [ "$r" != "$3" ] || continue
+      [[ $r =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] \
+        && mapfile -t ip < <(awk -F'\t' -v f="$t" '$3 == f { l = $0 } END { n = split(l, a, "\t"); for (i = 3; i <= n; i++) print a[i] }' "$TESTCACHE" 2>/dev/null) \
+        && [ ${#ip[@]} -gt 0 ] && git -C "$1" --literal-pathspecs diff --quiet "$r" "$3" -- "${ip[@]}" 2>/dev/null || off+=$t$'\n'
+    done < <(cut -f1,6 <<<"$2" | LC_ALL=C sort -u)
+    [ -z "$off" ] || { printf '%s' "$off"; rows=$(O=$off awk -F'\t' 'BEGIN { n = split(ENVIRON["O"], x, "\n"); for (i = 1; i <= n; i++) o[x[i]] = 1 } !($1 in o)' <<<"$2"); }
+  fi
+  [ -n "$rows" ] || return 0
   while IFS=$'\t' read -r p b; do
     d+="K"$'\t'"$p"$'\t'"$b"$'\n'
     if [ -n "${3:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$3:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
     elif git -C "$1" cat-file -e "$b" 2>/dev/null; then
       d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
     else d+='!'$'\n'; fi
-  done < <(cut -f2,3 <<<"$2" | LC_ALL=C sort -u)
-  jq -Rrn --rawfile d <(printf '%s' "$d") -f "$CODE/jq/ranlines.jq" <<<"$2" 2>/dev/null || cut -f1 <<<"$2"
+  done < <(cut -f2,3 <<<"$rows" | LC_ALL=C sort -u)
+  jq -Rrn --rawfile d <(printf '%s' "$d") -f "$CODE/jq/ranlines.jq" <<<"$rows" 2>/dev/null || cut -f1 <<<"$rows"
 }
 # Of the files named on stdin (one a line) that differ between <tree a> and <tree b> in <worktree>, those whose change
 # is of comments or whitespace alone (#2140), one a line: a .sh, .js, .mjs or .py file on both trees, not the same on

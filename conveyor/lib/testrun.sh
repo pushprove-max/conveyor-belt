@@ -329,7 +329,7 @@ tests() { # <worktree> [the pack's field of the command: test.fileCommand] [alon
     p=$(git -C "$1" diff --cached --binary --no-renames HEAD 2>/dev/null | git hash-object --stdin)
     b=$(git -C "$1" rev-parse -q --verify HEAD 2>/dev/null); for x in 1 2 3; do t=$(git -C "$1" write-tree 2>/dev/null) && break; [ $x = 3 ] || sleep 0.5; done # sleep: a tree that could not be read (write-tree failed under load, #788) is read again, twice at most; with none no list is kept (rerunlist())
   fi
-  if [ "${3:-}" != alone ]; then testkeep "$@"; fi
+  if [ "${3:-}" != alone ]; then testkeep "$@"; fi; [ "${3:-}" != pretest ] || keptfailsoff "$1" # no kept failure runs in place of its own cases (cardlist.sh)
   # A card's list holds no suite runner, wherever it got it (#382): testlist.sh runnersoff() takes each off its list, and the
   # run's output names it (RUNOFF, with those listcmd() took off). The release's runs (test.full, test.main) keep theirs.
   # A run alone left with no `fail` line has no file to run: it runs nothing, and fails.

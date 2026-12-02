@@ -15,7 +15,8 @@ files.
 
 Modules (MODULES): state, the state database (pylib/state.py: see its usage); control, the control record's core
 actions (pylib/control/: see its usage), which reads no stdin; views, the views of the card records
-(pylib/views.py: see its usage; stdb_rpc -m views). A module is added with one call of
+(pylib/views.py: see its usage; stdb_rpc -m views); claim, the merge at a card's landing claim
+(pylib/claim/settle.py: see its usage), which reads no stdin either: its folder is the cards folder. A module is added with one call of
 register(<name>, <run>, <reads>, <setup>): run(folder, args) gives the call's exit code, reads(args) tells whether the
 call sends stdin, and setup() runs once before the daemon listens. A module reads the call's stdin with stdin().
 """
@@ -238,6 +239,15 @@ def viewsrun(folder, args):
 
 # Each view reads the card lines on its stdin.
 register("views", viewsrun, lambda args: True)
+
+
+def claimrun(folder, args):
+    """The exit of the claim module's merge commands (pylib/claim/settle.py) on args: each path is checked with mine()."""
+    from .claim import settle
+    return settle.main([folder, *args], mine)
+
+
+register("claim", claimrun)
 
 
 if __name__ == "__main__":

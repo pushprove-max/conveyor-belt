@@ -26,9 +26,13 @@ claims() { # <c8's change>
 }
 
 # The engine's functions the cases call, from lib/claim.sh: together(), fits(), merge3(), cardpatch(), tested() with
-# the readyput() it writes through, testedhere(), docsonly() and inconflicts(), run in this shell.
-claimfns() { eval "$(sed -n '/^together() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^docsonly() {/,/^}/p
-  /^inconflicts() {/,/^}/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p' "$SRC/lib/claim.sh")"; }
+# the readyput() it writes through, testedhere(), docsonly() and inconflicts(), run in this shell. inconflicts() runs
+# pylib/claim/settle.py through claimpy(), with PYMOD (lib/records.sh) and CODE, the engine folder (lib/paths.sh).
+claimfns() {
+  # shellcheck disable=SC2034 # CODE: the folder claimpy() runs pylib.claim from
+  CODE=$SRC
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh"; sed -n '/^together() {/,/^}/p; /^fits() {/,/^}/p; /^merge3() {/,/^}/p; /^docsonly() {/,/^}/p
+  /^claimpy() {/,/^}/p; /^inconflicts() {/p; /^cardpatch() {/p; /^tested() {/,/} # <worktree>$/p; /^readyput() {/,/^}/p; /^testedhere() {/p' "$SRC/lib/claim.sh")"; }
 
 # A main of its own, $r on branch main, its a.txt nine lines (as nine() makes it), with the cards' worktrees under
 # $CARDS: none of the case's setup is needed by the functions above.
@@ -191,9 +195,9 @@ t_mergereadmewait() {
 # (a stub here, its answer <answer>) merges the conflict before any fitting session. Sets w (the worktree), onto (main's
 # commit), mt (the merge with its markers) and rc (fastfit's exit).
 fastcase() { # <answer>, as the judge writes it
-  # PYMOD: how fastfit() runs pylib.fastfit (lib/records.sh, which the engine loads first).
-  eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh"; sed -n '/^inconflicts() {/,/^}/p; /^FASTFIT_ASK=/p; /^fastfit() {/,/^}/p' "$SRC/lib/claim.sh")"
-  # shellcheck disable=SC2034 # CODE: the folder fastfit() runs pylib.fastfit from (lib/paths.sh)
+  # PYMOD: how claimpy() runs pylib.claim, which calls pylib.fastfit (lib/records.sh, which the engine loads first).
+  eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh"; sed -n '/^claimpy() {/,/^}/p; /^FASTFIT_ASK=/p; /^fastfit() {/,/^}/p' "$SRC/lib/claim.sh")"
+  # shellcheck disable=SC2034 # CODE: the folder claimpy() runs pylib.claim from (lib/paths.sh)
   HERE=$SRC CODE=$SRC; FASTANSWER=$1; w=$T/$CASE/w
   judgeon() { [ -z "${FASTOFF:-}" ]; }
   judgecall() { : > "$T/$CASE/called"; printf '%s\n' "$3" > "$T/$CASE/asked"; printf '%s\n' "$FASTANSWER" > "$1.judge"; }

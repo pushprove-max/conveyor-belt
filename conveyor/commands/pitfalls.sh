@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh pitfalls`: the classes of accepted review findings that repeat across cards, each with a proposed line
 # for the card rules (pitfalls(), lib/pitfalls.sh). Writes no file. Sourced by conveyor.sh.
+. "$HERE/lib/slots.sh" || exit 1 # slot_keepwords(), which ocrun() and agyro() call for an OpenCode or agy judge
 . "$HERE/lib/prompts.sh" || exit 1
 . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" || exit 1

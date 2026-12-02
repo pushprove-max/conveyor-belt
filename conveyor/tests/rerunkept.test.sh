@@ -253,7 +253,7 @@ t_rerunkeptlines() {
     && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,w,x,u,q}.test.sh >> "$w.rerun" \
     && printf '%s\n' one two three four FIVE six > "$w/s.js" && echo two >> "$w/tests/lib.sh" && git -C "$w" add -A || fail "the fix's change could not be staged"
   LASTPASS=$'v.test.sh\ts.js\nw.test.sh\ts.js\nx.test.sh\ts.js\nu.test.sh\ttests/lib.sh\nq.test.sh\tq.test.sh' \
-    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\nw.test.sh\ts.js\t%s\t5\t5\n" '"$b $b"' > "$TESTLINES" || exit 1
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1-3\t1-3\t%s\nw.test.sh\ts.js\t%s\t5\t5\t%s\n" '"$b $t1 $b $t1"' > "$TESTLINES" || exit 1
       rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tu.test.sh\npass\tq.test.sh' ] \
     || fail "after a fix to line 5 of s.js and to the shared tests/lib.sh (rerunsince \$wt new HEAD tree), the list did not keep the passes of v.test.sh (ran lines 1-3 alone), u.test.sh (read the shared file) and q.test.sh alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
@@ -277,6 +277,28 @@ t_rerunkeptlinesother() {
       rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
     || fail "after a fix that put s.js back as HEAD has it, with \$TESTLINES's row of v.test.sh for HEAD's s.js and not the tree last tested (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Card c7's last run passed v.test.sh and q.test.sh, s.js as HEAD has it. $TESTLINES holds v.test.sh's lines 1 and 3
+# of that same s.js blob, from another card's run on a tree whose v.test.sh is another version (one that ran no line 2).
+# A fix changes line 2 of s.js. The list for the run again (rerunsince()) drops the pass of v.test.sh: the row is of
+# another version of the test file, so it does not say which lines the card's own v.test.sh ran. Bug it catches
+# (lineshit()): the row's blob was the source as the tree last tested has it, so the row was read, the fix touched no
+# line on it, and the card's pass was kept, so a test that line 2 makes fail did not run.
+t_rerunkeptlinesown() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 tb b
+  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' one two three > "$R/s.js"
+  cachelistsetup v.test.sh q.test.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && echo 'v, its other version' > "$w/v.test.sh" && git -C "$w" add -A && tb=$(git -C "$w" write-tree) \
+    && echo v > "$w/v.test.sh" && git -C "$w" add -A && t1=$(git -C "$w" write-tree) \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
+    && printf '%s\n' one TWO three > "$w/s.js" && git -C "$w" add -A || fail "the fix's change could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t1,3\t1,3\t%s\n" '"$b $tb"' > "$TESTLINES" || exit 1
+      rerunsince "$wt" new "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tq.test.sh' ] \
+    || fail "after a fix to line 2 of s.js, with \$TESTLINES's row of v.test.sh (lines 1,3 of s.js as the tree last tested has it) from a tree whose v.test.sh differs (rerunsince \$wt new HEAD tree), the list kept the pass of v.test.sh or lost q.test.sh's (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Card c7's last run passed one test file for each file below, whose last pass read that file. A fix then changes only

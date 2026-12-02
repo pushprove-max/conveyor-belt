@@ -8,7 +8,8 @@ from collections.abc import Iterable
 
 ENG = re.compile(r"^conveyor/tests/[^/]+\.test\.sh$")
 LIB = re.compile(r"^conveyor/lib/[^/]+\.sh$")
-TST = re.compile(r"(^|/)[^/]+\.test\.(sh|mjs|py)$")
+TST = re.compile(r"(^|/)[^/]+\.test\.[^/]+$")
+TREE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 Change = tuple[str, str]
 Hunks = dict[str, list[tuple[int, int, int]] | None]
@@ -51,8 +52,14 @@ def passes(text: str, name: str) -> dict[str, list[str]]:
 
 
 def testlines(text: str, name: str) -> dict[tuple[str, str], tuple[str, str, str]]:
-    """$TESTLINES: (test file, source) to (blob, lines, gaps)."""
-    rows = _tsv(text, name, 5, "`<test file>\\t<source>\\t<blob>\\t<lines>\\t<gaps>`", 5)
+    """$TESTLINES: (test file, source) to (blob, lines, gaps). A sixth field, when there is one, is the tree of the
+    run (lineskeep()), which only lineshit() reads, with git."""
+    shape = "`<test file>\\t<source>\\t<blob>\\t<lines>\\t<gaps>[\\t<tree>]`"
+    rows = _tsv(text, name, 5, shape, 6)
+    for n, line in enumerate(text.split("\n"), 1):
+        f = line.split("\t")
+        if len(f) > 5 and not TREE.match(f[5]):
+            raise Refused(f"{name} line {n}: no {shape} line")
     return {(f[0], f[1]): (f[2], f[3], f[4]) for f in rows}
 
 

@@ -16,7 +16,7 @@ for p in .claude/hooks/{ask-records-decision,dependency-addition-guard,ruling-ci
   .claude/hooks/lib/{decision-id.jq,edit-payload.sh,hook-fire-log.sh,rulings.sh,strip-quoted.sh} \
   .claude/scripts/{approval.sh,dashboard_alerts.jq,decision.sh,ruling-id.sh} conveyor/conveyor.sh conveyor/commands/state-dir.sh \
   conveyor/foreman/{filing-cause-case,filing-cause-rest,filing-cause,filing-donewhen,filing-escape,filing-exceptions,lib,marks,watch-alerts}.sh \
-  conveyor/lib/{archive,attempts,issueform,partwait,paths,portable,records,standing}.sh; do
+  conveyor/lib/{archive,attempts,blockrun,issueform,partwait,paths,portable,records,standing}.sh; do
   [ -e "$SRC/$p" ] || continue
   mkdir -p "$PLUG/${p%/*}" && cp "$SRC/$p" "$PLUG/$p" || { echo "FAIL the fixture did not copy $p into the plugin copy $PLUG"; exit 1; }
 done

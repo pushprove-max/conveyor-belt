@@ -55,10 +55,18 @@
       `Start ${t} now: Conveyor builds it at the next pick, beyond the cap when no slot is free`, () => send('now', [n]));
   }
   // What the next pick does: a record the host just answered with says it before the snapshot does (st); and who
-  // stopped the picks, in one line with how to start them again, or null (why). The bar shows both.
+  // stopped the picks, in one line with how to start them again, or null (why). The bar shows both. A record that
+  // says run is held, as state() in lib/control.sh holds it, against the guard (the snapshot's reading) and the daily
+  // dollar limit (90% of the record's rule dayusd, against the snapshot's spend of today), in that order.
+  function runState(d, c) {
+    const reading = d.guard ? d.guard.reading : null, day = c.rules ? c.rules.dayusd : null;
+    if (num(c.guard) !== null && num(reading) !== null && reading >= c.guard) return 'paused by guard';
+    if (num(day) !== null && day > 0 && num(d.todayUsd) !== null && d.todayUsd * 100 >= day * 90 - 1e-6) return 'paused by daily limit';
+    return 'running';
+  }
   function pickState() {
     const d = S.d, c = ctl(), mode = c ? c.mode : null;
-    const st = S.ctl && mode !== (d.control || {}).mode ? { run: 'running', pause: 'paused', stop: 'stopped' }[mode] : d.state;
+    const st = S.ctl && mode !== (d.control || {}).mode ? (mode === 'run' ? runState(d, c) : { pause: 'paused', stop: 'stopped' }[mode]) : d.state;
     // The guard's hold in the engine's one line, health's guard.said (guardhold(), lib/control.sh), made a sentence:
     // it names the reading the guard must go above. It speaks of the guard it was read at (guard.at): once Rules saves
     // another guard, until the next snapshot, and when the snapshot has none, pausedSaid's line with the guard in force.

@@ -209,6 +209,17 @@ partkept() { # <worktree>
     $1 == "pass" && ($2 in c) { n = split(substr(c[$2], 2), cs, "\n"); for (i = 1; i <= n; i++) if (!s["ok" OFS $2 OFS cs[i]]++) print "ok", $2, cs[i]; next }
     !s[$0]++' <(printf '%s\n' "$TEST_CASES") "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun" || rm -f "$1.rerun.new"
 }
+# The run before the first review (tests() pretest) runs the card's own changed cases alone. A list kept from a landing
+# run (<worktree>.rerun, which resumeplan() copies) can name cases that failed, and the runner runs those in place of
+# its selection (lib/filerun.sh; .conveyor/test-changed.sh --file, its `again`): partkept() then kept the selection as
+# passed though it never ran. So before that run its `fail` lines go, and the `pass` line of each file they name (that
+# file did not pass whole). The run's own list (testlist.sh rerunlist()) keeps no `fail` line of the list before it.
+# A list that cannot be rewritten goes: the run then runs its whole selection.
+keptfailsoff() { # <worktree>
+  grep -q $'^fail\t' "$1.rerun" 2>/dev/null || return 0
+  awk -F'\t' 'FNR == NR { if ($1 == "fail") f[$2] = 1; next } $1 == "fail" || ($1 == "pass" && ($2 in f)) { next } 1' \
+    "$1.rerun" "$1.rerun" > "$1.rerun.new" && mv -f "$1.rerun.new" "$1.rerun" || rm -f "$1.rerun.new" "$1.rerun"
+}
 # The pack's test.cardFiles, a whole number above 0, else 50: how many test files a cap chooses at most, not how many a card runs (testrun.sh
 # testcap(); alsoin(), below; testlist.sh readersin(); and 3 times it, testlist.sh selfirst()).
 cardfiles() {

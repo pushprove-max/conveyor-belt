@@ -590,7 +590,7 @@ t_testcachelines() {
   listed() { local c=$1; shift; printf '%s\n' "$@" > "$wt/s.js" && git -C "$wt" add -A || fail "the card's change could not be staged"
     LASTPASS=$lp cachelistrun "$c"' listcmd "$wt" && printf "%s\n" "$TEST_FILES" > "$T/$CASE/got"'; cat "$T/$CASE/got"; }
   [ "$(listed 'cachekeep "$wt" && cp "$TESTLINES" "$T/$CASE/kept" || exit 1;' one two three four FIVE six)" = w.test.sh ] \
-    && [ "$(cat "$T/$CASE/kept")" = "v.test.sh"$'\t'"s.js"$'\t'"$b"$'\t'"1-2"$'\t'"1-3" ] \
+    && [ "$(cat "$T/$CASE/kept")" = "v.test.sh"$'\t'"s.js"$'\t'"$b"$'\t'"1-2"$'\t'"1-3"$'\t'"$(git -C "$wt" write-tree)" ] \
     || fail "the pass did not keep v.test.sh's lines alone, or a change to line 5, which it did not run, did not list w.test.sh alone: $(cat "$T/$CASE/got" "$T/$CASE/kept" "$T/$CASE/run.out" 2>&1)"
   [ "$(listed '' one TWO three four five six)" = "$both" ] || fail "a change to line 2, which v.test.sh ran, did not list both: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"
   [ "$(listed '' one two three new four five six)" = "$both" ] || fail "a line added after line 3, whose end v.test.sh ran, did not list both: $(cat "$T/$CASE/got" "$T/$CASE/run.out" 2>&1)"

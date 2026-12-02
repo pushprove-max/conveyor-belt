@@ -5,7 +5,7 @@
 # for a change to another test file, so such a link stands.
 def eng: test("^conveyor/tests/[^/]+\\.test\\.sh$");
 def src: eng or test("^conveyor/lib/[^/]+\\.sh$");
-def tst: test("(^|/)[^/]+\\.test\\.(sh|mjs|py)$");
+def tst: test("(^|/)[^/]+\\.test\\.[^/]+$");
 ($t | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $p
 | objects | with_entries(.key as $k | if ($k | startswith("main:")) or (.value | type) != "array" then .
     else .value |= map(strings | select(($p[.] | not) or (eng and ($k | src)) or (tst and ($k | tst) and . != $k))) end)

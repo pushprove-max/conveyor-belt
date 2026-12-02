@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The fast resolver's text work (fastfit(), lib/claim.sh): the conflicts of a three-way merge as one numbered list for
-the judge, and the judge's answer written back in their place.
+"""The fast resolver's text work (fastfit(), lib/claim.sh, through pylib/claim/settle.py, which calls prompt() and
+apply() in its own process): the conflicts of a three-way merge as one numbered list for the judge, and the judge's
+answer written back in their place.
 
   fastfit.py prompt <folder of the merged files> <list of the files, one a line>
   fastfit.py apply <worktree> <folder of the merged files> <list of the files> <the judge's answer>

@@ -160,39 +160,28 @@ merge3() { # [git apply option...] <patch, by its absolute path>
   GIT_DIR=$(git rev-parse --absolute-git-dir) GIT_WORK_TREE=$w git -C "$w" apply --cached --3way "$@"; rc=$?
   rm -rf "$w"; return $rc
 }
+# The merge at a card's landing claim, in pylib/claim/settle.py (see its usage): <command> with <arg>..., on the daemon
+# (its module claim, pylib/daemon.py) when CONVEYOR_STDB_SOCK is set and CONVEYOR_STDB_DIRECT is not, as ctlpy()
+# (lib/control.sh) asks it, else in a python3 of its own. Its exit is the command's.
+claimpy() { # <command> [arg...]
+  local run=(python3 -S -c "$PYMOD" pylib.claim.__main__)
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc -m claim "$CONVEYOR_STDB_SOCK")
+  PYTHONPATH="$CODE" "${run[@]}" "${CARDS:-/}" "$@" < /dev/null
+}
 # Whether the change staged at <worktree> differs from <tree>, a three-way merge with its conflict markers in it, only
 # inside its conflicts: in the files that conflict, one a line, and there only from a `<<<<<<< ` line to its `>>>>>>> `
 # line (a line added just before or after one is the same text as one added inside it). Everywhere else the card's
 # change is the merge's. A file whose name holds a new line, a binary change, or a change of mode (a header line of
-# the diff other than its `diff --git`, `index`, `---` and `+++` lines) counts as outside.
-inconflicts() { # <worktree> <tree> <files that conflict>
-  local f fs
-  mapfile -d '' fs < <(git -C "$1" diff --cached --name-only --no-renames -z "$2") && wait $! || return 1
-  for f in "${fs[@]}"; do
-    grep -qxF -- "$f" <<<"$3" || return 1
-    awk 'NR == FNR { if (/^<<<<<<< /) a = FNR; else if (/^>>>>>>> / && a) { s[++n] = a; e[n] = FNR; a = 0 }; next }
-      !/^(diff --git |index |--- |\+\+\+ |@@ |[-+\\])/ { out = 1 }
-      /^@@ / { split(substr($2, 2), o, ","); b = o[1] + 0; c = (2 in o) ? o[2] + 0 : 1; h++; ok = 0
-        for (i = 1; i <= n; i++) if (c ? b >= s[i] && b + c - 1 <= e[i] : b >= s[i] - 1 && b <= e[i]) ok = 1
-        if (!ok) out = 1 }
-      END { exit out || !h }' <(git -C "$1" show "$2:$f" 2>/dev/null) <(git -C "$1" diff --cached --no-renames --no-color -U0 "$2" -- ":(literal)$f") || return 1
-  done
-}
+# the diff other than its `diff --git`, `index`, `---` and `+++` lines) counts as outside. In pylib/claim/settle.py.
+inconflicts() { claimpy inconflicts "$@"; } # <worktree> <tree> <files that conflict>
 
 # Test files at landing (settle()). A three-way merge of the card's change (<worktree>.patch) onto main, the worktree's
 # HEAD, that left a conflict in a test file the change names (one of <test files>: a test file by the pack's
 # tests.patterns, testpaths() in issues.sh, and with a name plain enough to write as a gitattributes pattern) is made again keeping both sides of those files' conflicts, main's then the card's (git's
 # union merge). It fits when that leaves no conflict, in a code file either, and a change that is not empty and
 # whose lines outside the test files the change names are the card's own (<id>: unionx() of the change as it was).
-# The worktree is left as the merge left it.
-unionfit() { # <worktree> <files that conflict, one a line> <test files, one a line> <id>
-  local a f rc
-  a=$(mktemp) || return 1
-  while IFS= read -r f; do ! grep -qxF -- "$f" <<<"$3" || printf '"/%s" merge=union\n' "$f"; done <<<"$2" > "$a"
-  [ -s "$a" ] && git -C "$1" -c core.attributesFile="$a" apply --3way --index "$1.patch" >/dev/null 2>&1; rc=$?
-  rm -f "$a"
-  [ $rc = 0 ] && ! git -C "$1" diff --cached --quiet && [ "$(unionx "$1" "$3")" = "$4" ]
-}
+# The worktree is left as the merge left it. In pylib/claim/settle.py, which settle()'s move (claimpy move) runs itself.
+unionfit() { claimpy unionfit "$@"; } # <worktree> <files that conflict, one a line> <test files, one a line> <id>
 # The fast resolver (the owner, 2026-11-18, #381): a three-way merge of the card's change (<worktree>.patch) onto main
 # that left conflicts is first given to one judge call (judgecall(), lib/review.sh: the judge seat, no tools), with the
 # judge on in the control record: only the conflicts (diff3 style, the base between the two sides) and a few lines
@@ -201,27 +190,20 @@ unionfit() { # <worktree> <files that conflict, one a line> <test files, one a l
 # and a change is left. Else, or when the call fails, the worktree is put back on <onto> and the session fits the card,
 # as before. The merged files' parse check and the card's tests run before it lands; it is not reviewed again.
 FASTFIT_ASK='Two changes to the same lines of code clash in a three-way merge. In each conflict below, the lines from `<<<<<<< ours` to `|||||||` are main as it is now (another change already landed), the lines from `|||||||` to `=======` are the base both changes started from, and the lines from `=======` to `>>>>>>> theirs` are the card'"'"'s change. Write, for each conflict, the lines that keep both changes: what main added or changed and what the card added or changed. Keep the code style. Do not read or change any file. Answer with one JSON object and nothing else: each key a conflict'"'"'s number as a string, each value the text that replaces that whole conflict, its markers included, with no markers in it. Give every conflict a value.'
+# The git and text work is in pylib/claim/settle.py, which calls pylib/fastfit.py in its own process: fastprep makes the
+# merge again, its conflicts marked diff3 style, keeps the files in a folder of their own before the worktree goes back
+# on <onto> for the judge call, and prints the judge's prompt; fastapply writes the answer in, checks the fit and takes
+# the test pass off <worktree>.ready.
+# The tree it left (`tree<TAB><id>`), then the files it merged, one a line, in <worktree>.fastfit: the card's next run (testkeep(), lib/testrun.sh) drops only the passes of the
+# tests of those files, not of each file main changed (rerunsince(), lib/testlist.sh), unless a file it did not merge changed after it (a fix session's edit). Unwritten, all are dropped.
 fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit> <the merge with its conflict markers, a tree>
-  local d f q rc=1
+  local d q rc=1
   judgeon >/dev/null 2>&1 && [ -n "$2" ] && [ -n "$4" ] && d=$(mktemp -d) || return 1
-  printf '%s\n' "$2" > "$d/files"
-  # The merge again, its conflicts marked diff3 style, the files saved before the judge call puts the worktree back.
-  git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1
-  while IFS= read -r f; do mkdir -p "$d/t/$(dirname "$f")" && cp -- "$1/$f" "$d/t/$f" || break; done <<<"$2"
-  if [ -z "$f" ] || [ -f "$d/t/$f" ]; then
-    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit prompt "$d/t" "$d/files" 2>/dev/null) \
-      && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
-      && { git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1; :; } \
-      && PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.fastfit apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
-      && git -C "$1" add -A 2>/dev/null \
-      && ! git -C "$1" diff --cached -U0 | grep -qE '^\+(<{7}|\|{7}|={7}|>{7})( |$)' \
-      && inconflicts "$1" "$4" "$2" && ! git -C "$1" diff --cached --quiet && rc=0
-  fi
+  q=$(claimpy fastprep "$1" "$d" "$3" "$2" 2>/dev/null) \
+    && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
+    && claimpy fastapply "$1" "$d" "$4" 2>/dev/null && rc=0
   rm -rf "$d"
   [ $rc = 0 ] || git -C "$1" reset -q --hard "$3" 2>/dev/null
-  # The tree it left (`tree<TAB><id>`), then the files it merged, one a line, in <worktree>.fastfit: the card's next run (testkeep(), lib/testrun.sh) drops only the passes of the
-  # tests of those files, not of each file main changed (rerunsince(), lib/testlist.sh), unless a file it did not merge changed after it (a fix session's edit). Unwritten, all are dropped.
-  [ $rc != 0 ] || { f=$(git -C "$1" write-tree) && printf 'tree\t%s\n%s\n' "$f" "$2" > "$1.fastfit"; } 2>/dev/null || rm -f "$1.fastfit"
   return $rc
 }
 # After a merge at landing (settle(): a clean three-way merge, a union merge or the session that brings the card onto
@@ -251,6 +233,7 @@ parses() { # <worktree>
   rm -rf "$d"; return $rc
 }
 # The staged change at <worktree>'s own added and removed lines (cardpatch()) outside <test files> (one a line).
+# pylib/claim/settle.py runs this one (and cardpatch()) for each id it compares.
 unionx() { # <worktree> <test files>
   local x
   mapfile -t x < <(sed 's/^/:(exclude,literal)/' <<<"$2")
@@ -385,7 +368,7 @@ waitlap() { # <card> <worktree> [name] [new]
 # and sec say how), else 0. Each merge here (a clean three-way one, a union one, or the session's) sets parsecheck:
 # card() then checks that the merged files parse (parses()) before any test runs.
 settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to begin> <issue json>; sets card()'s caught, trc, sec, waitsec, behind and parsecheck; reads its ph and vl
-  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp out id mt cf tf ix docs dp onto stk rd rt
+  local me=$BASHPID w waited='' ws wb wn='' wo old err t lp moved=0 away b bl bf bt bs bp out mt cf tf docs dp onto stk rd rt
   ! jq -e '.away == true and (.to | type) == "number"' "$3.claim" >/dev/null 2>&1 || caught=''
   rm -f "$3.waitlap" # a lap an earlier call left open is no wait of this one
   while :; do
@@ -524,44 +507,33 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # A card an ordered card went past is reviewed again on main as it is now, even when its patch applies there, and
     # even when that card landed before this claim.
     ! jq -e '.was == true' "$3.claim" >/dev/null 2>&1 || moved=2
-    id=$(cardpatch "$3")
     # Its change outside documentation (*.md: docs), and as its tests passed on it (dp: testedhere()), for the session below.
     docs=$(cardpatch "$3" ':(exclude)*.md'); dp=''; ! testedhere "$3" || dp=$docs; [ -z "$stk" ] || docs=''
-    # The test files the change names (tf: unionfit()), and its own lines outside them (ix).
-    tf=$(git -C "$3" diff --cached --name-only --no-renames 2>/dev/null | testpaths | grep -Ex '[A-Za-z0-9 ._/@+,=~-]+'); ix=''
-    [ -z "$tf" ] || ix=$(unionx "$3" "$tf")
-    # A list of the fast resolver's from an earlier move (fastfit()) is no list of this one's: only a fast resolver merge below writes it again.
-    rm -f "$3.fastfit"
-    err=$(git -C "$3" diff --cached --binary --no-renames > "$3.patch" && printf '%s\n' "$old" > "$3.base" && git -C "$3" reset -q --hard "$onto" 2>&1) \
-      || { block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${err:0:300}"; return 1; }
-    git -C "$3" apply --index "$3.patch" 2>/dev/null && { rm -f "$3.base"; return $moved; }
-    # Where the patch does not apply as it is, a three-way merge that leaves no conflict and the same change fits it as
-    # well (fits()): the card's own added and removed lines are what was reviewed and tested, only the lines around
-    # them moved, so its review and its tests stand (testedhere(): cardpatch() reads those lines alone). Any other
-    # merge is cleared away, back to main.
-    git -C "$3" apply --3way --index "$3.patch" >/dev/null 2>&1 && [ -n "$id" ] && [ "$(cardpatch "$3")" = "$id" ] && { parsecheck=1; rm -f "$3.base"; return $moved; }
-    # A merge that left conflicts is kept as a tree, its conflict markers in it (mt), with the files that conflict (cf):
-    # the session that fits the card onto main is held to them (inconflicts()).
-    mt=''; cf=$(git -C "$3" diff --name-only --diff-filter=U -z 2>/dev/null | tr '\0' '\n')
-    [ -z "$cf" ] || { git -C "$3" add -A 2>/dev/null && mt=$(git -C "$3" write-tree 2>/dev/null); } || mt=''
-    err=$(git -C "$3" reset -q --hard "$onto" 2>&1) \
-      || { block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${err:0:300}"; return 1; }
-    # A conflict in a test file is merged keeping both sides (unionfit()): two cards that both add a case at the end of
-    # one test file both land, with no session. Its tests are not taken as passed (testedhere()), so they run again on
-    # the merged files before it lands, and two edits to one test that do not work together fail and go to its fix.
-    if [ -n "$tf" ] && [ -n "$cf" ]; then
-      if unionfit "$3" "$cf" "$tf" "$ix"; then
-        readyput "$3" 'del(.tested)' || rm -f "$3.ready"
-        parsecheck=1; rm -f "$3.base"; return $moved
-      fi
-      err=$(git -C "$3" reset -q --hard "$onto" 2>&1) \
-        || { block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${err:0:300}"; return 1; }
-    fi
+    # The test files the change names (tf: unionfit()).
+    tf=$(git -C "$3" diff --cached --name-only --no-renames 2>/dev/null | testpaths | grep -Ex '[A-Za-z0-9 ._/@+,=~-]+')
+    # The move onto main (pylib/claim/settle.py, move): the change goes to <worktree>.patch and the worktree onto <onto>.
+    # A list of the fast resolver's from an earlier move (fastfit()) goes first: only a fast resolver merge below writes it again.
+    # 0: the patch applied as it is. 3: where it does not, a three-way merge that leaves no conflict and the same change
+    # fits it as well (fits()): the card's own added and removed lines are what was reviewed and tested, only the lines
+    # around them moved, so its review and its tests stand (testedhere(): cardpatch() reads those lines alone). Any
+    # other merge is cleared away, back to main. 4: a conflict in a test file is merged keeping both sides (unionfit()):
+    # two cards that both add a case at the end of one test file both land, with no session. Its tests are not taken as
+    # passed (the move takes the pass off <worktree>.ready: testedhere()), so they run again on the merged files before
+    # it lands, and two edits to one test that do not work together fail and go to its fix. 5: conflicts are left. The merge is kept as a tree, its conflict
+    # markers in it (mt, the first line), with the files that conflict (cf, the lines after it): the session that fits
+    # the card onto main is held to them (inconflicts()).
+    # Its stderr too: a move that could not be made says why there (git's words are on stdout).
+    t=$(claimpy move "$3" "$onto" "$old" "$tf" 2>&1); case $? in
+      0) return $moved ;;
+      3|4) parsecheck=1; return $moved ;;
+      5) mt=${t%%$'\n'*} cf=${t#*$'\n'} ;;
+      7) block "$1" "$2" "$3" "$5: the engine could not remove the three-way merge of the card onto main:${t:0:300}"; return 1 ;;
+      *) block "$1" "$2" "$3" "$5: the engine could not move the change of the card onto main:${t:0:300}"; return 1 ;;
+    esac
     # The fast resolver (fastfit()): one judge call merges the conflicts, with no fitting session and no second review
-    # (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (testedhere()), so the
-    # merged files' parse check and its tests run on them before it lands.
+    # (the owner's pick, 2026-11-18): as after a union merge, its tests are not taken as passed (fastapply takes the pass
+    # off <worktree>.ready: testedhere()), so the merged files' parse check and its tests run on them before it lands.
     if fastfit "$3" "$cf" "$onto" "$mt"; then
-      readyput "$3" 'del(.tested)' || rm -f "$3.ready"
       echo "conveyor: card $1: the fast resolver merged its conflicts with main in $(printf '%s' "$cf" | grep -c .) file(s), with no fitting session; its tests run again on the merged files"
       # The owner's yes to a lint policy change covers one policy diff (lintyes()), and no landing gate runs after this
       # merge: a policy diff (lintpolicy()) that is not the one the gate let through (card()'s ph, cardready()) stops
@@ -588,7 +560,8 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     # Not ready: the card gives way while one session fits it onto main, and is reviewed before it claims again (unless
     # it clashed in documentation alone, docsonly(), and the session left the rest as it was: below).
     docsonly "$3.patch" "$docs" || docs=''
-    caught=1; away=''; ! locked giveway "$1" "$3" || away=1; began "$1" "$2" fix
+    # Its give-way (giveway()) in pylib/claim/settle.py, which takes the lock on the card records ($STATE) itself.
+    caught=1; away=''; ! claimpy giveway "$1" "$3" "$GIVEWAY" "$STATE" || away=1; began "$1" "$2" fix
     t=$CAUGHT; [ -z "$stk" ] || t=${STACKED//@CARD@/$stk}
     t=$(session "$3" "$4"$'\n\n'"$t"$'\n\n## The card\'s patch\nThe file '"$3.patch"$', made against commit '"$old"$'.' fix) || {
       # The card's change goes back into the worktree, in place of the half-made one, so block keeps it.

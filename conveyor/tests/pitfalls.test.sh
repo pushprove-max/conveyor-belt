@@ -93,6 +93,52 @@ t_pitfallscmd() {
   [ -z "$(find "$ST" -name 'state.db*')" ] || fail "conveyor.sh pitfalls wrote $(find "$ST" -name 'state.db*' | paste -sd' ' -)"
 }
 
+# Bug: the command does not load slot_keepwords() (lib/slots.sh), which ocrun() (lib/review.sh) and agyro()
+# (lib/agy.sh) call, so an OpenCode or Antigravity judge is never started and no rule is printed. Each case runs the
+# real command, as only its own loader shows what it loads.
+# pitcmdjudge <cli> <model> <the file the stub logs its arguments in> <the arguments it must be run with>: the
+# command over PITLOST (3 harm findings on 3 cards, put in by pitrecs before the case writes its stub, as setup makes
+# $STUB), with <cli> as the judge at effort high, prints the stub's rule line.
+PITLOST='[["c1", 3, "[P2] lib/a.sh:1 a lost card", "harm", "c"], ["c2", 2, "[P2] lib/b.sh:1 a lost card", "harm", "c"],
+  ["c3", 1, "[P2] lib/c.sh:1 a lost card", "harm", "c"]]'
+pitcmdjudge() {
+  local out rc
+  tune --arg c "$1" --arg m "$2" '.models.allowed[$c] = [$m]'
+  jq -c --arg c "$1" --arg m "$2" '.judge = {cli: $c, model: $m, effort: "high"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
+  out=$(loop pitfalls 2> "$T/$CASE/err"); rc=$?
+  [ "$rc" = 0 ] && [ "$(tail -n 1 <<<"$out")" = "  proposed rule: - Name the other writer of each lock." ] && grep -q -- "$4" "$3" \
+    || fail "conveyor.sh pitfalls with a $1 judge over 3 harm findings on 3 cards (exit $rc) printed: $out; stderr: $(cat "$T/$CASE/err"); $1 was run as: $(cat "$3" 2>/dev/null)"
+}
+# The judge is the shared opencode stub, which answers $STUB/opencode-answer and logs its arguments in $STUB/sessions.
+t_pitfallscmdoc() {
+  pitrecs "$PITLOST"
+  echo '- Name the other writer of each lock.' > "$STUB/opencode-answer"
+  pitcmdjudge opencode opencode:prov/mod-1 "$STUB/sessions" '-m prov/mod-1 --variant high'
+}
+# The judge is agy, which runs agyro() through agyready() (lib/agy.sh).
+t_pitfallscmdagy() {
+  pitrecs "$PITLOST"
+  # stub: agy is not installed where the tests run, and a real one would call Google's API
+  printf '%s\n' '#!/usr/bin/env bash' '[ "$1" != models ] || { echo "gem-1                Gem 1"; exit 0; }' \
+    "echo \"\$*\" >> '$STUB/agy-args'; cat > /dev/null" \
+    'echo '"'"'{"event":"result","result":{"response":"- Name the other writer of each lock."}}'"'" > "$STUB/agy"
+  chmod +x "$STUB/agy"
+  pitcmdjudge antigravity gem-1 "$STUB/agy-args" '--model gem-1 --effort high'
+}
+
+# Bug: a later review of c1 gives its finding again at lib/a.sh:11, where the fix round moved line 10, with no id
+# mark; numbered() (lib/donewhen.sh) joins it to E1 by its moved key, and the review line's answers give it with E1's
+# first line, but the report reads the two texts as two findings and prints 4 findings from 3 cards.
+t_pitfallsmoved() {
+  pitrecs '[["c1", 6, "[P2] lib/a.sh:10 the lock is read twice", "harm", "c"],
+    ["c1", 4, "[P2] lib/a.sh:11 the lock is read twice", "harm", "c", false,
+      [{"id": "E1", "answer": "[P2] lib/a.sh:11 the lock is read twice", "first": {"round": 1, "at": "lib/a.sh:10", "line": "[P2] lib/a.sh:10 the lock is read twice"}}]],
+    ["c2", 3, "[P2] lib/b.sh:1 a retry drops the card", "harm", "c"], ["c3", 2, "[P2] lib/c.sh:1 a stuck card", "harm", "c"]]'
+  fx_in ". \"\$SRC/lib/pitfalls.sh\"; pitfallgroups | jq -r '.[] | \"\(.area) \(.effect) \(.count) \(.cards)\"'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "area:engine harm 3 3" ] \
+    || fail "pitfallgroups over an unmarked repeat at a moved line, with its answer (exit $RC), printed: $(cat "$T/$CASE/run.out")"
+}
+
 # Bugs: records under the thresholds (3 findings from 2 cards, 2 findings from 2 cards, 3 cards of which one is older
 # than 30 days, no review line at all on a card) print a group, or ask the judge.
 t_pitfallsnone() {

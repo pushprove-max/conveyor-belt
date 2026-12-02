@@ -11,6 +11,9 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# Bug: the state-dir call below (lib/paths.sh) and test-changed.sh read the build machine's host file and versions
+# folder, which can name another state folder or be unreadable: the scratch repo's own folders stand in for them.
+export XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data
 AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
 # The loop's test step sets these: left set, the listing would name the card's own files as well.
