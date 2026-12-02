@@ -80,7 +80,8 @@
   state folder of the checkout has a card of the issue, `retry` and `conveyor.sh doctor` name that folder too.
   A card can stop in flight: its process is gone or was stopped by a signal, or no process of its step ran for the
   pack's `tunables.stuck` plus `tunables.reviewPause`. `retry` first blocks that card and keeps its work, then gives
-  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first.
+  it back. `retry` refuses a card whose process runs, and says to stop it with `shut` first. The refusal names the
+  card's pid and, one per line, each process under it with its pid and its command line, cut to 120 characters.
   `retry` also refuses an issue that Split large issues cut into GitHub issues, and changes nothing: the issue stays
   held as their umbrella, and Conveyor closes it when they land. Queue its slices instead.
 - `conveyor.sh retry <umbrella>` of an issue that Split large issues cut into part cards gives back each part that

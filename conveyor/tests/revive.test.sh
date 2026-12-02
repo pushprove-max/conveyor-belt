@@ -210,6 +210,34 @@ t_retrystuck() {
   kill $p7; wait $p7 $p8 $p9 2>/dev/null; return 0
 }
 
+# Bug: retry's refusal of an open card named no process, so the owner could not tell which pid to look at or what ran
+# under it. Here #7's card process runs a child `sleep 600`: `retry 7 --fresh` refuses it naming the card's pid (its
+# worktree line) and each process under it, a line each: the child, its command line (over 120 characters) cut to 120,
+# and the grandchild `sleep 600`. Bugs: a process under the child left out; a command line not cut. The reason is the
+# last line, the one the Board shows (dashboard_server_handler.py): bug, the Board showed a process line in its place.
+# #8's card runs its split judge, before any worktree line (splitpid(), lib/slices.sh): bug, its pid was not named.
+t_retryopenprocs() {
+  local p k g p8 a out out8 rc rc8 c=c20260101T000000-t-7 c8=c20260101T000000-t-8 pad
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; mkfifo "$T/$CASE/kid" "$T/$CASE/grand" || fail "the case's fifos were not made"
+  pad=$(printf 'x%.0s' {1..150})
+  # A stand-in card process, a child with a long command line under it, and a grandchild under that; the fifos say their pids.
+  bash -c 'bash -c "sleep 600 & echo \$! > \"\$1\"; wait" _ "$2" "$3" & echo $! > "$1"; wait' _ "$T/$CASE/kid" "$T/$CASE/grand" "$pad" & p=$! # sleep: the grandchild that runs
+  read -r k < "$T/$CASE/kid"; read -r g < "$T/$CASE/grand"; a=$(ps -ww -o args= -p "$k")
+  sleep 600 & p8=$! # sleep: a stand-in for #8's split judge that runs
+  gonecard $c 7 $p "$(p_started $p)"; wtchange $c; echo '{"step":"build","at":"2026-01-01T00:00:00Z","last":null,"turns":0}' > "$T/$CASE/cards/$c.live"
+  jq -cn --arg c "$c8" --argjson p "$p8" --arg s "$(p_started $p8)" '{card:$c,issue:8,time:"2026-01-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}
+    | (. + {step:"picked"}), (. + {step:"start",of:"split",pid:$p,started:$s})' >> "$ST/cards.jsonl"
+  out=$(loop retry 7 --fresh 2>&1); rc=$?; out8=$(loop retry 8 --fresh 2>&1); rc8=$?
+  kill $g $k $p $p8 2>/dev/null; wait $p $p8 2>/dev/null
+  [ $rc != 0 ] && tail -n 1 <<<"$out" | grep -qF 'issue #7 has a card that is still open, its process running' || fail "retry --fresh of the open #7 was not refused with its reason last: $out"
+  [ ${#a} -gt 120 ] || fail "the child's command line is not over 120 characters, so the cut is not tested: $a"
+  local want="  pid $g: sleep 600" # sleep: the grandchild's command line the refusal must name, no wait
+  grep -qxF "card $c: pid $p" <<<"$out" && grep -qxF "  pid $k: ${a:0:120}" <<<"$out" && grep -qxF "$want" <<<"$out" \
+    || fail "the refusal did not name the card's pid $p, its child $k cut to 120 characters and its grandchild '$want': $out"
+  [ "$(st "select(.card == \"$c\") | .step" | tail -n 1)" = start ] || fail "the refused retry changed the card: $(st "select(.card == \"$c\")")"
+  [ $rc8 != 0 ] && grep -qxF "card $c8: pid $p8" <<<"$out8" || fail "the refusal of #8 did not name its split judge's pid $p8: $out8"
+}
+
 # The same mid-batch: a card testing a batch holds the batch's changes in its worktree (batch(), rebatch()), its own
 # only in <worktree>.bpatch. #7 is stopped running #8's change alone (its own change taken out, as a split does).
 # Bug: its worktree is kept as it stands, #8's change saved as #7's work and #7's own lost with its .bpatch. Its own
