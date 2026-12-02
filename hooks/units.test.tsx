@@ -2038,6 +2038,14 @@ test('with one card that needs you the tab reads Actions · 1 needs you', async 
   await start($, 'main')
   await w.clock.settle()
   expect((await paneLines($, 72)).filter(l => l.includes('Actions ·')), 'the tab line with one card that needs you').toEqual([' Board  1 [ Actions · 1 needs you ] 2'])
+  // Bug it catches (review follow-up): at the 24-column dock the button `[ Actions · 1 needs you ]` took 25 columns; it
+  // now drops `needs you` there. The tab shown (23 columns) keeps its whole label.
+  const tabLines = async (w: number) => (await paneLines($, w)).filter(l => l.includes('Actions') || l.includes('Board ') || l === '2')
+  const narrow = await tabLines(24)
+  expect(narrow, 'the tab lines on the Board tab at 24 columns with one card that needs you').toEqual([' Board  1', '[ Actions · 1 ] 2'])
+  expect(narrow.every(l => l.length <= 24), `a tab line wider than 24 columns: ${JSON.stringify(narrow)}`).toBe(true)
+  await key($, '2')
+  expect(await tabLines(24), 'the tab lines on the Actions tab at 24 columns with one card that needs you').toEqual(['[ Board ] 1', ' Actions · 1 needs you ', '2'])
 })
 
 // Bug it catches: a narrow pane that ran the tabs and a line's buttons off its right edge, or buttons that fit

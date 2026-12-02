@@ -481,7 +481,8 @@ The Foreman's reply to a wake says only what needs you, and the `Done without as
 standing yes since its last reply. While a push is blocked, the reply can also have one line that says what blocks
 the push and which card clears it, for example `Push blocked: typecheck-web failed after #12; cleared by <card>.` A
 wake for a blocked push with the same check and the same error as an earlier one says that it is a repeat of that
-block, not a new one. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
+block, not a new one. A new block on the same commit, with another check or error, gets a wake of its own that says
+so. While the fix card of a blocked push is on the belt, one wake names the card and its step, and
 says that nothing is asked of you. When the push goes through after such a wake, one more wake comes, and the reply says
 `Push went through: <what>.` If none of these is owed, the reply is the one word Idle. When you type a message or
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a

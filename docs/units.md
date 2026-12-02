@@ -274,7 +274,8 @@ A word wider than the pane breaks between whole characters.
   (`follow-ups 6 (2 on the belt · 2 queued · 1 held)`), and wrap between whole figures.
 - **The tabs**, under the count band: `Board` and the actions tab. The pane opens on Board in each session. Click a tab, or
   press `1` (Board) or `2` (the actions tab) while the pane has the focus. Each tab has its key after it in dim text. When
-  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When the two tabs
+  cards need you, the actions tab shows how many after its name: `· 1 needs you`, `· 2 need you`. When that tab is
+  wider than the pane, it shows only the count: `· 1`. When the two tabs
   do not fit on one line, each goes on a line of its own. When a tab's key does not fit next to it, the key goes on
   the line under it. Board shows the parts below. The actions tab shows the
   parts in [The actions tab](#the-actions-tab).

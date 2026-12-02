@@ -39,7 +39,7 @@
 #   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
 #     or why it did not start; one closed with no landed card, once, naming it, as the release then waits on the Foreman
 #   a push that failed its check (health's pushError.kind check), at once and again for each commit it fails on: the
-#     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once (lib.sh pushsame())
+#     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once; a new block on the same commit wakes on its own (pushblock.sh pushsame())
 #   a card's test step that refused a full run of its tests (health's refused: the engine's tests()), once a test line
 #   the machine hold (health's machineHold: the engine's mainred.sh machinehold()), once a hold, naming the controls and the cases that fail
 #   a merge of the landing pull request that GitHub refused (health's landingPr.merge), once a refusal, with GitHub's reason
@@ -71,7 +71,7 @@
 # --status prints the records' state for the Foreman to read, and reports nothing as seen (STATUS, below).
 # For tests: CONVEYOR_FOREMAN_ASK (lib.sh), CONVEYOR_FOREMAN_NOW (the clock, epoch seconds), --once (one poll: exit 0 with a wake put, 1 with nothing new).
 set -u
-. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" || exit 1
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh" && . "$(dirname "${BASH_SOURCE[0]}")/../lib/reidle.sh" && . "$(dirname "${BASH_SOURCE[0]}")/owed.sh" && . "$(dirname "${BASH_SOURCE[0]}")/pushblock.sh" || exit 1
 SEEN=$FD/conveyor-reported.txt HELDF=$FD/conveyor-held.txt
 # The poll log, and this poll's outcome a record a line (record(), for the poll log): see the main loop, below.
 PLOG=$FD/conveyor-polls.log POLLF=$FD/conveyor-poll.now PLOG_MAX=1000

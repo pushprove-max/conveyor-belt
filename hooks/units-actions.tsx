@@ -77,15 +77,16 @@ type El = any
 
 // The two tabs: the one shown is a filled label, the other its Button (a click, or 1 or 2 while the pane has the
 // focus); each is followed by its key in dim text, as an action's button. The Actions tab's name counts the cards that
-// need you (`1 needs you`, `2 need you`). On one line, a space between them, when both fit the width, else one a line;
+// need you (`1 needs you`, `2 need you`; only the count where that is wider than the pane). On one line, a space between them, when both fit the width, else one a line;
 // a tab whose key does not fit beside it has its key on the line under it.
 export const tabsEl = (ui: { Box: El; Text: El; Button: El }, snap: Snap, cur: Tab, w: number, pick: (t: Tab) => void) => {
   const { Box, Text, Button } = ui
   const n = snap.needs.length
-  const tabs: [Tab, string, string][] = [['board', 'Board', '1'], ['actions', n ? `Actions · ${n} ${n === 1 ? 'needs' : 'need'} you` : 'Actions', '2']]
   // Each tab: the one shown ` label ` (2 columns more than its label), the other `[ label ]` (4 more), then a space and
-  // its key; a space between the two.
+  // its key; a space between the two. An Actions tab wider than the pane shows only its count (`Actions · 1`).
   const tabCols = (t: Tab, l: string) => cols(l) + (t === cur ? 2 : 4)
+  const full = n ? `Actions · ${n} ${n === 1 ? 'needs' : 'need'} you` : 'Actions'
+  const tabs: [Tab, string, string][] = [['board', 'Board', '1'], ['actions', !n || tabCols('actions', full) <= w ? full : `Actions · ${n}`, '2']]
   const wide = tabs.reduce((x, [t, l]) => x + 1 + tabCols(t, l) + 2, -1) <= w
   return (
     <Box key="tabs" flexDirection={wide ? 'row' : 'column'}>
