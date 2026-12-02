@@ -150,6 +150,17 @@ t_startrulerevback() {
   yes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"],[\"n5\",\"body of 5$l\"],[\"n5\",\"body of five$l\"]]" "\"$l\\n$l\"" \
     "o added n5's released line again, n5 took out one copy and then changed the prose"
 }
+# The review's proof: as above, but n5 stops after taking out its copy, so the body is the released text again. Bug:
+# relbody() gave the body as it is when its sum was the released sum, with no call of relyes(), so o's line was
+# dropped and approved() never gave the card back.
+t_startrulerevsame() {
+  local l='\nVisible change approved: yes'
+  startsetup
+  add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5)"; readopen
+  edits5 "[[\"n5\",\"body of 5$l\"]]"; release5
+  yes5 "[[\"n5\",\"body of 5$l\"],[\"o\",\"body of 5$l$l\"],[\"n5\",\"body of 5$l\"]]" "\"$l\\n$l\"" \
+    "o added n5's released line again and n5 took out one copy, which gives the released text again"
+}
 # The review's proof: GitHub gives more than 100 versions (relhist() reads 100). Bug: the release was refused at every
 # try, also with the body not changed. Now it goes on and keeps an empty place: no line counts, the history's length is
 # said, and the pick does not ask GitHub for the place again. The Depends on line's sum follows its edit the same way.

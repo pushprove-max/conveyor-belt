@@ -471,17 +471,17 @@ relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
 # body can change after the pick read it, while the same-file check runs or before the card's brief, and a change
 # after the owner's yes never reaches the builder; the next pick holds the issue again (edited()), unless a card of it
 # is on the belt. The `Visible change approved:` lines added since the release that the owner wrote follow that body
-# (relyes()), so visplan() and lintyes() (lib/card.sh, lib/lint.sh), and approved() (lib/issues.sh), which gives the
+# (relyes(); also when the body is that sum again and has such a line, as a copy the owner added may stand for one the author took out), so visplan() and lintyes() (lib/card.sh, lib/lint.sh), and approved() (lib/issues.sh), which gives the
 # card back for them, count the owner's later yes, and no line of anyone else. Fails when that body is not kept as
 # released, and when the issue has a kept body but no released sum: a `control hold` after the pick takes the entry
 # out and leaves the card on the belt, and the body GitHub shows then is not the one the owner said yes to.
 relbody() { # <issue> <the issue json, as gh issue view prints it>
-  local r s
+  local r s k
   r=$(ctl) && r=$(jq -r --arg k "$1" '.released[$k] | objects | .sum' <<<"$r") || return 1
   [ -n "$r" ] || [ ! -e "$RELBODIES/$1.md" ] || { echo "conveyor: #$1 was held after your yes, so its text is not read; release it again" >&2; return 1; }
-  [ -z "$r" ] || { s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] || return 1; }
-  [ -n "$r" ] && [ "$s" != "$r" ] || { printf '%s\n' "$2"; return 0; }
-  [ "$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null)" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
+  [ -n "$r" ] && s=$(jq -j '.body // ""' <<<"$2" | p_sha256) && [ -n "$s" ] && k=$(p_sha256 < "$RELBODIES/$1.md" 2>/dev/null || :) || { [ -z "$r" ] && printf '%s\n' "$2"; return; }
+  [ "$s" != "$r" ] || { [ "$k" = "$r" ] && jq -e 'any((.body // "") | splits("\r?\n"); startswith("Visible change approved:"))' >/dev/null 2>&1 <<<"$2"; } || { printf '%s\n' "$2"; return 0; }
+  [ "$k" = "$r" ] || { echo "conveyor: #$1 changed after your yes, and its text then is not kept" >&2; return 1; }
   relyes "$1" "$2"
 }
 # The release limit's fix list reads each issue the owner released by the text of the yes: relfixtexts() and relkept().
