@@ -3094,8 +3094,8 @@ With no `--last`, it uses the last 100 turns. A part that no line has shows `-`.
 
 The Board's 3D View tab (after Overview; `?tab=belt3d` opens it) shows a factory floor: one belt lane for each card
 on the belt, with six pads (Build, Review, Fix, Test, Land, Push), each coloured by what happened at that step, and the
-card's crate on the step it is in. Each lane has the card's number and title at its left and its live status at its
-right: how many tests have run, with a bar, while it is in Test, else the time in its step. While a card is in Test and
+card's crate on the step it is in. Each lane has the card's number and title at its left (a long name or title ends in
+"…" before the Build step) and its live status at its right: how many tests have run, with a bar, while it is in Test, else the time in its step. While a card is in Test and
 runs one test file, its lane names the file by its short name: hover over the card or click it to see the full path. Stuck cards (blocked, or
 waiting for your yes) are in red lanes below, with the reason. Four bays along the bottom hold the queued issues, those
 waiting on another card (and on which), the held ones and the cards that just landed. The header strip counts each state

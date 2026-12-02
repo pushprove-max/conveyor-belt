@@ -36,21 +36,18 @@ test('every panel is one file in panels/ and one entry of the list', () => {
   assert.equal(panel(bt, 'bench').dataset.size, 'full');
 });
 
-// The 3D View tab shows no "Belt 3D" heading, but keeps it for screen readers; other tabs show their headings. Bug it
-// catches: the app.css rule that hides the Belt 3D title is lost (the heading shows again) or hides every panel title.
-// jsdom has no layout, so the check is the computed styles of app.css, loaded into the page.
-test('the Belt 3D title is hidden but for screen readers; the other titles show', () => {
+// Issue 2639: the 3D View tab's header showed a blank place next to the drag grip, as app.css cut its "Belt 3D" title
+// to one hidden pixel. It shows its title as every other tab does. Bug it catches: a rule that hides the Belt 3D title
+// (or every panel title) again. jsdom has no layout, so the check is the computed styles of app.css, loaded into the page.
+test('the Belt 3D title shows in its header, as the other titles do', () => {
   const b = boot({ tab: 'belt3d' }), t = boot({ tab: 'tests' });
   for (const w of [b, t]) { const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st); }
-  const hidden = b.getComputedStyle($(b, '#panel-belt3d .panel-title'));
-  assert.deepEqual([hidden.position, hidden.width, hidden.height, hidden.overflow], ['absolute', '1px', '1px', 'hidden'], 'the Belt 3D title is visually hidden');
-  assert.equal($(b, '#panel-belt3d .panel-title').textContent, 'Belt 3D', 'and its text stays for screen readers');
-  // display: none or visibility: hidden would hide the title from screen readers too.
-  assert.deepEqual([hidden.display, hidden.visibility], ['block', 'visible'], 'the Belt 3D title stays in the accessibility tree');
-  const shown = t.getComputedStyle($(t, `#panel-${TESTS_IDS[0]} .panel-title`));
-  assert.notEqual(shown.width, '1px', 'the Tests title is not hidden');
-  assert.notEqual(shown.position, 'absolute', 'the Tests title is not hidden');
-  assert.deepEqual([shown.display, shown.visibility], ['block', 'visible'], 'the Tests title is shown');
+  const look = (w, sel) => { const c = w.getComputedStyle($(w, sel)); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
+  const belt = look(b, '#panel-belt3d .panel-title'), tests = look(t, `#panel-${TESTS_IDS[0]} .panel-title`);
+  assert.notEqual(belt[1], '1px', 'the Belt 3D title is not cut to one pixel');
+  assert.notEqual(belt[0], 'absolute', 'the Belt 3D title is not taken out of the header');
+  assert.deepEqual(belt, tests, 'the Belt 3D title has the same look as the Tests title');
+  assert.deepEqual([tests[5], tests[6]], ['block', 'visible'], 'the titles are shown');
 });
 
 // A panel states its tab and its default length in its module; the page shows it on that tab, cut to that length.

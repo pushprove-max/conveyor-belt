@@ -85,8 +85,7 @@ ul, ol { list-style: none; }
 a { color: var(--accent); text-underline-offset: 2px; }
 button, input { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
-/* #panel-belt3d .panel-title: the 3D View tab shows no "Belt 3D" heading; the title stays for screen readers. */
-.sr-only, #panel-belt3d .panel-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .skip { position: absolute; left: var(--sp-4); top: -100px; padding: var(--sp-2) var(--sp-3); background: var(--surface); border-radius: var(--radius-sm); z-index: 30; }
 .skip:focus { top: var(--sp-2); }
 .ico { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -1800,7 +1799,8 @@ form.row-meta { align-items: end; }
 .b3-hd i { font-style: normal; color: var(--b3-accent); opacity: .75; margin-right: .5em; }
 .b3-nm { width: calc(var(--u) * 15.3); height: calc(var(--u) * 1.72); padding: 0 calc(var(--u) * .6); display: flex; align-items: center; gap: calc(var(--u) * .45); border-radius: calc(var(--u) * .44);
   font-size: var(--fs-b3nm); font-weight: 550; background: rgba(30, 36, 48, .78); border: 1px solid var(--b3-hair); }
-.b3-nm b { color: var(--b3-accent); font-weight: 700; }
+/* A long name (a follow-up card's) gives way and ends in "…" inside the box, clear of the Build step (issue 2639). */
+.b3-nm b { color: var(--b3-accent); font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .b3-nm span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .b3-nm.bad { background: rgba(255, 157, 149, .09); border-color: rgba(255, 157, 149, .3); }
 .b3-nm.bad b { color: var(--b3-bad); }
