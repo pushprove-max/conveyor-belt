@@ -28,7 +28,7 @@
   // rules of the preset picked not to apply; also: Also apply to as checked ({on: the project on screen then, to: the
   // projects it named}) or null, dropped once another project is shown or the other projects change; edit: the preset
   // open in the editor ({id, name, what, from, version, set, on: the rules in it, builtin, was: the rules of the version
-  // opened, for yours, else null}), or null; other: the
+  // opened, for yours, else null; keep: the settings it holds that have no row, unshown()), or null; other: the
   // editor's seats with Other… picked; mark: sets the editor's Save on or off from the draft as typed; to: the preset
   // chosen for each project in Presets on this machine ({repo: id}).
   const P = { id: null, q: '', f: 'all', skip: new Set(), also: null, edit: null, skipped: null, other: new Set(), mark: () => {}, to: {} };
@@ -125,6 +125,12 @@
     const all = Object.entries(s).filter(([k]) => k !== 'rules').concat(Object.entries(r)), rank = (k) => (RULE.has(k) ? RULES.indexOf(RULE.get(k)) : 999);
     return all.sort((a, b) => rank(a[0]) - rank(b[0])); };
   const toSet = (pairs) => pairs.reduce((s, [k, v]) => { if (UNDER.has(k)) { s.rules = s.rules || {}; s.rules[k] = v; } else s[k] = v; return s; }, {});
+  // The part of a set with no row in the editor (lanes, accounts, rules.dayusd: settings `preset save` keeps that RULES
+  // lacks), in the set's own shape; and a set with that part put back, so an edit or an import keeps each as it is.
+  const unshown = (set) => { const s = set && typeof set === 'object' ? set : {}, r = s.rules && typeof s.rules === 'object' ? s.rules : {};
+    const top = Object.entries(s).filter(([k]) => k !== 'rules' && !RULE.has(k)), under = Object.entries(r).filter(([k]) => !RULE.has(k));
+    return Object.assign(Object.fromEntries(top), under.length ? { rules: Object.fromEntries(under) } : {}); };
+  const withUnshown = (set, keep) => (keep.rules ? { ...set, ...keep, rules: { ...(set.rules || {}), ...keep.rules } } : { ...set, ...keep });
   const nameOf = (k) => (RULE.has(k) ? RULE.get(k)[1] : k);
   // A value in words, as its row's choice says it; a value no choice names, in the words of its rule (SAID).
   const usd = (v) => (v === 0 ? 'Off' : `$${v}`);
@@ -231,7 +237,7 @@
     const pairs = flat(p ? p.set : {}).filter(([k]) => RULE.has(k)), mine = !!p && !opts.copy && !p.builtin;
     P.edit = { id: mine ? p.id : null, name: opts.name || (p ? p.name : 'New preset'), what: (p && p.what) || '',
       from: (mine ? p.from : opts.from) || null, version: mine ? p.version : 0,
-      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null };
+      set: Object.fromEntries(pairs), on: new Set(pairs.map(([k]) => k)), builtin: false, was: mine ? Object.fromEntries(pairs) : null, keep: unshown(p ? p.set : {}) };
     P.skipped = opts.skipped || null;
     P.other.clear();
     draw();
@@ -619,6 +625,15 @@
     r.append(key, box);
     return r;
   }
+  // The editor's lines above its rows: where the draft is from, the form, what an import skipped and the settings kept with no row.
+  function editNotes(e, src, used, form) {
+    const h = S.ctx.h, out = [h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form];
+    if (P.skipped && P.skipped.length) out.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
+    out.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
+    const kept = flat(e.keep).map(([k]) => k);
+    if (kept.length) out.push(h('p', 'rules-hint pre-kept', `Also in the preset, with no row here: ${kept.join(', ')}. A save keeps them as they are.`));
+    return out;
+  }
   // The editor, on the right side of Presets in place of the preset picked (P.edit set).
   function editor() {
     const h = S.ctx.h, e = P.edit, src = e.from ? byId(e.from) : null, used = e.id ? usedBy(e.id) : [], main = [], top = h('div', 'pre-dhead');
@@ -631,15 +646,13 @@
     const form = h('div', 'pre-form'), field = (label, v, act, fn) => { const l = h('label'), i = h('input', 'field'); i.value = v; i.dataset.act = act; i.setAttribute('aria-label', label);
       i.addEventListener('input', () => fn(i.value)); l.append(h('span', 'board-label', label), i); return l; };
     form.append(field('Name', e.name, 'preset-name', (v) => { e.name = v; P.mark(); }), field('What it is for', e.what, 'preset-what', (v) => { e.what = v; }));
-    main.push(h('p', 'board-from pre-source', [e.id ? null : 'not saved yet', src ? `copy of ${src.name}` : null, e.version ? `version ${e.version}` : null, used.length ? `used by ${used.join(', ')}` : null].filter(Boolean).join(' · ')), form);
-    if (P.skipped && P.skipped.length) main.push(h('p', 'warn-note', `Skipped in the file: ${P.skipped.map((s) => `${s.key}: ${s.why}`).join('; ')}`));
-    main.push(h('p', 'rules-hint', 'Each rule is in the preset or not. A rule that is not in the preset stays as the project has it.'));
+    main.push(...editNotes(e, src, used, form));
     SETS.forEach(([g, gname]) => {
       const rows = byPart(g, RULES.map(([k]) => k), editRow, (t) => h('h6', 'rules-group-name', t)), grp = h('section', 'rules-group');
       if (rows.length) { grp.dataset.set = g; grp.append(h('h5', 'rules-group-name', gname), ...rows); main.push(grp); }
     });
     // The set at the press counts a model typed since the last draw; a save names the version opened, so a stale draft is refused.
-    const setNow = () => toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]]));
+    const setNow = () => withUnshown(toSet(Array.from(e.on).filter((k) => RULE.has(k)).map((k) => [k, e.set[k] === undefined ? null : e.set[k]])), e.keep);
     const save = (asNew) => run([['preset', ['save', e.name.trim(), '--what', e.what.trim(), '--from', e.from || '', '--set', JSON.stringify(setNow())].concat(e.id && !asNew ? ['--id', e.id, '--version', String(e.version)] : [])]],
       sent(`saved the preset ${e.name.trim()}`), () => { P.edit = null; P.skipped = null; }, null);
     const acts = h('div', 'rules-ctl'), saves = [];

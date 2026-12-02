@@ -1133,6 +1133,8 @@ In the editor, each rule shows its name and what it does, as on the Rules tab, w
 a copy of, its version and the projects that use it. When you edit your preset, the title is "Edit preset: <name>",
 and a count shows how many rules you changed. **Save as version N** saves your changes as the next version. **Save** saves a new
 preset, and **Save as a new preset** saves a copy of yours. **Discard changes** closes the editor and saves nothing.
+A preset can hold settings that have no row in the editor, for example the lanes or an account. A line names them, and
+a save keeps them as they are.
 
 In a narrow window, the preset that you picked shows under the list. When the presets file cannot be read, a line
 above the list says so, and the list has only the built-in presets.

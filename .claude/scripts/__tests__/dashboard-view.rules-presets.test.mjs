@@ -344,6 +344,24 @@ test('Presets: Edit preset counts the rules changed, saves version 4 of version 
     ['New preset: Solo', 'not saved yet · copy of Solo', 'Save', null], 'a built-in opens as a new copy, with no version of its own to save');
 });
 
+// Bug this guards (the review's case): a preset saved by `conveyor.sh preset save` with lanes and rules.dayusd, edited
+// on the Board with only its name changed, was saved with neither: the editor kept only the rules it has a row for.
+test('Presets: Edit preset keeps the settings it has no row for, lanes and rules.dayusd, when only the name changes', async () => {
+  const w = boot({ query: '?tab=rules&project=sample' });
+  const d = data();
+  d.panels.rules.data.presets.presets[1] = { ...NIGHT, set: { cap: 4, lanes: [['issue'], ['test']], rules: { dayusd: 30, pushbatch: false } } };
+  deliver(w, d);
+  const ed = () => pp(w).querySelector('.pre-detail');
+  pick(w, 'night-shift');
+  act(pp(w), 'preset-edit-night-shift').click();
+  assert.match(ed().querySelector('.pre-kept').textContent, /no row here: lanes, dayusd\./, 'the editor names the settings it keeps');
+  act(ed(), 'preset-name').value = 'Late shift';
+  act(ed(), 'preset-name').dispatchEvent(new w.Event('input'));
+  const out = await sent(w, () => act(ed(), 'preset-save').click());
+  assert.deepEqual(JSON.parse(out[0].args[out[0].args.indexOf('--set') + 1]), { cap: 4, lanes: [['issue'], ['test']], rules: { pushbatch: false, dayusd: 30 } },
+    `the save of the renamed preset holds its lanes and rules.dayusd: ${JSON.stringify(out[0].args)}`);
+});
+
 // Bug this guards: a preset of yours could be deleted on one click, or the editor did not say which projects use it.
 test('Presets: Delete of your preset asks first, and the editor names the projects that use it', async () => {
   const w = boot({ query: '?tab=rules&project=sample' });

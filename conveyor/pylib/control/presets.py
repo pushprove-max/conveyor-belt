@@ -361,6 +361,18 @@ def save(o, c, new, held, what, err):
     return write(o["control"], dump(c), new, held, (o["holdlog"], f"preset {what}", clock(o.get("clock"))), err)
 
 
+def lanesbad(c, x, o):
+    """presetlanesbad(): when the entries x write the cap or the lanes and the record c with them written would have
+    more lanes than its cap (cap0 when that is null), the words that say so; else None."""
+    if not any(e["path"] in (["cap"], ["lanes"]) for e in x):
+        return None
+    after = c
+    for e in x:
+        after = setpath(after, e["path"], e["after"])
+    n, ls = alt(after.get("cap"), o["cap0"]), after.get("lanes")
+    return f"the record would have {len(ls)} lanes, more than its cap of {text(n, dump)}" if isinstance(ls, list) and len(ls) > n else None
+
+
 def applied(o, c, held, p, w, sk, err):
     """presetapply_(): the changes of the preset p ({id, version, set}) but the rules sk, written once, the record's
     preset field set; w is apply or putback. One that writes the cap or the lanes is refused whole when the record
@@ -371,13 +383,9 @@ def applied(o, c, held, p, w, sk, err):
     x = [{"key": e["key"], "path": e["path"], "after": e["after"]}
          for e in pairkept(c, pairkept(c, x, "teststep", "solo", "refused"), "testskip", True, "refused") if e["kept"] is None]
     x = [e for e in x if e["path"] == ["cap"]] + [e for e in x if e["path"] != ["cap"]]
-    if any(e["path"] in (["cap"], ["lanes"]) for e in x):
-        after = c
-        for e in x:
-            after = setpath(after, e["path"], e["after"])
-        n, ls = alt(after.get("cap"), o["cap0"]), after.get("lanes")
-        if isinstance(ls, list) and len(ls) > n:
-            raise Refused(f"conveyor: preset {w} {text(p['id'], dump)}: the record would have {len(ls)} lanes, more than its cap of {text(n, dump)}; nothing changed", 2)
+    y = lanesbad(c, x, o)
+    if y:
+        raise Refused(f"conveyor: preset {w} {text(p['id'], dump)}: {y}; nothing changed", 2)
     top = newest(c, x, o)
     sn = seen(c, x, o)
     st = p["set"]
@@ -424,7 +432,8 @@ def putback(o, args, err):
 
 
 def undo(o, args, err):
-    """presetundo(): each rule the last apply changed back to its value before, and the preset in force before."""
+    """presetundo(): each rule the last apply changed back to its value before, and the preset in force before; refused
+    whole when the record it would make has more lanes than its cap (lanesbad())."""
     if args and (len(args) != 2 or args[0] != "--at"):
         raise Refused("usage: conveyor.sh preset undo [--at <time>]", 2)
     c, held = record(o)
@@ -442,6 +451,9 @@ def undo(o, args, err):
         x = [{"key": e["key"], "path": e["path"], "after": e["value"]} for e in pflat({k: v for k, v in was.items() if k != "preset"})]
     except Fails as e:
         raise Refused("conveyor: no preset apply to undo; nothing changed") from e
+    y = lanesbad(c, x, o)
+    if y:
+        raise Refused(f"conveyor: preset undo: {y}; nothing changed", 2)
     new = put(c, x, newest(c, x, o), was.get("preset"), seen(c, x, o))
     return save(o, c, new, held, "undo", err)
 
