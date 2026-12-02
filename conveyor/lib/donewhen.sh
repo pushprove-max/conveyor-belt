@@ -359,8 +359,12 @@ dwdetail() { # <card>
 # {card, excerpts: [{review, at, side, from, lines}], steps}. The Board reads it when a finding's place is opened (history excerpts).
 # steps: the card's step list, each start line oldest first as {of, time, reloadSec}: the seconds its code reload
 # took (began(), lib/card.sh), null on a line written before start lines carried it.
+# The lines are the archive's (archsince(), lib/records.sh: a finished card's lines move there), then the live ones. A
+# card's lines go to the month of its last line, so an id that starts with its date (c<YYYYMMDD>T) reads no older month.
 exdetail() { # <card>
-  { olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
+  local m=0000-00
+  [[ $1 =~ ^c([0-9]{4})([0-9]{2})[0-9]{2}T ]] && m=${BASH_REMATCH[1]}-${BASH_REMATCH[2]}
+  { archsince retried "$m"; archsince cards "$m"; olds; recs; } 2>/dev/null | jq -cRn --arg c "$1" '[inputs | fromjson? | objects | select(.card == $c)] as $l
     | {card: $c, excerpts: [$l[] | select(.step == "review") | .time as $t | .excerpts | arrays[] | objects | {review: $t} + .],
       steps: [$l[] | select(.step == "start") | {of, time, reloadSec}]}'
 }

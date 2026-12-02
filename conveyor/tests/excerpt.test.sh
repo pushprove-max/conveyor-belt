@@ -150,6 +150,21 @@ EOF
   [ "$(loop history excerpts c9)" = '{"card":"c9","excerpts":[],"steps":[]}' ] || fail "a card with no reviewed lines is not an empty list: $(loop history excerpts c9)"
 }
 
+# Bug (#2530 follow-up): once the archive run moves a finished card's lines to the monthly archive (cards-YYYY-MM and
+# retried-YYYY-MM), history excerpts reads the live records alone and gives the card no steps and no excerpts. The
+# card's id is of 2026-02 and its lines are in the 2026-03 files (a card's lines go to the month of its last line).
+t_exdetailarchived() {
+  local c=c20260228T230000-x-0
+  setup '[]'; mkdir -p "$ST/archive"
+  printf '%s\n' "{\"card\":\"$c\",\"step\":\"start\",\"time\":\"2026-02-28T23:00:30Z\",\"of\":\"build\",\"reloadSec\":0}" \
+    | gzip -c > "$ST/archive/retried-2026-03.jsonl.gz"
+  printf '%s\n' "{\"card\":\"$c\",\"step\":\"start\",\"time\":\"2026-03-01T00:00:30Z\",\"of\":\"review\",\"reloadSec\":4.5}" \
+    "{\"card\":\"$c\",\"step\":\"review\",\"time\":\"2026-03-01T00:01:00Z\",\"reason\":\"\",\"excerpts\":[{\"at\":\"a.sh:2\",\"side\":\"new\",\"from\":2,\"lines\":[\"x\"]}]}" \
+    | gzip -c > "$ST/archive/cards-2026-03.jsonl.gz"
+  [ "$(loop history excerpts "$c" | jq -c '[(.excerpts | map([.review, .at])), .steps]')" = '[[["2026-03-01T00:01:00Z","a.sh:2"]],[{"of":"build","time":"2026-02-28T23:00:30Z","reloadSec":0},{"of":"review","time":"2026-03-01T00:00:30Z","reloadSec":4.5}]]' ] \
+    || fail "history excerpts $c loses the archived card's steps or excerpts: $(loop history excerpts "$c")"
+}
+
 # #2032 D4. Bugs: history reviews gives another card's reviews, numbers them other than the track does, loses the
 # judge's sort, effect or reason of a finding (or its order in the review), gives a review the judge did not read no
 # findings (its [P<n>] lines are them), drops an answer's id or its first round and line, or drops bookSec. The reader is called on
