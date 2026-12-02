@@ -1670,8 +1670,11 @@ its first search of code. It then names a tool for each search: `find_symbol` to
 It sends a search for strings, comments, settings or file names to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
-project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex build or fix session gets no
-Serena, and neither does an OpenCode or Antigravity session. When Serena is not installed on the build machine, the
+project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex or Antigravity build or fix
+session gets no Serena, and neither does an OpenCode session. An Antigravity review or judge gets Serena from the file
+`.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there,
+when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it, that session
+starts without Serena. When Serena is not installed on the build machine, the
 sessions start without it, and the log says `Serena rule on, but serena is not installed`. The Rules tab's row in
 Models sets the rule, as does `conveyor.sh control rules serena=build,fix,testfix`; `serena=off` turns it off.
 `conveyor.sh setup --serena yes` installs Serena and turns the rule on ([Setup](setup.md#setup)).

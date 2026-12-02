@@ -18,11 +18,13 @@
 // names its path, inside the worktree or the folder <worktree>.rv beside it (noshell(), lib/review.sh) once its
 // symbolic links are followed, is {"decision": "auto_approve"}, as is a command (run_command) that is one search the
 // read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, status, log or grep, with only
-// the flags it lists and its paths and folder in the worktree or <worktree>.rv. Every other call is refused.
+// the flags it lists and its paths and folder in the worktree or <worktree>.rv, as is an MCP call of a tool of the
+// Serena Conveyor gave the session (./mcp.mjs). Every other call is refused, and every MCP call without --readonly.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
 import { lstatSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
 import { abs, screen } from "../opencode/screen.mjs"
+import { ismcp, mcpwhy } from "./mcp.mjs"
 
 const [settings, dir] = process.argv.slice(2)
 // Written at once (writeSync): a pipe written the other way may not be flushed before the exit.
@@ -256,6 +258,12 @@ try {
   try { call = JSON.parse(readFileSync(0, "utf8")) } catch { no("conveyor: the call agy gave the guard hook is not JSON: refused") }
   const tc = call && typeof call.toolCall === "object" && call.toolCall ? call.toolCall : {}
   const tool = tc.name, args = tc.args && typeof tc.args === "object" ? tc.args : {}
+  // An MCP tool call: only a read-only session's call of the Serena Conveyor gave it, and of its tools (./mcp.mjs).
+  if (ismcp(tool)) {
+    const why = mcpwhy(tool, args, settings === "--readonly", dir)
+    if (!why) yes()
+    no(`conveyor: ${why}`)
+  }
   const map = TOOLS[tool]
   if (!map) no(`conveyor: the tool ${tool} is not one a card session may use (it may use ${Object.keys(TOOLS).join(", ")}): refused`)
   // A command run in another folder (its Cwd) is screened from that folder, as Claude Code's cwd.

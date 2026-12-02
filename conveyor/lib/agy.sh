@@ -48,7 +48,7 @@ agyro() { # <folder> <model> <effort> [flag ...]
   cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
 }
 # An agy session starts only with every guard in place, else it prints why and fails: agy on PATH, node for the guard
-# hook, the guard hook and what it runs (AGY_GUARD, ../opencode/screen.mjs and guard.sh) and the card's settings file.
+# hook, the guard hook and what it runs (AGY_GUARD, agy/mcp.mjs, ../opencode/screen.mjs and guard.sh) and the card's settings file.
 # It then writes the worktree's .agents/hooks.json, the workspace hooks file agy reads: one PreToolUse hook on every
 # tool, the guard hook on the card's settings (agy/guard.mjs). git's exclude file for the repository (read by every
 # worktree of it, as deps() in lib/push.sh uses it) names that file once, so it is never part of the change; a project
@@ -59,8 +59,8 @@ agyready() { # <worktree> [readonly]
   local g=${AGY_GUARD%/*}/../opencode x c ro=${2:-}
   command -v agy >/dev/null || { echo "agy is not on PATH, for the Antigravity model"; return 1; }
   command -v node >/dev/null || { echo "node is not on PATH, for the agy guard hook: an agy session would run without the command guards, so it does not start"; return 1; }
-  [ -f "$AGY_GUARD" ] && [ -f "$g/screen.mjs" ] && [ -x "$g/guard.sh" ] \
-    || { echo "the agy guard hook $AGY_GUARD (or opencode/screen.mjs or opencode/guard.sh beside it) is missing: an agy session would run without the command guards, so it does not start"; return 1; }
+  [ -f "$AGY_GUARD" ] && [ -f "${AGY_GUARD%/*}/mcp.mjs" ] && [ -f "$g/screen.mjs" ] && [ -x "$g/guard.sh" ] \
+    || { echo "the agy guard hook $AGY_GUARD (or mcp.mjs, opencode/screen.mjs or opencode/guard.sh beside it) is missing: an agy session would run without the command guards, so it does not start"; return 1; }
   if [ "$ro" = readonly ]; then c="node $(sq "$AGY_GUARD") --readonly $(sq "$1")"
   else [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an agy session would run without the command guards, so it does not start"; return 1; }
     c="node $(sq "$AGY_GUARD") $(sq "$1.settings") $(sq "$1")"; fi
@@ -87,8 +87,9 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
   local rc sec f s p no='' kn=''
   s=$(agyready "$1" readonly) || { echo "the reviewer is the Antigravity model $4, and its session cannot start: $s; or set another reviewer (conveyor.sh control reviewer)"; return 1; }
   p=$(noshell "$1" "$2" "$3" "" noagents) || { echo "$p"; return 1; }
+  serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
   sec=$SECONDS
-  (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
+  (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
   watch $! "$1.events" "$1.live" review "$4" antigravity "$5"; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.events" 2>/dev/null | tail -n 1)
@@ -116,7 +117,8 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
   local p
   p=$(agyready "$1" readonly) || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
-  p=$2$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
+  p=$2$SERENA_SAY$'\n\n'"You have no shell: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] && jq -Rrn "$AGYANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
