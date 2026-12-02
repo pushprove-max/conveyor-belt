@@ -381,7 +381,7 @@ stopped() { # <card> <issue>
 # is read from what the session wrote there ($e). A Codex review says it in its stream's last error or turn.failed
 # event, the status there after the word "status" when Codex names it its own way, or, when its stream names no such
 # error, in the last line of what it wrote to stderr. The same session, a build's, a fix's or a review's
-# (Claude's or Codex's), then runs again
+# (Claude's, Codex's or OpenCode's), then runs again
 # after 1, 2, 4 and 8 times API_PAUSE (the live record says so meanwhile), and only a fifth such result fails it, naming
 # the error. What the refused tries used is added to the step's tokens, usage and seconds. Each such error is marked
 # (APIERR: the time until which it is fresh): while it is fresh the loop picks no card (run()) and no card starts a
@@ -389,11 +389,11 @@ stopped() { # <card> <issue>
 # APISAID: the words a failed session's output ends with ($codex: whether it is Codex's, a review's or a build's). A Claude session's are
 # its error result. Codex's are its error event, or a line that is no JSON at all: Codex can say
 # "API Error: 429" in plain words, and that is an error as an event is. Only Codex's words name a status after the
-# word "status": a Claude session's result is the card's own words too, and "expected status 500, got 200" is a failed test, not an outage.
+# word "status": a Claude session's result is the card's own words too, and "expected status 500, got 200" is a failed test, not an outage. An OpenCode session's or review's (codex false) are its last error event, {type: "error", error: {name, data: {message, statusCode}}} (1.x), or {type: "error", error: {type, message, status}} (2.x, status the provider's HTTP status): its message (else its name or type), after "API Error: <status>" when the event names a status as a number, or after "API Error: Connection error: " when its type is provider.transport (2.x: the connection was lost, timed out or never made, as in "Connection lost while reading the response"), so a 429, a 5xx or a lost connection is read as Claude's is, and an overloaded or connection-reset message as Claude's words are; the status is the event's own field, never the model's words.
 APISAID='([inputs | select(test("\\S")) | (fromjson? // {type: "plain", message: .}) | objects
-    | select(.type | if $codex then IN("error", "turn.failed", "plain") else . == "result" end)] | last) as $r
+    | select(.type | if $codex then IN("error", "turn.failed", "plain") else IN("result", "error") end)] | last) as $r
   | if $r == null then (if $codex then empty else $e end) elif $r.type == "result" then $r | select(.is_error == true) | .result
-    elif $r.type == "turn.failed" then $r.error.message else $r.message end | strings'
+    elif $r.type == "turn.failed" then $r.error.message elif $r.type == "plain" then $r.message else $r.message // ($r.error | objects | (.data | objects // {}) as $d | ($d.message // .message // .name // .type | strings) as $m | ([$d.statusCode, .status] | map(numbers) | first) as $c | if $c != null then "API Error: \($c) \($m)" elif .type == "provider.transport" then "API Error: Connection error: \($m)" else $m end) end | strings'
 APIERROR=$APISAID'
   | if test("API Error\\W{1,3}403\\b") then (if test("cloudflare|attention required"; "i") then "403 Cloudflare" else empty end)
     else ((capture("(API Error" + (if $codex then "|\\bstatus" else "" end) + ")\\W{1,3}(?<c>429|5[0-9][0-9])\\b") | .c)
@@ -425,14 +425,14 @@ apihold() { # <worktree> <step> <output file>
   done
 }
 apitries() { # <worktree> <step> <output file> <command ...>
-  local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false said APIRESUME='' APIRESUMED=''; shift 3
+  local wt=$1 st=$2 o=$3 t rc api try=0 w at used=null s codex=false oc said APIRESUME='' APIRESUMED=''; shift 3
   # Codex's words are read as Codex's (APISAID) for a Codex review and for a session a try of which ran on Codex
   # (<worktree>.out.codex, session1()): not the seat before the first try, as `control model` can move it in a wait.
   [ "$1" != codexreview ] || codex=true
   apihold "$wt" "$st" "$o"
   while :; do
     rm -f "$wt.spent"; t=$("$@"); rc=$?
-    [ "$1" != session1 ] || [ ! -e "$wt.out.codex" ] || codex=true
+    [ "$1" != session1 ] || [ ! -e "$wt.out.codex" ] || codex=true; oc=false; [ "$1" != opencodereview ] && ! jq -e '.model // "" | startswith("opencode:")' "$wt.spent" >/dev/null 2>&1 || oc=true # oc: this try ran on OpenCode (its own spent record's model, before the fold below), so its words stay out of the reason
     # What the tries the API refused before this one used is on the step's line too, or on the blocked one's spent.
     if [ "$used" != null ]; then
       if [ $rc = 0 ]; then s=$(jq -c --argjson p "$used" "$APIFOLD" <<<"$t") && t=$s
@@ -446,14 +446,14 @@ apitries() { # <worktree> <step> <output file> <command ...>
       [ -n "$api" ] || [ $codex = false ] || { said=$wt.err; api=$(jq -rRn --argjson codex true --rawfile e "$wt.err" "$APIERROR" "$said" 2>/dev/null); }
     fi
     [ -n "$api" ] || { printf '%s\n' "$t"; return $rc; }
-    # The API refused it: not a CLI that stopped before any work (nostart()), so no check session puts the card back. A try that failed on the subscription login and then through the proxy (bothsaid()) keeps the login's cause on the reason of the fifth. The reason of a Codex review or of a session on a Codex builder model holds none of Codex's words (a URL in them can hold a credential, and a reason goes to a GitHub comment): a review's names the events file kept for its last try (keptnote(), reviewkeep(), lib/review.sh), and a blocked session's output and errors are kept in the card's kept folder (block(), lib/push.sh). Nor does the login's cause kept from a proxy try: only its first line, never the words below it.
+    # The API refused it: not a CLI that stopped before any work (nostart()), so no check session puts the card back. A try that failed on the subscription login and then through the proxy (bothsaid()) keeps the login's cause on the reason of the fifth. The reason of a Codex review or of a session on a Codex builder model holds none of Codex's words, nor that of an OpenCode review or of a try on an OpenCode model any of its error event's words (a provider can echo a credential in them) (a URL in them can hold a credential, and a reason goes to a GitHub comment): a review's names the events file kept for its last try (keptnote(), reviewkeep(), lib/review.sh), and a blocked session's output and errors are kept in the card's kept folder (block(), lib/push.sh). Nor does the login's cause kept from a proxy try: only its first line, never the words below it.
     jq -c 'del(.start)' "$wt.spent" > "$wt.spent.new" 2>/dev/null && mv -f "$wt.spent.new" "$wt.spent" || rm -f "$wt.spent.new"
     s=$APIERR.$BASHPID; jq -n --argjson p "$API_PAUSE" 'now + 5 * $p' > "$s" 2>/dev/null && mv -f "$s" "$APIERR" || rm -f "$s"
     # A review that wrote its verdict and then failed (1, not 2) answered: its API error is marked as any is, so the
     # queue pauses, but it is never run again.
     [ "$st" != review ] || [ $rc = 2 ] || { printf '%s\n' "$t"; return $rc; }
     [ $try -lt 4 ] || { s=''; [[ $t != 'on the subscription login, '* ]] || { s=${t%%$'\n'*}; s=", through the proxy; ${s%%; through the proxy, *}"; [[ $t != *$'\n'* ]] || [ $codex = true ] || s+=$'\n'${t#*$'\n'}; }
-      printf 'the model API refused (%s) at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$api" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)"; return 1; }
+      printf 'the model API refused (%s) at each of 5 tries, made %ss, then 2, 4 and 8 times that, apart%s\n%s\n' "$api" "$API_PAUSE" "$s$(keptnote "$t")" "$([ $codex = true ] || [ $oc = true ] || jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null | tail -n 60)"; return 1; }
     read -r w at <<<"$(jq -rn --argjson p "$API_PAUSE" --argjson t "$try" '($p * pow(2; $t)) as $w | "\($w) \(now + $w | floor)"')"
     try=$((try + 1)); used=$(jq -c 'del(.step)' "$wt.spent"); APIRESUME=1; APIRESUMED=''; jq -e '.resumed' <<<"$used" >/dev/null 2>&1 && APIRESUMED=1; [ "$1" != session1 ] || usdleft "$(jq -cs . "$wt.spent" 2>/dev/null | stepswork | jq -r '.usd // 0' 2>/dev/null)" # the next try's cap, less what the tries before it spent (usdleft(), lib/records.sh); each retry of a Claude build resumes the refused session by the id its output names (session1(); other agents and steps run again from nothing), so a try refused before it named one leaves the resume to the next; a resumed try is the step's one resume, so no later try resumes (APIRESUMED)
     jq -cn --arg s "$st" --arg a "waiting: the model API refused ($api); trying again at $(p_date "@$at" +%H:%M)" --slurpfile u "$wt.spent" \

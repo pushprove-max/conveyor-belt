@@ -419,3 +419,59 @@ t_opencodelimit() {
   seatset model opencode:prov/mod-1; out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   [ "$(st 'select(.step == "picked") | .issue')" = 7 ] && [ -e "$STUB/oc-run" ] || fail "Claude's limit held back the OpenCode builder's card: $out"
 }
+
+# An OpenCode build whose tries end on the error events in $STUB/refusals, one a try, then build; apiPause short.
+ocrefused() { # <error event> ...
+  ocsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  # Each try records itself and reports its usage, then ends on the first error event left in $STUB/refusals, else builds.
+  printf '%s\n' 'date +%s.%N >> "$STUB/calls"; echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.01,\"tokens\":{\"input\":3,\"output\":1}}}"' \
+    'e=$(head -n 1 "$STUB/refusals"); tail -n +2 "$STUB/refusals" > "$STUB/refusals.new"; mv "$STUB/refusals.new" "$STUB/refusals"' \
+    '[ -z "$e" ] || { echo "$e"; exit 1; }; echo two >> a.txt' > "$STUB/oc-cmd"
+  printf '%s\n' "$@" > "$STUB/refusals"
+}
+
+# Bugs: an OpenCode session the model API refused (an error event with a 429 or a 5xx status, or an overloaded or a
+# connection-reset message) failed its card at once and marked no API error, so the loop went on starting sessions
+# into the outage, where a Claude or Codex one is tried again after apiPause, then twice that, and marks the error
+# fresh (apitries()). Or OpenCode 2.x's own field, status, was not read, so its 429 was the card's failure. Or an
+# OpenCode error with no such status (a 400) is tried again as if it were one. Or a lost connection (provider.transport,
+# "Connection lost while reading the response") failed its card at once, as its words match no retry pattern. The build session is called alone
+# (session()), as the build step calls it: no card run is needed for its tries.
+t_opencodeapierror() {
+  # A 429 in OpenCode 2.x's shape (status, as 2.4.1 writes it), a 502 in 1.x's (error.data), then an overload and a
+  # lost connection that name no status (2.x's provider.internal and provider.transport; the transport one's words,
+  # as 2.4.1 writes them when the connection drops in a response, name no reset or socket error: its type says it).
+  ocrefused '{"type":"error","error":{"type":"provider.rate-limit","message":"Too Many Requests","status":429}}' \
+    '{"type":"error","error":{"name":"APIError","data":{"message":"Bad Gateway","statusCode":502}}}' \
+    '{"type":"error","error":{"type":"provider.internal","message":"The model is overloaded. Try again later."}}' \
+    '{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response"}}'
+  # Each of apitries()'s sleeps adds its length and the live record it sleeps on to $STUB/waits.
+  local held='sleep() { [ "${FUNCNAME[1]}" != apitries ] || jq -c --arg s "$1" "{s: \$s, action}" "$FXWT.live" >> "$STUB/waits"; command sleep "$@"; }; ' # sleep: the engine's own wait, passed on unchanged
+  fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"; cp "$APIERR" "$STUB/marked"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ "$(wc -l < "$STUB/calls")" = 5 ] && grep -qx two "$FXWT/a.txt" \
+    || fail "an OpenCode session the API refused four times did not run again and build its change: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+  # The waits: apiPause, then 2, 4 and 8 times it, the card's live record naming each error.
+  [ "$(jq -sc 'map(.s)' "$STUB/waits")" = '["0.02","0.04","0.08","0.16"]' ] \
+    && jq -se '[.[].action | capture("^waiting: the model API refused \\((?<c>[^)]*)\\); trying again at ").c] == ["429", "502", "overloaded", "connection reset"]' "$STUB/waits" >/dev/null \
+    || fail "the OpenCode session's tries were not apiPause, then 2, 4 and 8 times it, apart, its live record naming the error: $(cat "$STUB/waits" 2>&1)"
+  # The refusal marked the API error (APIERR) fresh past the first try, so the loop picks no card meanwhile.
+  jq -en --argjson first "$(sed -n 1p "$STUB/calls")" --slurpfile u "$STUB/marked" '($u[0] | numbers) > $first' >/dev/null \
+    || fail "the OpenCode refusal marked no API error: first try at $(sed -n 1p "$STUB/calls"), marked $(cat "$STUB/marked" 2>&1)"
+  # A 400 is the card's own failure: one try, no wait, and the mark left as it was.
+  echo '{"type":"error","error":{"name":"APIError","data":{"message":"Invalid request","statusCode":400}}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
+  fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 1 ] && [ ! -s "$STUB/waits" ] && cmp -s "$STUB/marked" "$ST/apierror" \
+    && ! grep -q 'the model API refused' "$T/$CASE/run.out" || fail "an OpenCode 400 was tried again or marked as an API error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the reason of an OpenCode build the API refused at each of 5 tries held its last error event's message, and a
+# blocked card's reason goes to a public issue comment (blockcomment(), lib/push.sh): a provider that echoes a
+# credential in its 502 put it there.
+t_opencodeapisecret() {
+  local e='{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway for Authorization: Bearer ocsecret-example-1","status":502}}'
+  ocrefused "$e" "$e" "$e" "$e" "$e"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 5 ] && grep -q '^the model API refused (502) at each of 5 tries' "$T/$CASE/run.out" \
+    || fail "an OpenCode session refused with a 502 at each try did not fail on its fifth, naming the error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+  ! grep -q ocsecret-example "$T/$CASE/run.out" || fail "the OpenCode error event's words, with the credential it echoed, are in the blocked reason: $(cat "$T/$CASE/run.out")"
+}
