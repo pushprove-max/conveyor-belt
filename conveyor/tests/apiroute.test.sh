@@ -303,6 +303,9 @@ t_zerodoctor() {
     || fail "doctor did not warn of a route whose stream reports usage 0: $out"
   echo 12 > "$STUB/used"; out=$(cd "$R" && loop doctor 2>&1)
   ! grep -qF "reports token usage 0" <<<"$out" || fail "doctor warned of a route whose answers report their usage: $out"
+  # Bug: the shared stub ran doctor's judge check (askcheck(), the one-word prompt with no tools) as a session, so this
+  # case's $STUB/build answered it with no result text and doctor reported the judge missing.
+  grep -qE '^ok: the judge \([^)]*, claude\) answers a call with no tools$' <<<"$out" || fail "doctor's judge check was not answered by the stub's no-tools answer: $out"
 }
 
 # Each kind's key as the session is given it (proxyenv(), codexargs()), called in the engine's shell: the Anthropic
