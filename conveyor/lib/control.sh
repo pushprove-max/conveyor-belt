@@ -11,7 +11,10 @@
 # per-card seats by issue number ({"<issue>": {builder, reviewer, judge}}, each left out or {model, effort (null: the
 # project's)}, `control card`), which that issue's card runs on in place of the project's (seat(), SEATCARD);
 # judgeOn is whether the judge reads the reviews (judged()), judgeAlways the finding kinds it always accepts and judgeRare
-# the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); account and
+# the levels (P0 to P3, none by default) at which it may decline a finding as a rare case (judgeprompt()); judgeLight
+# is null (the default: off) or the light judge {model, effort (none: medium; agy's default for an Antigravity
+# model)}, `control judge light`, which judges a
+# review with no P0 finding of a change to no pipeline file in place of judge (judgelight(); judged()); account and
 # reviewAccount are null or the name of one of the host file's accounts (ACCT, above); start is where
 # the owner's new issues start, queue or held (startCollaborator, held by default, is where a collaborator's start:
 # openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
@@ -121,6 +124,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
       and (.cards | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "object" and length > 0
         and (keys - ["builder", "reviewer", "judge"]) == [] and all(.[]; type == "object" and (keys - ["effort"]) == ["model"] and (.model | type == "string")
           and (.effort == null or (.effort | type == "string"))))))
+      and (.judgeLight == null or (.judgeLight | type == "object" and (keys - ["effort"]) == ["model"] and (.model | type == "string") and (.effort == null or (.effort | type == "string"))))
       and (.judgeOn | type == "boolean") and (.judgeAlways | type == "array" and all(type == "string"))
       and (.judgeRare | type == "array" and all(IN("P0", "P1", "P2", "P3")))
       and (.depGuard | type == "boolean") and (.forced | type == "array" and all(type == "number"))
@@ -328,6 +332,16 @@ JUDGENOW='def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.
     | if $a != null then {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark
       else ([$ok[][]] | first) as $m | select($m != null) | of($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g} end;'
 judgeseat() { seat judge; }
+# The light judge (the control record's judgeLight, `control judge light`) as {model, effort, agent}: its model on
+# the CLI the pack's models.allowed lists it under for the review, at its effort, else medium (an Antigravity one at
+# "", agy's default for the model), as judgenow() gives the record's judge. Nothing, and a failure, when the record
+# sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat()) stands.
+judgelight() {
+  local c a; c=$(ctl 2>/dev/null) && modelsallowed a 2>/dev/null || return 1
+  jq -ce --argjson c "$c" "$SEATNOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string")) | .model as $m
+    | ([$ok | to_entries[] | select(.value | index($m)) | .key] | first) as $g | select($g != null)
+    | {model: $m, effort: (.effort // (if $g == "antigravity" then "" else "medium" end)), agent: $g} | ocmark' <<<"$a" 2>/dev/null
+}
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
 judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAlways' <<<"$c"; }
@@ -1541,7 +1555,7 @@ control() { # [action [arguments]]
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue | card id> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | rules p2followups=<queue|hold|batch> | rules mutwhen=<off|test|build|both> | rules mutmin=<1-100> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | judge light <model> [effort] | judge light default | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1838,6 +1852,15 @@ control() { # [action [arguments]]
           for x in "${@:2}"; do [[ $x =~ ^P[0-3]$ ]] || { bad; return; }; done
           f='.judgeRare = ($v[1:] | unique)'
         fi
+      # The light judge (judgeLight, judgelight()): a model the pack's models.allowed lists for the review, at an effort
+      # its CLI takes (cardok(), as a card's judge is checked); default takes it off, so every review has the judge.
+      elif [ "$a" = judge ] && [ "${1:-}" = light ]; then
+        if [ $# = 2 ] && [ "$2" = default ]; then f='.judgeLight = null'
+        else [ $# -ge 2 ] && [ $# -le 3 ] || { bad; return; }
+          modelsallowed ma 2>/dev/null || ma=''; x=$(cardok judge "$2" "${3:-}") || return 1
+          [ -z "$x" ] || { echo "conveyor: $x; nothing changed" >&2; return 2; }
+          f='.judgeLight = {model: $v[1]} + (if $v[2] == null then {} else {effort: $v[2]} end)'
+        fi
       else [ $# -ge 1 ] && [ $# -le 3 ] || { bad; return; }
       if [ "$1" = default ]; then [ $# = 1 ] || { bad; return; }; f='.[$a] = null'; else
       # A CLI installed on this host (hostclis(), which conveyor.sh read afresh for that CLI before the lock) and any
@@ -2003,11 +2026,11 @@ pysame() { # <what> <py> <sh> [args]
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
 # release or now, the area prefix for rules), o (now's open issues and the card ids of now that count, nowrefuse()),
 # hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for
-# a card's seat set to a model).
+# a card's seat or the light judge set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=()
   case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;; rules) k=("prefix=$p") ;;
-    model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc") ;;
+    model | reviewer | judge | tests) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \

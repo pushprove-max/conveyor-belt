@@ -1377,6 +1377,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   any of P0 to P3, or May decline as a rare case on the Rules tab). A rare case is a finding whose proof needs an input, timing or setup that the project runs only
   rarely. At each other level, "rare case" is no reason to decline. `conveyor.sh control judge rare none` clears the
   levels. The default is none: the judge declines no finding as a rare case,
+- the light judge (`conveyor.sh control judge light <model> [effort]`): a model that judges a review in place of the
+  judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any other
+  review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review.
+  `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review,
 - where new issues start: yours (`start`) and a collaborator's (`startCollaborator`; [Who opened an
   issue](#who-opened-an-issue)),
 - Land as: `main` or `pr` (`conveyor.sh control land-as main|pr`, or Land as on the Rules tab; [Land

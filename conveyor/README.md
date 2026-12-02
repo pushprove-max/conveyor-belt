@@ -45,9 +45,10 @@ session file, and nor does a Codex run that fails before it starts a session, su
 are kept in <name>". A review stopped before it wrote any events or errors keeps nothing, and its reason names no file.
 
 `conveyor.sh control judge on|off`, `conveyor.sh control judge always [<kind>...]`,
-`conveyor.sh control judge rare <level>...|none` and
+`conveyor.sh control judge rare <level>...|none`,
+`conveyor.sh control judge light <model> [effort]|default` and
 `conveyor.sh control judge <cli> <model> [effort]` set the review's judge (below, The judge): each project's record holds
-its own, and the Board's Rules tab sets them in its Judge row.
+its own, and the Board's Rules tab sets all of them but the light judge in its Judge row.
 
 `conveyor.sh control tests <cli> <model> [effort]` sets the Tests seat (below, Test actions), and
 `conveyor.sh control tests default` clears it.
@@ -427,6 +428,13 @@ as a rare case: a finding whose proof needs an input, timing or setup that the p
 such a decline starts with "rare case". At each other level, "rare case" is no reason to decline.
 `conveyor.sh control judge rare none` clears the levels. The default is none: the judge declines no finding as a rare
 case. A word that is not a level is refused, and the setting does not change.
+
+`conveyor.sh control judge light <model> [effort]` sets a light judge: a second model that judges a review in place of
+the judge when no finding of the review is at P0 and the change touches no file of the pack's `pipelineFiles`. Any
+other review goes to the judge. The model must be one that the pack's `models.allowed` lists for the review, and the
+effort one that its CLI takes; else the command refuses it and the setting does not change. With no effort, it runs at
+medium. `conveyor.sh control judge light default` takes it off. The default is none: the judge judges every review.
+When the pack stops listing the model, the judge judges every review again.
 
 The judge also gives each finding that it accepts or marks outside a kind, from what its failure does, never from
 how likely it is. `harm`: data is lost or written wrong, wrong code lands or pushes, a check passes that should fail,

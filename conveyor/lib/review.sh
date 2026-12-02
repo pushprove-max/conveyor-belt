@@ -667,10 +667,23 @@ healsnone() { # <card> <worktree>
   [ ! -s "$2.effects" ] || { jq -c --argjson f "$fs" 'select(.finding | IN($f[]) | not)' "$2.effects" > "$2.effects.new" && mv -f "$2.effects.new" "$2.effects"; } || return 1
   healsunput "$1" <(jq -cn --argjson f "$fs" '{d: ($f | map({finding: .}))}') all
 }
+# Whether the light judge (judgelight(), lib/control.sh) may judge the review beside <worktree>: none of its findings
+# is at P0 (a finding's level is its first [P0] to [P3] mark, P1 with none, as minor() reads it), and its staged
+# change touches no pipeline file (the pack's pipelineFiles, or a file under one: onpipeline(), lib/followups.sh).
+# Fails in every other case, and when the findings, the change or the pack cannot be read: the judge then stands.
+lightok() { # <worktree>
+  local pipe names f x
+  leftovers "$1.review" | jq -Rne '[inputs | capture("\\[(?<p>P[0-3])\\]").p // "P1"] | all(. != "P0")' >/dev/null || return 1
+  names=$(git -C "$1" diff --cached --no-renames --name-only) && packget pipelineFiles pipe || return 1
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue; x=$(onpipeline "$f" <<<"$pipe") && [ -z "$x" ] || return 1
+  done <<<"$names"
+}
 # The review beside the worktree, judged: prints the review's fields, with judge (above) when the judge was asked.
-# It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
+# The judge is the light one (judgelight()) when the record sets one the pack allows and lightok() holds, else the
+# judge seat (judgeseat()). It never fails: whatever goes wrong, the review stands as the reviewer wrote it.
 judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue json> [<the tree before the last fix round> [<the tree of the card's first ruling>]]]
-  local wt=$3 ja before outside readat j why f back fu area stood=''
+  local wt=$3 ja before outside readat j why f back fu area light stood=''
   ja=$(judgeon) && [ "$(verdict "$wt.review")" != none ] && grep -Evq "$NOTFINDING" "$wt.review" \
     || { healsnone "$1" "$wt" || echo "conveyor: cannot take the kinds an earlier judge gave the findings of $1 away" >&2; printf '%s\n' "$5"; return 0; }
   # fu: the card is a review follow-up (its issue's "Follow-up depth: N", N 1 or more); area: its issue's area label,
@@ -685,7 +698,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   if ! { judgemarks "$wt" "$ja" > "$wt.judge.marks" && jq -e 'length > 0' "$wt.judge.marks" > /dev/null; } 2>/dev/null; then
     j=$(jq -cn '{failed: "the findings could not be read for the judge"}'); stood=1
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
-    ! j=$(judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); then stood=1
+    ! { light=$(judgelight) && lightok "$wt" || light=''
+      j=$(CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); }; then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
   # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
   # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the

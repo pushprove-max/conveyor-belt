@@ -343,7 +343,7 @@ class Load(unittest.TestCase):
             seed = json.load(f)
         c = schema.load_control({**seed, "laterKey": 1})
         self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
-        for k, v in (("mode", "running"), ("cap", "6"), ("held", ["7"]), ("model", {"effort": "high"})):
+        for k, v in (("mode", "running"), ("cap", "6"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):
             with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
                 schema.load_control({**seed, k: v})
             self.assertEqual(e.exception.field, k)

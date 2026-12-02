@@ -23,11 +23,11 @@ The keys, each a value the caller has (the daemon has not the caller's environme
   open                                                 for now: the open issues' numbers and the card ids of now
                                                        that count (nowrefuse()), a JSON list
   prefix                                               for rules: the pack's area prefix (labels.areaPrefix)
-  clinames, efforts                                    for a seat set to a CLI, and a card's seat set to a model:
-                                                       CLINAMES (words) and EFFORTS (lib/paths.sh)
+  clinames, efforts                                    for a seat set to a CLI, and a card's seat or the light
+                                                       judge set to a model: CLINAMES (words) and EFFORTS (lib/paths.sh)
   clis                                                 for a seat set to a CLI: the host's report (hostclis())
-  allowed                                              for a card's seat set to a model: the models.allowed in
-                                                       force (modelsallowed()), as JSON text
+  allowed                                              for a card's seat or the light judge set to a model: the
+                                                       models.allowed in force (modelsallowed()), as JSON text
   host                                                 for an account named, and each preset action: the host
                                                        file (HOST, lib/paths.sh)
 
