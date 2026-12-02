@@ -245,7 +245,8 @@ t_tadebugone() {
     && git -C "$R" add -f .conveyor/engine-areas.json "${run[@]/#/.conveyor/}" conveyor/tests/x.test.sh conveyor/lib/code.awk "$f" && git -C "$R" commit -qm 'the one-file runner and a Foreman file' || fail "the Foreman file and the runner could not be committed"
   tune --arg c 'bash .conveyor/test-changed.sh --file' '.test.fileCommand = $c'
   : > "$STUB/td-go" || fail "the debugger could not be let end"
-  id=$(loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
+  # The scratch checkout holds no pylib/: the runner's selector reads the engine's through CONVEYOR_TESTSEL_CODE.
+  id=$(CONVEYOR_TESTSEL_CODE=$SRC loop testaction debug "$f" session_claims claude:sonnet:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] \
     || fail "testaction debug $f session_claims claude:sonnet:low did not start one debugger: $id"
   # Polled: the session runs in the background, apart from the ask; its record is the only sign it ended.
   wait_until "[ \"\$(tarec $id .state)\" = done ] || [ \"\$(tarec $id .state)\" = failed ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" \
