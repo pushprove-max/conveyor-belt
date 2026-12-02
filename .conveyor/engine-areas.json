@@ -806,6 +806,7 @@
 {"area": "followups", "test": "testcards.test.sh"}
 {"area": "followups", "test": "fufiling.test.sh"}
 {"area": "followups", "test": "fupipeheal.test.sh"}
+{"area": "followups", "test": "fup2.test.sh"}
 {"area": "card", "test": "review.test.sh"}
 {"area": "card", "test": "waitnames.test.sh"}
 {"area": "card", "test": "reviewland.test.sh"}
