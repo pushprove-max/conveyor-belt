@@ -65,7 +65,8 @@ spfacts() { # <id>
 
 # The plan of a suite plan's text (tarun(), at its end): {toggles: [{setting, value, reason}], cards: [{n, title, wave,
 # depends, saves, body}], skipped: [{line, why}]}, read as an allowlist. A TOGGLE line reads when its setting is an
-# accelerator of the record (its facts') and it has a value and a reason; a second one of a setting does not. A CARD
+# accelerator of the record (its facts') and it has a reason and a value its setting takes (SPTAKES, as spapply()
+# checks it); a second one of a setting does not. A CARD
 # block (numbered from 1 in the order of its CARD lines) reads when it ends with END CARD and has a title, one WAVE (a
 # whole number from 1), one DEPENDS (none, or card numbers), one SAVES (CPU seconds, a number) and a text with a
 # `## Done when` section that has an item and one Done-when heading (issueform(), whose reason skipped names), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
@@ -104,6 +105,7 @@ SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
     | if $m == null or $m.value == "" or $m.reason == "" then skip($l; "TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>")
       elif ($names | index($m.setting)) == null then skip($l; "TOGGLE names \($m.setting), no accelerator of the facts")
       elif any(.toggles[]; .setting == $m.setting) then skip($l; "a second TOGGLE of \($m.setting)")
+      elif ($m.value | sptakes($m.setting)) != null then skip($l; "TOGGLE sets \($m.setting) to \"\($m.value)\": \($m.value | sptakes($m.setting))")
       else .toggles += [$m] end;
   [inputs] | to_entries
   | reduce .[] as {key: $i, value: $raw} ({toggles: [], cards: [], skipped: [], cur: null, n: 0};
@@ -125,7 +127,7 @@ SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
 spparse() { # <text file> <the record>
   local names plan nodw='{}' n b why adv
   names=$(jq -c '.accelerators | if type == "object" then keys else [] end' <<<"$2" 2>/dev/null) || names='[]'
-  plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPPARSE" "$1") || return
+  plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPTAKES$SPPARSE" "$1") || return
   # A card whose text issueform() refuses (gh_write() files no such issue) is left out on a second read, which leaves
   # out the cards that depend on it too. Its why in skipped ({"<n>": "<why>"}) is issueform()'s own reason: no
   # `## Done when` section with an item, or more than one Done-when heading (ISSUEFORM_TWICE, with their lines).
@@ -134,12 +136,13 @@ spparse() { # <text file> <the record>
     [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
     nodw=$(jq -c --arg n "$n" --arg w "$why" '.[$n] = $w' <<<"$nodw")
   done < <(jq -r '.cards[] | "\(.n)\t\(.body | tojson)"' <<<"$plan")
-  [ "$nodw" = '{}' ] || plan=$(jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1") || return
+  [ "$nodw" = '{}' ] || plan=$(jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPTAKES$SPPARSE" "$1") || return
   # The facts' built-in worker pool toggle (the record's poolAdvice.toggle, tools/suiteaudit.py pooladvice()) is kept
   # when the text gives no TOGGLE of its setting, so it is always there to switch. Only a toggle of three strings with
-  # no | and a setting that is an accelerator of the record is; any other shape adds none.
-  adv=$(jq -c '.poolAdvice.toggle | if type == "object" and ([.setting, .value, .reason] | all(type == "string" and length > 0 and (contains("|") | not)))
-    then {setting, value, reason} else null end' <<<"$2" 2>/dev/null) || adv=null
+  # no |, a setting that is an accelerator of the record and a value that setting takes (sptakes()) is; any other shape
+  # adds none.
+  adv=$(jq -c "$SPTAKES"'.poolAdvice.toggle | if type == "object" and ([.setting, .value, .reason] | all(type == "string" and length > 0 and (contains("|") | not)))
+    and (.setting as $s | .value | sptakes($s)) == null then {setting, value, reason} else null end' <<<"$2" 2>/dev/null) || adv=null
   jq -c --argjson a "${adv:-null}" --argjson names "$names" 'if $a != null and ($names | index($a.setting)) != null
     and (any(.toggles[]; .setting == $a.setting) | not) then .toggles += [$a] else . end' <<<"$plan"
 }
@@ -251,6 +254,15 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
 # setting the plan has no TOGGLE of, a value its setting does not take. A write that fails stops there (exit 1), and
 # the settings set before it, each named on a line, stay set.
 SPSETS='["testTmpfs", "test.cache", "test.shellAccel", "test.poolCommand", "suiteAtOnce"]'
+# <value> | sptakes(<setting>): null when the setting of SPSETS takes the value (a string) as spapply() checks it before
+# a write, else why not. spparse() keeps no TOGGLE that it refuses; spapply() checks a testTmpfs folder by testtmpfs() too.
+SPTAKES='def sptakes($s):
+  if $s == "testTmpfs" then (if test("^(auto|false)$") or startswith("/") then null else "it must be auto, false or the path of a folder from /" end)
+  elif $s == "test.cache" then (if test("^(manifest|off)$") then null else "it must be manifest or off" end)
+  elif $s == "test.shellAccel" then (if test("^(true|false)$") then null else "it must be true or false" end)
+  elif $s == "test.poolCommand" then (if test("\\S") then null else "it must be a command" end)
+  elif $s == "suiteAtOnce" then (if test("^[1-9][0-9]{0,2}$") then null else "it must be a whole number from 1 to 999" end)
+  else "the engine sets no such setting" end;'
 spapply() { # apply <id> <setting>...
   local id=${2:-} rec s v why t pj='{}' tmp='' at='' done=''
   [ "${1:-}" = apply ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && [ $# -ge 3 ] \
@@ -261,19 +273,18 @@ spapply() { # apply <id> <setting>...
   for s in "${@:3}"; do
     v=$(jq -er --arg s "$s" 'first(.toggles | arrays | .[] | objects | select(.setting == $s) | .value | strings)' <<<"$rec") \
       || { echo "conveyor: the suite plan $id has no TOGGLE of $s; nothing set" >&2; return 2; }
-    why=''
-    case $s in
-      testTmpfs) if [[ $v =~ ^(auto|false)$ || $v == /* ]]; then
+    why=$(jq -nr --arg s "$s" --arg v "$v" "$SPTAKES"'$v | sptakes($s) // empty') || return 1
+    [ -n "$why" ] || case $s in
+      testTmpfs)
           # testtmpfs() reads the value from a host file of its own, so a value it refuses is refused with its reason.
           tmp=$(jq -cn --arg v "$v" 'if $v == "false" then false else $v end') && t=$(mktemp -d) || return 1
           why="it could not be checked"
           mkdir "$t/conveyor" && jq -cn --argjson v "$tmp" '{testTmpfs: $v}' > "$t/conveyor/host.json" && why=$(XDG_CONFIG_HOME=$t testtmpfs) && why=''
-          rm -rf "$t"; why=${why//"$t/conveyor/host.json"/$HOST}
-        else why='it must be auto, false or the path of a folder from /'; fi ;;
-      test.cache) [[ $v =~ ^(manifest|off)$ ]] && pj=$(jq -c --arg v "$v" '.cache = $v' <<<"$pj") || why='it must be manifest or off' ;;
-      test.shellAccel) [[ $v =~ ^(true|false)$ ]] && pj=$(jq -c --arg v "$v" '.shellAccel = ($v == "true")' <<<"$pj") || why='it must be true or false' ;;
-      test.poolCommand) pj=$(jq -c --arg v "$v" '.poolCommand = $v' <<<"$pj") ;; # spparse() keeps no empty value
-      suiteAtOnce) [[ $v =~ ^[1-9][0-9]{0,2}$ ]] && at=$v || why='it must be a whole number from 1 to 999' ;;
+          rm -rf "$t"; why=${why//"$t/conveyor/host.json"/$HOST} ;;
+      test.cache) pj=$(jq -c --arg v "$v" '.cache = $v' <<<"$pj") ;;
+      test.shellAccel) pj=$(jq -c --arg v "$v" '.shellAccel = ($v == "true")' <<<"$pj") ;;
+      test.poolCommand) pj=$(jq -c --arg v "$v" '.poolCommand = $v' <<<"$pj") ;;
+      suiteAtOnce) at=$v ;;
     esac
     [ -z "$why" ] || { echo "conveyor: the suite plan $id sets $s to \"$v\": $why; nothing set" >&2; return 2; }
   done

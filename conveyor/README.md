@@ -2479,7 +2479,8 @@ The cards are numbered from 1 in the order of their `CARD` lines. A card depends
 When the session ends, its record (`action` suite-plan, `file` null) holds `target`, `accelerators` (the speed-ups
 in the facts, on or off, as they were at its start), `poolAdvice`, `toggles` (`[{setting, value, reason}]`), `cards`
 (`[{n, title, wave, depends, saves, body}]`) and `skipped` (`[{line, why}]`). A line or block that cannot be read
-goes in `skipped`, with its line in the text and the reason. A block that has no `END CARD`, a bad field or no text
+goes in `skipped`, with its line in the text and the reason. A `TOGGLE` line whose value its setting does not take
+(the values of `suite-plan apply`, below) is not kept as a toggle. A block that has no `END CARD`, a bad field or no text
 is not kept as a card. A card whose text has no `## Done when` section with a `- <item>` line is not kept. A card that depends on a card that is not kept, or on a card in the same or a later wave, is
 not kept. The snapshot's `tests.suitePlan` is the newest plan that ended done, with the same fields, or null. It
 also holds `filed` (the cards filed of it, below), `before` (`{time, wall, cpu}`: the newest full-suite run that ran
