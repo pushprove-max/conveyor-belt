@@ -446,9 +446,9 @@ foremen() { # <conveyor part>
   rm -rf "$OUT/plugin-bugs"
   [ -e "$cfg" ] || cfg=$PP_MAIN/conveyor/host.json
   [ -e "$cfg" ] || { echo '{"foremen":[],"error":null}'; return 0; }
-  # The host's main and its ssh target as hostof reads them (a host file it cannot read names neither).
-  hostof || main=''
-  rows=$(jq -ec --arg hm "$main" --arg ssh "$target" '(.records // []) as $r | (.foreman.groups // []) as $g
+  # hostof's main, ssh target and records (none from a file it cannot read): no records there is Needs you's "project".
+  hostof || main='' recs=''
+  rows=$(jq -ec --arg hm "$main" --arg ssh "$target" --argjson dr "${recs:-[]}" '(.records // $dr) as $r | (.foreman.groups // []) as $g
       | select(($r | type == "array" and all(type == "object" and (.repo | type == "string") and (.main | type == "string")))
           and ($g | type == "array" and all(type == "array" and all(type == "string"))))
       | (if ([$g[][]] | length == (unique | length)) then $g else [] end) as $g
@@ -521,11 +521,11 @@ foremen() { # <conveyor part>
   done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .ssh, "\u0000", .led, "\u0000"' <<<"$rows")
   jq -c '{foremen: ., error: null}' <<<"$out"
 }
-# foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (the note's since)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it); panels runs it under publish's lock. A file that cannot be read, and a value that is no such time, count as none.
+# foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (a note's since, and the snapshot's foremanNoteAt, which a retry before the snapshot leaves)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it); panels runs it under publish's lock. A file that cannot be read, and a value that is no such time, count as none.
 foreman_notes() { local f=$CACHE/foreman-notes.json new
   new=$(jq -c --arg t '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' --arg o "$(cat -- "$f" 2>/dev/null)" 'def ok: strings | select(test($t));
-    reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap.needsYou.blocked | arrays | .[] | objects
-      | .foreman | objects | select(.note | type == "string") | .since | ok | {p: $p, t: .}) as $x
+    reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap | objects | (.foremanNoteAt, (.needsYou | objects | .blocked
+      | arrays | .[] | objects | .foreman | objects | select(.note | type == "string") | .since)) | ok | {p: $p, t: .}) as $x
       ((try ($o | fromjson | objects | with_entries(select(.value | ok))) catch null) // {}; .[$x.p] = ([.[$x.p] // "", $x.t] | max))' "$RUN/conveyor.json") || return 1
   { printf '%s\n' "$new" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"; printf '%s\n' "$new"
 }

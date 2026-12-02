@@ -213,6 +213,14 @@ test('the machine: a group\'s Foreman is shown once with both its projects; a pr
   const nl = said(panel(nw, 'machine').querySelector('.foreman'));
   assert.match(nl, /Foreman of widgetshop.*A session holds the role.*last note 9 min ago.*1 waiting on it.*Foreman has it: widgetshop: #21 Stuck/);
   assert.doesNotMatch(nl, /never woken yet/);
+  // Bug: a waiting line was set as plain text, so a blocked issue titled "Fix `retry`" showed its backticks; it goes
+  // through the shared text parts, which draw the span as code.
+  const ticked = two();
+  ticked.panels.machine.data.foremen = [{ projects: ['sample'], group: false, held: true, since: null, lastWakeAt: null, waiting: ['Conveyor: sample: blocked: #13 Fix `retry`'] }];
+  const tw = boot({ tab: 'rules' }); deliver(tw, ticked);
+  const wl = panel(tw, 'machine').querySelector('.foreman-waiting > li');
+  assert.doesNotMatch(wl.textContent, /`/, `the waiting line ${wl.textContent} shows its backticks`);
+  assert.equal(wl.querySelector('code').textContent, 'retry');
   // Foremen that could not be read are said, with why; the projects still show.
   const bad = two(); Object.assign(bad.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
   const x = boot({ tab: 'rules' }); deliver(x, bad);

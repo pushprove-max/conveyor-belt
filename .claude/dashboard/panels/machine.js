@@ -92,7 +92,8 @@
       // A line is keyed by its text (a second one the same by its count): the row is drawn in place (ctx.patch).
       const seen = new Map();
       waiting.forEach((t) => {
-        const li = h('li', null, t), n = seen.get(t) || 0;
+        // Through the shared text parts: an issue title's `code` shows as a code span, never with its backticks.
+        const li = ctx.text.fill(h('li'), String(t), null, new Set(), 'waiting'), n = seen.get(t) || 0;
         seen.set(t, n + 1);
         li.dataset.key = n ? `wait:${t}#${n}` : `wait:${t}`;
         ul.append(li);

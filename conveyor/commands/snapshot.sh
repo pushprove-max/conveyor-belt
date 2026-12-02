@@ -7,7 +7,7 @@
 # /units and every watcher read the snapshot again and again: each built its own, and on a long history one build took
 # a minute, with 12 to 35 of them running at once, so no reader got one before it stopped waiting.
 # When an input changed after that build began (a record line, the retried lines, the control record, the files the
-# stream watches beside them (watch.py STATE_FILES), a card's live record or a proof run's, a card begun or ended, the
+# stream watches beside them (watch.py STATE_FILES, but for foreman-notes: each print reads it), a card's live record or a proof run's, a card begun or ended, the
 # issues list the stream keeps or the loop's, ISSUES, the test map or its run's progress (watch.py MAP_FILES):
 # snapinputs) or the kept snapshot is SNAPOLD seconds old
 # (what counts on the clock alone, and an issues list asked of GitHub), the reader starts the writer in the background.
@@ -336,12 +336,12 @@ snapprint() {
   # needsYou.blocked gets its note while the records still hold it blocked (recordsNow's blocked, when the records are
   # newer than the build: a retry took its lines out). A card of recordsNow's blocked with a note (blocked after the
   # build began) joins needsYou.blocked, fromRecords true as on the Board: /units and the Board's Needs you column read
-  # only needsYou, so its note would else show nowhere but in Overview until the next build.
+  # only needsYou, so its note would else show nowhere but in Overview until the next build. foremanNoteAt: the newest note's since (null with none), which a retry leaves: the Board keeps it (foreman_notes).
   [ -z "$nf" ] || jf+="$kb | $nf"' (if ($r | type) == "object" and ($r.blocked | type) == "array" then [$r.blocked[].card] else null end) as $held
       | (.needsYou | objects | .blocked | arrays) |= noted($held)
       | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
         then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
-        else . end'
+        else . end | .foremanNoteAt = ([$fn[] | objects | .since | strings | select(test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$"))] | max)'
   [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [.queue | objects | (.next, .order, .holding, .waiting) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))

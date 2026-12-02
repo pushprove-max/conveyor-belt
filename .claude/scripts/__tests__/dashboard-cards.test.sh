@@ -762,6 +762,14 @@ q '.panels.machine.data.foremen | map([.projects, .held, .since]) == [[["sample"
 jq --arg s "$T/fstate" '.stateDir = $s | .foreman = {groups: [["sample", "widgetshop"], ["widgetshop"]]}' "$T/host.before" > "$MAIN/conveyor/host.json"
 run
 q '.panels.machine.data.foremen | map([.projects, .held, .since]) == [[["sample"], false, null], [["widgetshop"], false, null]]' "a mark turned off is no Foreman; groups naming a project twice group nothing"
+# Bug: a host file with no records has the one record "project" on main (hostfile.sh), whose blocked cards and Foreman
+# notes Needs you shows, but the Foremen were read from the file's records alone: Projects and Foremen had no row.
+echo 'sess-1 2026-11-12T08:00:00Z' > "$FM/session"
+jq --arg s "$T/fstate" 'del(.records) | .stateDir = $s' "$T/host.before" > "$MAIN/conveyor/host.json"
+printf '%s\n%s\n%s\n@@end\n' "$P" "$P_URL" 1794000000 > "$T/ssh-out" # the host's answer for its one record
+run
+q '.panels.machine.data | .foremenError == null and (.foremen | map([.projects, .held, .since]) == [[["project"], true, "2026-11-12T08:00:00Z"]])' "a host file with no records has its one project's Foreman"
+: > "$FM/session"
 # Bug (issue 454): with the belt on an ssh host, a record's main is the host's path, not on this machine; the Foreman
 # runs here in a checkout whose origin is that repository and marks its claim there, and the page read only under
 # main and said "No Foreman". sample's checkout holds its ledger and is found by it; widgetshop's lies beside the

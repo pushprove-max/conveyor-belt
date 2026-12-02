@@ -34,10 +34,11 @@ snap() {
               gh: true, diskFreeKb: 500000000, builderCap: 3, models: {claude: "claude-x", codex: "gpt-x"}},
      cost: {today: 0, week: 0, perLanded: null, landedAfter: {"1": 0, "2": 0, "3": 0, more: 0}, unpricedSteps: 0, cards: []}}'
 }
-# publish <blocked json of two> [<retried json of two>] -- one --publish from a fresh live feed (one has no blocked card).
+# publish <blocked json of two> [<retried json of two>] [<fields added to two's snapshot>] -- one --publish from a fresh
+# live feed (one has no blocked card).
 publish() {
-  jq -cn --argjson a "$(snap '[]')" --argjson b "$(snap "$1")" --argjson r "${2:-[]}" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
-    records: [{repo: "one", snap: $a, steered: true, repoUrl: null, lastPushAt: null}, {repo: "two", snap: $b, retried: $r, steered: true, repoUrl: null, lastPushAt: null}],
+  jq -cn --argjson a "$(snap '[]')" --argjson b "$(snap "$1")" --argjson r "${2:-[]}" --argjson x "${3:-{\}}" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
+    records: [{repo: "one", snap: $a, steered: true, repoUrl: null, lastPushAt: null}, {repo: "two", snap: ($b + $x), retried: $r, steered: true, repoUrl: null, lastPushAt: null}],
     stream: {live: true, heardAt: $at, since: null, error: null}}' > "$OUT/stream.json"
   env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/home" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$T/ws" \
     CONVEYOR_SCRATCH="$T/scratch" CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 30)" bash "$DASH" --publish 2> "$T/err" \
@@ -92,5 +93,14 @@ for k in '' 'not json' '{"two":"yesterday","one":"2026-11-12T07:00:00Z"}'; do
   v=$(data "$FM"); w='null'; [ "$k" = "${k#\{}" ] || w='"2026-11-12T07:00:00Z"'
   [ "$v" = "[[\"one\",false,$w,[]],[\"two\",false,null,[\"Limit: 91% of the week used\"]]]" ] \
     || fail "the kept file '$k' did not count as no time for two (one: $w): $v"
+done
+# Bug: a note and then a retry before any snapshot read the note: no snapshot had the card blocked with its note, so
+# Projects and Foremen said "never woken yet". The snapshot's foremanNoteAt (the newest note's time, which the retry
+# leaves) gives it; one that is no time, or null, gives none.
+for x in '{"foremanNoteAt":null}' '{"foremanNoteAt":"soon"}' '{"foremanNoteAt":"2026-11-12T11:00:00Z"}'; do
+  : > "$CACHE/foreman-notes.json"
+  publish '[]' '[]' "$x"
+  w=null; [[ $x != *T11* ]] || w='"2026-11-12T11:00:00Z"'
+  [ "$(data '.panels.machine.data.foremen[1].lastNoteAt')" = "$w" ] || fail "with no blocked card and two's snapshot $x, two's last note time is not $w: $(data "$FM")"
 done
 echo "PASS: dashboard-foreman-notes"

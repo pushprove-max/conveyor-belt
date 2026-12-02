@@ -11,7 +11,7 @@ ends). Every line has `type` and `at` (when it was printed):
             lastPushAt (when the last push that worked was recorded, null for none)}. The first line is one; a new one
             follows a new kept snapshot put in place by its writer when the last line's was built too early to read
             the change it was asked for (as that change), a new record line, a retry, a push, a new guard reading, the
-            test map's run or map, a change to loop.json, as the loop starts (record), a control change (control), the
+            test map's run or map, a change to loop.json, as the loop starts, a Foreman's note (record), a control change (control), the
             loop's process ending, which changes no file (loop), and a new answer from GitHub (github: each issue's
             readAt, when the read began, is not part of the answer; every read has a new one). None is
             built fresh: the snapshot's health.loop is read from loop.json and its process at each print (snapprint).
@@ -37,7 +37,7 @@ ends). Every line has `type` and `at` (when it was printed):
             on, and the next change tries again.
 
 What it watches, by looking every POLL seconds (one way on every system; each look is a stat of a few files): the state folder (cards.jsonl, retried.jsonl, control.json, pushed, maintest.json,
-limit.jsonl, snapshot.json: the kept snapshot, and loop.json: what the running loop makes of the control record), the cards folder (each *.live), the
+limit.jsonl, issues.json, foreman-notes: the Foreman's notes, snapshot.json: the kept snapshot, and loop.json: what the running loop makes of the control record), the cards folder (each *.live), the
 main checkout's .conveyor folder (MAP_FILES: the test map and its run's progress, the snapshot's testMap) and its own GitHub folder. GitHub is asked by `conveyor.sh github <folder>`
 every GITHUB_EVERY seconds, in a thread of its own, and every snapshot runs with CONVEYOR_GITHUB naming that folder:
 the snapshot reads GitHub's last answers and never waits on GitHub. The first snapshot waits for the first answer, at
@@ -83,7 +83,9 @@ POLL = 0.5
 SNAPSHOT_LIMIT = 120  # a snapshot that hangs is killed, and the next change tries again
 KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process group has before SIGKILL
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
-               'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept'}
+               'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept',
+               # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
+               'foreman-notes': 'record'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath()): a run's progress, rewritten at each
 # test file, and the map it makes. Each change asks for a snapshot (record), so the snapshot's testMap, which /units
 # reads from the live feed, follows the run.
