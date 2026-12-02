@@ -74,12 +74,12 @@ switchcode() { # <card> <the step it begins>
   elif [ -n "$light" ]; then echo "conveyor: card $1: Conveyor took commit $p, which changes no engine file; the card goes on from its $2 step with no reload"
   else echo "conveyor: card $1: Conveyor took commit $p; the card goes on with the new code from its $2 step, and no passed step runs again"; fi
 }
-# The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder> and HERE on <run folder> (a cached copy's commit runs from its own folder: codecache(), lib/install.sh).
+# The engine files of an engine folder, loaded here as `serve` loads them, with CODE (lib/paths.sh) on <code folder> and HERE on <run folder> (a cached copy's commit runs from its own folder: codecache(), lib/install.sh). paths.sh makes its paths from the run folder; the files after it load with HERE on the engine folder, so each file they source ($HERE/lib/...) is the engine folder's too, not the checkout's, which a landing can move on meanwhile.
 # shellcheck disable=SC1090,SC2034 # the engine folder is named at run time; CONVEYOR_CODE is read by paths.sh
 codeload() { # <engine folder> [<code folder>] [<run folder>, the engine folder by default]
-  local f CONVEYOR_CODE=${2:-${3:-$1}}
-  HERE=${3:-$1}; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" serve && . "$1/lib/records.sh" serve || return 1
-  for f in $(sed -n 's/^\. "\$HERE\/\(lib\/[a-z]*\.sh\)" || exit 1$/\1/p' "$1/commands/serve.sh"); do . "$1/$f" serve || return 1; done
+  local f s=0 CONVEYOR_CODE=${2:-${3:-$1}}; HERE=${3:-$1}; . "$1/lib/portable.sh" && . "$1/lib/paths.sh" serve || return 1; HERE=$1; . "$1/lib/records.sh" serve || s=1
+  for f in $(sed -n 's/^\. "\$HERE\/\(lib\/[a-z]*\.sh\)" || exit 1$/\1/p' "$1/commands/serve.sh"); do [ "$s" = 0 ] || break; . "$1/$f" serve || s=1; done
+  HERE=${3:-$1}; return "$s"
 }
 # In a subshell of the card: the declarations, to load with `.`, of what the new folder's engine files load other than
 # the old folder's do: the variables named in capitals (the engine's own; the rest are the shell's or a function's)
