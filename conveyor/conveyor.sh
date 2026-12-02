@@ -45,7 +45,7 @@ git() { command git "$@" 8>&-; }
 # checkout, the record lines (records.sh). The command's script (commands/, below) then sources the other engine files
 # it uses, each in this order, into this one shell: slots, busy, prompts, control, views, snapshot, issues, pick, session,
 # review, testrun, claim, push, followups, flaky, fulltest, testaction, testfiles, mutate, testrules, survey, card, lane, run,
-# machine, install, setup, requires, lint.
+# machine, perf, install, setup, requires, lint.
 . "$HERE/lib/paths.sh" || exit 1
 # A command started from an install older than the commit the project runs (#2018: an old copy's `shut` sent a shut
 # issue back to the queue, its older check.jq set records aside) runs on the project's install instead, before it
@@ -124,6 +124,7 @@ cmd machine machine.sh 'machine [pause | resume]'
 cmd machine-restart machine.sh 'machine-restart [--now | --cancel]'
 cmd why why.sh 'why <pid | name> [--json]'
 cmd work work.sh 'work [--json]'
+cmd perf perf.sh 'perf --json | --sample | --range 5m|1h|24h|7d --json'
 cmd bench bench.sh 'bench drift [<engine commit>] | bench swe <1-500> [--arm <arm>]... [--solo] [--engine <version | commit>] | bench swe arms [check <arm>...] | bench swe arms save <name> <spec json> | bench swe arms show <id> | bench swe stop [<run id>] | bench swe results [--json] | bench swe diff <A> <B> [--json] | bench swe versions'
 cmd setup setup.sh 'setup [--owner <name>] [--product <path>]... [--test <command>] [--survey yes|no] [--test-patterns yes|no] --fast-lane yes|no --research-lane yes|no [--link yes|no] [--worktree-setup <command>] [--lint <command> --lint-files <pathspec>...] [--lint-ready yes|no] [--lint-shared yes|no] [--size <lines>|no] [--size-files <pathspec>]... [--size-skip <folder>]... [--builder-route subscription|fallback|proxy|api] [--reviewer-route subscription|fallback|proxy|api] [--fallback-route proxy|api] [--claude-key none|settings|<key file>] [--codex-key none|settings|<key file>] [--claude-proxy <base URL>] [--codex-proxy <base URL>] [--matt-skills yes|no] [--pin] [--foreman]'
 cmd setup setup.sh 'setup pack-commit [yes | no]'
@@ -144,16 +145,19 @@ cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
 cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run skip <version> --by <who> | release-run stop [<version> | <since>] | release-run atonce [--machine local]'
 cmd suite-machine suite-machine.sh 'suite-machine check [--json]'
-cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction stop <id>'
+cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction stop <id>'
 cmd testissue testaction.sh 'testissue <test file> <title> <body>'
+cmd suite-plan testaction.sh 'suite-plan file <id> [--cards <n>[,<n>...]]'
 cmd cardissue testaction.sh 'cardissue <card id>'
 cmd cardyes testaction.sh 'cardyes <card id> <line>'
-cmd decide testaction.sh 'decide <card id> <decision | option number>'
+cmd decide testaction.sh 'decide <card id> <decision | option number [--asked <time>]>'
+cmd skip-tests testaction.sh 'skip-tests <card id> land|fix'
 cmd card testaction.sh 'card [--release <version>] <title> <body>'
 cmd mutate testaction.sh 'mutate <test file> | mutate ask <test file>...'
 cmd test-settings test-settings.sh 'test-settings <what> [<file>] [<value>]'
 cmd split-limits split-limits.sh 'split-limits [doneWhen|files|areas|chars=<n | default>]...'
 cmd prices prices.sh 'prices set <model> <input> <output> <cache read> | prices clear <model>'
+cmd mockup mockup.sh 'mockup <issue> <file | ->'
 cmd testrules testrules.sh -
 cmd watch watch.sh -
 cmd github github.sh -
@@ -163,6 +167,7 @@ cmd declined declined.sh -
 cmd heals heals.sh 'heals sort | heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same] | heals harm <id>... | heals drop <id>... | heals areas'
 cmd testmap testmap.sh 'testmap [build | stop]'
 cmd pitfalls pitfalls.sh 'pitfalls'
+cmd tuning tuning.sh 'tuning --json'
 unset -f cmd
 [ -n "$CMD_RUN" ] || { echo "usage: conveyor.sh $CMD_USAGE" >&2; exit 2; }
 # The Board's Setup box's rules (CONVEYOR_SETUP_KEYS, setupkept() in lib/control.sh): read here and kept from the

@@ -332,6 +332,8 @@ setup() { # as SETUP_USAGE
   x=$(git -C "$MAIN" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
     && { grep -qxF /conveyor/state/ "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && echo /conveyor/state/ >> "$x" && echo "conveyor: wrote /conveyor/state/ in git's exclude file $x, so git leaves out the state folder"; }; } \
     || { echo "conveyor: the state folder conveyor/state/ could not be added to git's exclude file" >&2; return 1; }
+  # Git's settings that speed up the main checkout and each worktree of it, and its commit-graph: never stops setup.
+  gitspeed
   for c in "${clis[@]}"; do mlocked routewrite "$c" || return 1; done
   [ "$fl" = no ] || setuplane fast || return 1
   if [ "$rl" = yes ]; then
@@ -374,17 +376,18 @@ heldstart() {
 }
 # `conveyor.sh setup desktop`: /units for Claude Desktop's Chat tab, as the bundle conveyor-units.mcpb in the state
 # folder's desktop/: a zip of manifest.json (written here), the plugin's desktop/units-mcp/server.py and view.html, and
-# its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit.
+# its hooks/units.tsx beside them, whose FEED_DIR script the server runs to find the Board's weekly limit, and the
+# Board's .claude/dashboard/parts/metrics-read.js, which the server puts in the view for its Metrics.
 # The manifest runs server.py with the python3 found here (3.11 or newer, as server.py needs), this PATH and the
 # XDG_DATA_HOME and XDG_CONFIG_HOME set here (the engine's folder, read by fetch_path() in server.py, and the host file,
 # read by hooks/units-fetch.sh), as a Desktop started from the Dock has none of them, and with its one user config value, the checkout, set to this project's main checkout, where
 # the server runs the fetch. On macOS it opens the bundle, so Claude Desktop asks to install it; elsewhere it prints
 # the path.
 desktopbundle() {
-  local src=$HERE/../desktop/units-mcp tsx=$HERE/../hooks/units.tsx d=$ST/desktop py v t rc
+  local src=$HERE/../desktop/units-mcp tsx=$HERE/../hooks/units.tsx part=$HERE/../.claude/dashboard/parts/metrics-read.js d=$ST/desktop py v t rc
   [ $# = 0 ] || { echo "usage: conveyor.sh setup desktop" >&2; return 2; }
   [ -f "$src/server.py" ] && [ -f "$src/view.html" ] || { echo "conveyor: $src has no server.py or view.html: the Desktop bundle is not built" >&2; return 1; }
-  [ -f "$tsx" ] || { echo "conveyor: $tsx is not there: the Desktop bundle is not built" >&2; return 1; }
+  [ -f "$tsx" ] && [ -f "$part" ] || { echo "conveyor: $tsx or $part is not there: the Desktop bundle is not built" >&2; return 1; }
   py=$(command -v python3) && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 11))' \
     || { echo "conveyor: the Desktop bundle needs python3 3.11 or newer on PATH: the bundle is not built" >&2; return 1; }
   v=$(jq -er '.version | strings' "$HERE/../.claude-plugin/plugin.json") || { echo "conveyor: the plugin's version cannot be read: the Desktop bundle is not built" >&2; return 1; }
@@ -398,7 +401,7 @@ desktopbundle() {
     user_config: {checkout: {type: "directory", title: "Project checkout",
       description: "The main checkout of a project that Conveyor runs, where /units reads the board.", required: true, default: $main}},
     compatibility: {platforms: ["darwin", "win32", "linux"], runtimes: {python: ">=3.11"}}}' > "$t/manifest.json" \
-    && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html" "$tsx") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
+    && (cd "$t" && "$py" -m zipfile -c bundle.mcpb manifest.json "$src/server.py" "$src/view.html" "$tsx" "$part") && mv -f "$t/bundle.mcpb" "$d/conveyor-units.mcpb"; rc=$?
   rm -rf "$t"
   [ "$rc" = 0 ] || { echo "conveyor: the Desktop bundle could not be written in $d" >&2; return 1; }
   if p_darwin; then
@@ -1385,6 +1388,56 @@ doctordeps() {
     return 1
   else [ -z "$t" ] || rm -rf "$t"; echo "not checked: the dependencies of a card's worktree: a test worktree of $MAIN could not be made"; fi
 }
+# Git's settings that make the engine's git log, merge-base, rev-list, status and rebase calls faster, in the main
+# checkout and each worktree of it (setup() calls it). Each key is written in git's local config of $MAIN only, never in
+# ~/.gitconfig, and only while that config does not set it, so a value the owner set (core.commitGraph false, say) is
+# kept. core.untrackedCache is written only when git's own test of the file system passes, which takes some seconds.
+# Then the commit-graph, which the worktrees share (it is in the common git folder): written when there is none, the
+# repository has a commit and core.commitGraph is not false, with --changed-paths, or without it on a Git that does
+# not know it. A failure is a warning on stderr: it never stops setup. Each change is named on one line.
+gitspeed() {
+  local k r s=()
+  for k in core.commitGraph gc.writeCommitGraph fetch.writeCommitGraph core.preloadIndex core.untrackedCache; do
+    # Exit 1 is a key not set; any other exit (a config git cannot read) changes nothing.
+    git -C "$MAIN" config --local --get "$k" >/dev/null 2>&1; r=$?
+    [ "$r" = 1 ] || continue
+    if [ "$k" = core.untrackedCache ]; then
+      echo "conveyor: testing git's untracked cache on the file system of $MAIN (some seconds)..." >&2
+      git -C "$MAIN" update-index --test-untracked-cache >/dev/null 2>&1 || continue
+    fi
+    if git -C "$MAIN" config --local "$k" true 2>/dev/null; then s+=("$k")
+    else echo "conveyor: warning: git could not write $k in the local config of $MAIN" >&2; fi
+  done
+  [ ${#s[@]} = 0 ] || echo "conveyor: set $(printf '%s, ' "${s[@]}" | sed 's/, $//') to true in git's local config of $MAIN"
+  # With core.commitGraph false (the owner's), git writes no commit-graph and says nothing: none is asked for.
+  gitgraph || ! git -C "$MAIN" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+    || [ "$(git -C "$MAIN" config --bool --get core.commitGraph 2>/dev/null)" = false ] || {
+    if { git -C "$MAIN" commit-graph write --reachable --changed-paths >/dev/null 2>&1 \
+      || git -C "$MAIN" commit-graph write --reachable >/dev/null 2>&1; } && gitgraph; then
+      echo "conveyor: wrote git's commit-graph of $MAIN, which each worktree of it reads"
+    else echo "conveyor: warning: git could not write the commit-graph of $MAIN; conveyor.sh doctor gives the command" >&2; fi
+  }
+  return 0
+}
+# True when the repository of $MAIN has a commit-graph: one file, or a chain of them.
+gitgraph() {
+  local g
+  g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ -n "$g" ] \
+    && { [ -e "$g/objects/info/commit-graph" ] || [ -e "$g/objects/info/commit-graphs/commit-graph-chain" ]; }
+}
+# doctor's line on git's commit-graph (gitspeed()): a warning, as git works without it, when core.commitGraph, as git
+# reads it (the user's config too), is not true, or the repository has a commit and no commit-graph. The fix is one
+# command, with only the parts that are needed.
+doctorgraph() {
+  local gw=() gf=() q
+  q=$(printf %q "$MAIN")
+  [ "$(git -C "$MAIN" config --bool --get core.commitGraph 2>/dev/null)" = true ] \
+    || { gw+=("core.commitGraph is not true"); gf+=("git -C $q config --local core.commitGraph true"); }
+  gitgraph || ! git -C "$MAIN" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+    || { gw+=("there is no commit-graph file"); gf+=("git -C $q commit-graph write --reachable --changed-paths"); }
+  if [ ${#gw[@]} = 0 ]; then echo "ok: git's commit-graph of $MAIN, which git log, merge-base and rebase read"; return 0; fi
+  echo "warning: git's commit-graph of $MAIN is not in use ($(printf '%s; ' "${gw[@]}" | sed 's/; $//')), so git log, merge-base and rebase read each commit; fix: $(printf '%s && ' "${gf[@]}" | sed 's/ && $//')"
+}
 # doctor's line on merge commits, with the rule Land as pr only (landas(), lib/push.sh): Merge merges the pull request
 # with a merge commit (landpr(), prmerge()), which GitHub refuses on a repository that allows only squash or rebase
 # merges. The repository's mergeCommitAllowed, asked once (gh api graphql). Returns 1 when it is false; when GitHub
@@ -1638,6 +1691,7 @@ doctor() {
   # A main checkout set to bare: each git command that needs a work tree fails in it (rev-parse --git-dir does not), so no card lands (land(), lib/claim.sh).
   [ "$(git -C "$MAIN" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
     || no "a working main checkout: $MAIN is not one (core.bare is true), so no card can land" "run git -C $MAIN config core.bare false"
+  doctorgraph
   if [ ! -e "$PACK" ]; then no "the pack $PACK" "run /conveyor-belt:setup"; return 1; fi
   # A field this engine does not know, in a pack for a newer commit (packnewer(), lib/packread.sh): the pack is right,
   # and the fix is to run the commit it names, not to correct the pack.

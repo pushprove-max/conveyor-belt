@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: Serena for card sessions (lib/serena.sh): the rule Serena (`control rules serena=...`), a build session
-# and a Codex review started with it or without it, its web dashboard off, its project files kept out of the change,
+# (Claude or Codex) and a Codex review started with it or without it, its web dashboard off, its project files kept out of the change,
 # the Claude review and judge each by its own role, the warning when serena is missing, the snapshot's detection, and
 # setup --serena yes with doctor's line after it.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -11,29 +11,10 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/doctor.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/setup.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 # shellcheck disable=SC2034 # the closure tool reads this line; the cases here do not use SRC
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
-
-# Serena's command, after its path, as a session must start a Serena 2.x: the worktree its project, its agent
-# interface tools (Serena 2.1's default REPL interface gives serena_repl alone, which no session is allowed, in place
-# of find_symbol), its web dashboard and GUI log window off, whatever ~/.serena/serena_config.yml says.
-serenaargsof() { jq -cn --arg w "$1" '["start-mcp-server", "--context", "claude-code", "--project", $w, "--agent-interface", "tools", "--enable-web-dashboard", "false", "--enable-gui-log-window", "false"]'; }
-# One issue, #7, the rule Serena set to <roles> (a JSON array) in the control record, and, with serena, a stub serena
-# on PATH that prints its version and, as Serena 2.x does, lists --agent-interface in its start-mcp-server --help
-# (serena1: as Serena 1.x does, with no such option).
-serenacase() { # <roles> [serena|serena1]
-  setup "[$(issue 7 2026-01-01)]"; mkdir -p "$T/$CASE/bin" && export PATH=$T/$CASE/bin:$PATH
-  jq -c --argjson r "$1" '.rules.serena = $r' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
-  [[ ${2:-} == serena?(1) ]] || return 0
-  local o="'  --agent-interface [tools|repl]'"; [ "$2" = serena ] || o=''
-  printf '%s\n' '#!/usr/bin/env bash' '[ "${1:-}" != --version ] || echo "Serena 9.9.9"' \
-    "[ \"\$*\" != 'start-mcp-server --help' ] || printf '%s\n' '  --project TEXT' $o '  --enable-web-dashboard BOOLEAN'" > "$T/$CASE/bin/serena"
-  chmod +x "$T/$CASE/bin/serena"
-}
-# The card's worktree, c7-7, made from main in the engine's folder of cards. A case that needs this machine's own serena
-# or uv missing runs with PATH=$(without serena uv) (doctor.test.sh's helper: every other program on PATH).
-SERENAWT='w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w"'
 
 # Bug (#1823): a card session had no symbol search, as each Claude session starts with --strict-mcp-config and no
 # --mcp-config. With the rule naming build, the build session starts with <worktree>.mcp.json, whose one server is
@@ -102,13 +83,35 @@ t_serenareview() {
   [ "$(grep '^mcp_servers' "$STUB/mcp-args" 2>/dev/null)" = "$want" ] \
     || fail "codexreview <worktree> brief instructions m low, with the rule Serena on review and a Codex config of serena, node_repl and web, did not start codex with the others off and serena on alone: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"
 }
-# Bug (#1823): a Codex build session's guard hook (codex/guard.mjs) refuses every MCP tool, and an OpenCode session is
-# not to change: neither may get Serena (or its prompt line) from the rule, while a Codex review of the same rule does.
+# Bug (#1823): an OpenCode session is not to change: it may not get Serena (or its prompt line) from the rule.
+# Bug: a Codex build, fix or testfix session got no Serena though the rule named its role; it gets Serena when the rule
+# names its role (build and testfix here), as a Codex review does, and none when the rule does not (fix here).
 t_serenaagents() {
-  serenacase '["build","review"]' serena
-  fx_in "$SERENAWT"' && for a in "build codex" "build opencode" "review codex"; do serenaargs "$w" $a; echo "$a: ${#SERENA_A[@]} ${SERENA_SAY:+said}"; done'
-  [ "$(cat "$T/$CASE/run.out")" = $'build codex: 0 \nbuild opencode: 0 \nreview codex: 8 said' ] \
-    || fail "serenaargs <worktree> <role> <agent>, with the rule Serena on build and review, for a Codex build, an OpenCode build and a Codex review (want none, none, Serena): $(cat "$T/$CASE/run.out")"
+  serenacase '["build","review","testfix"]' serena
+  fx_in "$SERENAWT"' && for a in "build codex" "fix codex" "testfix codex" "build opencode" "review codex"; do serenaargs "$w" $a; echo "$a: ${#SERENA_A[@]} ${SERENA_SAY:+said}"; done'
+  [ "$(cat "$T/$CASE/run.out")" = $'build codex: 8 said\nfix codex: 0 \ntestfix codex: 8 said\nbuild opencode: 0 \nreview codex: 8 said' ] \
+    || fail "serenaargs <worktree> <role> <agent>, with the rule Serena on build, review and testfix, for a Codex build, fix and testfix, an OpenCode build and a Codex review (want Serena, none, Serena, none, Serena): $(cat "$T/$CASE/run.out")"
+}
+# Bug: a Codex build session started without Serena's settings and prompt line though the rule named build. The session
+# starts codex with serena on, Serena's search tools its only enabled tools, after the settings that turn the Codex
+# config's other servers off, and its prompt names the search tools without Claude's ToolSearch call.
+t_serenacodexbuild() {
+  serenacase '["build"]' serena
+  tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
+  export CODEX_HOME=$T/$CASE/codex-home; mkdir -p "$CODEX_HOME"
+  printf '%s\n' 'model = "x"' '[mcp_servers.web]' 'url = "https://example.com/mcp"' > "$CODEX_HOME/config.toml"
+  local s='case " $* " in *" --json "*) printf "%s\n" "$@" > "$STUB/mcp-args"; cat > "$STUB/cx-brief"; exec "$STUB/codex" "$@" < "$STUB/cx-brief" ;; esac'
+  # stub: the shared stub reads and drops the session's arguments and prompt; this one keeps them for the case
+  printf '%s\n' '#!/usr/bin/env bash' "$s" 'exec "$STUB/codex" "$@"' > "$T/$CASE/bin/codex"; chmod +x "$T/$CASE/bin/codex"
+  # The card settings a Codex session needs to start (cxready()); the card's brief step writes them in a loop.
+  fx_in "$SERENAWT"' && echo "{}" > "$w.settings" && session "$w" brief'
+  local w=$T/$CASE/cards/c7-7 want
+  want=$(printf '%s\n' mcp_servers.web.enabled=false "mcp_servers.serena.command=\"$T/$CASE/bin/serena\"" "mcp_servers.serena.args=$(serenaargsof "$w")" \
+    'mcp_servers.serena.enabled_tools=["find_symbol","find_referencing_symbols","get_symbols_overview"]' mcp_servers.serena.enabled=true)
+  [ "$(grep '^mcp_servers' "$STUB/mcp-args" 2>/dev/null)" = "$want" ] \
+    || fail "session <worktree> brief, on the Codex builder with the rule Serena on build and a Codex config of web, did not start codex with web off and serena on alone, its search tools only: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"
+  grep -qF 'Use find_symbol to find a symbol by name' "$STUB/cx-brief" && ! grep -qF ToolSearch "$STUB/cx-brief" \
+    || fail "session <worktree> brief, on the Codex builder with the rule Serena on build: its prompt does not name Serena's search tools, or names Claude's ToolSearch call: $(cat "$STUB/cx-brief" 2>&1)"
 }
 # Bug: a Claude session gets Serena's tools deferred, so a prompt that does not say how to load them gets no Serena
 # call (#1823's first three cards made none in 178 tool calls). A Claude session's line gives the ToolSearch call that

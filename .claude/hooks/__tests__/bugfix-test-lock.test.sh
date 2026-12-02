@@ -79,6 +79,39 @@ check "glob entry warns"                       0 \
 lock "$TMP/$OTHER_REL" "$LOCKED_REL"
 check "a valid entry beside a malformed one still blocks" 2 "$(run "$(json Edit "$LOCKED_REL")")"
 
+# --- Conveyor's lock: it lists its own path ----------------------------------
+# Bug it catches: a card's fix session edited the engine's lock to take its proved test out, as the refusal told it,
+# with no accepted review finding that names the test.
+lock .claude/bugfix-lock "$LOCKED_REL"
+check "an engine lock refuses an Edit of the lock itself"      2 "$(run "$(json Edit .claude/bugfix-lock)")"
+check "an engine lock refuses a Write of the lock itself"      2 "$(run "$(json Write "$TMP/.claude/bugfix-lock")")"
+check "an engine lock refuses an Edit of its test"             2 "$(run "$(json Edit "$LOCKED_REL")")"
+check "an engine lock's refusal does not offer the lock edit"  1 \
+  "$(run_err "$(json Edit "$LOCKED_REL")" | grep -qF "use the Edit tool on .claude/bugfix-lock" && echo 0 || echo 1)"
+check "an engine lock's refusal names the accepted finding"    0 \
+  "$(run_err "$(json Edit "$LOCKED_REL")" | grep -qF "only a review finding that names it, once the judge accepts it, unlocks it" && echo 0 || echo 1)"
+check "an engine lock still allows the code"                   0 "$(run "$(json Edit "$OTHER_REL")")"
+lock "$LOCKED_REL"
+check "a hand-made lock still allows an Edit of the lock"      0 "$(run "$(json Edit .claude/bugfix-lock)")"
+
+# --- stock macOS realpath (no -m) ---------------------------------------------
+# Bug it catches: stock macOS realpath refuses -m, and the hook then compared the raw path, so an Edit of
+# $TMP/.claude/./bugfix-lock missed the lock's own entry and a fix session could take a test out of the lock.
+# The stand-in refuses -m as BSD's does; on PATH first, the verdict must be the one GNU realpath gives.
+mkdir -p "$TMP/bin"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "realpath: illegal option -- m" >&2; exit 1' > "$TMP/bin/realpath"
+chmod +x "$TMP/bin/realpath"
+run_bsd() { PATH="$TMP/bin:$PATH" CLAUDE_PROJECT_DIR="$TMP" bash "$HOOK" >/dev/null 2>&1 <<<"$1"; echo $?; }
+lock .claude/bugfix-lock "$LOCKED_REL"
+check "stock realpath: an engine lock refuses an Edit of .claude/./bugfix-lock" 2 \
+  "$(run_bsd "$(json Edit "$TMP/.claude/./bugfix-lock")")"
+check "stock realpath: an engine lock refuses an Edit of its test by a ./ path" 2 \
+  "$(run_bsd "$(json Edit "$TMP/src/./services/__tests__/coupon.test.ts")")"
+check "stock realpath: an engine lock refuses an Edit of its test by a .. path" 2 \
+  "$(run_bsd "$(json Edit "src/services/x/../__tests__/coupon.test.ts")")"
+check "stock realpath: an engine lock still allows the code" 0 "$(run_bsd "$(json Edit "$TMP/./$OTHER_REL")")"
+lock "$LOCKED_REL"
+
 # --- absent and empty lock files ---------------------------------------------
 : > "$TMP/.claude/bugfix-lock"
 check "an empty lock file passes"              0 "$(run "$(json Edit "$LOCKED_REL")")"

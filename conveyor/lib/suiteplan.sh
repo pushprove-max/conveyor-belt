@@ -1,0 +1,234 @@
+# SPDX-License-Identifier: Apache-2.0
+# `conveyor.sh testaction suite-plan [--target <min>]` (README.md, Test actions): one headless session of the Tests seat
+# that plans how the project's whole test suite can run in <min> minutes. It is a test action as a judge is
+# (lib/testaction.sh): the seat read by testaction() (exit 2 with none set), queued and started by taqueue(), run by
+# tarun() with the judge's tools and read-only copy of main (tastart()), text file, time limit and stop (`testaction stop
+# <id>`). At its start (spfacts()) tools/suiteaudit.py writes the suite's facts to $TESTACTS/<id>.facts (not .json:
+# each <id>.json is a record); the session is given them whole, the 5 slowest files (slowest) and the smallest 1-case
+# file (floor). Its record ($TESTACTS/<id>.json) is a judge's with action "suite-plan", file null, target (the minutes:
+# --target, else the facts' default, target.minutes) and accelerators (the facts' {<name>: {on, value}} at its start);
+# at its end, the plan of its text (spparse(), from tarun()): toggles, cards and skipped. The snapshot's
+# tests.suitePlan is the newest plan that ended done (spsnap()). `conveyor.sh suite-plan file <id>` files its cards
+# in wave order (spfile()).
+. "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # issueform(), which a card's text passes to be kept (spparse()) and filed (spfile())
+
+# What the session is asked. The plan is read from its TOGGLE lines and CARD blocks (spparse()).
+SPASK="You plan how the whole test suite of this project can run within its target time on this machine. Below are the target, the 5 slowest files, the smallest file of one case and the facts of the suite, read from its recorded runs and the machine (no test was run): the CPU seconds the machine has in the target time, the time by runner and by folder, the slowest files, the cost of the smallest file of one case of each runner (what the runner costs to start), the files that wait, the accelerators of the engine and whether each is on, and the anti-patterns of each language. Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Give your plan in two parts. First, each setting to switch, on a line of its own: TOGGLE: <setting> | <value> | <one-line reason>. The setting is the name of one accelerator of the facts. Then each card that changes the tests, as a block of its own lines:
+CARD: <the title, one line>
+WAVE: <n>
+DEPENDS: <the numbers of the cards it needs, comma-separated, or none>
+SAVES: <the CPU seconds it saves in one whole-suite run>
+<the text of the issue: what to change and why, and a ## Done when section>
+END CARD
+Number the cards 1, 2, 3 and so on, in the order you write them. Put a card in wave 1 when it needs no other card, and each card in a later wave than each card it depends on: the cards of one wave can be built at the same time. The fields of a TOGGLE line hold no |."
+
+# `testaction suite-plan`, after testaction() read the seat: the ask, kept as queued (taask()). A target that is not a
+# whole number of minutes from 1 to 1440, or a word the command does not take, is refused (exit 2), and nothing starts.
+suiteplan() { # <cli> <model> <effort> [--target <min>]
+  local cli=$1 model=$2 effort=$3 tg=null sha id
+  shift 3
+  case $#:${1:-} in
+    0:) ;;
+    2:--target) [[ $2 =~ ^[1-9][0-9]{0,3}$ ]] && [ "$2" -le 1440 ] || { echo "conveyor: the target is a whole number of minutes from 1 to 1440, not \"$2\"; no session started" >&2; return 2; }
+      tg=$2 ;;
+    *) echo "usage: conveyor.sh testaction suite-plan [--target <min>]" >&2; return 2 ;;
+  esac
+  sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) && [ -n "$sha" ] \
+    || { echo "conveyor: $BRANCH has no commit; no session started" >&2; return 2; }
+  id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; no session started" >&2; return 1; }
+  taput "$TESTACTS/$id.json" "$(jq -cn --arg id "$id" --arg p "$REPO" --arg t "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson l "$TESTACTION_TIMEOUT" \
+    --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --argjson tg "$tg" '{id: $id, action: "suite-plan", file: null, project: $p, commit: $h, start: $t, end: null,
+      state: "queued", asked: $q, cli: $c, model: $m, effort: $e, limit: $l, verdict: null, target: $tg}')" \
+    || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
+  taask "$id"
+}
+
+# A suite plan's start (tastart(), which holds the queue's lock: suiteaudit.py and the snapshot it asks for hold no
+# descriptor of it): the facts in $TESTACTS/<id>.facts, and tastart()'s r (the record, with target and accelerators)
+# and p (the prompt). Facts that cannot be made fail the action, with suiteaudit.py's error (return 1).
+# shellcheck disable=SC2034 # p: tastart()'s prompt, which it gives tarun()
+spfacts() { # <id>
+  local f=$TESTACTS/$1 tg out
+  tg=$(jq -r '.target | numbers' <<<"$r")
+  out=$(python3 "$HERE/tools/suiteaudit.py" --repo "$MAIN" --state "${STATE%/*}" ${tg:+--target "$tg"} --out "$f.facts" 2>&1 < /dev/null 8>&- {TALOCK}>&-) \
+    || { tafail "$1" "the facts of the suite could not be made: ${out:0:300}"; return 1; }
+  r=$(jq -ce --slurpfile x "$f.facts" '$x[0] as $x | ($x.accelerators | objects) as $a | ($x.target.minutes | numbers) as $m
+    | .target = (if $m == ($m | floor) then $m | floor else $m end) | .accelerators = $a' <<<"$r" 2>/dev/null) \
+    || { tafail "$1" "the facts of the suite do not read: no accelerators or target in $f.facts"; return 1; }
+  p=$SPASK$'\n\n'"$(jq -r --argjson t "$(jq -c .target <<<"$r")" '"Target: \($t) minutes.\n\nThe 5 slowest files:\n" + (if (.slowest // []) == [] then "none timed" else .slowest[:5] | map(tojson) | join("\n") end)
+    + "\n\nThe smallest file of one case: " + (if .floor == null then "none" else .floor | tojson end)
+    + "\n\nThe facts of the suite:\n" + tojson' "$f.facts")"
+}
+
+# The plan of a suite plan's text (tarun(), at its end): {toggles: [{setting, value, reason}], cards: [{n, title, wave,
+# depends, saves, body}], skipped: [{line, why}]}, read as an allowlist. A TOGGLE line reads when its setting is an
+# accelerator of the record (its facts') and it has a value and a reason; a second one of a setting does not. A CARD
+# block (numbered from 1 in the order of its CARD lines) reads when it ends with END CARD and has a title, one WAVE (a
+# whole number from 1), one DEPENDS (none, or card numbers), one SAVES (CPU seconds, a number) and a text with a
+# `## Done when` section that has an item and one Done-when heading (issueform(), whose reason skipped names), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
+# skipped by its line in the text, with why. A line may start with the marks of a list, quote, heading or emphasis.
+SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
+  def skip($l; $w): .skipped += [{line: $l, why: $w}];
+  def trimmed: until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
+  def bad($l; $w): if .cur.bad == null then .cur.bad = {line: $l, why: $w} else . end;
+  def unended: skip(.cur.line; "CARD \(.cur.n) has no END CARD line") | .cur = null;
+  def ended: .cur as $c | .cur = null
+    | if $c.bad != null then skip($c.bad.line; "CARD \($c.n): \($c.bad.why)")
+      elif $c.title == "" then skip($c.line; "CARD \($c.n) has no title")
+      elif $c.wave == null then skip($c.line; "CARD \($c.n) has no WAVE line")
+      elif $c.depends == null then skip($c.line; "CARD \($c.n) has no DEPENDS line")
+      elif $c.saves == null then skip($c.line; "CARD \($c.n) has no SAVES line")
+      elif ($c.body | trimmed) == [] then skip($c.line; "CARD \($c.n) has no text")
+      elif $nodw[$c.n | tostring] != null then skip($c.line; $nodw[$c.n | tostring])
+      else .cards += [$c | {n, line, title, wave, depends, saves, body: (.body | trimmed | join("\n"))}] end;
+  def field($s; $l; $raw):
+    if ($s | startswith("WAVE:")) then
+      if .cur.wave != null then bad($l; "a second WAVE line")
+      else ([$s | capture("^WAVE:\\s*(?<w>[1-9][0-9]{0,2})$")][0]) as $m
+        | if $m == null then bad($l; "WAVE is not a whole number from 1") else .cur.wave = ($m.w | tonumber) end end
+    elif ($s | startswith("DEPENDS:")) then
+      if .cur.depends != null then bad($l; "a second DEPENDS line")
+      elif ($s | test("^DEPENDS:\\s*none$"; "i")) then .cur.depends = []
+      else ([$s | capture("^DEPENDS:\\s*(?<d>[1-9][0-9]{0,2}(\\s*,\\s*[1-9][0-9]{0,2})*)$")][0]) as $m
+        | if $m == null then bad($l; "DEPENDS is not none or card numbers") else .cur.depends = ($m.d | split(",") | map(gsub("\\s"; "") | tonumber) | unique) end end
+    elif ($s | startswith("SAVES:")) then
+      if .cur.saves != null then bad($l; "a second SAVES line")
+      else ([$s | capture("^SAVES:\\s*(?<s>[0-9]{1,7}(\\.[0-9]+)?)\\s*s?$")][0]) as $m
+        | if $m == null then bad($l; "SAVES is not a number of CPU seconds") else .cur.saves = ($m.s | tonumber) end end
+    else .cur.body += [$raw] end;
+  def toggle($s; $l):
+    ([$s | capture("^TOGGLE:\\s*(?<setting>[^|]*?)\\s*\\|\\s*(?<value>[^|]*?)\\s*\\|\\s*(?<reason>.*?)$")][0] | if . == null then null else .setting |= gsub("`"; "") end) as $m
+    | if $m == null or $m.value == "" or $m.reason == "" then skip($l; "TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>")
+      elif ($names | index($m.setting)) == null then skip($l; "TOGGLE names \($m.setting), no accelerator of the facts")
+      elif any(.toggles[]; .setting == $m.setting) then skip($l; "a second TOGGLE of \($m.setting)")
+      else .toggles += [$m] end;
+  [inputs] | to_entries
+  | reduce .[] as {key: $i, value: $raw} ({toggles: [], cards: [], skipped: [], cur: null, n: 0};
+      ($i + 1) as $l | ($raw | tag) as $s
+      | if .cur != null and ($s | test("^(CARD|TOGGLE):")) then unended else . end
+      | if .cur != null then (if ($s | test("^END CARD$"; "i")) then ended else field($s; $l; $raw) end)
+        elif ($s | startswith("TOGGLE:")) then toggle($s; $l)
+        elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), wave: null, depends: null, saves: null, body: [], bad: null}
+        elif ($s | test("^(WAVE|DEPENDS|SAVES):")) or ($s | test("^END CARD$"; "i")) then skip($l; "\($s | sub(":.*"; "")) is outside a CARD block")
+        else . end)
+  | if .cur != null then unended else . end
+  # A card depends on cards of earlier waves alone: read wave by wave, one that names a card left out is left out too.
+  | .cards as $cs
+  | reduce ($cs | sort_by(.wave, .n))[] as $c (.cards = [];
+      . as $st | ($c.depends | map(select(. as $d | $st.cards | any(.n == $d and .wave < $c.wave) | not))) as $miss
+      | if $miss == [] then .cards += [$c]
+        else skip($c.line; "CARD \($c.n) depends on \($miss | map(tostring) | join(", ")): no card of an earlier wave") end)
+  | {toggles, cards: (.cards | sort_by(.n) | map(del(.line))), skipped: (.skipped | sort_by(.line))}'
+spparse() { # <text file> <the record>
+  local names plan nodw='{}' n b why
+  names=$(jq -c '.accelerators | if type == "object" then keys else [] end' <<<"$2" 2>/dev/null) || names='[]'
+  plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPPARSE" "$1") || return
+  # A card whose text issueform() refuses (gh_write() files no such issue) is left out on a second read, which leaves
+  # out the cards that depend on it too. Its why in skipped ({"<n>": "<why>"}) is issueform()'s own reason: no
+  # `## Done when` section with an item, or more than one Done-when heading (ISSUEFORM_TWICE, with their lines).
+  while IFS=$'\t' read -r n b; do
+    why=$(issueform "$(jq -r . <<<"$b")") && continue
+    [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
+    nodw=$(jq -c --arg n "$n" --arg w "$why" '.[$n] = $w' <<<"$nodw")
+  done < <(jq -r '.cards[] | "\(.n)\t\(.body | tojson)"' <<<"$plan")
+  [ "$nodw" = '{}' ] && printf '%s\n' "$plan" || jq -Rnc --argjson names "$names" --argjson nodw "$nodw" "$SPPARSE" "$1"
+}
+
+# `conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]` (README.md, Test actions): files the cards <n> (each, with
+# no --cards) of the suite plan <id>, a record that ended done, in wave order (wave, then n), each with a `Depends on:`
+# line for each card it depends on, which is filed first. With rules.testissues on, each is a GitHub issue with the
+# pack's type, its last priority and the area label of the file its body names, held as testissue() holds one (taheld(),
+# tahold(), lib/testaction.sh), and its lines name the issues (`Depends on: #<n>`); off, each is a card with no GitHub
+# issue (tcadd(), "Suite plan"), held for a Foreman session alone, and its lines name the card ids, or the issues of the
+# ones filed before as issues (testpick() waits on both). The record keeps each one filed in filed ({"<n>": "#<issue>"
+# or "<card id>"}), so a card is never filed twice and a later run links to the ones filed before; a lock of its own
+# ($TESTACTS/<id>.filing) refuses a second run while one files (exit 1). Refused, with nothing filed (exit 2): another
+# shape of the command; a record that is no suite plan, has not ended done or has no cards; a card number the plan lacks;
+# a card whose text issueform() refuses, named with its reason (no `## Done when` section with an item, or more than one
+# Done-when heading; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
+# one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
+# the ones filed before it stay filed and in the record.
+spfile() { # file <id> [--cards <n>[,<n>...]]
+  local id=${2:-} sel='' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0
+  case $#:${1:-}:${3:-} in
+    2:file:) ;;
+    4:file:--cards) [[ $4 =~ ^[1-9][0-9]{0,2}(,[1-9][0-9]{0,2})*$ ]] && sel=$4 ;;
+  esac
+  [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && { [ $# = 2 ] || [ -n "$sel" ]; } \
+    || { echo "usage: conveyor.sh suite-plan file <id> [--cards <n>[,<n>...]]" >&2; return 2; }
+  f=$TESTACTS/$id.json
+  [ -f "$f" ] || { echo "conveyor: no suite plan $id; nothing filed" >&2; return 2; }
+  { exec {lock}>>"$TESTACTS/$id.filing"; } 2>/dev/null && flock -n "$lock" || { echo "conveyor: the suite plan $id is being filed already, or $TESTACTS cannot be written; nothing filed" >&2; return 1; }
+  rec=$(jq -ce 'objects | select(.action == "suite-plan")' "$f" 2>/dev/null) || { echo "conveyor: no suite plan $id; nothing filed" >&2; exec {lock}>&-; return 2; }
+  [ "$(jq -r '.state' <<<"$rec")" = "done" ] && jq -e '.cards | arrays | length > 0' <<<"$rec" > /dev/null \
+    || { echo "conveyor: the suite plan $id has no cards to file (state $(jq -r '.state' <<<"$rec")); nothing filed" >&2; exec {lock}>&-; return 2; }
+  c=$(ctl 2>/dev/null) || c=''
+  nocard=$(jq -r '.rules.testissues == false' <<<"$c" 2>/dev/null) || nocard=false
+  # The cards to file, in wave order, or why none is: each card it depends on is chosen or filed as its kind is.
+  plan=$(jq -c --arg sel "$sel" --argjson nocard "${nocard:-false}" '(.filed // {}) as $f | .cards as $cs
+    | (if $sel == "" then $cs | map(.n) else $sel | split(",") | map(tonumber) | unique end) as $s
+    | ($s - ($cs | map(.n))) as $gone
+    | def kind: if startswith("#") then "issue" else "card" end;
+      if $gone != [] then {error: "the plan has no card \($gone | map(tostring) | join(", "))"}
+      else [$cs[] | select(.n | IN($s[])) | select($f[.n | tostring] == null)] as $todo
+        | [$todo[] | .n as $n | .depends[] | tostring as $d
+            | if $f[$d] == null then select((tonumber | IN($s[])) | not) | "card \($n) depends on card \($d), which is neither chosen nor filed"
+              elif ($nocard | not) and ($f[$d] | kind) == "card" then "card \($n) depends on card \($d), filed as \($f[$d]) with no GitHub issue: an issue waits only on issues (rules.testissues)"
+              else empty end] as $why
+        | if $why != [] then {error: ($why | join("; "))} else {todo: ($todo | sort_by(.wave, .n)), before: [$s[] | tostring | select($f[.] != null) | "Card \(.): filed before as \($f[.])"]} end end' <<<"$rec") \
+    || { echo "conveyor: the cards of the suite plan $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
+  jq -e 'has("error") | not' <<<"$plan" > /dev/null || { echo "conveyor: $(jq -r .error <<<"$plan"); nothing filed" >&2; exec {lock}>&-; return 2; }
+  mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
+  # gh_write() files no issue whose text has no Done-when item: a card that cannot be filed is found before any is.
+  if [ "$nocard" != true ]; then
+    out='' u=''
+    for k in "${todo[@]}"; do
+      why=$(issueform "$(jq -r .body <<<"$k")") && continue
+      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (a line a card).
+      [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="conveyor: the text of card $(jq -r .n <<<"$k") of the suite plan $id: ${why#Not run: }"$'\n'
+    done
+    [ -z "$out$u" ] || {
+      [ -z "$out" ] || echo "conveyor: the text of card $out of the suite plan $id has no ## Done when section with an item, which an issue needs; nothing filed" >&2
+      [ -z "$u" ] || printf '%snothing filed\n' "$u" >&2
+      exec {lock}>&-; return 2; }
+  fi
+  jq -r '.before[]' <<<"$plan"
+  taheld "$c"
+  for k in "${todo[@]}"; do
+    n=$(jq -r .n <<<"$k") w=$(jq -r .wave <<<"$k")
+    # The `Depends on:` lines go before its `## Done when` section, as a split's slices have them (splitfile(), lib/slices.sh), else at its end.
+    body=$(jq -r --argjson f "$(jq -c '.filed // {}' "$f")" '(.depends | map("Depends on: " + $f[tostring]) | join("\n")) as $d | (.body | split("\n")) as $l
+      | (first($l | to_entries[] | select(.value | test("^\\s*##\\s+Done when\\s*$"; "i")) | .key) // null) as $i
+      | if $d == "" then .body elif $i == null then .body + "\n\n" + $d else $l[:$i] + [$d, ""] + $l[$i:] | join("\n") end' <<<"$k") \
+      || { echo "conveyor: card $n of the suite plan $id: the record could not be read again; it and the cards after it were not filed" >&2; r=1; break; }
+    if [ "$nocard" = true ]; then
+      ref=$(tcadd "" "$(jq -r .title <<<"$k")" "$body" "${fm:+held}" "Suite plan") || { echo "conveyor: card $n of the suite plan $id could not be queued; it and the cards after it were not" >&2; r=1; break; }
+      echo "Card $n, wave $w: card $ref queued with no GitHub issue"
+      [ -z "$fm" ] || echo "conveyor: card $ref is held, as it was asked for a Foreman session: release it (conveyor.sh control release $ref) once the owner says yes" >&2
+    else
+      a=$(filearea "" "$body") || a=''
+      out=$(gh_write issue create --title "$(jq -r '.title[:200]' <<<"$k")" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} ${why:+--label "$BUILT"} --body "$body" 2>&1); rc=$?
+      u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); ref=${u##*/}
+      [ -n "$ref" ] || { ghunfiled "card $n of the suite plan $id" "$rc" "$out"; echo "conveyor: it and the cards after it were not filed" >&2; r=1; break; }
+      echo "Card $n, wave $w: $u"
+      [ -z "$why" ] || tahold "$ref" "$why"
+      ref=#$ref
+    fi
+    rec=$(jq -c --arg n "$n" --arg v "$ref" '.filed[$n] = $v' "$f") && taput "$f" "$rec" \
+      || { echo "conveyor: card $n of the suite plan $id is filed as $ref, but the record could not keep it: the cards after it were not filed, and a run again files it twice" >&2; r=1; break; }
+  done
+  exec {lock}>&-
+  return "$r"
+}
+
+# The snapshot's tests.suitePlan (lib/snapshot.sh): the newest suite plan that ended done, {id, start, end, commit,
+# target, toggles, cards, skipped, accelerators: the accelerators' status at its start}; null with none, or when the
+# records do not read (as testacts() lists none then).
+spsnap() {
+  local fs=()
+  [ ! -d "$TESTACTS" ] || fs=("$TESTACTS"/*.json)
+  [ -e "${fs[0]:-}" ] || { echo null; return; }
+  jq -cs 'map(objects | select(.action == "suite-plan" and .state == "done")) | sort_by(.start, .asked) | last | if . == null then null
+    else {id, start, end, commit, target, toggles: (.toggles // []), cards: (.cards // []), skipped: (.skipped // []), accelerators: (.accelerators // {})} end' "${fs[@]}" 2>/dev/null || echo null
+}

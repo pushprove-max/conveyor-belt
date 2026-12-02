@@ -17,9 +17,10 @@ function, and get_symbols_overview before you read a whole file. Use grep for st
 When Serena finds nothing, check with grep before you decide the code is not there."
 SERENAMISS='Serena rule on, but serena is not installed'
 # Serena's tools a session may call: its search tools. Every other one writes, runs a command or changes Serena
-# itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a review or judge, on Codex or
-# Claude, is given SERENAREAD alone, and a Claude build, fix or testfix session (bypass mode, where only a refusal
-# holds) is refused SERENAWRITE.
+# itself (SERENAWRITE, the ones Serena 2.1 has), which the card's hooks would not see: a Codex session of any role,
+# and a Claude or Antigravity review or judge, is given SERENAREAD alone (agy/mcp.mjs reads it from the file serenaagy()
+# writes), and a Claude build, fix or testfix session (bypass mode, where only a refusal holds) is refused SERENAWRITE.
+# The Codex guard hook (codex/guard.mjs) reads this one line as it is: keep it one line of names.
 SERENAREAD=(find_symbol find_referencing_symbols get_symbols_overview)
 # A Claude session gets MCP tools deferred, by name alone, until a ToolSearch call loads them: a session that is not
 # told so never calls them (#1823's first cards made no Serena call). Its prompt gives the one call that loads them.
@@ -52,24 +53,32 @@ serenarole() { # <step> <seat>
 # place, and a card's staged change is the whole worktree (git add -A, emptychange() in lib/card.sh): git's exclude
 # file for the repository (read by every worktree of it) names /.serena/, once, so those files never join a change. A
 # file the project tracks there is not touched, as an exclude names untracked files alone.
-serenaexclude() { # <worktree>
+serenaexclude() { excludeadd "$1" /.serena/; } # <worktree>
+# Adds the line <pattern> once to git's exclude file for the repository of <worktree>, read by every worktree of it
+# (serenaexclude(); the bug-card lock, bugproof.sh buglock()).
+excludeadd() { # <worktree> <pattern>
   local x; x=$(git -C "$1" rev-parse --path-format=absolute --git-path info/exclude) && mkdir -p "${x%/*}" \
-    && { grep -qxF /.serena/ "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && echo /.serena/ >> "$x"; }; }
+    && { grep -qxF -- "$2" "$x" 2>/dev/null || { { [ ! -s "$x" ] || [ -z "$(tail -c 1 "$x")" ] || echo >> "$x"; } && printf '%s\n' "$2" >> "$x"; }; }
 }
-# The session's Serena, when the rule names <role> and the agent is Claude, or Codex for a review or judge (an OpenCode
-# or Antigravity session gets none, nor does a Codex build, fix or testfix session, whose guard hook, codex/guard.mjs,
-# refuses every MCP tool): SERENA_A, the arguments that start it, and SERENA_SAY, the line its prompt gets (SERENATIP); SERENA_NO,
+# The session's Serena, when the rule names <role> and the agent is Claude or Codex, or Antigravity for a review or
+# judge (an OpenCode session gets none, nor does an Antigravity build, fix or testfix session, whose
+# guard hook, agy/guard.mjs, refuses every MCP tool): SERENA_A,
+# the arguments that start it, and SERENA_SAY, the line its prompt gets (SERENATIP); SERENA_NO,
 # the tools a Claude build, fix or testfix session is refused (",mcp__serena__<tool>", added to its --disallowedTools);
 # all empty when it gets none. A Claude session gets <worktree>.mcp.json, the one server serena, by --mcp-config, beside
 # its --strict-mcp-config (a Claude review or judge also gets Serena's search tools allowed: in REVIEW_TOOLS's
-# --allowedTools, reviewtools(), lib/review.sh). A Codex session gets the same command by -c settings, after the -c
-# settings that turn off every other server (codexmcpoff(), lib/control.sh). When the rule names <role> and serena is
+# --allowedTools, reviewtools(), lib/review.sh). A Codex session, of any role, gets the same command by -c settings,
+# with Serena's search tools (SERENAREAD) its only enabled_tools, and its guard hook (codex/guard.mjs) refuses any
+# other MCP tool all the same; these -c settings come after the -c
+# settings that turn off every other server (codexmcpoff(), lib/control.sh). An Antigravity session gets it in the
+# worktree's .agents/mcp_config.json (serenaagy()), and no arguments. When the rule names <role> and serena is
 # not on PATH, the session starts without it and the card's log says so.
 # shellcheck disable=SC2034 # SERENA_NO and SERENA_SAY are read by builder() (lib/session.sh) and the reviews (lib/review.sh)
 serenaargs() { # <worktree> <role> <agent>
   local p a h i o='' t=()
   SERENA_A=() SERENA_SAY='' SERENA_NO=''; rm -f "$1.mcp.json"
-  [ -n "$2" ] && [[ $3 != @(opencode|antigravity) ]] && { [ "$3" != codex ] || [[ $2 == @(review|judge) ]]; } && [[ ,$(serenarule), == *",$2,"* ]] || return 0
+  [ "$3" != antigravity ] || serenaagyoff "$1"
+  [ -n "$2" ] && [ "$3" != opencode ] && { [ "$3" != antigravity ] || [[ $2 == @(review|judge) ]]; } && [[ ,$(serenarule), == *",$2,"* ]] || return 0
   p=$(type -P serena) || { echo "conveyor: card ${1##*/}: $SERENAMISS: its $2 session starts without it" >&2; return 0; }
   serenaexclude "$1" || { echo "conveyor: card ${1##*/}: .serena/ could not be added to git's exclude file, so Serena's project files would join the change: its $2 session starts without Serena" >&2; return 0; }
   # --agent-interface tools only for a Serena whose start-mcp-server lists it (read within 10 seconds): Serena 1.x has
@@ -80,6 +89,8 @@ serenaargs() { # <worktree> <role> <agent>
   if [ "$3" = codex ]; then
     SERENA_A=(-c "mcp_servers.serena.command=$(jq -cn --arg p "$p" '$p')" -c "mcp_servers.serena.args=$a"
       -c "mcp_servers.serena.enabled_tools=$(jq -cn '$ARGS.positional' --args "${SERENAREAD[@]}")" -c mcp_servers.serena.enabled=true)
+  elif [ "$3" = antigravity ]; then
+    h=$(serenaagy "$1" "$p" "$a") || { echo "conveyor: card ${1##*/}: $h: its $2 session starts without Serena" >&2; return 0; }
   else
     jq -n --arg p "$p" --argjson a "$a" '{mcpServers: {serena: {command: $p, args: $a}}}' 2>/dev/null > "$1.mcp.json" \
       || { rm -f "$1.mcp.json"; echo "conveyor: card ${1##*/}: $1.mcp.json could not be written: its $2 session starts without Serena" >&2; return 0; }
@@ -90,7 +101,41 @@ serenaargs() { # <worktree> <role> <agent>
       [ ${#t[@]} = 0 ] || SERENA_A+=(--allowedTools "${t[@]}")
     else SERENA_NO=$(printf ',mcp__serena__%s' "${SERENAWRITE[@]}"); fi
   fi
-  if [ "$3" = codex ]; then SERENA_SAY=$'\n\n'$SERENATIP; else SERENA_SAY=$'\n\n'"$SERENALOAD $SERENATIP"; fi
+  if [[ $3 == @(codex|antigravity) ]]; then SERENA_SAY=$'\n\n'$SERENATIP; else SERENA_SAY=$'\n\n'"$SERENALOAD $SERENATIP"; fi
+}
+# An Antigravity review's or judge's Serena (serenaargs()): <worktree>/.agents/mcp_config.json, the workspace MCP file
+# agy reads, with the one server serena, started by <serena> <its arguments>, and its tools SERENAREAD alone
+# (enabledTools). The same bytes go to <worktree>.mcp.json, beside the worktree, where no session can write: the
+# read-only guard hook (agy/guard.mjs --readonly, agy/mcp.mjs) lets through only an MCP call of a tool that file names,
+# and only while the file agy reads is the same. git's exclude file names /.agents/mcp_config.json once, and the file
+# is written only when git then ignores it, so it never joins a change. Serena follows symbolic links, and the guard
+# cannot see which files a search reads, so the file is written only when no symbolic link git sees in the worktree
+# (tracked, or one in the change) leads out of the worktree and <worktree>.rv: a read-only session cannot make one.
+# Refused, printing why, when the worktree has that file of its own, git does not ignore it (tracked, or a .gitignore
+# line with !), .agents or the file is a symbolic link (the write would leave the worktree), or a link leads out.
+serenaagy() { # <worktree> <serena> <its arguments, a JSON array>
+  local f=$1/.agents/mcp_config.json c l r w v ls=()
+  [ ! -L "$1/.agents" ] && [ ! -L "$f" ] || { echo "$1/.agents or its mcp_config.json is a symbolic link, so Serena's MCP file would be written outside the worktree"; return 1; }
+  [ ! -e "$f" ] || { echo "the worktree has its own .agents/mcp_config.json, which Serena's MCP file would replace"; return 1; }
+  { excludeadd "$1" /.agents/mcp_config.json; git -C "$1" check-ignore -q -- .agents/mcp_config.json; } 2>/dev/null \
+    || { echo "git does not ignore .agents/mcp_config.json (the project tracks it, or its .gitignore names it with !), so Serena's MCP file would join the change"; return 1; }
+  w=$(p_realpath "$1") && v=$(p_realpath "$1.rv") && mapfile -d '' ls < <(git -C "$1" ls-files -z -co --exclude-standard) && wait $! \
+    || { echo "git could not list the worktree's files, to find a symbolic link Serena would follow"; return 1; }
+  for l in "${ls[@]}"; do
+    [ -L "$1/$l" ] || continue
+    r=$(p_realpath "$1/$l") && [[ $r == "$w" || $r == "$w"/* || $r == "$v" || $r == "$v"/* ]] \
+      || { echo "the worktree's $l is a symbolic link out of the worktree, which Serena would follow"; return 1; }
+  done
+  c=$(jq -n --arg p "$2" --argjson a "$3" '{mcpServers: {serena: {command: $p, args: $a, enabledTools: $ARGS.positional}}}' --args "${SERENAREAD[@]}") \
+    && { mkdir -p "$1/.agents" && printf '%s\n' "$c" > "$f" && printf '%s\n' "$c" > "$1.mcp.json"; } 2>/dev/null \
+    || { rm -f "$f" "$1.mcp.json"; echo "$f could not be written"; return 1; }
+}
+# Takes away the MCP file serenaagy() wrote for an earlier agy session in <worktree>, so a session the rule does not
+# name starts no Serena: only one git ignores (never a tracked file, one in the change, or one past a symbolic link).
+serenaagyoff() { # <worktree>
+  [ ! -L "$1/.agents" ] && [ ! -L "$1/.agents/mcp_config.json" ] && [ -f "$1/.agents/mcp_config.json" ] \
+    && git -C "$1" check-ignore -q -- .agents/mcp_config.json 2>/dev/null && rm -f "$1/.agents/mcp_config.json"
+  return 0
 }
 # doctor's line for Serena: where it is and its version; else whether the rule names a session that now starts without it.
 serenadoctor() {

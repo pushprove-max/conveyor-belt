@@ -428,8 +428,9 @@ same "stamp: the host main $M/hm made, its stateDir bakery's folder, which the e
 # building and waitingCount alone. Bug (issue 1679): the cut dropped waitingCount, so /units gave the old snapshot's
 # waiting count beside the slots now. Bug (issue 1923): the cut dropped testSkip, so /units drew the Test column of a
 # project with the rule Skip the Test step on. Bug (#1774): the cut dropped metrics, so /units read from the host drew no
-# METRICS lines; of it the cut keeps rates.h24, rates.d7 and projection, and drops each window's costly, stepSec and
-# totals.perLanded (its prev's too) and the rates' heat, which the lines do not draw. Bug: the cut dropped pushedCards,
+# METRICS lines; of it the cut keeps rates.h24, rates.d7 and projection, and drops each window's costly (its prev's
+# too) and the rates' heat, which the lines do not draw. Bug (#2045): the cut dropped stepSec and totals.perLanded, so
+# /units and the Desktop view had no time in each step and no by model. Bug: the cut dropped pushedCards,
 # so /units did not find the cards of the open landing pull request that its header counts (t_prrowscut, in the engine).
 # Bug (#2004, review): the cut dropped control, so /units put a pinned follow-up card to build next after the others;
 # of control the cut keeps order. Bug (#2011, review): the cut dropped control's mode and fullTest, so the pane's
@@ -441,7 +442,7 @@ printf '%s\n' '#!/usr/bin/env bash' '[ "$1" = snapshot ] || exit 2' \
 hostfile --arg c "$M/clone" --arg b "$M/bakery" '{host: "lab", ssh: "lab", main: $c, records: [{repo: "bakery", main: $b}]}'
 got=$(fetch "$M/bakery" | sed -n '/^host/,$p' | sed 1d)
 same 'the snapshot the host fallback prints holds only what the pane draws, whatever the Tests page holds' \
-  'bakery	{"recordsNow":{"building":1,"waitingCount":3},"health":{"state":"ok"},"belt":[],"queue":{"next":[]},"cost":{"today":1},"snapshotAt":"t","declined":[{"id":"a","by":"judge","time":"t1"}],"declinedRest":[],"open":{"umbrellas":[{"issue":1}],"held":[]},"testSkip":true,"metrics":{"projection":{"queued":2},"rates":{"h24":{"hours":24,"totals":{"blockRate":0.5},"prev":{"cardsPerHour":1,"totals":{}}},"d7":{"hours":168,"totals":{}}}},"pushedCards":[{"card":"c1","pr":7}],"control":{"mode":"run","order":["c9-y",3]},"fullTest":{"command":true,"running":null}}' "$got"
+  'bakery	{"recordsNow":{"building":1,"waitingCount":3},"health":{"state":"ok"},"belt":[],"queue":{"next":[]},"cost":{"today":1},"snapshotAt":"t","declined":[{"id":"a","by":"judge","time":"t1"}],"declinedRest":[],"open":{"umbrellas":[{"issue":1}],"held":[]},"testSkip":true,"metrics":{"projection":{"queued":2},"rates":{"h24":{"hours":24,"stepSec":{"build":{"p50":1}},"totals":{"blockRate":0.5,"perLanded":{"byModel":[1]}},"prev":{"cardsPerHour":1,"totals":{"perLanded":{}}}},"d7":{"hours":168,"totals":{"perLanded":null}}}},"pushedCards":[{"card":"c1","pr":7}],"control":{"mode":"run","order":["c9-y",3]},"fullTest":{"command":true,"running":null}}' "$got"
 [ "${#got}" -lt 1000 ] && ok 'the cut snapshot is small' || bad "the cut snapshot is ${#got} characters"
 
 # Bug (issue 1287, review): on a macOS build machine jq is Homebrew's, which an ssh command's PATH does not hold; the

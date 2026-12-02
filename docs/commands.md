@@ -110,6 +110,13 @@
   `amend` line on the card that split the issue keeps the old items and the time in the card records. The next card
   of the part builds against the new items: give it back with `conveyor.sh retry <card id> --fresh`, or with
   `retry <card id>` to keep its work. If you change a part twice, the second change replaces the first one.
+- `conveyor.sh skip-tests <card id> land|fix` ends a card's Test step while its test run runs. With `land`, the
+  card lands with no more tests, and its landed record and its pull request line say "Tests: skipped by the owner".
+  The card runs no more tests for the same change, also when main moves or when it waits for another card.
+  With `fix`, the card goes to a fix round with the test failures found so far, also when main moved. When the run
+  is a batch's run, the batch stops and the other cards of the batch wait to be tested again. The command refuses
+  `fix` while no test file of the run has failed or gone past its time limit. It refuses a card that is not in its Test step, or whose test run has not started
+  or has ended. When it refuses, it changes nothing and exits 4.
 - `conveyor.sh decide <card id> <decision>` keeps the owner's decision on a review follow-up card, a split part card or a release
   notes card that has no GitHub issue, for example when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
@@ -120,12 +127,14 @@
   that is not a review follow-up, a split part or a release notes card, and says which of these it is. It refuses a card with a GitHub issue
   too, and prints only its usage line: edit the text of that issue instead. When it refuses, it changes nothing and exits 2.
   The Foreman runs it as `foreman.sh ask <project> decide <card id> <decision>`.
-- `conveyor.sh decide <card id> <option number>` answers a card that waits for your decision: its build session asked
-  a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
+- `conveyor.sh decide <card id> <option number> [--asked <time>]` answers a card that waits for your decision: its
+  build session asked a question with 2 to 4 options, and `conveyor.sh foreman status` shows the card as "waits for your decision". The
   card's `decision` line in the card records holds the question and the options, in order from 1. The same build session
   then goes on, with the option you chose as its next message. The command refuses a number that is not one of the
-  options, and a card that has an answer already. When it refuses, it changes nothing and exits 2. To stop the card
-  instead, use `conveyor.sh shut <card id>`.
+  options, and a card that has an answer already. With `--asked <time>` after the number (the time of the card's
+  `decision` line), it also refuses when the card does not wait on that question now: it asks another one, or it has
+  an answer, or it is shut or blocked. When it refuses, it changes nothing and exits 2. To stop the card instead, use
+  `conveyor.sh shut <card id>`.
 - `conveyor.sh retry <issue> --fresh` gives a blocked card back without its kept work: the next card builds from
   nothing. The kept work moves to a dated folder under `kept-dropped/` in the state folder; it is not deleted.
   The brief of the next card still says what the earlier cards tried and why each one stopped.
@@ -199,6 +208,11 @@ The loop:
   owns it. `work` lists the busy processes by card and step, the heaviest first, then the busy work that no card
   owns. A closed card's processes show as left over, with the command that stops them. Both take `--json`
   (`conveyor/README.md`, Why the machine is busy).
+- `tuning --json` reads the settings of this machine that slow down tools, hooks and tests, and prints them as JSON.
+  It only reads: it changes no setting and makes no model call. Each item says what it found, what the change gives,
+  its risk, its badges (`needs sudo`, `reboot`, `security`, `battery`) and the steps that make the change. A trade-off,
+  such as `/tmp` in RAM, CPU mitigations off or App Nap off, is never checked by default. On Linux it reads the Linux
+  settings too, and on macOS the macOS settings.
 - `bench drift [<engine commit>]` compares the cards that ran on an engine commit with the cards that ran on the
   commit before it: tokens, minutes, reviews to land, fix rounds, blocks and waits (the [drift watch](benchmarks.md#drift-watch)).
 - `bench swe <n>` runs the first n tasks of SWE-bench Verified through Conveyor, n from 1 to 500, and the official
@@ -296,18 +310,31 @@ Tests:
   is not tracked. It does not read the exempt file, so it also prints the files that the exempt file names. To make
   the exempt file, send its output to that file. It changes nothing.
 - `main-test` runs the whole test on main when one is due (the pack's `test.main`).
-- `survey` files the monthly test-speed survey's issue when one is due (the pack's `test.survey`).
+- `survey` files the weekly or monthly test-speed survey's issue when one is due (the pack's `test.survey`). The
+  survey is off by default. Turn it on in the Board's Test settings, Test-speed survey, or with
+  `test-settings survey weekly` or `test-settings survey monthly`.
 - `flaky add <case> <source> <note>` adds a flaky-test entry. `flaky off` adds one and files no issue.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root
   cause of one case, each in a copy of main that it can change.
+  `testaction suite-plan [--target <minutes>]` asks the Tests seat, in a read-only session, for a plan that makes
+  the whole test suite run in the target time: settings to change and cards in waves.
   At most 3 run at once; the others wait as queued. `testaction stop <id>` stops one, or takes a queued one off
   (`conveyor/README.md`, Test actions).
 - `testissue <test file> <title> <body>` files the Board's issue about one test file.
+- `suite-plan file <id> [--cards <n>[,<n>...]]` files the cards of a suite plan that ended done, all of them or the
+  numbers you give, in wave order. Each card gets a `Depends on:` line for each card that it needs
+  (`conveyor/README.md`, Test actions).
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
   Otherwise it files an issue and holds it.
+- `mockup <issue> <file>` stores an HTML file as the approved mockup of one issue, as `mockups/<issue>.html` in the
+  state folder (`conveyor.sh state-dir`). The file stays on the build machine and does not go to GitHub. A second
+  store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
+  space, is refused with a reason, and nothing is stored. `-` in place of the file reads it from standard input. The
+  Foreman runs it as `foreman.sh ask <project> mockup <issue> <file>`, which sends the file from the Foreman's machine.
+  A card of the issue gets a copy beside its worktree ([How a card goes](cards.md#build)).
 - `cardissue <card id>` is the Board's File on GitHub on a landed card with no GitHub issue. It files an issue with
   the card's title and text, closes it with a comment that names the commit, and prints its address.
 - `cardyes <card id> <line>` is the Board's Approve or Decline on a card with no GitHub issue that waits for your yes
@@ -323,7 +350,7 @@ Tests:
   its build or test step and no test of another project runs on the machine (`conveyor/README.md`, Mutation checks).
   `mutate ask <test file>...` puts files at the front of that queue and starts no check (the Board's Mutation check).
 - `test-settings` saves a test setting in the pack: a "slow on purpose" mark,
-  whether slow files file issues, the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
+  whether slow files file issues, the test-speed survey (`survey off|weekly|monthly`, off by default) and its hour (`survey-hour <0-23>`), the time the test history starts at (saved in the control record), and the test command that records a Wall only file's CPU time (`conveyor/README.md`, The test files in the snapshot).
 - `preset list | show <id> | diff <id> | apply <id> [--version <n>] [--skip <rule>]... | undo [--at <time>] | putback [<rule>...] |
   save <name> | export [<id>] | import <file> [--save] | delete <id>` works with the Rules presets that every project on the machine shares. An
   apply writes the preset's rules to this project in one write, and `preset undo` puts them back
@@ -457,7 +484,14 @@ Reading the belt:
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
 - `history` prints, whole, the lists the snapshot cuts to their newest: landed and pushed cards, metrics, cost and
   declined. `history debug <round>` prints one debug run of the Tests page: the report and diff of each debugger,
-  and each Evidence line of a report compared at the commit of the run and on main now.
+  and each Evidence line of a report compared at the commit of the run and on main now. `history misses <card id>`
+  prints the `misses` field of each step of that card ([Cards](cards.md)), a step that failed and blocked the card
+  too: each cause (`prefix`, `tool`, `wait`) with its count, its tokens and its cost in dollars (`usd`). With no card
+  id, it prints the sum for each cause over the steps of the last 7 days, and the number of cards. The cost uses the
+  price of the model that ran the step, at the 5-minute or the 1-hour cache write price when all of the step's cache
+  writes are of that one cache time. A cause with no tokens costs 0. A cause with tokens costs `null` when the step
+  wrote at both cache times, when its model has no price or when more than one model ran the step, and the sum for
+  that cause is `null` too.
 - `github <folder>` writes a snapshot's GitHub reads into a folder.
 - `state-dir` prints the state folder.
 - `product <commit>` exits 0 when that commit changed product code.
@@ -483,7 +517,8 @@ GitHub and releases:
   the suite's test files several at once. With neither flag the run uses `control suite-mode`, which is `serial` unless
   set. `release-run [prep] <version>` takes the same choice at the end.
 - `release <version>` makes the release: the tag, the pinned marketplace entry and the GitHub release
-  ([Releases](releases.md)). Only the owner decides a release: the Foreman runs it only after the owner says yes in
+  ([Releases](releases.md)). Its release commit writes the notes draft `release/<version>.md` of the state folder as
+  `docs/releases/<version>.md`. Only the owner decides a release: the Foreman runs it only after the owner says yes in
   chat. `release <version> --anyway --by <who>` releases over the failed suite of `release-prep` on the same commit
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
   `release <version> --allow-commit <sha> [--allow-commit <sha>...] --by <who>` lets the privacy check pass over the
@@ -497,7 +532,7 @@ GitHub and releases:
   ([A release without the test suite](releases.md#a-release-without-the-test-suite)).
   `release-run stop` stops that run ([Releases](releases.md#a-release-from-the-board)). `release-run stop <version>`
   stops the run only when the run is of that version.
-  `release-run stop <since>` is the **Stop** of a run that waits for its notes card. It ends only the wait of the run
+  `release-run stop <since>` is the **Stop** of a run that an older version of Conveyor left waiting for its notes card. It ends only the wait of the run
   that started at `<since>`. If that run has started again, it stops nothing.
   `release-run atonce` prints the most test files a parallel suite runs at once on the machine it runs on.
   `release-run atonce --machine local` prints that number for a run on this machine.

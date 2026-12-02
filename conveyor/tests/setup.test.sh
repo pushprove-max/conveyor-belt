@@ -503,3 +503,71 @@ t_setupsize() {
     && [ "$(cat "$S/.conveyor/size-exempt.txt")" = big.txt ] \
     || fail "setup --size 3 --size-files '*.txt' --size-skip vendor/ did not write the entry, the exempt file (only big.txt) and lint.policy: $(jq -c .lint "$S/.conveyor/project.json") exempt: $(cat "$S/.conveyor/size-exempt.txt" 2>&1) $out"
 }
+# #2118. Bugs: setup left the main checkout with none of git's speed settings and no commit-graph, so each git log,
+# merge-base and rebase the engine runs read every commit; or it wrote them in ~/.gitconfig, or over a value the owner
+# set in the local config. gitspeed() on the fixture's main, with the owner's core.commitGraph false and a ~/.gitconfig
+# of the case's own: the other keys true (core.untrackedCache after git's real file-system test), the owner's false
+# kept, ~/.gitconfig unchanged, and no commit-graph asked for, as git writes none then. Once the owner sets it true, a
+# run writes the commit-graph where a linked worktree finds it too; a third run changes and says nothing.
+t_setupgitspeed() {
+  local h=$T/$CASE/home k v g
+  setup '[]'; mkdir -p "$h" && printf '[user]\n\tname = t\n' > "$h/.gitconfig" && git -C "$R" config --local core.commitGraph false \
+    && g=$(git -C "$R" rev-parse --path-format=absolute --git-common-dir) && [ ! -e "$g/objects/info/commit-graph" ] || fail "the fixture's main or home"
+  ( export HOME=$h MAIN=$R; . "$SRC/lib/setup.sh" || exit 9; gitspeed > "$T/$CASE/out1" 2>&1 || exit 8
+    git -C "$R" config --local core.commitGraph true && gitspeed > "$T/$CASE/out2" 2>&1 && gitspeed > "$T/$CASE/out3" 2>&1 || exit 8
+    git -C "$R" worktree add -q --detach "$T/$CASE/wt" && MAIN=$T/$CASE/wt && gitgraph || exit 7 ) || fail "gitspeed failed ($?): $(cat "$T/$CASE"/out* 2>&1)"
+  for k in gc.writeCommitGraph fetch.writeCommitGraph core.preloadIndex core.untrackedCache; do
+    v=$(git -C "$R" config --local "$k"); [ "$v" = true ] || fail "gitspeed did not set $k to true in the local config of $R (it is '$v'): $(cat "$T/$CASE/out1")"
+  done
+  [ "$(cat "$h/.gitconfig")" = $'[user]\n\tname = t' ] || fail "gitspeed changed ~/.gitconfig: $(cat "$h/.gitconfig")"
+  [ "$(cat "$T/$CASE/out1")" = "conveyor: testing git's untracked cache on the file system of $R (some seconds)...
+conveyor: set gc.writeCommitGraph, fetch.writeCommitGraph, core.preloadIndex, core.untrackedCache to true in git's local config of $R" ] \
+    || fail "gitspeed with the owner's core.commitGraph false did not name the keys it set alone, or replaced the false, or asked for a commit-graph: $(cat "$T/$CASE/out1")"
+  [ "$(cat "$T/$CASE/out2")" = "conveyor: wrote git's commit-graph of $R, which each worktree of it reads" ] \
+    && { [ -e "$g/objects/info/commit-graph" ] || [ -e "$g/objects/info/commit-graphs/commit-graph-chain" ]; } \
+    || fail "gitspeed with core.commitGraph true wrote no commit-graph in $g: $(cat "$T/$CASE/out2")"
+  [ ! -s "$T/$CASE/out3" ] || fail "a third gitspeed changed or said something: $(cat "$T/$CASE/out3")"
+}
+# #2118. Bugs: setup failed on a repository with no commit yet, or on a Git whose commit-graph write does not know
+# --changed-paths (before 2.27), or when git writes no commit-graph at all. With a git that refuses --changed-paths:
+# in an empty repository gitspeed() writes no commit-graph; with a commit and no commit-graph write that works, it
+# warns; then it writes one without --changed-paths. Each run exits 0.
+t_setupgitspeedold() {
+  local m=$T/$CASE/repo b=$T/$CASE/bin g rg; rg=$(type -P git)
+  # core.untrackedCache set, so the runs skip git's 6 s test of the file system, which t_setupgitspeed runs.
+  git init -q "$m" && git -C "$m" config --local core.untrackedCache keep && g=$(git -C "$m" rev-parse --path-format=absolute --git-common-dir) && mkdir -p "$b" \
+    && printf '#!/bin/sh\nif [ "$3" = commit-graph ]; then\n  [ ! -e %q ] || exit 1\n  for a; do [ "$a" != --changed-paths ] || { echo "error: unknown option" >&2; exit 129; }; done\nfi\nexec %q "$@"\n' \
+      "$T/$CASE/broken" "$rg" > "$b/git" && chmod +x "$b/git" || fail "the empty repository or the old git"
+  ( PATH=$b:$PATH; export MAIN=$m; . "$SRC/lib/setup.sh" || exit 9
+    gitspeed > "$T/$CASE/empty" 2>&1 || exit 1
+    git -C "$m" commit -q --allow-empty -m one && : > "$T/$CASE/broken" || exit 7
+    gitspeed > "$T/$CASE/broken.out" 2>&1 || exit 2
+    rm "$T/$CASE/broken" && gitspeed > "$T/$CASE/old" 2>&1 || exit 3 ) || fail "gitspeed failed (run $?): $(cat "$T/$CASE"/{empty,broken.out,old} 2>&1)"
+  ! grep -q commit-graph "$T/$CASE/empty" || fail "gitspeed in an empty repository said a word of the commit-graph: $(cat "$T/$CASE/empty")"
+  grep -qxF "conveyor: warning: git could not write the commit-graph of $m; conveyor.sh doctor gives the command" "$T/$CASE/broken.out" \
+    || fail "gitspeed did not warn when git wrote no commit-graph: $(cat "$T/$CASE/broken.out")"
+  grep -qxF "conveyor: wrote git's commit-graph of $m, which each worktree of it reads" "$T/$CASE/old" && [ -e "$g/objects/info/commit-graph" ] \
+    || fail "gitspeed did not write the commit-graph with a git that refuses --changed-paths: $(cat "$T/$CASE/old")"
+}
+# Review follow-up of #2118. Bugs: fetch.writeCommitGraph, which gitspeed() turns on, writes a split commit-graph (a
+# commit-graph-chain, no commit-graph file); a gitgraph() that saw only the one file made setup write a second graph
+# and doctor warn. And setup set core.untrackedCache true on a file system where git's own test of it fails. With a
+# split commit-graph, core.untrackedCache unset and a git whose update-index --test-untracked-cache fails: gitspeed()
+# writes no commit-graph and leaves core.untrackedCache unset, and doctorgraph() says ok.
+t_setupgitspeedchain() {
+  local m=$T/$CASE/repo b=$T/$CASE/bin g rg out; rg=$(type -P git)
+  git init -q "$m" && git -C "$m" commit -q --allow-empty -m one && git -C "$m" config --local core.commitGraph true \
+    && git -C "$m" commit-graph write --reachable --split && g=$(git -C "$m" rev-parse --path-format=absolute --git-common-dir) \
+    && [ -e "$g/objects/info/commit-graphs/commit-graph-chain" ] && [ ! -e "$g/objects/info/commit-graph" ] && mkdir -p "$b" \
+    && printf '#!/bin/sh\nif [ "$3" = update-index ]; then exit 1; fi\nexec %q "$@"\n' "$rg" > "$b/git" && chmod +x "$b/git" \
+    || fail "the repository with a split commit-graph or the git whose untracked-cache test fails"
+  out=$( PATH=$b:$PATH; export MAIN=$m; . "$SRC/lib/setup.sh" || exit 9; gitspeed > "$T/$CASE/out" 2>&1 || exit 1; doctorgraph ) \
+    || fail "gitspeed or doctorgraph failed ($?) on $m: $(cat "$T/$CASE/out" 2>&1) $out"
+  ! grep -q 'wrote git.s commit-graph' "$T/$CASE/out" && [ ! -e "$g/objects/info/commit-graph" ] \
+    || fail "gitspeed on $m with a commit-graph-chain wrote a second commit-graph: $(cat "$T/$CASE/out")"
+  [ "$out" = "ok: git's commit-graph of $m, which git log, merge-base and rebase read" ] || fail "doctorgraph on $m with a commit-graph-chain did not say ok: $out"
+  git -C "$m" config --local --get core.untrackedCache >/dev/null; [ $? = 1 ] \
+    || fail "gitspeed on $m set core.untrackedCache when git's update-index --test-untracked-cache failed: $(git -C "$m" config --local core.untrackedCache) $(cat "$T/$CASE/out")"
+  grep -q 'core.preloadIndex' "$T/$CASE/out" && ! grep -q 'core.untrackedCache to true' "$T/$CASE/out" \
+    || fail "gitspeed on $m did not name the keys it set, or named core.untrackedCache: $(cat "$T/$CASE/out")"
+}

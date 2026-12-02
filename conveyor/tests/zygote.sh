@@ -4,7 +4,7 @@
 # in a bash that has loaded the builtins (tools/sh-accel/load.sh, through BASH_ENV), in a process group of its own and
 # pinned to the slot's core, as the worker that starts it is. It is sourced, not run as a script: bash then holds no
 # descriptor of this file, whose read offset each fork would share. It makes itself the subreaper of what it starts,
-# once; starts the slot's state daemon (state.py --daemon on <sock>.stdb, its pid in <sock>.stdb.pid); writes 0 to
+# once; starts the slot's state daemon (pylib.state --daemon on <sock>.stdb, its pid in <sock>.stdb.pid); writes 0 to
 # <ready file> once it listens
 # (anything else: it did not start, and its error output says why); and serves zygote_call on <sock>
 # (tools/sh-accel/conveyor_builtins.c) until <owner pid>, the runner, has ended. <room> is room alone: a fork shows its
@@ -17,7 +17,8 @@ zy_s=$1 zy_o=$2 zy_r=$3
   || { echo "zygote: the builtins are not loaded, or this shell could not be made the subreaper" >&2; echo 1 > "$zy_r"; exit 1; }
 # The daemon's first line says it listens. Its pipe stays open: a daemon that writes to its stdout later is not ended
 # by a closed pipe. A fork does not hold it (zygote_call closes each descriptor that is not the caller's).
-exec {zy_d}< <(exec python3 -S "$4/state.py" --daemon "$zy_s.stdb")
+# It runs in the engine folder: -m puts the folder it runs in first on the path, so a pylib/ elsewhere is never run.
+exec {zy_d}< <(cd "$4" && PYTHONPATH="$4" exec python3 -S -m pylib.state --daemon "$zy_s.stdb")
 zy_p=$!
 # Its pid, for the CPU time of each case (tests/zygcall.sh zyg_ticks).
 { read -r -u "$zy_d" zy_v && [ "$zy_v" = ready ] && echo "$zy_p" > "$zy_s.stdb.pid"; } \

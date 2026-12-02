@@ -7,7 +7,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { boot, css, deliver, next, settle, act, cases, iso, TA, fail } from './dashboard-view.helpers.mjs';
+import { boot, css, deliver, next, settle, act, cases, iso, TA, fail, T0 } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, rec, snap, tp, opened, open, pick, reply } = TA;
@@ -106,8 +106,8 @@ test('Tests debug: a finished round shows each report\'s chips, its Evidence lin
   assert.ok(run.querySelector('.tests-debug-moved .chip').classList.contains('chip-warn'));
   const [one, two] = run.querySelectorAll('.tests-debug-col');
   const chips = one.querySelectorAll('.tests-box-head > .chip');
-  assert.deepEqual(words(chips), ['claude · claude-sonnet-5-5 · high', 'Done', 'Fault: test', 'Before: 9 of 20 failed', 'After: 10 of 10 passed']);
-  assert.deepEqual(tones(chips), ['chip chip-info', 'chip chip-ok', 'chip chip-warn', 'chip chip-quiet', 'chip chip-ok']);
+  assert.deepEqual(words(chips), ['claude · claude-sonnet-5-5 · high', 'Done', 'fault in the test', 'fix: 10 of 10 pass', 'before: 9 of 20 failed']);
+  assert.deepEqual(tones(chips), ['chip chip-info', 'chip chip-ok', 'chip chip-warn', 'chip chip-ok', 'chip chip-quiet']);
   assert.equal(one.querySelector('.tests-md code').textContent, 'merge.lock', 'text in backticks is a code span');
   const ev = one.querySelectorAll('.tests-debug-ev');
   // Bug it guards too: an Evidence line shown as its path:line alone once compared, what it says of the line lost.
@@ -235,4 +235,78 @@ test('Tests debug: Stop stops one debugger, Stop all each running or queued one 
   act(runBox(w).querySelectorAll('.tests-debug-col')[1], 'debug-stop').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((x) => x.body.args), [['stop', B]]);
+});
+
+// Bugs it guards (#2043): a Start that did not say how many debuggers it starts, and a box that did not say the run's
+// limits (the debuggers of one Start, the time each may run, the test-action places they take) in the approved words,
+// or took them from the Board and not the engine's (the snapshot's testActions.debug). The Tests seat offers 2 claude
+// models here: the first line still says three, the engine's limit.
+test('Tests debug: Start names the count of debuggers, and the box says the engine\'s limits word for word', async () => {
+  const w = await show();
+  act(opened(w, MERGE).querySelector('.tests-fail-list .tests-fail'), 'debug-case').click();
+  const ask = () => opened(w, MERGE).querySelector('.tests-debug-ask');
+  assert.equal(act(ask(), 'debug-start').textContent, 'Start 1 debugger');
+  assert.deepEqual(words(ask().querySelectorAll('.tests-debug-note')), ['Three debuggers at most. The lists are the models and efforts the Tests seat offers.',
+    '45 min at most each. They take the 3 test-action places, so a Judge or Run waits until they end.']);
+  assert.equal(ask().querySelectorAll('.tests-debug-row')[0].nextElementSibling.className, 'board-from tests-debug-note', 'the lines come under the debugger rows');
+  act(ask(), 'debug-add').click();
+  act(ask(), 'debug-add').click();
+  assert.equal(act(ask(), 'debug-start').textContent, 'Start 3 debuggers');
+  // Bug it guards too: the button's spoken name (aria-label) left out the count its text shows.
+  assert.equal(act(ask(), 'debug-start').getAttribute('aria-label'), 'Start 3 debuggers on mergeclean');
+  // Other limits on record read as the engine gives them; a snapshot with none says none, and offers one debugger.
+  const d = snapOf([]);
+  d.panels.tests.data.testActions.debug = { max: 2, limit: 600, places: 4 };
+  next(w, d);
+  assert.deepEqual(words(ask().querySelectorAll('.tests-debug-note')), ['Two debuggers at most. The lists are the models and efforts the Tests seat offers.',
+    '10 min at most each. They take the 4 test-action places, so a Judge or Run waits until they end.']);
+  delete d.panels.tests.data.testActions.debug;
+  next(w, d);
+  assert.equal(ask().querySelectorAll('.tests-debug-note').length, 0, 'no limits on record: no line with a made-up number');
+});
+
+// Bugs it guards (#2043): no way to read the fix in place, or a toggle whose count of lines or files is not the diff's;
+// no word on what File this fix files. (The approved chips of this report are checked in the finished-round case.)
+test('Tests debug: "▸ Show the fix (14 lines, 1 file)" opens the 14-line diff in place', async () => {
+  const FIX = ['diff --git a/conveyor/tests/merge.test.sh b/conveyor/tests/merge.test.sh', '--- a/conveyor/tests/merge.test.sh', '+++ b/conveyor/tests/merge.test.sh', '@@ -1,9 +1,10 @@',
+    ...Array.from({ length: 10 }, (_, i) => (i === 4 ? '+\tlock=$(mktemp)' : ` line ${i}`))].join('\n') + '\n';
+  const TWO = `${FIX}diff --git a/conveyor/lib/merge.sh b/conveyor/lib/merge.sh\n+x\n`;
+  const w = await show(ROUND, { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], diff: FIX }, { ...DETAIL.debuggers[1], diff: TWO }] });
+  const col = (i) => runBox(w).querySelectorAll('.tests-debug-col')[i];
+  assert.equal(act(col(0), 'debug-fix').textContent, '▸ Show the fix (14 lines, 1 file)');
+  assert.equal(act(col(1), 'debug-fix').textContent, '▸ Show the fix (16 lines, 2 files)', 'files for more than one');
+  assert.equal(col(0).querySelector('pre.tests-debug-fix'), null, 'closed until clicked');
+  act(col(0), 'debug-fix').click();
+  const pre = col(0).querySelector('pre.tests-debug-fix');
+  assert.equal(pre.textContent.split('\n').length, 14, `the 14-line diff opens in place: ${pre.textContent}`);
+  assert.equal(pre.textContent, FIX.trimEnd());
+  assert.equal(act(col(0), 'debug-fix').getAttribute('aria-expanded'), 'true');
+  // Bug it guards too: the toggle's spoken name (aria-label) left out "Show the fix" and its counts.
+  assert.equal(act(col(0), 'debug-fix').getAttribute('aria-label'), 'Show the fix (14 lines, 1 file) of claude · claude-sonnet-5-5');
+  assert.equal(col(1).querySelector('pre.tests-debug-fix'), null, 'only the clicked one opens');
+  act(col(0), 'debug-fix').click();
+  assert.equal(col(0).querySelector('pre.tests-debug-fix'), null, 'a second click closes it');
+  assert.equal(runBox(w).querySelector('.tests-debug-cols').nextElementSibling.textContent, 'File this fix files a held issue with the fix and its evidence.');
+});
+
+// Bug it guards (#2043): Show the fix offered for a diff of only blank lines (or none, null), with a count of lines
+// that is no fix.
+test('Tests debug: no Show the fix for an empty or missing diff', async () => {
+  const w = await show(ROUND, { ...DETAIL, debuggers: [{ ...DETAIL.debuggers[0], diff: '\n\n' }, DETAIL.debuggers[1]] });
+  assert.deepEqual(Array.from(runBox(w).querySelectorAll('.tests-debug-col'), (c) => act(c, 'debug-fix')), [null, null]);
+});
+
+// Bugs it guards (#2043): a running debugger that showed only "31:12 of 45:00", with no word that it runs and no line
+// saying its report comes when it ends; a bar not at its share of the limit, or past the end of it.
+test('Tests debug: a debugger 31:12 into its run shows "running 31:12 of 45:00", a bar at 69% and No report yet', async () => {
+  const w = await show([dbg({ id: R, asked: 1, state: 'running', end: null, start: iso(T0 - 1872000), text: '' }),
+    dbg({ id: B, asked: 2, state: 'running', end: null, start: iso(T0 - 3000000), text: '' })]);
+  const [one, two] = runBox(w).querySelectorAll('.tests-debug-col');
+  assert.equal(one.querySelector('.tests-box-btns .board-from').textContent, 'running 31:12 of 45:00');
+  const bar = one.querySelector('progress.tests-progress');
+  assert.equal(Math.round((bar.value / bar.max) * 100), 69);
+  assert.equal(one.querySelector('.tests-debug-none').textContent, 'No report yet. The report shows here when the debugger ends.');
+  const over = two.querySelector('progress.tests-progress');
+  assert.equal(over.value / over.max, 1, 'a debugger past its 45 minutes has a full bar, no more');
+  assert.equal(runBox(w).querySelector('.tests-debug-note'), null, 'no File this fix line while none is done');
 });

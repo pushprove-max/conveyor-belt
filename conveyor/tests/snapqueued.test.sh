@@ -72,7 +72,7 @@ t_sqfar() {
   [ "$(waits)" = '[]' ] || fail "with other/repo#600 closed, named by no open issue, the card still waits: $(waits)"
   loop github "$T/$CASE/gh" || fail "conveyor.sh github failed"
   [ "$(jq -c . "$T/$CASE/gh/cardfar")" = '{"other/repo#600":{"open":false}}' ] || fail "the GitHub folder does not keep the state of other/repo#600: $(ls "$T/$CASE/gh"; cat "$T/$CASE/gh/cardfar")"
-  python3 -I -c 'import sys, types; sys.path.insert(0, sys.argv[1]); import watch
+  python3 -I -c 'import sys, types; sys.path.insert(0, sys.argv[1]); import pylib.watch as watch
 sys.exit(0 if watch.Stream.github_files(types.SimpleNamespace(github=sys.argv[2])).get("cardfar") else 1)' "$SRC" "$T/$CASE/gh" \
     || fail "the stream does not look at cardfar, so a change of it sends no snapshot"
   echo 'exit 1' > "$STUB/list-cmd" # the gh stub sources it before it lists the open issues

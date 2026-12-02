@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# The Stop hook of a Claude card session (card-settings.json, run behind guardrun.sh): before the session ends, it runs
+# The Stop hook of a Claude card session (card-settings.json, run behind guardrun.sh) and, through agy/stop.sh, of an
+# agy build, fix or rebase session: before the session ends, it runs
 # the brief's lint command, named in <worktree>.briefs/lint.cmd (lintbrief(), lib/lint.sh; the worktree is
 # CLAUDE_PROJECT_DIR), in the worktree. The session can write that file, so the hook runs no code from it: it accepts
 # only the one line lintbrief() writes, `bash <this engine's folder>/conveyor.sh lint`, and then runs this engine's own

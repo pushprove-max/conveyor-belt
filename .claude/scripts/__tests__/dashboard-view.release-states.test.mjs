@@ -133,7 +133,7 @@ test('with 1.1.0 typed while 1.0.0 waits on its notes card, Stop shows in the no
   const field = card(w).querySelector('[data-field="version"]');
   field.value = '1.1.0'; field.dispatchEvent(new w.Event('input'));
   const s1 = stepOf(w, 'release-notes');
-  assert.match(s1.querySelector('.release-line').textContent, /^docs\/releases\/1\.1\.0\.md on main/, 'the typed version is 1.1.0');
+  assert.match(s1.querySelector('.release-line').textContent, /^1\.1\.0\.md in the state folder: missing/, 'the typed version is 1.1.0');
   assert.ok(s1.querySelector('[data-act="release-stop"]'), 'Stop shows with 1.1.0 typed');
   assert.equal(s1.querySelector('[data-figure="stop-other"]').textContent,
     'Release 1.0.0 waits on its notes card. Conveyor runs no other version until that wait ends. Stop ends it.');

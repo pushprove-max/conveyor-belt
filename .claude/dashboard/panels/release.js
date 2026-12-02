@@ -2,31 +2,30 @@
 // Release: one card for each project that releases with Conveyor (main holds docs/releases/: the snapshot's
 // release.releases); the others are left out. Its part: {records: [{repo, url, release, suites}]}, the snapshot's
 // release and suites of each record, url its repository's address. A card has a head row (the project, its newest tag,
-// the changes since it, one status chip), three numbered steps (the notes on main, the whole suite on main's head,
+// the changes since it, one status chip), three numbered steps (the notes: the draft in the state folder, which the
+// release writes into its release commit, or notes already on main, shown under the step to read, edit and save:
+// parts/release-notes.js; the whole suite on main's head,
 // which says whether its run reran some files and reused the files that passed in an earlier run, or ran the whole
 // suite, the release), the version (the snapshot's next filled in; a version typed is drawn at once, its notes as
-// main's written says; a version with no notes says so under it) with two buttons, always both: a run button whose
-// label follows the state, and Release <version>, disabled with what it waits for in its text until the notes are on
-// main and the suite passed on main's head (a full test run that passed there counts), and for a version released
+// the snapshot's drafts and main's written say; a version with no notes says so under it) with two buttons, always both: a run button whose
+// label follows the state, and Release <version>, disabled with what it waits for in its text until the version has
+// notes (its draft in the state folder, or notes on main) and the suite passed on main's head (a full test run that passed there counts), and for a version released
 // already; and the changes since the tag, closed until opened. Each button acts on a
 // second click. Draft notes, Run the full test suite, Run suite again and Run again on the new main send `conveyor.sh release-run prep
-// <version>`: release-prep alone, which, when main has no notes, writes a notes draft and starts a card that adds it
-// to main (step 1 shows that card under way, and the suite runs by itself once the card's commit is on the branch the
-// suite tests, after its push, and with Land as pr and Merge PR button or idle, its pull request's merge, and no other
-// card is open), else runs
-// the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
+// <version>`: release-prep alone, which, when the version has no notes, writes a notes draft to the state folder, then
+// runs the whole suite, and releases nothing. Release <version> sends `release-run <version>`: release alone when the suite
 // of that version passed on main's head (step 2 and the confirm say "Uses the suite that passed"), else release-prep first
 // ("Runs the suite first"); then release makes the tag and the GitHub release. Beside release-prep's red result on main's
 // head, Release anyway sends `release-run anyway <version>`: release over that failed suite. Release without tests sends
 // `release-run skip <version>` (the release record's version while it is not released, else the one typed; skipOf()
 // says when it shows): release with
 // no suite run; the head then says "released without the test suite". Each button that starts the
-// suite (Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
+// suite (Draft notes, Run the full test suite, Run suite again, Run again on the new main, and Release when it runs the suite first) asks, after
 // its second click and before it sends, whether the suite runs its test files one by one or in parallel, and sends the
 // choice, `--serial` or `--parallel`, then, last, `--machine local` when the control record's suiteMachine (the record's
 // part of that name) names a devbox or an ssh box and the owner chose This machine in the question "On which machine?"
-// (the rule's machine is preset); the question of the mode presets the control record's suiteMode the same way, and a
-// press that sends no mode (Draft notes, which runs no suite) lets that rule decide for any suite the run starts; step 2 shows only the
+// (the rule's machine is preset); the question of the mode presets the control record's suiteMode the same way (Draft
+// notes asks it too, as its run goes on to the suite); step 2 shows only the
 // mode the run's record holds, so none until a suite starts. While a run goes on such a box, step 2 says the machine, the box, the commit and the
 // lease, shows the machine's steps as chips and says what Stop does there; a run that did not start (state "not
 // started") on a box shows its failed step with the reason, one fix line, Run on this machine instead and Run suite again
@@ -278,17 +277,16 @@
     const notStarted = !!(cur && cur.ended !== null && cur.state === 'not started');
     const moved = passed && cur.state !== 'released' && (cur.moved === true || cur.sha !== m.head);
     const released = !!(run && run.ended !== null && run.state === 'released' && m.tag === `v${run.version}`);
-    // release-prep found no notes on main and started a card that adds its draft (state waiting, notes.card:
-    // lib/fulltest.sh relnotescard()); the run starts again by itself once the card's commit is on the branch the suite
-    // tests and no other card is open (relfixes()). Its card id, else ''. A
-    // card closed before it landed (its fixes entry closed: relfixes()) starts nothing: notesClosed, its id, else ''.
+    // A run an older engine left waiting on a card that adds its notes draft to main (state waiting, notes.card):
+    // release-prep starts no such card now, and nothing starts that run again; Stop ends its wait. Its card id, else ''.
+    // A card closed before it landed (its fixes entry closed) is notesClosed, its id, else ''.
     const held = cur && cur.ended !== null && cur.state === 'waiting' && cur.notes && typeof cur.notes.card === 'string' ? cur.notes.card : '';
     const closed = !!held && list(cur.fixes).some((x) => x && x.card === held && x.state === 'closed');
     const card = notes ? '' : held;
     const notesClosed = closed ? card : '';
     const waiting = notesClosed ? '' : card;
-    // The last run still waits (Stop ends the wait): relfixes() has not started it again. That holds after the notes
-    // reach main too, while another card is open (relfixes() waits for none to be open), and with its card closed. Read
+    // The last run still waits (Stop ends the wait): it was not started again. That holds after the notes
+    // reach main too, and with its card closed. Read
     // from the last run, whatever version is typed: while it waits, Conveyor refuses a run of any other version
     // (relother(), lib/fulltest.sh), so Stop shows for that version too. stopOf: the waiting run's version, else ''.
     const stopOf = run && run.ended !== null && run.state === 'waiting' && run.notes && typeof run.notes.card === 'string'
@@ -452,6 +450,14 @@
     return box;
   }
 
+  // The address #release-notes (the /units link) opens the notes of the first project of the list that shows them:
+  // set on each draw of the list and on each row a typed version draws again.
+  function markNotes(ul) {
+    ul.querySelectorAll('#release-notes').forEach((n) => n.removeAttribute('id'));
+    const notes = ul.querySelector('.release-notes');
+    if (notes) notes.id = 'release-notes';
+  }
+
   function record(rec, ctx, suitesAll) {
     const h = ctx.h, m = rec.release, card = h('li', 'row release-record');
     card.dataset.project = String(rec.repo || '');
@@ -461,8 +467,11 @@
     const full = suites.find((x) => x && x.kind === 'full test' && x.ended === null) || null;
     const green = greenOf(suites, m.head);
     const v = (typed.has(rec.repo) ? typed.get(rec.repo) : String(m.next || '')).trim();
-    // Whether main holds the notes of the version in the field, the one typed too (written: every version with notes).
-    const notes = Array.isArray(m.written) ? m.written.includes(v) : v === m.next && m.notes === true;
+    // The notes release writes into its release commit, of the version in the field, the one typed too: the draft saved
+    // in the state folder (drafts: each version with one), else a docs/releases/<version>.md already on main (written:
+    // each version with one), which release keeps as it is.
+    const drafted = Array.isArray(m.drafts) && m.drafts.includes(v);
+    const notes = drafted || (Array.isArray(m.written) ? m.written.includes(v) : v === m.next && m.notes === true);
     const s = stateOf(notes, run, v, m, green);
     // The head row: the project, its newest tag, the changes since it, the status.
     const head = h('div', 'row-main');
@@ -505,16 +514,20 @@
     };
     let s1;
     if (s.waiting) {
-      // A step under way: the card that adds the draft to main, and what happens when it lands.
-      const p = h('p', 'row-meta', `The suite runs by itself once the card's commit is on the branch the suite tests and no other card is open${s.cur.notes.then === 'release' ? ', then the release' : ''}.`);
+      // A wait an older engine left: the card that adds the draft to main. Nothing starts the run again when it lands.
+      const p = h('p', 'row-meta', 'An older version of Conveyor started this card. The suite does not run by itself when it lands: Stop ends the wait.');
       p.dataset.figure = 'notes-card';
       s1 = step(h, 'Release notes', 'now', `docs/releases/${v}.md on main: card ${s.waiting} adds the notes draft`, p, waitStop());
     } else if (s.notesClosed) {
       s1 = step(h, 'Release notes', 'failed', `docs/releases/${v}.md on main: missing: card ${s.notesClosed} was closed before it landed. Draft notes writes them again`, waitStop());
     } else {
       s1 = step(h, 'Release notes', notes ? 'done' : notesFailed ? 'failed' : 'todo',
-        `docs/releases/${v}.md on main: ${notes ? 'written' : 'missing: Draft notes writes them'}`, reasonsList(h, why[0]), waitStop());
+        drafted ? `${v}.md in the state folder: drafted. The release writes it as docs/releases/${v}.md`
+          : notes ? `docs/releases/${v}.md on main: written` : `${v}.md in the state folder: missing: Draft notes writes it`,
+        reasonsList(h, why[0]), waitStop());
     }
+    // The notes of a version that has them, to read, edit and save (#release-notes: parts/release-notes.js).
+    if (notes && VERSION.test(v)) s1.append(window.DASH_APP.use('release-notes', {}).notesPart(ctx, rec.repo, v, drafted));
     // 2. The whole suite on main's head.
     let s2;
     if (s.going) {
@@ -610,7 +623,7 @@
       p.dataset.figure = 'suite-use';
       s2.append(p);
     }
-    // Release anyway, beside release-prep's red result on main's head when main holds the notes: the owner's release
+    // Release anyway, beside release-prep's red result on main's head when the version has notes: the owner's release
     // over that failed suite (`release-run anyway <version>`). A release cannot be undone: a second click whose words
     // name the failed files and cases. The suite's status stays failed. None while the run still makes the coverage map:
     // it holds the release lock, which refuses the release.
@@ -627,14 +640,14 @@
     steps.append(s1, s2, s3);
     // The version and two buttons, always both: the run button (its label follows the state) sends release-run prep
     // <version>, which releases nothing; Release <version> sends release-run <version> (the green suite run, or the
-    // suite first, then the tag and the GitHub release). Release is disabled until the notes are on main and the suite
-    // passed on main's head, and its text says what it waits for.
+    // suite first, then the tag and the GitHub release). Release is disabled until the version has notes (its draft in
+    // the state folder, or notes on main) and the suite passed on main's head, and its text says what it waits for.
     const go = h('div', 'release-go'), input = h('input', 'release-version');
     input.type = 'text'; input.setAttribute('aria-label', 'Version to release'); input.dataset.field = 'version';
     input.value = typed.has(rec.repo) ? typed.get(rec.repo) : String(m.next || '');
     const [label, ask, title, what] = s.moved ? ['Run again on the new main', 'Click again to run the suite on the new main',
       'Run the whole suite on main\'s head. It releases nothing.', 'The suite runs again on the new main.']
-      : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of docs/releases/${v}.md and starts a card that adds it to main. The suite runs when the card's commit is on the branch the suite tests and no other card is open. A draft that breaks the notes style stops for you to edit.`, 'The notes draft is being written.']
+      : !notes ? ['Draft notes', 'Click again to draft the notes', `release-prep writes a draft of the release notes to ${v}.md in the state folder, then runs the whole suite on main's head. It releases nothing. The release writes the draft as docs/releases/${v}.md.`, 'The notes draft is being written, then the suite runs.']
       : [s.passed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
     const btn = h('button', 'btn', label);
     btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
@@ -644,7 +657,7 @@
     const bad = s.failed ? (num(s.cur.failed) ? s.cur.failed : list(s.cur.cases).length) : 0;
     const waits = !VERSION.test(v) ? 'needs a version such as 1.2.0'
       : releasedAlready(m, s, v) ? `v${v} is already released`
-        : !notes ? `needs release notes docs/releases/${v}.md`
+        : !notes ? `needs the release notes draft ${v}.md in the state folder`
           : s.mapping ? `the run of ${run.version} makes the coverage map`
           : s.going && !s.suite ? `release-prep of ${run.version} drafts the notes`
           : s.going ? `the suite is running${num(prog.done) && num(prog.of) && prog.of > 0 ? ` (${prog.done} of ${prog.of} files)` : ''}`
@@ -660,18 +673,20 @@
       typed.set(rec.repo, input.value);
       const fresh = record(r, ctx, su), field = fresh.querySelector('[data-field="version"]');
       if (!row) return;
+      const list = row.parentNode;
       row.replaceWith(fresh);
+      markNotes(list);
       field.focus({ preventScroll: true });
       if (at !== null) field.setSelectionRange(at, at);
     });
-    // A press that runs the suite waits for its mode (modeAsk); Draft notes runs no suite, nor Release that uses the
-    // suite that passed.
+    // A press that runs the suite waits for its mode (modeAsk): each run button, as Draft notes runs the suite once the
+    // draft is written; Release that uses the suite that passed runs none.
     const start = (args, what, suite) => {
       if (!suite) { send(ctx, rec.repo, args, what); return; }
       asking.set(rec.repo, { v, args, what }); ctx.redraw();
     };
     ctx.twice(btn, 'spend', ask, () => {
-      if (VERSION.test(v)) start(['prep', v], what, label !== 'Draft notes');
+      if (VERSION.test(v)) start(['prep', v], what, true);
     });
     ctx.twice(rel, 'spend', `Click again to release ${v}. ${suiteSaid}.`, () => {
       if (!waits) start([v], `Release ${v} started.`, !s.reuse && !(green && !s.passed));
@@ -708,9 +723,9 @@
       const rule = ruleOf(rec.suiteMachine), lm = run && run.machine && typeof run.machine === 'object' ? run.machine : null;
       card.append(modeAsk(h, ctx, rec.repo, a, rule, rule && lm && lm.kind === rule.kind && String(lm.name).trim() === rule.name && typeof run.ended === 'string' ? run.ended : null, ruleMode(rec)));
     }
-    // A version with no notes on main says so under the box.
+    // A version with no notes says so under the box.
     if (VERSION.test(v) && !notes) {
-      const p = h('p', 'row-meta', `${v} has no release notes: docs/releases/${v}.md is not on main.`);
+      const p = h('p', 'row-meta', `${v} has no release notes: ${v}.md is not in the state folder. Draft notes writes it.`);
       p.dataset.figure = 'version-notes';
       card.append(p);
     }
@@ -737,6 +752,7 @@
     render(el, d, ctx) {
       const ul = ctx.h('ul', 'rows');
       ul.append(...releasing(d).map((r) => record(r, ctx, r.suites)));
+      markNotes(ul);
       // Drawn in place (#1940, ctx.patch): each project's row stays the node it is, with its new text; a button drawn
       // otherwise comes anew (its press acts on this draw), with the focus it had.
       ctx.patch(el, [ul]);

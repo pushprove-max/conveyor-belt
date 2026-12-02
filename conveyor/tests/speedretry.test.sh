@@ -70,3 +70,12 @@ t_speedretrymerge() {
   sr_start "$(sed -n 's/^SPEEDCHECK=//p' "$SRC/lib/speedproof.sh")"
   sr_gone 21 || fail "card c21, which version 8 blocked on a merge's cost, was not retried by the current check: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#2187): version 9 blocked a passing file as giving no CPU seconds when a clock-only line came after its
+# CPU line. A card version 9 blocked that way must be retried by the check as it ships, not stay blocked.
+t_speedretrynocpu() {
+  setup '[]'
+  sr_blocked 22 9 'build: the run of the file f.test.sh with the change gave no CPU seconds'
+  sr_start "$(sed -n 's/^SPEEDCHECK=//p' "$SRC/lib/speedproof.sh")"
+  sr_gone 22 || fail "card c22, which version 9 blocked as giving no CPU seconds, was not retried by the current check: $(cat "$T/$CASE/run.out")"
+}

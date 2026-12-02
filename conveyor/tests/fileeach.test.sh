@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/fileeach.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/gitfence.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -312,4 +313,37 @@ t_fileeachpoolfast() {
   mkdir -p "$T/$CASE/one" && ( cd "$T/$CASE/wt" && . "$SRC/lib/fileeach.sh" && CONVEYOR_TEST_POOLCMD=$pc fileeach one bash '' '' "$T/$CASE/one/files" a.test.sh ) > "$T/$CASE/one/out" 2>&1
   [ "$(wc -l < "$T/$CASE/workers")" = 1 ] && [ "$(tr '\n' '|' < "$T/$CASE/one/out")" = "== a.test.sh|FAIL [bad]: wrong|-- FAIL a.test.sh|" ] \
     || fail "a.test.sh run alone (fileeach one, the pool command set) did not run with test.fileCommand: $(cat "$T/$CASE/one/out" "$T/$CASE/workers")"
+}
+
+# The worktree's slotwait.test.sh, on a pool of one slot (sidewt 1): the fixture engine's runner (fxengine) runs two
+# cases of S s each (S: 6 s times the load factor). The file's runner holds the file's slot alone, so the second case
+# waits about S s for it, and the file takes 2S s and more, past its own limit of 1.5S s, while its cases run S s and
+# their start. The real run of files and the real runner, not a direct call: only the runner waits for a slot, and
+# only the run of files keeps the file's limit.
+slotwaitfile() {
+  local s n=t_
+  s=$(loadlimit 6); sidewt 1
+  fxengine "$T/$CASE" "${n}fxa() { sleep $s; }"$'\n'"${n}fxb() { sleep $s; }" # sleep: two cases that run S s each
+  printf '%s\n' "# timeout: $((s * 3 / 2))" "CONVEYOR_SHELL_TEST_CASE='fxa fxb' exec bash '$T/$CASE/src/conveyor.test.sh'" > "$T/$CASE/wt/slotwait.test.sh"
+}
+
+# Bug it catches (#2198): a file's own `# timeout:` limit counted the time its runner of cases waited for a test slot,
+# so a file whose cases waited on a busy machine was stopped at its limit though no case ran long (metrics.test.sh,
+# its 17 cases each waiting for a slot, timed out at random). slotwait.test.sh passes on its own file's run.
+t_fileeachslotwait() {
+  local rc
+  slotwaitfile
+  SIDELIMIT=120 siderun slotwait.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 0 ] && grep -qxF -- '-- ok slotwait.test.sh' "$T/$CASE/wt.test" \
+    || fail "siderun slotwait.test.sh, its second case waiting for the one slot, did not pass (exit $rc): its slot wait was counted against its limit: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
+}
+
+# Bug it catches (#2198): as above, for a file run on a worker of the pack's test.poolCommand (fe_pool): the run's
+# check of the file's limit counted its runner's slot wait.
+t_fileeachpoolslotwait() {
+  local rc pc
+  slotwaitfile; pc=$(poolcmd)
+  SIDELIMIT=120 SIDEPOOL=$pc siderun slotwait.test.sh > "$T/$CASE/out" 2>&1; rc=$?
+  [ "$rc" = 0 ] && grep -qxF -- '-- ok slotwait.test.sh' "$T/$CASE/wt.test" \
+    || fail "siderun slotwait.test.sh on a pool worker, its second case waiting for the one slot, did not pass (exit $rc): its slot wait was counted against its limit: $(cat "$T/$CASE/out" "$T/$CASE/wt.test" 2>&1)"
 }

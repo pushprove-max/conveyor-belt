@@ -68,7 +68,7 @@ Some pack settings that this site names:
   fix and is tried again) and `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
   of the Foreman). Setup writes the list empty, so each kind is off until you turn it on in the Rules tab
   ([Foreman](foreman.md#standing-yes)).
-- `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the monthly test-speed survey.
+- `test.full`: the full test suite, which "Push landed" runs. Setup sets it to your test command. `test.main`: the whole test on main. `test.mainAt`: a time of day, `"HH:MM"` in the machine's local time, after which the whole test on main runs once a day; unset, it runs at most once an hour. `test.survey`: the test-speed survey, `"weekly"` or `"monthly"` (`true` is `"monthly"`); unset or `false`, it is off.
   `test.firstSurvey`: the answer to setup's survey question.
 - `test.cache`: `"off"` (the default) or `"manifest"`. `test.fullPerFile`: `true` or `false` (the default). With
   `"manifest"`, the full test suite does not run a test file whose inputs did not change. When `main` moves, a card's
@@ -287,7 +287,8 @@ the last of their cases ends. Their results can show in a different order from t
 A test file can set its own time limit with a line `# timeout: <seconds>` among the comments at its top. Words after
 the number are a note. Past that limit, Conveyor stops the file and every process that it started, and the output says
 that the file timed out. A file without that line has the time limit of the card's test run (`testTimeout`). On a
-busy machine, the limit of the line is longer ([The load factor](#the-load-factor)).
+busy machine, the limit of the line is longer ([The load factor](#the-load-factor)). For a file of `conveyor/tests/`,
+the limit counts only the time that its cases run. The time that its cases wait for a free test slot does not count.
 
 If the pack has no `test.fileCommand`, Conveyor runs each test file with the runner of its language, from the folder
 of the package that holds the file: `node --test`, vitest, jest or `bun test` under a `package.json`, `pytest`, `go
@@ -613,9 +614,14 @@ issue has no issue limit.
 
 At a limit, Conveyor does not start the session. It blocks the card and keeps its work as a patch. The issue limit is
 checked first. The reason names the limit and what was spent, for example `stopped at the dollar limit of the card: it
-spent $12 of $10`. A step that runs is never ended, so a card can pass a limit by one step. To let the card go on,
+spent $12 of $10`. Conveyor does not end a step that runs, so a card can pass a limit by one step. A Claude Code
+build, fix or rebase session is the exception when its `claude` takes `--max-budget-usd`: Conveyor gives it the dollars
+the card has left under `cardusd`, or under the raised limit of its issue, never less than 50 cents, and Claude Code
+stops the session at that amount. When the model API refuses a try and Conveyor tries again, the next try gets that
+amount less what the refused tries spent. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
-not known and the limits are not checked: the session starts, and the log of the loop says so.
+not known and the limits are not checked: the session starts, and the log of the loop says so. The dollars a Claude Code
+session gets then count only the steps that have a price.
 
 To let one issue go on without a change to the limits of the other cards, run `conveyor.sh retry <issue> --usd
 <dollars>`. The value is a whole number of dollars from 1 to 100000. For that issue, it replaces both `cardusd` and
@@ -636,6 +642,25 @@ When today's spend is 90% or more of the daily limit, Conveyor starts no new car
 part. Health and `foreman status` show `paused by daily limit: today's spend $9 is 90% or more of the $10 daily
 limit`. A card that is already in flight goes on with its sessions and can land. Picks start again the next day, or
 when you raise the limit or set it to `off`.
+
+## Blocked cards in a row
+
+When a number of cards in a row end blocked, Conveyor starts no new card. A fault that blocks every card, such as a
+broken rule, prompt or tool, then does not block the whole queue and spend the day's money. The rule `blockrun` sets
+the number. It is a whole number from 0 to 100. At first it is 3, and `0` turns the pause off.
+`conveyor.sh control rules blockrun=<0-100>` sets it.
+
+A card shut by you does not count, and a card that waits for your yes to a visible change or to a lint policy change
+does not count. A split part that waits on a shut part does not count. A card that lands sets the count back to zero. A blocked card that you give back with
+`conveyor.sh retry` leaves the count.
+
+While the pause stands, cards already in flight go on. The loop log says
+`picks paused: 3 cards in a row blocked: #7, #8, #9`, and the Foreman gets a wake with the same reason.
+`conveyor.sh health` shows the reason as `blockPause`, also when no loop runs. A loop that you start again does not
+pick a card while the pause stands. To start the
+picks again, find and fix the cause of the blocks, and then run `conveyor.sh control resume`. A
+`conveyor.sh control release` of an issue or of a card that you run also sets the count back to zero. When Conveyor
+cannot read the count, the picks also stop, and `conveyor.sh control resume` starts the count again.
 
 ## Split large issues
 
@@ -1008,7 +1033,8 @@ findings at the landing gate left: while no other session changes it, no lint co
 the landing gate checks it. Without a `lint` field, or with the rule off, no lint command runs in a card.
 
 With the rule on and a `lint` field, a Claude card session also runs `conveyor.sh lint` before it ends, from a `Stop`
-hook in `card-settings.json`. Findings that fail the check keep the session going one time, so that it can fix
+hook in `card-settings.json`. An `agy` build, fix or rebase session does the same, from the `Stop` hook in its
+`.agents/hooks.json`. Findings that fail the check keep the session going one time, so that it can fix
 them. A command that cannot run lets the session end ([Lint](cards.md#lint)).
 
 `lint.commands` is a list. Each entry has these keys:
@@ -1645,8 +1671,11 @@ its first search of code. It then names a tool for each search: `find_symbol` to
 It sends a search for strings, comments, settings or file names to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
-project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex build or fix session gets no
-Serena, and neither does an OpenCode or Antigravity session. When Serena is not installed on the build machine, the
+project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
+Serena's search tools alone. An Antigravity build or fix session gets no Serena, and neither does an OpenCode session. An Antigravity review or judge gets Serena from the file
+`.agents/mcp_config.json` in the card's worktree, which never joins the change. When the worktree has its own file there,
+when git does not ignore that file, or when a symbolic link that git sees in the worktree leads out of it, that session
+starts without Serena. When Serena is not installed on the build machine, the
 sessions start without it, and the log says `Serena rule on, but serena is not installed`. The Rules tab's row in
 Models sets the rule, as does `conveyor.sh control rules serena=build,fix,testfix`; `serena=off` turns it off.
 `conveyor.sh setup --serena yes` installs Serena and turns the rule on ([Setup](setup.md#setup)).
@@ -1754,8 +1783,10 @@ To use Antigravity for a seat:
    or `conveyor.sh control tests antigravity <model> [effort]`. `agy models` lists the models.
 
 With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
-can read, list and search the files of the folder it runs in ([Commands](commands.md)), and Conveyor refuses every
-other tool call. A path that is a symbolic link to a file outside that folder is refused.
+can read, list and search the files of the folder it runs in ([Commands](commands.md)). It can also run one search
+command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or `git diff`,
+`show`, `status`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
+that writes or a path outside the folder, and every other tool call. A path that is a symbolic link to a file outside that folder is refused.
 
 ## Privacy
 

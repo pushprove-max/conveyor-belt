@@ -262,6 +262,57 @@ t_opencodeguardrules() {
   g Glob '{"pattern":"*"}' "$d/nosuch.json" | grep -qz 'cannot be read, so no guard can run on this call: it is refused.*rc=2' || fail "with no settings file a call was allowed"
 }
 
+# The 1.x plugin's fast path (unguarded, screen.mjs): a read, search or todo call no hook and no deny rule covers runs
+# with no spawn of guard.sh. Bugs: such a call still spawns guard.sh (no fast path); a read the deny rules cover, or a
+# tool a hook's matcher names, runs on the fast path unrefused; a settings shape the fast path does not know (a regex
+# matcher, a bracket glob, hooks that are no object, a missing file) runs on it in place of guard.sh's refusal. The
+# plugin is called directly, as OpenCode calls it; a `bash` first on PATH counts each spawn of guard.sh.
+t_opencodefastread() {
+  command -v node >/dev/null || fail "node is needed to load the guard plugin as OpenCode would"
+  d=$T/$CASE; w=$d/wt; mkdir -p "$w/sub" "$d/bin"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"hooked\"}}"' > "$d/deny.sh"
+  # A bash that counts each run of guard.sh, then runs the real one.
+  printf '#!/bin/sh\ncase "$1" in */guard.sh) echo x >> %q;; esac\nexec %q "$@"\n' "$d/spawns" "$(command -v bash)" > "$d/bin/bash"
+  chmod +x "$d/deny.sh" "$d/bin/bash"; : > "$d/spawns"
+  hook() { jq -n --arg m "$1" --arg c "$d/deny.sh" '{matcher: $m, hooks: [{type: "command", command: $c}]}'; }
+  jq -n --argjson e "$(hook 'Edit|Write')" --argjson b "$(hook Bash)" \
+    '{permissions: {deny: ["Read(**/secret.txt)", "Grep(**/private)"]}, hooks: {PreToolUse: [$e, $b]}}' > "$d/s.json"
+  jq -n --argjson r "$(hook 'Edit|Read')" '{hooks: {PreToolUse: [$r]}}' > "$d/read.json"
+  jq -n --argjson r "$(hook '.*')" '{hooks: {PreToolUse: [$r]}}' > "$d/regex.json"
+  jq -n '{permissions: {deny: ["Read(**/[s]ecret.txt)"]}}' > "$d/bracket.json"
+  jq -n '{hooks: []}' > "$d/list.json"
+  out=$(cd "$w" && PATH=$d/bin:$PATH CLAUDE_PROJECT_DIR=$w node --input-type=module -e '
+import { readFileSync } from "node:fs"
+const [p, d] = process.argv.slice(1)
+const h = await (await import(p)).default.server({ directory: process.cwd() })
+const spawns = () => readFileSync(d + "/spawns", "utf8").split("\n").length - 1
+const calls = [["s", "read", { filePath: "a.txt" }], ["s", "glob", { pattern: "*" }], ["s", "list", { path: "sub" }],
+  ["s", "grep", { pattern: "x", path: "sub" }], ["s", "todowrite", { todos: [] }], ["s", "todoread", {}],
+  ["s", "read", { filePath: "sub/secret.txt" }], ["s", "grep", { pattern: "x", path: "private" }], ["s", "bash", { command: "ls" }],
+  ["read", "read", { filePath: "a.txt" }], ["regex", "glob", { pattern: "*" }], ["bracket", "read", { filePath: "sub/secret.txt" }],
+  ["list", "read", { filePath: "a.txt" }], ["nosuch", "read", { filePath: "a.txt" }]]
+for (const [s, tool, args] of calls) {
+  process.env.CONVEYOR_GUARD_SETTINGS = d + "/" + s + ".json"
+  const n = spawns(); let r = "allowed"
+  try { await h["tool.execute.before"]({ tool, sessionID: "s1", callID: "c1" }, { args }) } catch (e) { r = "refused: " + e.message.split("\n")[0] }
+  console.log(s + " " + tool + " " + JSON.stringify(args) + " spawns " + (spawns() - n) + " " + r)
+}' "$SRC/opencode/guard.mjs" "$d" 2>&1) || fail "node failed: $out"
+  for c in 'read {"filePath":"a.txt"}' 'glob {"pattern":"*"}' 'list {"path":"sub"}' 'grep {"pattern":"x","path":"sub"}' 'todowrite {"todos":[]}' 'todoread {}'; do
+    grep -qxF "s $c spawns 0 allowed" <<<"$out" || fail "the call $c, which no hook and no deny rule of s.json covers, was refused or spawned guard.sh: $out"
+  done
+  grep -qxF "s read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/secret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
+    && grep -qxF "s grep {\"pattern\":\"x\",\"path\":\"private\"} spawns 1 refused: conveyor: the card's settings deny Grep(**/private): $w/private is not to be read or written in a card session" <<<"$out" \
+    || fail "read {filePath: sub/secret.txt} or grep {path: private}, which s.json denies, was not refused through guard.sh: $out"
+  grep -qxF 's bash {"command":"ls"} spawns 1 refused: hooked' <<<"$out" \
+    && grep -qxF 'read read {"filePath":"a.txt"} spawns 1 refused: hooked' <<<"$out" \
+    || fail "bash {command: ls} under s.json, or read {filePath: a.txt} under read.json's Edit|Read hook, was not refused by the hook through guard.sh: $out"
+  grep -qxF 'regex glob {"pattern":"*"} spawns 1 refused: hooked' <<<"$out" \
+    && grep -qxF "bracket read {\"filePath\":\"sub/secret.txt\"} spawns 1 refused: conveyor: the card's settings deny Read(**/[s]ecret.txt): $w/sub/secret.txt is not to be read or written in a card session" <<<"$out" \
+    && grep -qF 'list read {"filePath":"a.txt"} spawns 1 refused: conveyor: the PreToolUse hooks of the card' <<<"$out" \
+    && grep -qF 'nosuch read {"filePath":"a.txt"} spawns 1 refused: conveyor: the card'"'"'s settings file '"$d"'/nosuch.json cannot be read' <<<"$out" \
+    || fail "glob under the .* matcher, read sub/secret.txt under Read(**/[s]ecret.txt), or read a.txt under hooks [] or no settings file, ran on the fast path: $out"
+}
+
 # Bugs: an OpenCode build starts with the guard plugin missing and runs unguarded; the card is blocked without saying
 # why. It runs the loop: a direct ocready() call shows the refusal text, but not that the loop starts no OpenCode
 # session and records that text as the card's block reason.
@@ -367,4 +418,175 @@ t_opencodelimit() {
     || fail "a Claude builder's card was not held at the limit: $out"
   seatset model opencode:prov/mod-1; out=$(loop run 2>&1) || fail "run exited non-zero: $out"
   [ "$(st 'select(.step == "picked") | .issue')" = 7 ] && [ -e "$STUB/oc-run" ] || fail "Claude's limit held back the OpenCode builder's card: $out"
+}
+
+# An OpenCode build whose tries end on the error events in $STUB/refusals, one a try, then build; apiPause short.
+ocrefused() { # <error event> ...
+  ocsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  # Each try records itself and reports its usage, then ends on the first error event left in $STUB/refusals, else builds.
+  printf '%s\n' 'date +%s.%N >> "$STUB/calls"; echo "{\"type\":\"step_finish\",\"part\":{\"cost\":0.01,\"tokens\":{\"input\":3,\"output\":1}}}"' \
+    'e=$(head -n 1 "$STUB/refusals"); tail -n +2 "$STUB/refusals" > "$STUB/refusals.new"; mv "$STUB/refusals.new" "$STUB/refusals"' \
+    '[ -z "$e" ] || { echo "$e"; exit 1; }; echo two >> a.txt' > "$STUB/oc-cmd"
+  printf '%s\n' "$@" > "$STUB/refusals"
+}
+
+# Bugs: an OpenCode session the model API refused (an error event with a 429 or a 5xx status, or an overloaded or a
+# connection-reset message) failed its card at once and marked no API error, so the loop went on starting sessions
+# into the outage, where a Claude or Codex one is tried again after apiPause, then twice that, and marks the error
+# fresh (apitries()). Or OpenCode 2.x's own field, status, was not read, so its 429 was the card's failure. Or an
+# OpenCode error with no such status (a 400) is tried again as if it were one. Or a lost connection (provider.transport,
+# "Connection lost while reading the response") failed its card at once, as its words match no retry pattern. The build session is called alone
+# (session()), as the build step calls it: no card run is needed for its tries.
+t_opencodeapierror() {
+  # A 429 in OpenCode 2.x's shape (status, as 2.4.1 writes it), a 502 in 1.x's (error.data), then an overload and a
+  # lost connection that name no status (2.x's provider.internal and provider.transport; the transport one's words,
+  # as 2.4.1 writes them when the connection drops in a response, name no reset or socket error: its type says it).
+  ocrefused '{"type":"error","error":{"type":"provider.rate-limit","message":"Too Many Requests","status":429}}' \
+    '{"type":"error","error":{"name":"APIError","data":{"message":"Bad Gateway","statusCode":502}}}' \
+    '{"type":"error","error":{"type":"provider.internal","message":"The model is overloaded. Try again later."}}' \
+    '{"type":"error","error":{"type":"provider.transport","message":"Connection lost while reading the response"}}'
+  # Each of apitries()'s sleeps adds its length and the live record it sleeps on to $STUB/waits.
+  local held='sleep() { [ "${FUNCNAME[1]}" != apitries ] || jq -c --arg s "$1" "{s: \$s, action}" "$FXWT.live" >> "$STUB/waits"; command sleep "$@"; }; ' # sleep: the engine's own wait, passed on unchanged
+  fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"; cp "$APIERR" "$STUB/marked"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ "$(wc -l < "$STUB/calls")" = 5 ] && grep -qx two "$FXWT/a.txt" \
+    || fail "an OpenCode session the API refused four times did not run again and build its change: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+  # The waits: apiPause, then 2, 4 and 8 times it, the card's live record naming each error.
+  [ "$(jq -sc 'map(.s)' "$STUB/waits")" = '["0.02","0.04","0.08","0.16"]' ] \
+    && jq -se '[.[].action | capture("^waiting: the model API refused \\((?<c>[^)]*)\\); trying again at ").c] == ["429", "502", "overloaded", "connection reset"]' "$STUB/waits" >/dev/null \
+    || fail "the OpenCode session's tries were not apiPause, then 2, 4 and 8 times it, apart, its live record naming the error: $(cat "$STUB/waits" 2>&1)"
+  # The refusal marked the API error (APIERR) fresh past the first try, so the loop picks no card meanwhile.
+  jq -en --argjson first "$(sed -n 1p "$STUB/calls")" --slurpfile u "$STUB/marked" '($u[0] | numbers) > $first' >/dev/null \
+    || fail "the OpenCode refusal marked no API error: first try at $(sed -n 1p "$STUB/calls"), marked $(cat "$STUB/marked" 2>&1)"
+  # A 400 is the card's own failure: one try, no wait, and the mark left as it was.
+  echo '{"type":"error","error":{"name":"APIError","data":{"message":"Invalid request","statusCode":400}}}' > "$STUB/refusals"; : > "$STUB/calls"; : > "$STUB/waits"
+  fx_in "$held"'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 1 ] && [ ! -s "$STUB/waits" ] && cmp -s "$STUB/marked" "$ST/apierror" \
+    && ! grep -q 'the model API refused' "$T/$CASE/run.out" || fail "an OpenCode 400 was tried again or marked as an API error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the reason of an OpenCode build the API refused at each of 5 tries held its last error event's message, and a
+# blocked card's reason goes to a public issue comment (blockcomment(), lib/push.sh): a provider that echoes a
+# credential in its 502 put it there.
+t_opencodeapisecret() {
+  local e='{"type":"error","error":{"type":"provider.internal","message":"Bad Gateway for Authorization: Bearer ocsecret-example-1","status":502}}'
+  ocrefused "$e" "$e" "$e" "$e" "$e"
+  fx_in 'session "$FXWT" "Build the issue."; echo "rc=$?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=1 ] && [ "$(wc -l < "$STUB/calls")" = 5 ] && grep -q '^the model API refused (502) at each of 5 tries' "$T/$CASE/run.out" \
+    || fail "an OpenCode session refused with a 502 at each try did not fail on its fifth, naming the error: $(wc -l < "$STUB/calls") sessions, $(cat "$T/$CASE/run.out")"
+  ! grep -q ocsecret-example "$T/$CASE/run.out" || fail "the OpenCode error event's words, with the credential it echoed, are in the blocked reason: $(cat "$T/$CASE/run.out")"
+}
+
+# OpenCode sessions of card c7 ($FXWT) called alone (session1() or session()), as the build and fix steps call them.
+# Each run adds its arguments to $STUB/oc-calls and, as run <n>, sources $STUB/oc-<n> first when it is there (the
+# case's own events, or an exit), then reports one step of session ses_<n> (the id --session names, when given) of
+# context 60000 (input 10, cache read 58990, cache write 1000). `opencode session delete` adds its arguments to
+# $STUB/oc-deleted. OCLOST is the error event of a run whose --session OpenCode does not find.
+OCLOST='{"type":"error","error":{"name":"NotFoundError","data":{"message":"Session not found"}}}'
+ocwarm() {
+  ocsetup; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  cat > "$STUB/oc-cmd" <<'EOF'
+[ "$1" != session ] || { echo "$*" >> "$STUB/oc-deleted"; exit 0; }
+echo "$*" >> "$STUB/oc-calls"; n=$(wc -l < "$STUB/oc-calls"); s=ses_$n; [[ " $* " != *" --session "* ]] || { s=$*; s=${s##*--session }; s=${s%% *}; }
+[ ! -f "$STUB/oc-$n" ] || . "$STUB/oc-$n"
+echo '{"type":"step_finish","timestamp":1,"sessionID":"'"$s"'","part":{"type":"step-finish","cost":0.01,"tokens":{"input":10,"output":5,"reasoning":0,"cache":{"read":58990,"write":1000}}}}'
+EOF
+}
+
+# Bugs: an OpenCode build leaves no <worktree>.claudelast, or one with no agent, or with its first step's context and
+# not its last's, so a review fix on the same OpenCode model starts cold; the fix is not run with --session <the
+# build's session id>, or its line lacks resumedFix; the card's OpenCode session ids are not kept in <worktree>.ocids,
+# once each, so tidy() deletes none and they pile up on the host; a line of another form reaches `opencode session
+# delete`; or tidy() leaves the file behind.
+t_ocwarmfix() {
+  ocwarm
+  # The build's first step is of context 500000: a record of it, not of the last step, is over FIXRESUMECTX.
+  echo 'echo "{\"type\":\"step_finish\",\"sessionID\":\"ses_1\",\"part\":{\"tokens\":{\"input\":10,\"output\":5,\"reasoning\":0,\"cache\":{\"read\":499990,\"write\":0}}}}"' > "$STUB/oc-1"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; cp "$FXWT.claudelast" "$STUB/last"
+    session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; cp "$STUB/oc-brief" "$STUB/fixbrief"
+    printf "%s\n" "ses_x;rm -rf ." "" ses_9 >> "$FXWT.ocids"; cp "$FXWT.ocids" "$STUB/ocids"
+    echo "{\"type\":\"text\",\"sessionID\":\"ses_7\"}" > "$FXWT.out"; tidy "$FXWT"; [ ! -e "$FXWT.ocids" ] || echo "ocids left"'
+  [ "$RC" = 0 ] || fail "the OpenCode build or fix exited $RC: $(cat "$T/$CASE/run.out")"
+  jq -e '.id == "ses_1" and .agent == "opencode" and .ctx == 60000 and .model == "opencode:prov/mod-1" and .account == "" and .step == "build" and (.end | type) == "number"' "$STUB/last" >/dev/null \
+    || fail "the OpenCode build's <worktree>.claudelast does not name its session, agent, model and last context: $(cat "$STUB/last")"
+  [ "$(sed -n 2p "$STUB/oc-calls")" = 'run --session ses_1 --model prov/mod-1 --format json --auto' ] && [ "$(cat "$STUB/fixbrief")" = 'the fix brief' ] \
+    || fail "the OpenCode fix did not resume the build's session with the fix brief: $(cat "$STUB/oc-calls") / $(cat "$STUB/fixbrief")"
+  [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the resumed OpenCode fix's line has no resumedFix true: $(cat "$T/$CASE/fix")"
+  [ "$(head -n 1 "$STUB/ocids")" = ses_1 ] && [ "$(wc -l < "$STUB/ocids")" = 4 ] || fail "<worktree>.ocids does not hold the build's and the fix's one session once: $(cat "$STUB/ocids")"
+  # ses_7: the session of a try the loop stopped (stopped() and clean()) before session1() kept its id, named only by
+  # <worktree>.out.
+  [ "$(cat "$STUB/oc-deleted")" = "$(printf '%s\n' 'session delete ses_1' 'session delete ses_9' 'session delete ses_7')" ] && ! grep -q 'ocids left' "$T/$CASE/run.out" \
+    || fail "tidy() given <worktree>.ocids $(paste -sd '|' "$STUB/ocids") and an output naming ses_7 did not delete ses_1, ses_9 and ses_7 alone and remove the file: $(cat "$STUB/oc-deleted" 2>&1) $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: an OpenCode fix whose --session OpenCode no longer finds (an error event, no step, exit 1) failed the step, ran
+# fresh more than once, or its line does not say resumeLost.
+t_ocwarmfixlost() {
+  ocwarm; printf 'echo %q; exit 1\n' "$OCLOST" > "$STUB/oc-2"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session1 "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; cat "$FXWT.claudelast"'
+  [ "$RC" = 0 ] || fail "the OpenCode fix whose session was lost exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/oc-calls")" = 3 ] && [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1 '* ]] && [[ $(sed -n 3p "$STUB/oc-calls") != *--session* ]] \
+    || fail "a lost OpenCode resume did not run once more fresh: $(cat "$STUB/oc-calls")"
+  [ "$(jq -c '[.resumeLost, .resumedFix]' "$T/$CASE/fix")" = '[true,null]' ] || fail "the fix line does not say its resume was lost: $(cat "$T/$CASE/fix")"
+  [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.id, .step]')" = '["ses_3","fix"]' ] || fail "<worktree>.claudelast does not name the fresh fix's session: $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an OpenCode build the model API refused after a step runs its retry from nothing, not with --session and the
+# resume brief; or a retry whose session OpenCode no longer finds fails the build, or is not run once more fresh.
+# session() runs its tries through apitries(), as the build step does.
+t_ocapiresume() {
+  ocwarm
+  printf '%s\n' 'echo "{\"type\":\"step_finish\",\"sessionID\":\"ses_1\",\"part\":{\"tokens\":{\"input\":1,\"output\":1}}}"' \
+    'echo "{\"type\":\"error\",\"error\":{\"type\":\"provider.rate-limit\",\"message\":\"Too Many Requests\",\"status\":429}}"; exit 1' > "$STUB/oc-1"
+  printf 'cp "$STUB/oc-brief" "$STUB/brief2"; echo %q; exit 1\n' "$OCLOST" > "$STUB/oc-2"
+  fx_in 'session "$FXWT" "Build the issue."'
+  [ "$RC" = 0 ] || fail "the refused OpenCode build exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/oc-calls")" = 3 ] && [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1 '* ]] && [[ $(sed -n 3p "$STUB/oc-calls") != *--session* ]] \
+    || fail "the refused OpenCode build was not resumed with --session ses_1, then run fresh when that session was lost: $(cat "$STUB/oc-calls")"
+  [[ $(head -n 1 "$STUB/brief2") == 'Your session was cut off'* ]] || fail "the resumed OpenCode build was not told it was cut off: $(head -c 200 "$STUB/brief2")"
+  [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.resumed, .resumeLost]')" = '[1,true]' ] || fail "the build line does not say it resumed and lost it: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: a warm OpenCode fix whose resumed session the model API refused (a 429, before any answer) was taken for a lost
+# session (fixlost()) and run fresh at once, so apitries() neither waited nor marked the API error. session() runs the
+# fix's tries through apitries(), as the fix step does.
+t_ocwarmfixrefused() {
+  ocwarm; printf 'echo %q; exit 1\n' '{"type":"error","error":{"type":"provider.rate-limit","message":"Too Many Requests","status":429}}' > "$STUB/oc-2"
+  fx_in 'session1 "$FXWT" brief build > /dev/null || exit 4; session "$FXWT" "the fix brief" fix fix > "$T/$CASE/fix" || exit 6; cp "$APIERR" "$STUB/marked"'
+  [ "$RC" = 0 ] || fail "the refused OpenCode fix exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/oc-calls")" = 3 ] && [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1 '* ]] && [ -s "$STUB/marked" ] \
+    && [ "$(jq -c .resumeLost "$T/$CASE/fix")" = null ] && ! grep -q 'found no such session' "$T/$CASE/run.out" \
+    || fail "a resumed OpenCode fix refused with a 429 was taken for a lost session, not waited for and marked by apitries(): $(cat "$STUB/oc-calls") / $(cat "$T/$CASE/fix") / $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: an OpenCode build that stalls is run again from nothing, not resumed with --session and the resume brief; or
+# one that stalled after streaming an answer (a text event that names its session) but before its first step_finish
+# is taken for one cut off before any answer. A real stall: watch() ends the try after `stuck` seconds of no progress,
+# which no direct call can stand in for.
+t_ocstallresume() {
+  ocwarm; tune '.tunables.stuck = 2 | .tunables.reviewPause = 0'
+  printf '%s\n' 'echo "{\"type\":\"text\",\"sessionID\":\"ses_1\",\"part\":{\"text\":\"Reading the issue.\"}}"; exec sleep 60' > "$STUB/oc-1" # sleep: the hung try that watch() must end as a stall
+  printf '%s\n' 'cp "$STUB/oc-brief" "$STUB/brief2"' > "$STUB/oc-2"
+  fx_in 'session1 "$FXWT" brief build'
+  [ "$RC" = 0 ] || fail "the stalled OpenCode build exited $RC: $(cat "$T/$CASE/run.out")"
+  [ "$(wc -l < "$STUB/oc-calls")" = 2 ] && [[ $(sed -n 2p "$STUB/oc-calls") == *'--session ses_1 '* ]] \
+    || fail "the OpenCode build that stalled after a text answer was not resumed with --session ses_1: $(cat "$STUB/oc-calls")"
+  [[ $(head -n 1 "$STUB/brief2") == 'Your session was cut off'* ]] || fail "the resumed OpenCode build was not told it was cut off: $(head -c 200 "$STUB/brief2")"
+  [ "$(tail -n 1 "$T/$CASE/run.out" | jq -c '[.resumed, .stalls, .resumeLost]')" = '[1,1,null]' ] || fail "the build line does not say it stalled once and resumed: $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs: a fix on OpenCode resumes a record of another agent, model, age or context, an id not of OpenCode's form, or a
+# file of two records; a Claude fix stops resuming a record written before records named their agent; an agent other
+# than Claude and OpenCode resumes at all; an OpenCode output that names no session leaves a stale record.
+t_ocfixresume() {
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'w=$T/$CASE/w ok="{\"id\":\"ses_1\",\"agent\":\"opencode\",\"end\":$EPOCHSECONDS,\"ctx\":60000,\"model\":\"opencode:p/m\",\"account\":\"\",\"step\":\"build\"}"
+    r() { printf "%s\n" "$2" > "$w.claudelast"; printf "%s=[%s]\n" "$1" "$(fixresume "$w" "${3:-opencode:p/m}" "" "${4:-opencode}")"; }
+    r ok "$ok"; r old "$(jq -c ".end -= 300" <<<"$ok")"; r big "$(jq -c ".ctx = 130000" <<<"$ok")"; r noagent "$(jq -c "del(.agent)" <<<"$ok")"
+    r claude "$(jq -c ".agent = \"claude\"" <<<"$ok")"; r badid "$(jq -c ".id = \"ses 1\"" <<<"$ok")"; r two "$ok$ok"; r empty ""; r model "$ok" opencode:p/n
+    r claudeold "$(jq -c "del(.agent) | .id = \"b1-2\" | .model = \"m\"" <<<"$ok")" m claude; r codex "$(jq -c ".agent = \"codex\"" <<<"$ok")" opencode:p/m codex
+    rm -f "$w.claudelast"; r missing ""
+    printf "%s\n" "$ok" > "$w.claudelast"; echo "{\"type\":\"step_finish\",\"part\":{\"tokens\":{\"input\":1,\"output\":1,\"cache\":{\"read\":0,\"write\":0}}}}" > "$w.out"
+    claudelast "$w" opencode opencode:p/m "" fix; ocidkeep "$w"; [ ! -e "$w.claudelast" ] && [ ! -e "$w.ocids" ] && echo noid=gone'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'ok=[ses_1]' 'old=[]' 'big=[]' 'noagent=[]' 'claude=[]' 'badid=[]' 'two=[]' 'empty=[]' 'model=[]' 'claudeold=[b1-2]' 'codex=[]' 'missing=[]' noid=gone)" ] \
+    || fail "fixresume() or claudelast() on odd records: $(cat "$T/$CASE/run.out")"
 }

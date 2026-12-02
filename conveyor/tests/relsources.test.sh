@@ -26,7 +26,7 @@ t_relsources() {
     || fail "release-prep 1.1.0, both answers with no sources: the two answers are not kept in $raw: $(cat "$raw" 2>&1)"
 
   relmodels "$bare" $'# 1.1.0\n\nCards can wait. [#5]\n\n## The Board\n\n- The board is new.\n\n## Cards\n\n- You can hold a card. [#5, #7]'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && [ "$(cat "$STUB/notes-calls" 2>&1)" = 2 ] || fail "release-prep 1.1.0, a first answer with no sources: not asked once more: $out"
+  out=$(loop release-prep 1.1.0 2>&1) && [ "$(cat "$STUB/notes-calls" 2>&1)" = 2 ] || fail "release-prep 1.1.0, a first answer with no sources: not asked once more, or the run did not go on to the suite and pass: $out"
   grep -qF 'Most lines of your first answer' "$STUB/notes-prompt.2" && grep -qxF -- '- The board is new.' "$STUB/notes-prompt.2" && grep -q HOLD-BODY "$STUB/notes-prompt.2" \
     || fail "release-prep 1.1.0: the second ask is not given the first answer with the issues: $(cat "$STUB/notes-prompt.2" 2>&1)"
   [ "$(cat "$ST/release/1.1.0.md")" = $'# 1.1.0\n\nCards can wait.\n\n\n\n## Cards\n\n- You can hold a card.' ] \

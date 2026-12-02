@@ -960,7 +960,7 @@ footer {
         <tbody>
           <tr>
             <td><strong>Overview</strong></td>
-            <td>The live control page. Its 14 panels are <strong>Pause and stop</strong>, <strong>Needs you</strong>, <strong>Health</strong> (system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside, Work now), <strong>On the belt</strong> (active cards, lane tags, steps, model and effort, Done-when progress), <strong>Lanes</strong>, <strong>Held and queued issues</strong> (drag ordering, parent progress bars, <code>Depends on</code> editor), <strong>All open issues</strong>, <strong>Push and tests</strong> (Push landed, Push now, Run full test suite, Merge PR, live push log), <strong>Metrics</strong>, <strong>Cost</strong> (spend by card group, Judge replay), <strong>Landed today</strong> (commits, rollout lines, File on GitHub), <strong>Release</strong>, <strong>Declined findings</strong>, and <strong>Queue forecast</strong>.</td>
+            <td>The live control page. Its 14 panels are <strong>Pause and stop</strong>, <strong>Needs you</strong>, <strong>Health</strong> (a <strong>Status</strong> tab with system checks, Flaky tests, Plugin problems, Lint check, Test times, Records set aside and Work now, and a <strong>Machine tuning</strong> tab), <strong>On the belt</strong> (active cards, lane tags, steps, model and effort, Done-when progress), <strong>Lanes</strong>, <strong>Held and queued issues</strong> (drag ordering, parent progress bars, <code>Depends on</code> editor), <strong>All open issues</strong>, <strong>Push and tests</strong> (Push landed, Push now, Run full test suite, Merge PR, live push log), <strong>Metrics</strong>, <strong>Cost</strong> (spend by card group, Judge replay), <strong>Landed today</strong> (commits, rollout lines, File on GitHub), <strong>Release</strong>, <strong>Declined findings</strong>, and <strong>Queue forecast</strong>.</td>
           </tr>
           <tr>
             <td><strong>3D View</strong></td>
@@ -1172,13 +1172,13 @@ footer {
     <p>The review-and-fix loop ends at the first matching condition:</p>
     <ul>
       <li><code>go</code>: the review returns <code>GO</code>.</li>
-      <li><code>new-p2</code>: every open finding is new and is P2 or P3, with no P0, P1, repeated finding, or changed-line <code>docs drift</code>, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry.</li>
+      <li><code>new-p2</code>: every open finding is new and is P2 or P3, with no P0, P1 or repeated finding, while below the follow-up depth cap. Conveyor skips the fix round, lands the card, and files each finding as a follow-up or list entry.</li>
       <li><code>repeat</code>: a finding returns after its fix and every P0/P1 returned, or a <code>harm</code> P0/P1 returned.</li>
       <li><code>max-reviews</code>: the card reached three reviews plus any allowed final extra round.</li>
       <li><code>rebased</code>, <code>test-fix</code>, <code>lint-fix</code>, or <code>land</code>: single verification reviews after conflict resolution, test fixes, landing-gate lint fixes, or kept-review landings.</li>
     </ul>
 
-    <p>Only one review finding blocks a card at its last review: a <code>docs drift</code> finding of P0, P1 or P2 on a line that the card itself changed. Every other open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>
+    <p>No review finding blocks a card at its last review, except a privacy hit in the card's own change, which shuts the card with its work kept. Every open <code>harm</code> finding becomes a follow-up card when the card lands, and every non-harm finding goes to the self-heals list or docs list.</p>
 
     <h3>The judge</h3>
     <p>The judge is On by default and reads every review with findings before the card acts on them. It runs as its own step (with its own cost line) and classifies each finding as <strong>accepted</strong>, <strong>declined</strong> or <strong>outside</strong>.</p>
@@ -1233,7 +1233,7 @@ footer {
           <tr>
             <td><code>docs drift</code></td>
             <td>A guide or README omits or misstates what the code actually does.</td>
-            <td>Fixed in the card if on a line the card changed (P0 to P2 blocks if left open). Otherwise goes to the Docs list.</td>
+            <td>Goes to the Docs list, also on a line the card changed.</td>
           </tr>
         </tbody>
       </table>
@@ -1488,7 +1488,7 @@ footer {
       </table>
     </div>
 
-    <p>Below the table sit three lists and a settings panel. <strong>Test edits by cards</strong> defaults to the <strong>Weakened</strong> filter so you catch landed cards that removed assertions, changed expected values, added skips, raised timeouts or deleted cases. <strong>Removed by Optimize</strong> lists deleted or merged files and where their cases moved, and <strong>Recent actions</strong> lists running, queued and finished test actions. <strong>Test settings</strong> at the bottom configures <strong>Model for Tests actions</strong>, <strong>Test limits</strong> (files slow on purpose), <strong>Test history starts at</strong> (after hardware or test-command changes), and <strong>Auto-file</strong> test rules with a live match preview and filing log.</p>
+    <p>Below the table sit three lists and a settings panel. <strong>Test edits by cards</strong> defaults to the <strong>Weakened</strong> filter so you catch landed cards that removed assertions, changed expected values, added skips, raised timeouts or deleted cases. <strong>Removed by Optimize</strong> lists deleted or merged files and where their cases moved, and <strong>Recent actions</strong> lists running, queued and finished test actions. <strong>Test settings</strong> at the bottom configures <strong>Model for Tests actions</strong>, <strong>Test limits</strong> (files slow on purpose), <strong>Test history starts at</strong> (after hardware or test-command changes), <strong>Test-speed survey</strong> (off by default; pick Weekly or Monthly and the hour here to turn it on, and see the last survey filed and the next due date), and <strong>Auto-file</strong> test rules with a live match preview and filing log.</p>
 
     <h2 id="releases">Releases</h2>
     <p>Conveyor tags releases as <code>vX.Y.Z</code>. Raise <code>Z</code> for fixes, <code>Y</code> for new features, and <code>X</code> for breaking changes to project settings or setup. Only you decide when to release. Even in Auto mode, the Foreman runs a release only after you say yes in chat.</p>
@@ -1588,6 +1588,14 @@ footer {
 
     <p>When your computer feels slow or a stray test process lingers, open <strong>Work now</strong> at the foot of <strong>Health</strong> on Overview to see CPU use by card and step and any leftover processes. To trace a specific PID from a shell, run:</p>
     <pre><code>conveyor.sh why &lt;pid&gt;</code></pre>
+
+    <p>To find the settings of a machine that slow down tools, hooks and tests, open the <strong>Machine tuning</strong> tab of <strong>Health</strong>. The Board reads the machine when you open the tab, when you first pick a machine, and when you click <strong>Check again</strong>. The reading makes no model call, so it costs nothing (<strong>Mechanical · $0</strong>). When the host file names a build machine, pick <strong>Build machine</strong> or <strong>This machine</strong>. If the build machine gives no reading, you can still pick <strong>This machine</strong>. Each item shows what the check found (<strong>Found</strong>), what the change gives (<strong>Benefit</strong>) and what it can cost (<strong>Risk</strong>). Badges show when the change needs sudo or a reboot, or when it touches security or battery life.</p>
+    <ul>
+      <li>The items under <strong>Ready to fix</strong> are checked at the start. The items under <strong>Opt-in</strong> have a trade-off and are not checked. Check one only when you accept its risk.</li>
+      <li><strong>Safe defaults</strong> checks the Ready to fix items again. <strong>Select all</strong> checks every item. <strong>Clear</strong> clears every item.</li>
+      <li><strong>Copy agent prompt</strong> copies a prompt for your coding agent with only the items you checked. The prompt tells the agent to back up each file, to write each file atomically and never to restart <code>conveyor-machine.service</code> while cards run. It lists each item you did not check under "Do not apply". It also tells the agent to run the same <code>conveyor.sh tuning --json</code> command as the Board, for the same checkout, before and after the changes and to compare the two readings. If a new reading changes the steps or the risk of an item, the Board drops your choice for it and shows its default again.</li>
+      <li>Open <strong>Preview prompt</strong> to read the prompt before you copy it.</li>
+    </ul>
 
     <p>Three other blocks resolve quickly once spotted:</p>
     <ul>

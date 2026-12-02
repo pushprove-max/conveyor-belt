@@ -80,7 +80,7 @@ t_packrules() {
     || fail "#7 names web/src/a.tsx, the root file package.json and the top-level directory tools/: its rules are not the core rules, the pack's, then web.md, npm.md and tools.md"
   [ "$(cat "$T/$CASE/rules.8")" = "$(printf '%s\n\n%s' "$(cat "$SRC/rules/card-core.md")" "$(cat "$SRC/lib/test-card-rules.md")")" ] || fail "#8 names no area path and was given an area rule"
   # Bug: a blocking hook that fails to run refuses with no word of which hook or why (guardrun.t_guardrun). Each hook
-  # marked blocking (the generic eight) runs at its own timeout, Claude Code's 10 s longer, behind this checkout's guard
+  # marked blocking (the generic nine) runs at its own timeout, Claude Code's 10 s longer, behind this checkout's guard
   # dispatcher (guardrun.t_dispatchrun), one dispatcher a PreToolUse matcher group, in the group's order; the pack's,
   # not marked blocking, run as written. $u: the settings with those unwrapped, a hook not wrapped so left out of them.
   u=$T/$CASE/unwrapped
@@ -92,12 +92,12 @@ t_packrules() {
       | [.command | ltrimstr($p) | scan("([0-9]+) (" + $q + "(?:[^" + $q + "]|" + $q + "\\\\" + $q + $q + ")*" + $q + ")(?: |$)")
         | {type: "command", command: (.[1] | unq), timeout: (.[0] | tonumber), onFailure: "block"}] | select(map(.timeout + 10) | add == $all) | .[] else . end])' "$s" > "$u" \
     && [ "$(jq -c '[.hooks.PreToolUse[] | [.hooks[] | select(.onFailure == "block")] | length]' "$s")" = '[1,1,1,0,0]' ] \
-    && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,30,60,30,30,null,null,null]' ] \
+    && [ "$(jq -c '[.hooks.PreToolUse[].hooks[].timeout]' "$u")" = '[30,30,120,60,30,60,30,30,30,null,null,null]' ] \
     && [ "$(jq -c '[.hooks.Stop[].hooks[].timeout]' "$u")" = '[180]' ] \
     || fail "a blocking hook of the card's settings does not run behind the guard dispatcher (PreToolUse, one a matcher group, in order) or the guard runner (Stop) at its own timeout:$(jq -c '[.hooks.PreToolUse, .hooks.Stop]' "$s")"
   s=$u
   [ "$(jq -c '[.hooks.PreToolUse[] | .matcher as $m | .hooks[] | "\($m) \(.command | split("/")[-1])"]' "$s")" \
-    = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Bash machine-service-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
+    = '["Bash git-safety.sh","Bash bash-guardrails.sh","Bash adversarial-review-gate.sh","Bash dependency-addition-guard.sh","Bash machine-service-guard.sh","Edit|Write|MultiEdit dependency-addition-guard.sh","Edit|Write|MultiEdit ruling-cite-gate.sh","Edit|Write|MultiEdit bugfix-test-lock.sh","AskUserQuestion worker-ask-guard.sh","Bash pack-bash-guard.sh","Bash pack-test-guard.sh","Edit|Write|MultiEdit pack-edit-guard.sh"]' ] \
     && [ "$(jq -cS 'del(.hooks)' "$s")" = "$(jq -cS 'del(.hooks)' "$SRC/card-settings.json")" ] \
     || fail "the card's settings are not the generic ones with the pack's hooks after them: $(jq -c . "$s")"
   # The pack's entries whole, not only their commands (#1435): one that lost its `type: "command"` is a hook Claude Code
@@ -113,7 +113,7 @@ t_packrules() {
   r=$(cd "$SRC/.." && pwd -P)
   [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cvF -e "'$r'/.claude/hooks/" -e '"$CLAUDE_PROJECT_DIR"/.claude/hooks/' -e "'$r'/conveyor/lintstop.sh")" = 0 ] \
     && [ "$(jq -r '.hooks.Stop[] | .hooks[].command' "$s")" = "'$r'/conveyor/lintstop.sh" ] \
-    && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 8 ] \
+    && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -cF "'$r'/.claude/hooks/")" = 9 ] \
     && [ "$(jq -r '.hooks[][] | .hooks[].command' "$s" | grep -F '"$CLAUDE_PROJECT_DIR"' | sed 's|.*/||' | tr '\n' ' ')" = "pack-bash-guard.sh pack-test-guard.sh pack-edit-guard.sh " ] \
     || fail "the generic hooks are not named by their pinned path, or the pack's not as written: $(jq -c '[.hooks[][] | .hooks[].command]' "$s")"
   for x in $(jq -r '.hooks[][] | .hooks[].command' "$s" | sed -n "s|^'$r'||p"); do [ -f "$r$x" ] || fail "the pinned generic hook $r$x is not a file"; done

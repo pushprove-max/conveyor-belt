@@ -76,14 +76,15 @@ test('D1: one card, for the project that releases with Conveyor: No release yet,
   w.HTMLElement.prototype.focus = focus;
   assert.deepEqual(focused, [true], 'the redraw focuses the field without scrolling the page');
   assert.equal(stepOf(w, 'release-notes').dataset.state, 'todo');
-  assert.match(stepOf(w, 'release-notes').textContent, /docs\/releases\/1\.1\.0\.md on main: missing/);
+  assert.match(stepOf(w, 'release-notes').textContent, /1\.1\.0\.md in the state folder: missing: Draft notes writes it/);
   assert.equal(chip(w), 'Notes missing');
   assert.equal(act(card(w), 'release-prep').textContent, 'Draft notes');
   assert.equal(w.document.activeElement, card(w).querySelector('[data-field="version"]'), 'the field keeps the focus as the card is drawn again');
   act(card(w), 'release-prep').click();
-  // Draft notes runs no suite, so it asks no mode (#791).
-  assert.deepEqual(await sent(w, () => act(card(w), 'release-prep').click()), [{ action: 'release-run', args: ['prep', '1.1.0'], repo: 'plugin' }]);
-  assert.equal(card(w).querySelector('[data-figure="mode-ask"]'), null);
+  // Bug it guards: Draft notes sent no mode, as it once ran no suite; release-prep now runs the suite once the draft is
+  // written, so it asks the mode as each run button does.
+  assert.deepEqual(await sent(w, () => act(card(w), 'release-prep').click()), [], 'the second press of Draft notes asks the suite\'s mode first');
+  assert.deepEqual(await sent(w, () => act(card(w), 'mode-serial').click()), [{ action: 'release-run', args: ['prep', '1.1.0', '--serial'], repo: 'plugin' }]);
   // With no project that releases with Conveyor, one line says so.
   const none = page(), d = data(null);
   d.panels.release.data.records.splice(0, 1);
@@ -99,12 +100,30 @@ test('#413: a version typed with no notes: Release names the missing notes file,
   const field = card(w).querySelector('[data-field="version"]');
   field.value = '1.2.0'; field.dispatchEvent(new w.Event('input'));
   assert.equal(act(card(w), 'release').disabled, true);
-  assert.equal(act(card(w), 'release').textContent, 'Release 1.2.0: needs release notes docs/releases/1.2.0.md');
-  assert.equal(card(w).querySelector('[data-figure="version-notes"]').textContent, '1.2.0 has no release notes: docs/releases/1.2.0.md is not on main.');
+  assert.equal(act(card(w), 'release').textContent, 'Release 1.2.0: needs the release notes draft 1.2.0.md in the state folder');
+  assert.equal(card(w).querySelector('[data-figure="version-notes"]').textContent, '1.2.0 has no release notes: 1.2.0.md is not in the state folder. Draft notes writes it.');
 });
-// Bug this guards (#1365): release-prep with no notes on main started a card that adds its draft, and its record waits
-// on it (state waiting, notes.card), but the panel drew that run as a refused notes step, or as no run at all, so the
-// owner could not see that the release goes on by itself once the card lands.
+// Bug this guards (#2148): step 1 and Release waited for docs/releases/<version>.md on main, which only a notes card
+// put there. The draft release-prep saved in the state folder (the snapshot's drafts) is the version's notes: step 1 is
+// done and names it, and Release, with the suite passed on main's head, waits for nothing. A version with a draft of
+// another version only still waits.
+test('#2148: a draft in the state folder is the version\'s notes: step 1 done, and Release waits for nothing', () => {
+  const w = page();
+  deliver(w, data({ ...RUN, version: '1.1.0', ended: '2026-11-14T08:15:00Z', state: 'passed', failed: 0, cases: [] },
+    { tag: 'v1.0.0', next: '1.1.0', notes: false, written: ['1.0.0'], drafts: ['1.1.0', '1.2.0'] }));
+  assert.equal(stepOf(w, 'release-notes').dataset.state, 'done');
+  assert.equal(stepOf(w, 'release-notes').querySelector('.release-line').textContent, '1.1.0.md in the state folder: drafted. The release writes it as docs/releases/1.1.0.md');
+  assert.equal(act(card(w), 'release').disabled, false);
+  assert.equal(act(card(w), 'release').textContent, 'Release 1.1.0');
+  assert.equal(card(w).querySelector('[data-figure="version-notes"]'), null, 'no line under the box for a version with a draft');
+  const field = card(w).querySelector('[data-field="version"]');
+  field.value = '1.3.0'; field.dispatchEvent(new w.Event('input'));
+  assert.equal(act(card(w), 'release').disabled, true, 'drafts of 1.1.0 and 1.2.0 are no notes of 1.3.0');
+  assert.equal(stepOf(w, 'release-notes').dataset.state, 'todo');
+});
+// Bug this guards (#1365): a release-prep of an older engine started a card that adds its draft, and its record waits
+// on it (state waiting, notes.card), but the panel drew that run as a refused notes step, or as no run at all. Bug
+// (#2148): the panel still said the suite runs by itself once the card lands, though nothing starts that run again now.
 test('#1365: a run waiting on its notes card shows the notes step under way with the card, not a refusal', () => {
   const w = page();
   const why = 'notes card c20261114T081500-plugin-0 started: the notes draft is $HOME/state/release/1.0.0.md';
@@ -113,7 +132,7 @@ test('#1365: a run waiting on its notes card shows the notes step under way with
   const s1 = stepOf(w, 'release-notes');
   assert.equal(s1.dataset.state, 'now', 'the notes step is under way, not failed');
   assert.equal(s1.querySelector('.release-line').textContent, 'docs/releases/1.0.0.md on main: card c20261114T081500-plugin-0 adds the notes draft');
-  assert.equal(s1.querySelector('[data-figure="notes-card"]').textContent, 'The suite runs by itself once the card\'s commit is on the branch the suite tests and no other card is open, then the release.');
+  assert.equal(s1.querySelector('[data-figure="notes-card"]').textContent, 'An older version of Conveyor started this card. The suite does not run by itself when it lands: Stop ends the wait.');
   assert.equal(s1.querySelector('[data-list="reasons"]'), null, 'the start line is not listed as a reason the run stopped');
   assert.equal(chip(w), 'Notes card under way');
 });
@@ -156,12 +175,12 @@ for (const [name, patch, shows] of [
     assert.equal(stopShows(w), shows, `Stop ${shows ? 'shows' : 'is hidden'} for a run record with ${JSON.stringify(patch)}`);
   });
 }
-// Bug this guards (#1375): the Draft notes tooltip said the suite runs once the notes commit is on the branch, but the
-// run also waits while another card is open (relfixes() busy), so the owner saw no reason for the wait.
-test('#1375: the Draft notes tooltip says the suite also waits for open cards', () => {
+// Bug this guards (#2148): the Draft notes tooltip said a card adds the draft to main and the suite waits for it; the
+// draft now stays in the state folder, the suite runs at once, and the release writes the draft into its commit.
+test('#2148: the Draft notes tooltip says the draft goes to the state folder and the suite runs next', () => {
   const w = page();
   deliver(w, data(null, { notes: false, written: [] }));
-  assert.match(act(card(w), 'release-prep').title, /branch the suite tests and no other card is open\./);
+  assert.equal(act(card(w), 'release-prep').title, 'release-prep writes a draft of the release notes to 1.0.0.md in the state folder, then runs the whole suite on main\'s head. It releases nothing. The release writes the draft as docs/releases/1.0.0.md.');
 });
 // Bug this guards (#1365): a notes card closed before it landed (relfixes() records its fixes entry closed) starts no
 // run, but the panel still said the suite runs by itself once the card lands.
@@ -293,16 +312,18 @@ test('#1364 D3: the mode question presets the record\'s suiteMode and marks it t
   assert.deepEqual(['mode-serial', 'mode-parallel'].map((a) => act(card(w), a).getAttribute('aria-pressed')), ['false', 'false']);
   assert.doesNotMatch(card(w).querySelector('[data-figure="mode-ask"]').textContent, /rule's choice/);
 });
-// Also guards: the Draft notes run (main has no notes, so no suite runs and its record has no mode) was shown as the
-// rule's mode, a false line. The mode of a run that starts its suite is covered by the #791 case below.
-test('#1364 D3: Draft notes sends no mode, and step 2 shows no mode for that run, not the rule\'s guess', async () => {
+// Also guards: a run that drafts its notes and has not started its suite (its record has no mode yet) was shown as the
+// rule's mode, a false line. The mode of a run that starts its suite is covered by the #791 case below. Bug (#2148):
+// Draft notes sent no mode, though its run goes on to the suite: it asks the mode, the rule's preset.
+test('#1364 D3: Draft notes asks the mode, and step 2 shows no mode for a run with none yet, not the rule\'s guess', async () => {
   const w = page();
   const mode = () => { const p = stepOf(w, 'full-suite').querySelector('[data-figure="suite-mode"]'); return p && p.textContent; };
   deliver(w, withRule(null, 'parallel', { notes: false, written: [] }));
   assert.equal(act(card(w), 'release-prep').textContent, 'Draft notes');
   act(card(w), 'release-prep').click();
-  assert.deepEqual(await sent(w, () => act(card(w), 'release-prep').click()), [{ action: 'release-run', args: ['prep', '1.0.0'], repo: 'plugin' }], 'Draft notes sends no mode');
-  assert.equal(card(w).querySelector('[data-figure="mode-ask"]'), null);
+  assert.deepEqual(await sent(w, () => act(card(w), 'release-prep').click()), [], 'Draft notes asks the mode first');
+  assert.equal(act(card(w), 'mode-parallel').getAttribute('aria-pressed'), 'true', 'the rule\'s mode is preset');
+  assert.deepEqual(await sent(w, () => act(card(w), 'mode-parallel').click()), [{ action: 'release-run', args: ['prep', '1.0.0', '--parallel'], repo: 'plugin' }]);
   const draft = { notes: false, written: [] };
   next(w, withRule({ ...RUN, ended: null, state: 'running', mode: null }, 'parallel', draft));
   assert.equal(mode(), null, 'the draft run has no mode: the rule does not say how a suite would run');

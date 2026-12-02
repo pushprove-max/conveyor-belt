@@ -395,7 +395,7 @@ t_nopricekept() {
   # A statement of its own: bash 5.2 reads a heredoc in an && or || chain back from declare -f (run_case) as a syntax error.
   cat > "$py/sitecustomize.py" <<'PY'
 import os, sys, time
-if sys.argv[0].endswith("cardruns.py"):
+if sys.argv[:2] == ["-c", "pylib.cardruns"]:  # python3 -c "$PYMOD" pylib.cardruns, as the site start-up sees it
     open(os.environ["NOPRICE_HELD"], "w").close()
     for _ in range(300):
         if os.path.exists(os.environ["NOPRICE_GO"]):
@@ -404,7 +404,12 @@ if sys.argv[0].endswith("cardruns.py"):
 PY
   [ -s "$py/sitecustomize.py" ] || fail "the sitecustomize could not be written"
   touch "$ST/cards.jsonl"
-  NOPRICE_HELD=$T/$CASE/held NOPRICE_GO=$T/$CASE/go PYTHONPATH=$py loop snapshot > /dev/null \
+  # The engine runs cardruns as `python3 -S -c "$PYMOD" pylib.cardruns` on its own PYTHONPATH, which loads no sitecustomize:
+  # this exported function, in a subshell of its own, runs that one call with the site start-up on and the hook's
+  # folder on its path.
+  ( python3() { if [ "${4:-}" = pylib.cardruns ]; then PYTHONPATH=$PYTHONPATH:$NOPRICE_HOOK command python3 "${@:2}"; else command python3 "$@"; fi; }
+    export -f python3
+    NOPRICE_HELD=$T/$CASE/held NOPRICE_GO=$T/$CASE/go NOPRICE_HOOK=$py loop snapshot > /dev/null ) \
     || fail "the reader that starts the writer exited non-zero"
   # wait: the write under test is made by the reader's background writer, in its own process, which no function call
   # can hold mid-build, so the case polls until that build reached cardruns.py

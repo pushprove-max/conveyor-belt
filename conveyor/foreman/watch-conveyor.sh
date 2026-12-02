@@ -50,7 +50,7 @@
 #     and any kind added to the list later, under its kind). A held pipeline change's line names it, its parent and
 #     its finding: "pipeline change held: #615 (follow-up of #597): <finding>"
 #   no loop running, a push failing for over 10 minutes or listed under the Board's blocked cards (needsYou.blocked:
-#   it failed twice), a control record the loop cannot read, a dependency cycle among open issues, Conveyor idle
+#   it failed twice), a control record the loop cannot read, the loop's picks paused after cards blocked in a row (health blockPause: once a reason), a dependency cycle among open issues, Conveyor idle
 #   (nothing on the belt and nothing to pick, in a snapshot made after the last change to the card records and to the control record) on two
 #   polls in a row (with two records or more, its snapshot asked for again just before its own wake: reidle()), and,
 #   each on three polls in a row, gh signed out (no token: `gh auth token`; the wake gives health's ghWhy) and GitHub
@@ -239,7 +239,7 @@ PROBLEMS=$SUITE$PUSHED$REF$IDLE'def one: tostring | gsub("\\s+"; " ") | .[0:240]
     (select(.gh | not) | ["gh", "gh signed out", "", "gh is signed out\((.ghWhy | strings | select(. != "") | ": " + one) // "")"]),
     # Signed in, but gh auth status did not answer (health ghReached): a candidate here, as idle is; record() reports it on its third poll in a row.
     (select(.gh and .ghReached == false) | ["ghreach", "GitHub not reached", "", "GitHub not reached: gh is signed in, but gh auth status failed or timed out"]),
-    (select(.state == "control record unreadable") | ["control", "picks nothing", "", "the loop picks nothing: \(.reason // "the control record does not read" | one)"]),
+    (select(.state == "control record unreadable") | ["control", "picks nothing", "", "the loop picks nothing: \(.reason // "the control record does not read" | one)"]), (.blockPause | strings | ["blockpause:\(.)", "picks paused", "", "the loop picks no card: \(one); conveyor.sh control resume clears the count"]),
     (.cycles | arrays | .[] | arrays | map(tostring) | ["cycle:\(join("-"))", "dependency cycle", (map("#" + .) | join(" ")),
       "issues \(map("#" + .) | join(", ")) depend on each other: none of them will be picked"]),
     # A card that has waited $wake minutes (the pack'"'"'s foreman.waitWake, the snapshot'"'"'s waitWake: read on the belt'"'"'s host, as a remote
@@ -370,7 +370,7 @@ STATUS=$SUITE$REF$(healsdef)'def num: if type == "number" then "#\(.)" else tost
   ([.suites | arrays | .[] | objects] as $s | ($s | map(select(.ended == null))) as $run
     | if $run != [] then $run[] | suiteline($now)
       else $s | map(select(.ended != null)) | max_by(.ended) | objects | "last " + suiteline($now) end),
-  # A release that waits on its notes card (state waiting, notes.card: relnoteswait(), lib/fulltest.sh) while the loop is
+  # A release that waits on its notes card (state waiting, notes.card: a record an older engine left) while the loop is
   # paused, with that card still queued and not picked 2 minutes after release-prep queued it: an older engine picks
   # no card under a pause, and the release waits on it with no reason shown.
   (select(.control | objects | .mode == "pause") | (.queue.cards | arrays) as $q
@@ -479,7 +479,7 @@ record() { # <repo> <main> <now> <await>
   }
   # A snapshot that does not read, or not within the first wait (one made anew from the whole card records takes
   # minutes), is no reason to wake late on a card that needs the owner: `conveyor.sh health` holds the blocked, waiting
-  # and before entries and needs no snapshot. hcur: those problems, as PROBLEMS gives them; nonzero when health does not read.
+  # and before entries and the pause after cards blocked in a row (blockpause), and needs no snapshot. hcur: those problems, as PROBLEMS gives them; nonzero when health does not read.
   # A card review-retry gives back (retryable) is left out: it wakes nothing, and the next poll whose snapshot reads
   # retries it (reviewretry).
   readhealth() { # nobefore: set when health's before is null (gh did not list the open issues)
@@ -487,7 +487,7 @@ record() { # <repo> <main> <now> <await>
     h=$(ask "$repo" "$main" health 2>>"$errf") \
     && nobefore=$(jq -r 'if .before == null then 1 else "" end' <<<"$h" 2>>"$errf") \
     && all=$(jq -r --argjson push "$PUSH_S" --argjson now "$now" --argjson poll "$POLL" --argjson await '[]' --argjson hist '[null]' --slurpfile kinds "$KINDS" "{health: .} | $PROBLEMS" <<<"$h" 2>>"$errf") \
-    && hcur=$(awk -F'\t' '$1 ~ /^(blocked|waiting|before):/' <<<"$all") || return
+    && hcur=$(awk -F'\t' '$1 ~ /^(blocked|waiting|before|blockpause):/' <<<"$all") || return
     skip=$(retryable "$h" .blocked)
     [ -z "$skip" ] || hcur=$(awk -F'\t' 'FILENAME == ARGV[1] { if ($2 != "held") s["blocked:" $1]; next } !($1 in s)' <(printf '%s\n' "$skip") - <<<"$hcur" | rrheld "$skip")
     return 0
@@ -627,12 +627,12 @@ record() { # <repo> <main> <now> <await>
     grep -qxF "$repo/ghreach" "$SEEN" || rm -f "$ghreach"
     grep -qxF "$repo/gh" "$SEEN" || rm -f "$ghout"
     # Its reported keys stay reported (no text: a key already reported is never printed again). When health read, its
-    # blocked, waiting and before entries are this poll's (hcur): one it no longer lists is dropped, so it wakes again
+    # blocked, waiting, before and blockpause entries are this poll's (hcur): one it no longer lists is dropped, so it wakes again
     # when it comes back. The unreachable key is this poll's only when the longer read was made; a poll that woke on
     # health in its place keeps it reported while the same outage goes on, so that outage is not reported again at the
     # next failed read. A new outage drops it, so its own failed longer read is reported. A health whose before is null
     # (nobefore) lists no before entry, so those keys stay reported.
-    cur=$(awk -v p="$repo/" -v h="$used" -v t="$tried" -v g="$goes" -v nb="$nobefore" 'index($0, p) == 1 && ($0 != p "unreachable" || (t == "" && g != "")) && !(h == "health" && (substr($0, length(p) + 1) ~ /^(blocked|waiting):/ || (nb == "" && substr($0, length(p) + 1) ~ /^before:/))) { print substr($0, length(p) + 1) "\t\t\t" }' "$SEEN")
+    cur=$(awk -v p="$repo/" -v h="$used" -v t="$tried" -v g="$goes" -v nb="$nobefore" 'index($0, p) == 1 && ($0 != p "unreachable" || (t == "" && g != "")) && !(h == "health" && (substr($0, length(p) + 1) ~ /^(blocked|waiting|blockpause):/ || (nb == "" && substr($0, length(p) + 1) ~ /^before:/))) { print substr($0, length(p) + 1) "\t\t\t" }' "$SEEN")
     [ -z "$hcur" ] || cur+=$'\n'$hcur
     # Health lists every blocked card, as a snapshot does, so a block it lists is timed and reminded of as well.
     [ "$used" != health ] || stillblocked

@@ -176,9 +176,9 @@ splitstart() { # <worktree> <file> <the pack's test.command> <the pack's test.sp
 # of its own that the build proposes: ..."). Version 4 holds no file to a CPU budget. Version 5 follows the issue's verdict and holds the file to its
 # recent runs (recentcpu()), not its old median. Version 6 lets a file that must be faster pass below the slowest of its recent runs (slowestrun()),
 # inside their spread (#1140). Version 7 times a merge into the file: the test files it keeps, changes or removes run without the change (#1573).
-# Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it.
+# Version 8 holds a file kept whole to its run on main's code in the same step (#1864); version 9 so holds a merge that removes it. Version 10 keeps CPU seconds a later clock-only line erased (#2187).
 # shellcheck disable=SC2034 # read by lib/card.sh and lib/run.sh
-SPEEDCHECK=9
+SPEEDCHECK=10
 # The failures of speedproof()'s run (exit <exit>, read by testfails() from <worktree>.test) of test files other than
 # <file run>...: the run also runs the test files the change selects (a Board test file's links,
 # .conveyor/test-links.json), and a failure of one of them is not the run's own file's (#602). Prints them, each file

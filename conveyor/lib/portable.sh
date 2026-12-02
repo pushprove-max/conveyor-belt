@@ -13,6 +13,9 @@
 # every later call, a subshell's included.
 P_OS=''
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
+# The folder that p_mem and the p_host* helpers read the host's /proc and /sys under on Linux: none, the host's own. A
+# test sets a fixture's.
+P_HOSTROOT=''
 
 # 0 when this bash is <major>.<minor> or newer.
 p_bashok() { # <major.minor>
@@ -46,7 +49,8 @@ p_brewprefix() {
 # On macOS, Homebrew's gnubin folders, its openssl@3 and its bin folder first on PATH, each that is there, and
 # exported; once only: when they are on PATH already, in that order, PATH stays as it is, so a nested call leaves it,
 # and a folder put ahead of them stays ahead (#1723: the bash .conveyor/coverage.sh puts first, that keeps the trace in
-# a bash started with env -i). Elsewhere, nothing.
+# a bash started with env -i). Elsewhere, nothing. The PATH it was given, when it changes it, stays in P_CALLERPATH,
+# exported, so a check of the caller's own PATH (tn_bashes, lib/tuning.sh) reads that one.
 p_path() {
   local pre d dirs=''
   p_darwin || return 0
@@ -54,7 +58,7 @@ p_path() {
   for d in coreutils findutils gnu-sed grep; do [ ! -d "$pre/opt/$d/libexec/gnubin" ] || dirs=$dirs:$pre/opt/$d/libexec/gnubin; done
   [ ! -d "$pre/opt/openssl@3/bin" ] || dirs=$dirs:$pre/opt/openssl@3/bin
   dirs=${dirs#:}${dirs:+:}$pre/bin
-  case :$PATH: in *":$dirs:"*) ;; *) PATH=$dirs:$PATH ;; esac
+  case :$PATH: in *":$dirs:"*) ;; *) P_CALLERPATH=$PATH; export P_CALLERPATH; PATH=$dirs:$PATH ;; esac
   export PATH
 }
 
@@ -91,7 +95,111 @@ p_mem() {
   if p_darwin; then
     { sysctl -n hw.memsize; vm_stat; } 2>/dev/null | awk 'NR == 1 {t = $1 / 1024; next} /page size of/ {p = $8}
       /^Pages (free|inactive|speculative):/ {gsub(/\./, "", $NF); a += $NF} END {if (t && p) printf "%d %d", t - a * p / 1024, t}'
-  else awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {if (t) printf "%d %d", t - a, t}' /proc/meminfo 2>/dev/null; fi
+  else awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {if (t) printf "%d %d", t - a, t}' "$P_HOSTROOT/proc/meminfo" 2>/dev/null; fi
+}
+
+# The disk of <folder> as df -Pk reads it, in KiB: "<total> <used> <available>"; fails when df gives no three numbers.
+p_dfk() { # <folder>
+  local t='' u='' a=''
+  { read -r _ && read -r _ t u a _; } 2>/dev/null < <(df -Pk "$1" 2>/dev/null) || :
+  [[ $t =~ ^[0-9]+$ && $u =~ ^[0-9]+$ && $a =~ ^[0-9]+$ ]] && echo "$t $u $a"
+}
+
+# The host's counters now, one "<name> <value>..." a line, each that the system gives (p_hostrate takes two readings):
+# at <seconds since 1970, as the counters were read>; cpu <user ticks> <system ticks> <iowait ticks> <all ticks>; forks
+# <processes started since boot>; disk <bytes read> <bytes written> of the whole disks (no partition, loop, RAM,
+# device-mapper or RAID device: each counts the same bytes again); throttle <times the CPUs started to be slowed for
+# heat since boot> <ms they were slowed in throttles that ended> <CPU sensors at or over their limit now> (Linux counts a
+# throttle as it starts and its time as it ends: one that lasts the whole look moves neither, but holds its CPU at its
+# limit). macOS gives the disk bytes alone (ioreg): its CPU shares are p_hostlook's, and it counts no forks.
+p_hostcount() {
+  local r=$P_HOSTROOT d c b=' ' tf=()
+  if p_darwin; then
+    printf 'at %s\n' "${EPOCHREALTIME/[^0-9]/.}"
+    ioreg -c IOBlockStorageDriver -r -w 0 -k Statistics 2>/dev/null | awk '
+      /"Statistics"/ { if (match($0, /"Bytes \(Read\)"=[0-9]+/)) rd += substr($0, RSTART + 15, RLENGTH - 15)
+        if (match($0, /"Bytes \(Write\)"=[0-9]+/)) wr += substr($0, RSTART + 16, RLENGTH - 16); n = 1 }
+      END { if (n) printf "disk %.0f %.0f\n", rd, wr }'
+    return 0
+  fi
+  for d in "$r"/sys/block/*; do [ ! -e "$d" ] || b="$b${d##*/} "; done
+  for d in "$r"/sys/devices/system/cpu/cpu[0-9]*/thermal_throttle/*_throttle_{count,total_time_ms}; do [ ! -e "$d" ] || tf+=("$d"); done
+  for d in "$r"/sys/class/hwmon/hwmon*; do
+    case $(cat "$d/name" 2>/dev/null) in coretemp | k10temp | zenpower | cpu_thermal) for c in "$d"/temp*_crit; do
+      [ ! -e "$c" ] || [ ! -e "${c%_crit}_input" ] || tf+=("$c" "${c%_crit}_input"); done ;; esac
+  done
+  printf 'at %s\n' "${EPOCHREALTIME/[^0-9]/.}"
+  { awk '$1 == "cpu" && NF >= 9 { t = 0; for (i = 2; i <= 9; i++) t += $i; printf "cpu %.0f %.0f %.0f %.0f\n", $2 + $3, $4 + $7 + $8, $6, t }
+      $1 == "processes" { print "forks", $2 }' "$r/proc/stat"
+    awk -v b="$b" 'index(b, " " $3 " ") && $3 !~ /^(loop|ram|zram|dm-|md|nbd|sr)/ { rd += $6 * 512; wr += $10 * 512; n = 1 }
+      END { if (n) printf "disk %.0f %.0f\n", rd, wr }' "$r/proc/diskstats"
+    [ ${#tf[@]} = 0 ] || awk 'FNR == 1 && $1 ~ /^[0-9]+$/ { f = FILENAME; k = 1
+        if (f ~ /_throttle_count$/) n += $1; else if (f ~ /_total_time_ms$/) ms += $1
+        else { s = f; sub(/_(crit|input)$/, "", s); if (f ~ /_crit$/) lim[s] = $1; else now[s] = $1 } }
+      END { for (s in lim) if ((s in now) && lim[s] > 0 && now[s] >= lim[s]) hot++
+        if (k) printf "throttle %.0f %.0f %d\n", n, ms, hot }' "${tf[@]}"
+  } 2>/dev/null
+  return 0
+}
+
+# The rates between two p_hostcount readings, <before> and <after>, one "<name> <value>" a line: cpu_user, cpu_sys and
+# cpu_iowait (percent of all CPU time), forks (a second), disk_read and disk_write (MB a second; both a second of the
+# time between the two readings' at, not of the look asked for), throttled (true when a throttle started or ended
+# between the two, or a CPU sensor is at its limit at <after>). A counter that one reading lacks gives nothing, and so
+# do forks and disk with no time between the readings; one that went down (a disk taken out) reads 0.
+p_hostrate() { # <before> <after>
+  printf '%s\n' "$1" @ "$2" | awk 'function up(n) { return n > 0 ? n : 0 }
+    $0 == "@" { after = 1; next }
+    !after { was[$1] = $0; next }
+    { got[$1] = $0 }
+    END { s = 0; if (("at" in was) && ("at" in got)) { split(was["at"], p, " "); split(got["at"], q, " "); s = q[2] - p[2] }
+      for (c in got) if (c in was) { m = split(was[c], p, " "); n = split(got[c], q, " ")
+        if (c == "cpu" && m == 5 && n == 5 && q[5] > p[5]) { t = q[5] - p[5]
+          printf "cpu_user %.1f\ncpu_sys %.1f\ncpu_iowait %.1f\n", up(q[2] - p[2]) * 100 / t, up(q[3] - p[3]) * 100 / t, up(q[4] - p[4]) * 100 / t }
+        if (c == "forks" && s > 0) printf "forks %.1f\n", up(q[2] - p[2]) / s
+        if (c == "disk" && s > 0) printf "disk_read %.2f\ndisk_write %.2f\n", up(q[2] - p[2]) / s / 1e6, up(q[3] - p[3]) / s / 1e6
+        if (c == "throttle" && m == 4 && n == 4) print "throttled", (q[2] > p[2] || q[3] > p[3] || q[4] > 0 ? "true" : "false") } }'
+}
+
+# The host's rates over a look of <seconds> (p_hostrate's lines). macOS has no CPU counter to read twice: its CPU
+# shares are top's over the look, with no iowait.
+p_hostlook() { # <seconds>
+  local a c=''
+  a=$(p_hostcount)
+  if p_darwin; then
+    c=$(LC_ALL=C top -l 2 -s "$1" -n 0 2>/dev/null | awk '/^CPU usage:/ { u = $3; s = $5 }
+      END { if (u ~ /^[0-9.]+%$/ && s ~ /^[0-9.]+%$/) printf "cpu_user %.1f\ncpu_sys %.1f\n", u, s }')
+  else sleep "$1"; fi
+  p_hostrate "$a" "$(p_hostcount)"
+  [ -z "$c" ] || printf '%s\n' "$c"
+}
+
+# The host's levels now, one "<name> <value>..." a line, each that the system gives: ram <used KiB> <total KiB> (p_mem);
+# swap <used KiB> <total KiB>; tmpfs <used KiB> <total KiB> of /tmp, when it is a tmpfs (in RAM); free <percent of the
+# disk of <folder> that is free>; temp <degrees C of the hottest CPU sensor> (Linux: macOS gives it to root alone);
+# speedlimit <percent of full speed that macOS lets the CPU run at for heat> (pmset; Apple silicon gives none).
+p_hoststate() { # <folder>
+  local r=$P_HOSTROOT m d
+  m=$(p_mem) && [ -n "$m" ] && echo "ram $m"
+  d=$(p_dfk "$1") && awk '$2 + $3 > 0 { printf "free %.1f\n", $3 * 100 / ($2 + $3) }' <<<"$d"
+  if p_darwin; then
+    sysctl -n vm.swapusage 2>/dev/null | awk 'function kib(v, n) { n = v + 0; if (v ~ /G$/) n *= 1048576; else if (v ~ /M$/) n *= 1024; return n }
+      { for (i = 1; i + 2 <= NF; i++) { if ($i == "total" && $(i + 2) ~ /^[0-9.]+[KMG]$/) t = $(i + 2); if ($i == "used" && $(i + 2) ~ /^[0-9.]+[KMG]$/) u = $(i + 2) } }
+      END { if (t != "" && u != "") printf "swap %.0f %.0f\n", kib(u), kib(t) }'
+    pmset -g therm 2>/dev/null | awk '/CPU_Speed_Limit/ && $NF ~ /^[0-9]+$/ { print "speedlimit", $NF }'
+    return 0
+  fi
+  awk '/^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { if (t != "" && f != "") printf "swap %d %d\n", t - f, t }' "$r/proc/meminfo" 2>/dev/null
+  awk '$2 == "/tmp" { y = $3 } END { exit y != "tmpfs" }' "$r/proc/mounts" 2>/dev/null \
+    && d=$(p_dfk /tmp) && awk '{ print "tmpfs", $2, $1 }' <<<"$d"
+  { for d in "$r"/sys/class/hwmon/hwmon*; do
+      case $(cat "$d/name") in coretemp | k10temp | zenpower | cpu_thermal) cat "$d"/temp*_input ;; esac
+    done
+    for d in "$r"/sys/class/thermal/thermal_zone*; do
+      case $(cat "$d/type") in x86_pkg_temp | cpu-thermal | cpu_thermal | soc_thermal | cpu) cat "$d/temp" ;; esac
+    done
+  } 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $1 > m { m = $1 } END { if (m > 0) printf "temp %.1f\n", m / 1000 }'
+  return 0
 }
 
 # <path> made absolute, as GNU `realpath -m` makes it (no part need exist). Stock macOS realpath has no -m and prints

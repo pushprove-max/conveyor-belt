@@ -88,7 +88,7 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         def on_host(script):
             """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
             HTTP code and text of the answer, None)."""
-            argv = ['bash', '-c', script] if target is None else ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', target, 'bash -c ' + shlex.quote(script)]
+            argv = globals()['host_argv'](target, script)  # the pages part's, run in this namespace
             try:
                 # (run_script and control_timeout come from other parts, run in this namespace: globals() names them
                 # where a linter reads this file alone.)
@@ -153,6 +153,10 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.history()
         if path == '/work':
             return self.work()
+        if path == '/tuning':
+            return self.tuning()
+        if path == '/perf':
+            return self.perf()
         if path == '/older':
             return self.older()
         if path == '/donewhen':
@@ -169,6 +173,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.bench()
         if path == '/part':
             return self.part()
+        if path == '/release-notes':
+            return self.release_notes()
         if path in ('/me', '/users'):
             return self.users_get(path)
         if path == '/me/qr':
@@ -389,14 +395,53 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
         when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see what keeps the machine busy')
+        self.health_read(['--work'], globals()['WORK_LIMIT'], 'work')  # the base part's: this part runs in the server's namespace
+
+    def tuning(self):
+        """GET /tuning[?target=host|local]: the Health panel's Machine tuning: dashboard.sh --tuning's JSON, of the
+        Conveyor host, or with target=local of the Board's own machine (--tuning --local), read afresh on each ask and
+        only then: no cycle or live feed runs it. 400 for any other target, or more than one; 502 with the reason when
+        it gives none."""
+        if not self.authed():
+            return self.reply(401, 'log in to see the machine tuning')
+        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        targets = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True).get('target', ['host'])
+        if targets not in (['host'], ['local']):
+            return self.reply(400, 'target is host or local')
+        self.health_read(['--tuning'] + (['--local'] if targets == ['local'] else []), globals()['TUNING_LIMIT'], 'tuning')
+
+    def perf(self):
+        """GET /perf[?range=<range>][&target=host|local]: the Health panel's Performance tab: dashboard.sh --perf's
+        JSON of that range (5m when none), of the Conveyor host, or with target=local of the Board's own machine
+        (--perf --range <range> --local), read afresh on each ask and only then: no cycle or live feed runs it. 400 for
+        any other target, or more than one range or target, and for a range that is not one of PERF_RANGES
+        (lib/perf.sh): dashboard.sh refuses it by perf_range, before it reads anything, and the reply is its reason.
+        502 with the reason when it gives none."""
+        if not self.authed():
+            return self.reply(401, 'log in to see the performance readings')
+        parse = globals()['urllib'].parse  # the server's import: this part runs in its namespace
+        q = parse.parse_qs(parse.urlsplit(self.path).query, keep_blank_values=True)
+        ranges, targets = q.get('range', ['5m']), q.get('target', ['host'])
+        if len(ranges) != 1:
+            return self.reply(400, 'give one range')
+        if targets not in (['host'], ['local']):
+            return self.reply(400, 'target is host or local')
+        self.health_read(['--perf', '--range', ranges[0]] + (['--local'] if targets == ['local'] else []),
+                         globals()['PERF_LIMIT'], 'performance', refused=True)
+
+    def health_read(self, args, limit, what, refused=False):
+        """The reply of one of the Health panel's reads, dashboard.sh <args>: its JSON, or 502 with the reason (the
+        last line it wrote, or the time limit it did not answer in). With refused, dashboard.sh's exit 2 (it refused
+        the arguments) is a 400 with that reason."""
         try:
-            run = run_script(['bash', os.path.join(HERE, 'dashboard.sh'), '--work'], WORK_LIMIT)
+            g = globals()  # run_script, os and HERE: the server's, as this part runs in its namespace
+            run = g['run_script'](['bash', g['os'].path.join(g['HERE'], 'dashboard.sh')] + args, limit)
         except subprocess.TimeoutExpired:
-            return self.reply(502, 'the work reading did not come in %d s' % WORK_LIMIT)
+            return self.reply(502, f'the {what} reading did not come in {limit} s')
         except OSError as e:
             return self.reply(502, 'could not start dashboard.sh: %s' % e)
         if run.returncode != 0:
-            return self.reply(502, (run.stderr.strip().splitlines() or ['no message'])[-1])
+            return self.reply(400 if refused and run.returncode == 2 else 502, (run.stderr.strip().splitlines() or ['no message'])[-1])
         body = run.stdout.encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -646,6 +691,8 @@ class Handler(Pages, http.server.SimpleHTTPRequestHandler):
             return self.set_time()
         if self.path == '/open-at-start':
             return self.set_open_at_start()
+        if self.path == '/release-notes':
+            return self.save_release_notes()
         if self.path in ('/plugin-dismiss', '/plugin-preview', '/plugin-file'):
             return self.plugin_note(self.path[len('/plugin-'):])
         if self.path != '/answer' or not self.own_page():

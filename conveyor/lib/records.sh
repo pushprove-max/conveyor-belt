@@ -7,7 +7,7 @@
 # (lib/testmap.sh). `lint` reads the tree of the worktree it was called in (CALLED) and makes no state folder: it changes
 # neither that worktree nor its index, though `git add -A` on its index's copy puts the new files' objects in the repository.
 # `size --list` reads the worktree it was called in too, and makes no state folder either; nor does `precheck`, which a build session runs
-# where it may write only in its worktree and the temporary folders.
+# where it may write only in its worktree and the temporary folders. `tuning` only reads this machine's settings.
 # `lane research` makes only the lane's own folder in it. CALLED is the folder it was called from.
 CALLED=$PWD
 # Keeps the cards folder's name, and takes the name kept. One command at a time (the flock) keeps the name it chose
@@ -21,7 +21,7 @@ keepcards() {
   ( flock 9 && { keptcards "$CARDSNAME" >/dev/null || { printf '%s\n' "${CARDS##*/}" > "$CARDSNAME.$$" && mv -f "$CARDSNAME.$$" "$CARDSNAME"; }; } ) 9>>"$CARDSNAME" \
     && kept=$(keptcards "$CARDSNAME") && CARDS=$(dirname "$MAIN")/$kept
 }
-{ [[ ${1:-} =~ ^(pick|install|install-service|board|setup|doctor|state-dir|machine|testmap|lint|size|precheck)$ ]] || [[ "${1:-}:${2:-}" =~ ^(lane:research|take:stale)$ ]] || { mkdir -p "${STATE%/*}" && keepcards && mkdir -p "$CARDS" && : >> "$STATE" && : >> "$RETRIED"; }; } && cd "$MAIN" || exit 1
+{ [[ ${1:-} =~ ^(pick|install|install-service|board|setup|doctor|state-dir|machine|testmap|lint|size|precheck|tuning)$ ]] || [[ "${1:-}:${2:-}" =~ ^(lane:research|take:stale)$ ]] || { mkdir -p "${STATE%/*}" && keepcards && mkdir -p "$CARDS" && : >> "$STATE" && : >> "$RETRIED"; }; } && cd "$MAIN" || exit 1
 
 # Every append and every pick holds one flock on the state file itself, so lines never interleave.
 # LOCKHELD tells what runs under it that the lock is held (check(), views.sh): a second flock on the file would wait for ever.
@@ -52,7 +52,15 @@ lockedfor() { # <step> <command> [args]
       kill -KILL $(freeze "$p") 2>/dev/null; exit 3 ) & k=$!
     wait "$p"; rc=$?; kill "$k" 2>/dev/null; wait "$k"; [ $? != 3 ] || exit 124; exit "$rc" ) 9>>"$STATE"
 }
-# The state database (state.py): the only reader and writer of the history files (the card records, the retried
+# How the engine runs its Python module pylib/<module>.py: `PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.<module>
+# <arg>...`, as `python3 -S -m pylib.<module>` runs it (the same sys.argv), but never from the folder the call runs in:
+# -m puts that folder first on the path, ahead of PYTHONPATH, so a pylib/ in a project checkout (the cwd of the watch,
+# a card's worktree) would run in place of the engine's. -c puts it there as '', taken off before anything is imported
+# (sys is built in). Python 3.11's -P does the same, but the engine runs on older Python 3 too. Bug (issue 1756 review).
+PYMOD='import sys
+if sys.path[:1] == [""]: del sys.path[0]
+import runpy; runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)'
+# The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
 # lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
 # records file's own bytes.
@@ -69,7 +77,7 @@ lockedfor() { # <step> <command> [args]
 # look (settle()), so their readers, in subshells, ask the database once between two writes, not once each.
 declare -A ASKED_K=() ASKED_V=()
 stdb() {
-  local q k='' t v rc run=(python3 -S "$HERE/state.py")
+  local q k='' t v rc run=(python3 -S -c "$PYMOD" pylib.state)
   [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdb_rpc "$CONVEYOR_STDB_SOCK")
   if [ "${1:-}" = ask ] && [ $# -ge 2 ] && [ "$2" != -o ] && [[ " $* " != *" -- "* ]]; then
     case $2 in lines|issue|tail) t=${3:-} ;; pushes) t='cards retried' ;; samples|limit) t=$2 ;; *) t=cards ;; esac
@@ -81,7 +89,7 @@ stdb() {
   # Only append and rewrite read stdin. stdb_rpc sends the daemon all the stdin it can read until the answer comes, so
   # each other call gets /dev/null: a caller's stdin (the card list control resume reads line by line) stays unread.
   if [ -z "$k" ]; then
-    case ${1:-} in append|rewrite) "${run[@]}" "${STATE%/*}" "$@" ;; *) "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
+    case ${1:-} in append|rewrite) PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" ;; *) PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null ;; esac
     return
   fi
   printf -v q '%q ' "${@:2}"
@@ -92,7 +100,7 @@ stdb() {
       issue:4|tail:4) [[ $4 =~ ^[0-9]+$ ]] && { unset 'ASKED_K[$q]' 'ASKED_V[$q]'; return 0; } ;; esac
   fi
   if [ "$k" != "${ASKED_K[$q]:-}" ]; then
-    v=$("${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
+    v=$(PYTHONPATH="$HERE" "${run[@]}" "${STATE%/*}" "$@" < /dev/null && echo .) || { rc=$?; unset 'ASKED_K[$q]' 'ASKED_V[$q]'; printf '%s' "$v" 2>/dev/null; return "$rc"; }
     ASKED_K[$q]=$k ASKED_V[$q]=${v%.}
   fi
   # A reader may stop before the end (a jq given a bad --argjson stops before it reads its input). The service runs
@@ -187,6 +195,8 @@ cardall() { # <card>
 . "$HERE/lib/attempts.sh" || exit 1
 # A card with no GitHub issue that waits on a sibling shut without landing (partshut(), testpick(); partback(), retry()).
 . "$HERE/lib/partwait.sh" || exit 1
+# The count of the cards blocked in a row, which append() keeps, and the pause of the loop's picks it makes.
+. "$HERE/lib/blockrun.sh" || exit 1
 # The findings the judge ruled OUTSIDE on the cards of an issue (and on a card), from their review lines: the
 # judge.outside ones, and the judge.selfheals ones marked outside (an OUTSIDE ruling whose effect sends it to the
 # self-heals list), the last 50, each with its effect and reason, as the judge is given them (judged(): a repeat of one
@@ -244,7 +254,10 @@ linesum() { # <records file> <kept> <to> <filter>
 # the line is on disk before the append returns, else it fails with 3 (state.py append ... sync).
 append() { # <line>
   printf '%s\n' "$1" | stdb append cards ${RECSYNC:+sync} || return
-  [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":-?[0-9]+,\"step\":\"([^\"]+)\" ]] && [ "${BASH_REMATCH[2]}" != start ] && rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
+  [[ $1 =~ ^\{\"card\":\"([^\"/]+)\",\"issue\":(-?[0-9]+),\"step\":\"([^\"]+)\" ]] || return 0
+  [ "${BASH_REMATCH[3]}" = start ] || rm -f "$CARDS/${BASH_REMATCH[1]}.waits"
+  # A closing line counts in the count of the cards blocked in a row (blockstep(), lib/blockrun.sh).
+  case ${BASH_REMATCH[3]} in landed | closed | blocked) blockstep "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "$1" ;; esac
   return 0
 }
 # The pick a card's own lines hold (the newest), for a line written outside card(), which holds none: a card stopped
@@ -431,9 +444,12 @@ stepsusd() {
 SPENTSTEPS='[.[] | objects | .time as $t
   | (if .step | IN("seats", "build", "review", "fix", "rebase") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: $t})]'
+cardsteps() { # <card>: the card's steps spent() counts, one JSON array (with SPENTMORE); fails when its lines could not be read
+  local c; c=$(stdb ask card "$1" 2>/dev/null) && jq -cs "$SPENTSTEPS" <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null
+}
 spent() { # <card> <issue>
   local c i='' l
-  c=$(stdb ask card "$1" 2>/dev/null) && c=$(jq -cs "$SPENTSTEPS" <<<"$c${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null | stepsusd) || c=null
+  c=$(cardsteps "$1") && c=$(stepsusd <<<"$c") || c=null
   if [[ ${2:-0} =~ ^[1-9][0-9]*$ ]]; then
     l=$({ stdb ask issue cards "$2" && stdb ask issue retried "$2"; } 2>/dev/null) && i=$(jq -cs --arg repo "$REPO" "map(objects | select(.repo == \$repo)) | $SPENTSTEPS" <<<"$l${SPENTMORE:+$'\n'$SPENTMORE}" 2>/dev/null | stepsusd)
   fi
@@ -443,20 +459,44 @@ spent() { # <card> <issue>
 # 0 for off), which this is the one place to read. A session (session(), lib/session.sh) whose card (named by its
 # worktree) or issue (SEATCARD, set by card()) has spent the limit or more (spent(): the step lines at list price) does
 # not start: this prints why, the issue's limit first, and fails, and the caller blocks the card, which keeps its patch. A
-# running session is never ended, so a card can pass a limit by one step. A total with no price (a step whose model has
+# running session is never ended by the engine, so a card can pass a limit by one step; a Claude build is capped by its
+# CLI (builder(), lib/session.sh). A total with no price (a step whose model has
 # none) is not checked: the session starts and the loop log says so. Issue 0 has no issue limit. An issue the owner
 # raised the limit of (`retry <issue> --usd <dollars>`: the control record's usdraise."<issue>", which usdraise(),
 # commands/retry.sh, writes) has that one value in place of both rules, for each card of it and for all of them together.
+# USDBASE, set by each call, is the card limit less what the card spent: when a step of the card has no price, what
+# its priced steps spent (stepswork's usd); the whole limit when the card's lines could not be read; empty when no
+# card limit is on or the control record could not be read. usdleft() makes USDLEFT of it, which builder() passes to
+# a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
+USDLEFTMIN=0.5
+# USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
+# not a number), to the cent and never under USDLEFTMIN dollars; empty when USDBASE is.
+usdleft() { # [dollars]
+  local d=${1:-0}
+  [[ $d =~ ^[0-9]+(\.[0-9]+)?$ ]] || d=0
+  USDLEFT=''
+  # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
+  [[ ${USDBASE:-} =~ ^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] && USDLEFT=$(jq -rn --argjson b "$USDBASE" --argjson d "$d" --argjson m "$USDLEFTMIN" '[$b - $d, $m] | max | . * 100 | round / 100') \
+    && [[ $USDLEFT =~ ^[0-9]+(\.[0-9]+)?$ ]] || USDLEFT=''
+}
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il r s
+  local c=${1##*/} n=${SEATCARD:-0} cl il r s p
+  USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
   ctlread 2>/dev/null && read -r cl il r <<<"$(jq -r --arg n "$n" '[.rules.cardusd // 0, .rules.issueusd // 0, (.usdraise // {} | .[$n] // 0)] | @tsv' <<<"$CTL_V" 2>/dev/null)" \
     && [[ $cl =~ ^[0-9]+$ && $il =~ ^[0-9]+$ && $r =~ ^[0-9]+$ ]] || return 0
   [ "$n" != 0 ] || { il=0; r=0; }
   [ "$r" = 0 ] || { cl=$r; il=$r; }
   [ "$cl" != 0 ] || [ "$il" != 0 ] || return 0
-  s=$(spent "$c" "$n") || return 0
+  [ "$cl" = 0 ] || USDBASE=$cl
+  s=$(spent "$c" "$n") || { usdleft; return 0; }
+  if [ "$cl" != 0 ]; then
+    p=$(jq -r '.card // empty' <<<"$s" 2>/dev/null)
+    [ -n "$p" ] || p=$(cardsteps "$c" | stepswork | jq -r '.usd // empty' 2>/dev/null)
+    [[ $p =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] && USDBASE=$(jq -n --argjson cl "$cl" --argjson p "$p" '$cl - $p')
+  fi
+  usdleft
   jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" "$USDFMT"'
     if $il > 0 and .issue != null and .issue >= $il then "stopped at the dollar limit of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
     elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "stopped at the dollar limit of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"

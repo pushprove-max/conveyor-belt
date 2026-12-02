@@ -83,6 +83,9 @@
     "files": {
       "conveyor/conveyor.test.sh": {
         "wholeOnly": true
+      },
+      "conveyor/tests/perfhost.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5

@@ -30,12 +30,14 @@ median10() {
 # (`echo slow` on main, its median on record 10 CPU s: median10), whose change rewrites f.test.sh. Each run of the file
 # (under cards/mainrun/) notes its folder, the file as it runs and its list in $STUB/mainran, and exits <exit>. Its run
 # with the change (the worktree has a staged change) times it at <cpu> CPU s; its run on main's code, just before, at
-# <main cpu> CPU s (none: no time). When the check fails, the card is blocked as card() blocks it (lib/card.sh:
+# <main cpu> CPU s (none: no time). With [clock], the run with the change also logs a runner's own line with clock
+# seconds only, in a log read after that one. When the check fails, the card is blocked as card() blocks it (lib/card.sh:
 # SPEEDCHECKED set). The check's exit is in $RC.
-speedwt() { # <cpu> [exit] [main cpu: 10]
+speedwt() { # <cpu> [exit] [main cpu: 10] [clock]
+  local k=:; [ -z "${4:-}" ] || k='git diff --cached --quiet HEAD || printf "TESTRUN sec\tf.test.sh\t0.8\n" > "$CONVEYOR_TEST_LOG/s"'
   setup '[]'; median10
   echo '{ pwd; cat f.test.sh; cat "$CONVEYOR_TEST_RERUN"; } >> "$STUB/mainran"; c='"$1"'; git diff --cached --quiet HEAD && c='"${3:-10}"'
-    [ "$c" = none ] || printf "TESTRUN sec\tf.test.sh\t1\t%s\n" "$c" > "$CONVEYOR_TEST_LOG/r"; exit '"${2:-0}" > "$STUB/mainrun-cmd"
+    [ "$c" = none ] || printf "TESTRUN sec\tf.test.sh\t1\t%s\n" "$c" > "$CONVEYOR_TEST_LOG/r"; '"$k"'; exit '"${2:-0}" > "$STUB/mainrun-cmd"
   fx_wt 'echo fast > f.test.sh' f.test.sh 'echo slow'
   fx_in 'speedproof c7 "$FXWT" "{\"number\": 7, \"title\": \"Speed up the test file f.test.sh\"}" f.test.sh \
     || { r=$?; SPEEDCHECKED=$SPEEDCHECK block c7 7 "$FXWT" "build: $(<"$FXWT.unfixed")"; exit $r; }'
@@ -74,6 +76,36 @@ t_speedfails() {
   speedwt 4 1
   [ "$RC" != 0 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the file f.test.sh fails with the change (exit 1)' ] \
     || fail "a speed-up change whose file fails did not fail the check (exit $RC): $(st 'select(.step == "blocked")')"
+}
+
+# #2187 D1. Bug it catches: a passing file run in 0.7 CPU s, whose runner also logs its own line with clock seconds
+# only (after the CPU line, as a runner's log after the `cputime` log of Record CPU time), is blocked as giving no CPU
+# seconds: that line erased the CPU seconds (testlist.sh timed()).
+t_speedclockonly() {
+  speedwt 0.7 0 10 clock
+  [ "$RC" = 0 ] || fail "a file run in 0.7 CPU s with a clock-only line after it failed the check: $(cat "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1)"
+  [ "$(speedline)" = 'ok {"file":"f.test.sh","before":10,"after":0.7,"fix":"sped up","into":[]}' ] || fail "the record does not hold 0.7 CPU s: $(st 'select(.step == "bugproof")')"
+}
+
+# #2187. Bug it catches: a clock-only line keeps CPU seconds that an earlier run gave the file, so a run that timed no CPU
+# passes on the old run's figure. testlist.sh timed() called directly on a worktree's time files: the CPU line in the
+# run before a run again (.times), then in the runs before a fix session (.oldtimes), each followed by a later run's
+# clock-only line.
+t_speedtimedstale() {
+  setup '[]'; local w=$T/$CASE/wt got
+  mkdir -p "$w.testlog" && printf 'TESTRUN sec\tf.test.sh\t0.8\n' > "$w.testlog/r" && printf 'TESTRUN sec\tf.test.sh\t1\t0.7\n' > "$w.times" || fail "the time files"
+  got=$( (export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" \
+    && timed "$w" && mv "$w.times" "$w.oldtimes" && printf 'TESTRUN sec\tf.test.sh\t0.9\n' > "$w.times" && timed "$w") 2>&1)
+  [ "$got" = $'{"f.test.sh":{"sec":0.8,"cpu":null}}\n{"f.test.sh":{"sec":0.8,"cpu":null}}' ] \
+    || fail "a later run's clock-only line kept an earlier run's CPU seconds (.times 1 s 0.7 CPU, then .oldtimes; logs 0.8 s only): $got"
+}
+
+# #2187 D2. Bug it catches: a passing file whose run with the change gives no CPU seconds at all is let through with no
+# proof that it is faster. Blocked, its reason saying so.
+t_speednocpu() {
+  speedwt none
+  [ "$RC" != 0 ] && [ "$(st 'select(.step == "blocked") | .reason')" = 'build: the run of the file f.test.sh with the change gave no CPU seconds' ] \
+    || fail "a run with no CPU seconds was not blocked with that reason (exit $RC): $(st 'select(.step == "blocked")')"
 }
 
 # #831 D2. A whole card, for what only it shows: card() picks speedproof.sh speedproof() for a Speed up card, blocks on its failure,

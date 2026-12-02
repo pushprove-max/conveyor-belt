@@ -28,7 +28,7 @@
 # first's is in firstTry. A review that answered, GO or NO-GO, never runs again.
 # A review's record with its failed first attempt $f ({reason, spent}) folded in, as reviewed() and stopped() write it.
 BOTHTRIES="$TRYFOLD"'
-  . + {firstTry: $f} | keepfirst($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
+  . + {firstTry: $f} | keepfirst($f.spent) | addmisses($f.spent) | .tokens = add2(.tokens; $f.spent.tokens) | .alsoUsed = ((.alsoUsed // []) + ($f.spent.alsoUsed // []))
   | if $f.spent.model != null and $f.spent.model != .model then .unread //= otherwhy($f.spent; "the first attempt")
       | if ($f.spent.usage | type) == "object" then .alsoUsed += [also($f.spent)] else . end
     elif (.usage | type) == "object" and ($f.spent.usage | type) == "object" then fold($f.spent)
@@ -154,7 +154,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   rm -f "$1.review.new"; sec=$SECONDS; codexsb read-only
   [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { echo "the staged change could not be read before the review"; return 1; }
   (cd "$1" && codexargs && serenaargs "$1" review codex && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
+    -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" -o "$1.review.new" - <<<"$3$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) & # Serena by the rule Serena (lib/serena.sh)
   watch $! "$1.events" "$1.live" review "$model" "" "$effort"; rc=$?; sec=$((SECONDS - sec))
   # With no Codex sandbox (codexsb()), a write the review made is undone: the worktree is put back to the change it was given.
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
@@ -203,8 +203,8 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
 # The prompt of a review with no full shell (claudereview, opencodereview): its instructions, then where to read what a
 # shell would show it, put in a folder beside the worktree (<worktree>.rv) given to it alone: the staged change, and
 # the port's difference and the fix rounds when the brief names them; then the worktree's AGENTS.md (Codex reads it by
-# itself), opened once and read from that open file, which must be where its path resolves, in the worktree. Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none.
-noshell() { # <worktree> <brief> <instructions> [<shell>]
+# itself), opened once and read from that open file, which must be where its path resolves, in the worktree. Fails, saying what could not be written, or an AGENTS.md linked out of the worktree (a host file's text) or changed while it was read. <shell> is what it is told of its shell (REVIEW_SAY), else none. With noagents (antigravityreview(), lib/agy.sh: agy reads the worktree's AGENTS.md by itself), AGENTS.md is checked the same but its text is not added; another flag fails.
+noshell() { # <worktree> <brief> <instructions> [<shell>] [noagents]
   local p a='' fd=''
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { echo "the staged change could not be written for the review"; return 1; }
   p=$3$'\n\n'"${4:-You have no shell}: the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
@@ -212,8 +212,8 @@ noshell() { # <worktree> <brief> <instructions> [<shell>]
     || { echo "the port's difference could not be written for the review"; return 1; }
   # A review after a fix of review findings names that fix's diff in the card's fix rounds (donewhen.sh rereview()).
   [[ $2 != *"$1.rounds/"* ]] || { cp -R "$1.rounds" "$1.rv/rounds" && p+=" The files of the folder $1.rounds this review names are in the folder $1.rv/rounds: read them there."; } \
-    || { echo "the fix rounds could not be written for the review"; return 1; }
-  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; } \
+    || { echo "the fix rounds could not be written for the review"; return 1; }; case ${5:-} in '' | noagents) ;; *) echo "noshell: unknown flag $5 (it takes noagents)"; return 1 ;; esac
+  [ ! -f "$1/AGENTS.md" ] || { exec {fd}<"$1/AGENTS.md" && a=$(p_realpath "$1/AGENTS.md") && [[ $a == "$(p_realpath "$1")"/* ]] && [ -f "/dev/fd/$fd" ] && [ "/dev/fd/$fd" -ef "$a" ] && { [ "${5:-}" = noagents ] || p+=$'\n\n# AGENTS.md\n'"$(cat <&"$fd")"; }; } \
     || { [ -z "$fd" ] || exec {fd}<&-; echo "the worktree's AGENTS.md could not be read, is a link to ${a:-a file} out of the worktree, or changed while it was read: it is not given to the review"; return 1; }; [ -z "$fd" ] || exec {fd}<&-; printf '%s' "$p"
 }
 # One OpenCode run, a review's or the judge's, read-only, in the worktree under REVIEW_TIMEOUT: prompt on stdin, events
@@ -354,8 +354,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # default, another model family than the reviewer's), read-only, as a review does. A judge that
 # cannot run or fails, or whose answer holds no decision line that is read, changes nothing: every finding is accepted, as
 # with the judge off, and the line's judge says why (failed). No card is blocked by it. A decision line is read only when
-# it parses whole, names a finding of the review, and is the only line that names it, and an accepted finding's line (an
-# ACCEPT, or any answer for an always-accepted kind) holds a reason and its cost. Each finding with no such line is
+# it parses whole, names a finding of the review, and is the only decision line that names it (a summary line that starts
+# with its number does not count), and an accepted finding's line (an ACCEPT, or any answer for an always-accepted kind) holds a reason and its cost. Each finding with no such line is
 # accepted (a line that names an unknown finding is dropped). An answer that is not read whole leaves the judge's line
 # with failed, decided (the findings decided from it) and raw (its last 2,000 characters).
 # Each accepted or outside finding also has its kind, effect (HARMRULE): what its failure does, never how likely it
@@ -371,9 +371,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # of such a kind, at any review (HEALSEVERY); with a harm finding, or one with no kind, beside them, each accepted
 # finding of a kind kept off the belt is fixed in the card's fix rounds as before; its effect goes to
 # <worktree>.effects ({finding, effect, reason} a line, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
-# card (save an own one, below), and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
+# card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
 # reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
-# does. So is a docs drift finding, accepted or ruled outside, whose first file:line (anchor, judgemarks(); never a line only its proof cites) is inside the card's own diff, on any card (judged()): it is accepted, marked own in <worktree>.effects, and gets the card's fix rounds; still open at the last review, a P0, P1 or P2 one blocks the card and a P3 one is dropped (afterreview()), so it never goes to the docs list to file a later sweep (issues 1876, 1881). The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
+# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()).
 HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
@@ -460,8 +460,7 @@ is minor by its level: do not decline it because it causes no wrong result."
 KINDS='The project always accepts a finding of one of these kinds: <kinds>. A finding of one of them names its kind in
 square brackets right after its level, as `[P1][<kind>] file:line what. Proof: <proof>`. Tag no other finding.'
 # The findings of the review beside the worktree as the judge is given them, one JSON array: {n, finding, place:
-# "inside", "outside" or "none" (inside when any file:line it cites is a changed line), anchor: the same for its first file:line alone (the line it is about, never one
-# its proof cites: judged() takes a card's own lines by it; a `LIMIT CONFLICT:` one's citations are read after the listed line it quotes, LIMITCUT), kind: the always-accepted kind it is tagged with, or null; an id mark of a finding that came back ([E2], REREVIEW) before or after its kind mark leaves it tagged}.
+# "inside", "outside" or "none" (inside when any file:line it cites is a changed line; a `LIMIT CONFLICT:` one's citations are read after the listed line it quotes, LIMITCUT), kind: the always-accepted kind it is tagged with, or null; an id mark of a finding that came back ([E2], REREVIEW) before or after its kind mark leaves it tagged}.
 judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
   grep -Ev "$NOTFINDING" "$1.review" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | awk 'NF && !seen[$0]++' \
     | jq -cRn --argjson always "$2" --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" --rawfile names <(git -C "$1" diff --cached --no-renames --name-only) --rawfile pl <(proofline "$1") \
@@ -473,7 +472,6 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
         [inputs] | to_entries | map(.value as $l | ($l | split($wt) | join("") | split($real) | join("") | limitcut | [scan("([A-Za-z0-9_./-]+):([0-9]+)")]) as $ws
         | {n: (.key + 1), finding: $l, proof: ($pw[.key] // "none"),
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
-           anchor: (if ($ws | length) == 0 then "none" elif $ws[0] | changed then "inside" else "outside" end),
            kind: ([$always[] | select(. as $k | $l | gsub("\\s*\\[E[0-9]+\\]"; "") | test("^\\[P[0-3]\\]\\[" + ($k | rx) + "\\]"; "i"))] | first)})'
 }
 # The lines each finding of a review cites, kept on the review's line (excerpts) so that the Board shows the lines the
@@ -531,7 +529,7 @@ excerpts() { # <worktree> [<the tree before the fix round the review follows> [<
 # read is missing or only part of what it used (an OpenCode judge's holding its cost, usage.cost, when it reports one); one that fails prints them with failed (why) and fails.
 # The check of a Fix hollow cases card (hollowproof(), lib/speedproof.sh) runs it on another seat: CALLSEAT, a seat as
 # seat() prints it, with CALLSTEP and CALLACT the step and action its live record shows.
-# The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq.
+# The review's judge and its replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) get schema/judge.schema.json, read by jq/judgelines.jq; on a codex that takes --output-schema (codexcaps() schema), that schema made strict (CXSTRICT) as a file in <worktree>.rv for the call alone, its JSON answer read by jq/judgelines.jq too and an answer that is not such JSON kept as it is; on agy, the schema by --json-schema (agyjudge(), lib/agy.sh).
 judgecall() { # <worktree> <instructions> <the brief and the findings>
   # shellcheck disable=SC2034 # PROXY_ROLE is read by proxyroute() in lib/control.sh
   local s=${CALLSEAT:-} model effort agent d p rc sec f='' roll run='' t='' js=() sc PROXY_ROLE=reviewer # the review's route (proxyroute())
@@ -571,10 +569,12 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
     model=$(codexmodel "$model") || { jq -cn --arg r "$model" '{failed: $r}'; return 1; }
     codexsb read-only
     [ "${CODEX_SB[0]}" = -s ] || t=$(git -C "$1" write-tree) || { jq -cn '{failed: "the staged change could not be read before the judge"}'; return 1; }
+    codexcaps; [[ " $CODEX_CAPS " != *" schema "* ]] || [[ ${CALLSTEP:-review} != @(review|replay) ]] || { rm -rf "$1.rv"; mkdir "$1.rv" && jq -c "$CXSTRICT" "$HERE/schema/judge.schema.json" > "$1.rv/judge.schema.json" && js=(--output-schema "$1.rv/judge.schema.json"); } || { rm -rf "$1.rv"; jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be written for Codex"}'; return 1; }
     (cd "$1" && codexargs && serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" codex && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" codex exec --json "${CODEX_SB[@]}" "${CODEX_PX[@]}" "${SERENA_A[@]}" -m "$model" \
-      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
+      -c "model_reasoning_effort=\"$effort\"" -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" "${js[@]}" -o "$1.judge" - <<<"$2$SERENA_SAY"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
     # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
     [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || rc=1
+    [ ${#js[@]} = 0 ] || { rm -rf "$1.rv"; [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$(<"$HERE/jq/judgelines.jq")" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }; }
     roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "$model" '{model, effort, sec, tokens, usage, stats} | if .stats then .stats.models = [$m] else . end' 2>/dev/null)
   fi
@@ -704,28 +704,28 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! j=$(judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$(judgefindings "$wt" "${7:-}" "${8:-}")"); then stood=1
   # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
-  # else the finding is accepted (a duplicate id, a line that cannot be read, no line). A line for no finding of the
+  # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
+  # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
   # review is dropped. A line's bullet or list number (`- `, `1. `, `1) `) is not read. None read at all fails the answer. An always-accepted kind beats a decline and an OUTSIDE.
   # An ACCEPT or OUTSIDE reason's leading kind (`harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`)
   # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY).
   elif ! jq -cn --slurpfile m "$wt.judge.marks" --rawfile a "$wt.judge" --arg seen "$SEENRX" --arg fu "$fu" --argjson k "$LISTKINDS" 'def rx: "^F(?<n>[0-9]+) (?<d>ACCEPT|DECLINE|OUTSIDE):[[:space:]]*(?<r>.*[^[:space:]].*)$";
       ($a | split("\n") | map(gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*]+$"; "") | select(test("^F[0-9]+")))) as $said
       | ($said | map(capture(rx))) as $all
-      | ($said | map(select([capture(rx)] | length == 0) | capture("^F(?<n>[0-9]+)").n | tonumber)) as $bad
       | ($m[0] | map(. as $x | [$all[] | select((.n | tonumber) == $x.n)] as $d
-        | ((if ($d | length) == 1 and all($bad[]; . != $x.n) then $d[0] as $d
+        | ((if ($d | length) == 1 then $d[0] as $d
           | ($d.r | capture("^(?<r>.*?)[[:space:].;|,-]*Cost to every card:[[:space:]]*(?<c>.*[^[:space:]].*)$") // {r: $d.r, c: null}) as $rc
           | (if $d.d == "ACCEPT" then $rc.r elif $d.d == "OUTSIDE" then $d.r else "" end
             | capture("^(?<e>harm|self-heals|cleanup|already[ -]guarded|docs[ -]drift)[[:space:]]*:[[:space:]]*(?<r>.*[^[:space:]].*)$"; "i") // null
             | if . == null then null else .e |= (ascii_downcase | sub("^already-"; "already ") | sub("^docs-"; "docs ")) end) as $ek
           | ($ek != null and $ek.e != "harm" and ($x.finding | test($seen; "i"))) as $seenit
-          | ($ek != null and $ek.e != "harm" and $x.kind != null) as $always | (($d.d == "ACCEPT" or $d.d == "OUTSIDE") and $x.anchor == "inside" and $ek != null and $ek.e == "docs drift") as $own
-          | (if $ek == null then null elif $seenit or $always or $own then "harm" else $ek.e end) as $e
+          | ($ek != null and $ek.e != "harm" and $x.kind != null) as $always
+          | (if $ek == null then null elif $seenit or $always then "harm" else $ek.e end) as $e
           | (if $ek == null then null elif $seenit then $ek.r + " (its Proof says it was seen in real logs or records, so it is harm)"
-             elif $always then $ek.r + " (it is a \($x.kind) finding, a kind the project always accepts, so it is harm)" elif $own then $ek.r + " (it is on a line this card changed, so this card fixes it: harm)" else $ek.r end) as $er
+             elif $always then $ek.r + " (it is a \($x.kind) finding, a kind the project always accepts, so it is harm)" else $ek.r end) as $er
           | if ($d.d == "ACCEPT" or $x.kind != null) and ($rc.c == null or $rc.r == "") then null
             else {n: $x.n, finding: $x.finding, place: $x.place}
-              + (if $d.d == "ACCEPT" or $own then {accept: true, reason: ($er // $rc.r), cost: $rc.c} + (if $own then {own: true} else {} end)
+              + (if $d.d == "ACCEPT" then {accept: true, reason: ($er // $rc.r), cost: $rc.c}
                  elif $x.kind != null then {accept: true, reason: "always accepted: a \($x.kind) finding (the judge \(if $d.d == "OUTSIDE" then "found it outside the change" else "declined it" end): \($rc.r))", cost: $rc.c}
                  elif $d.d == "OUTSIDE" then {accept: false, outside: true, reason: ($er // $d.r)}
                  else {accept: false, outside: false, reason: $d.r} + (if $x.finding | test("^[[:space:]]*(\\[[^\\]]*\\][[:space:]]*)*LIMIT CONFLICT:") then {kind: "claim wrong"} else (($d.r | capture("^(?<k>claim wrong|cannot happen|fixed|rare case|not this change|other):"; "i") | {kind: (.k | ascii_downcase)}) // {}) end) end)
@@ -768,7 +768,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     # Each accepted finding's effect, the last ruling of a finding kept, for followups(); each self-heals one for the list, to the list.
     # A later ruling with no kind (or no longer accepted) removes the earlier one's effect: with no kind it is harm.
     { [ ! -s "$wt.effects" ] && ! jq -e 'any(.d[]; .accept and .effect and (.heals | not))' "$wt.judge.said" >/dev/null 2>&1; } \
-      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason} + (if .own and .accept then {own} else {} end)' "$wt.judge.said"; } \
+      || { { cat "$wt.effects" 2>/dev/null; jq -c '.d[] | {finding, effect: (if .accept and (.heals | not) then .effect else null end), reason}' "$wt.judge.said"; } \
         | jq -cs 'reduce .[] as $x ({}; .[$x.finding] = $x) | .[] | select(.effect)' > "$wt.effects.new" && mv -f "$wt.effects.new" "$wt.effects"; } \
       || echo "conveyor: cannot write the kinds of the findings of $1 to $wt.effects; a finding with no kind is filed as harm" >&2
     j=$(jq -c --slurpfile d "$wt.judge.said" --rawfile r "$wt.judge" '$d[0] as $s | $s.d as $d | . + {accepted: ($d | map(select(.accept and (.heals | not)) | del(.accept, .outside, .undecided))), declined: ($d | map(select((.accept or .outside) | not) | del(.accept, .outside))),
@@ -786,8 +786,8 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the
-# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, or the finding is drift on the card's own lines (judged()), and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
-# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()), save drift on the card's own lines, which becomes a MINOR line (afterreview()). Off, each becomes a line
+# Rules tab). On, the default, each is a finding as a P2 is: it makes a NO-GO (one whose findings are all P2 or P3 gets no fix round, unless the card is at the follow-up depth cap, and the review is not its last: card.sh loopstop() new-p2, after max-reviews) and, still open
+# after the last review, is filed as a follow-up of the pack's P3 priority, or of none (followups()). Off, each becomes a line
 # `MINOR: <finding>` of the review: listed on the card's review line and counted there (donewhen.sh counts()), but no finding
 # (NOTFINDING): no fix round and no follow-up, and a review left with no finding is a GO. A finding's level is the
 # first [P<n>] it names, as donewhen.sh counts() reads it. A review with no verdict is left as it is.

@@ -13,7 +13,7 @@
 #   name a contributor needs and a user never types (an environment variable CONVEYOR_*, a `.test.` file, a
 #   conveyor/lib/ path) on a user page; on the README also "host file", "pack" or "seat", words a new user does not
 #   know, and no /units section that links docs/units.md.
-# - links: a link in a page to a file or heading that is not there, and a reference in any tracked file to a README or
+# - links: a link in a page to a file or heading that is not there, and a reference in any tracked file (the release notes, docs/releases/*.md, aside) to a README or
 #   docs page heading ("conveyor/README.md, The test step", "docs/setup.md, Run") whose heading is gone.
 # Then fixtures: a paragraph with three tells, a page set missing one name, a page with each leftover and a dead
 # reference, and a front page and a docs page with each internal must each fail, naming what failed.
@@ -387,9 +387,13 @@ for p in every:
 for p in user:
     fails += internals(p, texts[p], p == "README.md")
 fails += ["no page names %s" % n for n in missing_names([texts[p] for p in user])]
-for rel in tracked:
-    if rel == "README-pages.test.sh" or rel.endswith((".gif", ".mp4", ".svg", ".png", ".lock", "package-lock.json")):
-        continue
+def ref_files(files):
+    """The files whose references to a page heading are read: not this test, nor a binary or lock file, nor the release
+    notes (docs/releases/*.md): `conveyor.sh release` writes them as the owner saved them, and no card can change them."""
+    return [rel for rel in files if rel != "README-pages.test.sh" and not rel.startswith("docs/releases/")
+            and not rel.endswith((".gif", ".mp4", ".svg", ".png", ".lock", "package-lock.json"))]
+
+for rel in ref_files(tracked):
     fails += dead_refs(src, rel)
 
 # The fixtures: each must fail, naming what failed.
@@ -423,6 +427,10 @@ if len(got) != len(want) or not all(any(w in g for g in got) for w in want):
 got = internals("docs/x.md", "Edit `conveyor/lib/x.sh`. The pack and the host file hold it. See [/units](units.md).\n", False)
 if len(got) != 1 or "conveyor/lib/x.sh" not in got[0]:
     fails.append("a docs page with a conveyor/lib/ path gave %s, not that path alone" % got)
+# Bug: release notes naming a page heading that was renamed since failed every later card, though no card can change them.
+got = ref_files(["docs/setup.md", "docs/releases/1.17.0.md", "docs/releases.md", "logo.png"])
+if got != ["docs/setup.md", "docs/releases.md"]:
+    fails.append("the files read for heading references of docs/setup.md, docs/releases/1.17.0.md, docs/releases.md and logo.png are %s, not the two pages alone" % got)
 
 for f in fails:
     print("FAIL [pages]: " + f, file=sys.stderr)

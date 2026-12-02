@@ -72,7 +72,11 @@ BAD = (
     act('onboarded', 'Build'), act('onboarded', 'build;id'), act('onboarded', '-x'), act('onboarded', *(f'r{i}' for i in range(1, 102))),
     act('approve'), act('approve', '12', 'a', 'b'), act('retry', 'x'), act('retry', '12', '13'), act('retry', 'x', '--fresh'),
     act('retry', '12', '--hold'), act('retry', 'c20261115T120000-sample-12', '--fresh'), act('unblock'), act('unblock', 'x'),
-    act('unblock', '12', '--hold'), act('close'), act('close', 'x'), act('close', '012'), act('close', '12;id'), act('close', '12', '13'),
+    act('unblock', '12', '--hold'), act('decide'), act('decide', 'c20261115T120000-sample-12'), act('decide', '12', '1'),
+    act('decide', 'c20261115T120000-sample-12', '0'), act('decide', 'c20261115T120000-sample-12', '5'), act('decide', 'c20261115T120000-sample-12', '1;id'),
+    act('decide', 'c20261115T120000-sample-12', '1', '2'), act('decide', 'c20261115T120000-sample-12', '1'), act('decide', 'c20261115T120000-sample-12', '1', '--asked', '2026-11-15T12:01:00'),
+    act('decide', 'c20261115T120000-sample-12', '1', '--asked', '2026-11-15T12:01:00Z', 'x'), act('decide', 'c20261115T120000-sample-12', '1', '--at', '2026-11-15T12:01:00Z'),
+    act('close'), act('close', 'x'), act('close', '012'), act('close', '12;id'), act('close', '12', '13'),
     act('decline', ''), act('approve', 'x', 'why'), act('build'), act('build', '12'), act('build', 'd0123456789ab;id'),
     act('build', 'd0123456789ab', 'd0123456789ab'), act('approve', '12', ''), act('approve', '12', ' padded'),
     act('decline', '12', 'two\nlines'), act('decline', '12', 'x' * 301), act('unlabel', '12'), act('unlabel', 'x', 'backlog'),
@@ -237,6 +241,13 @@ class Control(unittest.TestCase):
         self.assertEqual((self.ctl(act('retry', '13'), dh.Jar()), self.ctl(act('close', '13'), dh.Jar()), calls(), self.f('gh-calls')),
                          (401, 401, '', ''), 'retry_and_close_need_the_login')
 
+    # Bug it catches: the option buttons of a card's decision on Needs you had no command, so the owner could answer only
+    # with conveyor.sh decide on the host. An option is the card id, its number and --asked the time of the question the
+    # button shows, as `conveyor.sh decide` takes them: with that time it refuses a question the card no longer asks.
+    def test_decide(self):
+        self.runs(f'CONVEYOR_MAIN={HM} decide c20261115T120000-sample-12 2 --asked 2026-11-15T12:01:00Z',
+                  act('decide', 'c20261115T120000-sample-12', '2', '--asked', '2026-11-15T12:01:00Z'), 'decide_reaches_conveyor_decide')
+
     def test_close(self):
         # Close on a blocked card of Needs you: its issue is closed through the host's gh-write (the privacy gate), with
         # the comment, then its card shut at once with --closed (#1635), so it leaves Needs you though the loop is stopped.
@@ -306,14 +317,19 @@ class Control(unittest.TestCase):
         # The Tests page's limits and a file's mark reach `conveyor.sh test-settings`, each argument one word.
         fresh_control()
         for b in (act('test-settings', 'slow-issues', 'true'), act('test-settings', 'slow-mark', 'conveyor/tests/e2e.test.sh', 'runs the whole loop'),
-                  act('test-settings', 'history-start', '2026-11-21T00:00:00Z'), act('test-settings', 'history-start', 'clear')):
+                  act('test-settings', 'history-start', '2026-11-21T00:00:00Z'), act('test-settings', 'history-start', 'clear'),
+                  act('test-settings', 'survey', 'off'), act('test-settings', 'survey', 'weekly'), act('test-settings', 'survey', 'monthly'),
+                  act('test-settings', 'survey-hour', '0'), act('test-settings', 'survey-hour', '23')):
             self.assertEqual(self.ctl(b), 200, f'test_settings_reach_conveyor: {b}')
         self.assertEqual(calls(), '\n'.join(f'CONVEYOR_MAIN={HM} test-settings {a}' for a in (
             'slow-issues true', 'slow-mark conveyor/tests/e2e.test.sh runs the whole loop', 'history-start 2026-11-21T00:00:00Z',
-            'history-start clear')), 'test_settings_reach_conveyor')
+            'history-start clear', 'survey off', 'survey weekly', 'survey monthly', 'survey-hour 0', 'survey-hour 23')), 'test_settings_reach_conveyor')
+        # Bug: the survey's settings had no shape here, so the Board could not save them; a bad hour or period is refused.
         self.refused([act('test-settings', *a.split()) for a in (
             'history-start yesterday', 'history-start 2026-11-21', 'history-start', 'file-budget a.test.sh 30', 'budget 8',
-            'file-budget-clear a.test.sh', 'slow-mark a.test.sh', 'slow-mark-clear -x.test.sh', 'slow-issues yes', 'slow-mark-clear /etc/x')]
+            'file-budget-clear a.test.sh', 'slow-mark a.test.sh', 'slow-mark-clear -x.test.sh', 'slow-issues yes', 'slow-mark-clear /etc/x',
+            'survey', 'survey daily', 'survey true', 'survey Weekly', 'survey weekly monthly', 'survey-hour', 'survey-hour 24',
+            'survey-hour -1', 'survey-hour 05', 'survey-hour 3.5', 'survey-hour x', 'survey-hour 1 2')]
             + [act('test-settings', 'slow-mark', 'a.test.sh', 'two\nlines')], 'test_settings_take_only_their_shapes')
         # The Rules tab's standing kinds reach `conveyor.sh auto standing <kind> on|off` (#715: review-retry too).
         self.runs(f'CONVEYOR_MAIN={HM} auto standing review-followup on', act('standing', 'review-followup', 'on'), 'standing_reaches_conveyor')

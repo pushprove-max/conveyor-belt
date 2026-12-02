@@ -785,6 +785,11 @@ ask_cmd() {
     [ -z "$out" ] || printf '%s\n' "$out"
     return "$rc"
   fi
+  # `mockup <issue> <file>`: the file is on this machine, so it goes on stdin (ASK_IN) and the command reads `-`.
+  if [ "$3" = mockup ] && [ $# = 5 ] && [ "$5" != - ]; then
+    [ -f "$5" ] && [ -r "$5" ] || { echo "foreman: ask: mockup: $5 is not a file that can be read: nothing stored" >&2; return 1; }
+    ASK_IN=$5 ask "$2" "$main" mockup "$4" -; return
+  fi
   ask "$2" "$main" "${@:3}"
 }
 

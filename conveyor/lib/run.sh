@@ -348,7 +348,7 @@ unstick() { # <issue>
 # ended as any other. Bug: shut ended a card while it filed the
 # slices of a split, before splitwithdraw() could close the slices it had filed. The card's processes are stopped
 # (freeze()) before its step is read, so a card that runs writes no line between that read and its end; one left is
-# started again (unless a signal had stopped it before). A database call of the card's (state.py) is let finish: it
+# started again (unless a signal had stopped it before). A database call of the card's (pylib.state; state.py on an older engine) is let finish: it
 # starts no other, and stopped, it would hold the database's write transaction, so the reads here would wait for it
 # until they time out. Bug (issue 1385): shut read the step, the card then began filing, and shut ended it with a slice
 # filed. Prints a line for each card it ended; a card left in its land or filing step is said on stderr, as is one whose records cannot be read. Fails (1), the others ended, when endcard() could not end one: gonewt() left it open, saying so on stdout, among the lines of the cards ended.
@@ -360,7 +360,7 @@ shutopen() { # <issue | card id>
   for c in $c; do
     read -r p s how < <(stuckcard "$c" any) || continue
     k=''; [ "$how" = gone ] || k=$(freeze "$p")
-    for q in $k; do [[ $(ps -o args= -p "$q" 2>/dev/null) != *state.py* ]] || kill -CONT "$q" 2>/dev/null; done
+    for q in $k; do case $(ps -o args= -p "$q" 2>/dev/null) in *pylib.state*|*/state.py*) kill -CONT "$q" 2>/dev/null ;; esac; done
     # A card the loop blocked meanwhile has no step now: it is ended as before (endcard() reads it closed), shut's own.
     ! read -r _ t _ < <(stuckcard "$c" any) || s=$t
     n=''; read -r n q w < <(stdb ask card "$c" 2>/dev/null | jq -rs --arg c "$c" 'map(select(.card == $c)) | "\(first | .issue) \(map(select(.step == "start")) | last | .of // "none") \(last | if .step == "start" then .waitFor // "none" else "none" end)"' 2>/dev/null)
@@ -520,7 +520,7 @@ turnended() {
   fi
 }
 # The jobs a `serve` starts beside the cards once a minute, in run()'s own variables: the whole test on main, the idle
-# mutation checks and the monthly test-speed survey.
+# mutation checks and the test-speed survey.
 turnside() {
   # The whole test on main (maintest()), looked at once a minute: a job beside the cards, never counted as one, and
   # given no run lock (fd 8), so a loop that ends while it runs leaves the checkout free for the next loop.
@@ -571,14 +571,14 @@ turncount() {
     elif [ -n "$f" ]; then echo "conveyor: $([ -n "$p" ] && echo "the project's engine is now Conveyor commit $p, not this loop's $OWN" || echo "the project follows the plugin's $f and has taken no commit of it on this machine yet"); $t, and the loop $([ -n "$serve" ] && echo "restarts on the project's engine once its push is done" || echo "ends once its cards and push are done")"
     else echo "conveyor: the pack pins another Conveyor commit than this loop's $OWN; $t, and the loop $([ -n "$serve" ] && echo "restarts on the pinned commit once its push is done" || echo "ends once its cards and push are done")"; fi
   fi
-  [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"; turnsay
+  [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"; blockhold; turnsay # blockhold: the pause of the picks after cards blocked in a row (lib/blockrun.sh)
 }
 turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own variables: by turncount(), and again after a turn's picks (run()), so the cards they started count before the next turn. Written only when it changed (said).
   # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
   # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this turn from one landed before it.
   say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "$why" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
-    --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" \
-    '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort)}')
+    --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" \
+    '{pid: $p, started: $t, state: $s, reason: (if $r == "" then null else $r end), commit: (if $c == "" then null else $c end), checkout: (if $h == "" then null else $h end), building: $b, waiting: $w, reviewing: $rv, testing: $ts, running: $n, cards: ($cs | split("\n") | map(select(. != "")) | sort), blockRun: $br, blockPause: (if $bp == "" then null else $bp end)}')
   [ "$say" = "$said" ] || { printf '%s\n' "$say" > "$SAYS.new" && mv -f "$SAYS.new" "$SAYS" && said=$say; }
 }
 # What the loop says of itself (SAYS) outside a turn (turncount()): its process and the commit a card of it reads as
@@ -629,7 +629,7 @@ turnask() {
   urgent=''; [ "$cap" -le 0 ] || urgent=$(urgent) || urgent=''
   red='' redtc=''; [ "$cap" -le 0 ] || [ "$building" -lt "$cap" ] || { t=$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done); red=$(redfix "$t") || red=''; [ -n "$red" ] || redtc=$(redtests "$t") || redtc=''; } # pick.sh redtests()
   # No card is picked while a session's API-side error is fresh (session(): its session would meet the same outage), nor before the sort (healsonce()).
-  asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ]; then
+  asking=''; if { [ "$building" -lt "$cap" ] || [ -n "$urgent" ] || [ -n "$red" ] || [ -n "$redtc" ] || nowroom "${ctl:-}" "$building" "$cap" "$(for p in "${!mine[@]}"; do echo "${mine[$p]% *}"; done)"; } && { [ -z "$old" ] || [ -n "$due" ]; } && [ -z "$nopack" ] && [ -z "$nocli" ] && [ -z "$mhold" ] && [ -z "$bhold" ]; then
     # shellcheck disable=SC2034 # ISSUESWOKE (the wakes before the issues' read began) is read by turnpicks() in lib/pick.sh
     if apifresh || ! healsonce; then waits=1; else asking=1; [ "$now" != running ] || ISSUESWOKE=${nudged:-} issues=$(asked) || asking=failed; fi
     [ "$asking" != 1 ] || [ "$now" != running ] || [ -z "${ONLYNAMED:-}" ] || ! t=$(onlyparts "$ONLYNAMED") || ONLY=$t; fi; [ "$asking" = 1 ] || [ "$now" != running ] || [ -n "$nopack" ] || nowclosed "${ctl:-}" # --only's closed parts, read again as they close or move; a turn with no pick drops the closed issues of now (nowclosed(), lib/control.sh)
@@ -709,7 +709,7 @@ turnpick() {
 run() { # [max-cards] [serve]
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards=''
-  local mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
+  local blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
   local inuse hb rev tst # the machine's count of the turn (turncount()), and its cards in review and in their test step (rev, tst: turnsay()); the turn's pick status (turnpicks()), 0 too when the rule Harm batches filed a card
   # The loop's own cards in progress: pid -> "card issue"; took: those it adopted at its start -> the commit they run;
   # ranon: those it started -> the commit it ran then (RAN), which stays theirs when a commit with no engine code
@@ -792,7 +792,7 @@ run() { # [max-cards] [serve]
   elif [ "$started" = 0 ] && [ -z "$tried" ]; then
     if [ "$cap" = 0 ]; then echo "conveyor: $why; nothing recorded" >&2; exit 1
     elif [ -n "$nocli" ]; then echo "conveyor: $nocli; nothing recorded" >&2; exit 1
-    elif [ -n "$mhold" ]; then echo "conveyor: the machine hold stands; nothing recorded" >&2; exit 1
+    elif [ -n "$mhold" ]; then echo "conveyor: the machine hold stands; nothing recorded" >&2; exit 1; elif [ -n "$bhold" ]; then echo "conveyor: picks paused: $bhold; nothing recorded" >&2; exit 1
     elif [ "$now" = running ]; then echo "conveyor: no issue qualifies; nothing recorded"
     else echo "conveyor: the loop is $now$([[ $now == "paused: free disk"* ]] || echo ' (the control record)'); nothing recorded"; fi
   fi

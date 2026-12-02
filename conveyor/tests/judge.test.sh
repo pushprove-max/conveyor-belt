@@ -301,17 +301,20 @@ t_judgemarks() {
 }
 
 # Bug: a finding is marked inside the diff by its first file:line alone, so one whose second citation is a changed line
-# (the caller the change breaks, cited after the line it reads from) is marked outside and the judge declines it. It
-# calls judgemarks() alone: no card runs. Bug too: a LIMIT CONFLICT line took its anchor from the listed decline it quotes
-# (an unchanged b.txt:1), not from its own changed a.txt:3, so judged() did not take its docs drift as the card's own.
+# (the caller the change breaks, cited after the line it reads from) is marked outside and the judge declines it; a
+# LIMIT CONFLICT finding is marked inside by a changed line only the decline it quotes cites. It calls judgemarks()
+# alone: no card runs.
 t_judgemarksany() {
   local w=$T/$CASE/w m; mkdir -p "$w" && git -C "$w" init -q || fail "the worktree could not be made"
   printf '1\n2\n3\n' > "$w/a.txt"; printf 'x\n' > "$w/b.txt"; git -C "$w" add . && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm base || fail "the base commit failed"
   printf '1\n2\nchanged\n' > "$w/a.txt"; git -C "$w" add a.txt
-  printf '%s\n' '[P1] b.txt:1 reads a.txt:3 that the change broke' '[P1] b.txt:1 and a.txt:1 two unchanged lines' '[P1] b.txt:1 alone' '[P1] no place' '[P2] LIMIT CONFLICT: - rare case (the finding: [P2] b.txt:1 slow | x. Proof: At b.txt:1: `x`) | empty queue -> wrong count. Proof: At a.txt:3: `changed`' > "$w.review"
+  printf '%s\n' '[P1] b.txt:1 reads a.txt:3 that the change broke' '[P1] b.txt:1 and a.txt:1 two unchanged lines' '[P1] b.txt:1 alone' '[P1] no place' '[P2] LIMIT CONFLICT: - rare case (the finding: [P2] b.txt:1 slow | x. Proof: At b.txt:1: `x`) | empty queue -> wrong count. Proof: At a.txt:3: `changed`' \
+    '[P2] LIMIT CONFLICT: - rare case (the finding: [P2] a.txt:3 slow | x. Proof: At a.txt:3: `changed`) | empty queue -> wrong count. Proof: At b.txt:1: `x`' > "$w.review"
   # shellcheck disable=SC2034 # STE and TRYFOLD (lib/session.sh's) are read by the sourced lib/review.sh
   m=$(eval "$(grep -E '^(ROLLOUT|NOTFINDING|RX)=' "$SRC/lib/prompts.sh")"; STE='' TRYFOLD=''; . "$SRC/lib/review.sh"; . "$SRC/lib/donewhen.sh"; judgemarks "$w" '[]')
-  [ "$(jq -c 'map([.place, .anchor])' <<<"$m")" = '[["inside","outside"],["outside","outside"],["outside","outside"],["none","none"],["inside","inside"]]' ] || fail "a finding whose second citation is a changed line was not marked inside, or a LIMIT CONFLICT took its anchor from the decline it quotes, for the review: $(cat "$w.review"): $m"
+  [ "$(jq -c 'map(.place)' <<<"$m")" = '["inside","outside","outside","none","inside","outside"]' ] || fail "a finding whose second citation is a changed line was not marked inside, or a LIMIT CONFLICT one was placed by the decline it quotes, for the review: $(cat "$w.review"): $m"
+  # The last finding: a LIMIT CONFLICT line is read after the decline it quotes (LIMITCUT), so a quoted citation of a
+  # changed line (a.txt:3) does not mark it inside when its own proof cites only an unchanged line (b.txt:1).
 }
 
 # Bug: a finding that came back carries its id mark ([E2], REREVIEW) beside its kind mark, and the judge no longer
@@ -466,17 +469,17 @@ t_judgenumbered() {
     || fail "a finding named again on a numbered line was not accepted: $(jr 7) $(jf 7 '.judge | tojson')"
 }
 
-# Bug: a finding with one line that parses and another that does not is decided by the line that parses, so a decline
-# stands that the judge's other line for the same finding left unclear. Here F1 has a decline and a line that is no
-# decision: it is accepted; F2's one line is read.
+# Bug (#2188): a line that starts with a finding's number but is no decision (here `F1 MAYBE:`, a word that is not a
+# decision) cancelled the finding's one decision line, so the judge's decline was dropped and the finding accepted.
+# Here F1 has a decline and such a line: the decline is used; F2's one line is read. No finding is left: a GO.
 t_judgemixed() {
   judging "[$(issue 7 2026-01-01)]"
   printf '%s\n' '[P1] a.txt:2 wrong word' '[P2] a.txt:1 a nit' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
   printf '%s\n' 'F1 DECLINE: no' 'F1 MAYBE: not sure' 'F2 DECLINE: a matter of taste' > "$STUB/judge.1"
   judgeone 7 "$STUB/review"
-  [ "$(jf 7 '.judge | [.accepted[].n, "|", .declined[].n] | join(" ")')" = "1 | 2" ] && jr 7 | grep -qxF '[P1] a.txt:2 wrong word' \
-    && [ "$(jf 7 .verdict)" = NO-GO ] \
-    || fail "a finding with a readable and an unreadable line was not accepted: $(jr 7) $(jf 7 '.judge | tojson')"
+  [ "$(jf 7 '.judge | [.accepted[].n, "|", .declined[].n] | join(" ")')" = "| 1 2" ] && jr 7 | grep -qxF 'DECLINED: [P1] a.txt:2 wrong word (judge: no)' \
+    && [ "$(jf 7 .verdict)" = GO ] \
+    || fail "a line that is no decision cancelled F1's one decline: $(jr 7) $(jf 7 '.judge | tojson')"
 }
 
 # Bug: an answer with no readable decision line is taken for a decision (here an ACCEPT with no cost to every card, and

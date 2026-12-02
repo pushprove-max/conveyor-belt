@@ -22,7 +22,7 @@
 # tacauses()), waits (judge: the waits its WAIT lines name, tawaits()), direct (judge: the proxy parts its DIRECT lines name, with the cases the file does not define in dropped, tadirectin()), pid (the process to stop while it runs) and reason (failed: why)}; <id>.txt, the
 # session's text, written as the session writes it; <id>.events and <id>.err, the CLI's output and its errors. All of
 # it stays after the session ends. `conveyor.sh testaction stop <id>` ends that one session and no other, or takes a
-# queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()).
+# queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()); `testaction suite-plan [--target <min>]`, a session about the whole suite: lib/suiteplan.sh (suiteplan()).
 # `conveyor.sh testaction run <test file>` is no session: it runs the file alone, now, on a test slot (tafile()).
 TESTACTS=${STATE%/*}/testactions
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
@@ -119,16 +119,22 @@ ghunfiled() {
     *) echo "conveyor: $1 could not be filed: $3" >&2 ;;
   esac
 }
+# Whether an issue filed by hand (testissue(); spfile(), lib/suiteplan.sh) starts held, in the caller's fm and why from <control record> ("" unread): fm=1 and a why for a Foreman session; a why alone while new issues start held or the record cannot be read. With rules.testissues false only fm holds its card.
+taheld() { local s=''; fm='' why=''; read -r s _ 2>/dev/null < "$ST/foreman/session" # <control record json>
+  if [ "${CONVEYOR_FOREMAN:-}" = 1 ] || { [ -n "$s" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$s" ]; }; then why='it was filed for a Foreman session' fm=1
+  else case $(jq -r '.start // empty' <<<"$1" 2>/dev/null) in queue) ;; held) why='new issues start held' ;; *) why='the control record cannot be read' ;; esac; fi; }
+# Holds issue <n>, made with the built label as taheld() gave a why (testissue(), cardnew(); spfile()), then takes the label off; says which on stderr.
+tahold() { # <issue number> <why>
+  if ! locked control hold "$1" > /dev/null 2>&1; then echo "conveyor: #$1 is filed, but could not be held ($2): hold it (conveyor.sh control hold $1) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
+  elif gh_write issue edit "$1" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$1 is held, as $2: release it (conveyor.sh control release $1) once the owner says yes" >&2
+  else echo "conveyor: #$1 is held, as $2, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $1), as the belt skips an issue with it" >&2; fi; }
 testissue() { # <test file> <title> <body>
-  local out n s='' why='' c fm='' rc a
+  local out n why='' c fm='' rc a
   [ $# = 3 ] && [[ -n ${2//[[:space:]]/} && $2 != *$'\n'* && -n ${3//[[:space:]]/} ]] || { echo "usage: conveyor.sh testissue <test file> <title> <body>" >&2; return 2; }
   [[ -n $1 && $1 != /* && /$1/ != */../* && /$1/ != */./* && $1 != *$'\n'* ]] && [ "$(git -C "$MAIN" cat-file -t "refs/heads/$BRANCH:$1" 2>/dev/null)" = blob ] \
     || { echo "conveyor: $1 is not a file of $BRANCH; nothing filed" >&2; return 2; }
   mkdir -p "$TESTACTS" || { echo "conveyor: the test actions' folder could not be made; nothing filed" >&2; return 1; }
-  read -r s _ 2>/dev/null < "$ST/foreman/session"
-  c=$(ctl 2>/dev/null) || c=''; a=$(filearea "" "$1") || a='' # the area label of its test file (lib/areas.sh)
-  if [ "${CONVEYOR_FOREMAN:-}" = 1 ] || { [ -n "$s" ] && [ "${CLAUDE_CODE_SESSION_ID:-}" = "$s" ]; }; then why='it was filed for a Foreman session' fm=1
-  else case $(jq -r '.start // empty' <<<"$c" 2>/dev/null) in queue) ;; held) why='new issues start held' ;; *) why='the control record cannot be read' ;; esac; fi
+  c=$(ctl 2>/dev/null) || c=''; taheld "$c"; a=$(filearea "" "$1") || a='' # the area label of its test file (lib/areas.sh)
   if [ "$(jq -r '.rules.testissues' <<<"$c" 2>/dev/null)" = false ]; then testcard "$@" "${fm:+held}"; return; fi
   # An issue to be held is made with the built label, which the pick skips, until the hold is in the control record.
   out=$(gh_write issue create --title "${2:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} ${why:+--label "$BUILT"} --body "$3" 2>&1); rc=$?; n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
@@ -136,11 +142,7 @@ testissue() { # <test file> <title> <body>
   grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1 # at once, as cardnew() prints it
   jq -cn --arg t "$(clock)" --arg f "$1" --argjson n "$n" '{time: $t, event: "filed", file: $f, issue: $n}' >> "$TAFILED" \
     || echo "conveyor: #$n is filed, but its record could not be written: the row of $1 does not show it" >&2
-  if [ -n "$why" ]; then
-    if ! locked control hold "$n" > /dev/null 2>&1; then echo "conveyor: #$n is filed, but could not be held ($why): hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
-    elif gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, as $why: release it (conveyor.sh control release $n) once the owner says yes" >&2
-    else echo "conveyor: #$n is held, as $why, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $n), as the belt skips an issue with it" >&2; fi
-  fi
+  [ -z "$why" ] || tahold "$n" "$why"
 }
 # A card with no GitHub issue (testissue() with rules.testissues false, #1330; a Foreman order, a review follow-up, a release
 # fix card or a split part with its rule false: cardnew(), followups(), splitcards()), a card of issue 0 as a main-red fix
@@ -220,9 +222,7 @@ cardnew() { # [--release <version>] <title> <body>
   out=$(gh_write issue create --title "${1:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?; u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
   [ -n "$n" ] || { ghunfiled "the issue" "$rc" "$out"; return 1; }
   echo "$u" # at once: an ask stopped at its limit while the hold waits still has the link (askfiling(), foreman/lib.sh)
-  if ! locked control hold "$n" > /dev/null 2>&1; then echo "conveyor: #$n is filed, but could not be held: hold it (conveyor.sh control hold $n) unless the owner has said yes to it, and take the $BUILT label off it, which the belt skips" >&2
-  elif gh_write issue edit "$n" --remove-label "$BUILT" > /dev/null 2>&1; then echo "conveyor: #$n is held, as it was filed for a Foreman session: release it (conveyor.sh control release $n) once the owner says yes" >&2
-  else echo "conveyor: #$n is held, as it was filed for a Foreman session, but the $BUILT label could not be taken off it: take it off before you release it (conveyor.sh control release $n), as the belt skips an issue with it" >&2; fi
+  tahold "$n" 'it was filed for a Foreman session'
 }
 # Takes the entry of <card id> out of the record while no card has picked it (a follow-up withdrawn: unfile()). A picked
 # one stays: its card is on the belt. One writer at a time, as tcadd() is.
@@ -371,9 +371,8 @@ taput() { printf '%s\n' "$2" > "$1.new" && mv -f "$1.new" "$1" || { rm -f "$1.ne
 # A Tests action's run (TALIMIT, its record, which tarunfile() alone writes while it runs) given the limit its run has
 # once testonce() scaled it, so the Board's Running line gives that limit, not the one asked. A record it cannot read is left.
 talimit() { local r; r=$(jq -ce --argjson l "$1" 'objects | .limit = $l' "$TALIMIT" 2>/dev/null) && taput "$TALIMIT" "$r"; } # <seconds>
-testaction() { # <judge | explain | run> <test file> | debug <test file> <case> <debugger>... | stop <id>
-  # An explain's --time: the time zone and Time setting of the Board that asked, which its facts' times are given in
-  # (tawhen()); with none, this machine's zone and a 12-hour clock.
+testaction() { # <judge | explain | run> <test file> | debug <test file> <case> <debugger>... | suite-plan [--target <min>] | stop <id>
+  # An explain's --time: the time zone and Time setting of the Board that asked, which its facts' times are given in (tawhen()); with none, this machine's zone and a 12-hour clock.
   local zone="" hours=12-hour
   if [ "${1:-}:${2:-}:$#" = explain:--time:5 ]; then
     p_zone "$3" || { echo "conveyor: \"$3\" is not a time zone; no session started" >&2; return 2; }
@@ -384,10 +383,10 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
     stop:2) tastop "$2"; return ;;
     run:2) tafile "$2"; return ;;
     debug:*) shift; tadebug "$@"; return ;;
-    judge:2 | explain:2) ;;
-    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction stop <id>" >&2; return 2 ;;
+    judge:2 | explain:2 | suite-plan:*) ;;
+    *) echo "usage: conveyor.sh testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction debug <test file> <case> <cli>:<model>:<effort>... | testaction suite-plan [--target <min>] | testaction stop <id>" >&2; return 2 ;;
   esac
-  local how=$1 f=$2 c s cli model effort id out sha
+  local how=$1 f=${2:-} c s cli model effort id out sha
   c=$(ctl) || return 1
   s=$(jq -ce '.tests | objects' <<<"$c") \
     || { echo "conveyor: no Tests seat is set (conveyor.sh control tests <cli> <model> [effort], or the Board's Rules tab); no session started" >&2; return 2; }
@@ -395,6 +394,7 @@ testaction() { # <judge | explain | run> <test file> | debug <test file> <case> 
   [ "$effort" != null ] || { effort=medium; [ "$cli" != antigravity ] || effort=''; } # agy with none: its default for the model (agyexec())
   out=$(seatready "Tests seat" "$(jq -c '{model, agent: .cli}' <<<"$s")") || { echo "conveyor: $out; no session started" >&2; return 2; }
   [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
+  [ "$how" != suite-plan ] || { shift; suiteplan "$cli" "$model" "$effort" "$@"; return; } # lib/suiteplan.sh, on the seat read here
   # A path of the repo as main has it now (sha, the commit the session reads, even when it is queued): no absolute
   # path, no . or .. part, a file.
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
@@ -449,16 +449,16 @@ tastart() { # <id>
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
   else
-    facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }
+    if [ "$how" = suite-plan ]; then facts=''; spfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spfacts(), lib/suiteplan.sh: its r and p
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
     # its zone: TZ, read by jq's strflocaltime).
     shown=$facts
-    [ "$how" = judge ] || shown=$([ -z "$zone" ] || export TZ=$zone; jq -c "$(tawhen "$hours")"' walk(if type == "object" and has("time") then .time |= when else . end)' <<<"$facts") \
+    [ "$how" != explain ] || shown=$([ -z "$zone" ] || export TZ=$zone; jq -c "$(tawhen "$hours")"' walk(if type == "object" and has("time") then .time |= when else . end)' <<<"$facts") \
       || { tafail "$1" "the records of $t could not be read"; return; }
     out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
-    if [ "$how" = judge ]; then p=$TAJUDGE; else p=$TAEXPLAIN; fi
-    p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
+    if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
+    [ "$how" = suite-plan ] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)
       + ".\n\nIts recorded times, from the test lines of the card records, the whole-suite runs and the test-speed survey, oldest first (times: its CPU seconds in a card run; clocks: its seconds on the clock in that run; timed: its seconds and CPU seconds in a run of a card that changed it; carried: true, that card step kept it as passed and did not run it, its times are those of an earlier step of that card; whole: true, a whole-suite run, with its CPU seconds (cpu), seconds on the clock (sec) and result; survey: true, the time the test-speed survey saved for it, with its cpu and sec and no result):\n"
       + (if .runs == [] then "none recorded" else .runs | map(tojson) | join("\n") end)
@@ -467,7 +467,7 @@ tastart() { # <id>
       + "\n\nIts recent failures, newest first (the test steps that failed in it; verdict card: the change of that card made it fail; main: it failed on main too; flaky: it failed and then passed when run again; none on record: a step from before verdicts were kept), each with its failing cases and the end of the output of its test step:\n"
       + (if .failures == [] then "none" else .failures | map("- \(.time), card \(.card) (#\(.issue)), verdict \(.verdict // "none on record"), failing cases: \(if .cases == [] then "none named" else .cases | join(", ") end)"
           + (if .tail then "\n  The end of its output:\n" + (.tail | split("\n") | map("    " + .) | join("\n")) else "" end)) | join("\n") end)' <<<"$shown")"
-    [ "$how" = judge ] || p+=$'\n\n'"$([ -z "$zone" ] || export TZ=$zone; tachanges "$t" "$facts" "$wt" "$hours")"
+    [ "$how" != explain ] || p+=$'\n\n'"$([ -z "$zone" ] || export TZ=$zone; tachanges "$t" "$facts" "$wt" "$hours")"
     # The session's runner holds no descriptor of this process's (nor the queue's lock): the Board's ssh ends with this
     # process, not with it.
     ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; tarun "$r" "$wt" "$p" ) >> "$f.err" 2>&1 < /dev/null 8>&- {TALOCK}>&- &
@@ -656,7 +656,7 @@ tarun() { # <the record> <worktree> <prompt>
   elif [ $rc = 124 ] || { [ $rc = 137 ] && [ $((EPOCHSECONDS - t0)) -ge "$lim" ]; }; then state="timed out"
   elif [ $rc = 0 ]; then state=done
   else state=failed; why=$(jq -cn --arg r "exit $rc: $(tail -n 5 "$f.err" 2>/dev/null)" '$r[0:600]'); fi
-  if [ "$how" = judge ]; then
+  if [ "$how" = suite-plan ]; then hv=$(spparse "$f.txt" "$r") || hv='{"toggles": [], "cards": [], "skipped": []}'; elif [ "$how" = judge ]; then # spparse(): lib/suiteplan.sh
     hv=$(tajudged "$f.txt" "$wt" "$(jq -r .file <<<"$r")") || hv='{"verdict": "no verdict"}'
   elif [ "$how" = debug ] && ! k=$(tadebugkeep "$wt" "$f" "$(jq -r .commit <<<"$r")"); then state=failed why=${k:-null} keep=1; fi # its fix in the worktree alone
   taput "$f.json" "$(jq -c --arg t "$(clock)" --arg s "$state" --argjson v "$v" --argjson w "$why" --slurpfile hv <(printf '%s' "$hv") '$hv[0] as $hv | . + {end: $t, state: $s, verdict: $v} + $hv + (if $w == null then {} else {reason: $w} end) | del(.pid)' <<<"$r")"

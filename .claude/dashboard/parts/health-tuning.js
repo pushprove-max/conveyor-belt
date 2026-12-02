@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Health panel's tabs (panels/health.js, which asks for it by name: DASH_APP.use): Status, the panel's checks, and
+// Machine tuning, the settings of a machine that slow down tools, hooks and tests (GET tuning[?target=local]:
+// dashboard.sh --tuning, {target, localAvailable, host, os, summary, scannedMs, command, items, fine}, conveyor/lib/tuning.sh
+// gives each item's fields; command is the scan as the server ran it). The reading is made only when the owner opens
+// the tab or clicks Check again, never with the live feed. The tab open, each target's reading and the items the owner
+// checked are kept here, through the panel's redraws. An item is checked by default only when its defaultChecked is
+// true (Ready to fix); a trade-off item (Opt-in) only when the owner checks it. Copy agent prompt puts on the clipboard
+// a prompt for a coding agent: the checked items, the safety rules, the unchecked items as "do not apply", and a
+// reading before and after by the same command.
+(() => {
+  'use strict';
+  const TABS = [['status', 'Status'], ['tuning', 'Machine tuning']];
+  const TARGETS = [['host', 'Build machine'], ['local', 'This machine']];
+  const BADGE_KIND = { 'needs sudo': 'warn', reboot: 'warn', security: 'warn', battery: 'quiet' };
+  const S = { tab: 'status', target: 'host', preview: false, fine: false };
+  const blank = () => ({ busy: false, data: null, error: null, sel: new Map() });
+  const R = { host: blank(), local: blank() };
+  const text = (x) => (typeof x === 'string' ? x.trim() : '');
+  // The owner's check is kept for the change itself, not only its id: a new reading of an id whose steps or risk changed
+  // (a services item that now names one more service) is a change the owner has not checked.
+  const key = (it) => JSON.stringify([it.id, text(it.promptStep), text(it.risk)]);
+  // An item is checked as the owner set it, else by its defaultChecked.
+  const on = (r, it) => (r.sel.has(key(it)) ? r.sel.get(key(it)) : it.defaultChecked === true);
+  // The reading as the view draws it, or null for a reply of another shape: the prompt needs its command. An item needs
+  // an id and a title; the first item of an id is kept, as the checks are kept by id.
+  function reading(x) {
+    if (!x || typeof x !== 'object' || !text(x.command) || !Array.isArray(x.items) || !Array.isArray(x.fine)) return null;
+    const seen = new Set();
+    const items = x.items.filter((it) => {
+      if (!it || typeof it !== 'object' || !text(it.id) || !text(it.title) || seen.has(it.id)) return false;
+      seen.add(it.id);
+      return true;
+    }).map((it) => ({ ...it, badges: Array.isArray(it.badges) ? it.badges.filter((b) => typeof b === 'string' && b) : [] }));
+    return { ...x, items, fine: x.fine.filter((f) => f && typeof f === 'object' && text(f.title)) };
+  }
+  // Keeps only the owner's checks of the items in reading d: a check the Board dropped for a changed item stays dropped
+  // when a later reading has the old steps again.
+  const prune = (r, d) => {
+    const now = new Set(d.items.map(key));
+    Array.from(r.sel.keys()).forEach((k) => { if (!now.has(k)) r.sel.delete(k); });
+  };
+  // Reads target's tuning; the caller draws the panel again.
+  function read(target, ctx) {
+    const r = R[target];
+    if (r.busy) return;
+    r.busy = true; r.error = null;
+    window.fetch(target === 'local' ? 'tuning?target=local' : 'tuning')
+      .then((x) => (x.ok ? x.json() : x.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${x.status}`)))))
+      .then((x) => { r.data = reading(x); r.error = r.data ? null : 'the reply is not a machine tuning reading'; if (r.data) prune(r, r.data); },
+        (e) => { r.error = e && e.message ? e.message : 'no answer'; r.data = null; })
+      .then(() => { r.busy = false; ctx.redraw(); });
+  }
+  // Opens the target's reading when it has none yet.
+  const want = (target, ctx) => { const r = R[target]; if (!r.data && !r.error) read(target, ctx); };
+  // A bar of tabs as the Metrics panel's (.metrics-tabs): pick(id) is called on a click, or an arrow key, Home or End.
+  function bar(ctx, label, list, now, pick) {
+    const box = ctx.h('div', 'metrics-tabs');
+    box.setAttribute('role', 'tablist');
+    box.setAttribute('aria-label', label);
+    list.forEach(([id, said], i) => {
+      const b = ctx.h('button', 'metrics-tab', said);
+      b.type = 'button';
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', String(id === now));
+      b.tabIndex = id === now ? 0 : -1;
+      b.dataset.tab = id;
+      const go = (to, e) => {
+        const tabs = e.currentTarget.closest('.metrics-tabs');
+        pick(to);
+        const again = tabs && Array.from(tabs.querySelectorAll('.metrics-tab')).find((x) => x.dataset.tab === to);
+        if (again) again.focus();
+      };
+      b.addEventListener('click', (e) => go(id, e));
+      b.addEventListener('keydown', (e) => {
+        const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        go(list[(to + list.length) % list.length][0], e);
+      });
+      box.append(b);
+    });
+    return box;
+  }
+  const keyed = (n, key) => { n.dataset.key = key; return n; };
+  // The panel's parts under its tab bar: status (the Status tab's parts), or the Machine tuning view.
+  function tabbed(ctx, status) {
+    const tabs = bar(ctx, 'Health', TABS, S.tab, (id) => { S.tab = id; if (id === 'tuning') want(S.target, ctx); ctx.redraw(); });
+    return [keyed(tabs, 'tabs'), ...(S.tab === 'tuning' ? [keyed(view(ctx), 'tuning')] : status)];
+  }
+  const button = (ctx, said, fn, off = false) => {
+    const b = ctx.h('button', 'btn btn-quiet', said);
+    b.type = 'button'; b.disabled = off;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  // A text of the reading drawn as a review finding's text is (ctx.text.fill): code in backticks is a code span.
+  const said = (ctx, el, s) => ctx.text.fill(el, s, null, new Set(), 'finding');
+  // One item: its checkbox and title, its badges, then Found, Benefit and Risk.
+  function row(ctx, r, it) {
+    const h = ctx.h, li = keyed(h('li', 'tuning-item'), `tuning:${it.id}`), head = h('div', 'finding-head'), label = h('label', 'tuning-title');
+    const box = h('input');
+    box.type = 'checkbox'; box.checked = on(r, it); box.dataset.id = it.id;
+    box.addEventListener('change', (e) => { r.sel.set(key(it), e.currentTarget.checked); ctx.redraw(); });
+    label.append(box, said(ctx, h('span'), text(it.title)));
+    head.append(label, ...it.badges.map((b) => ctx.chip(b, BADGE_KIND[b] || 'quiet')));
+    const dl = h('dl', 'tuning-said');
+    [['Found', it.found], ['Benefit', it.benefit], ['Risk', it.risk]].forEach(([k, v]) => {
+      if (text(v)) dl.append(h('dt', null, k), said(ctx, h('dd', k === 'Risk' && it.riskHigh === true ? 'tuning-risk-high' : null), text(v)));
+    });
+    li.append(head, dl);
+    return li;
+  }
+  function group(ctx, r, title, note, list) {
+    if (!list.length) return [];
+    const ul = keyed(ctx.h('ul', 'tuning-list'), `list:${title}`);
+    ul.append(...list.map((it) => row(ctx, r, it)));
+    return [ctx.h('h3', 'group-title', title), ...(note ? [ctx.h('p', 'row-meta', note)] : []), ul];
+  }
+  // The agent's prompt: the checked items, the safety rules, the unchecked items as "do not apply", and the readings
+  // before and after.
+  function prompt(r) {
+    const d = r.data, picked = d.items.filter((it) => on(r, it)), skipped = d.items.filter((it) => !on(r, it));
+    const where = S.target === 'local' ? 'this machine' : `the build machine${text(d.host) ? ` (${text(d.host)})` : ''}`;
+    const L = [`Tune ${where}${text(d.os) ? `, OS ${text(d.os)}` : ''}, so that tools, hooks and tests run faster. Machine tuning found the settings below.`,
+      '',
+      'Safety rules:',
+      '- Make only the changes under "Apply". Do not make a change under "Do not apply".',
+      '- Before you change a file, make a backup copy of it beside it, and tell the user its path.',
+      '- Write each changed file atomically: write a temporary file in the same folder, then move it over the old file.',
+      '- Never restart or stop conveyor-machine.service while Conveyor runs cards. If a change needs a restart, ask the user when to do it.',
+      '- Ask the user before each command that needs sudo, and before a reboot.',
+      '- If a step fails, or the machine is not as the item says, stop and tell the user.',
+      '',
+      `Before you change anything: run \`${text(d.command)}\` on ${where} and keep its output as the reading before.`,
+      '',
+      'Apply:'];
+    picked.forEach((it, i) => {
+      L.push(`${i + 1}. ${text(it.title)} (${it.id})`);
+      [['Found', it.found], ['Measured', it.metric], ['Benefit', it.benefit], ['Risk', it.risk], ['Steps', it.promptStep]].forEach(([k, v]) => { if (text(v)) L.push(`   ${k}: ${text(v)}`); });
+      if (it.badges.length) L.push(`   Badges: ${it.badges.join(', ')}`);
+    });
+    L.push('', 'Do not apply (the user did not pick these):');
+    if (skipped.length) skipped.forEach((it) => L.push(`- ${text(it.title)} (${it.id})`));
+    else L.push('- None.');
+    L.push('', `After the changes: run \`${text(d.command)}\` again. Compare it with the reading before. For each item you applied, tell the user if it is fixed, not fixed, or waits for a reboot, with its measured value before and after.`);
+    return L.join('\n');
+  }
+  // The Machine tuning view of the target picked.
+  function view(ctx) {
+    const h = ctx.h, r = R[S.target], box = h('div', 'tuning');
+    const head = h('div', 'tuning-head');
+    head.append(ctx.chip('Mechanical · $0', 'quiet'));
+    // The switcher shows when a reading says the host file names a build machine, and when the build machine gave no
+    // reading: this machine's read runs apart from it. A reading of this machine that says no build machine hides it.
+    const two = [R.host, R.local].filter((x) => x.data).map((x) => x.data.localAvailable === true);
+    if (two.includes(true) || (R.host.error && !two.includes(false))) {
+      head.append(keyed(bar(ctx, 'Machine', TARGETS, S.target, (id) => { S.target = id; want(id, ctx); ctx.redraw(); }), 'targets'));
+    }
+    head.append(button(ctx, 'Check again', () => { read(S.target, ctx); ctx.redraw(); }, r.busy));
+    box.append(head);
+    const where = S.target === 'local' ? 'this machine' : 'the build machine';
+    if (r.busy) { box.append(h('p', 'work-state', `Reading the settings of ${where}…`)); return box; }
+    if (r.error) { box.append(h('p', 'work-state', `The Board could not read the machine tuning: ${r.error}`)); return box; }
+    if (!r.data) return box;
+    const d = r.data;
+    if (text(d.summary)) box.append(said(ctx, h('p', 'row-meta'), text(d.summary)));
+    if (d.items.length) {
+      const acts = h('div', 'tuning-acts');
+      acts.append(button(ctx, 'Safe defaults', () => { r.sel.clear(); ctx.redraw(); }),
+        button(ctx, 'Select all', () => { d.items.forEach((it) => r.sel.set(key(it), true)); ctx.redraw(); }),
+        button(ctx, 'Clear', () => { d.items.forEach((it) => r.sel.set(key(it), false)); ctx.redraw(); }));
+      box.append(acts);
+    }
+    box.append(...group(ctx, r, 'Ready to fix', null, d.items.filter((it) => it.defaultChecked === true)),
+      ...group(ctx, r, 'Opt-in', 'Each of these has a trade-off. Check one only when you accept its risk.', d.items.filter((it) => it.defaultChecked !== true)));
+    if (d.fine.length) {
+      const fold = h('details', 'checks-fine'), ul = h('ul', 'tuning-fine');
+      fold.open = S.fine;
+      fold.addEventListener('toggle', (e) => { S.fine = e.currentTarget.open; });
+      ul.append(...d.fine.map((f) => h('li', null, `${text(f.title)}${text(f.metric) ? `: ${text(f.metric)}` : ''}`)));
+      fold.append(h('summary', null, `${d.fine.length} ${d.fine.length === 1 ? 'check' : 'checks'} fine`), ul);
+      box.append(keyed(fold, 'tuning-fine'));
+    }
+    if (!d.items.length) return box;
+    const n = d.items.filter((it) => on(r, it)).length;
+    // The prompt as rows with its Copy (textRows): the Copy stays in view, the rows go in the Preview prompt fold.
+    const rows = ctx.textRows(prompt(r), 'tuning-prompt', `Copy agent prompt (${n} selected)`), lines = rows.querySelector('.text-rows');
+    rows.querySelector('.output-copy').disabled = n === 0;
+    const pre = h('details', 'tuning-preview');
+    pre.open = S.preview;
+    pre.addEventListener('toggle', (e) => { S.preview = e.currentTarget.open; });
+    pre.append(h('summary', null, 'Preview prompt'), lines);
+    box.append(rows, keyed(pre, 'tuning-preview'));
+    return box;
+  }
+  window.DASH_APP.part('health-tuning', () => ({ tabbed }));
+})();

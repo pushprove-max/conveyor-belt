@@ -87,10 +87,10 @@ test('Test settings: its own panel holds Test actions, Test limits and Auto-file
   assert.ok(tp(w).compareDocumentPosition(sp(w)) & w.Node.DOCUMENT_POSITION_FOLLOWING, 'after the Tests panel');
   assert.ok(!tp(w).contains(sp(w)) && !sp(w).contains(tp(w)), 'apart from it');
   const parts = Array.from(sp(w).querySelectorAll('.tests-set-part'));
-  assert.deepEqual(parts.map((p) => p.querySelector('.tests-set-head').textContent), ['Test actions', 'Test limits', 'Test history', 'Auto-file']);
+  assert.deepEqual(parts.map((p) => p.querySelector('.tests-set-head').textContent), ['Test actions', 'Test limits', 'Test history', 'Test-speed survey', 'Auto-file']);
   // Each section says once where its rows save; no row says it again.
   assert.deepEqual(parts.map((p) => Array.from(p.querySelectorAll('.tests-where'), (x) => x.textContent)),
-    [['Saves to: Control record: this project'], ['Saves to: Pack file: this project'], ['Saves to: Control record: this project'], ['Saves to: Pack file: this project']]);
+    [['Saves to: Control record: this project'], ['Saves to: Pack file: this project'], ['Saves to: Control record: this project'], ['Saves to: Pack file: this project'], ['Saves to: Pack file: this project']]);
   assert.equal(sp(w).querySelectorAll('.rules-row .tests-where').length, 0, 'no row says where it saves');
   assert.match(sp(w).querySelector('[data-limit="purpose"]').textContent, /conveyor\/tests\/e2e\.test\.sh: runs the whole loop/);
   // The Tests panel keeps none of them, nor their controls.
@@ -181,4 +181,60 @@ test('Tests: "Test history starts at" shows the start in force, and a change pos
   act(hs(), 'history-start-save').click();
   await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'test-settings', args: ['history-start', 'clear'], repo: 'sample' }], 'empty counts every run again');
+});
+
+// The test-speed survey is off by default: with no place on the Board to turn it on or see when it runs, a project
+// files no survey unless its owner edits the pack by hand. Bugs it catches: the section or one of its choices is
+// missing, the hour is not 00 to 23, the setting in force is not shown, or the line does not say it is off, or does
+// not give the last survey filed and the next due date once it is on. The section is found by its id, tests-survey,
+// inside the Test settings panel: a section with no such id fails each case here.
+const survey = (w) => { const el = w.document.getElementById('tests-survey'); assert.ok(el && sp(w).contains(el), 'the section #tests-survey is in Test settings'); return el; };
+const stateSaid = (w) => survey(w).querySelector('[data-limit="survey-state"] .board-value').textContent;
+const opts = (w, a) => Array.from(act(survey(w), a).options, (o) => [o.value, o.textContent]);
+test('Test settings: the Test-speed survey section shows Off, Weekly and Monthly, the hour 00 to 23, and the last and next survey', () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, full());
+  assert.equal(survey(w).querySelector('.tests-set-head').textContent, 'Test-speed survey');
+  assert.equal(survey(w).querySelector(':scope > .tests-where').textContent, 'Saves to: Pack file: this project');
+  assert.deepEqual(opts(w, 'survey-field'), [['off', 'Off'], ['weekly', 'Weekly'], ['monthly', 'Monthly']]);
+  assert.equal(act(survey(w), 'survey-field').value, 'off', 'off in force shows');
+  const hours = opts(w, 'survey-hour-field');
+  assert.deepEqual([hours.length, hours[0], hours[23]], [24, ['0', '00'], ['23', '23']]);
+  assert.equal(act(survey(w), 'survey-hour-field').value, '3');
+  assert.equal(stateSaid(w), 'Off: no survey is filed');
+  const on = full();
+  on.panels.tests.data.tests.settings.survey = { on: 'weekly', hour: 22, last: { period: '2026-W49', issue: 7, at: '2026-11-30T22:10:00Z' }, next: '2026-12-07' };
+  next(w, on);
+  assert.equal(act(survey(w), 'survey-field').value, 'weekly');
+  assert.equal(act(survey(w), 'survey-hour-field').value, '22');
+  assert.match(stateSaid(w),
+    /^Last survey filed: #7 .+\. Next due: 2026-12-07, 22:00 on the build machine's clock\.$/);
+});
+
+// Bugs it catches: picking Weekly or an hour sent nothing on Save, sent another action or value than
+// `conveyor.sh test-settings survey weekly` and `survey-hour 5`, or did not say what it saved, as Test limits does;
+// or the line of the last and next survey still read the snapshot from before the save, and said Off, or the old
+// hour's date, beside a setting saved on.
+test('Test settings: Weekly picked and saved sends test-settings survey weekly, the hour 05 survey-hour 5, and each says what it saved', async () => {
+  const w = boot({ tab: 'tests' });
+  deliver(w, full());
+  const pick = (a, v) => { const f = act(survey(w), a); f.value = v; f.dispatchEvent(new w.Event('change')); };
+  pick('survey-field', 'weekly');
+  assert.ok(survey(w).querySelector('[data-limit="survey"]').textContent.includes('Unsaved'), 'picked: Unsaved');
+  assert.deepEqual(w.posts, [], 'picking alone sends nothing');
+  act(survey(w), 'survey-save').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'test-settings', args: ['survey', 'weekly'], repo: 'sample' }]);
+  assert.equal(setSaid(w), 'Saved: Test-speed survey is now Weekly');
+  assert.equal(stateSaid(w), 'Last survey filed: none yet. Next due: shown once the build machine reads the new setting.', 'saved Weekly over an Off snapshot');
+  pick('survey-hour-field', '5');
+  act(survey(w), 'survey-hour-save').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'test-settings', args: ['survey-hour', '5'], repo: 'sample' }]);
+  assert.equal(setSaid(w), 'Saved: Survey hour is now 05:00');
+  // The snapshot that reads the saved Weekly, with the hour still 3: the hour saved here is not in it yet.
+  const on = full();
+  on.panels.tests.data.tests.settings.survey = { on: 'weekly', hour: 3, last: null, next: '2026-12-07' };
+  next(w, on);
+  assert.equal(stateSaid(w), 'Last survey filed: none yet. Next due: shown once the build machine reads the new setting.', 'the saved hour 5 over a snapshot at hour 3');
 });

@@ -36,9 +36,41 @@ def note_hold(path, line):
     return NOTE_HOLDS.setdefault((path, line), globals()['threading'].Lock())
 
 
+def host_argv(target, script):
+    """The command that runs script on the Conveyor host: by bash here on one machine (no target), else over ssh to
+    target (conveyor_host())."""
+    if target is None:
+        return ['bash', '-c', script]
+    return ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', target, 'bash -c ' + globals()['shlex'].quote(script)]
+
+
+def notes_script(engine, main, version, save):
+    """The host's command for GET (save False) or POST /release-notes of version (X.Y.Z, checked before) for the record
+    whose checkout is main, run by the Conveyor of the checkout engine (conveyor_host()). The notes are the one file
+    `release` reads: relnotesfile() (conveyor/lib/relskip.sh) in the state folder `conveyor.sh state-dir` names.
+    Read: the first line says where the text after it is from: draft (that file, when it holds text), main (no draft:
+    docs/releases/<version>.md at the head of main's checkout, which release keeps unless a save replaced it) or none.
+    Save: the text on stdin replaces the file whole (a file beside it, moved into place, so the release never reads a
+    half-written save); then the release notes style check (conveyor/tools/notes-check.sh) prints its findings, if
+    any. Exit 1: nothing saved; 3: saved, and the check did not run."""
+    q = globals()['shlex'].quote
+    f = '"$f"'
+    # relnotesfile() reads the state folder from $STATE, a file in it (lib/paths.sh), set in its subshell only.
+    run = (f'd=$(CONVEYOR_MAIN={q(main)} bash {q(engine + "/conveyor/conveyor.sh")} state-dir) && [ -n "$d" ] '
+           f'&& f=$(STATE="$d/-" && . {q(engine + "/conveyor/lib/relskip.sh")} && relnotesfile {q(version)}) && [ -n "$f" ] '
+           '|| { echo "the state folder could not be named" >&2; exit 1; }; ')
+    if save:
+        return run + (f'mkdir -p "${{f%/*}}" && t=$(mktemp "${{f%/*}}/.notes.XXXXXX") && chmod 644 "$t" && cat > "$t" && mv -f "$t" {f} '
+                      f'|| {{ rm -f "${{t:-}}"; echo {q(f"release/{version}.md could not be saved")} >&2; exit 1; }}; '
+                      f'bash {q(engine + "/conveyor/tools/notes-check.sh")} {f} {q(f"release/{version}.md")}; [ $? -le 1 ] || exit 3')
+    doc = q(f'HEAD:docs/releases/{version}.md')
+    return run + (f'if grep -q "[^[:space:]]" {f} 2>/dev/null; then echo draft; cat {f}; '
+                  f'elif git -C {q(main)} cat-file -e {doc} 2>/dev/null; then echo main; git -C {q(main)} show {doc}; else echo none; fi')
+
+
 class Pages:
     """Handler's methods that serve the page's files and the login, and take POST /time, POST /open-at-start, the
-    plugin notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
+    plugin notes, GET and POST /release-notes and POST /restart; Handler holds the rest and its class settings. Handler puts Pages before SimpleHTTPRequestHandler, so
     super() here is SimpleHTTPRequestHandler's, as it was in Handler."""
 
     def log_message(self, *args):  # request lines would flood dashboard.log
@@ -533,6 +565,76 @@ class Pages:
             return self.reply(200, url)
         print('dashboard: plugin problem dismissed by %s from %s in %s' % (user, self.client_address[0], path), file=sys.stderr, flush=True)
         self.reply(200, 'dismissed')
+
+    def notes_on_host(self, repo, version, text=None):
+        """notes_script() for the host file's record repo, run on the Conveyor host: a save when text is given (on the
+        script's stdin), else a read. (None, its run), or (the HTTP code and text of the answer, None)."""
+        try:
+            host, target, engine, records = globals()['conveyor_host']()  # the control part's, run in this namespace
+        except ValueError as e:
+            return (503, str(e)), None
+        if repo not in records:
+            return (409, f'conveyor/host.json has no record {repo}; nothing read or saved'), None
+        script = notes_script(engine, records[repo], version, text is not None)
+        try:  # a read gets an empty stdin, so ssh reads nothing of this server's own
+            run = globals()['run_script'](host_argv(target, script), globals()['NOTES_LIMIT'], stdin='' if text is None else text)
+        except globals()['subprocess'].TimeoutExpired:
+            return (504, f'{host} did not finish in time; the notes may or may not have been saved'), None
+        except OSError as e:
+            return (500, f'could not start the command on {host}: {e}'), None
+        if run.returncode == 255 and target is not None:
+            return (502, f'{host} did not answer'), None
+        if run.returncode not in (0, 3):  # 3: saved, and the style check did not run (notes_script())
+            return (409, (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]), None
+        return None, run
+
+    def release_notes(self):
+        """GET /release-notes?repo=<repo>&version=<X.Y.Z>: a version's release notes for the Release panel's
+        #release-notes part, read afresh on the Conveyor host (notes_script()): {source, text}, source draft (the file
+        in the state folder), main (docs/releases/<version>.md on main, with no draft) or none (text empty). 400 for a
+        repo or version of another shape."""
+        if not self.authed():
+            return self.reply(401, 'log in to see the release notes')
+        q = globals()['urllib'].parse.parse_qs(globals()['urllib'].parse.urlsplit(self.path).query)
+        repo, version = (q.get('repo') or [''])[0], (q.get('version') or [''])[0]
+        if not globals()['REPO'].fullmatch(repo) or not globals()['VERSION'].fullmatch(version):
+            return self.reply(400, 'no repo or version of the shape the Board names')
+        err, run = self.notes_on_host(repo, version)
+        if err:
+            return self.reply(*err)
+        source, _, text = run.stdout.partition('\n')
+        if source not in ('draft', 'main', 'none'):
+            return self.reply(502, 'the host gave no release notes')
+        return self.json_reply(200, {'source': source, 'text': text if source != 'none' else ''})
+
+    def save_release_notes(self):
+        """POST /release-notes {repo, version, text}: the Release panel's Save of a version's release notes. Same
+        checks and order as /answer. The text (line ends made \\n, with one at its end) replaces release/<version>.md in
+        the state folder on the Conveyor host whole: the one file `release` writes into its release commit
+        (notes_script()). Text with no letter or digit is refused (400): it would leave the version with no notes. The
+        release notes style check runs on each save and never refuses it: {findings: [its lines], checked: false when
+        it did not run}."""
+        if not self.own_page():
+            return self.send_error(403)
+        user = self.authed()
+        if not user:
+            return self.reply(401, 'log in to save the release notes')
+        body = self.json_body(globals()['MAX_NOTES_BODY'])
+        if body is None:
+            return None
+        if set(body) != {'repo', 'version', 'text'} or not all(isinstance(body[k], str) for k in body) \
+                or not globals()['REPO'].fullmatch(body['repo']) or not globals()['VERSION'].fullmatch(body['version']) or '\0' in body['text']:
+            return self.send_error(400)
+        text = body['text'].replace('\r\n', '\n').replace('\r', '\n')
+        if not any(c.isalnum() for c in text):
+            return self.reply(400, 'the release notes are empty; nothing saved')
+        if self.authed() != user:  # a logout, revoke or removal while the body was on its way
+            return self.reply(401, 'log in to save the release notes')
+        err, run = self.notes_on_host(body['repo'], body['version'], text if text.endswith('\n') else text + '\n')
+        if err:
+            return self.reply(*err)
+        print(f"dashboard: release notes {body['version']} of {body['repo']} saved by {user} from {self.client_address[0]}", file=globals()['sys'].stderr, flush=True)
+        return self.json_reply(200, {'findings': [x for x in run.stdout.splitlines() if x.strip()], 'checked': run.returncode == 0})
 
     def restart_collector(self):
         """POST /restart: restarts the collector job through dashboard.sh --restart, which kills this server

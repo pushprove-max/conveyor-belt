@@ -29,7 +29,10 @@
 # Each file runs in a process group of its own (timeout's), with the file's own time limit, its `# timeout: <seconds>`
 # line (FILELIMIT), times the run's load factor (CONVEYOR_LOAD_FACTOR: loadfactor(), LOADSCALE, rounded up), and the
 # file's command gets the epoch second that limit ends at in CONVEYOR_TEST_END (empty with no such line), so a wait of
-# its own (as a runner's wait for room in the temp space) can end before it: past it,
+# its own (as a runner's wait for room in the temp space) can end before it. The limit counts only the time the file's
+# cases run (the owner, 2026-12-01): the seconds its runner of cases waits for a test slot, which it writes to the
+# file CONVEYOR_TEST_SLOTWAIT names (conveyor/conveyor.test.sh), move its end on (fe_clock; a pool worker's file,
+# fe_pool, the same), so CONVEYOR_TEST_END is its end with no such wait. Past it,
 # timeout ends the file and everything it started, and the output says it timed out, and with a factor over 1, the
 # line's own seconds and the factor. Its log keeps it begun with no `-- ok|FAIL` line, and a `-- timeout <file>` line
 # in the log alone (no reader of results reads it: testclock() does, so the run's limit is never said to have stopped
@@ -130,7 +133,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     local q x
     for q in "${!job[@]}"; do kill -TERM "$q" 2>/dev/null; done
     for q in "${!job[@]}"; do wait "$q"; x=$?; [ "$x" != 143 ] || x=K; fe_ended "$q" "$x"; done
-    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out; rmdir "$o" 2>/dev/null; exit 143
+    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait; rmdir "$o" 2>/dev/null; exit 143
   }
   trap fe_stop TERM INT
   [ -z "$pc" ] || { fe_pool; fe_end; }
@@ -144,12 +147,12 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     fe_reap
     [ -z "$ff" ] || { [ -z "$sl" ] || slot_free; break; }
     fe_begin "$i" "$f"
-    # The file's own process: its trap makes its stop mark (st), then ends the file's group when the run is ended, before the file's run has begun too.
-    # shellcheck disable=SC2030,SC2031 # p is the subshell's own
-    ( p='' st=${TMPDIR:-/tmp}/conveyor-stop.$BASHPID; trap '[ -z "$p" ] || { : > "$st"; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -f "$st"; }; exit 143' TERM
-      [ ! -e "$st" ] || rm -f "$st"; [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
-      CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 "$s" bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
-      wait "$p"; x=$?
+    # The file's own process: its trap makes its stop mark (st), ends its clock (c: fe_clock) and the file's group when the run is ended, before the file's run has begun too.
+    # shellcheck disable=SC2030,SC2031 # p and c are the subshell's own
+    ( p='' c='' st=${TMPDIR:-/tmp}/conveyor-stop.$BASHPID; wf=${TMPDIR:-/tmp}/conveyor-slotwait.$BASHPID; trap '[ -z "$c" ] || kill "$c" 2>/dev/null; [ -z "$p" ] || { : > "$st"; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -f "$st"; }; [ ! -e "$wf" ] || rm -f "$wf"; exit 143' TERM
+      [ ! -e "$st" ] || rm -f "$st"; [ ! -e "$wf" ] || rm -f "$wf"; [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
+      CONVEYOR_TEST_SLOTWAIT=$wf CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 0 bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
+      [ "$s" = 0 ] || { fe_clock "$p" "$s" "$wf" < /dev/null > /dev/null 2>&1 & c=$!; }; wait "$p"; x=$?; [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
       if pgrep -g "$p" > /dev/null 2>&1; then
         ( for ((d = 3; d < 256; d++)); do [ "$d" = "${SLOT_FD:-}" ] || [ "$d" = "${SLOT_CAPFD:-}" ] || eval "exec $d>&-"; done
           while pgrep -g "$p" > /dev/null 2>&1; do sleep 0.5; done ) < /dev/null > /dev/null 2>&1 &
@@ -179,8 +182,35 @@ fe_begin() { # <n> <file>
 # The run's end: a fast run's stop (fe_halt), every file printed, the run's folders gone, and its exit.
 fe_end() {
   [ -z "$ff" ] || fe_halt
-  fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
+  fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
   [ -z "$ff" ] || [ -n "$to" ] || r=1; exit "${to:-$r}" # a stopped run fails, though a marked file passed
+}
+# The seconds a file's runner of cases waited for test slots, in FE_W, read from <wait file> (the file's
+# CONVEYOR_TEST_SLOTWAIT, written by the runner, conveyor/conveyor.test.sh): `<seconds>`, or `<seconds> <epoch second>`
+# while a wait that began at that second goes on, its seconds so far added. No such file is 0. False, FE_W 0, for any
+# other shape, as the file is while the runner writes it (empty): the reader reads it again later.
+fe_waited() { # <wait file>
+  local a=''; FE_W=0
+  [ -e "$1" ] || return 0
+  { read -r FE_W a < "$1"; } 2>/dev/null
+  [[ $FE_W =~ ^[0-9]{1,9}$ ]] && [[ $a =~ ^([0-9]{1,12})?$ ]] || { FE_W=0; return 1; }
+  [ -z "$a" ] || [ "$EPOCHSECONDS" -le "$a" ] || FE_W=$((FE_W + EPOCHSECONDS - a))
+}
+# A file's clock (fileeach()'s file process): the file's limit, <seconds> from now, counts only the time its cases run,
+# not the time its runner waits for a test slot (fe_waited: the owner, 2026-12-01). Past that, it sends ALRM to
+# <timeout's pid> (timeout started with no limit of its own), its own timer's signal, so timeout ends the file as on
+# its own limit: TERM to its group, KILL 10 s later, exit 124. It sleeps to the limit, reads the waits again and sleeps
+# on for each second they grew; a wait file it cannot read it reads again a second later. It holds no descriptor of
+# the run's (a slot) while it waits, and told to end (TERM), it ends its sleep too.
+fe_clock() { # <timeout's pid> <seconds> <wait file>
+  local d b=$EPOCHSECONDS z=''
+  for ((d = 3; d < 256; d++)); do eval "exec $d>&-"; done
+  trap '[ -z "$z" ] || kill "$z" 2>/dev/null; exit 0' TERM
+  while :; do
+    if ! fe_waited "$3"; then sleep 1 & z=$!; wait "$z"; z=''; continue; fi
+    [ "$EPOCHSECONDS" -lt $((b + $2 + FE_W)) ] || { kill -ALRM "$1" 2>/dev/null; return 0; }
+    sleep $((b + $2 + FE_W - EPOCHSECONDS)) & z=$!; wait "$z"; z=''
+  done
 }
 
 # The run of fileeach()'s files through the pool command (pc: CONVEYOR_TEST_POOLCMD, the pack's test.poolCommand),
@@ -242,7 +272,7 @@ fe_pool() {
       e=$(fp_end "$w")
       if [ -n "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
       elif ! kill -0 "${wp[$w]}" 2>/dev/null; then fp_done "$w" D; fp_drop "$w"
-      elif [ "${wt[$w]}" != 0 ] && [ "$EPOCHSECONDS" -ge "${wt[$w]}" ]; then fp_done "$w" 124; fp_drop "$w" kill
+      elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then fp_done "$w" 124; fp_drop "$w" kill
       fi
     done
     fe_shown
@@ -255,7 +285,7 @@ fe_pool() {
     local d
     nw=$((nw + 1)); k=$nw; mkfifo "$o/w$k.in" || { echo "conveyor: the pool worker's input $o/w$k.in could not be made" >&2; exit 1; }
     # trap - PIPE: the worker and its tests get SIGPIPE as any process does, not the run's own ignore of it.
-    ( trap - PIPE; for d in "${wd[@]}"; do eval "exec $d>&-"; done; [ -z "$sl" ] || slot_mine || exit 1
+    ( trap - PIPE; for d in "${wd[@]}"; do eval "exec $d>&-"; done; [ -z "$sl" ] || slot_mine || exit 1; export CONVEYOR_TEST_SLOTWAIT=$o/w$k.wait
       exec timeout --kill-after=10 0 bash -c "$pc" ) < "$o/w$k.in" > "$o/w$k.out" 2>&1 &
     wp[$k]=$!; exec {d}> "$o/w$k.in"; wd[$k]=$d; wl[$k]=0; wi[$k]=''
   }
@@ -271,7 +301,7 @@ fe_pool() {
       else { sleep 0.2; } 2> /dev/null; continue; fi # sleep: as above, while each worker it may have is busy
     fi
     i=$((i + 1)); fe_begin "$i" "${fs[i - 1]}"
-    e=${fs[i - 1]}; wi[$k]=$i; wt[$k]=0; [ "${fsec[i]}" = 0 ] || wt[$k]=$((EPOCHSECONDS + fsec[i])); job[${wp[$k]}]=$i
+    e=${fs[i - 1]}; wi[$k]=$i; wt[$k]=0; [ ! -e "$o/w$k.wait" ] || rm -f "$o/w$k.wait"; [ "${fsec[i]}" = 0 ] || wt[$k]=$((EPOCHSECONDS + fsec[i])); job[${wp[$k]}]=$i
     printf '%s\n' "$e" 1>&"${wd[$k]}" 2> /dev/null
   done
   for q in "${!wp[@]}"; do [ -n "${wi[$q]}" ] || fp_drop "$q" kill; done

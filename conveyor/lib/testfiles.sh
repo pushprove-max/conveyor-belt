@@ -76,10 +76,10 @@ TESTKEEP=5
 # the project, too long for an argument: `--slurpfile defs <(printf '%s' "$defs")`, and refs the same), at the start
 # of the program: caseowners (the files a flaky entry's case counts for) and failedfiles (the files a failed test line counts for: a time-out counts for the file it names and each file its own limit stopped, testfails() ownLimit; a file the run's limit only stopped beside them did not end, so it did not fail, as in NOTPASSED, lib/testrun.sh).
 testowners() {
-  # Main's test files (testtracked(), lib/issues.sh); none, no search. Their text is main's checkout as it is, edits not staged too (the snapshot keys these owners on git diff HEAD, snapkeys(), lib/snapshot.sh), copied by lib/nofollow.py into a folder of this call's own that grep reads: a link, or a file below one, is no file (it can name a file outside the checkout), and the open that refuses one is the read itself. grep and git add each check a path and then open it again, following a link a card landed by landone() (lib/claim.sh) put there in between.
+  # Main's test files (testtracked(), lib/issues.sh); none, no search. Their text is main's checkout as it is, edits not staged too (the snapshot keys these owners on git diff HEAD, snapkeys(), lib/snapshot.sh), copied by pylib/nofollow.py into a folder of this call's own that grep reads: a link, or a file below one, is no file (it can name a file outside the checkout), and the open that refuses one is the read itself. grep and git add each check a path and then open it again, following a link a card landed by landone() (lib/claim.sh) put there in between.
   local all=() tf=() o=() d; defs='{}' refs='{}'; mapfile -d '' -t all < <(testtracked -z 2>/dev/null)
   [ ${#all[@]} != 0 ] && d=$(mktemp -d) || return 0
-  mapfile -d '' -t tf < <(printf '%s\0' "${all[@]}" | python3 -I "$HERE/lib/nofollow.py" "$MAIN" "$d/t" 2>/dev/null)
+  mapfile -d '' -t tf < <(printf '%s\0' "${all[@]}" | PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.nofollow "$MAIN" "$d/t" 2>/dev/null)
   [ ${#tf[@]} != 0 ] || { rm -rf "$d"; return 0; }
   # One grep (git grep -o took seconds to minutes here) and one jq: a function's match ends in (), a name's never does
   # (it ends in a letter or a digit), and neither can hold the other's. main's tracked files, each named (-H).
@@ -718,31 +718,31 @@ except SyntaxError as x: print(f"{sys.argv[1]}: line {x.lineno}: {x.msg}"); sys.
 #                                test.fileCommand its wrapped one, when it gives one
 #   history-start <time | clear> the control record's testsFrom (histstart()): a UTC time like 2026-11-21T00:00:00Z;
 #                                only the runs and failures on or after it count; clear: all of them count
+#   survey <off | weekly | monthly>, survey-hour <0 to 23>: test.survey (off saves false), test.surveyHour (lib/survey.sh)
 # A file with no setting left is taken out of test.files (packset()). record-times (no argument) runs the plan the snapshot's
 # health gives as timesPlan (Record test times: recordtimes(), lib/setup.sh).
-TESTSET_USAGE='usage: conveyor.sh test-settings slow-issues <true | false> | slow-mark <file> <reason> | slow-mark-clear <file> | cpu-time <file> | history-start <UTC time | clear> | record-times'
+TESTSET_USAGE='usage: conveyor.sh test-settings slow-issues <true | false> | slow-mark <file> <reason> | slow-mark-clear <file> | cpu-time <file> | history-start <UTC time | clear> | survey <off | weekly | monthly> | survey-hour <0 to 23> | record-times'
 testsettings() { # <what> [<file>] [<value>]
   local why='' r=${3:-} p
   case ${1:-}:$# in
-    slow-issues:2 | slow-mark:3 | slow-mark-clear:2 | cpu-time:2) ;;
+    slow-issues:2 | slow-mark:3 | slow-mark-clear:2 | cpu-time:2 | survey:2 | survey-hour:2) ;;
     history-start:2) locked control tests-from "$2" > /dev/null; return ;;
     *) echo "$TESTSET_USAGE" >&2; return 2 ;;
   esac
   case $1 in
     slow-issues) [[ $2 =~ ^(true|false)$ ]] || why="test.slowIssues is true or false, not \"$2\"" ;;
+    survey) [[ $2 =~ ^(off|weekly|monthly)$ ]] || why="the survey is off, weekly or monthly, not \"$2\"" ;;
+    survey-hour) [[ $2 =~ ^(1?[0-9]|2[0-3])$ ]] || why="test.surveyHour is an hour from 0 to 23, not \"$2\"" ;;
     slow-mark) r=${r#"${r%%[![:space:]]*}"}; r=${r%"${r##*[![:space:]]}"}  # the reason with no space at its ends
-      [[ $3 != *[$'\n\r']* ]] || why="the reason is one line"; [ -n "$r" ] || why="a file is marked slow on purpose only with a reason" ;;
+      [[ $3 != *[$'\n\r']* ]] || why="the reason is one line"; [ -n "$r" ] || why="a file is marked slow on purpose only with a reason"
+      { [ -n "$2" ] && [ "$(git -C "$MAIN" ls-files -- ":(literal)$2" 2>/dev/null)" = "$2" ]; } || why=${why:-"\"$2\" is not a file of main's checkout"} ;;
+    cpu-time) p=$(cpuplan) || p='{"why": "the pack cannot be read"}'
+      why=$(jq -r --arg f "$2" 'if .file == $f then empty elif .why then .why else "the test command runs \(.file), not \($f)" end' <<<"$p") ;;
   esac
-  case $1 in slow-mark)
-    { [ -n "$2" ] && [ "$(git -C "$MAIN" ls-files -- ":(literal)$2" 2>/dev/null)" = "$2" ]; } || why=${why:-"\"$2\" is not a file of main's checkout"} ;;
-  esac
-  if [ "$1" = cpu-time ]; then
-    p=$(cpuplan) || p='{"why": "the pack cannot be read"}'
-    why=$(jq -r --arg f "$2" 'if .file == $f then empty elif .why then .why else "the test command runs \(.file), not \($f)" end' <<<"$p")
-  fi
   [ -z "$why" ] || { echo "conveyor: test-settings $1: $why; nothing changed" >&2; return 1; }
   case $1 in
     slow-issues) packset --argjson v "$2" '.test.slowIssues = $v' ;;
+    survey) packset --arg v "$2" '.test.survey = (if $v == "off" then false else $v end)' ;; survey-hour) packset --argjson v "$2" '.test.surveyHour = $v' ;;
     slow-mark) packset --arg f "$2" --arg v "$r" '.test.files[$f].slowOnPurpose = $v' ;;
     slow-mark-clear) packset --arg f "$2" 'if .test.files[$f] == null then . else del(.test.files[$f].slowOnPurpose) end' ;;
     cpu-time) packset --arg c "$(jq -r '.command' <<<"$p")" --arg fc "$(jq -r '.fileCommand // ""' <<<"$p")" '.test.command = $c | if $fc == "" then . else .test.fileCommand = $fc end' ;;

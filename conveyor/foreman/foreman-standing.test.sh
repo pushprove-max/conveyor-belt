@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# timeout: 60
+# timeout: 180
 # The Foreman's start (foreman.sh, its claim's context) names each standing kind of routine yes the pack turns on
 # (auto.standing, conveyor/lib/standing.sh), with its limits, and no kind that is off.
 # Bug it catches: the kinds were only in one project's own Foreman notes, so no other install's Foreman acted on them,
 # and a kind the owner turned off was still acted on; and the start read the kinds from the Foreman's own checkout, not
 # from the record's pack on the host that runs its belt, where the Board turns them on or off.
+# The time limit above covers the test step's whole run of this file (#2143): its nine cases start about 3,400
+# processes (claims and engine runs), so the file that ends in 2 s alone took 18 s and 30 s in passing test steps, where
+# it shares the CPUs with the run's other files, and on a busy host it passed its old 60 s limit before every case
+# printed ok. The run's load factor (lib/fileeach.sh) is read as the run starts, before its own files load the CPUs.
 set -uo pipefail
 SRC=$(cd "$(dirname "$0")" && pwd -P)
 B=$(mktemp -d) || exit 1

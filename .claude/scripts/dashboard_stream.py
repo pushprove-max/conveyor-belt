@@ -3,7 +3,7 @@
 """dashboard_stream.py <dashboard folder> <main checkout> -- the dashboard's live Conveyor feed.
 
 dashboard.sh --loop runs it beside the page server. For every record conveyor/host.json names it keeps one
-`conveyor.sh watch` running (conveyor/watch.py says what each line holds): over ssh to the build machine (at host.json's
+`conveyor.sh watch` running (conveyor/pylib/watch.py says what each line holds): over ssh to the build machine (at host.json's
 `ssh` target), or here on one machine (config()). After each line it writes <dashboard folder>/stream.json, the same
 object dashboard.sh's conveyor() gives ({host, local, reachable, error, records}), with ssh (the ssh target its
 snapshots come from, null on one machine: /units takes the feed's test map only from its own machine), each record with main (its main
@@ -164,13 +164,11 @@ TEST_MAP_PARTS = ('state', 'done', 'of', 'started', 'why', 'sources', 'tests', '
 
 
 def rate_window(w):
-    """One window of metrics.rates (h24, d7, or its prev) less what the METRICS lines draw none of: costly, stepSec and
-    totals.perLanded. The same cut as win in hooks/units-fetch.sh."""
+    """One window of metrics.rates (h24, d7, or its prev) less what the METRICS lines draw none of: costly. The same cut
+    as win in hooks/units-fetch.sh."""
     if not isinstance(w, dict):
         return w
-    out = {k: v for k, v in w.items() if k not in ('costly', 'stepSec')}
-    if isinstance(out.get('totals'), dict):
-        out['totals'] = {k: v for k, v in out['totals'].items() if k != 'perLanded'}
+    out = {k: v for k, v in w.items() if k != 'costly'}
     if isinstance(out.get('prev'), dict):
         out['prev'] = rate_window(out['prev'])
     return out

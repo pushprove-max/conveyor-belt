@@ -19,6 +19,8 @@
 #   holds them: issue, title, cost: their "Cost to every card:" line, parent, since; null when gh cannot list the issues),
 #   and farDeps (each open issue's dependency in another repository that could not be read, so the issue waits:
 #   issue, title, ref: "owner/repo#N", line: the Depends on: line naming it, reason: what gh said; null when gh cannot list the issues),
+#   and asks (each open card whose build session asked the owner a decision and waits on the answer: card, issue,
+#   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
 #   and the wait cannot end, one forced past its wait left out: issue, title, dependency, card: the shut card, since: its end,
 #   reason: who shut it and the way out; null when gh cannot list the issues),
@@ -51,7 +53,7 @@
 #   while that map runs (the state its end holds, which it takes once the map ends or is stopped): the release
 #   record of commands/release-prep.sh, its cases counted as the suite runs; the full test's run under way, else its
 #   last run. release is main as the Release panel shows it (releasemain()): {tag, count, commits, next, notes, written,
-#   head, releases}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
+#   head, releases, drafts (reldrafts())}, null when main cannot be read. drift is the latest drift watch (driftof(), bench/drift.sh --json):
 #   the ended cards of the latest engine commit a card ran on against those of the one before, null while there are not two. The
 #   first two carry reviews
 #   and track, as below: a blocked card is off the belt, and its track is where the step it stopped in is failed,
@@ -272,9 +274,13 @@
 #   (the seconds an action may run) and actions (the newest records, running and kept, and each file's newest older
 #   judge with a verdict, newest first, each with text and textCut, the end of its text: testacts()), and allowed (the
 #   pack's models by CLI, the builder's as modelSettings gives them, that the Board offers for a CLI that lists none;
-#   null when the pack does not read).
+#   null when the pack does not read), and debug (the limits of a debug run, lib/testdebug.sh: max, the debuggers of
+#   one ask, TADEBUGMAX; limit, the seconds each may run, TADEBUGLIMIT; places, the test actions that run at once,
+#   TAMAX; each null in a shell that has not sourced its file).
 # tests: each test file's figures, the test settings of the pack and the totals of the card test steps
-#   (lib/testfiles.sh testspart() says what it holds); null when the pack cannot be read.
+#   (lib/testfiles.sh testspart() says what it holds), settings.survey, the test-speed survey's setting, last
+#   filing and next date (lib/survey.sh surveystate()), and suitePlan, the newest suite plan that ended done, its
+#   toggles, cards and the accelerators' status (lib/suiteplan.sh spsnap()); null when the pack cannot be read.
 # testMap: the Tests page's Test map part: the map's state, its coverage tool, the last whole-suite run's seconds and
 #   the last build by hand (lib/testmap.sh mapboard() says what it holds); null when the pack cannot be read.
 # bench: the Benchmarks tab's live part: the SWE-bench runs' board.json (bench/swe.sh swe_board() says what it
@@ -506,6 +512,19 @@ suites() {
 # It is kept in $STATE.release beside its key (main's head, the newest tag's name and object, main's docs/releases/
 # tree) and made again only when the key changed: no git log, rev-list or jq on each snapshot of an unchanged main.
 relhigher() { [ "$1" != "$2" ] && [ "$(printf '%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; } # <X.Y.Z> <X.Y.Z>
+# releasemain()'s JSON with drafts: each X.Y.Z whose release notes are saved in the state folder (<state>/release/
+# <X.Y.Z>.md, not empty: relnotesfile(), lib/relskip.sh, which the snapshot loads), which `release` writes into its
+# release commit. Read on each snapshot, outside the kept JSON (a draft or an edit saved there changes no part of its
+# key), and added in the shell: each name is a plain X.Y.Z, so no jq runs on a snapshot of an unchanged main.
+reldrafts() { # <releasemain()'s JSON object>
+  local f v d='' dir re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+  dir=$(relnotesfile 0.0.0) && dir=${dir%/*} || return
+  for f in "$dir"/*.md; do
+    v=${f##*/}; v=${v%.md}
+    [[ $v =~ $re ]] && grep -q '[^[:space:]]' "$f" 2>/dev/null && d+=${d:+,}\"$v\"
+  done
+  printf '%s,"drafts":[%s]}\n' "${1%\}}" "$d"
+}
 releasemain() {
   local h tag='' to='' o k ok='' c base next v w='' t rel=false re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' a b
   h=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { echo null; return; }
@@ -515,7 +534,7 @@ releasemain() {
   done < <(git tag -l --sort=-version:refname --format='%(refname) %(objectname)' 'v*')
   k="$h $tag $to $(git rev-parse -q --verify "$h:docs/releases" 2>/dev/null)"
   { IFS= read -r ok && IFS= read -r c; } 2>/dev/null < "$STATE.release" || :
-  if [ "$ok" = "$k" ] && [[ $c == \{* ]]; then printf '%s\n' "$c"; return; fi
+  if [ "$ok" = "$k" ] && [[ $c == \{*\} ]]; then reldrafts "$c"; return; fi
   base=${tag#v}; base=${base:-0.0.0}
   while IFS= read -r t; do
     rel=true; t=${t#docs/releases/}; [[ $t == *.md && ${t%.md} =~ $re ]] && w+=${t%.md}$'\n'
@@ -529,7 +548,7 @@ releasemain() {
     '{tag: (if $t == "" then null else $t end), count: $c, commits: [split("\n")[] | select(. != "") | split("\t") | {sha: .[0], subject: (.[1:] | join("\t"))}],
       next: $n, notes: $nt, written: [$w | split("\n")[] | select(. != "")], head: $h, releases: $rel}') || return
   { printf '%s\n%s\n' "$k" "$c" > "$STATE.release.$$" && mv -f "$STATE.release.$$" "$STATE.release"; } 2>/dev/null || rm -f "$STATE.release.$$"
-  printf '%s\n' "$c"
+  reldrafts "$c"
 }
 # The drift watch of the snapshot's copy of the records (bench/drift.sh --json), else null. It reads the worktree lines
 # (the engine commits, in order) and the cards that ended, and a card writes no line that it reads after its end line:
@@ -1278,7 +1297,7 @@ snapshot() (
   # Each card with its metrics and its runs' sums, then the waits ($d/cards: two arrays, $all[0] and $all[1]), from a
   # summary kept beside the card records ($STATE.cardruns): only the issues whose cards changed are made again.
   printf '%s\n%s\n' "$METRICS" "$CARDRUNS" > "$d/cardruns.jq" \
-    && python3 "$HERE/cardruns.py" "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
+    && PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.cardruns "$d/priced" "$STATE.cardruns" "$d/cards" "$d/cardruns.jq" "$d/samples" "$ht" "$SAMPLE" "$yes" \
     || exit 1
   # The records of the cards with no GitHub issue (testcard(), lib/testaction.sh), by their card: body, filed and filedUrl, which a landed one shows
   # ($tac); and by their id, the card each has now and all its cards ($tid); and the entries themselves for queue.cards
@@ -1613,6 +1632,9 @@ snapshot() (
               else "choose keep or drop for the group: conveyor.sh control pick \(.group) keep or drop." end else . end)) as $pg
     | {time: $h.time, day: $day, repo: $h.repo,
        needsYou: {
+         # The open cards whose build session asked the owner a decision (askowner(), lib/decision.sh) and wait on the answer.
+         asks: [$c[] | select(.result == "" and .step == "decision" and (.x.decision | type) == "object")
+           | {card, issue, name: (.name // null), title, question: .x.decision.question, options: .x.decision.options, since: .stepAt}],
          waiting: [$c[] | select(.step == "blocked" and (.reason | startswith($yes) or startswith($lintyes)))
            # A stop for a lint policy change alone says so, whatever the reviewer said is visible (the rule on visible
            # changes off); a visible stop that changes lint policy too keeps the policy files after the sentence of the review.
@@ -1852,11 +1874,15 @@ snapshot() (
     {shown: map(select(shown)), rest: map(select(shown | not))}' "$d/${DECLINED##*/}" > "$d/declined" 2>/dev/null && [ -s "$d/declined" ] || echo '{"shown":[],"rest":[]}' > "$d/declined"
   # reviewerRates (reviewerrates()), from the same review lines of the live records and the retried ones.
   reviewerrates "$d/${DECLINED##*/}" "$d/jrec" "$d/jold" > "$d/rrates" 2>/dev/null && [ -s "$d/rrates" ] || echo null > "$d/rrates"
-  # testActions: the Tests seat (the control record's tests, null when none is set), the time limit of an action and
-  # the actions' records it lists, running and kept, newest first (testacts(), lib/testaction.sh). tests: the test files'
+  # testActions: the Tests seat (the control record's tests, null when none is set), the time limit of an action, the
+  # actions' records it lists, running and kept, newest first (testacts(), lib/testaction.sh), and the limits of a
+  # debug run (debug: TADEBUGMAX, TADEBUGLIMIT, lib/testdebug.sh, and TAMAX). tests: the test files'
   # figures, settings and totals (testspart(), lib/testfiles.sh), null when the pack cannot be read. It and testMap are
   # kept while their inputs are unchanged (snappart()).
   snappart tests "$SK_TESTS" "$d/tests" testspart "$since" 2>/dev/null && [ -s "$d/tests" ] || echo null > "$d/tests"
+  # Its settings.survey (surveystate(), lib/survey.sh) is read on each build, not kept with the part: its next date
+  # moves with the clock and survey.json, which the part's key does not name. null when it cannot be read.
+  svy=$(surveystate 2>/dev/null) && [ -n "$svy" ] || svy=null
   # testMap: the Test map part (mapboard(), lib/testmap.sh).
   snappart testmap "$SK_MAP" "$d/testmap" mapboard "$MAIN" 2>/dev/null && [ -s "$d/testmap" ] || echo null > "$d/testmap"
   snappart serena "$(serenakey)" "$d/serena" serenastatus 2>/dev/null && [ -s "$d/serena" ] || echo null > "$d/serena"
@@ -1874,10 +1900,10 @@ snapshot() (
     bk=$(. "$HERE/bench/swe.sh" && swe_solokey "$(swe_solomodel)") || bk=''
     jq -c --arg bk "$bk" "$bf"' | if $bk == "" then . else .soloKey = $bk end' "$ST/bench/swe/board.json" > "$d/bench.new" 2>/dev/null && [ -s "$d/bench.new" ] && mv -f "$d/bench.new" "$d/bench"
   fi
-  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --argjson tl "${TESTACTION_TIMEOUT:-null}" --slurpfile tp "$d/tests" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
+  jq -c --slurpfile bn "$d/bench" --argjson bv "$bv" --slurpfile tm "$d/testmap" --slurpfile sr "$d/serena" --argjson mv "${moved:-null}" --slurpfile dec "$d/declined" --slurpfile rr "$d/rrates" --slurpfile sh <(healssnap) --slurpfile ta <(testacts) --slurpfile spl <(spsnap) --argjson tl "${TESTACTION_TIMEOUT:-null}" --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}" --argjson tam "${TAMAX:-null}" --slurpfile tp "$d/tests" --argjson svy "$svy" --slurpfile pr "$d/prices" --argjson sk "$sk" --argjson pc "$pc" --argjson lc "$lc" \
     --slurpfile rp <({ tail -n 1 "$REPLAYS" 2>/dev/null || :; } | jq -c 'objects' 2>/dev/null) '$ta[0] as $ta | del(.cols) | .declined = $dec[0].shown | .declinedRest = $dec[0].rest | .reviewerRates = $rr[0] | .selfheals = $sh[0] | .prices = $pr[0] | .standing = $sk | .pushCheck = $pc | .lintCommands = $lc | .serena = $sr[0]
     | .cost.replay = ($rp[0] // null | if . == null then null else del(.calls) end)
-    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null)} | .tests = $tp[0] | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
+    | .testActions = {seat: (.control // {} | .tests // null), limit: $tl, actions: $ta, allowed: ((.modelSettings | objects | .builder.allowed) // null), debug: {max: $tdx, limit: $tdl, places: $tam}} | .tests = ($tp[0] | if . == null then null else .settings.survey = $svy end | if type == "object" then .suitePlan = $spl[0] else . end) | .testMap = $tm[0] | .bench = ($bn[0] | if $bv == null then . else (objects // {}) | .versions = $bv end) | def since: . + {since: $mv[.issue | tostring].at};
     if $mv == null then . else (.queue.order, .queue.holding, .queue.waiting) |= (if . == null then null else map(since) end) | .open.held |= map(since) end
     | .cost.unpriced |= (group_by(.time) | reverse | map(.[]))' "$d/out" > "$d/full" || exit 1
   # The lists whole go to HISTORY, by a file of their own beside it and one rename, so a reader never sees half of one;

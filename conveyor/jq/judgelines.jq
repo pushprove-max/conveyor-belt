@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# The answer of a Claude judge (judgecall(), lib/review.sh), from its last result event. The review's judge or its
-# replay on a claude that takes --json-schema (claudedyn(), lib/control.sh) answers in schema/judge.schema.json (each
+# The answer of a Claude judge (judgecall(), lib/review.sh), from its last result event, and of a Codex or agy one
+# (agyjudge(), lib/agy.sh). The review's judge or its replay on a claude that takes --json-schema (claudedyn(),
+# lib/control.sh), or on agy, answers in schema/judge.schema.json (each
 # other judge step asks for an answer of its own, and gets no schema), and its structured_output becomes
 # the lines JUDGE asks for, which judged() reads: `F<n> ACCEPT: <effect>: <reason>. Cost to every card: <cost>`,
 # `F<n> DECLINE: <decline_kind>: <reason>`, `F<n> OUTSIDE: <effect>: <reason>`. Each text is made one line; a kind

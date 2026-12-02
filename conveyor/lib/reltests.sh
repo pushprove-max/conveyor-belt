@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The notes draft against the project's tests (sourced by commands/release-prep.sh): the tests a change of
-# docs/releases/<version>.md selects run on the draft before its notes card starts (relnotes()), and a draft they fail
-# on is rewritten from their output (relrewrite(), which relfix() uses for the style check's findings).
+# docs/releases/<version>.md selects run on the draft that release-prep keeps in the state folder (relnotes()), and a
+# draft they fail on is rewritten from their output (relrewrite(), which relfix() uses for the style check's findings).
 # The start of the prompt that has the model rewrite a draft the project's tests fail on (reltested()); the style
 # (RELRULES), the end of the style rewrite's prompt (RELFIXEND), the draft and the tests' output are added after it.
 RELFIXTEST='The project'"'"'s tests fail on these release notes: their output is below the notes.
@@ -54,8 +54,8 @@ reltests() { # <version> <commit> <file>
 }
 # The draft <file> tested on <commit> (reltests()) and, while a test fails on it, rewritten from the tests' output
 # (relrewrite() with RELFIXTEST; a draft traced to its sources, given <raw> and the rest as relfix() is, is traced
-# again) and tested again: at most 2 rewrites. A draft the style check refuses is not tested: relnotescard()
-# (lib/fulltest.sh) stops the run on it. Prints the trace's words on each rewrite. Fails, with why on stdout, when a
+# again) and tested again: at most 2 rewrites. A draft the style check refuses is not tested: it is kept with the
+# check's findings for the owner to edit, and `release` refuses it until it keeps to the style. Prints the trace's words on each rewrite. Fails, with why on stdout, when a
 # test still fails after the second rewrite (then the tests' output, which the run's record keeps as its reasons and
 # the Foreman's wake message gives), when a rewrite cannot be made or keeps no line with a source, and when the tests
 # cannot be run.

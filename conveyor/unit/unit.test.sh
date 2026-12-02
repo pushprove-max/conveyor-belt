@@ -38,8 +38,32 @@ grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T
   && echo "ok - a change to portable.unit.sh runs its unit cases" \
   || no "unit.sh conveyor/unit/portable.unit.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
 
-# Bug: a change to this runner alone runs no unit case, so a broken runner lands untested. It must run every unit file.
-all=$(find "$HERE" -maxdepth 1 -name '*.unit.sh' | wc -l | tr -d ' ')
+# Bug: the Python modules had no unit layer: a change to pylib/fastfit.py ran none of test_fastfit.py's cases.
+py=$(grep -c '^    def test_' "${HERE%/unit}/pylib/tests/test_fastfit.py")
+unit conveyor/pylib/fastfit.py
+grep -q "^unit: $py cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
+  && echo "ok - a change to pylib/fastfit.py runs test_fastfit.py's cases" \
+  || no "unit.sh conveyor/pylib/fastfit.py (expected $py cases of test_fastfit.py): exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a failed or broken Python case is not counted, so the runner exits 0 and the checks pass a broken module. The
+# runner is run from a scratch copy of the engine folder, whose pylib has one module and a test file of three cases:
+# one fails, one raises, one passes.
+mkdir -p "$T/eng/conveyor/unit" "$T/eng/conveyor/pylib/tests" && cp "$HERE/unit.sh" "$T/eng/conveyor/unit/" \
+  && : > "$T/eng/conveyor/pylib/__init__.py" && : > "$T/eng/conveyor/pylib/bad.py" \
+  && printf '%s\n' 'import unittest' 'from pylib import bad' 'class A(unittest.TestCase):' \
+    '    def test_off(self):' '        self.assertEqual(1, 2)' '    def test_raises(self):' '        raise KeyError("k")' \
+    '    def test_fine(self):' '        self.assertIsNotNone(bad)' > "$T/eng/conveyor/pylib/tests/test_bad.py" \
+  || no "the scratch engine folder could not be made"
+(cd "$T/none" && bash "$T/eng/conveyor/unit/unit.sh" conveyor/pylib/bad.py) > "$T/out" 2>&1; echo $? > "$T/rc"
+[ "$(cat "$T/rc")" = 1 ] && grep -qx 'FAIL conveyor/pylib/tests/test_bad.py test_off: AssertionError: 1 != 2' "$T/out" \
+  && grep -qx "FAIL conveyor/pylib/tests/test_bad.py test_raises: KeyError: 'k'" "$T/out" \
+  && grep -q '^unit: 3 cases of 1 unit files, 2 failed' "$T/out" \
+  && echo "ok - a failed and a broken Python case are named, and the runner exits 1" \
+  || no "unit.sh conveyor/pylib/bad.py, its test_bad.py with a failing and a raising case: exit $(cat "$T/rc"): $(cat "$T/out")"
+
+# Bug: a change to this runner alone runs no unit case, so a broken runner lands untested. It must run every unit file,
+# the Python ones too.
+all=$(($(find "$HERE" -maxdepth 1 -name '*.unit.sh' | wc -l) + $(find "${HERE%/unit}/pylib/tests" -maxdepth 1 -name 'test_*.py' | wc -l)))
 unit conveyor/unit/unit.sh
 grep -q "^unit: [1-9][0-9]* cases of $all unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
   && echo "ok - a change to unit.sh runs every unit file's cases" \

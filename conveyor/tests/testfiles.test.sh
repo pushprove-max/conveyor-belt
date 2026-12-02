@@ -180,7 +180,8 @@ t_tfrunner() {
   touch "$R/c.test.sh" "$R/w.test.sh" "$R/n.test.sh" "$R/zz.test.sh"
   git -C "$R" add cases c.test.sh w.test.sh n.test.sh zz.test.sh && git -C "$R" commit -qm tests || fail "main's test files"
   tf_runs cases/r.test.sh 2 3; tf_runs cases/q.test.sh 1; tf_runs cases/solo.test.sh 0.5; tf_runs cases/o.test.sh 0.4; tf_runs c.test.sh 2
-  printf 'TESTRUN sec\tw.test.sh\t48\t30.5\n-- FAIL w.test.sh\n' > "$T/$CASE/suite.test"
+  # #2187: the runner's own clock-only line after the CPU line keeps w.test.sh's 30.5 CPU s (it erased them).
+  printf 'TESTRUN sec\tw.test.sh\t48\t30.5\nTESTRUN sec\tw.test.sh\t48\n-- FAIL w.test.sh\n' > "$T/$CASE/suite.test"
   CONVEYOR_NOW=1794700800 tf_as full-test suiterec "$T/$CASE/suite" full 0123abcd || fail "suiterec failed"
   { jq -cn '{card: "c-f1", issue: 2, step: "test", time: "2026-11-11T12:00:00Z", result: "fail", failures: {of: 1, files: [{file: "run.test.sh", cases: [{name: "rone", line: 3}, {name: "rthree", line: 4}]}], timeout: null},
       verdicts: [{case: "run.test.sh: rone", verdict: "card"}, {case: "run.test.sh: rthree", verdict: "main"}], tail: ("x" * 1600 + "END")}'
@@ -351,14 +352,15 @@ t_tfnobudget() {
 # no stated reason.
 tf_refused() { # the refusals, each checked: in a shell with testsettings() loaded (tf_as test-settings)
   local a out
-  for a in 'slow-issues yes' 'slow-mark gone.test x' 'slow-mark ../a.test x'; do
+  for a in 'slow-issues yes' 'slow-mark gone.test x' 'slow-mark ../a.test x' 'survey daily' 'survey true' 'survey Weekly' \
+    'survey-hour 24' 'survey-hour -1' 'survey-hour 05' 'survey-hour 3.5' 'survey-hour x'; do
     # shellcheck disable=SC2086 # each is the command's words
     out=$(testsettings $a 2>&1) && fail "test-settings $a was taken"
     [[ $out == *"nothing changed"* ]] || fail "test-settings $a did not say why: $out"
   done
-  for a in 'budget 12' 'file-budget a.test 20' 'file-budget-clear a.test'; do
+  for a in 'budget 12' 'file-budget a.test 20' 'file-budget-clear a.test' 'survey' 'survey-hour' 'survey weekly monthly'; do
     # shellcheck disable=SC2086 # each is the command's words
-    testsettings $a > /dev/null 2>&1; [ $? = 2 ] || fail "the budget command test-settings $a was not a usage error"
+    testsettings $a > /dev/null 2>&1; [ $? = 2 ] || fail "test-settings $a was not a usage error"
   done
   for a in '' '   ' $'one\ntwo'; do
     out=$(testsettings slow-mark a.test "$a" 2>&1) && fail "the mark with the reason '$a' was taken"
@@ -367,7 +369,7 @@ tf_refused() { # the refusals, each checked: in a shell with testsettings() load
 }
 tf_saved() { # the settings saved: in a shell with testsettings() loaded (tf_as test-settings)
   local a
-  for a in 'slow-issues true' 'slow-mark c.test x' 'slow-mark-clear c.test'; do
+  for a in 'slow-issues true' 'slow-mark c.test x' 'slow-mark-clear c.test' 'survey weekly' 'survey-hour 5'; do
     # shellcheck disable=SC2086 # each is the command's words
     testsettings $a > /dev/null || fail "test-settings $a failed"
   done
@@ -385,6 +387,12 @@ t_tfsettings() {
   got=$(tf_in testspart 2026-11-09 | jq -c '.settings | {slowIssues, files}')
   [ "$got" = '{"slowIssues":true,"files":{"b.test":{"slowOnPurpose":"starts a loop of its own"}}}' ] \
     || fail "the part's settings: $got"
+  # The survey's settings (Bug caught: test-settings had no survey command, so the Board could not set it).
+  got=$(jq -c '.test | [.survey, .surveyHour]' "$R/.conveyor/project.json")
+  [ "$got" = '["weekly",5]' ] || fail "test-settings survey weekly and survey-hour 5 left test.survey and test.surveyHour $got"
+  loop test-settings survey off || fail "test-settings survey off failed"
+  got=$(jq -c '.test | [.survey, .surveyHour]' "$R/.conveyor/project.json")
+  [ "$got" = '[false,5]' ] || fail "test-settings survey off left test.survey and test.surveyHour $got"
 }
 
 # The Tests page shows what each Optimize did (#74). The Board filed #70, #71 and #72 for a.test (main has it) and #73

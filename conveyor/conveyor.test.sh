@@ -17,9 +17,9 @@
 set -uo pipefail
 . "$(dirname "$0")/tests/lib.sh"
 CASEFILES=("$SRC"/tests/*.test.sh)
-# <path> as a case file of tests/, or an error that names it (after <what>) and the run's exit 2.
+# <path> as a case file of tests/ (a name of lowercase words and digits, one hyphen between two), or an error that names it (after <what>) and the run's exit 2.
 pfr_casefile() { # <what> <path>
-  [[ ${2##*/} =~ ^[a-z0-9]+\.test\.sh$ ]] && [ -f "$2" ] && [ "$(cd "$(dirname "$2")" && pwd -P)" = "$SRC/tests" ] \
+  [[ ${2##*/} =~ ^[a-z0-9]+(-[a-z0-9]+)*\.test\.sh$ ]] && [ -f "$2" ] && [ "$(cd "$(dirname "$2")" && pwd -P)" = "$SRC/tests" ] \
     || { echo "$1$2: not a case file of $SRC/tests" >&2; exit 2; }
 }
 # ONE: the run is kept to one file, so it is never a whole-suite run (slot_whole, below), though it runs all ALL names.
@@ -98,7 +98,12 @@ TIMES=${CONVEYOR_TEST_TIMES:-}
 # stops the run at its first failed case: no case starts after it, each case still running is ended (case_halt()),
 # and the output names the cases not run. The run's own, not its cases': a loop a case runs reads its own rule.
 FAST=${CONVEYOR_TEST_FAILFAST:-}
-unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_SHELL_TEST_FILE CONVEYOR_TEST_TIMES CONVEYOR_TEST_FAILFAST
+# CONVEYOR_TEST_SLOTWAIT (a file's run of its own, lib/fileeach.sh) names a file where the runner keeps the seconds it
+# waited for a test slot for its cases: `<seconds>`, and while a wait goes on, ` <epoch second it began>` after them.
+# The file's own `# timeout:` limit does not count them (fe_clock). The run's own, not its cases': a runner a case
+# starts writes no wait of its own there. WAITUS: the microseconds waited so far.
+SLOTWAIT=${CONVEYOR_TEST_SLOTWAIT:-}; WAITUS=0
+unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_SHELL_TEST_FILE CONVEYOR_TEST_TIMES CONVEYOR_TEST_FAILFAST CONVEYOR_TEST_SLOTWAIT
 for CASE in $SEL; do case " $ALL " in *" $CASE "*) ;; *) echo "unknown case $CASE" >&2; exit 2 ;; esac; done
 # As many cases at once as it gets of the machine's test slots (lib/slots.sh), never a number of its own: a case
 # starts once the runner holds a slot for it (the run's home slot, or one of the pool), and the slot is the case's from
@@ -142,7 +147,10 @@ case_halt() {
 # With FAST, the wait for a slot looks for a failed case too (SLOT_STOP): a push that takes each slot coming free
 # would else hold the runner in slot_take while the cases still running go on.
 for CASE in $FIRST $REST; do
-  SLOT_STOP=${FAST:+case_red} slot_take || break
+  w0=${EPOCHREALTIME//[!0-9]/}; [ -z "$SLOTWAIT" ] || echo "$((WAITUS / 1000000)) $EPOCHSECONDS" > "$SLOTWAIT"
+  SLOT_STOP=${FAST:+case_red} slot_take; took=$?
+  WAITUS=$((WAITUS + ${EPOCHREALTIME//[!0-9]/} - w0)); [ -z "$SLOTWAIT" ] || echo "$((WAITUS / 1000000))" > "$SLOTWAIT"
+  [ "$took" = 0 ] || break
   [ -z "$FAST" ] || ! case_red || { slot_free; break; }
   run_case &
   [ -z "$FAST" ] || RUN[$CASE]=$!

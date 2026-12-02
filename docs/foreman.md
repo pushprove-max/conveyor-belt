@@ -202,8 +202,9 @@ see only that project. It shows:
   failed cases. While a release runs its failed cases again, the line also gives how many of the failed cases are
   done, and what runs now. With no run in progress, it shows how the last run ended.
 - `release: notes card <id> waits for the paused loop` when the belt is paused (`conveyor.sh control pause`) and the
-  release's notes card is still in the queue 2 minutes after `release-prep` added it. An older engine that still runs
-  does not start the notes card while the belt is paused. To let the card start, run `conveyor.sh control resume`.
+  release's notes card is still in the queue 2 minutes after `release-prep` added it. Only an older version of
+  Conveyor adds a notes card: this one keeps the notes draft in the state folder. The paused belt does not start the
+  card. To let the card start, run `conveyor.sh control resume`, or run `conveyor.sh release-run stop` to end the wait.
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason) and a problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
@@ -280,6 +281,9 @@ it up:
   while its process runs.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
+- The loop picks no card because cards in a row ended blocked: the wake names their issues, for example
+  `3 cards in a row blocked: #7, #8, #9`. `conveyor.sh control resume` starts the picks again
+  ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)).
 - A project is idle, with nothing on the belt and nothing to pick, on two polls in a row: the wake says "Conveyor is
   idle". When the host file has two records or more, the watcher reads the snapshot of each idle project again at the
   end of the poll. If the project is still idle, its idle wake comes at once, in a wake of its own. A project that is
@@ -411,7 +415,8 @@ files when the project's Your issues start in is Held. When the Rules tab's **Te
 no GitHub issue**) is On, the command files no issue. For a Foreman session, it starts a held card with no GitHub
 issue and says so: `conveyor.sh control release <card id>` releases the card after your yes. The Foreman runs the
 command with `foreman.sh ask <project> testissue`, so the issue or the card is held also when the project is on a
-host, or is another project of the Foreman's group.
+host, or is another project of the Foreman's group. The same is true for the cards of a suite plan that the Foreman
+files with `foreman.sh ask <project> suite-plan file <id>`.
 
 When the Rules tab's **Foreman orders** (under **Cards with no GitHub issue**) is On, the Foreman starts a change that
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with

@@ -355,7 +355,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 - **Second-model review.** A second model reviews each card from P0 to P3 with diff-checked proof lines.
 - **Judge model.** An optional judge screens findings before fixes run, declines invalid claims, and protects chosen kinds. Non-harm findings never block a card.
 - **Follow-ups and outside bugs.** Unrelated bugs and open harm findings become follow-up cards on landing.
-- **Warm fix sessions.** Claude fix sessions resume the cached session to cut repeat cost.
+- **Warm fix sessions.** Claude and Codex fix sessions resume the cached session to cut repeat cost.
 - **Declined findings.** Dismiss or build declined findings on the Board. Conveyor stops reviewers from repeating invalid claims.
 - **Judge replay.** Replay past reviews through another judge model to compare cost and decisions.
 - **Accepted limits.** List trade-offs under `## Accepted limits` in your README so reviewers skip them. A reviewer still reports a listed trade-off when a card's change gives a concrete wrong output because of it.
@@ -398,7 +398,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [Harm or self-heals](docs/cards.md#harm-or-self-heals) · [Self-heals tab](docs/board.md#self-heals-tab)
 
 - **Self-heals list.** Non-harm findings and lower-priority follow-ups park here instead of spawning cards, and unseen entries expire.
-- **Docs sweeps.** Docs drift outside edited lines collects on the docs list, with optional automatic sweeps and harm batches.
+- **Docs sweeps.** Docs drift collects on the docs list, with optional automatic sweeps and harm batches.
 - **Batch triage.** On the Self-heals tab, inspect proof, bundle entries into a batch card, promote hits to harm, or drop them.
 - **Backlog sorting.** The judge sorts your existing follow-up and audit issues onto the self-heals list or into the queue.
 

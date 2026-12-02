@@ -467,7 +467,7 @@
     const h = S.ctx.h;
     [['cardusd', 'Card dollar limit', 'dollars one card can spend before it stops with its work kept', USD_STEPS],
       ['issueusd', 'Issue dollar limit', 'dollars all cards of one issue can spend before the next card stops', USD_STEPS],
-      ['dayusd', 'Project daily dollar limit', 'dollars all cards of the project can spend in a day: near it, no new card starts until the next day, or until you raise the limit or set it to Off',
+      ['dayusd', 'Project daily dollar limit', 'dollars this project can spend in a day; at 90% no new card starts',
         [50, 100, 200, 500, 1000]]].forEach(([key, name, what, presets]) => {
       const usd = num(r[key]);
       if (usd === null) return;

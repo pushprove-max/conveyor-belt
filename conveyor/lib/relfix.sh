@@ -240,7 +240,7 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
   done <<<"$x"
 }
 # The notes card a pause lets through: the card release-prep started that the project's release record waits on (state
-# waiting, ended, not started again or stopped, notes.card: relnoteswait(), lib/fulltest.sh). Prints its id, or nothing
+# waiting, ended, not started again or stopped, notes.card: a record an older engine left). Prints its id, or nothing
 # when no record is there or it waits on no notes card. A record that is not a JSON object, or that waits on notes with
 # no card id, fails, and the log names the file: the pause then holds every card.
 pausenotes() {

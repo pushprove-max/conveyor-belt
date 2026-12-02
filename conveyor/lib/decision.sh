@@ -46,7 +46,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
     || { askspent "$wt" "$4"; echo "the card records could not be read to count the decisions this card asked"; return 1; }
   [ "$k" -lt "$ASKMAX" ] || { askspent "$wt" "$4"; echo "asked more than $ASKMAX decisions"; return 1; }
   q=$(askread "$wt") || { askspent "$wt" "$4"; echo "$q"; return 1; }
-  s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
+  s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.agent // "claude") == "claude" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
     | {id, seat: {model, agent: "claude", effort: ($f.effort | strings // "")}}' "$wt.claudelast" 2>/dev/null) && id=$(jq -r .id <<<"$s") \
     || { askspent "$wt" "$4"; echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it"; return 1; }
   rm -f "$wt.decided"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"
@@ -71,19 +71,33 @@ askspent() { # <worktree> <the asking session's fields>
   if [ -s "$1.spent" ] && s=$(jq -ce --argjson f "$f" "$BOTHTRIES" "$1.spent" 2>/dev/null); then printf '%s\n' "$s" > "$1.spent"
   else jq -c '{step: "build"} + del(.ok)' <<<"$2" > "$1.spent"; fi
 }
-# `conveyor.sh decide <card> <option number>`: the owner's answer to the decision <card> waits on (its last line a
+# `conveyor.sh decide <card> <option number> [--asked <time>]`: the owner's answer to the decision <card> waits on (its last line a
 # decision step, and ASKFILE still in its worktree), an option number of that step. The number goes to
 # <worktree>.decided, which askowner() waits for, and the file is removed, so a second answer finds no decision.
 # <worktree>.decided appears whole or not at all: the number is written to a file of this call's own first, then linked
 # to that name, which fails when an answer is there already. Exit 3
 # and no line when the card waits on no decision: testaction.sh then reads the call as a decision kept on a card with
 # no GitHub issue (carddecide(), lib/testcardact.sh), which refuses any other card. Exit 2 and a line when the number
-# is no option, or the card was answered already.
-decideanswer() { # <card> <option number>
-  local wt=$CARDS/${1:-} q o d # ${1:-}: with no card, the usage of carddecide() is printed (exit 3), not an unset-variable error
-  [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 3
-  q=$(stdb ask card "$1" 2>/dev/null | jq -cs --arg c "$1" 'map(select(.card == $c)) | last | select(.step == "decision") | .decision | objects' 2>/dev/null)
-  [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] || return 3
+# is no option, or the card was answered already. With --asked <time> (the Board's option buttons: the time of the
+# decision line whose question the button shows), exit 2 and a line, never 3, unless the card waits on that very
+# decision: a button of a question the card no longer asks (it asks another, or it was answered, shut or blocked) never
+# answers another question, nor keeps its number as a blocked card's decision.
+decideanswer() { # <card> <option number> [--asked <time>]
+  local wt=$CARDS/${1:-} q o d at='' # ${1:-}: with no card, the usage of carddecide() is printed (exit 3), not an unset-variable error
+  if [ $# = 4 ] && [ "$3" = --asked ]; then
+    at=$4
+    [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || { echo "conveyor: $(printf '%q' "$1") is no card id; nothing changed" >&2; return 2; }
+  else
+    [ $# = 2 ] && [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+$ ]] || return 3
+  fi
+  q=$(stdb ask card "$1" 2>/dev/null | jq -cs --arg c "$1" 'map(select(.card == $c)) | last | select(.step == "decision" and (.decision | type) == "object") | {at: .time, d: .decision}' 2>/dev/null)
+  if [ -n "$at" ]; then
+    [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] && [ "$(jq -r .at <<<"$q")" = "$at" ] \
+      || { echo "conveyor: card $1 waits on no decision asked at $(printf '%q' "$at") now: it asks another, or it was answered, shut or blocked; nothing changed" >&2; return 2; }
+  else
+    [ -n "$q" ] && [ -e "$wt/$ASKFILE" ] || return 3
+  fi
+  q=$(jq -c .d <<<"$q")
   o=$(jq -r --arg a "$2" 'select($a | test("^[1-9]$")) | .options[($a | tonumber) - 1] | strings' <<<"$q")
   [ -n "$o" ] || { echo "conveyor: card $1 asked a decision of $(jq '.options | length' <<<"$q") options: give the number of one, 1 to $(jq '.options | length' <<<"$q"), not $(printf '%q' "$2"); nothing changed" >&2; return 2; }
   d=$wt.decided.$$; printf '%s\n' "$2" > "$d" || { rm -f "$d"; echo "conveyor: the answer of card $1 could not be written to $d; nothing changed" >&2; return 2; }

@@ -58,6 +58,10 @@ class StdioSession(unittest.TestCase):
         os.makedirs(os.path.join(plugin, 'hooks'))
         for f in ('server.py', 'view.html'):
             shutil.copy(os.path.join(HERE, f), os.path.join(plugin, 'desktop', 'units-mcp', f))
+        # The Board's metrics read, which the server puts in the view (view_html).
+        parts = os.path.join(plugin, '.claude', 'dashboard', 'parts')
+        os.makedirs(parts)
+        shutil.copy(os.path.join(ROOT, '.claude', 'dashboard', 'parts', 'metrics-read.js'), parts)
         # units.tsx, whose FEED_DIR script names the Board's folder for the server as for /units.
         shutil.copy(os.path.join(ROOT, 'hooks', 'units.tsx'), os.path.join(plugin, 'hooks', 'units.tsx'))
         home, data, board = (os.path.join(cls.tmp, d) for d in ('home', 'data', 'board'))
@@ -137,11 +141,16 @@ class StdioSession(unittest.TestCase):
         self.assertEqual((c['host']['name'], c['own'], c['foreman'][-1], c['note']), ('buildbox', 'bakery', 'listening', ''), f'tools/call units on {FIXTURE}')
 
     def test_resource_is_the_view(self):
-        # Bug it catches: the ui:// resource is not view.html, or not marked as an MCP App, so Desktop draws nothing.
+        # Bug it catches: the ui:// resource is not view.html, or not marked as an MCP App, so Desktop draws nothing; or
+        # it lacks the Board's metrics read in place of its marker, so the view's Metrics has no read to draw from.
         c = self.result(4)['contents']
         with open(os.path.join(HERE, 'view.html')) as f:
             view = f.read()
-        self.assertEqual([(x['uri'], x['mimeType'], x['text']) for x in c], [(URI, 'text/html;profile=mcp-app', view)], f'resources/read of {self.sent!r}')
+        with open(os.path.join(ROOT, '.claude', 'dashboard', 'parts', 'metrics-read.js')) as f:
+            part = f.read()
+        want = view.replace('<script data-part="metrics-read"></script>', f'<script>\n{part}</script>')
+        self.assertNotEqual(want, view, 'view.html has the metrics-read marker')
+        self.assertEqual([(x['uri'], x['mimeType'], x['text']) for x in c], [(URI, 'text/html;profile=mcp-app', want)], f'resources/read of {self.sent!r}')
 
 
 class FetchPath(unittest.TestCase):
@@ -212,6 +221,32 @@ class NoAnswer(unittest.TestCase):
         r = server.units(None, datetime.datetime(2026, 11, 26, 19, 12, tzinfo=datetime.UTC))
         self.assertEqual((r['content'][0]['text'], r['structuredContent']['records']),
                          ('units: the Conveyor snapshot cannot be read (the fetch did not run)', []), 'units(None)')
+
+
+class ViewHtml(unittest.TestCase):
+    def test_a_view_it_cannot_fill_is_an_error_not_a_view_with_no_read(self):
+        # Bug it catches: a view with no marker, two markers or no metrics read beside it is given as it is, and its
+        # Metrics then draws from no read (the view's script stops) instead of the read failing with why.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        here = os.path.join(tmp, 'desktop', 'units-mcp')
+        os.makedirs(here)
+        old = server.HERE
+        self.addCleanup(setattr, server, 'HERE', old)
+        server.HERE = server.Path(here)
+        marker = '<script data-part="metrics-read"></script>'
+        for view, has_part, want in [(f'<p>{marker}</p>', False, OSError), ('<p></p>', True, ValueError), (marker * 2, True, ValueError)]:
+            with open(os.path.join(here, 'view.html'), 'w') as f:
+                f.write(view)
+            if has_part:
+                os.makedirs(os.path.join(tmp, '.claude', 'dashboard', 'parts'), exist_ok=True)
+                with open(os.path.join(tmp, '.claude', 'dashboard', 'parts', 'metrics-read.js'), 'w') as f:
+                    f.write('globalThis.X = 1\n')
+            with self.assertRaises(want, msg=f'view_html of view.html {view!r} with the part {has_part}'):
+                server.view_html()
+        with open(os.path.join(here, 'view.html'), 'w') as f:
+            f.write(f'<p>{marker}</p>')
+        self.assertEqual(server.view_html(), '<p><script>\nglobalThis.X = 1\n</script></p>', 'view_html of one marker')
 
 
 if __name__ == '__main__':

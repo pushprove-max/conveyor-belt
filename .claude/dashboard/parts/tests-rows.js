@@ -11,7 +11,7 @@
     failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box, rowAction,
     caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions, actionsHead,
     selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns, optRunSaid, recent,
-    removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl, debugBtn, debugBox, debugRun, draw, placed;
+    removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl, COUNT, debugBtn, debugBox, debugRun, draw, placed;
 
   // ---- the figures ----
   // A figure that counts the files of a status is a button that shows that status alone, as its filter chip does
@@ -62,7 +62,6 @@
     if (k === 'timeline' && (S.older.get(dk(file)) || {}).error) S.older.delete(dk(file));  // a failed read is tried again
     S.tabs.set(dk(file), k); S.keep = { act: `tab-${k}`, file }; draw();
   };
-  const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
   // Its landed Optimize issues whose numbers are on record, oldest first, each with what it did.
   const gains = (f) => optsOf(f).filter((o) => o.state === 'landed').reverse().map((o) => ({ o, g: gainOf(o) })).filter((x) => x.g);
   // Its state in one paragraph: its CPU s now, after which Optimize cards, and its trend.
@@ -720,7 +719,7 @@
     el.replaceChildren(root, noteOf(el));
     return root;
   }
-  // The Test settings panel (#1088): Test actions, Test limits, Test history and Auto-file. With no test figures (the pack does not
+  // The Test settings panel (#1088): Test actions, Test limits, Test history, Test-speed survey and Auto-file. With no test figures (the pack does not
   // read: tests is null) it says so and holds none of them: Test limits and Auto-file read the figures, and the Tests
   // model is only for Judge and Explain the slowdown, which act on the table's files, and there is no table then.
   function drawSet() {
@@ -731,7 +730,7 @@
       return;
     }
     // Drawn inside placed() (a function, not the parts): it keeps the handlers the draw adds to a field (heard).
-    const parts = () => (tests() ? [actionsHead(), limits(), history(), autofile()]
+    const parts = () => (tests() ? [actionsHead(), limits(), history(), surveyPart(), autofile()]
       : [h('p', 'warn-note', 'Conveyor could not read the test settings of this project. Its pack does not read, or the build machine runs an older Conveyor.')]);
     placed(rootOf(el, 'tests tests-set'), parts, still, S.ctx, PLACE);
   }
@@ -790,8 +789,8 @@
       failKinds, mutDone, survivors, trimmed, mutState, mutCell, progress, send, verdictChip, reasonOf, box,
       rowAction, caseHit, shows, neverWhy, wholeCost, wallWhy, runBy, asking, stepButtons, judged, rowActions,
       actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, anyIssueUrl,
-      debugBtn, debugBox, debugRun, draw } = shared);
+      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, anyIssueUrl,
+      COUNT, debugBtn, debugBox, debugRun, draw } = shared);
     ({ placed } = window.DASH_APP.use('rules-place'));
     return { ISSUE_URL, drawSet, drawTests };
   });

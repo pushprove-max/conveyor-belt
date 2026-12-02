@@ -30,7 +30,8 @@ t_kept() {
 # The comment block() posts on the issue of a review block. Bugs it catches: the headline was the card id; the
 # finding that blocked the card was cut mid-word (300 characters in the reason, 600 in the comment) and then shown
 # again whole among the review's raw lines, with their [E<n>] marks, EARLIER, DONE-WHEN and VERDICT lines, and the
-# declined findings mixed in.
+# declined findings mixed in; the Next line was not the approved one sentence (two more on how the card applies the
+# kept work followed it).
 t_keptcomment() {
   local long body head; setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept; head=$(git -C "$R" rev-parse HEAD)
   long="[P1] [E7] conveyor/x.sh:258 A picker for one follow-up can clear another. Proof: $(seq -s ', step ' 1 120), END"
@@ -54,7 +55,7 @@ t_keptcomment() {
   # Bug: a review block's reason is one line, so its comment had no last output at all.
   [[ $body == *$'<details><summary>Last output</summary>\n\n```\nFixed E1 in x.sh.\nThe cases pass.\n```\n\n</details>'* ]] \
     || fail "the review block's comment does not fold the fix session's last reply ($FXWT.out): $body"
-  [ "$(tail -n 3 <<<"$body")" = "**Next:** \`conveyor.sh retry 7\` builds the next card from the kept work (1 file, 1 KB). The card applies it as it is while it applies to main. When it does not, a session brings it onto main.
+  [ "$(tail -n 3 <<<"$body")" = "**Next:** \`conveyor.sh retry 7\` builds the next card from the kept work (1 file, 1 KB).
 
 <sub>Card c7 · \`<state>/kept/c7/c7.patch\` · built on ${head:0:7}</sub>" ] || fail "the comment does not end with the Next line and the footer: $(tail -n 3 <<<"$body")"
 }
@@ -149,13 +150,17 @@ t_kepttidy() {
 # the worktree stays and block() removes the side files itself, not through tidy().
 t_kepttidystay() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt 'echo two >> a.txt' k.txt kept
-  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"
+  : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; echo 'Assumed: a reading: a cause' > "$FXWT.assumed"
   mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
   st 'select(.step == "blocked") | .reason' | grep -qF "its worktree is left at $FXWT]" \
     || fail "block c7 with the kept folder's place taken did not take the stay branch: $(st 'select(.step == "blocked") | .reason')"
   [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] \
     || fail "block c7 (exit $RC, change not kept) left .trust or .carried beside its worktree: $(ls "$(dirname "$FXWT")")"
+  # Bug it catches: the stay branch's cleanup removed .assumed that the evidence loop could not move, though the
+  # reason names it as left beside the worktree.
+  [ "$(cat "$FXWT.assumed" 2>&1)" = 'Assumed: a reading: a cause' ] \
+    || fail "block c7 in the stay branch removed .assumed it could not move: $(st 'select(.step == "blocked") | .reason')"
 }
 # The same bug in block()'s hold branch: the rebuild left no change, and the reviewed patch from before it could not
 # be kept (the kept folder's place is taken), so block() removes the worktree and the side files itself.
@@ -163,12 +168,20 @@ t_kepttidyhold() {
   setup "[$(issue 7 2026-01-01)]"; fx_wt ':' k.txt kept
   : > "$FXWT.trust"; echo 'finding number 1' > "$FXWT.carried"; echo 'a patch' > "$FXWT.patch"; echo 'a base' > "$FXWT.base"
   printf 'tree\t%040d\na.txt\n' 0 > "$FXWT.fastfit"; mkdir -p "$FXWT.deps" && echo 'F a.txt' > "$FXWT.deps/a.test.sh"
+  # .settings and .claudelast too: an inline comment on block()'s hold line once turned its whole cleanup into comment text.
+  echo '{}' > "$FXWT.settings"; echo '{"id":"s1"}' > "$FXWT.claudelast"
+  # Bug it catches: the hold branch's cleanup removed .assumed (the `Assumed: ` lines) that the evidence loop could not
+  # move, while the reason told staff it was still beside the worktree.
+  echo 'Assumed: a reading: a cause' > "$FXWT.assumed"
   mkdir -p "$ST/kept" && : > "$ST/kept/c7" || fail "the kept folder's place could not be taken"
   fx_in 'block c7 7 "$FXWT" "build: the model API refused"'
   st 'select(.step == "blocked") | .reason' | grep -qF "it is left at $FXWT.patch]" \
     || fail "block c7 with no change, a .patch and the kept folder's place taken did not take the hold branch: $(st 'select(.step == "blocked") | .reason')"
+  st 'select(.step == "blocked") | .reason' | grep -qF '.stabilised, .assumed]' && [ "$(cat "$FXWT.assumed" 2>&1)" = 'Assumed: a reading: a cause' ] \
+    || fail "block c7 in the hold branch, with .assumed not moved, removed it or did not name it as left: $(st 'select(.step == "blocked") | .reason')"
   [ "$RC" = 0 ] && [ ! -e "$FXWT.trust" ] && [ ! -e "$FXWT.carried" ] && [ ! -e "$FXWT.fastfit" ] && [ ! -e "$FXWT.deps" ] \
-    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit or .deps beside its worktree: $(ls "$(dirname "$FXWT")")"
+    && [ ! -e "$FXWT.settings" ] && [ ! -e "$FXWT.claudelast" ] \
+    || fail "block c7 (exit $RC, rebuild's patch not kept) left .trust, .carried, .fastfit, .deps, .settings or .claudelast beside its worktree: $(ls "$(dirname "$FXWT")")"
 }
 # Bug it catches: when the kept folder could not be made, the blocked reason named .out.first alone as left beside the
 # worktree, though the numbered ones (.out.first-2 and on) were left there too.
@@ -453,6 +466,48 @@ t_kepttestfail() {
   kepttestblock 'the changed tests failed again after their 3 fix rounds (exit 1); nothing landed.' 'Add (a).'
   [ "$(jq -c '[.rc, .mode, .note, .staged]' <<<"$RESUMED")" = '[0,"land","starting at the tests from the kept patch of card c1-9: no build and no review",["a.txt"]]' ] \
     || fail "a card blocked because its changed tests failed again, on an unchanged issue, did not start at its tests with no build and no review: $RESUMED"
+}
+# kepttestmockup <kept> <stored>: kepttestblock of a card blocked in its Test step, the copy of the mockup its review
+# read kept with its patch (<kept>, its first line, or - for none) and the mockup stored for #9 now (<stored>, or -).
+kepttestmockup() {
+  KM=$1 SM=$2 kepttestblock 'the changed tests failed again after their 3 fix rounds (exit 1); nothing landed.' 'Add (a).' '' "$GO" '' \
+    '[ "$KM" = - ] || echo "$KM" > "$K/c1-9.mockup.html"; mkdir -p "$ST/mockups"; [ "$SM" = - ] || echo "$SM" > "$ST/mockups/9.html"'
+}
+# Bug it catches: a card passed its review against mockup A and blocked in its Test step; mockup B was stored, and the
+# retry landed on the review of A, with no one holding the change to B. So did one whose review read no mockup.
+t_kepttestmockup() {
+  kepttestmockup '<p>A</p>' '<p>B</p>'
+  [ "$(jq -c '[.rc, .mode, .note]' <<<"$RESUMED")" = '[0,"review","reviewing the kept patch of card c1-9 against the approved mockup stored since its review: no build"]' ] \
+    || fail "a card blocked in its Test step after a review of mockup A, with mockup B stored since, was not reviewed again with no build: $RESUMED"
+}
+t_kepttestmockupnew() {
+  kepttestmockup - '<p>A</p>'
+  [ "$(jq -r .mode <<<"$RESUMED")" = review ] || fail "a card blocked in its Test step after a review with no mockup, with mockup A stored since, was not reviewed again: $RESUMED"
+}
+# Bug it catches: the mockup check sent to review a kept patch whose review read the mockup stored now.
+t_kepttestmockupsame() {
+  kepttestmockup '<p>A</p>' '<p>A</p>'
+  [ "$(jq -c '[.rc, .mode]' <<<"$RESUMED")" = '[0,"land"]' ] || fail "a card blocked in its Test step after a review of the mockup stored now did not start at its tests: $RESUMED"
+}
+# Bug it catches: the resume read the stored mockup (A, the one the kept review read), and the copy was made after it;
+# mockup B, stored between the two (here by worktree.setup, which runs once the retry has written its worktree step),
+# was the copy of a card that started at its tests on the review of A. The card's copy is made before the resume, so
+# the copy it holds as it lands with no review is the one that review read, and B reaches only the next card.
+t_kepttestmockuprace() {
+  local b=$T/$CASE/b.html
+  resumesetup 9
+  portkept 9 c1-9 'the changed tests failed again after their 3 fix rounds (exit 1); nothing landed.' 'echo two >> a.txt' "$GO"
+  jq -cn '{body: "Add (a)."}' > "$K/c1-9.body"; issue 9 2026-01-01 | jq -c '[.body = "Add (a)."]' > "$STUB/issues.json"
+  mkdir -p "$ST/mockups" && echo '<p>A</p>' > "$ST/mockups/9.html" && cp "$ST/mockups/9.html" "$K/c1-9.mockup.html" && echo '<p>B</p>' > "$b" || fail "the mockups could not be made"
+  tune --arg s "cp $b $ST/mockups/9.html" '.worktree.setup = $s'
+  echo 'cp "$PWD.mockup.html" "$STUB/copy-at-test"' >> "$STUB/test-cmd"
+  loop retry 9 > /dev/null || fail "the retry of #9 exited non-zero"
+  # loop: the store must come between the retry's worktree step and its brief, inside card(); only a real run puts it there.
+  loop run --only 9 > "$T/$CASE/run.out" 2>&1
+  cmp -s "$b" "$ST/mockups/9.html" || fail "worktree.setup did not store mockup B during the retried card: $(tail -n 5 "$T/$CASE/run.out")"
+  [ ! -s "$STUB/reviews" ] || fail "the retried card, its copy the mockup A its kept review read, was reviewed again"
+  [ "$(cat "$STUB/copy-at-test" 2>&1)" = '<p>A</p>' ] \
+    || fail "the retried card started at its tests on the review of mockup A with its copy: $(cat "$STUB/copy-at-test" 2>&1); its steps: $(steps 9)"
 }
 t_kepttestvoid() {
   kepttestblock 'the changed tests gave no result 3 times in a row (killed by a signal); nothing landed.' 'Add (a).'

@@ -24,6 +24,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 URI = "ui://conveyor/units"
 MIME = "text/html;profile=mcp-app"
+# The line of view.html that view_html() fills with the Board's metrics read.
+VIEW_PART = '<script data-part="metrics-read"></script>'
 # /units draws its text at the session's columns, else 56 (hooks/units.tsx): the Chat tab has no columns.
 WIDTH = 56
 # As hooks/units.tsx waits for the fetch.
@@ -408,6 +410,22 @@ def read_limit(checkout):
 
 # ---- MCP over stdio: one JSON-RPC message a line ----
 
+def view_html():
+    """view.html with the Board's read of Cost by step, Time in each step and By model, which the view shares with the
+    Board and /units (.claude/dashboard/parts/metrics-read.js), in the view's marker script: Desktop draws the view
+    from this one text. The part is the one beside the server, as `conveyor.sh setup desktop` bundles it, else the
+    plugin's own (the server run from the plugin's checkout). OSError when either file cannot be read; ValueError when
+    the view has no marker or the part would end the script early."""
+    html = (HERE / "view.html").read_text(encoding="utf-8")
+    beside = HERE / "metrics-read.js"
+    part = (beside if beside.is_file() else HERE.parents[1] / ".claude" / "dashboard" / "parts" / "metrics-read.js").read_text(encoding="utf-8")
+    if html.count(VIEW_PART) != 1:
+        raise ValueError(f"view.html has {html.count(VIEW_PART)} {VIEW_PART} lines, not 1")
+    if "</script" in part.lower():
+        raise ValueError("metrics-read.js holds </script")
+    return html.replace(VIEW_PART, f"<script>\n{part}</script>")
+
+
 def answer(msg, checkout):
     """The result of one request, or (code, message) for an error."""
     method, params = msg.get("method"), msg.get("params") or {}
@@ -430,7 +448,11 @@ def answer(msg, checkout):
     if method == "resources/read":
         if params.get("uri") != URI:
             return (-32602, f"no resource {params.get('uri')!r}")
-        return {"contents": [{"uri": URI, "mimeType": MIME, "text": (HERE / "view.html").read_text(encoding="utf-8")}]}
+        try:
+            text = view_html()
+        except (OSError, ValueError) as e:
+            return (-32603, f"{URI} cannot be read: {e}")
+        return {"contents": [{"uri": URI, "mimeType": MIME, "text": text}]}
     return (-32601, f"no method {method!r}")
 
 

@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 300
+# Engine cases: the suite plan (lib/suiteplan.sh): `testaction suite-plan [--target <min>]` runs one session of the
+# Tests seat on the suite's facts (tools/suiteaudit.py), keeps the plan its TOGGLE lines and CARD blocks give in its
+# record, and the snapshot gives the newest plan in tests.suitePlan; `suite-plan file <id>` files its cards in wave order.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/wait.sh"
+# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
+SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+
+# Bugs caught: a plan whose cards lost their wave, dependencies or savings, or whose text ran into the next block; a
+# TOGGLE of a setting that is no accelerator, or a second one of a setting, kept as a toggle; a card kept that depends
+# on a card left out or of the same wave, so filing it in wave order would link a card not yet filed; a block with no
+# END CARD, a bad field or no text kept; a card kept whose text has no `## Done when` item, which `suite-plan file`
+# cannot file as an issue, or a card that depends on it; a line left out with no word of which line and why. Read as tarun() reads a
+# session's text at its end (spparse()).
+t_spparse() {
+  local d=$T/$CASE out rec='{"accelerators": {"testTmpfs": {"on": false}, "test.cache": {"on": false}}}'
+  mkdir -p "$d" || fail "no case folder"
+  printf '%s\n' 'Plan below.' '- TOGGLE: `testTmpfs` | on | the suite writes to disk' 'TOGGLE: test.cache | on |' 'TOGGLE: nope | on | no such' \
+    'TOGGLE: testTmpfs | off | a second' 'WAVE: 1' \
+    'CARD: Share one fixture' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 120 s' '' 'Make the fixture once.' '' '## Done when' '- x' '' 'END CARD' \
+    '**CARD: Pool the runner**' 'WAVE: 2' 'DEPENDS: 1' 'SAVES: 60.5' 'Pool it.' '## Done when' '- pooled' 'END CARD' \
+    'CARD: Bad wave' 'WAVE: 0' 'DEPENDS: none' 'SAVES: 1' 'x' 'END CARD' \
+    'CARD: Needs the bad one' 'WAVE: 2' 'DEPENDS: 3' 'SAVES: 5' 'y' 'END CARD' \
+    'CARD: Same wave' 'WAVE: 1' 'DEPENDS: 1' 'SAVES: 5' 'z' 'END CARD' \
+    'CARD: No text' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 5' 'END CARD' \
+    'CARD: Open' 'WAVE: 3' 'DEPENDS: 2' 'SAVES: 5' 'w' \
+    'CARD: No Done when' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 5' 'v' '```' '## Done when' '- fenced' '```' 'END CARD' \
+    'CARD: Needs no Done when' 'WAVE: 2' 'DEPENDS: 8' 'SAVES: 5' 'u' '## Done when' '- u' 'END CARD' > "$d/plan.txt"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/plan.txt" "$rec")
+  [ "$out" = '{"toggles":[{"setting":"testTmpfs","value":"on","reason":"the suite writes to disk"}],"cards":[{"n":1,"title":"Share one fixture","wave":1,"depends":[],"saves":120,"body":"Make the fixture once.\n\n## Done when\n- x"},{"n":2,"title":"Pool the runner","wave":2,"depends":[1],"saves":60.5,"body":"Pool it.\n## Done when\n- pooled"}],"skipped":[{"line":3,"why":"TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>"},{"line":4,"why":"TOGGLE names nope, no accelerator of the facts"},{"line":5,"why":"a second TOGGLE of testTmpfs"},{"line":6,"why":"WAVE is outside a CARD block"},{"line":27,"why":"CARD 3: WAVE is not a whole number from 1"},{"line":32,"why":"CARD 4 depends on 3: no card of an earlier wave"},{"line":38,"why":"CARD 5 depends on 1: no card of an earlier wave"},{"line":44,"why":"CARD 6 has no text"},{"line":49,"why":"CARD 7 has no END CARD line"},{"line":54,"why":"CARD 8 has no ## Done when section with an item"},{"line":64,"why":"CARD 9 depends on 8: no card of an earlier wave"}]}' ] \
+    || fail "the plan of $d/plan.txt is not its two cards in waves and its one toggle, with each other line named in skipped (card 8's Done when is only in a fenced block, which gh_write() refuses to file): $out"
+  # Odd data: an empty text is an empty plan; a record with no accelerators keeps no toggle.
+  : > "$d/empty.txt"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/empty.txt" "$rec") && [ "$out" = '{"toggles":[],"cards":[],"skipped":[]}' ] || fail "the plan of an empty text is not empty: $out"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/plan.txt" '{}' | jq -c '[.toggles, (.skipped[0:2] | map(.why))]')
+  [ "$out" = '[[],["TOGGLE names testTmpfs, no accelerator of the facts","TOGGLE does not read as TOGGLE: <setting> | <value> | <reason>"]]' ] \
+    || fail "a record with no accelerators kept a toggle of $d/plan.txt: $out"
+  # Bug caught: a card with two Done-when headings, each with a bullet, was skipped as having no Done-when section,
+  # which drops issueform()'s reason and tells the owner to add a section that is there.
+  printf '%s\n' 'CARD: Two' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 5' 't' '## Done when' '- a' '## Done when' '- b' 'END CARD' > "$d/two.txt"
+  out=$(. "$SRC/lib/suiteplan.sh" && spparse "$d/two.txt" "$rec" | jq -c '[.cards, .skipped]')
+  [ "$out" = '[[],[{"line":1,"why":"CARD 1: this issue has more than one \"Done when\" heading, at lines 2, 4 of its body (a heading in a fenced code block counts too when it is before the section or before one of its bullets). Keep one \"## Done when\" section with all its bullets, take out each other \"Done when\" heading and file it again."}]]' ] \
+    || fail "a card of $d/two.txt with two Done-when headings was not skipped with issueform()'s reason, naming both lines: $out"
+}
+
+# Bugs caught: a suite plan started with no Tests seat, or on a target that is no number of minutes; a session not
+# given the facts, the 5 slowest files and the smallest 1-case file; a plan lost in the session's text instead of kept
+# in its record; a snapshot with no tests.suitePlan. It runs the real session in the background, as a judge's, and
+# waits for its record to end (wait_until): what is checked is the record and prompt the queued runner writes.
+t_spsession() {
+  tasetup; local id out f
+  jq -cn '{time: "2026-11-03T00:00:00Z", how: "full", sha: "", files: {"tests/x.test.sh": {result: "ok", sec: 50, cpu: 45.5}}}' > "$ST/suiteruns.jsonl"
+  out=$(loop testaction suite-plan 2>&1); [ $? = 2 ] && grep -q 'no Tests seat is set' <<<"$out" || fail "testaction suite-plan with no Tests seat was not refused, saying why: $out"
+  [ ! -d "$ST/testactions" ] || fail "testaction suite-plan with no Tests seat made a record: $(ls "$ST/testactions")"
+  loop control tests claude m-tests high > /dev/null || fail "control tests was refused"
+  out=$(loop testaction suite-plan --target 0 2>&1); [ $? = 2 ] && grep -q 'not "0"' <<<"$out" || fail "testaction suite-plan --target 0 was not refused: $out"
+  out=$(loop testaction suite-plan --target 2>&1); [ $? = 2 ] && grep -q 'usage: conveyor.sh testaction suite-plan' <<<"$out" || fail "testaction suite-plan --target with no minutes was not refused: $out"
+  [ ! -d "$ST/testactions" ] || fail "a refused suite plan made a record: $(ls "$ST/testactions")"
+  printf '%s\n' 'TOGGLE: testTmpfs | on | the files write to disk' 'CARD: Share one fixture' 'WAVE: 1' 'DEPENDS: none' 'SAVES: 30' 'Make it once.' '## Done when' '- once' 'END CARD' \
+    'CARD: Pool the runner' 'WAVE: 2' 'DEPENDS: 1' 'SAVES: 10' 'Pool it.' '## Done when' '- pooled' 'END CARD' > "$STUB/ta-last"
+  : > "$STUB/ta-go"
+  id=$(loop testaction suite-plan --target 7 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "testaction suite-plan --target 7 did not start: $id"
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the suite plan $id did not end done"
+  [ "$(tarec "$id" '[.action, .file, .target, .model, (.accelerators | has("testTmpfs")), .toggles, ([.cards[] | [.n, .wave, .depends]]), .skipped] | tojson')" \
+    = '["suite-plan",null,7,"m-tests",true,[{"setting":"testTmpfs","value":"on","reason":"the files write to disk"}],[[1,1,[]],[2,2,[1]]],[]]' ] \
+    || fail "the record of the suite plan does not hold its target, accelerators, toggle and cards in waves: $(cat "$ST/testactions/$id.json")"
+  f=$ST/testactions/$id.facts
+  out=$(cat "$STUB"/ta-prompt.*)
+  grep -qF 'Target: 7 minutes.' <<<"$out" && grep -qF "$(jq -c '.slowest[0]' "$f")" <<<"$out" && grep -qF '"file":"tests/x.test.sh"' <<<"$out" \
+    && grep -qF "The smallest file of one case: $(jq -r 'if .floor == null then "none" else .floor | tojson end' "$f")" <<<"$out" \
+    && [[ $out == *"The facts of the suite:"$'\n'"$(jq -c . "$f")"* ]] && grep -qF 'TOGGLE: <setting> | <value> | <one-line reason>' <<<"$out" && grep -qF 'END CARD' <<<"$out" \
+    || fail "the prompt does not give the target, the slowest files, the smallest 1-case file, the facts of $f and the plan's form: $out"
+  # The newest plan that ended done: not an older done one, nor a newer one that failed with no plan.
+  jq -cn '{id: "0000000000a1", action: "suite-plan", file: null, start: "2020-01-01T00:00:00Z", state: "done", target: 3, toggles: [], cards: []}' > "$ST/testactions/0000000000a1.json"
+  jq -cn '{id: "0000000000a2", action: "suite-plan", file: null, start: "2099-01-01T00:00:00Z", state: "failed", target: 4}' > "$ST/testactions/0000000000a2.json"
+  out=$(loop snapshot --fresh | jq -c --arg id "$id" '.tests.suitePlan | [.id == $id, .target, (.accelerators | has("testTmpfs")), (.toggles | length), [.cards[].title]]')
+  [ "$out" = '[true,7,true,1,["Share one fixture","Pool the runner"]]' ] || fail "the snapshot's tests.suitePlan is not the plan $id: $out"
+}
+
+# A suite plan that ended done, as tarun() keeps it: card 1 (wave 2) needs card 2, card 3 (wave 3) needs cards 1 and 2,
+# cards 2 and 4 (wave 1) need none; [<filed json>] its record of the cards filed before.
+spplan() {
+  mkdir -p "$ST/testactions" && jq -cn --argjson f "${1:-null}" '{id: "0000000000c1", action: "suite-plan", file: null, state: "done", start: "2026-11-03T00:00:00Z", target: 5,
+    cards: [{n: 1, title: "Pool the runner", wave: 2, depends: [2], saves: 10, body: "Pool it.\n\n## Done when\n- pooled"},
+      {n: 2, title: "Share one fixture", wave: 1, depends: [], saves: 30, body: "Make it once.\n\n## Done when\n- once"},
+      {n: 3, title: "Cache the build", wave: 3, depends: [1, 2], saves: 5, body: "Cache it.\n\n## Done when\n- cached"},
+      {n: 4, title: "Drop a sleep", wave: 1, depends: [], saves: 2, body: "Drop it.\n\n## Done when\n- dropped"}]}
+    + if $f == null then {} else {filed: $f} end' > "$ST/testactions/0000000000c1.json" || fail "the plan could not be written"
+}
+
+# Bugs caught: `suite-plan file` filed the chosen cards in the order they were written or chosen, not in wave order, so
+# a card's `Depends on:` named an issue not filed yet, or no real issue; it filed a card whose dependency was neither
+# chosen nor filed, or a card the plan lacks; a run that filed cards before it reached one gh_write() refuses for no
+# Done-when item; an issue that names a card with no GitHub issue, which it never waits on; a run that stopped at a
+# card that could not be filed lost the ones filed before it, so a run again filed them twice; an issue filed while new
+# issues start held was queued.
+t_spfile() {
+  tasetup; local id=0000000000c1 out
+  spplan
+  out=$(loop suite-plan file $id --cards 1,9 2>&1); [ $? = 2 ] && grep -qF 'the plan has no card 9; nothing filed' <<<"$out" || fail "suite-plan file $id --cards 1,9 was not refused: $out"
+  out=$(loop suite-plan file $id --cards 3 2>&1); [ $? = 2 ] \
+    && grep -qF 'card 3 depends on card 1, which is neither chosen nor filed; card 3 depends on card 2, which is neither chosen nor filed; nothing filed' <<<"$out" \
+    || fail "suite-plan file $id --cards 3, whose cards 1 and 2 are neither chosen nor filed, was not refused: $out"
+  out=$(loop suite-plan file $id --cards 2>&1); [ $? = 2 ] && grep -qF 'usage: conveyor.sh suite-plan file <id>' <<<"$out" || fail "suite-plan file $id --cards with no numbers was not refused: $out"
+  out=$(loop suite-plan file 0000000000ff 2>&1); [ $? = 2 ] && grep -qF 'no suite plan 0000000000ff' <<<"$out" || fail "suite-plan file of no plan was not refused: $out"
+  # A record kept before the plan's reader left out a card with no Done-when item: refused before card 2 is filed.
+  jq -c '.cards[3].body = "Drop it."' "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
+  out=$(loop suite-plan file $id --cards 2,4 2>&1); [ $? = 2 ] && grep -qF 'the text of card 4 of the suite plan 0000000000c1 has no ## Done when section with an item, which an issue needs; nothing filed' <<<"$out" \
+    || fail "suite-plan file $id --cards 2,4, whose card 4 has no Done when section, was not refused: $out"
+  # Bug caught: a kept card with two Done-when headings was refused as having no Done-when section.
+  jq -c '.cards[3].body = "Drop it.\n\n## Done when\n- a\n\n## Done when\n- b"' "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
+  out=$(loop suite-plan file $id --cards 2,4 2>&1); [ $? = 2 ] && grep -qF 'the text of card 4 of the suite plan 0000000000c1: this issue has more than one "Done when" heading, at lines 3, 6 of its body' <<<"$out" \
+    && grep -qxF 'nothing filed' <<<"$out" && ! grep -qF 'has no ## Done when section' <<<"$out" \
+    || fail "suite-plan file $id --cards 2,4, whose card 4 has two Done when headings, was not refused with issueform()'s reason: $out"
+  # An issue cannot wait on a card filed with no GitHub issue.
+  spplan '{"2": "c20261103T000000-alpha-1"}'
+  out=$(loop suite-plan file $id --cards 1 2>&1); [ $? = 2 ] && grep -qF 'card 1 depends on card 2, filed as c20261103T000000-alpha-1 with no GitHub issue: an issue waits only on issues' <<<"$out" \
+    || fail "suite-plan file $id --cards 1, whose card 2 was filed with no GitHub issue, was not refused: $out"
+  [ ! -s "$STUB/filed" ] || fail "a refused suite-plan file filed an issue: $(cat "$STUB/filed")"
+  spplan
+  # The second issue cannot be filed: the first stays filed and kept, and the run stops there.
+  # stub: gh's create fails for its second issue, which the shared stub never does
+  echo '[ "$n" != 100102 ] || { echo "gh: down" >&2; exit 1; }' > "$STUB/create-cmd"
+  out=$(loop suite-plan file $id --cards 3,1,2 2>&1); [ $? = 1 ] && grep -qF 'card 1 of the suite plan 0000000000c1 could not be filed: gh: down' <<<"$out" \
+    || fail "suite-plan file $id went on, or did not say why, when card 1 could not be filed: $out"
+  [ "$(tarec $id '.filed | tojson')" = '{"2":"#100101"}' ] || fail "the record does not keep card 2, filed before the run stopped: $(cat "$ST/testactions/$id.json")"
+  rm -f "$STUB/create-cmd"
+  out=$(loop suite-plan file $id --cards 3,1,2) || fail "suite-plan file $id --cards 3,1,2 failed: $out"
+  [ "$out" = $'Card 2: filed before as #100101\nCard 1, wave 2: https://github.com/o/r/issues/100102\nCard 3, wave 3: https://github.com/o/r/issues/100103' ] \
+    || fail "suite-plan file $id --cards 3,1,2 did not file 1 then 3 after 2, filed before: $out"
+  [ "$(jq -sc 'map([.number, .title, .body, (.labels | map(.name))])' "$STUB/filed")" \
+    = '[[100101,"Share one fixture","Make it once.\n\n## Done when\n- once",["bug","P2"]],[100102,"Pool the runner","Pool it.\n\nDepends on: #100101\n\n## Done when\n- pooled",["bug","P2"]],[100103,"Cache the build","Cache it.\n\nDepends on: #100102\nDepends on: #100101\n\n## Done when\n- cached",["bug","P2"]]]' ] \
+    || fail "the issues of suite-plan file $id --cards 3,1,2 are not in wave order, each with a Depends on: #<n> line before its Done when for each card it needs: $(cat "$STUB/filed")"
+  [ "$(tarec $id '.filed | tojson')" = '{"2":"#100101","1":"#100102","3":"#100103"}' ] || fail "the record does not keep the cards filed: $(cat "$ST/testactions/$id.json")"
+  [ "$(loop control | jq -c .held)" = '[]' ] || fail "an issue filed with new issues in the queue was held: $(loop control)"
+  # Every card, while new issues start held: the ones filed before are not filed again, and card 4 is held.
+  loop control start held > /dev/null 2>&1 || fail "start held was refused"
+  out=$(loop suite-plan file $id 2> "$STUB/sp.err") || fail "suite-plan file $id failed: $out $(cat "$STUB/sp.err")"
+  [ "$(jq -sc 'map([.number, .title, .body, (.labels | map(.name))]) | .[3:]' "$STUB/filed")" = '[[100104,"Drop a sleep","Drop it.\n\n## Done when\n- dropped",["bug","P2"]]]' ] \
+    || fail "suite-plan file $id filed again a card filed before, or not card 4 alone, with its built label taken off: $(cat "$STUB/filed")"
+  [ "$(loop control | jq -c .held)" = '[100104]' ] && grep -qF '#100104 is held, as new issues start held' "$STUB/sp.err" \
+    || fail "card 4, filed while new issues start held, is not held, saying so: $(loop control | jq -c .held) $(cat "$STUB/sp.err")"
+}
+
+# Bugs caught: with rules.testissues off, `suite-plan file` filed GitHub issues all the same, or cards with no GitHub
+# issue out of wave order, or whose `Depends on:` lines named no card id; a card refused whose dependency was filed as
+# an issue, which the picker waits on; a card filed for a Foreman session was not held.
+t_spfilecards() {
+  tasetup; local id=0000000000c1 out
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # A card with no GitHub issue waits on an issue (testpick()): card 2, filed as an issue before the rule was turned off.
+  spplan '{"2": "#100200"}'
+  out=$(loop suite-plan file $id --cards 1 2>&1) && [ "$(jq -c '.cards[0] | [.title, .body]' "$ST/testactions/cards.json")" = '["Pool the runner","Pool it.\n\nDepends on: #100200\n\n## Done when\n- pooled"]' ] \
+    || fail "suite-plan file $id --cards 1, whose card 2 was filed as issue #100200, did not file a card that depends on #100200 with the rule off: $out $(cat "$ST/testactions/cards.json" 2>&1)"
+  # Card 3 has no Done when section: its lines go at its end.
+  spplan && jq -c '.cards[2].body = "Cache it."' "$ST/testactions/$id.json" > "$T/$CASE.plan" && mv -f "$T/$CASE.plan" "$ST/testactions/$id.json" || fail "the plan could not be written"
+  out=$(loop suite-plan file $id --cards 1,2,3) || fail "suite-plan file $id --cards 1,2,3 failed: $out"
+  [ ! -s "$STUB/filed" ] || fail "suite-plan file $id filed an issue with rules.testissues off: $(cat "$STUB/filed")"
+  out=$(jq -c '.cards[1:] | (map({key: .title, value: .id}) | from_entries) as $id
+    | map([.title, .label, .held, .body == {"Share one fixture": "Make it once.\n\n## Done when\n- once", "Pool the runner": "Pool it.\n\nDepends on: \($id["Share one fixture"])\n\n## Done when\n- pooled",
+        "Cache the build": "Cache it.\n\nDepends on: \($id["Pool the runner"])\nDepends on: \($id["Share one fixture"])"}[.title]])' "$ST/testactions/cards.json")
+  [ "$out" = '[["Share one fixture","Suite plan",null,true],["Pool the runner","Suite plan",null,true],["Cache the build","Suite plan",null,true]]' ] \
+    || fail "the cards of suite-plan file $id are not in wave order, each with a Depends on: <card id> line for each card it needs: $(cat "$ST/testactions/cards.json")"
+  [ "$(tarec $id '[.filed["2"], .filed["1"], .filed["3"]] | tojson')" = "$(jq -c '.cards[1:] | map(.id)' "$ST/testactions/cards.json")" ] \
+    || fail "the record does not keep the card ids filed: $(cat "$ST/testactions/$id.json")"
+  out=$(CONVEYOR_FOREMAN=1 loop suite-plan file $id --cards 4 2>&1) && [ "$(jq -c '.cards[4] | [.title, .held]' "$ST/testactions/cards.json")" = '["Drop a sleep",true]' ] \
+    || fail "card 4, filed for a Foreman session, is not held: $out $(cat "$ST/testactions/cards.json")"
+}
+
+# Bug caught: two `suite-plan file` runs of one plan at once each read the record before either kept a card in filed,
+# so both filed every card. What must stay true: a plan card is filed once. The other writer, a second run, is started
+# inside gh's create of the first run's first issue, after that run read the record and before it kept the card.
+t_spfilelock() {
+  tasetup; local id=0000000000c1 out
+  spplan
+  # shellcheck disable=SC2016 # expanded when gh sources it
+  printf '%s\n' 'rm -f "$STUB/create-cmd"' \
+    "timeout $(loadlimit 20) env CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' suite-plan file $id --cards 2,4 > '$STUB/second-out' 2>&1; echo \$? > '$STUB/second-rc'" > "$STUB/create-cmd"
+  out=$(loop suite-plan file $id --cards 2,4 2>&1) || fail "suite-plan file $id --cards 2,4 failed: $out"
+  [ "$(cat "$STUB/second-rc" 2>&1)" = 1 ] && grep -qF 'the suite plan 0000000000c1 is being filed already' "$STUB/second-out" \
+    || fail "a second suite-plan file $id --cards 2,4, started while the first filed card 2, was not refused (exit $(cat "$STUB/second-rc" 2>&1)): $(cat "$STUB/second-out" 2>&1)"
+  [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["Share one fixture","Drop a sleep"]' ] && [ "$(tarec $id '.filed | tojson')" = '{"2":"#100101","4":"#100102"}' ] \
+    || fail "two suite-plan file runs of $id at once filed a card twice, or lost one: $(cat "$STUB/filed") $(cat "$ST/testactions/$id.json")"
+}

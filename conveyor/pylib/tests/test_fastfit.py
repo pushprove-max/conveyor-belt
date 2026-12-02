@@ -1,0 +1,93 @@
+# SPDX-License-Identifier: Apache-2.0
+"""fastfit.apply (fastfit(), lib/claim.sh): the judge's answer written in place of each conflict of the merged files.
+Run by conveyor/unit/unit.sh when pylib/fastfit.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+import os
+import tempfile
+import unittest
+
+from pylib import fastfit
+
+CONFLICT = ["<<<<<<< ours", "main", "||||||| base", "base", "=======", "card", ">>>>>>> theirs"]
+
+
+class Apply(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = self._tmp.name
+        self.merged = os.path.join(self.root, "merged")
+        self.tree = os.path.join(self.root, "tree")
+        os.makedirs(self.merged)
+        os.makedirs(self.tree)
+
+    def files(self, texts):
+        """Writes each merged file and the list of them; gives the list's path."""
+        for name, lines in texts.items():
+            with open(os.path.join(self.merged, name), "w", encoding="utf-8") as f:
+                f.write("\n".join(lines))
+        listing = os.path.join(self.root, "files")
+        with open(listing, "w", encoding="utf-8") as f:
+            f.write("".join(n + "\n" for n in texts))
+        return listing
+
+    def answer(self, text):
+        path = os.path.join(self.root, "answer")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def tree_text(self, name):
+        with open(os.path.join(self.tree, name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_each_conflict_of_two_files_gets_its_text(self):
+        # Bug it catches: the numbers counted per file, or a text put in the wrong conflict's place.
+        listing = self.files({"a.py": ["top", *CONFLICT, "mid", *CONFLICT, "end"], "b.py": [*CONFLICT]})
+        fastfit.apply(self.tree, self.merged, listing,
+                      self.answer('The texts: {"1": "one\\n", "2": "two", "3": "three\\nthree b"} done'))
+        self.assertEqual(self.tree_text("a.py"), "top\none\nmid\ntwo\nend")
+        self.assertEqual(self.tree_text("b.py"), "three\nthree b")
+
+    def test_an_empty_text_drops_the_conflict(self):
+        # Bug it catches: an empty answer kept as one blank line.
+        listing = self.files({"a.py": ["top", *CONFLICT, "end"]})
+        fastfit.apply(self.tree, self.merged, listing, self.answer('{"1": ""}'))
+        self.assertEqual(self.tree_text("a.py"), "top\nend")
+
+    def test_a_bad_answer_writes_nothing(self):
+        # Bug it catches: a file written before a later conflict's text is found missing, marked or extra.
+        listing = self.files({"a.py": [*CONFLICT], "b.py": [*CONFLICT]})
+        for text, why in (("no object", "no JSON object"), ("[1]", "no JSON object"),
+                          ('{"1": "x"}', "conflict 2 no text"), ('{"1": "x", "2": 2}', "conflict 2 no text"),
+                          ('{"1": "x", "2": "=======\\ny"}', "conflict marker"),
+                          ('{"1": "x", "2": "y", "3": "z"}', "3 texts for 2 conflicts")):
+            with self.subTest(answer=text):
+                with self.assertRaisesRegex(ValueError, why):
+                    fastfit.apply(self.tree, self.merged, listing, self.answer(text))
+                self.assertEqual(os.listdir(self.tree), [])
+
+    def test_a_conflict_that_does_not_end_fails(self):
+        listing = self.files({"a.py": CONFLICT[:-1]})
+        with self.assertRaisesRegex(ValueError, "does not end"):
+            fastfit.apply(self.tree, self.merged, listing, self.answer('{"1": "x"}'))
+        self.assertEqual(os.listdir(self.tree), [])
+
+    def test_an_empty_list_and_no_conflict_take_an_empty_answer(self):
+        # A list with no file, and a file with no conflict, need no text: the file is written as it was.
+        listing = self.files({})
+        fastfit.apply(self.tree, self.merged, listing, self.answer("{}"))
+        self.assertEqual(os.listdir(self.tree), [])
+        listing = self.files({"a.py": ["plain"]})
+        fastfit.apply(self.tree, self.merged, listing, self.answer("{}"))
+        self.assertEqual(self.tree_text("a.py"), "plain")
+
+    def test_a_missing_merged_file_fails(self):
+        listing = self.files({})
+        with open(listing, "w", encoding="utf-8") as f:
+            f.write("gone.py\n")
+        with self.assertRaises(FileNotFoundError):
+            fastfit.apply(self.tree, self.merged, listing, self.answer("{}"))
+
+
+if __name__ == "__main__":
+    unittest.main()

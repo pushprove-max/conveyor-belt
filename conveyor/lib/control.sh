@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The control record, whole: the file's keys over CTL0's, so a record written before a key existed still reads.
 # mode is run, pause or stop; cap and guard are a number or null; held is issue numbers, order issue numbers and card ids (a card id is a string, CARDIDRE); now (`control now`) is at most NOWMAX issue numbers, and nowAsked null or how many `control now` asks it took, and nowAt null or each issue of now's nowAsked at its latest ask (adopted()); rules.never is
-# the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.followupdepth the rule Follow-up depth, the follow-up depth cap (MAX_DEPTH: fudepthcap(), lib/paths.sh; a whole number from 1 to 5, 3 at first), rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first; usdraise, absent at first, maps an issue to the whole dollars from 1 to 100000 that replace both for it: usdraise() in commands/retry.sh, `retry <issue> --usd`),rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
+# the area labels never built, rules.healsdays the days an entry of the self-heals list may go unfixed and unseen before it leaves the list (healsexpire(), lib/heals.sh; a whole number from 1 to 3650, 30 at first), rules.followupdepth the rule Follow-up depth, the follow-up depth cap (MAX_DEPTH: fudepthcap(), lib/paths.sh; a whole number from 1 to 5, 3 at first), rules.blockrun how many cards blocked in a row pause the loop's picks (blockhold(), lib/blockrun.sh; a whole number from 0, off, to 100, 3 at first),rules.cardusd and rules.issueusd the dollars a card, and all the cards of one issue, may spend before a session does not start and the card is blocked (usdstop(), lib/records.sh; a whole number from 1 to 100000, 0 for off, 10 and 25 at first; usdraise, absent at first, maps an issue to the whole dollars from 1 to 100000 that replace both for it: usdraise() in commands/retry.sh, `retry <issue> --usd`),rules.push whether a card that lands is pushed (off: land only, owed()), rules.visible whether a visible change
 # needs the owner's yes (yesrule()), rules.lint the rule Lint check (lintgate(), lib/lint.sh), rules.failfast the rule Stop a card's tests at the first failure (failfast(), lib/testrun.sh), rules.teststeponly the rule Only the Test step runs tests (teststeponly(), lib/prompts.sh), rules.testskip the rule Skip the Test step (testskip(), lib/testrun.sh), rules.pushbatch the rule Push after a combined test run (pushbatch(), lib/push.sh), rules.pushbatchwhen when its run starts (a number of landings or a UTC time of day, batchdue()), rules.pushbatchtests which tests it runs (linked or all, pushtests(), lib/pushrun.sh), rules.flakyheld whether a flaky-test issue the engine files or reopens is held (flakypush(), lib/flaky.sh; false at first: not held), rules.docsweeps whether the loop files a docs sweep card for each area of the docs list (healssweep(), lib/heals.sh; false at first: only `conveyor.sh heals docs <area>` files one), rules.harmbatch whether the loop files a harm batch card for each area of the self-heals list with parked harm entries (healsharmbatch(), lib/healsharmbatch.sh; false at first: only `conveyor.sh heals batch <area>` files one),rules.testissues, foremanissues, followupissues, releaseissues and splitissues the Rules tab's Cards with no GitHub issue: Tests page actions, the Foreman's orders, review follow-ups, release fix cards and split parts, each On while its rule is false (testissue(), cardnew(), lib/testaction.sh; followups(), lib/followups.sh; relfixes(), lib/fulltest.sh; splitcheck(), lib/slices.sh), rules.split the rule Split large issues, off, shadow or on (splitcheck(), lib/slices.sh), rules.pick the rule Pick settings, the same (modelpick(), lib/modelpick.sh), rules.serena the rule Serena, the card sessions that start with Serena, a list of build, fix, testfix, review and judge, [] for off (serenaargs(), lib/serena.sh), picks the owner's decision on each group's trial challenger ({"<small|medium> <docs|code>": {decision: promote, keep, drop, add or next, at, challenger and promoted: {model, effort}, when the owner's next set them}}) and on the reviewer and judge seats ({"reviewer" or "judge": {decision: promote, at, choice: {model, effort}}}, `control pick`) and pickBack null or {at, reason}, the rule's own return to shadow (pickback()); model, reviewer and judge (the review's judge, judgeseat()) are null or {cli: the
 # CLI that runs the seat (claude, codex, opencode or antigravity), model, effort (null: the seed's)}, cli left out of one that names
 # a model of the pack's models.allowed, whose program it is (seatnow()); fix (the session that repairs review
@@ -109,6 +109,7 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
         and ([.split, .pick] | all(IN("off", "shadow", "on")))
         and (.healsdays | type == "number" and . >= 1 and . <= 3650 and . == floor)
         and (.followupdepth | type == "number" and . >= 1 and . <= 5 and . == floor)
+        and (.blockrun | type == "number" and . >= 0 and . <= 100 and . == floor)
         and ([.cardusd, .issueusd, .dayusd] | all(type == "number" and . >= 0 and . <= 100000 and . == floor))
         and (.pushbatchwhen | type == "number" and . >= 1 and . <= 100 and . == floor or type == "string" and test("^([01][0-9]|2[0-3]):[0-5][0-9]$"))
         and (.pushbatchtests | IN("linked", "all")) and (.teststep | IN("on", "solo"))
@@ -210,10 +211,9 @@ guardtell() {
     rm -f "$GUARDTOLD"; echo "conveyor: the usage guard no longer holds back the picks${pct:+: the weekly reading is $pct%${guard:+ of $guard%}}"
   fi
 }
-# The free space of the card folder ($CARDS), in KB, as df -Pk reads it; fails when df gives no number.
+# The free space of the card folder ($CARDS), in KB, as df -Pk reads it (p_dfk); fails when df gives no number.
 diskfree() {
-  local f=''; { read -r _ && read -r _ _ _ f _; } 2>/dev/null < <(df -Pk "$CARDS" 2>/dev/null) || :
-  [[ $f =~ ^[0-9]+$ ]] && echo "$f"
+  local d; d=$(p_dfk "$CARDS") && echo "${d##* }"
 }
 # The model and effort a seat runs on now, as {model, effort, agent}: the control record's over the seed's. agent is
 # the CLI that runs the model: the one the record names with it (cli), whatever the pack lists; for a record that
@@ -701,11 +701,13 @@ clis() {
 # --settings): the judges, a Claude review, the short checks. Without it such a call writes its cache at the 1-hour
 # price. The value is the one the card settings give a build or fix session (env.CLAUDE_CODE_PROMPT_CACHE_TTL); a
 # call with no such value in them keeps the environment it has. With it goes the Bash tool's wait cap for that
-# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session.
+# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session, and the card
+# settings' auto-compact window (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW), so a long review compacts as a build does.
 cacheenv() {
-  local t c; t=$(cardttl); c=$(bashcap "$t")
+  local t c w; t=$(cardttl); c=$(bashcap "$t"); w=$(jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty' "$CARD_SETTINGS" 2>/dev/null)
   [ -z "$t" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=$t
   [ -z "$c" ] || export BASH_MAX_TIMEOUT_MS=$c
+  [ -z "$w" ] || export CLAUDE_CODE_AUTO_COMPACT_WINDOW=$w
 }
 # Claude Code's --exclude-dynamic-system-prompt-sections, as the array CLAUDE_DYN, when the claude on PATH lists it in
 # its --help: the flag keeps the worktree's path and git status out of the system prompt, so a session of one kind (a
@@ -716,30 +718,33 @@ cacheenv() {
 # CONVEYOR_CLAUDEDYN (1 with the flag, 0 without) keeps the answer, exported for each shell started after. The same
 # help says whether the claude takes --json-schema (a Claude judge, judgecall(), and askmodel() with a schema, lib/pick.sh):
 # CONVEYOR_CLAUDESCHEMA (1 or 0), kept and exported as CONVEYOR_CLAUDEDYN is. It also says, in CONVEYOR_CLAUDEHEADLESS
-# (three digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
-# --no-chrome and --permission-prompts: the array CLAUDE_HL holds each of the first two it takes (a build, a Claude
-# review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash command and
-# no Chrome), and CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh).
-# Any one of the three answers not of its form reads the help again.
+# (four digits, 1 or 0 each, kept and exported the same way), whether the claude takes --disable-slash-commands,
+# --no-chrome, --permission-prompts and --max-budget-usd: the array CLAUDE_HL holds each of the first two it takes (a
+# build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash
+# command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh),
+# and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the card's dollars left: builder(),
+# lib/session.sh). Any one of the three answers not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
-  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01] ]]; then
+  if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01] ]]; then
     if d=$(mktemp -d 2>/dev/null); then h=$(cd "$d" && timeout 60 claude --help 2>/dev/null < /dev/null) || :; rm -rf "$d"; fi
     grep -qE -- '(^|[[:space:],])--exclude-dynamic-system-prompt-sections([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDEDYN=1 || CONVEYOR_CLAUDEDYN=0
     grep -qE -- '(^|[[:space:],])--json-schema([[:space:],=]|$)' <<<"$h" && CONVEYOR_CLAUDESCHEMA=1 || CONVEYOR_CLAUDESCHEMA=0
-    for f in --disable-slash-commands --no-chrome --permission-prompts; do
+    for f in --disable-slash-commands --no-chrome --permission-prompts --max-budget-usd; do
       grep -qE -- "(^|[[:space:],])$f([[:space:],=]|\$)" <<<"$h" && hl+='1' || hl+='0'
     done
     CONVEYOR_CLAUDEHEADLESS=$hl
     export CONVEYOR_CLAUDEDYN CONVEYOR_CLAUDESCHEMA CONVEYOR_CLAUDEHEADLESS
   fi
-  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh
+  # shellcheck disable=SC2034 # CLAUDE_DYN and CLAUDE_HL are read by lib/session.sh, lib/review.sh and lib/testaction.sh; CLAUDE_HL by lib/pick.sh; CLAUDE_PP by lib/review.sh; CLAUDE_MB by lib/session.sh
   if [ "$CONVEYOR_CLAUDEDYN" = 1 ]; then CLAUDE_DYN=(--exclude-dynamic-system-prompt-sections); else CLAUDE_DYN=(); fi
-  CLAUDE_HL=() CLAUDE_PP=()
+  CLAUDE_HL=() CLAUDE_PP=() CLAUDE_MB=0
   [ "${CONVEYOR_CLAUDEHEADLESS:0:1}" != 1 ] || CLAUDE_HL+=(--disable-slash-commands)
   [ "${CONVEYOR_CLAUDEHEADLESS:1:1}" != 1 ] || CLAUDE_HL+=(--no-chrome)
   # shellcheck disable=SC2034
   [ "${CONVEYOR_CLAUDEHEADLESS:2:1}" != 1 ] || CLAUDE_PP=(--permission-prompts none)
+  # shellcheck disable=SC2034
+  [ "${CONVEYOR_CLAUDEHEADLESS:3:1}" != 1 ] || CLAUDE_MB=1
 }
 # Models through an API proxy. Claude's: card sessions run with --setting-sources "", so a base URL in the user's
 # settings.json never reaches them; the host file's claudeProxy, else the pack's models.claudeProxy, names it and the
@@ -899,6 +904,10 @@ CODEXPROV=conveyor-proxy
 # the built-in one cannot be given (Codex refuses a setting of a built-in provider id).
 CODEXLOGIN=conveyor-openai
 CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried (Codex's own default is 300000)
+# The context size, in tokens, at which a card's Codex session (a build, fix or rebase, a review, a judge) compacts
+# (-c model_auto_compact_token_limit): a session reads no user config, so without it Codex's model default applies.
+# shellcheck disable=SC2034 # read by lib/session.sh and lib/review.sh
+CODEXCOMPACT=240000
 # Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
 . "$HERE/lib/serena.sh" || return 1
 NOKEYENV=CONVEYOR_PROXY_NOKEY
@@ -913,17 +922,19 @@ codexargs() {
   codexpx "$b" "$k" && codexiso
 }
 # What the Codex on PATH can do, in CODEX_CAPS, words of: isolate (its exec has --ignore-user-config and
-# --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them). Read
+# --ignore-rules), plugins and skill_search (features it lists and has not removed, so --disable takes them), schema
+# (its exec has --output-schema: judgecall(), lib/review.sh, and askmodel(), lib/pick.sh). Read
 # with exec --help, then features list on an empty CODEX_HOME (a config.toml that Codex cannot load makes features
 # list fail, and a session reads no such file), each within 60 s. A full read is kept, keyed on the file the codex on
-# PATH leads to (p_filekey of p_realpath), in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
-# (the key's line, then the answer's) for the sessions' subshells: a Codex updated in place is read again. A Codex that
+# PATH leads to (p_filekey of p_realpath) after the word caps2, in CODEX_CAPS_K for this shell and in the state folder's codexcaps file
+# (the key's line, then the answer's) for the sessions' subshells: a Codex updated in place is read again, and so is a
+# read an engine kept before it read schema (its key has no caps2). A Codex that
 # is not there, or whose help cannot be read, can do none of it; such a read is not kept.
 CODEX_CAPS_K=() # the key, then the answer
 codexcaps() {
   local p k h f d c='' ok=1 a b s=${STATE:+${STATE%/*}/codexcaps}
   CODEX_CAPS=''; p=$(type -P codex) || return 0
-  k=$(p_filekey "$(p_realpath "$p")") || k=''
+  k=$(p_filekey "$(p_realpath "$p")") && k="caps2 $k" || k=''
   if [ -n "$k" ]; then
     [ "${#CODEX_CAPS_K[@]}" = 2 ] && [ "${CODEX_CAPS_K[0]}" = "$k" ] && { CODEX_CAPS=${CODEX_CAPS_K[1]}; return 0; }
     [ -n "$s" ] && { IFS= read -r a && IFS= read -r b; } 2>/dev/null < "$s" && [ "$a" = "$k" ] \
@@ -936,11 +947,20 @@ codexcaps() {
     d=$(mktemp -d) && { f=$(CODEX_HOME=$d timeout 60 codex features list 2>/dev/null) && ok=1; rm -rf "$d"; }
     c+=$(awk '($1 == "plugins" || $1 == "skill_search") && NF >= 2 && $2 != "removed" && !s[$1]++ { printf " %s", $1 }' <<<"$f")
   fi
+  ! grep -qE -- '(^|[[:space:]])--output-schema([[:space:],=]|$)' <<<"$h" || c+=' schema'
   CODEX_CAPS=$c
   [ -n "$k" ] && [ -n "$h" ] && [ -n "$ok" ] || return 0
   CODEX_CAPS_K=("$k" "$c")
   [ -z "$s" ] || { printf '%s\n%s\n' "$k" "$c" > "$s.$BASHPID" && mv -f -- "$s.$BASHPID" "$s"; } 2>/dev/null || rm -f -- "$s.$BASHPID"
 }
+# A JSON schema as Codex's --output-schema takes it (codexcaps() schema): Codex asks for OpenAI's strict structured
+# outputs, where each object lists all of its properties as required. Each property an object did not require is made
+# required, and one with a type may then be null too.
+# shellcheck disable=SC2034 # CXSTRICT is read by judgecall() in lib/review.sh and askmodel() in lib/pick.sh
+CXSTRICT='walk(if type == "object" and (.properties | type) == "object" then (.required // []) as $r
+  | .properties |= with_entries(if (.key | IN($r[])) or (.value | type != "object" or (has("type") | not)) then .
+      else .value.type |= (if type == "array" then . - ["null"] + ["null"] else [., "null"] end) end)
+  | .required = (.properties | keys_unsorted) else . end)'
 # Appends to CODEX_PX what keeps a session apart from the host user's Codex setup: -c notify=[] (no notify hook of the
 # user's runs on a card's turns) on every Codex; and, on a Codex that can (codexcaps()), --ignore-user-config (no
 # $CODEX_HOME/config.toml: its MCP servers, plugins and provider; the login is still read from CODEX_HOME),
@@ -1448,7 +1468,7 @@ control() { # [action [arguments]]
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   [ $# = 0 ] || shift
-  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
+  bad() { echo "usage: conveyor.sh control [pause | resume | stop | cap <1-100|off> [keep] | lanes <json array> [from <json array>] | lanes edit <json array, null for a lane kept> [from <json array>] | lanes lend <on|off> | guard <1-100|off> | atonce <number> | suite-mode <serial|parallel> | tests-from <UTC time | clear> | suite-machine <local | ssh <target> [--dir <d>] | devbox [--size <s>] [--box <name>] [--setup-at <time>]> | hold <issue>... | release [--plain] <issue>... | now <issue> | adopt <issue>... | adopt since <UTC time> | filing <on|off> | order [--was <json list>] <issue | card id>... | unpin <issue | card id>... | rules <P0|P1|P2|P3|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues|<areaPrefix><name>>=<on|off>... | rules <split|pick>=<off|shadow|on> | rules serena=<build|fix|testfix|review|judge>[,...]|off | rules healsdays=<1-3650> | rules followupdepth=<1-5> | rules blockrun=<0-100> | rules <cardusd|issueusd|dayusd>=<1-100000|off> | rules pushbatchwhen=<1-100|HH:MM> | rules pushbatchtests=<linked|all> | rules teststep=<on|solo> | pick <small|medium> <docs|code> <promote|keep|drop|add|next> | pick <reviewer|judge> <promote <model> [effort]|drop> | model <cli> <model> [effort] | model default | reviewer <cli> <model> [effort] | reviewer default | judge <cli> <model> [effort] | judge default | tests <cli> <model> [effort] | tests default | judge <on|off> | judge always [<kind>...] | judge rare <P0|P1|P2|P3>... | judge rare none | account [<name>] | review-account [<name>] | start <queue|held> | start queue filed | start collaborator <queue|held> | dep-guard <on|off> | flakyheld <on|off> | land-as <main|pr|default> | pr-merge <button|release|idle|default> | push-check <on|off|default> | force <issue> | depends <issue> <add|remove> <issue>... | onboarded <rule>... | card <issue> <builder|reviewer|judge> <model> [effort] | card <issue> [builder|reviewer|judge] clear | card <issue> pick]" >&2; return 2; }
   nums() { local x; for x; do [[ $x =~ ^[1-9][0-9]{0,8}$ ]] || return 1; done; }
   # A main-red fix card is of no issue (issue 0), named by its card id: there is nothing of it to hold or release.
   case $a in hold | release) for x; do [[ ! $x =~ ^(0+|c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0)$ ]] || {
@@ -1672,12 +1692,13 @@ control() { # [action [arguments]]
       # testissues, foremanissues, followupissues, releaseissues and splitissues whether a Tests page action, a Foreman order, a review follow-up, a release fix card or a split part files a GitHub issue for its card (testissue(), cardnew(), lib/testaction.sh); split (Split large issues) and pick (Pick
       # settings) are off, shadow or on, kept as that word; cardusd, issueusd and dayusd (the daily limit: daywhy(),
       # lib/records.sh) are 1 to 100000 dollars, or off, kept as 0;
-      # serena the roles whose card sessions start with Serena (lib/serena.sh), kept as a sorted list, off as [].
+      # serena the roles whose card sessions start with Serena (lib/serena.sh), kept as a sorted list, off as []; blockrun
+      # how many cards blocked in a row pause the loop's picks, 0 (off) to 100, kept as a number (blockhold(), lib/blockrun.sh).
       packget labels.areaPrefix p || return 1
-      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^followupdepth=[1-5]$ \
+      for x; do [[ $x =~ ^(P[0-3]|followups|push|visible|lint|failfast|teststeponly|testskip|pushbatch|flakyheld|docsweeps|harmbatch|testissues|foremanissues|followupissues|releaseissues|splitissues)=(on|off)$ || $x =~ ^(split|pick)=(off|shadow|on)$ || $x =~ ^healsdays=([1-9][0-9]{0,2}|[1-2][0-9]{3}|3[0-5][0-9]{2}|36[0-4][0-9]|3650)$ || $x =~ ^followupdepth=[1-5]$ || $x =~ ^blockrun=(0|[1-9][0-9]?|100)$ \
         || $x =~ ^(cardusd|issueusd|dayusd)=([1-9][0-9]{0,4}|100000|off)$ || $x =~ ^pushbatchwhen=([1-9][0-9]?|100|([01][0-9]|2[0-3]):[0-5][0-9])$ || $x =~ ^pushbatchtests=(linked|all)$ || $x =~ ^teststep=(on|solo)$ \
         || $x =~ ^serena=(off|($SERENAROLES)(,($SERENAROLES))*)$ ]] || { [[ $x == "$p"* ]] && [[ ${x#"$p"} =~ ^[^=[:space:]]+=(on|off)$ ]]; } || { bad; return; }; done
-      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
+      f='reduce ($v[] | capture("^(?<k>[^=]*)=(?<o>.*)$")) as $r (.; if $r.k | IN("healsdays", "followupdepth", "blockrun", "pushbatchwhen") then .rules[$r.k] = ($r.o | tonumber? // .) elif $r.k | IN("cardusd", "issueusd", "dayusd") then .rules[$r.k] = (if $r.o == "off" then 0 else $r.o | tonumber end) elif $r.k | IN("split", "pick", "pushbatchtests", "teststep") then .rules[$r.k] = $r.o elif $r.k == "serena" then .rules.serena = (if $r.o == "off" then [] else $r.o | split(",") | unique end) elif $r.k | startswith($p) | not then .rules[$r.k] = ($r.o == "on")
            elif $r.o == "off" then .rules.never = (.rules.never + [$r.k] | unique) else .rules.never -= [$r.k] end)
          | if any($v[]; startswith("pick=")) then .pickBack = null else . end' ;;
     # The owner's decision on a group's trial challenger (modelpick(), lib/modelpick.sh), asked in Needs you after ten
@@ -1827,9 +1848,12 @@ control() { # [action [arguments]]
   case $a in hold) movedlocked movedhold hold "$new" "$@" ;; adopt | start | filing) x=$(jq -r --argjson c "$c" '.held - $c.held | .[]' <<<"$new")
     [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release | now) x=$(jq -r '.held as $h | $ARGS.positional[] | select(tonumber | IN($h[]))' --args "$@" <<<"$c")
     [ -z "$x" ] || movedlocked movedhold release "$new" $x ;; esac
-  # A hold, a release, a now, an order and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed)
+  # A resume, and the owner's release (not the engine's: CONVEYOR_RELEASEBY), set the count of the cards blocked in a
+  # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on at its next turn.
+  if [ "$a" = resume ] || { [ "$a" = release ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; }; then blockclear || return 1; fi
+  # A hold, a release, a now, an order, a resume and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed)
   # wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
-  case $a in hold | release | now | order | adopt | start) wakeloop ;; esac
+  case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked, once each (signinback()).
   [ "$a" != resume ] || signinback
   printf '%s\n' "$new"

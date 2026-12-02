@@ -267,18 +267,27 @@ t_slicesshutgrown() {
 # too, so its reads of the records after that waited on the call until they timed out; it then read no issue number
 # and blocked the card under the word "false". Here the card's database call takes the write transaction just after
 # shut's first read (stuckcard() wrapped): shut must let the call end, then end and block the card under issue 7.
-t_slicesshutdb() {
-  local p l
+# shutdb <how>: the call is run as the engine runs it (pylib), or as an engine from before conveyor/pylib/ ran it (old).
+shutdb() {
+  local p l PYMOD
   # It holds a write on state.db on disk: its fx_in runs state.py itself, never the slot Zygote's state daemon (tests/lib.sh).
   export CONVEYOR_STDB_DIRECT=1
   setup "[$(big 7)]"
-  mkdir -p "$T/$CASE/db"
-  # A stand-in for the engine's state.py (the name shut knows it by): once told (go), it holds the write transaction
-  # (held) for 2 s.
+  mkdir -p "$T/$CASE/db/pylib"
+  # A stand-in for the engine's state database call (the name shut knows it by): once told (go), it holds the write
+  # transaction (held) for 2 s.
+  : > "$T/$CASE/db/pylib/__init__.py"
   printf '%s\n' 'import os, sqlite3, sys, time' 'while not os.path.exists(sys.argv[2]): time.sleep(0.05)' \
     'db = sqlite3.connect(sys.argv[1], timeout=60, isolation_level=None); db.execute("BEGIN IMMEDIATE")' \
-    'open(sys.argv[3], "w").close(); time.sleep(2); db.execute("COMMIT")' > "$T/$CASE/db/state.py"
-  bash -c 'python3 "$1" "$2" "$3" "$4"; sleep 600' _ "$T/$CASE/db/state.py" "$ST/state.db" "$T/$CASE/go" "$T/$CASE/held" & p=$! # sleep: the card's process, after its database call, until shut ends it
+    'open(sys.argv[3], "w").close(); time.sleep(2); db.execute("COMMIT")' > "$T/$CASE/db/pylib/state.py"
+  if [ "$1" = old ]; then
+    bash -c 'python3 -S "$1/pylib/state.py" "$2" "$3" "$4"; sleep 600' _ "$T/$CASE/db" "$ST/state.db" "$T/$CASE/go" "$T/$CASE/held" & p=$! # sleep: as below
+  else
+    # The call exactly as the engine makes it (stdb() in lib/records.sh): python3 -S -c "$PYMOD" pylib.state.
+    eval "$(sed -n '/^PYMOD=/,/^import runpy/p' "$SRC/lib/records.sh")"
+    [ -n "$PYMOD" ] || fail "PYMOD was not found in lib/records.sh"
+    bash -c 'PYTHONPATH="$1" python3 -S -c "$5" pylib.state "$2" "$3" "$4"; sleep 600' _ "$T/$CASE/db" "$ST/state.db" "$T/$CASE/go" "$T/$CASE/held" "$PYMOD" & p=$! # sleep: the card's process, after its database call, until shut ends it
+  fi
   l='{card:"c1-7",issue:7,time:"2026-11-01T00:00:00Z",tokens:{claude:0,codex:0},result:"ok",sha:"",reason:""}'
   jq -cn --argjson p "$p" --arg s "$(p_started "$p")" "$l"' + {step:"start",of:"split",pid:$p,started:$s}' >> "$ST/cards.jsonl"
   fx_in 'eval "$(declare -f stuckcard | sed "1s/stuckcard/stuckcard0/")"
@@ -286,9 +295,13 @@ t_slicesshutdb() {
     shutopen 7'
   [ -e "$T/$CASE/held" ] || fail "the stand-in database call never took the write transaction"
   grep -qF 'card c1-7 was open in its split step' "$T/$CASE/run.out" && [ "$(st 'select(.card == "c1-7" and .step == "blocked") | .issue')" = 7 ] \
-    || fail "shutopen 7, the card's database call in its write transaction, did not block the card under issue 7: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c1-7")')"
+    || fail "shutopen 7, the card's database call ($1) in its write transaction, did not block the card under issue 7: $(cat "$T/$CASE/run.out") $(st 'select(.card == "c1-7")')"
   kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return 0
 }
+t_slicesshutdb() { shutdb pylib; }
+# Bug (#1756 review): shut let finish only a call run as pylib.state, so it froze the state.py call of a card that
+# still runs on an engine from before conveyor/pylib/ (turnrestart() keeps a card on the engine it started on).
+t_slicesshutdbold() { shutdb old; }
 # Bug (#1385 review): the Board drew a card waiting in its split check (its start line of split, before the worktree)
 # on Land, labelled "tests", and a card shut there as failed on Land. Both are on Build, as before the worktree.
 t_slicestrack() {

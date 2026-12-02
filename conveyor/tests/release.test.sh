@@ -14,20 +14,19 @@
 # release-prep on a head with no notes: the project's first release, then, v1.0.0 tagged, its next.
 # Bugs: a project's first release (no tag) is drafted from every commit ever made, an engineering log, rather than as an
 # overview of what the project does, in sections from its README (the model there copies its whole prompt into the
-# draft, so a commit subject or an issue given to it would show in the draft). Then: the suite ran and its status was
-# posted on a head without the notes (committing the notes then makes a new head, and `release`, which checks the
-# status of the head it releases, runs the suite again); the notes draft is not the model's, or the model is not given
+# draft, so a commit subject or an issue given to it would show in the draft). Then: the notes draft is not the model's, or the model is not given
 # the issues landed since the last release (named by "(#N)" or by a Closes line), their numbers and bodies, the commit
 # subjects with their hashes and the style, or is given an issue from before it; a draft line that no issue or commit
 # since the last release supports (1.8.0's draft named a doctor check no commit made, beside an issue in the range) is
 # kept, or left out without release-prep naming it; a line that traces to one loses its sources, or keeps them in the
 # notes; the style rewrite adds a line no source supports, or leaves the side file naming the lines it replaced; a draft that breaks the style (one naming conveyor.sh, as
 # 1.7.0's did) is left for the owner to edit, not rewritten once by the model from the check's findings; one that
-# still breaks it is shown as if it were ready to commit, or lacks the findings at its top; a model that gives no notes leaves an empty draft, or an earlier run's, to be taken for this run's.
+# still breaks it is shown as if it were ready to commit, or lacks the findings at its top; a model that gives no notes leaves an empty draft to be taken for this run's.
+# A draft saved in the state folder is kept by the next release-prep (t_relnocard): notesgone removes it between runs.
 t_reldraft() {
   local O out s
   relsetup true nonotes notag; relmodel $'# 1.0.0\n\nCards hold your work.\n\n## Cards\n\n- You can hold a card.'
-  out=$(loop release-prep 1.0.0 2>&1); [ $? = 1 ] && grep -qF "the notes draft, an overview from the README and docs, as no release is tagged yet, is $ST/release/1.0.0.md. " <<<"$out" \
+  out=$(loop release-prep 1.0.0 2>&1); [ $? = 0 ] && grep -qF "the notes draft, an overview from the README and docs, as no release is tagged yet, is $ST/release/1.0.0.md. " <<<"$out" \
     || fail "release-prep did not draft an overview for a project with no release: $out"
   [ "$(grep '^## ' "$STUB/notes-prompt")" = $'## Cards\n## The Board' ] && grep -q README-INTRO "$STUB/notes-prompt" \
     && grep -q '^- Begin with the line "# 1.0.0"' "$STUB/notes-prompt" || fail "the first release's prompt does not hold the README's sections: $(cat "$STUB/notes-prompt" 2>&1)"
@@ -38,7 +37,7 @@ t_reldraft() {
 
   # Bug (R49, first release): the no-tag draft went to main with a heading of the model's own, as the refusal ran only
   # for a draft traced since a tag.
-  notesshut # the valid draft above started a notes card: closed, the next press drafts again
+  notesgone
   relmodel $'# 1.0.0\n\nCards can wait.\n\n## Doctor checks your Git version\n\n- You can hold a card.'
   out=$(loop release-prep 1.0.0 2>&1); [ $? = 1 ] && grep -qF 'the draft has headings that name no section of the README: Doctor checks your Git version' <<<"$out" \
     && [ ! -e "$ST/release/1.0.0.md" ] || fail "a first release's draft with a heading that names no README section was not refused: $out"
@@ -51,7 +50,7 @@ t_reldraft() {
   # commit not in the range (main's unpushed head), one nothing.
   echo 'whether git is too old' > "$STUB/unsupported" || fail "the fixture could not be made"
   relmodel "# 1.1.0"$'\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5, #7]\n- '"Faster. [${O:0:9}]"$'\n- The doctor check reports whether git is too old. [#7]\n- An old fix. [#1]\n- A board fix. [#99]\n'"- Not pushed. [$(git -C "$R" rev-parse --short=9 HEAD)]"$'\n- Cards are blue.'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep with a draft did not run the suite and pass: $out"
   grep -qF 'The draft leaves out the lines no issue or commit since v1.0.0 supports: - The doctor check reports whether git is too old.; - An old fix.; - A board fix.; - Not pushed.; - Cards are blue.' <<<"$out" \
     || fail "release-prep does not name the draft lines no issue or commit in the range supports: $out"
   grep -qxF '## Line 9: - The doctor check reports whether git is too old.' "$STUB/trace-prompt" && grep -q FAST-BODY "$STUB/trace-prompt" \
@@ -60,15 +59,13 @@ t_reldraft() {
   [ "$(jq -c . "$ST/release/1.1.0.sources.json" 2>&1)" = '[{"line":"Cards can wait.","issues":[5],"commits":[]},{"line":"- You can hold a card.","issues":[5,7],"commits":[]},{"line":"- Faster.","issues":[],"commits":["'"$O"'"]}]' ] \
     && grep -qF "are in $ST/release/1.1.0.sources.json." <<<"$out" \
     || fail "the sources of the draft's lines are not recorded beside it: $(cat "$ST/release/1.1.0.sources.json" 2>&1)"
-  [ ! -e "$STUB/full-at" ] || fail "the suite ran on a head with no notes"
-  ! grep -q statuses "$STUB/gh-calls" 2>/dev/null || fail "a status was posted on a head with no notes: $(cat "$STUB/gh-calls")"
   [ "$(cat "$ST/release/1.1.0.md")" = $'# 1.1.0\n\nCards can wait.\n\n## Cards\n\n- You can hold a card.\n- Faster.' ] \
     || fail "the notes draft is not the model's: $(cat "$ST/release/1.1.0.md" 2>&1)"
   grep -q HOLD-BODY "$STUB/notes-prompt" && grep -q FAST-BODY "$STUB/notes-prompt" && grep -qx "${O:0:7}[0-9a-f]* fix: A fix" "$STUB/notes-prompt" \
     && grep -qE '^[0-9a-f]{7,} feat\(engine\): A new thing$' "$STUB/notes-prompt" && grep -qx '## #5: Hold a card' "$STUB/notes-prompt" \
     && grep -q '^- Begin with the line "# 1.1.0"' "$STUB/notes-prompt" && ! grep -q BEFORE-BODY "$STUB/notes-prompt" \
     || fail "the model was not given the issues and subjects since v1.0.0 alone, and the style: $(cat "$STUB/notes-prompt" 2>&1)"
-  notesshut # the draft passed the style check: its notes card (t_relnotescard) closed, the next press drafts again
+  notesgone
 
   # Bug (R49): a heading is no line the trace checks, so '## Doctor checks your Git version' put a claim no source makes
   # into the notes. A draft with a heading that names no README section is refused: no draft is kept, and release-prep
@@ -88,7 +85,7 @@ t_reldraft() {
   # the side file names the rewrite's lines, not the first answer's.
   relmodels $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- `conveyor.sh doctor` warns when the model lists differ. [#7]' \
     $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- Conveyor\'s doctor check warns when the model lists differ. [#7]\n- Conveyor\'s doctor check reports whether git is too old. [#7]'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep with a rewritten draft did not run the suite and pass: $out"
   [ "$(cat "$STUB/notes-calls" 2>&1)" = 2 ] || fail "the model was not asked once more to rewrite the draft: $(cat "$STUB/notes-calls" 2>&1)"
   grep -qF '1.1.0.md:7: a path or file name: - `conveyor.sh doctor`' "$STUB/notes-prompt.2" && grep -qF 'No command file' "$STUB/notes-prompt.1" \
     && grep -qxF -- '- `conveyor.sh doctor` warns when the model lists differ. [#7]' "$STUB/notes-prompt.2" \
@@ -99,27 +96,28 @@ t_reldraft() {
     && [ "$(jq -c . "$ST/release/1.1.0.sources.json" 2>&1)" = '[{"line":"Cards can wait.","issues":[5],"commits":[]},{"line":"- Conveyor'"'"'s doctor check warns when the model lists differ.","issues":[7],"commits":[]}]' ] \
     || fail "the rewrite is not traced to its sources: $out; $(cat "$ST/release/1.1.0.md" "$ST/release/1.1.0.sources.json" 2>&1)"
   ! grep -qF 'The draft breaks' <<<"$out" || fail "release-prep says a draft that passes the check breaks the style: $out"
-  notesshut
+  notesgone
 
   # Both answers break the style: the draft is kept, its top lists the check's findings, and release-prep names them.
   # The note (its two findings, an issue number and a Closes line, and three more lines) moves the Closes line from 3
   # to 8: the findings name line 8, its line in the draft as saved, not line 3, which holds the note's own text.
   relmodels $'# 1.1.0\n\n- Cards can wait. Closes #5 [#5]' $'# 1.1.0\n\n- Cards can wait. Closes #5 [#5]'
-  local cards=$ST/testactions/cards.json run=$T/$CASE/cards/release/run.json; s=$(jq -c '.cards' "$cards")
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
+  local cards=$ST/testactions/cards.json run=$T/$CASE/cards/release/run.json
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep with a draft that breaks the style did not run the suite and pass: $out"
   grep -qF 'The draft breaks the release notes style: ' <<<"$out" && grep -qF '1.1.0.md:8: a Closes line' <<<"$out" \
     || fail "release-prep does not say the draft breaks the style, naming the rule and its line in the saved draft: $out"
   [ "$(cat "$STUB/notes-calls" 2>&1)" = 2 ] && head -n 1 "$ST/release/1.1.0.md" | grep -qF '<!--' && sed '/^-->$/q' "$ST/release/1.1.0.md" | grep -qF '1.1.0.md:8: a Closes line: - Cards can wait. Closes #5' \
     && [ "$(sed -n 8p "$ST/release/1.1.0.md")" = '- Cards can wait. Closes #5' ] \
     || fail "a draft that still breaks the style is not kept with the check's findings at its top, naming their lines in it: $(cat "$ST/release/1.1.0.md" 2>&1)"
-  # #1365: such a draft starts no card (it would put notes on main that release refuses) and the run stops as refused,
-  # the check's lines its reason, not waiting on a card.
-  [ "$(jq -c '.cards' "$cards")" = "$s" ] && jq -e '.state == "refused" and .notes == null and (.reasons | any(contains("1.1.0.md:8: a Closes line")))' "$run" > /dev/null \
-    || fail "a draft that still breaks the style started a card, or its run is not refused with the check's lines: $(cat "$cards" "$run")"
+  # #2148: such a draft starts no card and stops nothing: it stays in the state folder for the owner to edit (release
+  # refuses it until it keeps to the style), and the suite runs.
+  ! grep -qs 'Release notes' "$cards" && jq -e '.state == "passed" and .notes == null' "$run" > /dev/null \
+    || fail "a draft that still breaks the style started a card, or its run did not go on to the suite: $(cat "$cards" "$run" 2>&1)"
 
-  # stub: the shared claude stub put back (relmodels replaced it), its call exiting 1 (claude-rc)
+  # stub: the shared claude stub put back (relmodels replaced it), its call exiting 1 (claude-rc). A file in the state
+  # folder with no text is no notes saved: the run drafts, and the draft the model did not give leaves no file.
   cp "$SRC/tests/stubs/claude" "$STUB/claude" && echo 1 > "$STUB/claude-rc" || fail "the fixture could not be made"
-  echo '# an earlier draft' > "$ST/release/1.1.0.md" || fail "the fixture could not be made"
+  printf ' \n' > "$ST/release/1.1.0.md" || fail "the fixture could not be made"
   out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && grep -q 'the notes draft could not be written: the model gave no notes (exit 1' <<<"$out" \
     || fail "release-prep does not say the model gave no notes: $out"
   [ ! -e "$ST/release/1.1.0.md" ] || fail "a draft was written when the model gave none"
@@ -149,83 +147,48 @@ t_relfixrefused() {
     && [ ! -e "$ST/release/1.1.0.md" ] && [ ! -e "$ST/release/1.1.0.sources.json" ] && ! grep -qs 'docs/releases/1.1.0.md' "$cards" \
     || fail "release-prep 1.1.0, the style rewrite refused, started a notes card, left a draft, or does not say the rewrite gave no notes: $out"
 }
-# notesshut: the notes card the release run waits on (its record's notes.card) is closed, so the next release-prep
-# drafts again.
-notesshut() {
-  jq -cn --arg c "$(jq -r '.notes.card' "$T/$CASE/cards/release/run.json")" '{card: $c, issue: 0, step: "closed", time: "2026-11-19T12:00:00Z",
-    tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl" || fail "the fixture could not be made"
-}
+# notesgone: the drafts saved in the state folder are removed, so the next release-prep drafts again.
+notesgone() { rm -f "$ST"/release/*.md || fail "the fixture could not be made"; }
 
-# #1365. Bug: a draft that passes the style check stopped the run as refused, for the owner to commit it on main and
-# press again. One card with no issue, not held (the press was the yes), now puts the draft as it is on main as
-# docs/releases/1.1.0.md (bug of #2147: its body asked for the draft word for word, so a card whose test failed on a
-# line stopped for the owner over wording; it now may change only a line a test fails on, its meaning kept), and the
-# record waits on it, to start the run again (relfixes()) as it was started: prep, the mode and machine of the control record then. A second press while that card is open (not picked yet) starts no second
-# card adding the same file and writes no new draft: a new draft would not be the text the card adds, though the run
-# names it as the card's. With the card closed, the next press drafts again and starts a new card with its draft.
-t_relnotescard() {
-  local O out s id id2 cards run nc='[.cards[] | select(.title | contains("docs/releases/1.1.0.md"))]'
+# #2148 (D1). Bug: a draft that passed the style check went to main as a card (#1365), built, tested and reviewed like
+# code, and the run waited on it before it ran the suite: one release's notes took two hours and four cards. release-prep
+# now keeps the draft in the state folder, starts no card, does not wait (its run ends passed), and runs the suite on
+# origin's head, its pass posted there. A second press keeps the notes saved there (the owner's edit): no new draft,
+# no model asked.
+t_relnocard() {
+  local O out cards run
   relsetup true nonotes; cards=$ST/testactions/cards.json run=$T/$CASE/cards/release/run.json
   relmodel $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
-  [ ! -e "$STUB/full-at" ] || fail "the suite ran on a head with no notes"
-  id=$(jq -r "$nc"' | if length == 1 then .[0].id else "" end' "$cards" 2>/dev/null)
-  [ -n "$id" ] && grep -qF "notes card $id started: the notes draft, from the issues and commits since v1.0.0, is $ST/release/1.1.0.md. " <<<"$out" \
-    || fail "release-prep 1.1.0, its draft passing the style check, did not start one notes card and say so: $out; $(cat "$cards" 2>&1)"
-  [ "$(jq -r "$nc"'[0].body' "$cards" | sed -n '/^~~~$/,/^~~~$/p' | sed '1d;$d')" = "$(cat "$ST/release/1.1.0.md")" ] \
-    && jq -e "$nc"'[0] | .held == null and .label == "Release notes" and .card == null and (.body | contains("create docs/releases/1.1.0.md") and contains("the draft as it is; change a line only where a test fails on it, keep its meaning, and never stop for the owner over wording") and (contains("word for word") | not))' "$cards" > /dev/null \
-    || fail "notes card $id does not ask for the draft as it is (a line changed only where a test fails on it, no stop for the owner over wording) as docs/releases/1.1.0.md, or is held: $(cat "$cards")"
-  jq -e --arg c "$id" '.state == "waiting" and .notes == {card: $c, then: "prep", mode: null, machine: null} and (.reasons | any(startswith("notes card \($c) started")))' "$run" > /dev/null \
-    || fail "release-prep 1.1.0's record does not wait on notes card $id: $(cat "$run")"
-
-  s=$(cat "$ST/release/1.1.0.md" "$ST/release/1.1.0.sources.json"); relmodels $'# 1.1.0\n\nCards can wait. [#5]' $'# 1.1.0\n\nCards can wait. [#5]'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
-  [ "$(jq -r "$nc"' | map(.id) | join(" ")' "$cards")" = "$id" ] && grep -qF "notes card $id is still under way" <<<"$out" \
-    && jq -e --arg c "$id" '.state == "waiting" and .notes.card == $c' "$run" > /dev/null \
-    || fail "release-prep 1.1.0 pressed again did not keep notes card $id as the one it waits on: $out; $(cat "$cards" "$run")"
-  [ ! -e "$STUB/notes-calls" ] && [ "$(cat "$ST/release/1.1.0.md" "$ST/release/1.1.0.sources.json")" = "$s" ] \
-    || fail "release-prep 1.1.0 pressed again wrote a new draft while notes card $id adds the first: $(cat "$ST/release/1.1.0.md")"
-
-  notesshut
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
-  id2=$(jq -r --arg c "$id" "$nc"' | map(select(.id != $c)) | if length == 1 then .[0].id else "" end' "$cards")
-  [ -n "$id2" ] && grep -qF "notes card $id2 started: " <<<"$out" && jq -e --arg c "$id2" '.notes.card == $c' "$run" > /dev/null \
-    && [ "$(cat "$ST/release/1.1.0.md")" = $'# 1.1.0\n\nCards can wait.' ] \
-    && [ "$(jq -r --arg c "$id2" '.cards[] | select(.id == $c) | .body' "$cards" | sed -n '/^~~~$/,/^~~~$/p' | sed '1d;$d')" = "$(cat "$ST/release/1.1.0.md")" ] \
-    || fail "release-prep 1.1.0 with notes card $id closed did not draft again and start a new card with that draft: $out; $(cat "$cards" "$run")"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep 1.1.0 with a draft did not run the suite and pass: $out"
+  [ "$(cat "$ST/release/1.1.0.md" 2>&1)" = $'# 1.1.0\n\nCards can wait.\n\n## Cards\n\n- You can hold a card.' ] \
+    && grep -qF "the notes draft, from the issues and commits since v1.0.0, is $ST/release/1.1.0.md. " <<<"$out" \
+    || fail "release-prep 1.1.0 did not write its draft to the state folder and name it: $out; $(cat "$ST/release/1.1.0.md" 2>&1)"
+  ! grep -qs 'Release notes' "$cards" || fail "release-prep 1.1.0 started a notes card: $(cat "$cards")"
+  [ "$(cat "$STUB/full-at" 2>&1)" = "$O" ] && grep -q "statuses/$O -f state=success -f context=conveyor/release-suite " "$STUB/gh-calls" \
+    || fail "release-prep 1.1.0 with a draft did not run the suite on origin's head $O and post its pass there: $(cat "$STUB/full-at" "$STUB/gh-calls" 2>&1)"
+  jq -e --arg o "$O" '.state == "passed" and .sha == $o and .notes == null and (.ended | type) == "string"' "$run" > /dev/null \
+    || fail "release-prep 1.1.0's record does not end passed on $O with no notes card to wait on: $(cat "$run")"
+  printf '# 1.1.0\n\nEdited by the owner.\n' > "$ST/release/1.1.0.md" && rm -f "$STUB/notes-prompt" || fail "the fixture could not be made"
+  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep 1.1.0 with notes saved did not run the suite and pass: $out"
+  [ ! -e "$STUB/notes-prompt" ] && [ "$(cat "$ST/release/1.1.0.md")" = $'# 1.1.0\n\nEdited by the owner.' ] \
+    && grep -qF "the release notes saved in $ST/release/1.1.0.md are kept: no draft is written" <<<"$out" \
+    || fail "release-prep 1.1.0 drafted over the notes saved in the state folder: $out; $(cat "$ST/release/1.1.0.md")"
 }
 
-# Bug (#1461 A-R50): a run waiting on its notes card to go on to the release, in parallel on this machine
-# (`release-run 1.1.0 --parallel --machine local`), lost all three to a press of release-prep alone (the Board's Draft
-# notes) while the card was under way: the record then said prep, no mode and no machine, so when the card landed
-# relfixes() started release-prep alone, on the default mode and machine, and no release followed.
-t_relnoteskeepthen() {
-  local out run
-  relsetup true nonotes; run=$T/$CASE/cards/release/run.json
-  relmodel $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
-  out=$(CONVEYOR_RELEASE_THEN=release CONVEYOR_RELEASE_MACHINE=local loop release-prep 1.1.0 --parallel 2>&1); [ $? = 1 ] || fail "release-prep did not stop on a head with no notes: $out"
-  jq -e '.state == "waiting" and (.notes | [.then, .mode, .machine]) == ["release", "parallel", "local"]' "$run" > /dev/null \
-    || fail "the first press's record does not wait to release in parallel on this machine: $(cat "$run")"
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] || fail "release-prep pressed again did not stop on a head with no notes: $out"
-  grep -q 'is still under way' <<<"$out" && jq -e '.state == "waiting" and (.notes | [.then, .mode, .machine]) == ["release", "parallel", "local"]' "$run" > /dev/null \
-    || fail "release-prep 1.1.0 pressed alone while the notes card is under way dropped the release, the mode or the machine the run waits to go on to: $out; $(cat "$run")"
-}
-
-# R51. Bug: release-prep found a version's notes card only from the last run's record, so release-prep 1.12.0 (card
-# waiting), then 1.13.0, then 1.12.0 again read no card for 1.12.0 and started a second one adding the same file. The
-# third press finds the card in the Tests page's cards and waits on it again: one card titled for 1.12.0.
-# Bugs it catches too (follow-up of #1461): release-prep 1.13.0, or release-run or release of it, while 1.12.0 waited on
-# its notes card replaced the one record relfixes() starts 1.12.0 again from, so its card landed and nothing ran. Another
+# A release-prep an older engine left waiting on its notes card (state waiting, notes.card, written here as it left
+# it) ends only by `release-run stop`, as nothing starts it again. Bugs it catches (follow-up of #1461): release-prep
+# 1.13.0, or release-run or release of it, replaced that record, so the wait could no longer be stopped. Another
 # version is refused, the record left waiting: before the release lock and its hold (with the lock held elsewhere, the
-# refusal still names the waiting run, not a run under way), and also once relfixes() has marked the run restarted and
-# let the lock go, as a lock taken then would refuse the release-run it starts. `release-run stop` ends the wait: 1.13.0
-# then runs. A waiting run whose fixes entry says its notes card is closed still holds other versions (bug: that
-# entry is only as new as relfixes()'s last pass, and a card retried since may land); a stop ends that wait too.
+# refusal still names the waiting run, not a run under way), and also once an older relfixes() had marked the run
+# restarted. A waiting run whose fixes entry says its notes card is closed still holds other versions (that entry is
+# as old as the last pass that read it, and a card retried since may land). `release-run stop` ends the wait: 1.13.0
+# then drafts its notes and runs.
 t_relnotesother() {
-  local out cards n run lk
-  relsetup true nonotes; cards=$ST/testactions/cards.json run=$T/$CASE/cards/release/run.json
-  relmodel $'# 1.12.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
-  out=$(loop release-prep 1.12.0 2>&1); [ $? = 1 ] || fail "release-prep 1.12.0 did not stop on a head with no notes: $out"
+  local out n run lk
+  relsetup true nonotes; run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}" && jq -n '{kind: "release", step: "release-prep", version: "1.12.0", since: "2026-01-01T00:00:00Z", ended: "2026-01-01T00:10:00Z",
+    state: "waiting", sha: null, reasons: [], restarted: null, notes: {card: "c-1", then: "prep", mode: null, machine: null}}' > "$run" \
+    || fail "the fixture could not be made"
   exec {lk}>>"$T/$CASE/cards/release/lock" && flock -x "$lk" || fail "the release lock could not be held"
   for n in "release-prep 1.13.0" "release-run prep 1.13.0" "release 1.13.0"; do
     out=$(loop $n 2>&1); [ $? = 1 ] && grep -q 'release-prep 1.12.0 waits on notes card .*release-run stop' <<<"$out" \
@@ -236,36 +199,14 @@ t_relnotesother() {
   out=$(loop release-run prep 1.13.0 2>&1); [ $? = 1 ] && grep -q 'release-prep 1.12.0 starts again' <<<"$out" \
     || fail "release-run prep 1.13.0, after relfixes() marked 1.12.0 restarted, was not refused for it before the lock: $out"
   exec {lk}>&-; jq -c '.restarted = null' "$run" > "$run.new" && mv -f "$run.new" "$run"
+  relmodel $'# 1.13.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
+  jq -c '.fixes = [{issue: null, card: .notes.card, state: "closed"}]' "$run" > "$run.new" && mv -f "$run.new" "$run"
+  out=$(loop release-prep 1.13.0 2>&1); [ $? = 1 ] && grep -q 'release-prep 1.12.0 waits on notes card c-1' <<<"$out" && jq -e '.version == "1.12.0" and .state == "waiting"' "$run" > /dev/null \
+    || fail "release-prep 1.13.0, while 1.12.0 waits on a notes card its fixes entry says is closed, was not refused for it or replaced its record: $out; $(cat "$run")"
   out=$(loop release-run stop 2>&1) || fail "release-run stop of the waiting 1.12.0 failed: $out"
   relmodel $'# 1.13.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
-  out=$(loop release-prep 1.13.0 2>&1); [ $? = 1 ] && ! grep -q 'release-prep 1.12.0' <<<"$out" && jq -e '.version == "1.13.0" and .state == "waiting"' "$run" > /dev/null \
-    || fail "release-prep 1.13.0, after release-run stop of 1.12.0, did not run to its own notes card: $out; $(cat "$run")"
-  jq -c '.fixes = [{issue: null, card: .notes.card, state: "closed"}]' "$run" > "$run.new" && mv -f "$run.new" "$run"
-  out=$(loop release-prep 1.12.0 2>&1); [ $? = 1 ] && grep -q 'release-prep 1.13.0 waits on notes card' <<<"$out" && jq -e '.version == "1.13.0" and .state == "waiting"' "$run" > /dev/null \
-    || fail "release-prep 1.12.0, while 1.13.0 waits on a notes card its fixes entry says is closed, was not refused for it or replaced its record: $out; $(cat "$run")"
-  out=$(loop release-run stop 2>&1) || fail "release-run stop of the waiting 1.13.0, its notes card closed, failed: $out"
-  out=$(loop release-prep 1.12.0 2>&1); [ $? = 1 ] || fail "release-prep 1.12.0 did not stop on a head with no notes: $out"
-  [ "$(jq -r '[.cards[] | select(.title | startswith("Release notes 1.12.0"))] | length' "$cards")" = 1 ] && grep -q 'is still under way' <<<"$out" \
-    || fail "release-prep 1.12.0, after 1.13.0's wait was stopped, did not keep its one notes card: $out; $(cat "$cards")"
-}
-# R254. Bug it catches: relnoteskept() took a notes card that had landed as done, though its commit was not pushed yet,
-# so release-prep on origin's head (no notes there yet) wrote a new draft and started a second card adding the same
-# file. Notes card c-1 landed on main, not on origin: relnoteskept() on origin's head waits on it again; on the landed
-# commit itself (the notes there) it does not.
-t_relnotesunpushed() {
-  local o n
-  setup '[]'; o=$(git -C "$R" rev-parse HEAD)
-  mkdir -p "$ST/testactions" && echo '{"cards": [{"id": "c-1", "label": "Release notes", "title": "Release notes 1.1.0: add docs/releases/1.1.0.md"}]}' > "$ST/testactions/cards.json" \
-    && mkdir -p "$R/docs/releases" && echo '# 1.1.0' > "$R/docs/releases/1.1.0.md" && git -C "$R" add docs && git -C "$R" commit -qm 'Release notes 1.1.0' \
-    && n=$(git -C "$R" rev-parse HEAD) && [ "$(git -C "$T/$CASE/origin" rev-parse refs/heads/main)" = "$o" ] \
-    && jq -cn --arg s "$n" '{card: "c-1", issue: 0, step: "landed", time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: $s, reason: ""}' >> "$ST/cards.jsonl" \
-    || fail "the fixture could not be made"
-  # relnoteswait()'s RELMODE and relrec() are commands/release-prep.sh's, which this call does not load; the record is not read here.
-  fx_in "RELMODE=''; relrec() { :; }; cd '$R' && relnoteskept 1.1.0 c-1 prep $o"
-  [ "$RC" = 0 ] && grep -qF 'notes card c-1 is still under way' "$T/$CASE/run.out" \
-    || fail "relnoteskept on origin's head did not wait again on notes card c-1, landed but not pushed ($RC): $(cat "$T/$CASE/run.out")"
-  fx_in "RELMODE=''; relrec() { :; }; cd '$R' && relnoteskept 1.1.0 c-1 prep $n"
-  [ "$RC" = 1 ] || fail "relnoteskept on the commit notes card c-1 landed waits on it again ($RC): $(cat "$T/$CASE/run.out")"
+  out=$(loop release-prep 1.13.0 2>&1) && ! grep -q 'release-prep 1.12.0' <<<"$out" && jq -e '.version == "1.13.0" and .state == "passed"' "$run" > /dev/null \
+    || fail "release-prep 1.13.0, after release-run stop of 1.12.0, did not draft its notes and run: $out; $(cat "$run")"
 }
 # The release notes style check, then release-prep on a head with notes.
 # Bugs: the style check passes notes that name a file, an issue or a commit, so users read an engineering log; or it
@@ -330,7 +271,7 @@ EOF
 t_cutpass() {
   local O t out; cutsetup true
   echo changed >> "$R/a.txt" && git -C "$R" commit -q --allow-empty -m 'not pushed' || fail "the fixture could not be made"
-  cutrefused 0.9.0 'the version 0.9.0 is not higher than the newest release, v1.0.0' 'no release notes: docs/releases/0.9.0.md is missing' \
+  cutrefused 0.9.0 'the version 0.9.0 is not higher than the newest release, v1.0.0' 'no release notes: .*/release/0.9.0.md is missing or empty, and docs/releases/0.9.0.md is not on' \
     'the checkout has uncommitted changes' 'the checkout is not on main at the head of origin/main'
   [ "$(tail -n 1 "$R/a.txt")" = changed ] || fail "the refusal changed the uncommitted file"
   [ ! -e "$STUB/full-at" ] || fail "the suite ran for a release refused before it"
@@ -489,11 +430,10 @@ t_cutsuite() {
 # as another (--argjson). Linux refuses one argument over 128 KiB ("Argument list too long"), so release-prep of a range
 # with more than that wrote no notes draft and stopped with "nothing run". Here origin's range holds 40 subjects of
 # 3.5 KB, and issue #5's JSON is over 140 KB: release-prep drafts the notes from every subject (the oldest too: git log
-# lists the newest first, so a cut at 128 KiB would drop it) and the issue; with the draft then on origin's head,
-# release-prep runs the suite on that head.
+# lists the newest first, so a cut at 128 KiB would drop it) and the issue, then runs the suite on origin's head.
 t_relbignotes() {
   relsetup true nonotes
-  local i N out og=$T/$CASE/origin
+  local i out og=$T/$CASE/origin
   jq -c 'map(if .number == 5 then .body = ("\"" * 70000) else . end)' "$STUB/issues.json" > "$STUB/issues.x" && mv "$STUB/issues.x" "$STUB/issues.json" \
     || fail "the fixture could not be made"
   for i in $(seq 40); do git -C "$R" commit -q --allow-empty -m "$(printf 'feat: subject %02d %03500d' "$i" 0)" || fail "the fixture could not be made"; done
@@ -501,14 +441,59 @@ t_relbignotes() {
   [ "$(git -C "$og" log --format=%s v1.0.0..main | wc -c)" -gt 131072 ] && [ "$(jq -c '.[] | select(.number == 5)' "$STUB/issues.json" | wc -c)" -gt 131072 ] \
     || fail "the fixture's subjects or issue #5 are not over 128 KiB"
   relmodel $'# 1.1.0\n\nCards can wait. [#5]\n\n## Cards\n\n- You can hold a card. [#5]'
-  out=$(loop release-prep 1.1.0 2>&1); [ $? = 1 ] && [ "$(cat "$ST/release/1.1.0.md" 2>&1)" = $'# 1.1.0\n\nCards can wait.\n\n## Cards\n\n- You can hold a card.' ] \
-    || fail "release-prep of a range whose subjects and issue are over 128 KiB wrote no notes draft: $out"
+  out=$(loop release-prep 1.1.0 2>&1) && [ "$(cat "$ST/release/1.1.0.md" 2>&1)" = $'# 1.1.0\n\nCards can wait.\n\n## Cards\n\n- You can hold a card.' ] \
+    || fail "release-prep of a range whose subjects and issue are over 128 KiB wrote no notes draft, or did not pass: $out"
   grep -q '^[0-9a-f]* feat: subject 01 0' "$STUB/notes-prompt" && grep -q '^[0-9a-f]* feat: subject 40 0' "$STUB/notes-prompt" && grep -qx '## #5: Hold a card' "$STUB/notes-prompt" \
     || fail "the model was not given the oldest and newest subjects and issue #5 of a range over 128 KiB: $(head -c 2000 "$STUB/notes-prompt" 2>&1)"
-  [ ! -e "$STUB/full-at" ] || fail "the suite ran on a head with no notes"
-  # The draft lands on origin's head, as its notes card puts it there.
-  mkdir -p "$R/docs/releases" && cp "$ST/release/1.1.0.md" "$R/docs/releases/" && git -C "$R" add docs && git -C "$R" commit -q -m 'docs: Release notes 1.1.0' \
-    && git -C "$R" push -q origin main && N=$(git -C "$R" rev-parse HEAD) || fail "the fixture could not be made"
-  out=$(loop release-prep 1.1.0 2>&1) || fail "release-prep failed on the head that holds the drafted notes: $out"
-  [ "$(cat "$STUB/full-at" 2>&1)" = "$N" ] || fail "the suite did not run on origin's head $N, which holds the drafted notes: $(cat "$STUB/full-at" 2>&1) $out"
+  [ "$(cat "$STUB/full-at" 2>&1)" = "$(git -C "$og" rev-parse main)" ] || fail "the suite did not run on origin's head after the draft: $(cat "$STUB/full-at" 2>&1) $out"
+}
+
+# #2148 (D2). Bugs: `release` read the notes only from docs/releases/<version>.md on main, which a card had to put
+# there. It now writes the notes saved in the state folder into its release commit as docs/releases/<version>.md,
+# beside plugin.json's version and the marketplace's ref, and the GitHub release's body is that text. With none saved
+# and none on main it stops and names the file. Saved notes are no tracked file, so the privacy check (privacy.mode
+# public here) missed a private text in them. A release whose push fails left the notes file in the checkout: the
+# suite command moves origin's main (as a card that lands meanwhile does), so the first push fails.
+t_cutsaved() {
+  local O out t AT=@ n=$'# 1.2.0\n\n## Fixes\n\n- A saved fix'
+  cutsetup 'git commit -q --allow-empty -m landed && git push -q origin HEAD:refs/heads/main'
+  tune '.privacy.mode = "public"' || fail "the fixture could not be made"
+  cutrefused 1.2.0 "there are no release notes: $ST/release/1.2.0.md is missing or empty, and docs/releases/1.2.0.md is not on ${O:0:12}"
+  mkdir -p "$ST/release" && printf '%s\nAsk someone%sgmail.com.\n' "$n" "$AT" > "$ST/release/1.2.0.md" || fail "the fixture could not be made"
+  cutrefused 1.2.0 "the privacy check finds something in the release notes, $ST/release/1.2.0.md, which the GitHub release publishes"
+  printf '%s\n' "$n" > "$ST/release/1.2.0.md" || fail "the fixture could not be made"
+  out=$(loop release 1.2.0 2>&1); [ $? = 1 ] && grep -qF 'could not be pushed' <<<"$out" || fail "the release's push did not fail: $out"
+  [ ! -e "$R/docs/releases/1.2.0.md" ] && [ "$(git -C "$R" rev-parse HEAD)" = "$O" ] && [ -z "$(git -C "$R" status --porcelain --untracked-files=no)" ] \
+    || fail "the undone release 1.2.0 left the notes or a change in the checkout: $(git -C "$R" status --porcelain 2>&1) $(git -C "$R" log --oneline -2)"
+  git -C "$R" fetch -q origin && git -C "$R" merge -q --ff-only origin/main && O=$(git -C "$R" rev-parse HEAD) && printf 'git rev-parse HEAD > "$STUB/full-at"\ntrue\n' > "$STUB/full-cmd" \
+    || fail "the fixture could not be made"
+  out=$(loop release 1.2.0 2>&1) || fail "release 1.2.0 with notes saved in the state folder was refused: $out"
+  t=$(git -C "$T/$CASE/origin" rev-parse 'v1.2.0^{commit}') && [ "$(git -C "$T/$CASE/origin" show "$t:docs/releases/1.2.0.md")" = "$n" ] \
+    && [ "$(git -C "$T/$CASE/origin" diff --name-only "$O" "$t" | tr '\n' ' ')" = '.claude-plugin/marketplace.json .claude-plugin/plugin.json docs/releases/1.2.0.md ' ] \
+    || fail "the tagged release commit of 1.2.0 does not add the saved notes as docs/releases/1.2.0.md beside plugin.json and marketplace.json: $(git -C "$T/$CASE/origin" show --stat "$t" 2>&1)"
+  cmp -s "$STUB/body" "$ST/release/1.2.0.md" || fail "the GitHub release's body is not the saved notes: $(cat "$STUB/body" 2>&1)"
+}
+# #2148 (D2), the saved notes and the checkout. Bug it catches (E1): release copied the saved file into its commit
+# after the suite, so an edit saved there while the suite ran (here a private address) was pushed with no privacy or
+# style check; the commit must hold the text checked before the suite. Bug it catches (E2): an untracked
+# docs/releases/<version>.md in the checkout (one written by hand), there before the suite or put there while it ran,
+# was written over by the saved notes; release must refuse and leave it as it is.
+t_cutsavedchk() {
+  local O out t AT=@ n=$'# 1.2.0\n\n## Fixes\n\n- A saved fix' d hand=$'# 1.2.0\n\nWritten by hand.'
+  cutsetup 'true'
+  tune '.privacy.mode = "public"' && mkdir -p "$ST/release" && printf '%s\n' "$n" > "$ST/release/1.2.0.md" && d=$ST/release/1.2.0.md \
+    && printf '%s\n' "$hand" > "$R/docs/releases/1.2.0.md" || fail "the fixture could not be made"
+  cutrefused 1.2.0 "docs/releases/1.2.0.md is in the checkout but not in ${O:0:12}, and release would write the notes saved in $d over it"
+  [ "$(cat "$R/docs/releases/1.2.0.md")" = "$hand" ] || fail "a refused release changed the untracked docs/releases/1.2.0.md: $(cat "$R/docs/releases/1.2.0.md" 2>&1)"
+  # The suite (the stub's full-cmd) puts the hand-written file in the checkout, as the owner can while it runs.
+  rm -f "$R/docs/releases/1.2.0.md" && printf 'printf "%%s\\n" %q > %q\ntrue\n' "$hand" "$R/docs/releases/1.2.0.md" > "$STUB/full-cmd" || fail "the fixture could not be made"
+  out=$(loop release 1.2.0 2>&1); [ $? = 1 ] && grep -qF "the checkout moved or changed while the suite ran (with notes saved, a docs/releases/1.2.0.md not in the commit is a change" <<<"$out" \
+    && [ "$(cat "$R/docs/releases/1.2.0.md")" = "$hand" ] && [ "$(git -C "$T/$CASE/origin" rev-parse main)" = "$O" ] && [ -z "$(git -C "$R" tag -l v1.2.0)" ] \
+    || fail "release wrote the saved notes over a docs/releases/1.2.0.md put in the checkout while the suite ran, or released: $out; $(cat "$R/docs/releases/1.2.0.md" 2>&1)"
+  # The suite saves a private address in the draft, as an edit saved while it runs.
+  rm -f "$R/docs/releases/1.2.0.md" && printf 'printf "%%s\\nAsk someone%%sgmail.com.\\n" %q %q > %q\ntrue\n' "$n" "$AT" "$d" > "$STUB/full-cmd" || fail "the fixture could not be made"
+  out=$(loop release 1.2.0 2>&1) || fail "release 1.2.0 with clean notes saved was refused: $out"
+  grep -qF "someone${AT}gmail.com" "$d" || fail "the suite stub did not change the saved notes: $(cat "$d")"
+  t=$(git -C "$T/$CASE/origin" rev-parse 'v1.2.0^{commit}') && [ "$(git -C "$T/$CASE/origin" show "$t:docs/releases/1.2.0.md")" = "$n" ] && [ "$(cat "$STUB/body")" = "$n" ] \
+    || fail "the release commit or the GitHub release's body is not the notes checked before the suite: $(git -C "$T/$CASE/origin" show "$t:docs/releases/1.2.0.md" 2>&1); $(cat "$STUB/body" 2>&1)"
 }

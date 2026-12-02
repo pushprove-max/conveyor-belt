@@ -26,7 +26,7 @@ portkept() {
     kline "$2" "$1" blocked blocked "$(jq -cn --arg r "$3" --arg k "kept/$2" '{reason: $r, kept: $k}')"; } >> "$ST/cards.jsonl"
 }
 # resumed <issue> [<commands>]: how the next card of a retried <issue> takes up its kept work (resumeplan(),
-# lib/card.sh), with no card run: card()'s new worktree of main ($T/$CASE/cards/c9), its issue as GitHub gives it, the rule
+# lib/card.sh), with no card run: card()'s new worktree of main ($T/$CASE/cards/c9), its copy of the issue's mockup, its issue as GitHub gives it, the rule
 # "visible changes need the owner's yes" and the inherited yes as card() reads them (the moved cases' issues have
 # no section naming a change, so none is held to one: heldto is empty, or RESUMEHELD for a case that sets it). Its outcome, as card() acts on it, in
 # $RESUMED: {rc, err, mode, note, from, fin, finend, was, pro, rounds, staged (the worktree's staged files), beside (the
@@ -42,6 +42,7 @@ resumed() {
     vrule=on heldto="${RESUMEHELD:-}" inh=""; yesrule "" || vrule=off
     [ "$vrule" = off ] || inh=$(inherit "$issue")
     from="" fromk="" was="" mode="" note="" fin="" finend="{}" pro="[]" rounds=0 err=""
+    cardmockup "$wt" "$n" "$issue" > /dev/null || exit 3 # the copy of the mockup stored for the issue, made before the resume as cardopen() makes it
     resumeplan; rc=$?
     jq -cn --argjson rc "$rc" --arg err "$err" --arg mode "$mode" --arg note "$note" --arg from "$from" --arg fin "$fin" --argjson finend "$finend" --arg was "$was" \
       --argjson pro "$pro" --argjson rounds "$rounds" --arg staged "$(git -C "$wt" diff --cached --name-only)" --arg beside "$(cd "$CARDS" && ls -d c9.* 2>/dev/null)" \

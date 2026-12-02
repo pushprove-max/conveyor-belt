@@ -7,6 +7,7 @@
 // jsdom only (no browser). Shared setup: dashboard-view.helpers.mjs.
 import assert from 'node:assert/strict';
 import { T0, iso, boot, panel, deliver, full, cases } from './dashboard-view.helpers.mjs';
+import { RATES } from '../../../hooks/fixtures/metrics-rates.mjs';
 
 const test = cases(import.meta.url);
 const HOUR = 3600000, DAYMS = 86400000;
@@ -74,7 +75,7 @@ const chartOf = (w, k) => body(w).querySelector(`[data-chart="${k}"]`);
 const rowsOf = (w, k) => Array.from(chartOf(w, k).querySelectorAll('tbody tr'), (tr) => Array.from(tr.children, text));
 const periodTab = (w, name) => Array.from(panel(w, 'metrics').querySelectorAll('.metrics-period .metrics-tab')).find((b) => b.textContent === name);
 
-const SECTIONS = (bucket) => [`Cards landed, ${bucket}`, `Cost, ${bucket}`, 'Cost by step', 'Time in each step, per landed card', 'Per landed card, by model', 'By project',
+const SECTIONS = (bucket) => ['Previous period', `Cards landed, ${bucket}`, `Cost, ${bucket}`, 'Cost by step', 'Time in each step, per landed card', 'Per landed card, by model', 'By project',
   'Reviews to land', 'Quality and rework', 'Why cards were blocked', 'When cards land, last 7 days by hour (idle hours grey)', 'Slots in use today, by hour',
   'Projection, at the rate per running hour of the last 24 hours', 'Most costly cards in the period'];
 // The parts that do not follow the period: the projection (at the 24 hours' rates), the grid and today's slots.
@@ -290,4 +291,53 @@ test('metrics by running hour: a record with no rates has no sections and no per
   deliver(w, full());
   assert.equal(panel(w, 'metrics').querySelector('.metrics-period'), null);
   assert.ok(body(w).querySelector('[data-tile="landed"]') && !body(w).querySelector('[data-chart="steps"]'), 'the older tiles, and none of the sections');
+});
+
+// The shared fixture of the Board, /units and the Desktop view (hooks/fixtures/metrics-rates.mjs) in the first record.
+function shared(edit = (r) => r) {
+  const d = data();
+  d.panels.metrics.data.records[0].rates = edit({ ...structuredClone(RATES), heat: [] });
+  const w = boot();
+  deliver(w, d);
+  return w;
+}
+// Bug it catches (#2045): the panel gave each figure's change on the period before but not the figure itself, so the
+// owner could not read what the 24 hours or the 7 days before had been; or it gave the other period's figures.
+test('metrics by running hour: Previous period gives each figure beside its figure of the period before, 4 and 2 landed', () => {
+  const w = shared();
+  periodTab(w, '24 hours').click();
+  const heads = Array.from(chartOf(w, 'previous').querySelectorAll('thead th'), text);
+  assert.deepEqual(heads, ['Figure', 'Last 24 hours', 'Previous 24 hours'], 'the head names the two periods');
+  assert.deepEqual(rowsOf(w, 'previous'), [['Cards landed', '4', '2'], ['Running hours', '8', '6'], ['Cards per running hour', '0.50', '0.33'],
+    ['Dollars', '$20.00', '$14.00'], ['Cost per running hour', '$2.50', '$2.33'], ['Cost per landed card', '$5.00', '$7.00'],
+    ['Cycle time, median', '50 min', '1 h 10 min'], ['Cycle time, 90th percentile', '1 h 50 min', '2 h 20 min'],
+    ['Passed first review', '75%', '50%'], ['Block rate', '20%', '33.3%']], 'the 24 hours of the shared fixture');
+  periodTab(w, '7 days').click();
+  assert.deepEqual(rowsOf(w, 'previous').slice(0, 2), [['Cards landed', '30', '24'], ['Running hours', '40', '36']], 'the 7 days of the shared fixture');
+  // The parts /units and the Desktop view give too, with the numbers their tests check for this fixture.
+  periodTab(w, '24 hours').click();
+  assert.deepEqual(rowsOf(w, 'steps').map((r) => r.slice(0, 4)), [['Build', '$12.00', '60%', '$3.00'], ['Review', '$4.00', '20%', '$1.00'],
+    ['Judge', '$2.00', '10%', '$0.50'], ['Fix', '$2.00', '10%', '$0.50']]);
+  assert.deepEqual(Array.from(chartOf(w, 'times').querySelectorAll('.hbar'), text).slice(0, 2), ['Slot wait2 min · 10 min', 'Build15 min · 30 min']);
+  assert.deepEqual(rowsOf(w, 'models').map((r) => r.slice(1)), [['$4.00', '1.5M', '80%'], ['$1.00', '400k', '20%']]);
+  assert.deepEqual(Array.from(chartOf(w, 'models').querySelectorAll('tbody th .tile-sub'), text), ['build, fix', 'review'], 'each model\'s steps');
+  assert.deepEqual(rowsOf(w, 'projects'), [['sample', '0.50', '$2.50', '$5.00']]);
+});
+
+// Bug it catches: Previous period gave the dollars of a period with a step not priced as if they were the whole cost,
+// where the cost tile says the step was left out.
+test('metrics by running hour: Previous period says when a period\'s dollars leave a step out', () => {
+  const w = shared((r) => ({ ...r, h24: { ...r.h24, prev: { ...r.h24.prev, leftOut: 1 } } }));
+  periodTab(w, '24 hours').click();
+  assert.deepEqual(rowsOf(w, 'previous').filter((r) => ['Dollars', 'Cost per landed card'].includes(r[0])),
+    [['Dollars', '$20.00', '$14.00 (1 step not priced, left out)'], ['Cost per landed card', '$5.00', '$7.00 (1 step not priced, left out)']], 'h24 prev with leftOut: 1');
+});
+
+// Bug it catches (#2045): a period with no landed card drew Time in each step as "—" with "not enough cards yet", where
+// /units and the Desktop view say "none" for the median and the 90th percentile.
+test('metrics by running hour: a period with no landed card shows none for Median and 90th percentile', () => {
+  const w = shared((r) => ({ ...r, h24: { ...r.h24, landed: 0 } }));
+  periodTab(w, '24 hours').click();
+  assert.equal(text(chartOf(w, 'times').querySelector('.metric-none')), 'Median: none · 90th percentile: none', 'h24 with landed: 0');
+  assert.equal(chartOf(w, 'times').querySelectorAll('.hbar').length, 0, 'no step bars with no landed card');
 });

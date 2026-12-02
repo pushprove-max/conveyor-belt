@@ -6,7 +6,8 @@
 # excerpts <card id>`: the lines its reviews' findings cite, kept from the reviewed tree (exdetail(), lib/donewhen.sh);
 # `conveyor.sh history reviews <card id>`: its reviews' findings, as the judge sorted them, and answers (revdetail(), lib/donewhen.sh);
 # `conveyor.sh history debug <round>`: one debug run's reports, diffs and Evidence lines against main now
-# (tadebugdetail(), lib/testdebug.sh).
+# (tadebugdetail(), lib/testdebug.sh); `conveyor.sh history misses [<card id>]`: the prompt-cache misses of a card's
+# steps by cause, or their sums over the last 7 days, with what they cost (missdetail(), lib/claudelast.sh).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" || exit 1
 . "$HERE/lib/prompts.sh" || exit 1
@@ -36,5 +37,7 @@ case $#:${2:-} in
   3:excerpts) exdetail "$3" ;;
   3:reviews) revdetail "$3" ;;
   3:debug) tadebugdetail "$3" ;;
-  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | debug <round>]" >&2; exit 2 ;;
+  2:misses) missdetail ;;
+  3:misses) missdetail "$3" ;;
+  *) echo "usage: conveyor.sh history [test <test file> | donewhen <card id> | excerpts <card id> | reviews <card id> | debug <round> | misses [<card id>]]" >&2; exit 2 ;;
 esac

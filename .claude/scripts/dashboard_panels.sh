@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard.sh, sourced by it, never run: the data contract of data.js, the jq program that cuts the page's
-# parts (PANELS_JQ) and the builds of data.js (render, publish, republish).
+# parts (PANELS_JQ), the builds of data.js (render, publish, republish) and the Health panel's reads (work, tuning, perf).
 #
 # The data contract: {updatedAt, panels}. panels holds one part per panel of the page, under the panel's id, and a
 # panel reads its own part and no other: {error, data}. error (a sentence) with data null means the part could not
@@ -10,7 +10,8 @@
 #   needs   cards {waiting, blocked} (null when Conveyor did not answer; each card with its reviews, its track and
 #           testSkip (as belt's),
 #           where the step a blocked card stopped in is failed, with its seconds; and farDeps: each open issue's
-#           dependency in another repository that could not be read, so the issue waits; and opened: each held issue a
+#           dependency in another repository that could not be read, so the issue waits; and asks: each card whose build
+#           session asked the owner a decision, as the snapshot's needsYou.asks, with repo; and opened: each held issue a
 #           collaborator or someone outside the project opened: repo, url, issue, title, priority, by, from), tests (for each record whose whole
 #           test on main fails now: the issue filed for it, the failing cases and the commits it failed between), prices
 #           (for each record whose loop found models it runs or offers with no price: repo, models), decisions (null when no named ledger
@@ -162,7 +163,7 @@
 #           snapshot's: each test file's figures, each of its runs with its card's issue and url, each issue the Board
 #           filed for it ($TAFILED) with its url, state (closed for an open one the snapshot's open issues lack), landed commit, fix and the proof's before and after CPU s, the pack's test
 #           settings and the test steps' totals; null from a snapshot without it), and, for the page's actions, testActions (the snapshot's limit,
-#           actions, each with its text, and allowed, the pack's models by CLI), control (the snapshot's control record: its tests is the Tests model), clis
+#           actions, each with its text, allowed, the pack's models by CLI, and debug, the limits of a debug run), control (the snapshot's control record: its tests is the Tests model), clis
 #           (the CLIs installed on the host, as the judge's role offers them), flaky (the snapshot's flaky cases) and
 #           testMap (the snapshot's: the Test map part, conveyor/lib/testmap.sh mapboard()); each null from a snapshot
 #           without it.
@@ -185,7 +186,7 @@
 #           in force: every project's own cap together, no more than the machine cap), used (the cards holding a slot now, every project's together),
 #           todayUsd and todayLeftOut (as cost's), repos, projects (each project on its own: repo, state, reason, loop,
 #           mode (its control record's), cap (its own, in force), guard (its control record's weekly-limit guard) and used (its cards counted against its own cap, as belt's: loop.json's count while it is behind), needs (its cards
-#           blocked or waiting for the owner's yes, its issues waiting for that yes before their build, and its open
+#           blocked or waiting for the owner's yes or a decision, its issues waiting for that yes before their build, and its open
 #           decisions, each {repo, decision: its id, title: the question}), belt,
 #           queue (pick order), held, waiting (its issues waiting on an open dependency, the snapshot's queue.waiting;
 #           null when the snapshot does not list them), order (the issues its record pins), rules, models ({builder, reviewer}: model and
@@ -389,6 +390,8 @@ PANELS_JQ='
   | ($R // [] | map(. as $r | .snap.needsYou.pipeline | arrays | .[] | tag($r))) as $pipeline
   # The dependencies in another repository that could not be read: the issue that names one waits until it reads.
   | ($R // [] | map(. as $r | .snap.needsYou.farDeps | arrays | .[] | tag($r))) as $farDeps
+  # The cards whose build session asked the owner a decision, each with its question and options (needsYou.asks).
+  | ($R // [] | map(. as $r | .snap.needsYou.asks | arrays | .[] | tag($r))) as $asks
   # The issues a collaborator or someone outside the project opened that the record holds (by.role, openedby in
   # lib/paths.sh; not the hold of a split): each waits for the owner to read it and queue it (a release). holds: the
   # labels that also hold it, which keep it out of the queue after the release.
@@ -431,7 +434,7 @@ PANELS_JQ='
   [$belt[] | select(pushFailed) | . as $c | {repo, card, issue, name: (.name // null), title, url,
        fix: ([$belt[] | select(.repo == $c.repo and .landed != true and .parent == $c.issue and $c.issue > 0) | .issue][0] // null)}] as $retrying
   | {needs: (if $R == null and $dec.decisions == null then {error: "Nothing could be read. Cards: \($cerr). Decisions: \($dec.error).", data: null}
-      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
+      else {error: null, data: {cards: (if $R == null then null else {waiting: $waiting, blocked: $blocked, before: $before, pipeline: $pipeline, farDeps: $farDeps, asks: $asks, opened: $opened} end), cardsError: $cerr, behind: [$behind[] | {repo, at}], tests: $tests, engines: $engines, testRules: $testRules, prices: $prices, unserved: $unserved,
         # The kinds of Needs you, in their order (dashboard_needs.json, which the Foreman watcher reads too), and
         # the entries of each, read from the snapshot field the list names: a kind the page has no row of its own for
         # shows these.
@@ -586,7 +589,7 @@ PANELS_JQ='
         elif (.files | type) == "array" then .files |= map(if type == "object" then (.runs |= runsOf($r))
           | if (.failures | type) == "array" then .failures |= map(if type == "object" then tag($r) else . end) else . end
           | if (.optimize | type) == "array" then .optimize |= map(if type == "object" then tag($r) | shut($oi) else . end) else . end else . end) else . end),
-        testActions: ((.snap.testActions | objects | {limit, actions, allowed}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
+        testActions: ((.snap.testActions | objects | {limit, actions, allowed, debug}) // null), control: (.snap.control | objects // null), clis: ((.snap.modelSettings | objects | (.judge.clis // .reviewer.clis) | objects) // null),
         flaky: (.snap.flaky | arrays // null), testMap: (.snap.testMap | objects // null)};
       {error: null, data: (([$R[] | select(.steered)][0] | if . == null then {repo: null} else testsOf end)
           + {repos: [$R[].repo], others: ([$R[] | select(.steered | not) | {key: .repo, value: testsOf}] | from_entries)})} end),
@@ -646,7 +649,7 @@ PANELS_JQ='
         projects: [$R[] | . as $r | .snap as $s | {repo, state: ($s.health.state // null), reason: ($s.health.reason // null), loop: $s.health.loop,
           mode: ($s.control.mode // null), cap: ($s.health.builderCap // null), guard: ($s.control.guard // null),
           used: (first($behind[] | select(.repo == $r.repo) | .building | numbers) // ([$s.belt[] | select(counted)] | length)),
-          needs: (([$s.needsYou.waiting[], $s.needsYou.blocked[], ($s.needsYou.before | arrays | .[]), ($s.needsYou.pipeline | arrays | .[]), ($s.needsYou.farDeps | arrays | .[]), ($s.needsYou.shutDeps | arrays | .[]) | {card, issue, name: (.name // null), title}] | few($r))
+          needs: (([$s.needsYou.waiting[], $s.needsYou.blocked[], ($s.needsYou.before | arrays | .[]), ($s.needsYou.pipeline | arrays | .[]), ($s.needsYou.farDeps | arrays | .[]), ($s.needsYou.shutDeps | arrays | .[]), ($s.needsYou.asks | arrays | .[]) | {card, issue, name: (.name // null), title}] | few($r))
             + [$dec.decisions | arrays | .[] | select(.repo == $r.repo) | {repo, decision: .id, title: .question}]),
           belt: ([$s.belt[] | select(.landed != true) | {card, issue, name: (.name // null), title, step}] | few($r)),
           queue: ($s.queue.order | if . == null then null else map({issue, title}) | few($r) end),
@@ -766,3 +769,22 @@ kept_parts() {
         lanes: {records: null}, foremen: {foremen: null}}[$k] + {error: $e}' > "$RUN/$k.json" || return 1
   done
 }
+# The Health panel's reads of dashboard.sh's --work, --tuning and --perf, each by its firstread (what the first two
+# print is told there). --perf --range <range> [--local]: the Performance tab's readings of that range, one of
+# PERF_RANGES in this checkout's lib/perf.sh (perf_range refuses any other, and names them, with exit 2), as
+# `conveyor.sh perf --range <range> --json` of the host file's main (its state keeps the samples), or with --local of
+# the Board's own machine, as that object with target, localAvailable and command as --tuning's and host (the host's
+# name, or "this machine").
+work() { firstread work 0 '{host: $h, groups: (.groups | sort_by(-.cpu) | map(.processes |= map(.command |= .[:200]))), other: (.other | map(.command |= .[:200]))}'; }
+tuning() { local l=0; [ $# = 0 ] || { [ "$*" = --local ] && l=1; } || { echo "usage: dashboard.sh --tuning [--local]" >&2; return 2; }
+  firstread tuning "$l" 'objects | select((.host | type) == "string" and (.items | type) == "array" and (.fine | type) == "array")
+  | {target: $t, localAvailable: $a, host, os, summary, scannedMs, command: $c, items, fine}'; }
+perf() { local l=0 p=${HERE%/*/*}/conveyor/lib/perf.sh
+  { [ "${1-}" = --range ] && [ $# -ge 2 ] && { [ $# = 2 ] || { [ $# = 3 ] && [ "$3" = --local ] && l=1; }; }; } \
+    || { echo "usage: dashboard.sh --perf --range <range> [--local]" >&2; return 2; }
+  # shellcheck source=conveyor/lib/perf.sh
+  . "$p" || { echo "dashboard: no perf reading: $p could not be read" >&2; return 1; }
+  perf_range "$2" > /dev/null || return 2
+  firstread perf "$l" 'objects | select(.range == "'"$2"'" and (.time | type) == "string" and (.ai | type) == "object"
+    and (.pipeline | type) == "object" and (.trend | type) == "object")
+  | {target: $t, localAvailable: $a, host: $h, command: $c} + .' "--range $2" main; }

@@ -9,7 +9,7 @@
   let app, ago, chip, form, goTo, h, helpLine, levelChip, markChips, modules, now, num, param, params, parse, projectOnly, redrawAll, setData, stamp, tagged;
   const bindNames = () => ({ ago, chip, form, goTo, h, helpLine, levelChip, markChips, modules, now, num, param, params, parse, projectOnly, redrawAll,
     setData, stamp, tagged } = app);
-  const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null);
+  const dur = (sec) => (typeof sec === 'number' && sec >= 0 ? ago(sec * 1000) : null), cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);  // cap: first letter in capitals
   // A step's time as measured: a step is often under a minute, so its seconds are given then.
   const took = (sec) => (sec < 60 ? `${Math.max(0, Math.round(sec))} s` : sec < 3600 ? `${Math.floor(sec / 60)} min` : `${Math.floor(sec / 3600)} h ${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')} min`);
   const clock = (iso) => { const t = parse(iso); return t === null ? 'not read' : stamp(t); };
@@ -502,16 +502,16 @@
     top.append(h('p', 'output-count', `${fails.length} ${fails.length === 1 ? 'failure' : 'failures'}`), list);
     det.append(top);
   }
-  // The Copy button of a text drawn as rows: the raw text is reachable only through it. It puts text (a string, or a
-  // function that gives it at the press) on the clipboard as plain text, and its note says if it did. label: its words.
+  // The Copy button of a text drawn as rows: the raw text is reachable only through it. It puts text (a string, or a function that gives it at the
+  // press) on the clipboard, and the note beside the button clicked says if it did (patch may keep an older button and note). label: its words.
   function copyActs(text, label) {
     const acts = h('div', 'output-acts'), copy = h('button', 'btn btn-quiet output-copy', label), note = h('span', 'output-note');
     copy.type = 'button';
     note.setAttribute('aria-live', 'polite');
-    copy.addEventListener('click', () => {
-      const s = typeof text === 'function' ? text() : text, clip = window.navigator.clipboard;
+    copy.addEventListener('click', (e) => {
+      const shown = e.currentTarget.parentNode, said = (shown && shown.querySelector('.output-note')) || note, s = typeof text === 'function' ? text() : text, clip = window.navigator.clipboard;
       (clip && clip.writeText ? clip.writeText(s) : Promise.reject(new Error('no clipboard')))
-        .then(() => { note.textContent = 'Copied.'; }, () => { note.textContent = 'Not copied: the browser gave no clipboard.'; });
+        .then(() => { said.textContent = 'Copied.'; }, () => { said.textContent = 'Not copied: the browser gave no clipboard.'; });
     });
     acts.append(copy, note);
     return acts;
@@ -793,7 +793,7 @@
     app = given;
     app.bind(bindNames);
     // toggle is given as toggleClass: app.toggle is the layout's (parts/app-layout.js).
-    return { keep, PAGE, pageOf, rowsAbove, took, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
+    return { keep, PAGE, pageOf, rowsAbove, took, cap, since, list, toggleClass: toggle, clock, when, findings, verdictSaid, judged, output, reviewList, copyActs, textRows, reviewFold, rawCopy,
       codeEl, fill, labelledPart, proofAt, pathsIn, repoOf, dur, modelName, survived, loopEnd, reviewChip, findingText, depRef,
       issueLink, keptScope, keptGet, refusal, depPicked, namesKey, retitle };
   });

@@ -124,8 +124,9 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Metrics** has two tabs in its head, **24 hours** and **7 days**. 7 days shows first. Each rate is per running
     hour: a clock hour in which a step ran, priced or not, or a card landed. Every other hour is idle and shows grey in the two
     trend charts and in the grid of the 7 days by hour. With no running hour, a tile shows a dash and "no running
-    hour yet". The sections are, in this order: six tiles, the two trend charts, **Cost by step**, **Time in each step, per
-    landed card**, **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
+    hour yet". The sections are, in this order: six tiles, **Previous period** (each figure of the period beside the
+    same figure for the period before it; dollars that leave out a step not priced say so), the two trend charts, **Cost by step**, **Time in each step, per
+    landed card** (with no card landed in the period, `Median: none · 90th percentile: none`), **Per landed card, by model**, **By project**, **Reviews to land**, **Quality and rework**, the grid
     with **Slots in use today, by hour**, **Projection** and **Most costly cards in the period**. **All numbers**, the
     side-by-side table and **Recent cards** come under them. The panel's length counts only the rows of **Recent
     cards**. With no recent cards, the panel's length does not cut the sections. **24 hours** is the current hour and
@@ -170,9 +171,10 @@ the note under **Pause all projects** say what the button does, at each width.
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
     judge sorted the finding and why, or "No call" when the judge did not sort the findings of that review. **Fix**
     shows the result:
-    - **Fix holds**: the next review says that the fix holds.
-    - **Came back**: the next review found the finding again.
-    - **Not fixed**: no fix round came after this review. The row says why the fix loop ended.
+    - **✓ Fix holds**: the next review says that the fix holds.
+    - **⚠ Came back**: the next review found the finding again.
+    - **⚠ Not fixed**: no fix round came after this review. The row says why the fix loop ended, for example "No fix
+      round came after this review: the fix loop ended at the review limit."
     - "Waiting for the next review.": the card still runs and has no later review.
     - "Review 2 did not say whether the fix holds.": the next review came, but it gave no answer for this finding.
     - "None: the judge declined it.": the judge declined the finding. The block is grey, and all of it except the
@@ -372,6 +374,14 @@ is.
   reviews. It stays open or closed as you left it when the Board reads Conveyor again. A card that the project's
   checks blocked a second time, after their one fix session, has no failed test run: the output of the checks is in
   that closed part, not next to the one-sentence reason.
+- **A card that asks you.** When a card's build session asks you a decision
+  ([A decision the build asks you](cards.md#a-decision-the-build-asks-you)), the card shows under **Cards that ask
+  you** with its question and one button for each option, in order. A click on an option runs `conveyor.sh decide
+  <card id> <option number> --asked <time>`, with the time of the question that the row shows: the build session goes
+  on with that option. The row then goes grey, and the card leaves Needs you when the Board reads Conveyor again. When
+  the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the
+  card has an answer already, or when the card does not wait on that question now: it asks another one, or it is shut
+  or blocked.
 - **Retry and Close.** Each blocked card has a **Retry** button (`conveyor.sh retry`) and a **Close** button. Close
   asks once, then closes the card's issue with a comment and shuts the card (`conveyor.sh shut`).
 - **Hold.** Each blocked card of an issue has a **Hold** button (`conveyor.sh unblock <issue> --hold`). One click
@@ -542,6 +552,16 @@ is.
   processes that no card owns, such as another program or a stray test process. A closed card that still runs
   processes shows **closed: left over**, with the command that stops them. **Read again** reads the machine again.
   It is the same list as `conveyor.sh work`.
+- Health has two tabs. **Status** shows the checks above and **Work now**. **Machine tuning** shows the settings of a
+  machine that slow down tools, hooks and tests, as `conveyor.sh tuning --json` reads them. The Board reads the machine
+  when you open the tab, when you first pick a machine, and when you click **Check again**. When the host file names a
+  build machine, pick **Build machine** or **This machine**. If the build machine gives no reading, you can still pick
+  **This machine**. Each item shows **Found**, **Benefit** and **Risk**, and badges for sudo, a reboot,
+  security and battery. The items under **Ready to fix** are checked at the start. The items under **Opt-in** have a
+  trade-off and are not checked. If a new reading changes the steps or the risk of an item, the Board drops your
+  choice for it and shows its default again. **Copy agent prompt** copies a prompt for your coding agent with only the items you
+  checked, the safety rules, and each item you did not check under "Do not apply". **Preview prompt** shows the same
+  prompt.
 - The cache-write alert, which wakes the Foreman, shows where the cache writes of the last 24 hours came from. It
   names up to five card steps that wrote the most cache in that time, the largest first. Each shows the issue, the
   step (build, fix, rebase, review, judge or test), the model, and its 5-minute and 1-hour cache write tokens. A step
@@ -606,6 +626,8 @@ on the selected choice keeps the same value. Then it shows the next step. On the
 When **Test before a push** or **Send landed cards to** shows its default, the setup sets it to follow the pack.
 The same occurs for **Test before a push**, **Send landed cards to** and **Merge PR** at a preset's Pack's setting.
 A later change to the pack's `push.check`, `push.landAs` or `push.prMerge` then takes effect.
+The Lanes row has the heading "What each card on the belt may run". When Cards at once lets only one card run, the
+row shows a chip that says so and one lane that runs every kind.
 Lanes shows the lanes for the Cards at once in force now, or for the value copied from a project. A preset has no
 lanes, so with a preset Lanes shows the lanes for the value in force. If the value copied from a project would remove
 a lane that has kinds, Lanes shows the lanes for the value in force, so a change on Lanes keeps that lane. When you set Lanes, Cards at once is set too, at its value
@@ -1178,12 +1200,11 @@ Released, Notes missing, Suite not run, Ready to release.
 
 Under the top row are three numbered steps. Each step has a mark: done, failed, in progress or to do.
 
-1. **Release notes**: `docs/releases/<version>.md` on `main`, "written" or "missing: Draft notes writes them". While
-   a card adds the notes draft to `main`, the step is in progress and names the card. A line under it says that the
-   suite runs by itself once the card's commit is on the branch the suite tests and no other card is open, and then the
-   release when the run was started as a release. A push or a merge can hold that commit (step 2 of "To release from
-   the panel"), and a card still open delays the suite. When the card is closed before it lands, the step shows it
-   failed and names the card: click **Draft notes** again.
+1. **Release notes**: the notes draft `<version>.md` in the state folder, "drafted", or
+   `docs/releases/<version>.md` on `main`, "written". With neither, the step says "missing: Draft notes writes it".
+   The release writes the draft into its release commit as `docs/releases/<version>.md`. A run that an older version
+   of Conveyor started can still wait for a card that adds the notes to `main`. Then the step is in progress, names
+   the card and shows **Stop**.
 2. **Full suite**: the whole suite on the head of `main`. It shows passed or failed, with the commit and the time, or
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
@@ -1211,15 +1232,15 @@ step 2, other reasons under step 3.
 
 The version field has the version to release. This is the newest `docs/releases/<version>.md` on `main` that is higher
 than the newest tag. If there is none, it is the next minor version after the newest tag. When you type another
-version, the card shows the steps and the buttons for that version. When `main` has no notes for the version, a line
-under the field says so.
+version, the card shows the steps and the buttons for that version. When the version has no notes draft in the state
+folder and no notes on `main`, a line under the field says so.
 
-The card has two buttons, in this order. The first writes the notes draft or runs the suite. Its label follows the state: **Draft notes**,
+The card has two buttons, in this order. The first writes the notes draft and runs the suite, or runs the suite. Its label follows the state: **Draft notes**,
 **Run the full test suite**, **Run suite again** or **Run again on the new main**. The second is **Release** with the version (for
 example **Release 1.0.0**). Click a button, then click again.
 
 When the button runs the suite, the second click asks "Run the test files one by one or in parallel?". This applies to
-**Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
+**Draft notes**, **Run the full test suite**, **Run suite again**, **Run again on the new main**, and **Release** when it runs the suite first. Click
 one of the two choices, or **Cancel**:
 
 - **One by one**: slower, with the least load on the build machine. Conveyor adds `--serial` to the command.
@@ -1230,8 +1251,7 @@ When the chosen machine is the devbox or the ssh box of the rule, the two lines 
 machine, and **In parallel** does not say that the belt is slower.
 
 The choice that matches the rule **Release suite mode** (Rules tab, Limits) is pressed already and says "The rule's
-choice". **Draft notes** asks nothing and sends no mode: it runs no suite itself, so step 2 shows no mode for it. A
-suite that starts with no mode given uses the rule's mode. This includes the suite that runs after the notes card's commit is on the branch the suite tests and no other card is open.
+choice". A suite that starts with no mode given uses the rule's mode.
 
 When the project's rule sends the suite to another machine (a Namespace Devbox or a Linux box over ssh; see
 [Where the suite runs](releases.md#where-the-suite-runs)), the question also asks "On which machine?". The two choices
@@ -1256,15 +1276,19 @@ reason shows as a line, and only **Run suite again** shows.
 To release from the panel:
 
 1. Make sure that the field has the version to release.
-2. If **Release** says "needs release notes docs/releases/<version>.md", click **Draft notes**. Conveyor writes a
-   draft and starts a card that adds it to `main`. When the card's commit is in the commit the suite tests, the suite
-   runs by itself, when no other card is open. With **Push on landing** Off, that is after you press **Push landed** or **Push now**. With
-   **Send landed cards to** Pull request and **Merge PR** Button, that is after you click **Merge the pull request**. If the draft breaks the notes
-   style, the run stops and step 1 shows why: edit the draft, then commit it to `main`.
+2. If **Release** says "needs the release notes draft <version>.md in the state folder", click **Draft notes**.
+   Conveyor writes the draft to `release/<version>.md` in the state folder, then runs the suite on the head of `main`.
+   No card starts, and nothing waits. The notes show under step 1. For a version whose notes are already on `main`,
+   step 1 shows `docs/releases/<version>.md`. To change the notes, click **Edit**, change the text in the box, then
+   click **Save**. **Edit** opens the notes as they are saved now, with the edits from other tabs. **Save** writes the
+   text to `release/<version>.md` in the state folder, and the release writes it into the release commit. **Cancel**
+   closes the box and keeps the notes as they were. After each save, the style check lists under the notes each break
+   of the notes style, with its line. These breaks do not stop the save. The release checks the notes style again and
+   refuses notes that break it.
 3. If **Release** says "needs the whole suite to succeed on main's head (<commit>)", click **Run the full test suite**.
 4. Wait for the suite. While it runs, **Release** says "the suite is running (N of M files)". If it fails, **Release**
    says "the suite failed: <count> failures". Fix the failures, then run the suite again.
-5. When the notes are on `main` and the suite passed on the head of `main`, **Release** is enabled. Click it, then
+5. When the version has notes and the suite passed on the head of `main`, **Release** is enabled. Click it, then
    click again. A **Run full test suite** that passed on the head of `main` also counts: step 2 says "The full test
    suite passed on <commit>", and the release uses that pass.
 
@@ -1272,11 +1296,8 @@ To release from the panel:
 says "v<version> is already released".
 
 - **Draft notes**, **Run the full test suite**, **Run suite again** and **Run again on the new main** run `conveyor.sh release-run prep <version>`. Conveyor
-  runs `conveyor.sh release-prep <version>` and nothing more. If `main` has no notes for the version, it writes a draft
-  of them. A draft in the notes style goes to `main` as a card with no GitHub issue, and the run waits for it. When the
-  card has landed, its commit is in the commit the suite tests and no other card is open, Conveyor runs `conveyor.sh release-prep <version>`
-  again, with the same mode and machine, and that run runs the suite. A push still owed holds it, and so does an open
-  pull request of Send landed cards to `pr` with Merge PR `button` or `idle`, until it is merged. A draft that breaks the notes style stops the run. Else it runs the suite on the head of `main`: the whole suite, or only some of its files
+  runs `conveyor.sh release-prep <version>` and nothing more. If the version has no notes in the state folder and none
+  on `main`, it writes a draft of them to the state folder. Then it runs the suite on the head of `main`: the whole suite, or only some of its files
   ([Releases](releases.md)). An earlier suite run is a release's, a Run full test
   suite's or a Push landed's. When one of them passed on that same commit, no test runs. Step 2 says which: "Reused
   the green run of <time> on <commit>", "Reran 1 file, reused 2 passed files from <commit>" or "Ran the whole suite".
@@ -1300,12 +1321,13 @@ says "v<version> is already released".
   and the release names you and the failures. The status of the suite stays failed
   ([A release over a failed suite](releases.md#a-release-over-a-failed-suite)).
 
-**Stop** shows while a run is in progress, and while a run waits for its notes card or for other open cards. During a
+**Stop** shows while a run is in progress, and while a run waits for other open cards. During a
 run, a second click stops the processes of that run. Conveyor itself continues. During a run on a devbox, the line
 beside it says that Stop stops the run on the devbox and gives the box back.
 
-While a run waits, **Stop** shows in the notes step. After a second click, the run does not start again when the card
-lands. If the run started again before the click arrived, Conveyor stops nothing and the panel shows the reason. The card is not closed and can still land: `conveyor.sh shut` closes it.
+While a run that an older version of Conveyor started waits for its notes card, **Stop** shows in the notes step.
+After a second click, the wait ends. If the run started again before the click arrived, Conveyor stops nothing and the
+panel shows the reason. The card is not closed and can still land: `conveyor.sh shut` closes it.
 
 When a card lands while the suite runs, the status stays Suite running, and the suite step says that `main` moved. The
 two buttons stay disabled until the suite ends. Then the status is Main moved since the suite, and the button is **Run again
@@ -1657,9 +1679,13 @@ issue, which shows the verdict, and the cursor is in its text.
 Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
 Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
 codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
-of these CLIs. Click Start to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
+of these CLIs. Under the rows, the box says how many debuggers you can start and how long each can run. Click
+"Start <n> debuggers" to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
 nothing. The Debug run box of the file then shows the report of each debugger side by side (on a phone, one under
-the other): its CLI, model, effort and state, the Fault and Runs of its report, its Cause, and its Evidence lines.
+the other): its CLI, model, effort and state, the Fault and Runs of its report as chips ("fault in the test",
+"fix: 10 of 10 pass", "before: 9 of 20 failed"), its Cause, and its Evidence lines. A running debugger shows
+"running <mm:ss> of <limit>" with a bar, and "No report yet" until the first part of its report shows. "▸ Show the fix (<n> lines, <k> file)"
+opens the diff of the fix in place.
 The build machine compares each Evidence line at the commit that the run used with main now, and the line shows "matches main" or "changed on main"
 before its text. The box compares again each minute while it shows.
 When main has new commits since the run, the box shows "Main moved <n> commits since this run". A report that does
@@ -1729,7 +1755,7 @@ test that still covers each case of the file. Each file of an action on many fil
 its own answer. At most 3 test actions run at once. The others wait as queued and start in the order asked. Stop
 takes a queued one off before it starts.
 
-The Test settings panel, on the Tests tab after the Tests panel, has four sections. Each section says once where its
+The Test settings panel, on the Tests tab after the Tests panel, has five sections. Each section says once where its
 settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
@@ -1737,6 +1763,10 @@ settings are saved:
 - **Test limits**: the files slow on purpose, and "Take a file off card runs" when the pack has it. They are saved in
   the pack file.
 - **Test history**: "Test history starts at", saved in the control record (see [Tests page](#tests-page)).
+- **Test-speed survey**: Off, Weekly or Monthly, and the survey hour, 00 to 23 on the build machine's clock, saved in
+  the pack file as `test.survey` and `test.surveyHour`. The survey is off by default: pick Weekly or Monthly and
+  Save to turn it on. A line shows the last survey issue filed and the day the next one is due, or "Off: no survey is
+  filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
   Each is in a box of its own (`conveyor/README.md`, Test actions).

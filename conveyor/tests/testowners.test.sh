@@ -36,7 +36,7 @@ t_toownlink() {
 # Bug it catches: testowners checked main's paths for a link and then opened them again (grep, then git add -u),
 # and that open follows a link. A card landed into main's checkout (landone(), lib/claim.sh) in between, replacing
 # tests/linked.test.sh with a link to a file outside, or the folder deep with a link to a folder outside, made that
-# open read the outside file: its private() went into defs. The stub of the reader (lib/nofollow.py) lands that change
+# open read the outside file: its private() went into defs. The stub of the reader (pylib/nofollow.py) lands that change
 # (a commit of the links, as landone writes it) at the read, after the listing and every other step, and then runs the
 # real reader: its open of each path part is the one check, so no later point is left to swap a link in at.
 t_toownlinklate() {
@@ -47,7 +47,7 @@ t_toownlinklate() {
   printf 't_kept() { bash run.test.sh; }\n' > "$R/tests/linked.test.sh"
   printf 't_deepkept() { bash run.test.sh; }\n' > "$R/deep/deep.test.sh"
   git -C "$R" add -A && git -C "$R" commit -qm 'tests' || fail "main's files"
-  got=$(python3() { if [ "${2##*/}" = nofollow.py ] && [ ! -L "$R/tests/linked.test.sh" ]; then
+  got=$(python3() { if [ "${3:-}" = pylib.nofollow ] && [ ! -L "$R/tests/linked.test.sh" ]; then
       rm "$R/tests/linked.test.sh" && ln -s "$T/$CASE/outside/secret.sh" "$R/tests/linked.test.sh" \
         && rm -r "$R/deep" && ln -s "$T/$CASE/outside/deep" "$R/deep" \
         && git -C "$R" add -A && git -C "$R" commit -qm 'the card: links' || return 2; fi; command python3 "$@"; }

@@ -26,17 +26,17 @@ slowtests() { # <worktree>
   { IFS= read -r x && IFS= read -r y; } < <(jq -c '(with_entries(select(.value.cpu != null)) | map_values(.cpu)), map_values(.sec)' <<<"$t") \
     && printf '%s\n' "$x" > "$1.cpus" && printf '%s\n' "$y" > "$1.clocks"
 }
-# The files a run in <worktree> timed, {file: {sec, cpu}} (cpu null when the line gives none): its runners'
+# The files a run in <worktree> timed, {file: {sec, cpu}} (cpu null when no line of its run gives one): its runners'
 # `TESTRUN sec` lines, those of the runs before a run after a fix session (<worktree>.oldtimes, tests()) first, then
-# those of the run before a run again (<worktree>.times), then those read from the runner's own report
-# (<worktree>.reported, reported()), the last line of a file counting: a runner's own line wins. With own, the runs
-# before a run after a fix session are left out: the files this step ran.
+# those of the run before a run again (<worktree>.times), then those of the runner's own report (<worktree>.reported,
+# reported()), the last line of a file counting: a runner's own line wins, but a line with no CPU seconds keeps those an
+# earlier line of its run gave (#2187). With own, the runs before a run after a fix session are left out: this step's.
 timed() { # <worktree> [own]
-  local l logs=()
-  mapfile -t logs < <(testlogs "$1")
-  { [ "${2:-}" = own ] || cat "$1.oldtimes" 2>/dev/null; cat "$1.times" "$1.reported" 2>/dev/null; for l in "${logs[@]}"; do printf '\n'; cat "$l" 2>/dev/null; done; } \
-    | jq -cRn '[inputs | capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t(?<c>[0-9]+(\\.[0-9]+)?))?$")
-      | {key: .f, value: {sec: (.s | tonumber), cpu: (.c | tonumber? // null)}}] | from_entries'
+  local l logs=(); mapfile -t logs < <(testlogs "$1")
+  { [ "${2:-}" = own ] || { printf '\nTESTRUN run\t1\n'; cat "$1.oldtimes"; }; printf '\nTESTRUN run\t2\n'; cat "$1.times"; printf '\nTESTRUN run\t3\n'; cat "$1.reported"; for l in "${logs[@]}"; do printf '\n'; cat "$l"; done; } 2>/dev/null \
+    | jq -cRn 'reduce (inputs | ({g: capture("^TESTRUN run\t(?<g>[123])$").g} // (capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t(?<c>[0-9]+(\\.[0-9]+)?))?$")
+      | {f, sec: (.s | tonumber), cpu: (.c | tonumber? // null)}))) as $x ({g: null, t: {}}; if $x.g then .g = $x.g
+      else .g as $g | .t[$x.f] |= {g: $g, sec: $x.sec, cpu: ($x.cpu // (if . != null and .g == $g then .cpu else null end))} end) | .t | map_values({sec, cpu})'
 }
 # The CPU seconds, summed, of test files <file>... run alone in <worktree> on a test slot (test.fileCommand), each as its
 # runner times it (timed()); nothing when one of them has none. Fails when their run fails: a runner times a failed
@@ -60,7 +60,7 @@ partran() { # <worktree>
 # A whole-suite run's files, for the Tests page (the snapshot's tests part, testspart() of lib/testfiles.sh): a line
 # for the run appended to $SUITERUNS, {time, how (full: the Board's full test suite, lib/fulltest.sh; release:
 # release-prep's, commands/release-prep.sh), sha, files: {<file>: {result: ok or fail (its `-- ok|FAIL <file>` line;
-# null with none), sec, cpu (its last `TESTRUN sec` line's; null with none)}}}, read from the times its runner's own
+# null with none), sec (its last `TESTRUN sec` line's), cpu (its last such line's that gives one; null with none)}}}, read from the times its runner's own
 # report gave (<worktree>.reported, reported()), then the logs the run in <worktree> wrote (testlogs()) and its output
 # (<worktree>.test), so a runner's own line wins. A run that names no file adds no line.
 SUITERUNS=${STATE%/*}/suiteruns.jsonl
@@ -69,7 +69,7 @@ suiterec() { # <worktree> <full | release> <commit>
   mapfile -t logs < <(testlogs "$1")
   { [ ! -f "$1.reported" ] || cat "$1.reported"; cat "${logs[@]}" "$1.test"; } 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | jq -cRn --arg t "$(clock)" --arg h "$2" --arg s "$3" '
     reduce (inputs | (capture("^TESTRUN sec\t(?<f>[^\t]+)\t(?<s>[0-9]+(\\.[0-9]+)?)(\t(?<c>[0-9]+(\\.[0-9]+)?))?$")
-        | {f, v: {sec: (.s | tonumber), cpu: (.c | tonumber? // null)}}),
+        | {f, v: ({sec: (.s | tonumber)} + if .c then {cpu: (.c | tonumber)} else {} end)}),
       (capture("^-- (?<r>ok|FAIL) (?<f>.+)$") | select(.f | endswith(" (cached)") | not) | {f, v: {result: (if .r == "ok" then "ok" else "fail" end)}})) as $x ({}; .[$x.f] += $x.v)
     | select(length > 0) | {time: $t, how: $h, sha: $s, files: map_values({result: null, sec: null, cpu: null} + .)}' >> "$SUITERUNS" 2>/dev/null
 }

@@ -8,7 +8,7 @@
 . "$HERE/lib/slices.sh" || exit 1
 . "$HERE/lib/modelpick.sh" || exit 1
 . "$HERE/lib/lint.sh" || exit 1
-. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner())
+. "$HERE/lib/cardland.sh" && . "$HERE/lib/decision.sh" && . "$HERE/lib/mockup.sh" || exit 1 # decision.sh: a build session's question to the owner (askowner()); mockup.sh: the issue's approved mockup (cardmockup())
 began() { # <card> <issue> <what begins> [<more fields of the start line, a JSON object>]
   local e=''; [ -n "${4:-}" ] || [ "$3" != test ] || [ -z "${tbefore:-}" ] || set -- "$1" "$2" "$3" "$(jq -cn --arg b "$tbefore" '{before: $b}')" # a test step's start line in pretest() (lib/cardland.sh: tbefore), as settle()'s in its fit onto main there, is marked before: "review", so the Board draws no landing (track.jq)
   switchcode "$1" "$3"; rm -f "$CARDS/$1.firsttry" "$CARDS/$1.firsttry.new" "$CARDS/$1.reviewed"; capmark "$1" "$3" # capmark(): lib/run.sh
@@ -197,21 +197,22 @@ failline() { # <worktree> <exit> <seconds> <failures json, or null> <verdicts js
        reason:("exit " + $rc + (if $f.timeout then ": timed out after \($f.timeout.sec)s" + (if $f.timeout.file and (($f.ownLimit // []) | index($f.timeout.file)) then " in \($f.timeout.file)" else "" end) else "" end) + ($f.notRun // [] | if . == [] then "" else "; it stopped at its first failure, so these files did not run: " + join(", ") end))}
      + (if $f then {failures:($f | del(.passed, .okcases, .passcases, .host))} else {} end) + (if $t == "" then {} else {tail:$t} end) + $r + $v'
 }
-# What card() does after a review, decided from its verdict (res) and the loop's state, with nothing done but the drop of P3 own-line drift (own): after is priv (a last
+# What card() does after a review, decided from its verdict (res) and the loop's state, with nothing done: after is priv (a last
 # NO-GO still holds a privacy hit of its own after PRIVFIXES fix rounds: the card is shut, its work kept, the hit on the self-heals list),
 # go (land), last (a last review: land with follow-ups, whatever the level of its findings, issue 1670), nofinding (a NO-GO with no
-# finding to fix: block), own (a last NO-GO that still holds P0 to P2 drift on the card's own lines: block) or fix (a fix round). It reads card()'s wt, issue, res, fin, finrev, finend, pass, rounds (the rounds a retried card carries), rebased, tfix, lfix, lintfixed, mode, privfix and p1fix, and sets card()'s after, last, earlier, earlyend, fin, rep, hard, priv, p1, stop, last0, ended, isfu and why, and res to GO when the drop of P3 own-line drift leaves the review a GO (bash's dynamic scope).
+# finding to fix: block) or fix (a fix round). It reads card()'s wt, issue, res, fin, finrev, finend, pass, rounds (the rounds a retried card carries), rebased, tfix, lfix, lintfixed, mode, privfix and p1fix, and sets card()'s after, last, earlier, earlyend, fin, rep, hard, priv, p1, stop, last0, ended, isfu and why (bash's dynamic scope).
+# Docs drift, on the card's own lines too, is a kind kept off the belt (harmonly(), lib/followups.sh): it never blocks the card, and the docs list takes it (issue 2010).
 afterreview() {
-  local d own # own: the docs drift findings on the card's own lines, on any card (judged(), lib/review.sh: own in <worktree>.effects) the review still holds: they get its fix rounds, never new-p2, and at the last review the card blocks (after own) when one is P0, P1 or P2, and when all are P3 it drops them (issue 1879); it files none of them, as a follow-up or a list entry would file a later sweep (issues 1876, 1881)
+  local d
   # The review of a port carries the earlier loop's last NO-GO: its findings are filed again as the card lands, whatever later reviews say. A NO-GO on
   # it is fixed and goes round the loop as any card's. Bug: only a GO on it carried them, so a GO after a fix of the port's own finding filed none.
   last=''; [ "$fin" != NO-GO ] || { earlier=$finrev; earlyend=$finend; }; fin=''
   [ -z "${rlrev:-}" ] || [ "$mode" = land ] || [ -n "$earlier" ] || earlier=$rlrev # A retry by review-land files its kept review's findings (rlrev, resumeplan()) whatever a later review says: each review after that one (mode no longer land) carries it as the earlier loop's last NO-GO. Bug: a GO after a test fix, or after the fix of a port's own finding, dropped the finding that blocked the card. An earlier already set is kept: after the port of a last NO-GO it is that review (finrev), which cardland() made of rlrev's findings and the review's own. Bug: rlrev replaced it, and a P2 that review added was filed nowhere.
   # A NO-GO that repeats a finding a fix round was told to fix (donewhen.sh repeats()) spends no more rounds on it: when every
   # P0 or P1 finding of the review is such a repeat this is the last review (loopstop()); so is one where a repeated harm one
-  # is P0 or P1 (hard: that finding), whatever else it holds. A review finding never blocks a card (issue 1670), save P0 to P2 drift on the card's own lines (own): at the last review the card lands, each
+  # is P0 or P1 (hard: that finding), whatever else it holds. A review finding never blocks a card (issue 1670), save a privacy hit of its own (priv, below): at the last review the card lands, each
   # harm finding filed as a follow-up and each of a kind kept off the belt (harmonly(), lib/followups.sh) sent to its list. The kept review of a retry by review-land (rland) or of a Test-step block (tland), in mode land with no fix rounds carried, gives its P1 no fix round (p1, below).
-  rep=''; [ "$res" != NO-GO ] || rep=$(repeats "$wt"); own=''; [ "$res" != NO-GO ] || own=$(leftovers "$wt.review" | grep -xF -f <(jq -r 'select(.own == true) | .finding' "$wt.effects" 2>/dev/null) || :)
+  rep=''; [ "$res" != NO-GO ] || rep=$(repeats "$wt")
   hard=$(harmonly "$wt" <<<"$rep" | jq -rs 'map(select(.level == "P0" or .level == "P1")) | first // empty | .line[:300]')
   # A last NO-GO with a finding that is a privacy hit in the card's own change (privown(), lib/followups.sh) gets
   # another fix round, up to PRIVFIXES of them (privfix counts them), and lands only once a last review finds no such hit: a
@@ -225,7 +226,7 @@ afterreview() {
   if [ -n "$hard" ]; then stop=repeat
   else
     stop=$(loopstop "$res" "$((pass + rounds))" "$rebased" "$([ "${tfix:-0}" -le "${pretfix:-0}" ] || echo "$tfix")" "$lfix" "$mode" "$rep" "$wt.review") # a test fix before the first review (pretest(), lib/cardland.sh: pretfix) makes no review a last one
-    [ "$stop" != new-p2 ] || { [ -z "$own" ] && d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ]; } || stop='' # a card at the follow-up depth cap files none: it gets the fix round (bug: its P2s landed, declined)
+    [ "$stop" != new-p2 ] || { d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ]; } || stop='' # a card at the follow-up depth cap files none: it gets the fix round (bug: its P2s landed, declined)
   fi
   [ -z "$stop" ] || [ "$res" = GO ] || ! priv=$(privown "$wt") || [ -z "$priv" ] || [ "${privfix:-0}" -ge "$PRIVFIXES" ] || stop=''
   [ -z "$stop" ] || [ "$res" = GO ] || last0=$(findings "$wt.review" | harmonly "$wt" | jq -rs 'map(select(.level == "P0")) | first // empty | .line[:300]')
@@ -233,10 +234,6 @@ afterreview() {
   ended=$(jq -cn --arg s "$stop" --argjson p "$pass" --argjson r "$rounds" 'if $s == "" then {} else {stop: $s, pass: $p, rounds: $r} end') # the review line, and the filed line after it, say why the loop ended: stop, with pass and rounds as they are here
   if [ -n "$stop" ] && [ -n "$priv" ]; then after=priv
   elif [ "$res" = GO ] && [ -z "$earlier" ]; then after=go
-  elif [ -n "$stop" ] && [ -n "$own" ] && grep -vqE '^\[P3\]' <<<"$own"; then after=own; why=$(grep -vE -m1 '^\[P3\]' <<<"$own") # a P0, P1 or P2 (or unmarked) one still open at the last review: the card blocks (above), cardfix()
-  # Own-line drift that is all P3 (issue 1879) becomes a MINOR line of <worktree>.review (as minor(), lib/review.sh), so none is filed or listed, and a review left with no finding is a GO: a kept review read again (a rebuilt landing conflict) lands too. With nothing else left the card lands as on a GO, else as any last review (below).
-  elif [ -n "$stop" ] && [ -n "$own" ] && ! { jq -rRn --arg nf "$NOTFINDING" --arg o "$own" 'def own: gsub("^[[:space:]]+|[[:space:]]+$"; "") | IN($o | split("\n")[]); [inputs] as $l | ($l | all(own or test($nf))) as $go | $l[] | if own then "MINOR: " + gsub("^[[:space:]]+|[[:space:]]+$"; "") elif $go and startswith("VERDICT:") then "VERDICT: GO" else . end' "$wt.review" > "$wt.review.new" && mv -f "$wt.review.new" "$wt.review"; }; then rm -f "$wt.review.new"; after=own; why="the engine could not drop its P3 findings: ${own%%$'\n'*}"
-  elif [ -n "$stop" ] && [ -n "$own" ] && [ -z "$earlier" ] && [ "$(verdict "$wt.review")" = GO ]; then after=go; res=GO # res follows the review: the port of a later landing conflict takes res as the earlier loop's verdict (landconflict(), lib/cardland.sh: fin=$res). Bug: a NO-GO res sent this review to filing after a GO on the port, which blocked with nothing to file
   elif [ -n "$stop" ]; then
     # A card whose issue is a follow-up at the depth cap (fudepth(), lib/followups.sh) files none: as it lands, its P2 and P3 findings go on the self-heals list and each P0 or P1 gets its own card (capheals(), lib/followups.sh). A depth that cannot be read counts as the cap.
     after=last; last=1; isfu=1; d=$(fudepth "$issue") && [ "$d" -lt "$MAX_DEPTH" ] && isfu=''
@@ -275,7 +272,7 @@ emptychange() { # <card> <issue number> <worktree> <branch, or ''>
 card() { # <card> <issue> [<branch> <tip>]
   local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' left='' rebased='' tfix='' last rc sec out merged away
   local from='' fromk='' was='' mode='' note='' old more base inh='' ib='' rv=$REVIEW yesfrom='' extra
-  local yfile='' # yfile: ybase is written beside the worktree, as .approvals
+  local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt hdr fin='' finrev earlier='' prv='' caught='' owe tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
   local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc an ex ids fl # sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); review.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
@@ -354,6 +351,8 @@ cardopen() {
   visplan
   # A follow-up whose parent (or one up its chain) has the owner's yes (inherit()); one with no GitHub issue too (its stand-in's body opens as an issue's). With the rule off, the yes goes to the build brief alone (ib), held to by no gate or review: a host project's own rules can ask the session for an approval line, and a follow-up's body names only its parent (issue 1855).
   if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
+  # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card.
+  mline=$(cardmockup "$wt" "$n" "$issue") || { block "$c" "$n" "$wt" "brief: $mline"; return; }
   # The resume of a retried card: how it takes up the kept patch of its issue's blocked cards.
   resumeplan || { block "$c" "$n" "$wt" "$err"; return; }
   # A main-red fix card commits, with its fix, the links from the files of the landing that broke a case to its test
@@ -387,6 +386,7 @@ cardopen() {
   err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   for more in "$(carried "$n" "$wt" "$c")" "$([ "$n" = 0 ] || healsbrief "$n")"; do [ -z "$more" ] || b+=$'\n\n'"$more"; done # of a card with no GitHub issue, carried() gives only its attempts record
+  [ -z "$mline" ] || b+=$'\n\n'"$mline" # the copy of the issue's approved mockup, made before the resume, named in the brief (lib/mockup.sh)
   # A follow-up whose parent (or an issue up its chain) has the owner's yes: the brief says so, and the reviewer
   # is asked whether this change stays inside that yes.
   [ -z "$inh$ib" ] || b+=$'\n\n'"$(inherited_brief "$inh$ib")"; [ -z "$inh" ] || rv=$REVIEW$'\n\n'$INHERIT
@@ -601,12 +601,12 @@ cardreview() {
   go=''
 }
 # What follows the review (afterreview()): its line is written (with why the loop ended: ended), then the card is shut (privshut(), lib/cardland.sh),
-# blocks on a NO-GO with no finding or with P0 to P2 drift still on the card's own lines (own), goes to a fix round (go: next) or goes on to land (go: '').
+# blocks on a NO-GO with no finding, goes to a fix round (go: next) or goes on to land (go: '').
 cardfix() {
   # rl: this review's line, whose judge's reasons go with the fix round's findings (rounded()).
   afterreview; local rl=$rline; [ -z "$rline" ] || reviewlines "$c" "$n" "$res" "$(jq -c --argjson e "$ended" '. + $e' <<<"$rline")"; rline=''
   [ "$after" != priv ] || { privshut "$c" "$n" "$wt" "$issue" "$priv" "$pass"; return; }
-  [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }; [ "$after" != own ] || { block "$c" "$n" "$wt" "review $pass is NO-GO and still holds docs drift on the lines this card changed: ${why:0:300}"; return; }
+  [ "$after" != nofinding ] || { block "$c" "$n" "$wt" "review $pass is NO-GO with no finding to fix: ${why:0:200}"; return; }
   if [ "$after" != fix ]; then mode=''
   else
     # A card stacked on this one (stackto()) that passed its tests goes on during this round, fitted onto main alone
@@ -618,7 +618,7 @@ cardfix() {
     # The fix is told the accepted findings only: a finding the judge declined (a DECLINED line) or found outside the change (an OUTSIDE line, filed when the card lands), a P3 listed only
     # (a MINOR line, minor()), or a rollout action (a ROLLOUT line, no defect), is not its to fix. Each finding it is told is led by its id (donewhen.sh numbered(), fixlines()).
     # It runs on the fix seat (seat(): the builder's unless the control record sets fix). Its round's number is one no round in the folder has (roundno()), and its entry in the attempts record, which the next fix prompt and a retry's brief show (fixattempt(), lib/attempts.sh), is written when it ends, with its reply: checked() can run a session that replaces that reply, and can block the card.
-    ids=$(numbered "$wt") && fl=$(fixlines "$wt" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not give the review's findings their ids"; return; }
+    ids=$(numbered "$wt") && fl=$(fixlines "$wt" "$ids") || { block "$c" "$n" "$wt" "fix: the engine could not give the review's findings their ids"; return; }; bugunlock "$wt" "$ids" # an accepted finding at a proved test unlocks it (bugproof.sh bugunlock())
     redbrief "$c" "$n" "$br"; t=$(session "$wt" "$(fixprompt "$sprompt" "$fl$more" "$rep" "$(attemptkey "$n" "$c")" "$rl")" fix fix) || { block "$c" "$n" "$wt" "fix: $t"; return; }
     fixed=$((fixed + 1)); local fr; fr=$(roundno "$wt" "$((pass + rounds))"); fixattempt "$(attemptkey "$n" "$c")" "$c" "$wt" "$fr" "$pass" "$res" "$(lastreply "$wt.out")" "$ids" "$rl" || :
     checked "$c" "$n" "$wt" "$issue" "$sprompt" fix "$t" || return
@@ -693,7 +693,7 @@ resumeplan() {
   # Held to the section approved before the build (heldto): a kept review that did not say the change matches it was
   # not asked (or said it differs, and no second yes has come since), so the kept patch is reviewed against it: no build.
   [ "$mode" != land ] || [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ] \
-    || { mode=review; note="reviewing the kept patch of card $from against the change $OWNER approved before the build: no build"; }
+    || { mode=review; note="reviewing the kept patch of card $from against the change $OWNER approved before the build: no build"; }; [ "$mode" != land ] || [ -n "${rland:-}" ] || mockupsame "$fromk/$from.mockup.html" "$wt.mockup.html" || { mode=review; note="reviewing the kept patch of card $from against the approved mockup stored since its review: no build"; } # The approved mockup: the kept review read the copy its card kept (block(), lib/push.sh); this card's copy (made before, cardopen()), when it is another (or one where it read none), is a spec no review held the change to, so the kept patch is reviewed against it, with no build. Not for a retry by review-land: the owner's standing order lands it, as above.
   # A follow-up whose parent (or an issue up its chain) has the owner's yes (inh): a kept review that gave no INHERITED
   # answer was not asked whether the change stays inside that yes, so the kept patch is reviewed again (no build):
   # the card neither lands unasked nor blocks on the same review at every retry. So is one whose answer was

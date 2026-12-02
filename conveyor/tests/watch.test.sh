@@ -45,7 +45,7 @@ watchstart() {
   come() { till "$2" line "$1"; } # <jq test> <what>: a line of the stream
 }
 
-# Bugs: the stream (`conveyor.sh watch`, conveyor/watch.py) gives no snapshot to begin with; a record appended on the host, or a
+# Bugs: the stream (`conveyor.sh watch`, conveyor/pylib/watch.py) gives no snapshot to begin with; a record appended on the host, or a
 # control change, does not reach its reader in seconds; a slow GitHub read holds a card's line up; a running step's
 # live record (its action, turns, tokens and dollars so far) is not streamed; a quiet stream sends nothing to tell it
 # from a dead one.
@@ -172,7 +172,7 @@ t_watchgap() {
     usage: {input: 1000000, write: 0, write1h: 0, read: 0, output: 0}}' > "$CD/c1.live"
   s=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '.belt[0] | [.usd, .usdKnown, .notPriced]' <<<"$s")" = '[null,2,1]' ] || fail "the snapshot of a priced fix after a build with no price: $(jq -c '.belt[0]' <<<"$s")"
-  l=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import watch
+  l=$(python3 -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import pylib.watch as watch
 s = json.loads(sys.argv[3]); l = watch.Stream.lay(json.load(open(sys.argv[2])), s["belt"][0]["done"], s["health"]["models"])
 print(json.dumps([int(v) if isinstance(v, float) and v.is_integer() else v for v in (l["usd"], l["usdKnown"], l["notPriced"])], separators=(",", ":")))' "$SRC" "$CD/c1.live" "$s")
   [ "$l" = '[null,2,1]' ] || fail "the live stream over done $(jq -c '.belt[0].done' <<<"$s") and live $(cat "$CD/c1.live") gave [usd, usdKnown, notPriced] $l, not the snapshot's [null,2,1]"
@@ -188,7 +188,7 @@ t_watchreadat() {
   python3 -I - "$SRC" "$d" <<'PY' || fail "the stream's comparison of two GitHub reads was wrong (above)"
 import os, shutil, sys
 sys.path.insert(0, sys.argv[1])
-import watch
+import pylib.watch as watch
 d = sys.argv[2]
 s = watch.Stream(os.path.join(d, 'state'), os.path.join(d, 'cards'), os.path.join(d, 'main'))
 two = '[{"number":7,"title":"t7","readAt":"%s"},{"number":8,"title":"t8","readAt":"%s"}]'
@@ -302,7 +302,7 @@ t_watchnofresh() {
     python3 -I - "$SRC" "$d" "$(loadlimit 60)" <<'PY' || fail "the stream ran conveyor.sh snapshot --fresh, or a snapshot did not come (above)"
 import io, json, os, shlex, shutil, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
-import watch
+import pylib.watch as watch
 d, limit = sys.argv[2], float(sys.argv[3])
 log, state = os.path.join(d, 'sh.log'), os.path.join(d, 'state')
 watch.SH = os.path.join(d, 'conveyor.sh')
@@ -367,7 +367,7 @@ t_watchkillgroup() {
   python3 -I - "$SRC" "$d" "$(loadlimit 30)" <<'PY' || fail "a timed-out snapshot left its stub or the stub's child alive, or was killed before the grace (above)"
 import io, os, subprocess, sys, threading, time
 sys.path.insert(0, sys.argv[1])
-import watch
+import pylib.watch as watch
 d, limit = sys.argv[2], float(sys.argv[3])
 if (watch.SNAPSHOT_LIMIT, watch.KILL_GRACE) != (120, 5):
     sys.exit('the snapshot limit and kill grace were %s, not (120, 5)' % ((watch.SNAPSHOT_LIMIT, watch.KILL_GRACE),))
@@ -432,7 +432,7 @@ t_watchtimeoutlag() {
   python3 -I - "$SRC" "$d" "$(loadlimit 30)" <<'PY' || fail "a timed-out snapshot with a kept one gave no snapshot line with its lag (above)"
 import io, json, os, sys, threading, time
 sys.path.insert(0, sys.argv[1])
-import watch
+import pylib.watch as watch
 d, limit = sys.argv[2], float(sys.argv[3])
 watch.SNAPSHOT_LIMIT, watch.KILL_GRACE = 1, 0.5
 watch.SH = os.path.join(d, 'conveyor.sh')

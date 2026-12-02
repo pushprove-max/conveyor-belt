@@ -460,7 +460,8 @@ window.DASH_APP.panel({
       out.push(keyed(det, 'fine'));
     }
     out.push(keyed(healthWorkView(ctx), 'work'));
-    ctx.patch(el, out);
+    // Under the Status and Machine tuning tabs (parts/health-tuning.js): out is the Status tab's.
+    ctx.patch(el, window.DASH_APP.use('health-tuning', {}).tabbed(ctx, out));
     // The Data row kept reads the stream of this draw when tick draws its age (dataRow).
     const live = Array.from(el.querySelectorAll('dd')).find((x) => x.dataset.key === data.dd.dataset.key);
     if (live && live !== data.dd) live.stream = data.dd.stream;

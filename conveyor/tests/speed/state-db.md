@@ -1,7 +1,7 @@
 # The engine state in SQLite (state.py): before and after
 
 Issue 537 moved the engine's state to a SQLite database (`conveyor/state.db` in the state folder) that one Python
-helper, `conveyor/state.py`, reads and writes. Every append and every rewrite of the card records, the retried lines,
+helper, `conveyor/pylib/state.py`, reads and writes. Every append and every rewrite of the card records, the retried lines,
 the samples, the declined list and the limit readings goes through it (to its table and its file both: the
 transition, issue item 4); the snapshot takes its copy of the records, the pushes, the cards waiting for the owner's
 yes, the samples and the declined list from it in one call, and every other reader in `conveyor/lib/` asks it, but

@@ -393,3 +393,24 @@ t_limitconflict() {
   [ "$(jq -c 'select(.issue == 7) | [.finding, .kind]' "$ST/declined.jsonl")" = "$(jq -cn --arg d "$d" '[$d, "claim wrong"]')" ] \
     || fail "a declined LIMIT CONFLICT line ($d) is not on the declined list once, with the kind claim wrong: $(cat "$ST/declined.jsonl" 2>&1)"
 }
+
+# Bug (#2188): a summary line of the judge that starts with a finding's number (`- F1 is a real problem, ...`) cancelled
+# that finding's one valid decision line below it, so an OUTSIDE or DECLINE ruling was dropped and the finding went to
+# the fix session. F1 and F2 each have a summary line and one decision; F3 has two decision lines and F4 none: both
+# stay accepted. The answer is still not whole (judge.failed), and decided counts F1 and F2 alone.
+t_judgesummaryline() {
+  local f1='[P2] a.txt:1 the count is off by one. Proof: a.txt:1' f2='[P2] a.txt:2 the label is wrong. Proof: a.txt:2' \
+    f3='[P2] a.txt:3 the sum drops the last item. Proof: a.txt:3' f4='[P2] a.txt:4 the name misleads. Proof: a.txt:4'
+  judging "[$(issue 7 2026-01-01 P1)]"
+  printf '%s\n' "$f1" "$f2" "$f3" "$f4" 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review"
+  printf '%s\n' "- F1 is a real problem, but this change didn't cause it." 'F1 OUTSIDE: the count was off before this change' \
+    '- F2 is not a problem.' 'F2 DECLINE: its claim is wrong: the label is right' \
+    'F3 DECLINE: a matter of taste' 'F3 ACCEPT: the change breaks it. Cost to every card: none' > "$STUB/judge.1"
+  judgeone 7 "$STUB/review" fix
+  [ "$(jr 7 | tr '\n' '|')" = "OUTSIDE: $f1 (judge: the count was off before this change)|DECLINED: $f2 (judge: its claim is wrong: the label is right)|$f3|$f4|USER-VISIBLE: no|VERDICT: NO-GO|" ] \
+    || fail "a summary line that names F1 or F2 cancelled its one valid decision line, or F3 (two decisions) or F4 (none) was not kept: $(jr 7)"
+  ! grep -qF -e 'count is off' -e 'label is wrong' "$T/$CASE/cards/c7.fix" && grep -qF 'sum drops' "$T/$CASE/cards/c7.fix" && grep -qF 'name misleads' "$T/$CASE/cards/c7.fix" \
+    || fail "the fix session is not told F3 and F4 alone: $(cat "$T/$CASE/cards/c7.fix")"
+  [ "$(jf 7 '.judge | [(.accepted | map(.n) | join(",")), (.outside | map(.n) | join(",")), (.declined | map(.n) | join(",")), .decided, (.failed != null)] | map(tostring) | join(" ")')" = "3,4 1 2 2 true" ] \
+    || fail "the judge's line does not hold F3 and F4 accepted, F1 outside, F2 declined, decided 2 and failed: $(jf 7 '.judge | tojson')"
+}

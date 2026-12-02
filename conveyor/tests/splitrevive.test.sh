@@ -140,6 +140,6 @@ t_splitholdsync() {
   [ "$RC" = 1 ] && [ "$(cat "$STUB/synced" 2>/dev/null)" = "$ST/control.json"$'\t[7]' ] \
     && grep -qF "conveyor: card c7-7: #7 was split, and could not be held: conveyor: $ST/control.json could not be synced to disk" "$T/$CASE/run.out" \
     || fail "splitcheck c7-7 7, with control.json's sync failing, did not sync the hold or did not name the failure (exit $RC): $(cat "$STUB/synced" 2>/dev/null) $(cat "$T/$CASE/run.out")"
-  python3 -S "$SRC/state.py" "$ST" sync "$ST/none.json" 2> "$STUB/sync.err"; RC=$?
+  PYTHONPATH="$SRC" python3 -S -m pylib.state "$ST" sync "$ST/none.json" 2> "$STUB/sync.err"; RC=$?
   [ "$RC" = 1 ] && grep -qF "$ST/none.json is not a regular file" "$STUB/sync.err" || fail "state.py $ST sync $ST/none.json did not fail (1) for a missing file (exit $RC): $(cat "$STUB/sync.err")"
 }

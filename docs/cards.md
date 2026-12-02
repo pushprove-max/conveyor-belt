@@ -217,11 +217,21 @@ that ast-grep reads, such as shell (Bats too), Java, JavaScript and Python. It f
 and a JavaScript arrow function, which a text search misses. It does not list a file that names the function only in
 a comment or a string. Other files, and every file without ast-grep, come from a text search.
 
-A Claude build session that makes no progress, or that the model API refuses, continues once in the same session
-(`claude --resume`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
+When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
+starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix
+and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
+with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. Any other card with
+no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
+A retried card gets a new copy. The copy goes when the card ends. With no mockup, the brief has no mockup line. A
+card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
+review first, with no build, when the mockup you stored since is not the one the kept review read.
+
+A Claude or OpenCode build session that makes no progress, or that the model API refuses, continues once in the same session
+(`claude --resume`, `opencode run --session`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line
 then shows `resumed: 1`. This needs the session id and at least one answer from the model in the session's output: a
 session that stops before it names its id, or before its first answer, starts again as a new session with the whole
-brief. A build step resumes once at most. When the
+brief. When OpenCode cannot find the session, the build runs one more time as a new session, and its line also shows
+`resumeLost: true`. A build step resumes once at most. When the
 build still fails, the blocked line names the cause in its `class`: `stall`, `api error` or `timeout`.
 
 The card's guard hooks check each Bash, Edit, Write and AskUserQuestion call of a build or fix session. Each guard
@@ -382,8 +392,10 @@ A Claude build session can ask you one question when the issue and the rules do 
 choice. It writes `.conveyor/decision.json` in its worktree, with a question and 2 to 4 options, and ends its turn.
 The card then gets a `decision` line in the card records, with the question and the options. It keeps its builder
 slot and its worktree, and it waits for your answer with no time limit. `conveyor.sh foreman status` shows it as
-"waits for your decision". Answer with `conveyor.sh decide <card id> <option number>`: the same session goes on, on
-the model it asked from, with the option you chose as its next message, and the card shows its build step again.
+"waits for your decision". On the Board, Needs you shows the card's question with one button for each option
+([Needs you](board.md#needs-you)). Answer with a button, or with `conveyor.sh decide <card id> <option number>`: the
+same session goes on, on the model it asked from, with the option you chose as its next message, and the card shows
+its build step again and leaves Needs you.
 `conveyor.sh shut <card id>` stops a card that waits. The session that asked counts against the dollar limits of the
 card and its issue: when they are spent, the answer blocks the card.
 
@@ -400,7 +412,7 @@ after a fix of lint findings at the landing gate, the review of the change that 
 because the landing gate checks that change. When another session changes it again, the next review has its lint gate.
 The gate runs the pack's lint commands on the staged change. The brief of the build and fix sessions has a
 `# Lint` section. It names the commands and tells the session to run `conveyor.sh lint` before it finishes.
-In a Claude session, a `Stop` hook runs that same lint command when the session tries to end. When the command fails
+In a Claude session or an `agy` build, fix or rebase session, a `Stop` hook runs that same lint command when the session tries to end. When the command fails
 the check, the session gets its findings and goes on to fix them. The hook does this one time only. The hook runs
 only the engine's own `conveyor.sh lint`. When the command passes, cannot run, or the brief has no `# Lint` section,
 the session ends. The gate then runs as usual.
@@ -590,13 +602,27 @@ A review after a fix gets the findings that the fix was told to fix and the find
 findings again only with a new, concrete reason.
 
 A Claude fix session for review findings or for failed tests continues the card's last Claude session
-(`claude --resume`) while that session is still in the prompt cache. This happens when the last session ended 280 seconds ago or less, ran on the same
-model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
+(`claude --resume`) while that session is still in the prompt cache. An OpenCode fix session continues the card's last
+OpenCode session in the same way (`opencode run --session`). This happens when the last session ended 280 seconds ago or less, ran on the same
+CLI, model and account as the fix, and had a context under 120,000 tokens. A fix round at a higher effort continues it too.
 The fix gets the same brief as a new session, and its line in the card's steps shows `resumedFix: true`. In all other
 cases, the fix starts a new session. When the CLI cannot find the last session, the fix runs one more time as a new
 session, and its line shows `resumeLost: true`. A continued fix that stops making progress runs again as a new
 session, and its line still shows `resumedFix: true`. When the model API refuses a later try of the fix, the line
 keeps `resumedFix: true` or `resumeLost: true`.
+
+A Codex fix session does the same with the card's last Codex session (`codex exec resume <thread_id>`), with the same
+sandbox, folders, hooks, model, effort and settings as a new session. It continues it in the same cases: the same
+model, the same time limit and a context under the same limit. When Codex cannot find that session and completes no
+turn, the fix runs one more time as a new session, and its line shows `resumeLost: true`. A Codex build session that
+stops making progress, or that the model API refuses after its first answer, also continues its session once, as a
+Claude build does. The file that Codex keeps for the card's last session stays until the card ends.
+
+The line of a Claude build, fix or rebase in the card's steps shows `misses`: the requests of its sessions that wrote
+its prompt to the cache again, by cause, each with a count (`n`) and the tokens written again (`tokens`). The cause is
+`tool` when a tool call ran for the cache time or longer, `wait` when the session waited that long with no tool call,
+and `prefix` when the start of the prompt changed within the cache time. The cache time is `CLAUDE_CODE_PROMPT_CACHE_TTL` in the card
+settings. A step on Codex or OpenCode, or a step with no Claude transcript, has no `misses`.
 
 ### When the fix loop ends
 
@@ -620,18 +646,14 @@ fixes review findings or failed tests, runs at the effort of its seat. The loop 
   `harm` finding becomes a follow-up card, except as a follow-up card files them (Declined findings and follow-ups, below). A finding of another kind goes to its list (Harm or self-heals, below). A
   review with a P0 or P1, or with a finding that comes back, does not end the loop this way: the reasons above apply to
   it as before, and when none of them holds, it gets a fix round. A fix round also follows for a card whose issue is a
-  follow-up at the follow-up depth cap, as it files no follow-up, and for a card whose review holds a
-  `docs drift` finding on a line that the card changed. This does not occur if one of the reasons above ends the loop
+  follow-up at the follow-up depth cap, as it files no follow-up. This does not occur if one of the reasons above ends the loop
   at that review: `max-reviews` at its last review, or `rebased`, `test-fix`, `lint-fix`, `land` or `repeat`.
 
 A `NO-GO` with no finding to fix, such as one that holds only an `UNPROVEN` line, blocks the card when none of the
 reasons above ends the loop at that review. The reason is
 `review <n> is NO-GO with no finding to fix:` and the reviewer's first `UNPROVEN` line, else its `VERDICT` line.
 
-A review finding blocks a card in one case only: a card whose last review still holds a `docs drift`
-finding of P0, P1 or P2 on a line that the card changed (Harm or self-heals, below). The reason is `review <n> is NO-GO and still
-holds docs drift on the lines this card changed:` and that finding. When all such findings are P3, the
-card lands and drops them: they stay in the review's line, and none becomes a follow-up card or goes to a list. In all other cases, when the loop
+A review finding never blocks a card, except a privacy hit in the card's own change (below). When the loop
 ends, the card goes on to its tests and its landing gate, and lands. Each `harm` finding that is still open, at any level from P0 to P3, becomes a follow-up card, except as a
 follow-up card files them (below). A finding of
 another kind goes to its list (Harm or self-heals, below). A finding that the judge declined is not filed.
@@ -733,21 +755,15 @@ whatever kind the judge gives it.
   findings and follow-ups, below). At the cap, a P0 or P1 gets a card of its own, and a P2 or P3 goes to the self-heals list. Such a finding keeps the
   kind `harm` on the list: the Self-heals page shows it under the Real bugs chip.
 - A `self-heals`, `cleanup` or `already guarded` finding goes to the self-heals list with its kind. A `docs drift`
-  finding goes to the docs list, except on a line that the card changed (below). No follow-up is filed for them. On a follow-up card, they also get no fix round. The
+  finding goes to the docs list, also on a line that the card changed. No follow-up is filed for them. On a follow-up card, they also get no fix round. The
   review shows each one as a `SELFHEALS:` line, with its kind and the judge's reason.
-- On any card, a `docs drift` finding on a line that the card changed does not go to the docs list, also
-  when the judge finds it outside the change. Its line is the first `file:line` that the finding names, not a line
-  that its proof cites. It is `harm`, and the card's fix rounds fix it. If it is still open
-  after the last review, the card blocks, except when each such finding is P3: then the card lands and drops them.
-  No follow-up and no docs sweep card is filed for it.
 - On a card that is not a follow-up, a finding in the card's own change that is not `harm` never stops a review. At
-  any review, when each accepted finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`
-  that is not on a line that the card changed, the review gives GO and each finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
+  any review, when each accepted finding in the change is `self-heals`, `cleanup`, `already guarded` or `docs drift`,
+  the review gives GO and each finding goes to its list. When a `harm` finding, or a finding with no kind, is beside
   them, the review gives NO-GO and the fix round fixes all of them; none goes to a list. A finding that cannot be
   written to its list is a finding with no kind. If such a finding is still open after the last review, it goes to
   its list.
-- At the last review, no finding stops the card, except `docs drift` of P0, P1 or P2 on a line that the
-  card changed (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the
+- At the last review, no finding stops the card, except a privacy hit in the card's own change (above). A `harm` P0 or P1 in the card's own change becomes a follow-up as the
   card lands. A P0 or P1 of another kind goes to its list with that card. A finding with no kind is `harm`.
 
 A follow-up's body has a `Kind:` line, with the kind and the judge's reason. In a card's steps on the Board, each
@@ -856,7 +872,6 @@ starts a new line, code shows in a code font, and a file and line in it opens th
 own. This includes the first review: when it is a `NO-GO` whose findings are all P2 or P3, the loop ends there
 (`new-p2`, above), and the card gets no fix session for them. A card whose issue is at the follow-up depth cap gets a
 fix round for them instead, as it files no follow-up, also for a finding that names one of the pack's `pipelineFiles`.
-So does any card for `docs drift` on a line that it changed.
 It gets no fix round when another reason above ends the loop at that review, such as `max-reviews` at its last
 review or `test-fix` after a fix of failed tests. A finding that the
 judge sorted as another kind than `harm` goes to its list instead (Harm or self-heals, above). Each follow-up's
@@ -915,6 +930,14 @@ new tests fail without the fix, but not with the bug's own error", and the resul
 issue, with or without such a line, needs a failing run that shows a test failing: a failed test file in the logs, or a
 run stopped by its time limit with a file that was still running. A run that exits non-zero with no test failing is
 no proof, also when its output holds the issue's error text.
+
+When the check proves the card's tests, the test files that failed without the fix are locked for the card's fix and
+test-fix sessions. A test file that passed without the fix is not locked. The paths go in `.claude/bugfix-lock` in the
+card's worktree, and the `bugfix-test-lock.sh` hook refuses an Edit, Write or MultiEdit of them and of the lock file
+itself. The session can still change the code. The build session is not locked. The lock file is not part of the
+card's change. When the judge accepts a review finding whose own file and line are in a locked test file, that file is
+unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
+proof, or an `UNPROVEN:` line, unlocks nothing.
 
 When the pack's `privacy.mode` is public, a follow-up's finding is filed with each part the privacy check flags
 replaced by a mark such as `<home path>`, and the issue says the text was masked. A last finding that the privacy check

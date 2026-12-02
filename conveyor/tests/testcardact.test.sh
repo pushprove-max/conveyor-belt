@@ -415,7 +415,7 @@ t_tcdecidepart() {
 # issue), so the owner's answer to the question its session blocked on reached no retry, and the retried card asked
 # the same question and blocked again. The decision is kept on the notes card's body below its draft, with a scope line
 # about the card's own text, and the brief of its next card holds the draft and the decision. A notes-labelled entry
-# with a parent is no card relnotescard() files, and stays refused.
+# with a parent is no card release-prep of an older engine filed, and stays refused.
 t_tcdecidenotes() {
   local b=$'Add the release notes of 1.17.0 to main.\n\n~~~\n# 1.17.0\n\n- one change\n~~~' p c2 out
   tcsetup

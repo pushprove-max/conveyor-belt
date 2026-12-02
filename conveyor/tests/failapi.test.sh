@@ -8,6 +8,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/codex.sh" # cxsetup(), cxstart()
 
 # Bug: a session the model API refused (a Cloudflare 403 challenge on every request for some minutes) blocked its card
 # as "session failed (exit 1)": four cards in three minutes, each retried by hand once the API answered again.
@@ -295,6 +296,22 @@ EOT
   [ "$(grep -c -- '--resume' "$STUB/sessions")" = 1 ] && sed -n 2p "$STUB/sessions" | grep -q -- '--resume 0aa1-b1 ' \
     || fail "the stalled build was not resumed exactly once, the try after the refusal resumed it again: $(cat "$STUB/sessions")"
   [ "$(grep -m 1 '^{' "$T/$CASE/run.out" | jq -r .resumed)" = 1 ] || fail "the build's record does not say it was resumed once: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 2165. Bug it catches: a Codex build the API refused after its first answer ran again from nothing, not resumed
+# by its thread (`codex exec resume <thread_id> ... -`, told it was cut off), or its line lacks resumed, or its session
+# file, which the resume needs, was removed before the retry. The first try is refused, the second ends well.
+t_apiresumecodex() {
+  cxsetup; export -f cxstart; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one
+  # shellcheck disable=SC2016 # expanded in the codex stub
+  printf '%s\n' 'echo "$*" >> "$STUB/cx-calls"; [ -e "$(ls "$CODEX_HOME"/sessions/2026/*-th-1.jsonl 2>/dev/null)" ] && echo kept >> "$STUB/cx-calls"' \
+    'cxstart th-1 10 0 1; echo "{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"agent_message\",\"text\":\"a\"}}"' \
+    '[ "$(grep -c "^exec" "$STUB/cx-calls")" -gt 1 ] || { echo "{\"type\":\"turn.failed\",\"error\":{\"message\":\"exceeded retry limit, last status: 429 Too Many Requests\"}}"; exit 1; }' \
+    'echo "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":0,\"output_tokens\":1}}"' > "$STUB/cx-cmd"
+  fx_in 'echo "{}" > "$FXWT.settings"; session "$FXWT" "Build the issue."'
+  [ "$RC" = 0 ] && [ "$(sed -n 3p "$STUB/cx-calls")" = kept ] && [[ $(sed -n 2p "$STUB/cx-calls") == *" resume th-1 --json "*" -" ]] \
+    && head -n 1 "$STUB/cx-brief" | grep -q '^Your session was cut off' || fail "the refused Codex build was not resumed by its thread: rc $RC, $(cat "$STUB/cx-calls"), $(head -n 1 "$STUB/cx-brief")"
+  [ "$(grep -m 1 '^{' "$T/$CASE/run.out" | jq -r .resumed)" = 1 ] || fail "the Codex build's line does not say it was resumed: $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 1324. Bug it catches: the resumed try emitted its session id but reported no usage, so the transcript of that

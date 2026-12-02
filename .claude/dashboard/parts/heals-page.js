@@ -88,13 +88,12 @@
     const hit = READS.find(([, re]) => re.test(String(e.why || '')));
     return hit ? hit[0] : null;
   };
-  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
   // An area label as a card names it: its group (the part before a slash, else the whole name) and its name, the
   // label's prefix ("area:") cut off.
   const areaOf = (a) => {
     if (typeof a !== 'string' || !a) return { group: 'No area', name: 'No area' };
     const n = a.replace(/^[^:/]*:/, ''), i = n.indexOf('/');
-    return i > 0 ? { group: cap(n.slice(0, i)), name: n.slice(i + 1) } : { group: cap(n), name: n };
+    return i > 0 ? { group: S.ctx.cap(n.slice(0, i)), name: n.slice(i + 1) } : { group: S.ctx.cap(n), name: n };
   };
   // Each entry with what the page reads from it: its age and days left count from its last sighting, else its time.
   function entryOf(e, x, now) {

@@ -140,6 +140,8 @@ MAINRED=${STATE%/*}/mainred.json # the fix card of each red main commit (mainred
 SPEEDRETRIED=${STATE%/*}/speedretried.jsonl # the cards an older speed check blocked that the loop retried (speedretry())
 # shellcheck disable=SC2034 # read by lib/replay.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 REPLAYS=${STATE%/*}/replays.jsonl # each judge replay study the owner ran: its result and its own usage (replay())
+# shellcheck disable=SC2034 # read by commands/mockup.sh and lib/mockup.sh, which conveyor.sh sources beside this file
+MOCKUPS=$ST/mockups # each issue's approved mockup, <issue>.html (mockupput(), commands/mockup.sh; cardmockup(), lib/mockup.sh)
 # The card records' lines the record check refused, set aside (quarantine(), views.sh): {line, field, time, record}.
 # shellcheck disable=SC2034 # read by lib/views.sh, which conveyor.sh sources beside this file
 QUARANTINE=${STATE%/*}/quarantined.jsonl
@@ -159,7 +161,9 @@ SPLITHELD=${STATE%/*}/split-held.json
 RELBODIES=${STATE%/*}/released-bodies
 # What the running loop makes of the control record: {pid, started (p_started: with pid, it names the loop's
 # process; watch.py tells by it whether the loop runs), state, reason, commit (RAN: the commit it started on, null
-# when none is known), checkout (the folder its script runs from when that is a checkout, else null)}, written when it changes. The loop
+# when none is known), checkout (the folder its script runs from when that is a checkout, else null), blockRun (the
+# issues of the cards blocked in a row) and blockPause (the reason its picks are paused for them, else null:
+# lib/blockrun.sh)}, written when it changes. The loop
 # may run older code than health's, which then reads the record another way; health takes the loop's word that it
 # picks nothing.
 SAYS=${STATE%/*}/loop.json
@@ -364,6 +368,8 @@ MAINTEST=${STATE%/*}/maintest.json # the whole test on main (maintest()): its la
 MACHINEHOLD=${STATE%/*}/machinehold.json # the machine hold (machinehold(), lib/mainred.sh), while one stands
 # shellcheck disable=SC2034 # read by lib/control.sh, which conveyor.sh sources beside this file
 GUARDTOLD=${STATE%/*}/guardtold   # there while the loop log has said the usage guard holds the picks (guardtell(), lib/control.sh)
+# shellcheck disable=SC2034 # read by lib/blockrun.sh, which lib/records.sh sources
+BLOCKRUNF=${STATE%/*}/blockrun.json # the count of the cards blocked in a row (blockstep(), blockclear(); its lock is blockrun.json.lock)
 # shellcheck disable=SC2034 # read by lib/ghlimit.sh, which lib/control.sh sources
 GHLIMIT=${STATE%/*}/ghlimit # {"until": "<ISO time>"}: GitHub's limit for the account is used up until then (lib/ghlimit.sh)
 # `watch` runs each snapshot with this set to a folder where a slower timer keeps GitHub's answers (`github`):

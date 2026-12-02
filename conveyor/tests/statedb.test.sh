@@ -9,7 +9,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-statedb() { python3 "$SRC/state.py" "$@"; }
+statedb() { PYTHONPATH="$SRC" python3 -S -m pylib.state "$@"; }
 # The engine's setup for a case of this file, whose stdb() calls run state.py itself (CONVEYOR_STDB_DIRECT=1), never a
 # daemon a run names in CONVEYOR_STDB_SOCK: the cases check the state.db on disk and its fsyncs, which the daemon has
 # not (its databases are in memory). Exported in the case's own subshell, so no other file's case gets it.
@@ -140,7 +140,7 @@ try:
 except SystemExit as e:
     rc = e.code or 0
 print(*(["synced" if seen else "not synced"] + (["folder" if dirs else "no folder"] if d else []) + [rc]))' \
-    "$SRC/state.py" "$1" "$2" "${3:-}" "${4:-}" 2>/dev/null
+    "$SRC/pylib/state.py" "$1" "$2" "${3:-}" "${4:-}" 2>/dev/null
 }
 
 # Bug caught: an append asked on disk synced the file and not the state folder, so a file it had just made (the
@@ -217,7 +217,7 @@ try:
     rc = 0
 except SystemExit as e:
     rc = e.code or 0
-print(", ".join(out + [str(rc)]))' "$SRC/state.py" "$@" 2>/dev/null
+print(", ".join(out + [str(rc)]))' "$SRC/pylib/state.py" "$@" 2>/dev/null
 }
 
 SYNC_C4='{"card":"c4","issue":4,"step":"blocked","time":"2026-03-02T00:00:00Z"}'
@@ -290,6 +290,19 @@ t_statedbsyncrecord() {
   [ "$RC" = 1 ] && [ "$(grep -c '"card":"c5"' "$ST/cards.jsonl")" = 1 ] \
     || fail "record c5 5 start ok, with an append that wrote the line and could not sync it (3), did not write it once and fail (exit $RC): $(cat "$ST/cards.jsonl" "$T/$CASE/run.out")"
 }
+# Bug (issue 1756 review): the engine ran its modules as python3 -m pylib.<module>, which puts the folder the call runs
+# in ahead of PYTHONPATH, so a pylib/ in a project checkout (the watch's folder, a card's worktree) ran in place of the
+# engine's, with the engine's access to the state. Here main holds a pylib/state.py that leaves a mark; stdb(), run
+# in main, must run the engine's state.py: the line is in the database and no mark is left.
+t_statedbcwd() {
+  statedb_setup; mkdir -p "$ST" "$R/pylib"
+  : > "$R/pylib/__init__.py"
+  printf 'open(%s, "w").close()\n' "'$T/$CASE/planted'" > "$R/pylib/state.py"
+  fx_in 'cd "$R" && record c5 5 start ok'
+  [ ! -e "$T/$CASE/planted" ] || fail "record c5 5 start ok, run in a folder that holds pylib/state.py, ran that file, not the engine's"
+  [ "$RC" = 0 ] && [ "$(statedb_rows "$ST" cards | jq -r .card)" = c5 ] \
+    || fail "record c5 5 start ok, run in a folder that holds pylib/state.py, did not write the line through the engine's state.py (exit $RC): $(cat "$T/$CASE/run.out")"
+}
 
 # Bug: an engine write that does not go through the helper (here `declined add`, as the card records' and the
 # samples' appends) leaves the database behind its file until a reader brings it up to date.
@@ -356,7 +369,7 @@ t_statedbpipe() {
   awk 'BEGIN { for (i = 1; i <= 3000; i++) printf "{\"card\":\"c%04d\",\"issue\":%d,\"step\":\"picked\",\"time\":\"2026-03-01T00:00:00Z\",\"reason\":\"a reason long enough\"}\n", i, i }' > "$s/cards.jsonl"
   exec 3< <(statedb "$s" ask lines cards)
   read -r -u 3 x || fail "the first call gave no line"
-  x=$(timeout "$(loadlimit 10)" python3 "$SRC/state.py" "$s" ask ended c0001 2>&1) && [ "$x" = false ] \
+  x=$(PYTHONPATH="$SRC" timeout "$(loadlimit 10)" python3 -S -m pylib.state "$s" ask ended c0001 2>&1) && [ "$x" = false ] \
     || fail "a call waited on another call's unread answer: $x"
   [ "$(cat <&3 | wc -l)" = 2999 ] || fail "the first call's answer was cut"
   exec 3<&-

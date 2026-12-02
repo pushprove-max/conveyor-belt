@@ -178,7 +178,7 @@ t_snaplinesruns() {
       '{card: $c, issue: $i, step: "landed", startedAt: $p, usd: 1, reviews: [], reason: "build: failed", steps: [{step: "build", time: $p, result: "ok", usd: 1}],
         x: ({endAt: $e, log: [{step: "picked", time: $p}], tokens: {claude: 1, codex: 0}, followups: []} * $x)}'
   }
-  snaplines_runs() { python3 "$SRC/cardruns.py" "$D/cards" "$D/kept" "$D/out" "$D/p.jq" "$D/smp" "$1" 60 'Needs your yes'; }
+  snaplines_runs() { PYTHONPATH="$SRC" python3 -S -m pylib.cardruns "$D/cards" "$D/kept" "$D/out" "$D/p.jq" "$D/smp" "$1" 60 'Needs your yes'; }
   # What CARDRUNS gives run on every card, in the form cardruns.py writes.
   snaplines_whole() {
     jq -cs --argjson now "$1" --argjson every 60 --arg yes 'Needs your yes' --slurpfile smp "$D/smp" -f "$D/p.jq" "$D/cards" \

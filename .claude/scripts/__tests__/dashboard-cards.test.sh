@@ -480,7 +480,7 @@ answer "$(with_machine "$ML" "$(jq -c --argjson l "$PUSHING" '.belt += $l | .hea
     failures: [{card: "c6-13", issue: 13, verdict: "card", cases: ["one"]}],
     optimize: [{issue: 70, time: "2026-11-01T00:00:00Z", state: "landed", sha: "abc1234", fix: "sped up", into: [], before: 10, after: 4, since: 3.5, sinceRuns: 2},
       {issue: 71, state: "open"}, {issue: 72, state: "open"}]}]} | .open.issues = [{issue: 71}]
-  | .testActions = {limit: 900, actions: [{id: "0123456789ab", action: "judge", file: "a.test.sh", state: "running", text: "first words"}], allowed: {claude: ["m1", "m2"]}}
+  | .testActions = {limit: 900, actions: [{id: "0123456789ab", action: "judge", file: "a.test.sh", state: "running", text: "first words"}], allowed: {claude: ["m1", "m2"]}, debug: {max: 3, limit: 2700, places: 3}}
   | .control.tests = {cli: "claude", model: "m1", effort: "high"} | .testMap = {state: "none", tool: "V8 coverage", build: null} | .drift = {before: {cards: 5}, after: {cards: 2}, small: ["after"]}
   | .bench = {presets: [1, 5, 20, 50], live: null}
   | .modelSettings = {judge: {clis: {claude: {models: ["m1"], efforts: ["high"]}}}}' <<<"$P")")" "$P_URL" 1794000000 "$(with_machine "$ML" "$C3")" "$C_URL" 0
@@ -510,8 +510,9 @@ q '.panels.tests.data.tests.files[0].failures | map([.card, .verdict, .url]) == 
   "the Tests part gives each failure of a file its issue's link"
 # Bug (#521): the Tests page's actions had no action, text, Tests model, CLI or flaky case to show. Each project's own reach it.
 # Bug (#594): nor the pack's models by CLI, so a CLI that lists none (Claude Code) offered no model.
+# Bug (#2043): nor the engine's limits of a debug run, so Debug a case could not say them.
 q '.panels.tests.data | (.testActions.actions | map([.id, .text])) == [["0123456789ab", "first words"]] and .testActions.limit == 900
-  and .testActions.allowed == {claude: ["m1", "m2"]}
+  and .testActions.allowed == {claude: ["m1", "m2"]} and .testActions.debug == {max: 3, limit: 2700, places: 3}
   and .control.tests == {cli: "claude", model: "m1", effort: "high"} and .clis == {claude: {models: ["m1"], efforts: ["high"]}}
   and (.flaky | map(.case)) == ["b.test: flaky", "c.test: other"] and .others.widgetshop.testActions == null and .others.widgetshop.clis == null' \
   "the Tests part holds its project's test actions with their text, the host's CLIs and the flaky cases"
@@ -637,10 +638,14 @@ q '.panels.needs.data.unserved == [{repo: "widgetshop", kind: "test", count: 2}]
 q '.panels.needs.data | .kinds == '"$(jq -c . "$SOURCE/.claude/scripts/dashboard_needs.json")"' and (.entries.pipeline | map([.repo, .issue, .title, .url]))
   == [["widgetshop", 41, "[P1] conveyor/conveyor.sh:9 a slow gate", "'"$CU"'/41"]] and .entries.farDeps == []' "Needs you is sent the shared list of its kinds and each kind's entries"
 # Bug (issue 605): an issue waiting on another repository's issue that gh cannot read was in no list the owner reads.
-answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.farDeps = [{issue: 42, title: "Use the new tool", ref: "other/repo#600", line: "Depends on: other/repo#600", reason: "no access"}]' <<<"$C")" "$C_URL" 0
+# And (#1984): a card whose build session asked the owner a decision (needsYou.asks) reached neither Needs you, with
+# its question and options for the buttons, nor the project's Needs you on the Machine panel.
+answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.farDeps = [{issue: 42, title: "Use the new tool", ref: "other/repo#600", line: "Depends on: other/repo#600", reason: "no access"}]
+  | .needsYou.asks = [{card: "c1-14", issue: 14, name: null, title: "Export page", question: "Which format?", options: ["CSV", "JSON"], since: "2026-11-12T08:00:00Z"}]' <<<"$C")" "$C_URL" 0
 run
 q '.panels.needs.data.cards.farDeps | map([.repo, .issue, .ref, .line, .reason, .url]) == [["widgetshop", 42, "other/repo#600", "Depends on: other/repo#600", "no access", "'"$CU"'/42"]]' "a dependency that cannot be read is in Needs you with its line and why"
-q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 42]]' "a project's Needs you counts its dependencies that cannot be read"
+q '.panels.needs.data.cards.asks | map([.repo, .card, .issue, .question, .options, .since]) == [["widgetshop", "c1-14", 14, "Which format?", ["CSV", "JSON"], "2026-11-12T08:00:00Z"]]' "a card that asks a decision is in Needs you with its question and options"
+q '.panels.machine.data.projects[1].needs | map([.repo, .issue]) == [["widgetshop", 42], ["widgetshop", 14]]' "a project's Needs you counts its dependencies that cannot be read and its cards that ask a decision"
 # Bug (#1677): an issue waiting on one whose card was shut was in Needs you on the Overview, but left out of the
 # project's Needs you on the Machine panel.
 answer "$P" "$P_URL" 1794000000 "$(jq -c '.needsYou.shutDeps = [{issue: 43, title: "Use the new tool", dependency: 44, card: "c0-44", since: "2026-11-12T08:00:00Z", reason: "#43 waits for #44, but the owner shut its card c0-44"}]' <<<"$C")" "$C_URL" 0

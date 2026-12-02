@@ -398,6 +398,13 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       w.workAsks = (w.workAsks || 0) + 1;
       return Promise.resolve(w.workReply || { ok: false, status: 404, text: () => Promise.resolve('no work reading') });
     }
+    // The Health panel's Machine tuning (GET tuning[?target=local]): w.tuningReplies[url] is the server's answer
+    // ({ok, status, json, text}); w.tuningAsks lists the addresses asked.
+    if (/^tuning(\?|$)/.test(url)) {
+      assert.equal(opt, undefined, 'the machine tuning is read with a plain GET');
+      (w.tuningAsks = w.tuningAsks || []).push(url);
+      return Promise.resolve((w.tuningReplies && w.tuningReplies[url]) || { ok: false, status: 404, text: () => Promise.resolve('no tuning reading') });
+    }
     // The Tests page's older runs of a file (GET older?repo=…&file=…): w.olderReply is the server's answer; with none,
     // a file with no older run or edit. w.olderAsks lists the addresses asked.
     if (/^older\?/.test(url)) {
@@ -450,12 +457,20 @@ export function boot({ store = {}, reducedMotion = false, list = LIST, extra = '
       const b = w.partBody ? w.partBody(url) : null;
       return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve(w.partError || 'no part') });
     }
+    // A version's release notes (GET release-notes?repo=…&version=…): w.notesBody(url) is the server's answer
+    // ({source, text}); with none, a 502. w.notesAsks lists the addresses asked.
+    if (/^release-notes\?/.test(url)) {
+      assert.equal(opt, undefined, 'the release notes are read with a plain GET');
+      (w.notesAsks = w.notesAsks || []).push(url);
+      const b = w.notesBody ? w.notesBody(url) : null;
+      return Promise.resolve(b ? { ok: true, status: 200, json: () => Promise.resolve(b) } : { ok: false, status: 502, text: () => Promise.resolve('no notes') });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}), a 404 with none.
     if (url === 'open.json') {
       assert.equal(opt, undefined, 'open.json is read with a plain GET');
       return Promise.resolve(w.openJson ? { ok: true, status: 200, json: () => Promise.resolve(w.openJson) } : { ok: false, status: 404 });
     }
-    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start and plugin-dismiss, plugin-preview and plugin-file addresses: ${url}`);
+    assert.ok(['answer', 'restart', 'control', 'machine', 'time', 'open-at-start', 'plugin-dismiss', 'plugin-preview', 'plugin-file', 'release-notes'].includes(url), `the page writes to nothing but its own answer, restart, control, machine, time, open-at-start, plugin-dismiss, plugin-preview, plugin-file and release-notes addresses: ${url}`);
     assert.equal(opt.method, 'POST');
     assert.equal(opt.headers['Content-Type'], 'application/json');
     w.posts.push({ url, body: JSON.parse(opt.body) });
@@ -619,7 +634,8 @@ const run = (cpu, sec, n, h) => ({ cpu, sec, card: `c${h}-${n}`, time: iso(T0 - 
 export const fail = (n, h, verdict, cases = ['mergeclean'], tail = null) => ({ card: `c${h}-${n}`, issue: n, time: iso(T0 - h * 3600000), verdict, cases, tail, repo: 'sample', url: `${P}/${n}` });
 const file = (o) => ({ runs: [], timedRuns: 6, failedSteps: 0, flaky: 0, issue: null, slowOnPurpose: null, slower: false, ...o });
 export const TESTS = {
-  settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: { 'conveyor/tests/e2e.test.sh': { slowOnPurpose: 'runs the whole loop' } } },
+  settings: { slowIssues: false, slower: { share: 0.25, runs: 3, minRuns: 5 }, files: { 'conveyor/tests/e2e.test.sh': { slowOnPurpose: 'runs the whole loop' } },
+    survey: { on: 'off', hour: 3, last: null, next: null } },
   files: [
     file({ file: 'conveyor/tests/e2e.test.sh', cpu: 40, median: 39, change: 0.026, runs: [run(40, 30, 509, 1)], lastRun: { sec: 30, cpu: 40, clockPerCpu: 0.75 },
       slowOnPurpose: 'runs the whole loop', usual: 39 }),
@@ -845,7 +861,7 @@ export const SAYS = {
   bench: { title: 'Benchmarks', count: '', data: ['Scoreboard', 'Plan a run', 'This page answers: Which way of building a change resolves the most real issues', 'Reading the runs…'],
     empty: 'No benchmarks to show', failed: 'The Board could not read the benchmarks' },
   landed: { title: 'Landed today', count: '2', data: ['Landed one', '2 reviews', 'started 10:30 AM', '30 min overall', 'landed 11:00 AM', '$2.50', 'Landed and pushed', 'follow-ups #31', 'Before deploy: Run migration 0004. Without it: the new column is missing. At db/0004.sql:1', 'Fixed before', 'Already fixed', '2 cards, $3.00 at list prices'], empty: 'No card landed today', failed: 'The Board could not read the landed cards' },
-  release: { title: 'Release', count: '', data: ['sample', 'Newest release v1.2.0', '2 changes since', 'Notes missing', 'docs/releases/1.3.0.md on main: missing: Draft notes writes them',
+  release: { title: 'Release', count: '', data: ['sample', 'Newest release v1.2.0', '2 changes since', 'Notes missing', '1.3.0.md in the state folder: missing: Draft notes writes it',
     'Draft notes', 'Show 2 changes'], empty: 'No project releases with Conveyor.', failed: 'The Board could not read the release state' },
   declined: { title: 'Declined findings', count: '1', data: ['#63', '[P1] b.txt:2 no mark here', 'declined by the judge', '30 min ago', 'Why the judge declined it', 'its proof needs a stub built to misbehave', 'Build this finding (costs a build)',
     'Dismiss (do not build)', 'Dismiss all shown (1)', 'Show every line'], empty: 'No declined finding', failed: 'The Board could not read the declined findings' },
@@ -1012,7 +1028,8 @@ export const panelState = {
 // The Tests page's actions (#521; dashboard-view.tests-actions and tests-autofile): TA.snap() is full() with the Tests
 // model in force (claude-sonnet-5-5, medium), the host's CLIs, a flaky case of merge.test.sh as the runner names it (issue #490), the test
 // rules (one rule, off by the switch; the last run matched merge.test.sh, stopped by the switch, and x.test.mjs; two
-// log lines) and the actions given (TA.rec(): a judge of merge.test.sh, running for 100 s, with its text so far).
+// log lines), the actions given (TA.rec(): a judge of merge.test.sh, running for 100 s, with its text so far) and the
+// engine's limits of a debug run (3 debuggers of 2700 s each, 3 test actions at once).
 export const TA = (() => {
   const MERGE = 'conveyor/tests/merge.test.sh', X = '.claude/scripts/__tests__/x.test.mjs', ID1 = '0123456789ab', ID2 = 'abcdef012345';
   const MODEL = { cli: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' };
@@ -1029,7 +1046,7 @@ export const TA = (() => {
   function snap({ model = MODEL, acts = [], rules = RULES, at = T0 } = {}) {
     const d = full(at), t = d.panels.tests.data;
     t.tests.rules = clone(rules);
-    t.testActions = { limit: 900, actions: clone(acts) };
+    t.testActions = { limit: 900, actions: clone(acts), debug: { max: 3, limit: 2700, places: 3 } };
     t.control = model ? { tests: model } : {};
     t.clis = { claude: { models: ['claude-sonnet-5-5', 'claude-opus-5-5'], efforts: ['low', 'medium', 'high'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['high'] } };
     // The engine's runner names the case as its own; the snapshot's files name merge.test.sh, which defines it, too.

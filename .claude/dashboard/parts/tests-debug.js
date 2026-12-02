@@ -2,20 +2,20 @@
 // The Tests panel's debug runs: Debug a case and the Debug run box. Part of panels/tests.js, which asks for it by name
 // (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 // Debug, on each case of a line of an opened file's Failures (and on each of its flaky cases), opens the "Debug a case"
-// box under that list: 1 to 3 debugger rows, each a CLI (those of the host's CLIs a debugger runs on: claude and codex,
+// box under that list: 1 to TADEBUGMAX debugger rows (the snapshot's testActions.debug), each a CLI (those of the host's CLIs a debugger runs on: claude and codex,
 // the engine's sessions that may write), a model (the CLI's own models with the pack's for it, as the Tests model's
 // list, or one typed when it lists none) and an effort (the CLI's), the first row the Tests model's when it runs on one
-// of them; Start sends POST control {action: testaction, args: [debug, file, case, <cli>:<model>:<effort>...]}
+// of them, then the run's limits in two lines; "Start <n> debuggers" sends POST control {action: testaction, args: [debug, file, case, <cli>:<model>:<effort>...]}
 // (`conveyor.sh testaction debug`), Cancel closes it.
 // The Debug run box of a file (on Overview, after its failures): a round, the debuggers of one Start (the snapshot's
 // testActions records with action debug and the same round), its newest, or the earlier one picked from the list of
 // its earlier debug runs. GET debug?repo=…&round=… (dashboard.sh --debug: `conveyor.sh history debug`) gives each
 // debugger's whole report and diff, each Evidence line of its report compared on the host at the run's commit and on
 // main now, and moved, main's commits past that commit: "Main moved <n> commits since this run" shows when it is past.
-// Each debugger, side by side: its CLI, model and effort and its state as chips, a bar while it runs, the Fault and
-// Runs of its report as chips, its Cause, its Evidence lines each with "matches main" or "changed on main" and its text, and for an
+// Each debugger, side by side: its CLI, model and effort and its state as chips, a bar while it runs ("running <mm:ss>
+// of <limit>", and "No report yet" with no report part), the Fault and Runs of its report as chips, its Cause, its Evidence lines each with "matches main" or "changed on main" and its text, and for an
 // ended one each heading (Cause, Evidence, Fault, Runs, Fix) its report does not have as "the report has no <heading>",
-// warn. Stop (one debugger), Stop all (each running or queued one of the round), Full report (its whole text and diff)
+// warn, and "▸ Show the fix (<n> lines, <k> file)", its diff in place. Stop (one debugger), Stop all (each running or queued one of the round), Full report (its whole text and diff)
 // and File this fix: test-issue (`conveyor.sh testissue`) with the title "Fix <case> in <file>" and a body of the
 // report's Cause, Evidence, Fault, Runs and the diff, each cut to its share of the most the server takes. GET debug is
 // read again when a debugger of the round changes state, and once a minute old at a draw, as main moves.
@@ -23,9 +23,13 @@
   'use strict';
   // What this part uses of panels/tests.js and its parts, set when tests.js asks for the part (DASH_APP.part, at the end).
   let S, list, obj, num, button, field, say, send, progress, md, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
-    ID, TITLE_MAX, BODY_MAX, WAIT, draw;
+    ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw;
   const CLIS = ['claude', 'codex'];  // the CLIs a debugger runs on (tadebug(), conveyor/lib/testdebug.sh)
-  const MAX = 3;  // the debuggers of one Start, as TADEBUGMAX
+  // The limits of a debug run, as the engine's start command reads them (the snapshot's testActions.debug: TADEBUGMAX
+  // debuggers of one Start, TADEBUGLIMIT seconds each, TAMAX test actions at once); null for one the snapshot lacks.
+  const limits = () => obj(ta().debug) || {};
+  const debugMax = () => num(limits().max) || 1;  // with none on record, one debugger: the engine takes 1 at least
+  const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
   const HEADS = ['Cause', 'Evidence', 'Fault', 'Runs', 'Fix'];  // the report's headings, in their order (TADEBUG)
   const HEAD = /^[#*\s]*(Cause|Evidence|Fault|Runs|Fix)[*\s]*(?::|$)\s*(.*)$/;
   const STATE = { queued: ['Queued', 'quiet'], running: ['Running', 'info'], done: ['Done', 'ok'], failed: ['Failed', 'bad'], stopped: ['Stopped', 'quiet'], 'timed out': ['Timed out', 'bad'] };
@@ -78,9 +82,13 @@
       if (a.rows.length > 1) line.append(button('Remove', 'btn-quiet', 'debug-remove', `Remove ${n}`, () => { a.rows.splice(i, 1); draw(); }));
       el.append(line);
     });
-    const btns = h('div', 'tests-box-btns');
-    if (a.rows.length < MAX) btns.append(button('Add a debugger', 'btn-quiet', 'debug-add', `Add a debugger, up to ${MAX}`, () => { a.rows.push(newRow()); draw(); }));
-    btns.append(button('Start', 'btn-primary', 'debug-start', `Start the debug run of ${a.case}`, debugStart),
+    // Under the rows, what limits them: the engine's limits (the snapshot's), each line only with its numbers on record.
+    const L = limits(), max = num(L.max), secs = num(L.limit), places = num(L.places);
+    if (max) el.append(h('p', 'board-from tests-debug-note', `${S.ctx.cap(COUNT[max] || String(max))} ${max === 1 ? 'debugger' : 'debuggers'} at most. The lists are the models and efforts the Tests seat offers.`));
+    if (secs && places) el.append(h('p', 'board-from tests-debug-note', `${Math.ceil(secs / 60)} min at most each. They take the ${places} test-action places, so a Judge or Run waits until they end.`));
+    const btns = h('div', 'tests-box-btns'), n = a.rows.length;
+    if (n < debugMax()) btns.append(button('Add a debugger', 'btn-quiet', 'debug-add', `Add a debugger, up to ${debugMax()}`, () => { a.rows.push(newRow()); draw(); }));
+    btns.append(button(`Start ${n} ${n === 1 ? 'debugger' : 'debuggers'}`, 'btn-primary', 'debug-start', `Start ${n} ${n === 1 ? 'debugger' : 'debuggers'} on ${a.case}`, debugStart),
       button('Cancel', 'btn-quiet', 'debug-cancel', 'Close Debug a case: start nothing', () => { S.debugAsk = null; draw(); }));
     el.append(btns);
     return el;
@@ -170,22 +178,38 @@
     const text = !live(a) && d && typeof d.text === 'string' ? d.text : typeof a.text === 'string' ? a.text : '', rep = parse(text);
     el.dataset.id = a.id;
     el.append(colChips(a, rep));
-    if (a.state === 'running') el.append(wrap('div', 'tests-box-btns', progress(`Debugging: ${r.case}`, used(a), limitOf(a)), h('span', 'board-from', `${mmss(used(a))} of ${mmss(limitOf(a))}`)));
+    // Running: the time it has run of its limit (its record's, TADEBUGLIMIT), and a bar of that share (progress caps it).
+    if (a.state === 'running') el.append(wrap('div', 'tests-box-btns', progress(`Debugging: ${r.case}`, used(a), limitOf(a)), h('span', 'board-from', `running ${mmss(used(a))} of ${mmss(limitOf(a))}`)));
+    if (live(a) && !Object.keys(rep).length) el.append(h('p', 'board-from tests-debug-none', 'No report yet. The report shows here when the debugger ends.'));
     if (rep.Cause) el.append(h('p', 'board-head', 'Cause'), md(rep.Cause));
     el.append(...colEvidence(a, d, rep));
     if (!live(a)) HEADS.filter((k) => !(k in rep)).forEach((k) => el.append(wrap('p', 'tests-debug-gap', chip(`the report has no ${k}`, 'warn'))));
+    if (!live(a)) el.append(...colFix(a, d));
     const full = !live(a) && S.debugFull.has(a.id);
     if (full) el.append(md(text || 'No report.'), h('pre', 'tests-box-text', d && typeof d.diff === 'string' ? d.diff : 'No diff.'));
     el.append(colButtons(r, a, d, rep, full));
     return el;
   }
-  // Its CLI, model and effort, its state, and its report's Fault and Runs, as chips.
+  // Its CLI, model and effort, its state, and its report's Fault and Runs, as chips: "fault in the test" (or engine),
+  // "fix: <n> of <m> pass" (the runs after its fix) and "before: <n> of <m> failed".
   function colChips(a, rep) {
     const chip = S.ctx.chip, [st, tone] = STATE[a.state] || [String(a.state), 'quiet'];
-    const fault = (rep.Fault || '').match(/\b(test|engine)\b/i), before = (rep.Runs || '').match(/before:\s*([0-9]+ of [0-9]+ failed)/i), after = (rep.Runs || '').match(/after:\s*(([0-9]+) of ([0-9]+) passed)/i);
+    const fault = (rep.Fault || '').match(/\b(test|engine)\b/i), before = (rep.Runs || '').match(/before:\s*([0-9]+) of ([0-9]+) failed/i), after = (rep.Runs || '').match(/after:\s*([0-9]+) of ([0-9]+) passed/i);
     return wrap('div', 'tests-box-head', chip(`${a.cli} · ${a.model} · ${a.effort}`, 'info'), chip(st, tone),
-      ...(fault ? [chip(`Fault: ${fault[1].toLowerCase()}`, 'warn')] : []), ...(before ? [chip(`Before: ${before[1]}`, 'quiet')] : []),
-      ...(after ? [chip(`After: ${after[1]}`, after[2] === after[3] ? 'ok' : 'bad')] : []));
+      ...(fault ? [chip(`fault in the ${fault[1].toLowerCase()}`, 'warn')] : []),
+      ...(after ? [chip(`fix: ${after[1]} of ${after[2]} pass`, after[1] === after[2] ? 'ok' : 'bad')] : []),
+      ...(before ? [chip(`before: ${before[1]} of ${before[2]} failed`, 'quiet')] : []));
+  }
+  // Show the fix: a toggle that opens its diff (GET debug's, as Full report reads it) in place, named by its lines and
+  // files (each "diff --git" header a file); none while the diff is not read or is empty.
+  function colFix(a, d) {
+    const diff = d && typeof d.diff === 'string' ? d.diff.replace(/\n+$/, '') : '';
+    if (!diff.trim()) return [];
+    const n = diff.split('\n').length, k = (diff.match(/^diff --git /gm) || []).length, open = S.debugFix.has(a.id);
+    const what = `${plural(n, 'line', 'lines')}${k ? `, ${plural(k, 'file', 'files')}` : ''}`;
+    const b = button(`${open ? '▾' : '▸'} Show the fix (${what})`, 'btn-quiet', 'debug-fix', `Show the fix (${what}) of ${a.cli} · ${a.model}`, () => { if (open) S.debugFix.delete(a.id); else S.debugFix.add(a.id); draw(); });
+    b.setAttribute('aria-expanded', String(open));
+    return open ? [b, S.ctx.h('pre', 'tests-box-text tests-debug-fix', diff)] : [b];
   }
   // Its Evidence lines as the server compared them (GET debug), each with "matches main" or "changed on main" and the
   // line of the report that cites it, as written (its list mark left out); before that answer, the report's Evidence
@@ -238,6 +262,7 @@
     const cols = h('div', 'tests-debug-cols');
     r.items.forEach((a) => cols.append(column(r, a, d ? list(d.debuggers).find((x) => obj(x) && x.id === a.id) || null : null)));
     el.append(cols);
+    if (r.items.some((a) => a.state === 'done')) el.append(h('p', 'board-from tests-debug-note', 'File this fix files a held issue with the fix and its evidence.'));
     if (rs.length > 1) {
       const ul = h('ul', 'tests-runs tests-debug-rounds');
       ul.setAttribute('aria-label', `Debug runs of ${f.file}, newest first`);
@@ -255,8 +280,8 @@
 
   window.DASH_APP.part('tests-debug', function (shared) {
     ({ S, list, obj, num, button, field, say, send, progress, md, live, used, limitOf, mmss, actions, ta, tmodel, MODEL,
-      ID, TITLE_MAX, BODY_MAX, WAIT, draw } = shared);
-    Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFiled: new Map() });
-    return { debugBtn, debugBox, debugRun };
+      ID, TITLE_MAX, BODY_MAX, WAIT, plural, draw } = shared);
+    Object.assign(S, { debugAsk: null, debugPick: new Map(), debugReads: new Map(), debugFull: new Set(), debugFix: new Set(), debugFiled: new Map() });
+    return { COUNT, debugBtn, debugBox, debugRun };
   });
 })();

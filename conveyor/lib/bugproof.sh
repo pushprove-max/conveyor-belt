@@ -275,7 +275,7 @@ mapadd() { # <worktree> <main worktree>
 # That selection is read only when the change adds or changes no test file.
 bugproof() { # <card> <worktree> <issue json>
   local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg=''
-  rm -f "$2.unfixed"; BUGWHY=$UNFIXED
+  rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
   # The rule Skip the Test step on (testskip(), lib/testrun.sh): the check is part of the card's Test step, so no test
@@ -431,6 +431,7 @@ bugmain() { # <card> <worktree> <issue json>
     elif [ -z "$held" ]; then echo "The run failed there (exit $rc), but no test failed in it (its runner stopped it): $UNFIXED."
     else echo "The run failed there (exit $rc): at least one fails without the fix, as it should."; latecount "$mwt"; fi
     echo 'The end of that run'"'"'s output:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; } > "$2.unfixed"
+  [ -z "$held" ] || { mapfile -t f < <(bugfailed "$mwt" "$rc" "${#fs[@]}" "${tf[@]}"); buglock "$2" "${f[@]}"; }
 }
 # The part of bugproof() for a change that selects no test of its own: the test files the issue's Done-when names
 # run in bugproof()'s worktree (its mwt, with the whole change staged), with the fix and then without it, and the
@@ -474,7 +475,51 @@ bugnamed() { # <card> <worktree> <issue json>
       elif [ -z "$held" ]; then echo "The run without the fix failed (exit $rc), but no test failed in it (its runner stopped it): $UNFIXED."
       else echo "They pass with the fix, and the run without it failed (exit $rc): at least one fails without the fix, as it should."; latecount "$mwt"; fi
       echo 'The end of the run without the fix:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; } > "$2.unfixed"
+    [ -z "$held" ] || { mapfile -t f < <(bugfailed "$mwt" "$rc" "${#nf[@]}" "${nf[@]}"); buglock "$2" "${f[@]}"; }
   fi
+}
+# Of <test file>..., each that the proof run in <run worktree> (its exit <exit>) failed: one its logs name as failed
+# (testfails()' files) or one its clock stopped (<run worktree>.late, testlist.sh testclock()). A file that passed
+# there is no proof, so buglock() is not given it. A run that wrote no logs names no file: it says only that its one
+# file failed, when it ran <files run> = 1 file.
+bugfailed() { # <run worktree> <exit> <files run> [<test file>...]
+  local w=$1 rc=$2 n=$3 f fl; shift 3
+  if [ -z "$(testlogs "$w")" ]; then [ "$n" != 1 ] || [ $# != 1 ] || printf '%s\n' "$1"; return 0; fi
+  fl=$(testfails "$w.test" "$rc" 2>/dev/null | jq -r '.files[]?.file | strings'; [ ! -s "$w.late" ] || cut -f2 "$w.late")
+  for f in "$@"; do ! grep -qxF -- "$f" <<<"$fl" || printf '%s\n' "$f"; done
+}
+# The bug-card lock: the test files a proof (bugmain(), bugnamed()) showed failing without the fix (bugfailed()) go
+# in <worktree>/.claude/bugfix-lock, one a line, after the lock's own path, which the card's bugfix-test-lock.sh hook
+# reads (card-settings.json): a fix or test-fix session's file tools cannot change them, nor the lock (a lock that
+# lists itself is the engine's, and the hook refuses its edit). The build session, before the proof, is not locked.
+# git's exclude file names the lock (excludeadd(), lib/serena.sh), so it never joins the change. With no test file
+# the lock goes (bugproof() clears one a run before left). A project that tracks a file at that path keeps it as it is.
+BUGLOCK=.claude/bugfix-lock
+buglock() { # <worktree> [<test file>...]
+  local w=$1; shift
+  ! git -C "$w" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || return 0
+  [ $# != 0 ] || { rm -f "$w/$BUGLOCK"; return 0; }
+  excludeadd "$w" "/$BUGLOCK" && mkdir -p "$w/${BUGLOCK%/*}" && printf '%s\n' "$BUGLOCK" "$@" > "$w/$BUGLOCK"
+}
+# A locked test leaves the lock only when an accepted finding is about it: a fix round's finding (<findings>: the
+# numbered() lines of card.sh cardfix(), the review's findings() after the judge, so no UNPROVEN, DECLINED or other
+# note line) whose own file:line (its at) is in that test file. Its path is read as the judge reads it (review.sh
+# judgemarks()): the worktree's path and its real path taken away, then a leading ./, so the judge and the lock agree
+# on which file a finding is about; the rest must equal the lock's line. A finding about other code that
+# cites the test as its proof, or a note that names it, unlocks nothing. Its line leaves the lock before the round's
+# session starts; the other lines stay, the lock's own path too (a finding at the lock unlocks nothing). With no test
+# file left, the lock goes.
+bugunlock() { # <worktree> <numbered() lines>
+  local f=$1/$BUGLOCK l k=() n=0 t=0
+  [ -f "$f" ] && ! git -C "$1" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || return 0
+  declare -A nm=()
+  while IFS= read -r l; do [ -z "$l" ] || nm[$l]=1; done < <(jq -r --arg wt "$1/" --arg real "$(cd "$1" && pwd -P)/" \
+    '.at | strings | sub(":[0-9]+$"; "") | split($wt) | join("") | split($real) | join("") | ltrimstr("./")' <<<"$2" 2>/dev/null)
+  while IFS= read -r l || [ -n "$l" ]; do
+    if [ -n "$l" ] && [ "$l" != "$BUGLOCK" ] && [ -n "${nm[$l]:-}" ]; then n=$((n + 1)); else k+=("$l"); [ -z "$l" ] || [ "$l" = "$BUGLOCK" ] || t=1; fi
+  done < "$f"
+  [ "$n" != 0 ] || return 0
+  if [ "$t" = 0 ]; then rm -f "$f"; else printf '%s\n' "${k[@]}" > "$f"; fi
 }
 # The bug-card check of a main-red fix card (bugproof(): a card its entry in $MAINRED names, mainred.sh mainred()). Its proof is
 # main's own failing cases, not new tests: a right fix for a red main (a rename, a fixture fix) often adds none, or one

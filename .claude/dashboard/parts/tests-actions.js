@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Tests panel's actions: the Tests model, the bar of the files selected, Optimize, Recent actions, Removed
-// by Optimize, Test edits by cards and Auto-file. Part of panels/tests.js, which asks for it by name
+// by Optimize, Test edits by cards, Test-speed survey and Auto-file. Part of panels/tests.js, which asks for it by name
 // (DASH_APP.use) and gives it what it uses; boot.js loads it before the panels.
 (() => {
   'use strict';
@@ -9,7 +9,7 @@
     section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING, ta,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
     actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
-    anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix;
+    anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control;
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
 
@@ -406,6 +406,40 @@
     el.append(t);
     return el;
   }
+  // ---- Test-speed survey: the pack's test.survey and test.surveyHour (conveyor/README.md, The test-speed survey), as
+  // the snapshot's tests.settings.survey gives them (surveystate(), lib/survey.sh). Off (the default), Weekly or
+  // Monthly, and the hour, 00 to 23, each saved as Test limits saves (setting(): Unsaved, then Save sends `conveyor.sh
+  // test-settings survey <off | weekly | monthly>` or `survey-hour <hour>`), and a line with the last survey filed and
+  // the next due date, or "Off: no survey is filed". A snapshot with no survey state (an older engine) shows no rows.
+  // The line reads the values shown (a value saved here and not yet in a snapshot, else the snapshot's): the next date
+  // is the snapshot's only while both are the snapshot's own, as the engine works it out from them.
+  const SURVEYS = [['off', 'Off'], ['weekly', 'Weekly'], ['monthly', 'Monthly']];
+  const HOURS = Array.from({ length: 24 }, (_, i) => [String(i), String(i).padStart(2, '0')]);
+  const hourSaid = (v) => `${String(v).padStart(2, '0')}:00`;
+  function surveySaid(sv) {
+    const on = shown('survey'), hour = shown('surveyHour');
+    if (on === 'off') return 'Off: no survey is filed';
+    const last = obj(sv.last), when = last && typeof last.at === 'string' ? ` ${S.ctx.when(last.at)}` : '';
+    const filed = last ? `#${num(last.issue) === null ? '?' : last.issue}${when}` : 'none yet';
+    const at = /^\d+$/.test(hour) ? `, ${hourSaid(hour)} on the build machine's clock` : '';
+    const next = on !== inForce('survey') || hour !== inForce('surveyHour') ?'shown once the build machine reads the new setting'
+      : typeof sv.next === 'string' ? `${sv.next}${at}` : 'not known';
+    return `Last survey filed: ${filed}. Next due: ${next}.`;
+  }
+  function surveyPart() {
+    const h = S.ctx.h, sv = obj(obj(tests() && tests().settings) && tests().settings.survey);
+    const el = section('tests-survey', 'Test-speed survey', sv ? PACK : null);
+    el.id = 'tests-survey';
+    if (!sv) { el.append(h('p', 'board-from', 'The build machine does not name the survey. It runs an older Conveyor.')); return el; }
+    el.append(row('survey', 'Survey', 'A card that runs each test file alone while the machine is quiet, and records its clock and CPU seconds. Off by default.', null,
+      ...setting('survey', { act: 'survey', label: 'Test-speed survey', choices: SURVEYS, check: () => null, send: (v) => control(['survey', v]),
+        said: (v) => `Test-speed survey is now ${(SURVEYS.find(([k]) => k === v) || [v, v])[1]}` })));
+    el.append(row('survey-hour', 'Survey hour', 'The hour on the build machine\'s clock in which the survey is filed and its card runs.', null,
+      ...setting('surveyHour', { act: 'survey-hour', label: 'Survey hour', choices: HOURS, check: () => null, send: (v) => control(['survey-hour', v]),
+        said: (v) => `Survey hour is now ${hourSaid(v)}` })));
+    el.append(row('survey-state', 'Last and next', 'The last survey issue filed, and the day the next one is due.', null, h('span', 'board-value', surveySaid(sv))));
+    return el;
+  }
   function autofile() {
     const h = S.ctx.h, r = rules(), named = obj(tests() && tests().rules), el = section('tests-auto', 'Auto-file', named ? PACK : null);
     if (!named) { el.append(h('p', 'board-from', 'The build machine names no auto-file rules. It runs an older Conveyor.')); return el; }
@@ -515,8 +549,8 @@
       section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
       copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, md, draftIssue, shows, asking, field,
-      anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix } = shared);
+      anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, optsOf, stateSaid, fixSaid, gainOf, helpedChip, numbersSaid, mutantsSaid, optRuns,
-      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, autofile, fromAddress };
+      optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress };
   });
 })();

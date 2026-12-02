@@ -72,12 +72,13 @@ class UnitsFeed(unittest.TestCase):
 
     def test_the_feed_keeps_the_three_parts_of_metrics_the_metrics_lines_draw_and_drops_the_rest(self):
         # Bug (#1774): the feed dropped metrics, so /units drew no METRICS lines from the Board's feed; kept whole, its
-        # costly cards, step times, per-model totals and the 168-hour grid would grow the feed for nothing /units draws.
+        # costly cards and the 168-hour grid would grow the feed for nothing /units draws. Bug (#2045): the feed dropped
+        # the step times and the per-model totals, so /units had no time in each step and no by model.
         win = {'runningHours': 2, 'costly': [{'card': 'c1'}], 'stepSec': {'build': {'p50': 1}}, 'cardUsdLimit': 5,
                'totals': {'cycleSec': {'p50': 60}, 'perLanded': {'byModel': [1]}}, 'buckets': [{'runningHours': 0}],
-               'prev': {'cardsPerHour': 1, 'totals': {'blockRate': 0.1, 'perLanded': {'byModel': [2]}}}}
-        cut = {'runningHours': 2, 'cardUsdLimit': 5, 'totals': {'cycleSec': {'p50': 60}}, 'buckets': [{'runningHours': 0}],
-               'prev': {'cardsPerHour': 1, 'totals': {'blockRate': 0.1}}}
+               'prev': {'cardsPerHour': 1, 'costly': [], 'totals': {'blockRate': 0.1, 'perLanded': {'byModel': [2]}}}}
+        cut = {'runningHours': 2, 'stepSec': {'build': {'p50': 1}}, 'cardUsdLimit': 5, 'totals': {'cycleSec': {'p50': 60}, 'perLanded': {'byModel': [1]}},
+               'buckets': [{'runningHours': 0}], 'prev': {'cardsPerHour': 1, 'totals': {'blockRate': 0.1, 'perLanded': {'byModel': [2]}}}}
         metrics = {'today': {'cards': 1}, 'week': {'cards': 9}, 'slots': [1], 'projection': {'queueEmptyHours': 3},
                    'rates': {'h24': win, 'd7': dict(win, hours=168), 'heat': [{'day': 'd', 'hour': 0}]}}
         got = ds.units_snap(dict(DRAWN, metrics=metrics))['metrics']

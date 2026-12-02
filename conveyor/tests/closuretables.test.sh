@@ -99,6 +99,30 @@ t_closureloads() {
   closurefails 'closure: conveyor/report.sh: no computed load reads the declaration of OLD' "a declaration no load reads"
 }
 
+# Bug (issue 1756): the engine runs its Python modules by name (PYTHONPATH="$HERE" python3 -S -m pylib.state), which
+# names no path, so the set shipped without pylib/ and every stdb() call failed in the install. Each module a file of
+# the set runs that way is in the set with the package's __init__.py; a standard library module (py_compile) adds
+# nothing and fails nothing; a missing module or __init__.py fails, naming the file that runs it.
+t_closuremodules() {
+  local c o f
+  relset
+  for f in __init__ state cardruns fastfit nofollow watch; do
+    [ -f "$c/conveyor/pylib/$f.py" ] || fail "the release set misses conveyor/pylib/$f.py"
+  done
+  echo 'PYTHONPATH="$(dirname "$0")" python3 -S -m pylib.extra; PYTHONPATH="$(dirname "$0")" python3 -m py_compile x.py' >> "$c/conveyor/report.sh" \
+    && echo 'pass' > "$c/conveyor/pylib/extra.py" && git -C "$c" add -A || fail "cannot add the module run"
+  bash "$c/conveyor/tools/closure.sh" "$c" > "$o" || fail "closure.sh failed with the module in place: $(cat "$o")"
+  grep -qxF conveyor/pylib/extra.py "$o" || fail "the set misses conveyor/pylib/extra.py, which report.sh runs by name"
+  git -C "$c" rm -q --cached conveyor/pylib/extra.py || fail "cannot untrack the module"
+  closurefails 'closure: conveyor/report.sh: python3 -m pylib.extra runs conveyor/pylib/extra.py, but it is missing or untracked' \
+    "a module run by name is untracked"
+  git -C "$c" add -A && git -C "$c" rm -qf conveyor/pylib/__init__.py || fail "cannot remove the package's __init__.py"
+  # Each engine file that runs a module names it; the walk's order picks which one fails first.
+  ! bash "$c/conveyor/tools/closure.sh" "$c" > /dev/null 2> "$o" || fail "closure.sh passed with no conveyor/pylib/__init__.py"
+  grep -qxE 'closure: conveyor/[a-z/]+\.sh: python3 -m pylib\.[a-z]+ runs conveyor/pylib/__init__\.py, but it is missing or untracked' "$o" \
+    || fail "closure.sh did not name a file that runs a pylib module and the missing __init__.py: $(cat "$o")"
+}
+
 # Bug (issue 777): the walk did not read hooks/hooks.json's commands and modules or .claude-plugin/plugin.json's file
 # fields, so a hook, a pane module or the types file Claude Code loads from the install could be missing from it. Each
 # is in the set, a missing one fails naming the file that names it, and a hook only the host project runs (its

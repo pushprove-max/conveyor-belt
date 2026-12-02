@@ -564,8 +564,8 @@ t_snapkeptretried() {
 # writer that dates it again and builds nothing (the python3 shim counts the builds). With a card running (loop.json's
 # cards), its times move with the clock: the same reader's writer builds.
 # loop.json as <json>, and it and the pack's folder (an input by its own time, snapinputs) dated in 2000 as the rest
-# (snapkept_quiet): the kept snapshot 40 s old, due on the clock alone. Sets the caller's <at>, the second it was aged.
-snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_quiet 40 && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
+# (snapkept_quiet): the kept snapshot <s> (40) s old, due on the clock alone. Sets the caller's <at>, the second it was aged.
+snapkeptidleold() { at=$EPOCHSECONDS; jq -cn "$1" > "$ST/loop.json" && snapkept_quiet "${2:-40}" && touch -t 200001010000 "$ST/loop.json" "$R/.conveyor" || fail "the fixture's times could not be set"; }
 # A reader, and once the writer it started ended (a build it began has ended too), whether a reader prints a kept
 # snapshot dated at or after <at>: the writer dated it again or built it anew. Bug: this wait asked for an age under
 # 10 s, and the age counts from when a build began. A build that took over 10 s (under a release run's load) was too
@@ -583,4 +583,12 @@ t_snapkeptidle() {
   jq -e '.belt' "$ST/snapshot.json" > /dev/null || fail "the kept snapshot was not left in place"
   snapkeptidleold '{state: "running", cards: ["c2"]}'
   snapkeptidlewait && [ -s "$log" ] || fail "with a card running, the reader's writer did not build the 40 s old snapshot again"
+}
+# Bug: an idle belt's snapshot built at 03:59 was kept and dated again after 04:00, and the Board's Test-speed survey
+# still gave that day as the next due date. A kept snapshot dated in an earlier hour (3700 s old) is built again.
+t_snapkepthour() {
+  local log=$T/$CASE/builds at
+  snapkept_setup; snapkept_py "echo build >> '$log'"
+  snapkeptidleold '{state: "paused", cards: []}' 3700
+  snapkeptidlewait && [ -s "$log" ] || fail "an idle belt's snapshot dated in an earlier hour was kept, not built again"
 }

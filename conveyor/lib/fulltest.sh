@@ -543,27 +543,6 @@ $2" >/dev/null 2>&1; then jq -cn --argjson n "$n" '{issue: $n, reused: true}'
     || { jq -cn --arg r "${out:0:300}" '{issue: null, reused: false, why: ("its issue could not be filed: " + $r)}'; return; }
   jq -cn --argjson n "$n" '{issue: $n, reused: false}'
 }
-# The notes card (#1365), called by release-prep (commands/release-prep.sh, whose relrec() and RELMODE it uses) when
-# main's head has no docs/releases/<version>.md and the notes draft <file> is written. A draft the style check still
-# refuses after its rewrite (relfix(), whose words <what the run found> holds name the check's lines) stops the run,
-# for the owner to edit: no card puts notes on main that release would refuse. Else it starts one card with no GitHub
-# issue (tcadd(), lib/testaction.sh, as a release fix card is; not held: the owner's press that started the run is the
-# yes) adding the draft as it is (a line changed only where a test fails, meaning kept), the record waiting on it.
-# Exit 1 either way: the run goes no further now.
-relnotescard() { # <version> <file> <then> <what the run found>
-  local v=$1 id fence='~~~' body
-  "$HERE/tools/notes-check.sh" "$2" > /dev/null 2>&1 \
-    || { echo "conveyor: release-prep: $4, so the suite is not run and no status is posted: read the draft, edit it to the style, commit it as docs/releases/$v.md on $BRANCH, push it, and run release-prep $v again" >&2; return 1; }
-  while grep -q "^[[:space:]]*$fence" "$2"; do fence+='~'; done # a fence no line of the draft closes
-  body="Add the release notes of $v to $BRANCH: create docs/releases/$v.md holding the text between the two $fence lines below: the draft as it is; change a line only where a test fails on it, keep its meaning, and never stop for the owner over wording. Change no other file. release-prep wrote this draft, which passes the release notes style check, when $BRANCH had no notes; once this card lands, release-prep $v starts again by itself and runs the whole suite.
-
-$fence
-$(cat "$2")
-$fence"
-  id=$( . "$HERE/lib/testaction.sh" && tcadd "" "Release notes $v: add docs/releases/$v.md" "$body" "" "Release notes") \
-    || { echo "conveyor: release-prep: $4, and the notes card could not be started: commit the draft as docs/releases/$v.md on $BRANCH, push it, and run release-prep $v again" >&2; return 1; }
-  relnoteswait "$v" "$id" "$3" "notes card $id started: $4, so the card adds the draft as it is"
-}
 # The names of <commit>'s README.md sections ("## " headings), one a line: the only headings a notes draft may have. A
 # heading is no line the trace (reltrace(), commands/release-prep.sh) checks, so a heading of the model's own could carry
 # a claim no source makes into the notes.
@@ -577,40 +556,6 @@ relheadsrefuse() { # <commit> <file> <version>
   h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
     | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
   [ -z "$h" ] || { echo "the draft has headings that name no section of the README: $(paste -sd ';' - <<<"$h")"; return 1; }
-}
-# relnoteskept <version> <card or empty> <then> <commit>: exit 0 when the notes card <card> the last run of <version>
-# waited on is still under way (lib/testaction.sh's cards: it is not closed or blocked, and none of it has landed in
-# <commit>, the remote's head: one landed and not pushed yet still adds the notes; a landed line naming no commit counts
-# as in it): the
-# run waits on it again (relnoteswait()) and writes no new draft, as the card holds the draft it adds: a second card
-# would add the same file, and a new draft would not be the text the card adds. Else exit 1, nothing done. With the
-# notes of the last run of <version>, when it waited on the card (relnoteswait()), the run goes on as it was to: a
-# release-prep alone pressed meanwhile (the Board's Draft notes) keeps a release after it, and the mode and machine
-# the run was given, unless this run is given its own.
-relnoteskept() { # <version> <card or empty> <then> <commit> [<the waiting run's notes>]
-  local t=$3 n=${5:-null}
-  [ -n "$2" ] && ( . "$HERE/lib/testaction.sh" || exit 1
-    e=$(jq -ce --arg c "$2" 'first(.cards[]? | select(.id == $c)) | {ids: ([.id, .card, (.was // [])[]] | map(select(. != null))), now: (.card // .id)}' "$TACARDS" 2>/dev/null) \
-      && cs=$(stdb ask lines cards 2>/dev/null) \
-      && jq -se --argjson e "$e" 'any(.[]; .card == $e.now and (.step | IN("closed", "blocked"))) | not' <<<"$cs" > /dev/null || exit 1
-    while IFS= read -r s; do [ -n "$s" ] && ! git merge-base --is-ancestor "$s" "$4" 2>/dev/null || exit 1
-    done < <(jq -r --argjson e "$e" 'select(.step == "landed" and (.card | IN($e.ids[]))) | .sha // ""' <<<"$cs") ) || return 1
-  [ "$(jq -r '.then? // empty' <<<"$n" 2>/dev/null)" != release ] || t=release
-  RELMODE=${RELMODE:-$(jq -r '.mode? // empty' <<<"$n" 2>/dev/null)} CONVEYOR_RELEASE_MACHINE=${CONVEYOR_RELEASE_MACHINE:-$(jq -r '.machine? // empty' <<<"$n" 2>/dev/null)} \
-    relnoteswait "$1" "$2" "$t" "notes card $2 is still under way: ${4:0:12} ($REMOTE/$BRANCH) has no docs/releases/$1.md yet, and no new draft is written, as the card adds the draft it holds"
-  return 0
-}
-# relnoteswait <version> <card> <then> <what the run found>: the run's record waits on the notes card <card>: state
-# waiting, notes {card, then: <then> (release when release-run without prep started the run, else prep), mode: the
-# --serial or --parallel given, else null, machine: "local" for --machine local, else null}. relfixes() starts the run
-# again so once the card has landed, its commit is in the head release-prep tests and no card is open. Exit 1: the run
-# goes no further now.
-relnoteswait() { # <version> <card> <then> <what the run found>
-  relrec --arg c "$2" --arg t "$3" --arg m "$RELMODE" --arg k "${CONVEYOR_RELEASE_MACHINE:-}" \
-    '.state = "waiting" | .notes = {card: $c, then: $t, mode: (if $m == "" then null else $m end), machine: (if $k == "local" then $k else null end)}' \
-    || { echo "conveyor: release-prep: $4; the run's record could not say it waits on notes card $2: release-prep $1 does not start again by itself when it lands" >&2; return 1; }
-  echo "conveyor: release-prep: $4; release-prep $1 starts again by itself once the card lands, and runs the suite" >&2
-  return 1
 }
 # `release-run stop` (commands/release-prep.sh). The run under way ended: its record's pid and every process of the run (relreap()). Only a pid that runs
 # conveyor.sh is taken, so a record left by a run that died names no other process. A process of the run relreap cannot
@@ -658,11 +603,11 @@ releasestop() { # [<version> | <since>]
   [ -z "$b" ] || [ $hs != 2 ] || { echo "conveyor: release-run stop: the release run of $v is stopped, but not its suite's run on $b: a release run started next took $CARDS/release/lock and may run its own suite there; the suite's run of $v there goes on until it ends, or until a release run's checkout on $b stops it" >&2; return 1; }
   echo "conveyor: release-run: the release run of $v is stopped"
 }
-# A release-prep of another version that waits on its notes card (relnoteswait()) is the one record relfixes() starts
-# that run again from: a run of <version> would replace it (relstart(), commands/release-prep.sh), so it is refused (1)
-# until that run starts again (also once relfixes() has marked it restarted and let the lock go, before its release-run
-# has written its own record), or `release-run stop` ends the wait (relstopwaiting()). A closed card holds it too: the
-# record's fixes entry says closed only as of relfixes()'s last pass, and a card retried since may still land.
+# A release-prep of another version that waits on its notes card (state waiting, notes.card: a record an older engine
+# left, as release-prep starts no notes card now) is refused (1): a run of <version> would replace that record
+# (relstart(), commands/release-prep.sh) with the wait never ended, so `release-run stop` ends the wait first
+# (relstopwaiting()). One an older relfixes() marked restarted and let go is refused until that run has written its own
+# record. A closed card holds it too: the record's fixes entry says closed only as of the last pass that read it.
 relother() { # <command name> <version>
   local o
   o=$(jq -r --arg v "$2" 'select(.step == "release-prep" and .state == "waiting" and (.ended | type) == "string" and (.notes.card | type) == "string"
@@ -671,9 +616,9 @@ relother() { # <command name> <version>
       else "release-prep \(.version) starts again, as its notes card \(.notes.card) has landed, and a run of \($v) would take its place; nothing run: run it again once that run has started" end' "$RELRUN" 2>/dev/null)
   [ -z "$o" ] || { echo "conveyor: $1: $o" >&2; return 1; }
 }
-# A release-prep that waits on its notes card (state waiting: relnoteswait()) has no process to end: `release-run stop`
-# (releasestop(), above) marks its record stopped, so relfixes() does not start the run again when the
-# card lands. The card is not closed (`conveyor.sh shut` closes it) and may still land. Only a record that waits, was not
+# A release-prep that waits on its notes card (state waiting, notes.card: a record an older engine left, relother()) has
+# no process to end: `release-run stop` (releasestop(), above) marks its record stopped, and the other versions can run.
+# The card is not closed (`conveyor.sh shut` closes it) and may still land. Only a record that waits, was not
 # started again and is still the one read, and only holding the release lock (as relfixes() does). 2: no run is under
 # way and none waits; 1: the lock is held 10 s on, or the record changed before the lock was taken (relfixes() started
 # the run again, or another run began), or the run that waits is not of <version>, when one is given: nothing stopped.
@@ -717,15 +662,13 @@ relstopwaiting() { # [<version> | <since>]
 # card records with it, before the release lock is taken; the record is written only while this holds that lock, and
 # only when the record is still that red run's. The lock is then let go, and `release-run prep` takes it as from the
 # Board. The loop (`serve`) calls it once every IDLE seconds, a job beside the cards.
-# A release-prep that waits on its notes card (state waiting, notes.card: relnotescard(), commands/release-prep.sh) is
-# held and started again the same way, with that card, and no issue, as its one fix: the run as it was started,
-# `release-run [prep] <version> [--serial | --parallel] [--machine local]` from its notes (no mode: the control
-# record's suiteMode then), its record's by "notes landed". Each write sets fixesRead (epoch seconds). `relfixes
+# A release-prep that waits on its notes card (state waiting: a record an older engine left, relother()) is not read:
+# release-prep runs the suite with no wait on its notes, so nothing starts that run again. Each write sets fixesRead (epoch seconds). `relfixes
 # record` (the release limit, rellimit(), lib/pick.sh) only writes fixes, fixesOwn and fixesRead: it waits up to 10 s for the
 # lock, fails when that runs out, and never starts the run. A fix's landing is read from the card records and from the
 # ended list (endedrecs(), lib/records.sh) both: one whose lines went to the archive is landed, not open or closed.
-# The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state; [] for a run
-# that waits on its notes card), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
+# The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $n a notes card
+# (rellimit()'s, of a run that waits on one; "" here), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
 # fixesOwn (relfixown(), below): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
 # A red run whose wait the owner stopped (waitStopped: relstopwaiting()) is not read, and never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
@@ -752,13 +695,13 @@ relfixown() {
   printf '%s\n' "$out"
 }
 relfixes() { # [record]
-  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy lk go='' sha hd nc m a rec=${1:-}
-  r=$(jq -ce 'select(.kind == "release" and ((.step | IN("release-prep", "release")) and .state == "failed" or (.step == "release-prep" and .state == "waiting" and (.notes.card | type) == "string"))
+  local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy lk go='' sha hd rec=${1:-}
+  r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
-  v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") && nc=$(jq -r '.notes.card // ""' <<<"$r") || return 1
-  { [ -n "$nc" ] || { is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")"); }; } \
+  v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
+  is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")") \
     && is=$(relfixtexts "$is") && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
-    && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "$nc" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
+    && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
       "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is") \
     && names && ct=$(ctl) && own=$(relfixown "$fx" "$ct") \
     && busy=$(printf '%s' "$cs" | jq -s 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
@@ -779,19 +722,11 @@ relfixes() { # [record]
   exec {lk}>&-
   [ -z "$rec" ] || return 0
   [ -n "$(jq -r '.restarted // empty' <<<"${go:-null}")" ] || return 0
-  if [ -n "$nc" ]; then
-    a=(prep "$v"); [ "$(jq -r '.notes.then' <<<"$r")" != release ] || a=("$v")
-    m=$(jq -r '.notes.mode // ""' <<<"$r"); [[ ! $m =~ ^(serial|parallel)$ ]] || a+=("--$m")
-    [ "$(jq -r '.notes.machine // ""' <<<"$r")" != local ] || a+=(--machine local)
-    echo "conveyor: the notes card $nc of release $v has landed: release-prep $v starts again$([ "${a[0]}" = prep ] || echo ', then release')" >&2
-    CONVEYOR_RELEASE_BY='notes landed' bash "$HERE/conveyor.sh" release-run "${a[@]}" < /dev/null
-  else
-    echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again" >&2
-    CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run prep "$v" < /dev/null
-  fi && return
+  echo "conveyor: each fix card of release $v's failed suite has landed ($(jq -r 'map(if .issue == null then .card else "#\(.issue)" end) | join(", ")' <<<"$fx")): release-prep $v starts again" >&2
+  CONVEYOR_RELEASE_BY='fixes landed' bash "$HERE/conveyor.sh" release-run prep "$v" < /dev/null && return
   # The release-run was refused and started nothing (the lock was held a moment, as by a `release-run stop`): the mark
   # is taken off the record it left as it was, so the next pass starts the run again and a stop can end its wait;
-  # marked, the run would never start, and a waiting one would hold every other version (relother()).
+  # marked, the run would never start.
   { exec {lk}>>"$CARDS/release/lock"; } 2>/dev/null && flock -w 10 "$lk" \
     && go=$(jq -c --arg s "$s" --arg t "$(jq -r .restarted <<<"$go")" 'if .since == $s and .restarted == $t then .restarted = null else . end' "$f" 2>/dev/null) \
     && printf '%s\n' "$go" > "$f.new" && mv -f "$f.new" "$f"

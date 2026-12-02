@@ -30,7 +30,7 @@
 KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
 # The Foreman's notes on blocked cards (snapprint); NOTELEASE is the same as commands/foreman-note.sh's.
 NOTES=$ST/foreman-notes NOTELEASE=300
-SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest testaction testfiles testrules lane run machine install setup'
+SNAPLIBS='slots prompts control preset views snapshot issues pick testrun push flaky fulltest relskip testaction testdebug suiteplan testfiles testrules survey lane run machine install setup'
 case ${2-} in
   '') fresh='' ;;
   --fresh) fresh=1 ;;
@@ -58,9 +58,12 @@ snapghsum() { cat "${GITHUB:-$SNAPGH}"/* 2>/dev/null | sed 's/,"readAt":"[0-9T:Z
 # belt was built again every 30 s, up to 10 s of a core each on a long history (148 CPU s in 10 minutes, 2026-11-27).
 # Not when a --fresh call waits (its asked marker): it gets a build. Not when the plugin-bugs.md the build read
 # (KEPT.notes) changed after it: snapprint then leaves its notes out, and a newer KEPT would put them back.
+# Not when KEPT is dated in an earlier local hour (each keep dates it now): the test-speed survey's next date
+# (surveystate(), lib/survey.sh) moves at the end of its hour, with no input changed.
 snapsame() {
-  local pf
-  p_newer "$KEPT.gh" "$SNAPIDLE" && [ "$(snapghsum)" = "$(cat "$KEPT.gh" 2>/dev/null)" ] && ! compgen -G "$KEPT.*.asked" > /dev/null \
+  local pf k
+  read -r k _ < <(p_mtimes "$KEPT") && [ "$(printf '%(%Y%m%d%H)T' "$k")" = "$(printf '%(%Y%m%d%H)T' -1)" ] \
+    && p_newer "$KEPT.gh" "$SNAPIDLE" && [ "$(snapghsum)" = "$(cat "$KEPT.gh" 2>/dev/null)" ] && ! compgen -G "$KEPT.*.asked" > /dev/null \
     && { ! { read -r pf < "$KEPT.notes"; } 2>/dev/null || [ -z "$pf" ] || [ ! "$pf" -nt "$KEPT" ]; } \
     && { [ ! -e "$ST/loop.json" ] || [ "$(jq -r '(.cards // []) | length' "$ST/loop.json" 2>/dev/null)" = 0 ]; }
 }
@@ -210,6 +213,11 @@ snapheld() {
 PUSHFIXNOW=' | (.health | objects | select(.pushError | objects | .kind == "check" and (.fix | type) == "object")) |= (.loop as $lp | .pushError as $e
     | ([$z[] | select(.mainRed == $e.sha and (.card | type) == "string")] | last) as $p
     | if $p != null and ($e.fix.card == null or $e.fix.card == $p.card) then .pushError.fix = ($p | {card, issue, state: .step, name} + {needsYou: ($lp != true)}) else . end)'
+# snapprint()'s filter of a kept snapshot when recordsNow names cards with a line since (lines): a card that waited on
+# its decision (needsYou.asks) leaves them once any line follows that decision (the answer, the shut, a block or a next
+# decision came), so it leaves the Board's Needs you at once, not at the next build; a next question shows from the
+# next build, never as the kept one, whose buttons the engine would refuse (decideanswer() --asked, lib/decision.sh).
+ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(select(.card | IN($r.lines[]) | not))'
 snapprint() {
   local k s m now newer=false ctl=false at rn='' r='' off=''
   [ "$KEPTREAD" -nt "$KEPT" ] && off=$KEPTREAD
@@ -291,7 +299,7 @@ snapprint() {
       | if $held != null and (.needsYou | type) == "object" and (.needsYou.blocked | type) == "array"
         then [.needsYou.blocked[].card] as $kb | .needsYou.blocked += [$r.blocked[] | select(.foreman != null and (.card | IN($kb[]) | not)) | . + bykept + {fromRecords: true}]
         else . end'
-  [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
+  [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [.queue | objects | (.next, .order, .holding, .waiting) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
       | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs'"$PUSHFIXNOW"'
@@ -335,7 +343,8 @@ snapprint() {
 # holding or waiting lists its issue as a follow-up, so the Board's follow-up counts keep a card that moves from
 # Queue to the belt); mainRed and entry: the
 # main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; lines, each card with a line
-# since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck()). Nothing is
+# since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck(); one of the kept
+# needsYou.asks no longer waits on the question kept: ASKSNOW leaves it out). Nothing is
 # printed when the pack names no owner. A line since is one stamped at <snapshotAt> or later, or a card's line past
 # that card's count in <counts> (KEPTREAD, snapkeep): a line stamped before the build began that waited for the
 # records' lock is appended after the build copied them. A line the snapshot may hold (of the second the build began,

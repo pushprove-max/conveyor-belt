@@ -229,7 +229,7 @@ unionfit() { # <worktree> <files that conflict, one a line> <test files, one a l
 # The fast resolver (the owner, 2026-11-18, #381): a three-way merge of the card's change (<worktree>.patch) onto main
 # that left conflicts is first given to one judge call (judgecall(), lib/review.sh: the judge seat, no tools), with the
 # judge on in the control record: only the conflicts (diff3 style, the base between the two sides) and a few lines
-# around each go to it, numbered by lib/fastfit.py, and it answers with the merged text of each. That text is written in
+# around each go to it, numbered by pylib/fastfit.py, and it answers with the merged text of each. That text is written in
 # their place. It fits when no conflict marker is left, the lines changed are only inside the conflicts (inconflicts())
 # and a change is left. Else, or when the call fails, the worktree is put back on <onto> and the session fits the card,
 # as before. The merged files' parse check and the card's tests run before it lands; it is not reviewed again.
@@ -242,10 +242,10 @@ fastfit() { # <worktree> <files that conflict, one a line> <onto: main's commit>
   git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1
   while IFS= read -r f; do mkdir -p "$d/t/$(dirname "$f")" && cp -- "$1/$f" "$d/t/$f" || break; done <<<"$2"
   if [ -z "$f" ] || [ -f "$d/t/$f" ]; then
-    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(python3 "$HERE/lib/fastfit.py" prompt "$d/t" "$d/files" 2>/dev/null) \
+    git -C "$1" reset -q --hard "$3" 2>/dev/null && q=$(PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.fastfit prompt "$d/t" "$d/files" 2>/dev/null) \
       && CALLSTEP=fix CALLACT='the fast resolver merges the conflicts' judgecall "$1" "$FASTFIT_ASK" "$q" >/dev/null 2>&1 \
       && { git -C "$1" -c merge.conflictStyle=diff3 apply --3way --index "$1.patch" >/dev/null 2>&1; :; } \
-      && python3 "$HERE/lib/fastfit.py" apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
+      && PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.fastfit apply "$1" "$d/t" "$d/files" "$1.judge" 2>/dev/null \
       && git -C "$1" add -A 2>/dev/null \
       && ! git -C "$1" diff --cached -U0 | grep -qE '^\+(<{7}|\|{7}|={7}|>{7})( |$)' \
       && inconflicts "$1" "$4" "$2" && ! git -C "$1" diff --cached --quiet && rc=0
@@ -468,7 +468,7 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         || { bl=false bf=false bp=0; }
       [ "$bl" != true ] || { rm -f "$3.idle"; return 3; }
       # That run was the batch card's: its wait and run are not known here (testrec()).
-      [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_WAIT=''; stepwait none; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
+      [ "$bf" != true ] || { trc=$bt; sec=$bs; TEST_OWNSKIP=''; TEST_WAIT=''; stepwait none; TEST_RUN=''; TEST_FREE=''; rm -f "$3.batch" "$3.idle"; locked waitlap "$1" "$3" || :; capowed "$1" "$2" "$3" "$5"; return 4; }
       if kill -0 "$bp" 2>/dev/null; then [ -n "$w" ] || { : > "$3.idle"; sleep "$LIVE"; continue; }; else rm -f "$3.batch"; fi
     fi
     # Told to wait, it is stacked on that card instead when it can be (stackto()): fitted below onto the stack's base
@@ -514,8 +514,9 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
       # (mainred.sh redhere()): main may have moved past that commit while the card waited, and the run would fail there on
       # the old failure, before the fit onto main below. As in its test step (cardland.sh mainredhold()), it waits on.
       # Nor with the rule Skip the Test step on (testskip(), lib/testrun.sh): the card runs no test, so it waits on as
-      # with batches off, and its gates and checks run at its turn.
-      if [ -z "$parsecheck" ] && [ -e "$3.ready" ] && [ "$rt" = false ] && ! testskip "$1" && packget landBatch b && [ "$b" -gt 1 ] \
+      # with batches off, and its gates and checks run at its turn. So too while the owner's skip-tests land holds for
+      # its change (ownland(), lib/skiptests.sh).
+      if [ -z "$parsecheck" ] && [ -e "$3.ready" ] && [ "$rt" = false ] && ! testskip "$1" && ! ownland "$3" && packget landBatch b && [ "$b" -gt 1 ] \
         && ! redhere "$1" >/dev/null && ! redhere "$1" "$3" >/dev/null; then
         # Its wait so far may have lent its slot under the cap to a held card (capowed(), lib/cardland.sh). The seconds
         # of that wait for room, and of the checks and tests below, are not noted as its wait on cards: a new lap starts.
@@ -527,15 +528,21 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
         # lib/contract.sh) after it, the same way: a batch lands a card with no turn at its landing gate. Then its push
         # checks (pushgatewait(), lib/contract.sh), the same way.
         { lintwait "$1" "$2" "$3" && contractwait "$1" "$3" && pushgatewait "$1" "$3"; } || { began "$1" "$2" "$5"; : > "$3.idle"; sleep "$LIVE"; continue; }
-        sec=$SECONDS; stepwait start; trc=''
+        sec=$SECONDS; stepwait start; trc=''; TEST_OWNSKIP=''
         if ! out=$(checks "$3"); then
           trc=1; [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$(jq -r .base "$3.stack" 2>/dev/null)" ] || { block "$1" "$2" "$3" "a product check failed; nothing landed."$'\n'"$out"; return 1; }
         else began "$1" "$2" test; tests "$3"; trc=$?; fi
         sec=$((SECONDS - sec)); stepwait end; locked waitlap "$1" "$3" "$wn" new || :
+        # The owner's skip-tests ended the run (lib/skiptests.sh). land: its test line is skipped by the owner, and it
+        # waits on with no test, as for this change at its turn (ownlandkeep()). fix: it goes to its fix (4) with the
+        # failures so far, on a stack's base too; cardlanding() keeps TEST_OWNSKIP for cardfailed().
+        if [ "$TEST_OWNSKIP" = land ]; then
+          ownlandkeep "$3"; TEST_OWNSKIP=''; trc=''; record "$1" "$2" test skipped "$(skiprec "$TESTSKIPOWNER" "$sec")"; began "$1" "$2" "$5"; continue
+        fi
         # Its run did not run or was stopped (tests(): <worktree>.stop): blocked
         # with that reason, as at its turn (card()).
         [ "$trc" = 0 ] || [ ! -s "$3.stop" ] || { block "$1" "$2" "$3" "test: $(<"$3.stop")"; return 1; }
-        if [ "$trc" != 0 ] && [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$(jq -r .base "$3.stack" 2>/dev/null)" ]; then
+        if [ "$trc" != 0 ] && [ "$TEST_OWNSKIP" != fix ] && [ "$(git -C "$3" rev-parse HEAD 2>/dev/null)" = "$(jq -r .base "$3.stack" 2>/dev/null)" ]; then
           echo "conveyor: card $1: its checks or tests failed on main with the change of card $(jq -r .on "$3.stack"), which has not passed its own yet: it waits on, and runs them again after that card"
           readyput "$3" '. + {stackred: true}' || rm -f "$3.ready"
           trc=''; began "$1" "$2" "$5"; continue
@@ -1027,6 +1034,15 @@ batch() { # <card> <worktree> <the batch's cards, in order, the card among them>
         # The passes the list keeps are counted here: a file it keeps whole is not run, so no log counts its cases.
         if [ -n "$keep" ] && batchlist "$wt" "$keep"; then bt=$(jq -c '{kept}' <<<"$keep" 2>/dev/null) || bt=''; fi
         tests "$wt"; rc=$?
+        # The owner's skip-tests ended the run (lib/skiptests.sh): the batch ends here, with no split and no run again.
+        # Each other card of it is out of it (unbatch(): it waits on at its claim), and the card goes on alone with
+        # this run's end and output (cardtest() reads TEST_OWNSKIP).
+        if [ -n "$TEST_OWNSKIP" ]; then
+          unbatch "${good[@]}" "${in[@]}"; for t in "${todo[@]}"; do read -ra k <<<"${t#* * }"; unbatch "${k[@]}"; done; mates=(); apart=''; TEST_BATCH=''
+          rm -rf "$wt.batchtest" "$wt.batchtestlog" "$wt.batchfirst" "$wt.batchuncovered" "$wt.batchnoresult" "$wt.batchtestlist"
+          git -C "$wt" reset -q --hard && git -C "$wt" apply --index "$wt.bpatch" && { rm -f "$wt.lent"; return "$rc"; }
+          TEST_OWNSKIP=''; norun "$wt" "the card's change could not be put back in its worktree after its batch's tests"; return 1
+        fi
         [ $rc != 0 ] || [ ! -s "$wt.passed" ] || batchpass "$c" "$wt" "$(jq -c .units "$wt.passed")" "$(jq .cases "$wt.passed")" "${k[@]}"
       fi
       rm -f "$wt.passed"; t=$((SECONDS - t))

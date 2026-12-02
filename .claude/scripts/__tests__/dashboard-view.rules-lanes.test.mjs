@@ -49,8 +49,12 @@ function drop(w, el, data) {
 }
 
 // Bug this guards: with one card at once the tab offered lanes that cannot apply: the one lane runs every kind.
+// Bug this guards too: the row's heading and its Cards at once note were not the approved texts.
 test('Rules lanes: at 1 card at once, the one open lane and its line, and no kinds to pick', () => {
   const w = shownWith(1, [['test']]);
+  assert.equal(row(w).querySelector('.rules-key .rules-what').textContent, 'What each card on the belt may run', 'the heading at 1 card at once');
+  // The note's own chip, checked whole: a match on the start of the controls' text also took `Cards at once set to 10`.
+  assert.deepEqual(Array.from(row(w).querySelectorAll('.rules-ctl .chip'), (c) => c.textContent), ['Cards at once set to 1'], 'the note at 1 card at once');
   assert.equal(row(w).closest('[data-set]').dataset.set, 'capacity', 'the row is in the Capacity set');
   assert.match(row(w).textContent, /Card 1.*Any kind: the only lane.*With one card at once there is one lane, and it runs every kind\. The tray and the lanes show from 2 cards at once\./, 'the line of the mockup');
   assert.equal(row(w).querySelector('[data-act^="lanes-kind-"]'), null, 'no tray of kinds');
@@ -60,7 +64,10 @@ test('Rules lanes: at 1 card at once, the one open lane and its line, and no kin
 // on each), gave the lane nothing, or gave it the kind first; Escape kept the kind picked.
 test('Rules lanes: the lanes in order with their numbers, and a kind picked then a lane goes last on it', async () => {
   const w = shownWith(3, [[], ['test', 'red']]);
-  assert.deepEqual(shown(w), [[], ['1 Test fixes', '2 Main-red fixes'], []], 'each lane its kinds in order, numbered from 1');
+  // Bug this guards too: the heading was not the approved text, or the 1 card at once note showed at 3.
+  assert.equal(row(w).querySelector('.rules-key .rules-what').textContent, 'What each card on the belt may run', 'the heading at 3 cards at once');
+  assert.doesNotMatch(row(w).textContent, /Cards at once set to 1/, 'no 1 card at once note at 3');
+  assert.deepEqual(shown(w),[[], ['1 Test fixes', '2 Main-red fixes'], []], 'each lane its kinds in order, numbered from 1');
   assert.match(lane(w, 1).textContent, /Card 1open.*Any kind/);
   assert.equal(row(w).querySelectorAll('[data-act^="lanes-kind-"]').length, 7, 'a token a kind in the tray');
   act(row(w), 'lanes-kind-release').click();
