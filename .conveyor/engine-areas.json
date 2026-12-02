@@ -2803,3 +2803,4 @@
 {"area": "helper-perf", "file": "conveyor/tests/helpers/perf.sh"}
 {"area": "helper-perf", "test": "perf.test.sh"}
 {"area": "helper-perf", "test": "perfstreams.test.sh"}
+{"area": "helper-perf", "test": "transcript.test.sh"}

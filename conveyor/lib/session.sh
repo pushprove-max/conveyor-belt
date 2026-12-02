@@ -399,7 +399,7 @@ TRYFOLD=$(<"$CODE/jq/tryfold.jq") # the jq defs the two folds of a step's tries 
 # (BOTHTRIES): when a refused try's usage is unknown or only part of it, or it ran on another model, unread says so,
 # so the step is priced as an estimate, never as exact; the usage counted is kept (one try's alone when the other's is unknown, with its split; a try's on another model in alsoUsed, with its split: TRYFOLD). An OpenCode cost (usage.cost) is the sum when both report one, else left out. A resumed try (session1()) leaves it resumed; a fix try that resumed the last session, or lost that resume, leaves it resumedFix or resumeLost, as the try after it starts fresh.
 APIFOLD="$TRYFOLD"'
-  .sec += $p.sec | keepfirst($p) | addmisses($p) | (if .tokens != null or $p.tokens != null then .tokens = add2(.tokens; $p.tokens) else . end) | (if $p.resumed then .resumed = $p.resumed else . end) | (if $p.resumedFix then .resumedFix = true else . end) | (if $p.resumeLost then .resumeLost = true else . end) | .alsoUsed = ((.alsoUsed // []) + ($p.alsoUsed // []))
+  addapi($p) | .sec += $p.sec | keepfirst($p) | addmisses($p) | (if .tokens != null or $p.tokens != null then .tokens = add2(.tokens; $p.tokens) else . end) | (if $p.resumed then .resumed = $p.resumed else . end) | (if $p.resumedFix then .resumedFix = true else . end) | (if $p.resumeLost then .resumeLost = true else . end) | .alsoUsed = ((.alsoUsed // []) + ($p.alsoUsed // []))
   | if $p.model != null and $p.model != .model then .unread //= otherwhy($p; "a try the model API refused") | if ($p.usage | type) == "object" then .alsoUsed += [also($p)] else . end
     elif (.usage | type) == "object" and ($p.usage | type) == "object" then fold($p)
       | if $p.unread then .unread //= $p.unread else . end
