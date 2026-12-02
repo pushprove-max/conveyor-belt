@@ -263,7 +263,9 @@ the note under **Pause all projects** say what the button does, at each width.
 - **Rules**: **All projects** first, in the **Projects** view ([All projects](#all-projects)), then the panels **Presets**,
   **Rules**, **Projects and Foremen** (closed to its heading until you open it) and
   **Model prices**, one at a time: a bar at the top picks the view ([Rules](#rules)). Presets is described in [Rules presets](#rules-presets). Projects and Foremen shows each
-  project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. It has no list of cards
+  project's state line, with **Open its Board** and **Open its rules**, and then the Foremen. A Foreman whose note on a
+  blocked card shows in Needs you holds the role, and each card that Needs you marks **Foreman has it** counts as
+  waiting on it. Its row shows the time of its last note, also after the note ends. It has no list of cards
   and no pause: pause a project in Pause and stop. On Overview and Rules, the line that
   says what an action did, with its Undo, shows in the panel where you did it. An Undo of a change to the pins stays
   on that line and in **Last change here** when the pins change after it, in the other panel or in another tab of the

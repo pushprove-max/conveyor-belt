@@ -186,12 +186,10 @@
 #           in force: every project's own cap together, no more than the machine cap), used (the cards holding a slot now, every project's together),
 #           todayUsd and todayLeftOut (as cost's), repos, projects (each project on its own: repo, state, reason, loop,
 #           mode (its control record's), cap (its own, in force), guard (its control record's weekly-limit guard) and used (its cards counted against its own cap, as belt's: loop.json's count while it is behind), needs (its cards
-#           blocked or waiting for the owner's yes or a decision, its issues waiting for that yes before their build, and its open
-#           decisions, each {repo, decision: its id, title: the question}), belt,
-#           queue (pick order), held, waiting (its issues waiting on an open dependency, the snapshot's queue.waiting;
-#           null when the snapshot does not list them), order (the issues its record pins), rules, models ({builder, reviewer}: model and
-#           effort in force; judge: {on: false}, or {on: true, model, effort} in force, null when its record does not
-#           read), landedToday, todayUsd, todayLeftOut) and foremen (as foremen() gives them, with foremenError).
+#           blocked or waiting for the owner's yes or a decision, its issues waiting for that yes before their build, and its open decisions, each {repo, decision: its id, title: the question}), belt,
+#           queue (pick order), held, waiting (its issues waiting on an open dependency, the snapshot's queue.waiting; null when the snapshot does not list them), order (the issues its record pins),
+#           rules, models ({builder, reviewer}: model and effort in force; judge: {on: false}, or {on: true, model, effort} in force, null when its record does not read), landedToday, todayUsd,
+#           todayLeftOut) and foremen (as foremen() gives them, with lastNoteAt and the notes of fmlive, and foremenError).
 #   A card's usd in belt, belt3d and board has estimate beside it (true when one of its steps is priced as an
 #   estimate), as does board's today; machine's todayUsd has todayEstimate and metrics' compare usd has usdEstimate
 #   (how many of the priced steps are estimates). The page marks such a figure as an estimate.
@@ -213,6 +211,8 @@ PANELS_JQ='
   # testSkip): true, false, or null when the snapshot does not say (from an older engine).
   def skips($r): . + {testSkip: ($r.snap.testSkip | if type == "boolean" then . else null end)};
   def few($r): map(tag($r) | {repo, card, issue, title, url} + .);
+  # A card the live feed says its host gave back (retried) has no Foreman note: the retry ended it before the next snapshot comes.
+  def given($r): .card | IN($r.retried | arrays | .[] | objects | .card);
   # The weekly limit at its reset, at the pace of the last 24 hours (the limit is the machine one, so every record
   # counts): ptsPerHour is the limitPts24h of every record (snapshot metrics.projection) over the hours of the 24 to
   # $nowt in which a bucket of any record (metrics.rates.h24) is a running hour, each hour counted once; every hour
@@ -325,11 +325,9 @@ PANELS_JQ='
          | {card, issue, name: (.name // null), title, step, followup: (.followup == true), landed: (.landed == true), waitsOn: (.waitsOn // null), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, pickedAt: (.pickedAt // null), files: (.track.files // null), tests: (.track.tests // null), usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),reason: (.track.reason // null), stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
        review: [$s.belt[] | select(.landed != true and .step == "review") | {card, issue, name: (.name // null), title, review, of, followup: (.followup == true), gaveWay: (.gaveWay // null), gaveWayFixing: (.gaveWayFixing == true), stepAt, usd, estimate: (.estimate == true), reading, atEnd: (.atEnd == true),stays: stays, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0), beyond: (.beyond // null)}] | few($r),
        waiting: [$s.needsYou.waiting[] | {card, issue, name: (.name // null), title, sentence, since, doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
-       # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you.
-       # And the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), as in Needs you: none on a
-       # card the live feed says its host gave back (retried), as the retry ended it before the next snapshot comes.
+       # Its track and reviews too: the card leads with why it failed (the tests that failed, the NO-GO reviews), as in Needs you, and the note of the Foreman on it (foreman: {note, ask, since}, conveyor.sh snapshot), none on a card given back (given).
        blocked: [$s.needsYou.blocked[] | {card, issue, name: (.name // null), title, reason, tail, since,
-         foreman: (if .card | IN($r.retried | arrays | .[] | objects | .card) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
+         foreman: (if given($r) then null else .foreman // null end), track: (.track // null), reviews: (.reviews // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        landed: [$s.landed[] | {card, issue, name: (.name // null), title, step, time, usd, estimate: (.estimate == true), reviews, batch: (.batch // null), doneWhen: (.doneWhen // null), split: (.split // null), seats: (.seats // null), stalls: (.stalls // 0)}] | few($r),
        today: {landed: $s.landedCount, usd: $s.landedUsd, estimate: (($s.landedEstimate // 0) > 0)}, cards: ($s.queue.cards // null),
        awaitingDeploy: ($s.awaitingDeploy | if . == null then null else few($r) end),
@@ -651,6 +649,11 @@ PANELS_JQ='
         # of it. The head'"'"'s state is mstate, but "paused by all-projects daily limit" while it would run and a project whose snapshot read that
         # same limit, on, says it paused its picks (machinedaywhy(), conveyor/lib/records.sh): an old pause never pairs with a limit changed since.
         def dayusd: (.snap.health.machine | objects | .dayUsd | numbers) // 0;
+        # A Foreman with its notes on its projects'"'"' blocked cards, read as Needs you reads them (given), at each publish: a note holds the role (the snapshot gives one only while the session
+        # that wrote it lives); lastNoteAt: its newest note'"'"'s time, kept after the note ends (foreman_notes, $fnt); a note that asks the owner nothing (Foreman has it) is waiting on it.
+        def fmlive: . as $f | [$R[] | select(.repo | IN($f.projects | arrays | .[])) | . as $r | .snap.needsYou.blocked | arrays | .[] | objects | select(given($r) | not)
+          | select(.foreman | objects | .note | type == "string") | {repo: $r.repo, issue, title, ask: (.foreman.ask == true)}] as $n | . + {held: (.held == true or ($n | length > 0)),
+          lastNoteAt: ([$f.projects | arrays | .[] | strings | $fnt[.] | strings] | max), waiting: (((.waiting | arrays) // []) + [$n[] | select(.ask | not) | "Foreman has it: \(.repo): #\(.issue) \(.title)"])};
         ($R | if length == 0 then 0 else max_by(.snap.health.time // "") | dayusd end) as $dl |
       {error: null, data: {host: $conv.host, dayUsd: $dl,
         state: ($R | mstate | if . == "running" and $dl > 0 and any($R[]; dayusd == $dl and .snap.health.state == "paused by all-projects daily limit") then "paused by all-projects daily limit" else . end),
@@ -671,7 +674,7 @@ PANELS_JQ='
               elif . == false then {on: false} else null end)} else null end),
           landedToday: $s.landedCount, todayUsd: $s.cost.today, todayLeftOut: ($s.cost.todayLeftOut | numbers // 0),
           todayEstimate: ($s.cost.todayEstimate | numbers // 0)}],
-        foremen: $fm.foremen, foremenError: $fm.error}} end)}'
+        foremen: ($fm.foremen | if type == "array" then map(objects | fmlive) else . end), foremenError: $fm.error}} end)}'
 
 # stream_conv -- the live feed's Conveyor part: stream.json, when dashboard_stream.py wrote it in the last
 # STREAM_FRESH seconds and it holds a snapshot of every record. Nothing printed and 1 otherwise.
@@ -720,25 +723,22 @@ render() {
   publish
 }
 
-# panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions,
-# lanes, foremen .json). With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt,
-# null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were not read}),
-# from the same jq run. It fails when the build fails or gives nothing (-e).
+# panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
+# With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
+# not read}), from the same jq run. It fails when the build fails or gives nothing (-e).
 panels() {
-  local upd two=''
+  local upd two='' fnt
   [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
-  upd=$(jq -ce 'objects' "$OUT/update.json" 2>/dev/null) || upd=null
+  upd=$(jq -ce 'objects' "$OUT/update.json" 2>/dev/null) || upd=null; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --argjson upd "$upd" --slurpfile kinds "$HERE/dashboard_needs.json" \
+    --slurpfile fm "$RUN/foremen.json" --argjson upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" \
     --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
 }
 
-# publish -- data.js from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json), with one rename,
-# and limit.json beside it, with one rename of its own: the usage limit alone, for the plugin's pane in Claude Code,
-# which never reads data.js (data.js grows with the projects and their tests, past any cap a reader can set).
-# Each part was checked once before it is here, so it is not checked again: render checks what it read, stream_conv
-# gives only a whole stream.json, and a kept part was checked by the cycle that kept it. data.js is panels' one jq
+# publish -- data.js from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json), with one rename, and limit.json beside it, with one rename of its own: the usage limit
+# alone, for the plugin's pane in Claude Code, which never reads data.js (data.js grows with the projects and their tests, past any cap a reader can set). Each part was checked once before it
+# is here, so it is not checked again: render checks what it read, stream_conv gives only a whole stream.json, and a kept part was checked by the cycle that kept it. data.js is panels' one jq
 # output, so it is not parsed again either.
 publish() {
   PUB=$(mktemp "$OUT/.data.js.XXXXXX") || return 1

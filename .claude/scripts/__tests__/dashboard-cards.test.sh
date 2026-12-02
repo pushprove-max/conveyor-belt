@@ -721,7 +721,7 @@ printf '# Plugin problems\n\n- 2026-11-12T09:00:00Z · card #13 · a · evidence
 jq --arg s "$T/fstate" '.stateDir = $s | .foreman = {groups: [["sample", "widgetshop", "gone"]]}' "$T/host.before" > "$MAIN/conveyor/host.json"
 answer "$P" "$P_URL" 1794000000 "$C" "$C_URL" 0
 run
-q '.panels.machine.data.foremen == [{projects: ["sample", "widgetshop"], group: true, held: true, since: "2026-11-12T08:00:00Z", lastWakeAt: "2026-11-12T09:30:00Z",
+q '.panels.machine.data.foremen == [{projects: ["sample", "widgetshop"], group: true, held: true, since: "2026-11-12T08:00:00Z", lastWakeAt: "2026-11-12T09:30:00Z", lastNoteAt: null,
   waiting: ["Conveyor: widgetshop: needs the owner'"'"'s yes: #5", "Limit: 91% of the week used"], pluginBugs: 2, pluginBugsFile: "'"$FM"'/plugin-bugs.md",
   pluginBugsUrl: "plugin-bugs/sample.txt", pluginNotes: [
     {at: "2026-11-12T09:00:00Z", card: "#13", text: "a · evidence: -", line: "- 2026-11-12T09:00:00Z · card #13 · a · evidence: -"},

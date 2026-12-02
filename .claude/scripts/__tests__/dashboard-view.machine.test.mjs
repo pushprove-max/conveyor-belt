@@ -205,6 +205,14 @@ test('the machine: a group\'s Foreman is shown once with both its projects; a pr
   assert.match(said(a), /Foreman of sample.*A session holds the role.*claimed 2 h 00 min ago.*last woken 5 min ago.*2 waiting on it.*blocked: #13.*Limit: 91%/);
   assert.equal(b.dataset.held, 'false');
   assert.match(said(b), /Foreman of widgetshop.*No Foreman.*No Claude session is its Foreman now: open one in widgetshop to take the role\..*never woken yet/);
+  // Bug (#2636): a Foreman that has only noted a blocked card (the note Needs you shows, lastNoteAt) said "never woken
+  // yet", as if it had never acted; the card it has (Foreman has it, in its waiting) is counted and listed.
+  const noted = two();
+  noted.panels.machine.data.foremen = [{ projects: ['widgetshop'], group: false, held: true, since: null, lastWakeAt: null, lastNoteAt: iso(T0 - 540000), waiting: ['Foreman has it: widgetshop: #21 Stuck'] }];
+  const nw = boot({ tab: 'rules' }); deliver(nw, noted);
+  const nl = said(panel(nw, 'machine').querySelector('.foreman'));
+  assert.match(nl, /Foreman of widgetshop.*A session holds the role.*last note 9 min ago.*1 waiting on it.*Foreman has it: widgetshop: #21 Stuck/);
+  assert.doesNotMatch(nl, /never woken yet/);
   // Foremen that could not be read are said, with why; the projects still show.
   const bad = two(); Object.assign(bad.panels.machine.data, { foremen: null, foremenError: 'conveyor/host.json records are not understood' });
   const x = boot({ tab: 'rules' }); deliver(x, bad);

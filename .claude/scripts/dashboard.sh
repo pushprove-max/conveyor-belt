@@ -415,23 +415,15 @@ lanes() {
 # (plugin-bugs/<first project>.txt, which the page server serves, as a browser opens no file:// link from an https
 # page), pluginNotes: each note as {at, card, text, line} (stop.sh's "- <at> · card <card> · <text>"; at and card null
 # for a line in no such form; line: the whole line, which the page's Dismiss names to POST /plugin-dismiss); all three
-# null when it noted none. A Foreman's
-# folder is foreman/ in the state folder of its first project (lib.sh's FD), which is the host file's stateDir for the
-# host file's own checkout and that checkout's conveyor/state for any other (conveyor.sh's ST); the host file's own
-# checkout is the one its main leads to, links followed, as the engine compares them. held: a session holds
-# the role (the folder's session mark names one), since when it claimed it; lastWakeAt: when a wake was last relayed
-# to it (last-wake.txt); waiting: the wakes owed to it and not relayed yet (pending/), the first line of each. A
-# project whose folder holds no mark has no Foreman: held false, and the page says so. When the host file names an
-# ssh target and a Foreman's first record's main is not on this machine (the belt runs on the host), the Foreman runs
-# in a checkout here whose remote is that repository (lib.sh's mine and FD), so its folder is read there
-# (checkout_of); with no such checkout, under main as before. A main that is also a path here (the same path on both
-# machines) is read here as it is. With an ssh target, the loop on the host notes a model with no
-# built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such
-# note the snapshot of one of the Foreman's projects gives (priceNotes, in <conveyor part>) is added to the folder read
-# here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note
-# dismissed or filed here does not come back; and none for a model a note in the file already names. A note so added
-# whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here;
-# while no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give is. Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the note: the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again.
+# null when it noted none. A Foreman's folder is foreman/ in the state folder of its first project (lib.sh's FD), which is the host file's stateDir for the host file's own checkout and that
+# checkout's conveyor/state for any other (conveyor.sh's ST); the host file's own checkout is the one its main leads to, links followed, as the engine compares them. held: a session holds the role
+# (its folder's mark names one), since: when the mark claimed it; lastWakeAt: when a wake was last relayed (last-wake.txt); waiting: the wakes owed to it, not relayed yet (pending/), the first line of
+# each. The machine part adds its notes on blocked cards at each publish (fmlive, dashboard_panels.sh): with no mark and no note, no Foreman: held false, and the page says so. When the host file names
+# an ssh target and a Foreman's first record's main is not on this machine (the belt runs on the host), the Foreman runs in a checkout here whose remote is that repository (lib.sh's mine and FD), so its
+# folder is read there (checkout_of); with no such checkout, under main as before. A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
+# the host notes a model with no built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such note the snapshot of one of the Foreman's projects
+# gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
+# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one the snapshots of all the Foreman's projects no longer give is. Outside the plugin's own repository stop.sh adds a filed line as a row and keeps the note: the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again.
 # checkout_of <repo> [<ledger>]: the main checkout on this machine whose remote the pack names (.remote, default
 # origin) has that repository's name as the last part of its address (lib.sh's repo_name), looked for in the
 # checkout holding the record's ledger, then in the folders beside the Board's own checkout. Nonzero when none has.
@@ -528,6 +520,14 @@ foremen() { # <conveyor part>
         pluginNotes: (if $nb > 0 then $nt else null end)}]' <<<"$out") || return 1
   done < <(jq -j '.[] | (.projects | tojson), "\u0000", .main, "\u0000", .hm, "\u0000", .sd, "\u0000", .ssh, "\u0000", .led, "\u0000"' <<<"$rows")
   jq -c '{foremen: ., error: null}' <<<"$out"
+}
+# foreman_notes -- {<project>: when its Foreman last noted one of its blocked cards (the note's since)}: $CACHE/foreman-notes.json with the notes of $RUN/conveyor.json added, so the time stays once the note ends (a retry ends it); panels runs it under publish's lock. A file that cannot be read, and a value that is no such time, count as none.
+foreman_notes() { local f=$CACHE/foreman-notes.json new
+  new=$(jq -c --arg t '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$' --arg o "$(cat -- "$f" 2>/dev/null)" 'def ok: strings | select(test($t));
+    reduce (.records | arrays | .[] | objects | select(.repo | type == "string") | .repo as $p | .snap.needsYou.blocked | arrays | .[] | objects
+      | .foreman | objects | select(.note | type == "string") | .since | ok | {p: $p, t: .}) as $x
+      ((try ($o | fromjson | objects | with_entries(select(.value | ok))) catch null) // {}; .[$x.p] = ([.[$x.p] // "", $x.t] | max))' "$RUN/conveyor.json") || return 1
+  { printf '%s\n' "$new" > "$f.$$" && mv -f "$f.$$" "$f"; } || rm -f "$f.$$"; printf '%s\n' "$new"
 }
 
 # The data contract, the jq program that cuts the page's parts (PANELS_JQ) and the builds of data.js.

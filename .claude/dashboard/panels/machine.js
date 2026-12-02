@@ -7,9 +7,10 @@
 // own state, its cards holding a slot of its own cap, landed today and its cost today), who paused it and why, its
 // rules, its two models and its judge (off, or its model), and "Open its Board" and "Open its rules", which show that project's Overview and Rules. It has no list of cards and no
 // control of its own: its cards are on Overview, and its one pause is Pause and stop there (panels/board.js).
-// A Foreman is {projects, group, held, since, lastWakeAt, waiting}: a project's own, or one of a group with its
-// projects named; whether a session holds the role and since when, when it was last woken, and the wakes waiting on
-// it. A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
+// A Foreman is {projects, group, held, since, lastWakeAt, lastNoteAt, waiting}: a project's own, or one of a group with its
+// projects named; whether a session holds the role (its mark, or its note on a blocked card) and since when, when it was
+// last woken, when it last noted a blocked card (kept after the note ends), and what waits on it: the wakes not relayed
+// yet and each card Needs you says it has ("Foreman has it"). A project with no Foreman says so. The machine head's filter shows one project's section and its Foreman only.
 // A project, and a Foreman of one, that the all-projects daily dollar limit paused (LIMIT) has that limit's chip.
 // The same part draws All projects, first on the Rules tab (<PART>-all, below).
 (function () {
@@ -79,7 +80,10 @@
       head.append(ctx.chip('No Foreman', 'quiet'));
       meta.append(h('span', null, `No Claude session is its Foreman now: open one in ${names.join(', ')} to take the role.`));
     }
-    if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); } else meta.append(h('span', null, 'never woken yet'));
+    // Its last wake and its newest note on a blocked card (the one Needs you shows): "never woken yet" only with neither.
+    if (f.lastWakeAt) { const w = h('span', null, 'last woken '); w.append(ctx.since(f.lastWakeAt, ' ago')); meta.append(w); }
+    if (f.lastNoteAt) { const w = h('span', null, 'last note '); w.append(ctx.since(f.lastNoteAt, ' ago')); meta.append(w); }
+    if (!f.lastWakeAt && !f.lastNoteAt) meta.append(h('span', null, 'never woken yet'));
     const waiting = Array.isArray(f.waiting) ? f.waiting : [];
     meta.append(h('span', null, waiting.length ? `${waiting.length} waiting on it` : 'nothing waiting on it'));
     li.append(head, meta);
