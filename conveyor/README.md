@@ -556,6 +556,9 @@ the card's briefs folder (`CONVEYOR_BRIEFS`, where long command output is kept).
 fails. Codex reads the user's own `~/.codex` config, as a Codex review does (its
 provider and sign-in are there). Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
+A build, fix or rebase session, a Codex review and a Codex judge compact their context at 240000 tokens
+(`-c model_auto_compact_token_limit=240000`, `CODEXCOMPACT` in `lib/control.sh`). Without it, Codex uses its model's
+default, and a long session sends a larger prompt with each request.
 
 Codex's events fill the same live record as Claude's: turns (each item it completed: a message, a command, a file
 change; not the notices Codex gives as error items), the action (the item it started last, a command with its text),
@@ -682,6 +685,7 @@ date.
 | `-C <worktree>`, `--add-dir` (the slot folder, the briefs folder) | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `-m` | all the calls above (`routecall()` only when a model is named) | 0.171.0 | 2026-12-02 |
 | `-c model_reasoning_effort=`, `-c web_search="disabled"` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
+| `-c model_auto_compact_token_limit=<CODEXCOMPACT>` | `builder()`, `codexreview()`, `judgecall()` | none | not seen: the key is from Codex's configuration reference, and no run has shown the compaction |
 | `-c notify=[]`; `--ignore-user-config` and `--ignore-rules`, when `codexcaps()` finds both in `codex exec --help`; `--disable plugins` and `--disable skill_search`, for each one `codex features list` lists; `-c skills.include_instructions=false`, `-c skills.bundled.enabled=false` | `lib/control.sh`: `codexiso()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02 |
 | `-c model_provider="conveyor-openai"`, `-c model_providers.conveyor-openai={name = "OpenAI", wire_api = "responses", requires_openai_auth = true, stream_idle_timeout_ms = <CODEXIDLEMS>}`, on Codex's own login | `lib/control.sh`: `codexiso()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02 |
 | `-c model_provider="conveyor-proxy"`, `-c model_providers.conveyor-proxy={name = "conveyor-proxy", base_url = "<URL>", env_key = "<variable>", wire_api = "responses", stream_idle_timeout_ms = <CODEXIDLEMS>}`, `env_key` only when a key variable is named | `lib/control.sh`: `codexpx()`, for `codexargs()` and `routecall()` | 0.171.0 | 2026-12-02: `routecall()`'s call, with `base_url` `http://127.0.0.1:9/v1`, named the provider and waited on that address; with `env_key` and its variable not set, it stopped on `Missing environment variable` |
@@ -1835,6 +1839,12 @@ Claude Code moves it to the background. A command that starts with `sleep` is th
 A Claude review, a judge and the short checks get the same value in their environment. With another cache time, or
 none, the engine does not change the cap: a build or fix session keeps the value in `card-settings.json`, and the
 other sessions keep the value in their environment.
+
+`card-settings.json` also sets `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in its `env` to `400000`. A Claude card session
+compacts its context at 400000 tokens. Without it, a session on a model with a 1M-token window compacts only near the
+end of that window, and sends a larger prompt with each request. A model with a smaller window keeps its own window:
+Claude Code caps the value at the model's window. A Claude review, a judge and the short checks get the same value in
+their environment. A Codex session compacts at 240000 tokens (see the Codex builder).
 
 `card-settings.json` has one `Stop` hook, `lintstop.sh`, with a timeout of 180 seconds, run behind `guardrun.sh`. Before a Claude card session ends, it runs the engine's own `conveyor.sh lint` in
 the worktree. It runs nothing else: when `lint.cmd` holds any line other than the one the engine writes, the hook

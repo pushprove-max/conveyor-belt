@@ -6,7 +6,8 @@
 # 120 s (times the load factor) with no case failed: all 3 flaky sightings were that time-out (#1772).
 # Engine cases: a Claude call that runs without the card settings (--setting-sources "" and no --settings) gets the
 # card settings' prompt cache lifetime, so it does not write its cache at the 1-hour price; a build session keeps the
-# value of its own settings file. Both get the Bash tool's wait cap for that lifetime (BASH_MAX_TIMEOUT_MS). The step line's cacheFirst (the cache read and write of a session's first answer) is
+# value of its own settings file. Both get the Bash tool's wait cap for that lifetime (BASH_MAX_TIMEOUT_MS) and the
+# auto-compact window (CLAUDE_CODE_AUTO_COMPACT_WINDOW). The step line's cacheFirst (the cache read and write of a session's first answer) is
 # read, kept over the tries of a step, and passed by the record check.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -22,7 +23,7 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 ttlsetup() {
   setup "[$(issue 7 2026-01-01)]"; printf '%s\n' "$GO" > "$STUB/review.1"
   unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY ENABLE_TOOL_SEARCH
-  export CLAUDE_CODE_PROMPT_CACHE_TTL=1h; unset BASH_MAX_TIMEOUT_MS
+  export CLAUDE_CODE_PROMPT_CACHE_TTL=1h; unset BASH_MAX_TIMEOUT_MS CLAUDE_CODE_AUTO_COMPACT_WINDOW
   # stub: the shared claude stub does not log its environment or the settings file it was given
   cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
@@ -30,6 +31,7 @@ cat > /dev/null; f=''
 while [ $# -gt 0 ]; do [ "$1" != --settings ] || f=$2; shift; done
 echo "env=${CLAUDE_CODE_PROMPT_CACHE_TTL:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.CLAUDE_CODE_PROMPT_CACHE_TTL // "unset"' "$f")" >> "$STUB/ttl"
 echo "env=${BASH_MAX_TIMEOUT_MS:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.BASH_MAX_TIMEOUT_MS // "unset"' "$f")" >> "$STUB/cap"
+echo "env=${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-unset} settings=$([ -z "$f" ] && echo none || jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // "unset"' "$f")" >> "$STUB/win"
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
   chmod +x "$STUB/claude"
@@ -80,7 +82,13 @@ capboth() {
 }
 # Bug: a card session's Bash tool could wait 10 minutes in the foreground, past its 5-minute prompt cache: the build
 # and the review are both capped at the brief's 4 minutes.
-t_cap5m() { capboth 5m 240000 240000; }
+t_cap5m() {
+  capboth 5m 240000 240000
+  # Bug: a card session on a 1M-context model compacted only near the end of that window. The build gets the
+  # 400000-token auto-compact window from its settings file, the review (no settings file) from its environment.
+  [ "$(cat "$STUB/win" 2>/dev/null)" = "env=unset settings=400000"$'\n'"env=400000 settings=none" ] \
+    || fail "the build's settings or the review's environment has no CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000: $(cat "$STUB/win" 2>&1) $(cat "$T/$CASE/out")"
+}
 # Bug: with the 1-hour cache, a cap fixed at 4 minutes (the file's own 240000) would stay: both get 55 minutes, from
 # the cache lifetime, the same in the build's settings and the review's environment.
 t_cap1h() { capboth 1h 3300000 3300000; }

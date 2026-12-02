@@ -70,7 +70,7 @@ EOF
     || fail "the live record of the Codex build: $live"
   hook=$(grep '^hooks.PreToolUse=' "$STUB/cx-args")
   [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
-      -c 'web_search="disabled"' \
+      -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on and no terminal for its commands: $(cat "$STUB/cx-args" "$STUB/cx-pwd")"
   # The hook is one TOML value (as Codex parses it): one PreToolUse hook on every tool, the guard hook on the card's settings.
@@ -446,4 +446,16 @@ t_codexnoweb() {
   echo '{"ok":1}' > "$STUB/codex-answer"; tune '.models.allowed["codex-builder"] = ["cx-1"]'; seatset model cx-1
   fx_in 'd=$(mktemp -d) && askmodel "$d" 60 low "" question'
   webcheck 'askmodel <folder> 60 low "" question, on the Codex builder cx-1'
+}
+# Bug: a Codex review or judge passed no compaction limit and reads no user config, so it compacted only at Codex's
+# model default and sent an ever larger prompt on each request. Each must start codex with
+# -c model_auto_compact_token_limit=240000, as a build does (t_codexbuild).
+t_codexcompact() {
+  mcpsetup
+  compactcheck() { [[ $'\n'"$(cat "$STUB/mcp-args" 2>/dev/null)"$'\n' == *$'\n-c\nmodel_auto_compact_token_limit=240000\n'* ]] \
+    || fail "$1 did not start codex with -c model_auto_compact_token_limit=240000: $(tr '\n' ' ' < "$STUB/mcp-args" 2>&1) $(cat "$T/$CASE/run.out")"; rm -f "$STUB/mcp-args"; }
+  fx_in 'w=$CARDS/c7-7 && git -C "$MAIN" worktree add -q --detach "$w" && codexreview "$w" brief instructions m low'
+  compactcheck "codexreview <worktree> brief instructions m low"
+  fx_in 'CALLSEAT="{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}" judgecall "$CARDS/c7-7" instructions findings'
+  compactcheck "judgecall <worktree> instructions findings, on Codex model x"
 }

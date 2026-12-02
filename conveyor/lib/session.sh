@@ -515,7 +515,7 @@ builder() { # <worktree> <prompt> <model> <effort> <account folder> <agent: clau
       codexargs # its provider, when its route is the proxy
       codexsb workspace-write
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" codex exec --json "${CODEX_SB[@]}" -C "$1" "${a[@]}" "${CODEX_PX[@]}" -m "$3" -c "model_reasoning_effort=\"$4\"" \
-        -c 'web_search="disabled"' \
+        -c 'web_search="disabled"' -c "model_auto_compact_token_limit=$CODEXCOMPACT" \
         --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c "hooks.PreToolUse=$h" - <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;
     opencode) export CLAUDE_PROJECT_DIR=$1 CONVEYOR_GUARD_SETTINGS=$1.settings OPENCODE_CONFIG=$1.opencode.json OPENCODE_DISABLE_PROJECT_CONFIG=1; [ "${ocv:-}" != 2 ] || a=(--standalone --archived)
       exec "${KEEP[@]}" timeout --kill-after=30 "$BUILD_TIMEOUT" opencode run "${a[@]}" --model "${3#opencode:}" --format json --auto <<<"$2" > "$1.out" 2> "$1.err" 8>&- ;;

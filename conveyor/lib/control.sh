@@ -701,11 +701,13 @@ clis() {
 # --settings): the judges, a Claude review, the short checks. Without it such a call writes its cache at the 1-hour
 # price. The value is the one the card settings give a build or fix session (env.CLAUDE_CODE_PROMPT_CACHE_TTL); a
 # call with no such value in them keeps the environment it has. With it goes the Bash tool's wait cap for that
-# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session.
+# lifetime (BASH_MAX_TIMEOUT_MS, bashcap()), the one cardsettings() gives a build or fix session, and the card
+# settings' auto-compact window (env.CLAUDE_CODE_AUTO_COMPACT_WINDOW), so a long review compacts as a build does.
 cacheenv() {
-  local t c; t=$(cardttl); c=$(bashcap "$t")
+  local t c w; t=$(cardttl); c=$(bashcap "$t"); w=$(jq -r '.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW // empty' "$CARD_SETTINGS" 2>/dev/null)
   [ -z "$t" ] || export CLAUDE_CODE_PROMPT_CACHE_TTL=$t
   [ -z "$c" ] || export BASH_MAX_TIMEOUT_MS=$c
+  [ -z "$w" ] || export CLAUDE_CODE_AUTO_COMPACT_WINDOW=$w
 }
 # Claude Code's --exclude-dynamic-system-prompt-sections, as the array CLAUDE_DYN, when the claude on PATH lists it in
 # its --help: the flag keeps the worktree's path and git status out of the system prompt, so a session of one kind (a
@@ -899,6 +901,10 @@ CODEXPROV=conveyor-proxy
 # the built-in one cannot be given (Codex refuses a setting of a built-in provider id).
 CODEXLOGIN=conveyor-openai
 CODEXIDLEMS=60000 # a stream that sends nothing for this long is cut and retried (Codex's own default is 300000)
+# The context size, in tokens, at which a card's Codex session (a build, fix or rebase, a review, a judge) compacts
+# (-c model_auto_compact_token_limit): a session reads no user config, so without it Codex's model default applies.
+# shellcheck disable=SC2034 # read by lib/session.sh and lib/review.sh
+CODEXCOMPACT=240000
 # Serena, the one MCP server a card session may get, by the rule Serena (serenaargs()), after codexmcpoff()'s settings.
 . "$HERE/lib/serena.sh" || return 1
 NOKEYENV=CONVEYOR_PROXY_NOKEY
