@@ -173,6 +173,25 @@ t_reviewagentsswap() {
     || fail "noshell on AGENTS.md -> $T/$CASE/outside, changed to -> RULES.md before its check, gave the host file's text: $p"
 }
 
+# Bug: noshell() compared the open AGENTS.md with the path it resolved to by that path ([ -ef ]), which follows links
+# again, so a file AGENTS.md points to (RULES.md) that is a link out of the worktree when it is opened, a regular file
+# while the path resolves and a link out again at the compare passed every check, and the review got the host file.
+# What must stay true: the text read is that of a regular file in the worktree. The other writer changes RULES.md, not
+# AGENTS.md; it acts inside noshell()'s own check (p_realpath on AGENTS.md), the weak point, before and after it.
+t_reviewagentshop() {
+  local w=$T/$CASE/wt p
+  git init -q "$w" && echo one > "$w/a.txt" && git -C "$w" add a.txt && echo 'host secret' > "$T/$CASE/outside" \
+    && ln -s "$T/$CASE/outside" "$w/RULES.md" && ln -s RULES.md "$w/AGENTS.md" || fail "the worktree could not be made"
+  # shellcheck disable=SC2034 # TRYFOLD (lib/session.sh's) is read by the sourced lib/review.sh
+  ! p=$(TRYFOLD=''; . "$SRC/lib/portable.sh"; . "$SRC/lib/review.sh"; eval "real_$(declare -f p_realpath)"
+    p_realpath() { local r; [[ $1 != */AGENTS.md ]] || { rm "$w/RULES.md" && echo 'the rules here' > "$w/RULES.md"; }
+      r=$(real_p_realpath "$1"); [[ $1 != */AGENTS.md ]] || ln -sfn "$T/$CASE/outside" "$w/RULES.md"; printf '%s\n' "$r"; }
+    noshell "$w" "the brief" "the instructions") \
+    || fail "noshell on AGENTS.md -> RULES.md -> $T/$CASE/outside, RULES.md a regular file only while AGENTS.md resolved, did not fail: $p"
+  ! grep -qF 'host secret' <<<"$p" \
+    || fail "noshell on AGENTS.md -> RULES.md -> $T/$CASE/outside, RULES.md a regular file only while AGENTS.md resolved, gave the host file's text: $p"
+}
+
 # The review of a fix alone (FIXREVIEW, card()) has the same short writing rule as a first review. Bug: the rule was
 # left with REVIEWHEAD's review only, so the review after a fix had none, or still named ste80.md.
 t_fixreviewrule() {
