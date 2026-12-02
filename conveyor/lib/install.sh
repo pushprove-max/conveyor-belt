@@ -121,6 +121,7 @@ samecode() {
 cardon() { # stale() only past RAN: in this subshell a move of RAN (samecode()) would be said again at the next turn
   local h; if [ -n "$FOLLOW" ] && h=$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$RAN" ] && stale; then echo "$h"; else echo "$RAN"; fi
 }
+copyon() { [ -n "$OWN" ] || [ -z "$RAN" ] || ! noengine "${HERE%/*}" "$RAN" || echo 1; } # At a loop start (run(), lib/run.sh, which keeps it in RANCOPY): 1 when a card the loop starts on RAN loads a copy of RAN too (turnpick(): CARDNEW, cardload()), as from a checkout (a `run` or a `serve`) whose engine files are RAN's: a landing can move the checkout during a step, or switchcode() (lib/card.sh) keep the card on its old code, and the card must not then read the next commit's files. Read once, as the loop's files load, not at each pick, which a landing's write to the checkout can come before. None from an install (its folder never moves), or from a checkout whose engine files differ from RAN (noengine() of RAN and its files): the copy would hold RAN's files, not the ones the loop runs
 # <commit>, in the card's own process before card() runs (cardrun(), lib/run.sh): the checkout's engine files, which
 # hold that commit, loaded as switchcode() (lib/card.sh) loads new code between two steps (codediff() of the shared
 # copies of RAN and that commit, codecache(), the new code run from the checkout), so the card runs one commit's code from its start, and its records name that commit (RAN and
@@ -169,8 +170,7 @@ codesweep() {
   done
   local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || ls -dt "${cc[@]}" | tail -n +21 | while IFS= read -r d; do rm -rf "${d%/}"; done
 }
-# <the plugin's folder> <commit> <commit>: true when no engine file differs between the two commits; false when one
-# does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
+# <the plugin's folder> <commit> [<commit>, the folder's files by default]: true when no engine file differs between the two; false when one does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
 # folder it runs from: every file under conveyor/ but its tests and state folders, its *.test.sh files, its README.md
 # and the test pack's card rules (lib/test-*.md, which only tests copy), with the card rules (conveyor/rules/*.md,
 # cardrules()) and the Foreman's owner-rules.md; shim.sh; the guard hooks a card's settings run (.claude/hooks/,
@@ -180,7 +180,7 @@ codesweep() {
 # loads, noprice()). A loop on an install that goes on past a commit runs its new cards from the install it started
 # on, so a file left out here would keep its old copy there. The rest of .claude/scripts/ is the Board's. A pathspec's * matches /.
 noengine() {
-  git -C "$1" diff --quiet "$2" "$3" -- conveyor shim.sh bin .claude/hooks .claude/scripts/decision.sh .claude/scripts/approval.sh '.claude/scripts/dashboard_limit*.py' \
+  git -C "$1" diff --quiet "$2" ${3:+"$3"} -- conveyor shim.sh bin .claude/hooks .claude/scripts/decision.sh .claude/scripts/approval.sh '.claude/scripts/dashboard_limit*.py' \
     ':(exclude)conveyor/tests' ':(exclude)conveyor/state' ':(exclude)*.test.sh' ':(exclude)conveyor/README.md' \
     ':(exclude)conveyor/lib/test-*.md' ':(exclude).claude/hooks/__tests__' 2>/dev/null
 }

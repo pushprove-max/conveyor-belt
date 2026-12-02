@@ -132,3 +132,32 @@ t_cardmoved() {
   grep -qxF "on $B" <<<"$out" && grep -qxF "has B code" <<<"$out" || fail "c-5 did not load $B's ctlcheck() once commit C moved the checkout: $out"
   ! grep -qxF "has C code" <<<"$out" || fail "c-5, loaded on $B, has commit C's slicemark() from the checkout: $out"
 }
+
+# Bug it catches: a loop from a checkout on $B, the checkout's HEAD, started its card with no copy of $B (turnpick(),
+# lib/run.sh: CARDNEW was set only for a commit past RAN), so CODE stayed on the checkout. Another card's landing then
+# moves pylib/state.py and jq/check.jq: stdb() looked for state.py in the checkout and the build line was not written.
+# The loop is a `run` (no FOLLOW), which a fix for `serve` alone missed. The landing writes the checkout's files and
+# index (git mv, as claim.sh's git apply --index) just after cardon() names $B, before the card loads, and commits D
+# during its build step: a check of the checkout's files at the pick then found them changed and gave no copy. Here
+# the real `run 1` starts #5's card, whose card() is that build step: a run() that does not set the copy up fails it.
+# Odd data (copyon(), lib/install.sh): no copy from a checkout whose engine files differ from RAN, from an install
+# (OWN), or with no RAN.
+t_cardcurrent() {
+  local out
+  setup "[$(issue 5 2026-01-01)]"; mkdir -p "$T/$CASE/cards"; coderepo
+  # loop: run() itself must set the copy up before its first pick (a caller that sets RANCOPY for it hides a run() that does not)
+  out=$(serveeng "$D/conveyor" 'RAN=$B FOLLOW="" issue=5 vrule=""; unset RANCOPY; nojobs
+    eval "$(declare -f cardon | sed "1s/^cardon /realcardon /")"
+    cardon() { realcardon; git -C "$D" mv conveyor/pylib/state.py conveyor/pylib/moved.py && git -C "$D" mv conveyor/jq/check.jq conveyor/jq/moved.jq; }
+    card() { began "$1" "$2" build || exit 9; echo "code $CODE"; git -C "$D" commit -qm D || exit 9
+      record "$1" "$2" build ok && recs | jq -r "select(.issue == 5) | .step" | paste -sd, | sed "s/^/steps /"
+      git -C "$D" reset -q --hard "$B"; } # the checkout back on $B, the code of the loop, so that run() reads its records and ends
+    ( run 1 ); echo "run: $?"
+    git -C "$D" reset -q --hard "$B"; echo "# edited" >> "$D/conveyor/lib/control.sh"; echo "dirty [$(copyon)]"; git -C "$D" checkout -q -- conveyor
+    echo "own [$(OWN=$B copyon)]"; echo "noran [$(RAN="" copyon)]"; echo "clean [$(copyon)]"' 2>&1)
+  grep -qxF "run: 0" <<<"$out" || fail "the run loop did not end well after #5's card: $out"
+  grep -qE "^code $T/$CASE/cards/[^/]+\.code/conveyor$" <<<"$out" && grep -qxF "steps picked,start,build" <<<"$out" \
+    || fail "#5's card, started by a run loop on $B with the checkout at $B, did not record its build step from its own copy once a landing moved state.py and check.jq: $out"
+  [ "$(grep -E '^(dirty|own|noran|clean) ' <<<"$out" | paste -sd' ')" = "dirty [] own [] noran [] clean [1]" ] \
+    || fail "copyon() asked for a copy for a checkout whose engine files differ from RAN, an install or no RAN, or not for a clean checkout: $out"
+}

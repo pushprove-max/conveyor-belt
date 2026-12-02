@@ -422,7 +422,9 @@ which files the commit changes, or when you change `plugin.commit` and the loop 
 ([Configuration](configuration.md#the-pack)). After a commit that changes no engine code, the loop goes on with no
 restart. A card in flight goes on with the new engine
 from its next step. The step in progress ends on the old engine, and the card keeps its worktree, its files and the
-steps it passed. No passed step runs again, and the card is not stopped or retried. The card's log says when it
+steps it passed. No passed step runs again, and the card is not stopped or retried. A loop that runs from a checkout
+with no uncommitted engine changes gives each card it starts a copy of the engine files of its commit. A commit that
+lands in the checkout during a step does not change the files that the step reads. The card's log says when it
 changed: "Conveyor took commit <sha>; the card goes on with the new code from its <step> step, and no passed step runs
 again". From that step, the card's sessions use the new engine's hooks and rules. When the new commit changes no
 engine code, the card does not load the engine again, and its log says: "Conveyor took commit <sha>, which changes no

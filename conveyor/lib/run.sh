@@ -236,10 +236,10 @@ revive() { # <the loop's own cards, one a line>
 # A card of the loop: card() in a process of its own, under this one, which writes that process's exit status to
 # <cards>/<card>.exit when it ends (128 + N when signal N killed it), so the loop can say why a card that wrote no
 # closing line ended (cardgone()). LOOPCARD marks it as the loop's: a step whose seat's CLI stays gone waits for the
-# loop to start it again (seatwait(), cliwake()). CONVEYOR_CARDRUN marks what it starts, for retry and shut (leftin()). CARDNEW, when set: the commit whose code it loads before card() (cardon(), cardnew(): lib/install.sh).
+# loop to start it again (seatwait(), cliwake()). CONVEYOR_CARDRUN marks what it starts, for retry and shut (leftin()). CARDNEW, when set: the commit whose copy it loads before card() (cardon(), copyon(), cardload(): lib/install.sh).
 cardrun() { # <card> <issue> <picks the loop has left: below 0 for no limit, which marks the card LOOPFIX (redhere(): only that loop is sure to start the main-red fix card)>
   # shellcheck disable=SC2034 # LOOPCARD is read by seatwait() in lib/control.sh, LOOPFIX by redhere() in lib/mainred.sh
-  ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: the checkout's new code, commit $CARDNEW, did not load; the card ends before its first step" >&2; exit 1; }; card "$1" "$2" ); echo $? > "$CARDS/$1.exit"
+  ( LOOPCARD=1; [ "${3:--1}" -ge 0 ] || LOOPFIX=1; export CONVEYOR_CARDRUN=$1; [ -z "${CARDNEW:-}" ] || cardload "$CARDNEW" "$1" || { echo "conveyor: card $1: its copy of commit $CARDNEW did not load; the card ends before its first step" >&2; exit 1; }; card "$1" "$2" ); echo $? > "$CARDS/$1.exit"
 }
 # The Conveyor commit a card of the loop runs now: the one its last switch to new code named on its start line
 # (began(), lib/card.sh), else the one it started on (took, or ranon: run()).
@@ -703,7 +703,7 @@ turnpick() {
   read -r c n again <<<"$picked"; [ -z "$ovl" ] || if [ "$n" != 0 ]; then [ -z "${OVLN:-}" ] || OVLN=$((OVLN - 1)); elif [ "${OVLTURN:-}" = 'done' ]; then OVLTURN=${PICKTURN:+again}; OVLTURN=${OVLTURN:-open}; fi
   # The pick may have written the control record (adopt()): read again in this shell, so the card starts with it kept and does not check it again at each of its reads (#1542).
   local CTL_V; ctlread 2>/dev/null || :
-  local on; on=$(cardon); PICKTURN='' DAYSPENT='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the turn's day's spend (turnopen()); the card reads its own, as the turn's is old long before it ends
+  local on; on=$(cardon); PICKTURN='' DAYSPENT='' CARDCTL=$ctl CARDNEW=$([ "$on" = "$RAN" ] && [ -z "${RANCOPY:-}" ] || echo "$on") cardrun "$c" "$n" "$left" & mine[$!]="$c $n"; ranon[$!]=$on # DAYSPENT: the picks held the turn's day's spend (turnopen()); the card reads its own, as the turn's is old long before it ends
   [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
 }
 run() { # [max-cards] [serve]
@@ -716,7 +716,7 @@ run() { # [max-cards] [serve]
   # moves RAN on (samecode()); kids: a card's processes at the last turn, as "<pid> <started>" lines; at a restart,
   # the list the loop before it took just before it restarted (CONVEYOR_KIDS), so a card that ends before this loop's
   # first turn still has its review and tests ended before its worktree goes.
-  local -A mine=() took=() ranon=() kids=() shuts=()
+  local -A mine=() took=() ranon=() kids=() shuts=(); RANCOPY=$(copyon) # RANCOPY: the cards' copies of RAN (lib/install.sh)
   # One loop per checkout: the cap counts this loop's own cards, so a second loop beside it would double it.
   # A loop restarted on new code with cards in flight (CONVEYOR_ADOPT, below) keeps the lock it was given on fd 8:
   # those cards hold it too, so a lock taken anew would be refused. Only an fd 8 open on this run file is kept, and
