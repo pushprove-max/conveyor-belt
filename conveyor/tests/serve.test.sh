@@ -106,19 +106,46 @@ t_followexec() {
 }
 # Bug (#2645): a loop on old code read the pick's program file (jq/upnext.jq) of a new commit with its old defs, so
 # every pick failed to compile, and a loop from its checkout, short of RESTARTGAP, picked on its stale code until that
-# wait ran out: no card started. Here the checkout's commit C adds a use of a def the loop on $A does not have: that
-# turn's pick logs the file and $A, and the same turn restarts on the checkout's new code. A second turn fails the case.
+# wait ran out: no card started. Here the checkout's commit C makes the loop on $A stale, and the program its pick
+# runs uses a def the loop does not have (the pick reads $A's file, t_followdefs: the case puts the bad use in what
+# jqran() kept): that turn's pick logs the file and $A, and the same turn restarts on the checkout's new code. A second turn fails the case.
 t_followbroke() {
   setup "[$(issue 9 2026-01-04)]"; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
   git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"; newloop; loop control rules mutmin=8 >/dev/null # $A's code reads no number over 8 there (coderepo())
   out=$(serveeng "$D/conveyor" 'FOLLOW=serve RESTARTGAP=600; nojobs; BASH=$STUB/newloop
     printf "\n| nosuchdef\n" >> "$D/conveyor/jq/upnext.jq" && git -C "$D" commit -qam C || echo "no commit"
+    jqran x upnext.jq && JQRAN[$RAN:upnext.jq]+=$(printf "\n| nosuchdef") || echo "no program"
     eval "$(declare -f turnopen | sed "1s/^turnopen/realturnopen/")"; turnopen() { [ -z "${turned:-}" ] || { echo "a second turn"; exit 0; }; turned=1; realturnopen; }
     sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || command sleep "$@"; }; run "" serve' 2>&1) # sleep: run()'s turn wait returns at once; any other the engine's own
-  ! grep -q '^no commit' <<<"$out" || fail "the commit with the new use was not made: $out"
+  ! grep -q '^no commit\|^no program' <<<"$out" || fail "the commit with the new use was not made, or the pick's program not read: $out"
   grep -qF "upnext.jq does not compile on this loop's commit $A" <<<"$out" || fail "the pick that failed to compile did not name the program file and the loop's commit $A: $out"
   ! grep -q '^a second turn' <<<"$out" && grep -qxF "conveyor: restarting on the new code; 0 cards in flight carry on on $A" <<<"$out" \
     && [ "$(cat "$STUB/newloop.args" 2>&1)" = "$D/conveyor/conveyor.sh serve" ] || fail "the stale loop whose pick failed to compile did not restart on the checkout's new code at that turn: $out $(cat "$STUB/newloop.args" 2>&1)"
+}
+# Bug (#2645): the pick read jq/upnext.jq from the checkout at each call, so a landing that added a def to the pick's
+# shell (lib/pick.sh) and its use to upnext.jq failed every pick of a loop still on the old code. Here a loop starts
+# on $A and, short of RESTARTGAP, picks a turn at a time (cap 1): turn 1 before the landing, turn 2 after the landing
+# wrote both files but before HEAD moved (as a landing does), turn 3 after commit C moved HEAD. Each pick (upnext.jq
+# at $A, jqran()) starts a card: issues 9, 10 and 11, with no compile error and no restart. And (review of #2645) the
+# loop reads upnext.jq once, as it starts (run()): a pick runs in a subshell, so with no read kept in the loop's own
+# shell each pick ran git show again; a git function in the loop counts its shows of the file.
+# A loop's turns, not one pick: the case is the loop that loaded its defs before the landing, then picks during and after it.
+t_followdefs() {
+  setup "[$(issue 9 2026-01-04), $(issue 10 2026-01-05), $(issue 11 2026-01-06)]"; coderepo; trap 'chmod -R u+w "$T/$CASE"' EXIT
+  git -C "$D" reset -q --hard "$A" || fail "the checkout was not put back on $A"; newloop; loop control rules mutmin=8 >/dev/null && loop control cap 1 >/dev/null # cap 1: one pick a turn; $A's code reads no number over 8 there (coderepo())
+  out=$(serveeng "$D/conveyor" 'FOLLOW=serve RESTARTGAP=600; nojobs; BASH=$STUB/newloop; cardrun() { echo "started: issue $2"; }
+    git() { [[ " $* " != *" show "*":conveyor/jq/upnext.jq "* ]] || echo show >> "$STUB/upnext.shows"; command git "$@"; }
+    landwrite() { sed -i "s/def tadone: \$TADONE;/def tadone: \$TADONE; def newdef: .;/" "$D/conveyor/lib/pick.sh" && grep -q "def newdef" "$D/conveyor/lib/pick.sh" \
+      && printf "\n| newdef\n" >> "$D/conveyor/jq/upnext.jq"; }
+    eval "$(declare -f turnopen | sed "1s/^turnopen/realturnopen/")"
+    turnopen() { local t=${turned:-0}; [ "$t" -lt 3 ] || exit 0; turned=$((t + 1))
+      [ "$t" != 1 ] || landwrite || echo "no landing"; [ "$t" != 2 ] || git -C "$D" commit -qam C || echo "no commit"; realturnopen; }
+    sleep() { [ "${FUNCNAME[1]:-}" = run ] && [ "$1" != 0.1 ] || command sleep "$@"; }; run "" serve' 2>&1) # sleep: run()'s turn wait returns at once; any other the engine's own
+  ! grep -q '^no landing\|^no commit' <<<"$out" || fail "the landing of the new def and its use was not written, or commit C not made: $out"
+  ! grep -q 'does not compile' <<<"$out" && [ ! -e "$STUB/newloop.args" ] || fail "the old loop's pick read the new upnext.jq with its old defs: $out"
+  grep -qx 'started: issue 9' <<<"$out" && grep -qx 'started: issue 10' <<<"$out" && grep -qx 'started: issue 11' <<<"$out" \
+    || fail "the old loop's picks before, during and after the landing did not start issues 9, 10 and 11: $out"
+  [ "$(wc -l < "$STUB/upnext.shows" 2>&1)" = 1 ] || fail "the loop read upnext.jq at $A other than once, as it started: $(cat "$STUB/upnext.shows" 2>&1) $out"
 }
 t_followdoctor() {
   # doctor warns of a running loop behind its checkout's HEAD, or, from an install, behind the pin; not of one on it.

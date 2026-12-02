@@ -266,7 +266,9 @@ goes turn after turn. Each turn calls these functions in this order:
   knows its new script goes on picking; the cards it picks then are adopted too, on the code they started with (a loop that runs from a checkout starts them
   on the checkout's new code). A loop that runs from a checkout also waits until it has run for the time that the
   environment variable `CONVEYOR_RESTARTGAP` sets, in seconds (10 minutes when it is not set). Until then it goes on
-  picking, so engine commits that land a few minutes apart cause one restart. When the pick's jq program
+  picking, so engine commits that land a few minutes apart cause one restart. Its picks use the jq program files
+  of the commit the loop started on, and each card uses the files of the commit it starts on, so a commit that changes a program file and the code that runs it does not
+  stop the picks. When the pick's jq program
   `conveyor/jq/upnext.jq` does not compile on stale code, the loop names that file and its commit, and restarts on the
   new code at that turn without that wait. A push that runs still goes first. A new commit of the loop's checkout, or a commit taken while the
   project follows the plugin's releases or `main`, makes the code stale unless the loop can read which files the

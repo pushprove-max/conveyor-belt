@@ -244,6 +244,33 @@ LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_lim
 # (lib/card.sh) loads the card's files, so the paths set below name it; git -C "$HERE" and the loop's reads stay on HERE.
 # shellcheck disable=SC2034 # read by lib/records.sh, lib/claim.sh, lib/control.sh and the other files conveyor.sh sources beside this one
 CODE=${CONVEYOR_CODE:-$HERE}
+# jqran <variable> <file in jq/>: sets <variable> to that jq program file's text at RAN, the commit this process loaded,
+# read once per commit and kept in JQRAN (key <RAN>:<file>). A program run with shell defs the process loaded must be
+# the file of that same commit: a loop from its checkout, once a landing moves the checkout past RAN, reads the file
+# from git (git show RAN:conveyor/jq/<file>), as the new file may use a def the old shell does not give (#2645): a
+# landing writes the new files before it moves HEAD, so the checkout's own files are never read. An install, a card's
+# copy of its commit (CODE not HERE) and a folder in no clone of its own (ownclone(), lib/install.sh, which
+# each command that runs a pick or a review sources) read the file from disk: their
+# folder does not change under them. A read kept in a subshell is lost with it: the loop reads the files its picks and
+# cards run in its own shell as it starts (run(), lib/run.sh), and samecode() (lib/install.sh) moves them to the RAN
+# it moves to (jqranmove), so its subshells find them kept.
+declare -gA JQRAN=()
+jqran() {
+  local _k=$RAN:$2 _t
+  if [ -z "${JQRAN[$_k]+x}" ]; then
+    if [ -z "$OWN" ] && [ -n "$RAN" ] && [ "$CODE" = "$HERE" ] && ownclone; then
+      _t=$(git -C "$HERE" show "$RAN:conveyor/jq/$2" 2>/dev/null) || { echo "conveyor: the jq program file conveyor/jq/$2 cannot be read at this loop's commit $RAN" >&2; return 1; }
+    else _t=$(<"$CODE/jq/$2") || return 1; fi
+    JQRAN[$_k]=$_t
+  fi
+  printf -v "$1" '%s' "${JQRAN[$_k]}"
+}
+# jqranmove <from commit> <to commit>: the texts jqran() kept for one commit, kept for the other too, for a RAN that
+# moves to a commit with the same jq files (samecode(), lib/install.sh), so no subshell reads them again.
+jqranmove() {
+  local _k
+  for _k in "${!JQRAN[@]}"; do [[ $_k != "$1:"* ]] || JQRAN[$2:${_k#"$1:"}]=${JQRAN[$_k]}; done
+}
 # The Claude accounts of this host: the host file's accounts, each {name, configDir}, a Claude config folder already
 # signed in on this host (CLAUDE_CONFIG_DIR=<folder> claude, then sign in). The control record's account (the
 # builder's) and reviewAccount (a Claude reviewer's; none: the builder's) name one; none is the host's default login.

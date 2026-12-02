@@ -112,7 +112,7 @@ stale() {
 # as the new commit's in every engine file, so they make no switch to it (switchcode(), lib/card.sh).
 samecode() {
   noengine "$1" "$RAN" "$2" || return 1
-  RAN=$2; echo "conveyor: Conveyor commit $2 changes no engine code; the loop goes on without a restart" >&2
+  jqranmove "$RAN" "$2"; RAN=$2; echo "conveyor: Conveyor commit $2 changes no engine code; the loop goes on without a restart" >&2
 }
 # The commit a card the loop starts now runs on (turnpick(), lib/run.sh): RAN, or, for a loop run from a checkout
 # (FOLLOW) that the checkout has moved on from (stale(): its restart is due, or a release run holds it), the

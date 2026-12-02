@@ -615,7 +615,7 @@ turnrestart() {
   # hundreds every card's test runner got fd 255, bash's own.
   turnlog; CONVEYOR_KIDS=$held CONVEYOR_ADOPT=$(for k in "${!mine[@]}"; do echo "$k ${mine[$k]} ${on[$k]}"; done) exec "$BASH" "$new" serve {LOGFD}>&-
 }
-turnbroke() { [ -e "$PICKJQ" ] || return 0; rm -f "$PICKJQ"; turndue; [ -n "$due" ] && [ -z "$pusher" ] || return 0; new=$due; turnrestart; } # after the turn's picks, in run()'s own variables: a pick whose program did not compile (PICKJQ, upread(), lib/pick.sh) on stale code read the new code's file with this loop's defs, and each pick on this code fails so (#2645): the loop restarts on the new code at this turn (turnrestart()), not after RESTARTGAP, its cards in flight carrying on; a push that runs still goes first, and a later turn whose pick fails again restarts
+turnbroke() { [ -e "$PICKJQ" ] || return 0; rm -f "$PICKJQ"; turndue; [ -n "$due" ] && [ -z "$pusher" ] || return 0; new=$due; turnrestart; } # after the turn's picks, in run()'s own variables: a pick whose program did not compile (PICKJQ, upread(), lib/pick.sh) on stale code is a fault of this loop's own code, as the program is read at this loop's commit (jqran(), lib/paths.sh), and each pick on this code fails so (#2645): the loop restarts on the new code at this turn (turnrestart()), not after RESTARTGAP, its cards in flight carrying on; a push that runs still goes first, and a later turn whose pick fails again restarts
 # What the turn's pick reads, in run()'s own variables: the urgent and main-red cards, whether it asks (asking) and
 # the open issues (issues), the seats' accounts, the machine's count (slotturn()), the blocked cards whose issue was
 # closed (shuts), the cards given back, and the sample of the minute.
@@ -741,7 +741,7 @@ run() { # [max-cards] [serve]
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
   trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
   speedretry
-  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve
+  [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; jqran p upnext.jq && jqran p judgelines.jq || exit 1 # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi
   while :; do
     turnmark open; turnopen # turnmark: each part's seconds, in the turn's line (lib/turns.sh)
