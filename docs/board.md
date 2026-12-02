@@ -1886,8 +1886,9 @@ that starts another test file or the suite runner is a proxy check. The suite ru
 (`wait_until` when it is not set). The row of such a file shows the chip "Proxy checks" with the line numbers. Point
 at the chip to see the text of each line. Next to the chip, each line says what it does and gives the comment that
 says why: the comment at the end of the line, or the comment lines just above it. When there is no such comment, the
-line says so. In the Status cell, a long list of line numbers on the chip and a long line wrap, so the table stays
-as wide as the panel. Click the "Proxy checks N" filter chip to see only these files. A command that is only text in a
+line says so. In the Status cell, each chip and each line wraps, so the column stays narrow. When the table is
+wider than the panel (for example, a Small panel), the figures scroll sideways and the Status column stays at the
+right edge of the panel next to the File column, so you can read it without scrolling. Click the "Proxy checks N" filter chip to see only these files. A command that is only text in a
 heredoc can also show as a proxy check.
 
 A file with no run on record shows "Never run". A file whose runs are all before the test history start ran, so it

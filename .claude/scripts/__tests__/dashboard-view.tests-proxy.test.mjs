@@ -3,7 +3,7 @@
 // why beside it, and the Proxy checks filter. Shared setup: dashboard-view.helpers.mjs (TA.snap(): the three files of
 // TESTS, with the Tests model and the actions).
 import assert from 'node:assert/strict';
-import { boot, cssAt, deliver, cases, TA } from './dashboard-view.helpers.mjs';
+import { boot, cssAt, deliver, cases, TA, panel, setSize } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
 const { MERGE, X, snap, tp, rowOf } = TA;
@@ -50,13 +50,52 @@ test('Tests proxy: at 1440px no text in the Status cell of a 37-line proxy row i
   const chip = rowOf(w, E2E).querySelector('.tests-proxy'), cell = chip.closest('td');
   assert.equal(css(chip.parentElement).flexWrap, 'wrap', 'the Status chips of a row wrap to the next line, not past the panel');
   assert.equal(rowOf(w, E2E).querySelectorAll('.tests-proxy-why').length, 37, 'each proxy line has its why');
-  const MAX = 40;
+  assert.equal(stuck(w, cell, 40), undefined);
+});
+
+// The first text in cell (or the cell itself) with a run that cannot break longer than max characters, said as the
+// element and the run, or undefined: a nowrap or pre text is one run, else each word with no overflow-wrap is one.
+function stuck(w, cell, max) {
   for (const el of [cell, ...cell.querySelectorAll('*')]) {
     const own = Array.from(el.childNodes).filter((n) => n.nodeType === 3).map((n) => n.textContent).join('').trim();
     if (!own) continue;
-    const s = css(el), runs = /^(nowrap|pre)$/.test(s.whiteSpace) ? [own]
+    const s = w.getComputedStyle(el), runs = /^(nowrap|pre)$/.test(s.whiteSpace) ? [own]
       : (/^(anywhere|break-word)$/.test(s.overflowWrap) ? [] : own.split(/\s+/));
-    const over = runs.find((r) => r.length > MAX);
-    assert.equal(over, undefined, `<${el.tagName.toLowerCase()} class="${el.className}"> has a run of ${over?.length} characters that cannot wrap: "${over}"`);
+    const over = runs.find((r) => r.length > max);
+    if (over !== undefined) return `<${el.tagName.toLowerCase()} class="${el.className}"> has a run of ${over.length} characters that cannot wrap: "${over}"`;
   }
+  return undefined;
+}
+
+// Bug it catches: at 1440px with the Tests panel set to Small (about 420px), the table's columns need about 750px even
+// when each head wraps, so Status, the last column, was out of view until the user scrolled sideways. jsdom lays
+// nothing out (and the owner allows no browser test), so this reads the computed style app.css gives at 1440px: the
+// heading and every row's Status cell, proxy row too, stay at the scroller's right edge over the panel's fill. Bug
+// caught too: a wholeOnly file's cost sentence and the chips were nowrap, so the pinned cell was wider than the panel,
+// cut its sentence and covered File; no text in a Status cell may have a run that cannot break longer than 16
+// characters, the column's least width (16ch), so File's 24ch and Status fit side by side in the Small panel.
+test('Tests proxy: a Small Tests panel at 1440px keeps every Status cell at the right edge with no sideways scroll', () => {
+  const d = snap(), files = d.panels.tests.data.tests.files;
+  files.find((f) => f.file === E2E).proxy = [{ line: 12, kind: 'runs', text: 'bash conveyor/tests/a.test.sh', why: null }];
+  files.find((f) => f.file === X).wholeOnly = true;
+  const w = boot({ tab: 'tests', width: 1440 });
+  deliver(w, d);
+  const st = w.document.createElement('style'); st.textContent = cssAt(1440); w.document.head.append(st);
+  setSize(w, 'tests', 'small');
+  assert.equal(panel(w, 'tests').dataset.size, 'small', 'the width menu set the Tests panel to Small');
+  const table = panel(w, 'tests').querySelector('.tests-scroll > .tests-table');
+  const rows = Array.from(table.querySelectorAll('thead tr, tbody tr.tests-row'));
+  assert.ok(rows.length >= 3, `the head and two or more file rows are drawn: ${rows.length}`);
+  const fill = w.getComputedStyle(panel(w, 'tests')).backgroundColor;
+  assert.notEqual(fill, 'rgba(0, 0, 0, 0)', 'the panel has a fill of its own');
+  for (const tr of rows) {
+    const last = tr.lastElementChild, s = w.getComputedStyle(last), what = `${tr.dataset.file || 'the head row'}: its last cell`;
+    assert.equal(last.classList.contains('tests-status'), true, `${what} is the Status cell`);
+    assert.equal(s.position, 'sticky', `${what} stays in view while the figures scroll`);
+    assert.equal(s.right, '0px', `${what} sits at the scroller's right edge`);
+    assert.equal(s.backgroundColor, fill, `${what} has the panel's fill, so the figures under it do not show through`);
+    if (tr.dataset.file) assert.equal(stuck(w, last, 16), undefined, `${what} fits its 16ch`);
+  }
+  assert.ok(rowOf(w, X).querySelector('.tests-status .tests-whole-cost'), 'the wholeOnly row shows its cost sentence');
+  assert.ok(rowOf(w, E2E).querySelector('.tests-status .tests-proxy-why'), 'the proxy row shows its why');
 });

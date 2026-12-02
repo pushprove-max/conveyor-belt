@@ -428,7 +428,7 @@
   function headRow(shownFiles, col) {
     const h = S.ctx.h, head = h('tr');
     COLS.forEach(([key, words, , hint]) => {
-      const th = h('th'), on = col && col[0] === key, dir = on ? S.sort.dir : null;
+      const th = h('th', key === 'status' ? 'tests-status' : undefined), on = col && col[0] === key, dir = on ? S.sort.dir : null;
       th.scope = 'col';
       th.setAttribute('aria-sort', on ? (dir === 'asc' ? 'ascending' : 'descending') : 'none');
       // The header checkbox selects every row shown (the search and the filter), or, when all of them are, clears them.
@@ -482,8 +482,8 @@
       // A file never timed: one cell in place of its figures.
       const none = cell('Not timed yet', 'tests-untimed');
       none.colSpan = COLS.length - 2;
-      tr.append(fileCell, none, cell(chips));
-    } else tr.append(fileCell, ...figureCells(f), cell(chips));
+      tr.append(fileCell, none, cell(chips, 'tests-status'));
+    } else tr.append(fileCell, ...figureCells(f), cell(chips, 'tests-status'));
     if (!open) return [tr];
     const more2 = h('tr', 'tests-open'), td = h('td'); td.colSpan = COLS.length; td.append(more(f)); more2.dataset.file = f.file; more2.dataset.detail = ''; more2.append(td);
     return [tr, more2];
