@@ -2177,6 +2177,7 @@
 {"area": "helper-gitfence", "test": "gitfence.test.sh"}
 {"area": "helper-gitfence", "test": "failfast.test.sh"}
 {"area": "helper-gitfence", "test": "testcountrunner.test.sh"}
+{"area": "helper-gitfence", "test": "fileeach.test.sh"}
 {"area": "helper-heals", "file": "conveyor/tests/helpers/heals.sh"}
 {"area": "helper-heals", "test": "healskinds.test.sh"}
 {"area": "helper-heals", "test": "heals.test.sh"}

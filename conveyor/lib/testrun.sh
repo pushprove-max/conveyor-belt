@@ -660,7 +660,7 @@ filecmd() { # <the pack's test.fileCommand> [files [fast [the pack's test.poolCo
       '  [ "$k" = fail ] && [ -n "$f" ] || continue; [ ${#fs[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf "%s\n" "${fs[@]}")" || continue; fs+=("$f")' \
       'done < "${CONVEYOR_TEST_RERUN:-/dev/null}"'
   fi
-  printf '%s\n' "$(declare -f fileeach fe_begin fe_end fe_pool)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
+  printf '%s\n' "$(declare -f fileeach fe_begin fe_end fe_waited fe_clock fe_pool)" "${p}fileeach $m $q $(printf %q "${FILELIMIT:-}") $(printf %q "${LOADSCALE:-}") \"\$l\" \"\${fs[@]}\""
 }
 # The awk program that prints a test file's own time limit: the number of its `# timeout: <seconds>` line in the
 # comments the file starts with (as the engine's runner reads it for its cases), words after the number (a note) left
