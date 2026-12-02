@@ -318,6 +318,7 @@ pxone() { # <the engine command>
   cat > "$STUB/claude" <<'EOF'
 #!/usr/bin/env bash
 cat > /dev/null; echo "${ANTHROPIC_BASE_URL:-subscription}" >> "$STUB/routes"
+[ -n "${ANTHROPIC_BASE_URL:-}" ] || [ -z "${PXSLOW:-}" ] || sleep "$PXSLOW" # sleep: judgecall() times the failed login by its shell's SECONDS, which only real time moves
 [ -n "${ANTHROPIC_BASE_URL:-}" ] || { echo '{"type":"result","is_error":true,"result":"OAuth session expired and could not be refreshed","num_turns":1}'; exit 1; }
 echo '{"type":"result","is_error":false,"result":"F1 DECLINE: wrong","num_turns":1,"usage":{"input_tokens":3,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":2}}'
 EOF
@@ -327,9 +328,13 @@ pxtwice() { [ "$(cat "$STUB/routes" 2>/dev/null)" = "subscription"$'\n'"$PXURL" 
 
 # Bug: with the proxy as the reviewer's fallback and an expired login, the default Claude judge ran once on the
 # subscription and failed, so every finding stood unjudged.
+# Bug: the retry's sec counted the proxy call alone, so bookSec held the failed first call as time outside the calls.
+# The failed login takes 2 s of real time (PXSLOW): judgecall() times its calls by the shell's SECONDS, which no stub can move.
 t_pxjudge() {
-  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && judgecall "$w" judge "F1 a finding"' || fail "the judge call failed: $(cat "$T/$CASE/out")"
+  pxone 'w=$CARDS/c7 && git -C "$MAIN" worktree add -q --detach "$w" && PXSLOW=2 judgecall "$w" judge "F1 a finding"' || fail "the judge call failed: $(cat "$T/$CASE/out")"
   pxtwice "the judge"
+  [ "$(tail -n 1 "$T/$CASE/out" | jq '.sec >= 2' 2>/dev/null)" = true ] \
+    || fail "the judge's sec after a 2 s failed login and a proxy retry did not count the failed call: $(cat "$T/$CASE/out")"
 }
 # Bug: the same-file check (askmodel()) on an expired login never tried the builder's fallback proxy.
 t_pxask() {

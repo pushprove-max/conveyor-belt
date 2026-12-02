@@ -535,8 +535,10 @@ judgecall() { # <worktree> <instructions> <the brief and the findings>
   fi
   [ -n "$f" ] || f=$(jq -cn --arg m "$model" --arg e "$effort" --argjson s "$sec" '{model: $m, effort: $e, sec: $s}')
   [ $rc = 0 ] && [ -s "$1.judge" ] && { printf '%s\n' "$f"; return 0; }
-  # Its login failed and the proxy is the reviewer's fallback: asked again at once through the proxy.
-  ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" || { PROXY_NOW=1 judgecall "$@"; return; }
+  # Its login failed and the proxy is the reviewer's fallback: asked again at once through the proxy. Its sec counts
+  # the failed call too, so the step's time outside the calls (bookSec) does not hold it.
+  ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" \
+    || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; jq -c --argjson s "$sec" '.sec = ((.sec // 0) + $s)' <<<"$f" 2>/dev/null || printf '%s\n' "$f"; return $rc; }
   jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r}' <<<"$f"; return 1
 }
 # The judge's message from its findings on (judged()): the whole staged change when it is under JUDGEDIFFLINES lines, then
