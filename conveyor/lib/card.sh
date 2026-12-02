@@ -272,7 +272,7 @@ emptychange() { # <card> <issue number> <worktree> <branch, or ''>
 card() { # <card> <issue> [<branch> <tip>]
   local c=$1 n=$2 br=${3:-} tip=${4:-} wt=$CARDS/$1 issue b t pass res vis pvis pinh unclear msg d err isfu='' dec='' why ups='' left='' rebased='' tfix='' last rc sec out merged away
   local from='' fromk='' was='' mode='' note='' old more base inh='' ib='' rv=$REVIEW yesfrom='' extra
-  local yfile='' # yfile: ybase is written beside the worktree, as .approvals
+  local yfile='' mline='' # yfile: ybase is written beside the worktree, as .approvals; mline: the brief line of the card's mockup copy (cardmockup())
   local me cc seen=none sect='' nyes=0 heldto='' vmode='' ybase rules sprompt hdr fin='' finrev earlier='' prv='' caught='' owe tsess='' cmsg rtr rrev ro='[]' pro='[]' rmsg ported='' kp='' mates=() t5=() trc ran apart='' back='' rf sf='' sk='' mk='' pk='' pt='' ps='' pre='' tb=false
   local vrule=on rounds=0 rep hard refix='' waitsec=0 behind='[]' cpid chead cseen own kept='' docpass='' docs parsecheck='' pfix='' # waitsec, behind: the seconds it has waited on other cards, and those cards (settle())
   local sv sc an ex ids fl # sv, sc, an, ex: a review's survived findings, whether it found more of the same kind (donewhen.sh sameclass()), its answers and the lines it cites (donewhen.sh repeats(), answers(); review.sh excerpts()); ids, fl: the fix round's numbered findings and its lines (donewhen.sh numbered(), fixlines())
@@ -351,6 +351,8 @@ cardopen() {
   visplan
   # A follow-up whose parent (or one up its chain) has the owner's yes (inherit()); one with no GitHub issue too (its stand-in's body opens as an issue's). With the rule off, the yes goes to the build brief alone (ib), held to by no gate or review: a host project's own rules can ask the session for an approval line, and a follow-up's body names only its parent (issue 1855).
   if [ -n "$issue" ] && [ "$vrule" = off ]; then ib=$(inherit "$issue"); elif [ -n "$issue" ]; then inh=$(inherit "$issue"); fi
+  # The issue's approved mockup beside the worktree (lib/mockup.sh), copied once, before the resume: resumeplan() holds a kept patch that would land with no review to the review of this copy, and a mockup stored after it reaches only the next card.
+  mline=$(cardmockup "$wt" "$n" "$issue") || { block "$c" "$n" "$wt" "brief: $mline"; return; }
   # The resume of a retried card: how it takes up the kept patch of its issue's blocked cards.
   resumeplan || { block "$c" "$n" "$wt" "$err"; return; }
   # A main-red fix card commits, with its fix, the links from the files of the landing that broke a case to its test
@@ -384,7 +386,7 @@ cardopen() {
   err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'
   for more in "$(carried "$n" "$wt" "$c")" "$([ "$n" = 0 ] || healsbrief "$n")"; do [ -z "$more" ] || b+=$'\n\n'"$more"; done # of a card with no GitHub issue, carried() gives only its attempts record
-  more=$(cardmockup "$wt" "$n" "$issue") || { block "$c" "$n" "$wt" "brief: $more"; return; }; [ -z "$more" ] || b+=$'\n\n'"$more" # the issue's approved mockup beside the worktree, named in the brief (lib/mockup.sh)
+  [ -z "$mline" ] || b+=$'\n\n'"$mline" # the copy of the issue's approved mockup, made before the resume, named in the brief (lib/mockup.sh)
   # A follow-up whose parent (or an issue up its chain) has the owner's yes: the brief says so, and the reviewer
   # is asked whether this change stays inside that yes.
   [ -z "$inh$ib" ] || b+=$'\n\n'"$(inherited_brief "$inh$ib")"; [ -z "$inh" ] || rv=$REVIEW$'\n\n'$INHERIT
@@ -691,7 +693,7 @@ resumeplan() {
   # Held to the section approved before the build (heldto): a kept review that did not say the change matches it was
   # not asked (or said it differs, and no second yes has come since), so the kept patch is reviewed against it: no build.
   [ "$mode" != land ] || [ -z "$heldto" ] || [ "$(visible "$wt.review" any)" = matches ] \
-    || { mode=review; note="reviewing the kept patch of card $from against the change $OWNER approved before the build: no build"; }
+    || { mode=review; note="reviewing the kept patch of card $from against the change $OWNER approved before the build: no build"; }; [ "$mode" != land ] || [ -n "${rland:-}" ] || mockupsame "$fromk/$from.mockup.html" "$wt.mockup.html" || { mode=review; note="reviewing the kept patch of card $from against the approved mockup stored since its review: no build"; } # The approved mockup: the kept review read the copy its card kept (block(), lib/push.sh); this card's copy (made before, cardopen()), when it is another (or one where it read none), is a spec no review held the change to, so the kept patch is reviewed against it, with no build. Not for a retry by review-land: the owner's standing order lands it, as above.
   # A follow-up whose parent (or an issue up its chain) has the owner's yes (inh): a kept review that gave no INHERITED
   # answer was not asked whether the change stays inside that yes, so the kept patch is reviewed again (no build):
   # the card neither lands unasked nor blocks on the same review at every retry. So is one whose answer was

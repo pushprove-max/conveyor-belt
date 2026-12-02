@@ -137,3 +137,26 @@ EOF"
   [ "$(cat "$d/missing.rc")" = 1 ] && grep -qF "could not copy the approved mockup $ST/mockups/12.html" "$d/missing.out" \
     || fail "a copy into a missing folder did not fail with a reason (exit $(cat "$d/missing.rc")): $(cat "$d/missing.out")"
 }
+# Bug caught: the copy beside the worktree was made again before a review, or a retried card kept the old copy (a skip
+# when <worktree>.mockup.html is there). Mockup A is stored, and B is stored while the first card builds: that card's
+# build and review both read A, and it blocks (a NO-GO with no finding), keeping A with its patch; the retried card's
+# build and review read B.
+t_mockupretry() {
+  local b=$T/$CASE/b.html i
+  setup "[$(issue 7 2026-01-01)]"
+  mkdir -p "$ST/mockups" && mkhtml "$ST/mockups/7.html" 100 '<p>A</p>' && mkhtml "$b" 100 '<p>B</p>' || fail "the mockups could not be made"
+  printf 'printf "%%s" "$PWD" > "$STUB/wt"; i=$(wc -l < "$STUB/sessions"); cp "$PWD.mockup.html" "$STUB/build.$i"; [ "$i" != 1 ] || cp %q %q; echo two >> a.txt\n' \
+    "$b" "$ST/mockups/7.html" > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded by the codex stub, at each review
+  echo 'cp "$(<"$STUB/wt").mockup.html" "$STUB/review.at.$(wc -l < "$STUB/reviews")"' > "$STUB/review-cmd"
+  printf '%s\n' 'UNPROVEN: the sandbox could not start' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$STUB/review.1"; echo "$GO" > "$STUB/review.2"
+  # loop: the copy is made as each card starts and read by its build and its review; only a block and a retry of a real run show which copy each one read.
+  loop run --only 7 > "$T/$CASE/run.out" 2>&1
+  [[ $(st 'select(.step == "blocked") | .reason') == 'review 1 is NO-GO with no finding to fix: '* ]] || fail "the first card of issue 7 did not block on its review: $(st '"\(.step) \(.result) \(.reason[:150])"' | tail -n 6)"
+  for i in build.1 review.at.1; do head -n 1 "$STUB/$i" | grep -qxF '<p>A</p>' || fail "the first card's $i read $(head -c 20 "$STUB/$i" 2>&1), not mockup A, though B was stored only while it ran"; done
+  head -n 1 "$ST/kept/"*/*.mockup.html 2>/dev/null | grep -qxF '<p>A</p>' || fail "the blocked card did not keep the copy of mockup A its review read: $(ls "$ST/kept/"*)"
+  loop retry 7 > /dev/null || fail "the retry of #7 exited non-zero"
+  # loop: the second card's copy is made as it starts; only a run shows that it is made again from what is stored now.
+  loop run --only 7 > "$T/$CASE/run.out" 2>&1
+  for i in build.2 review.at.2; do cmp -s "$b" "$STUB/$i" || fail "the retried card's $i read $(head -c 20 "$STUB/$i" 2>&1), not mockup B, stored before it started"; done
+}

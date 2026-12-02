@@ -222,7 +222,9 @@ starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the 
 and review briefs each have the line `Mockup (the approved spec): <worktree>.mockup.html. Compare the page you change
 with it.` A slice of a split issue with no mockup of its own gets the mockup of its parent issue. Any other card with
 no GitHub issue gets none. A mockup that you store again while a card runs reaches only the next card of the issue.
-A retried card gets a new copy. The copy goes when the card ends. With no mockup, the brief has no mockup line.
+A retried card gets a new copy. The copy goes when the card ends. With no mockup, the brief has no mockup line. A
+card that blocks keeps its copy with its kept patch. A retried card that would land that patch with no review gets a
+review first, with no build, when the mockup you stored since is not the one the kept review read.
 
 A Claude build session that makes no progress, or that the model API refuses, continues once in the same session
 (`claude --resume`). The resumed session is told that it was cut off, then gets the whole brief again. The card's line

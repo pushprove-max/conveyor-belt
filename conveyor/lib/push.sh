@@ -1188,8 +1188,8 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # out.first, out.first-2 and so on: the output of each earlier try with no price to read (outfirst(), lib/records.sh), which
   # the last try's output (out) wrote over: a build that stalled twice is blocked with no line for outkeep() to keep them by.
   # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()).
-  # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; dwerr: dwwhy().
-  for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,covered,outside,effects,stabilised,assumed,out.first,events.first,err.first} "$3".out.first-* "$3".events.first-* "$3".err.first-*; do
+  # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
+  for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,covered,outside,effects,stabilised,assumed,mockup.html,out.first,events.first,err.first} "$3".out.first-* "$3".events.first-* "$3".err.first-*; do
     [ -e "$f" ] || continue
     if mkdir -p "$k" 2>/dev/null && mv -f "$f" "$k/" 2>/dev/null; then kept=$k; else left=1; fi
   done

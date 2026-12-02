@@ -455,6 +455,48 @@ t_kepttestfail() {
   [ "$(jq -c '[.rc, .mode, .note, .staged]' <<<"$RESUMED")" = '[0,"land","starting at the tests from the kept patch of card c1-9: no build and no review",["a.txt"]]' ] \
     || fail "a card blocked because its changed tests failed again, on an unchanged issue, did not start at its tests with no build and no review: $RESUMED"
 }
+# kepttestmockup <kept> <stored>: kepttestblock of a card blocked in its Test step, the copy of the mockup its review
+# read kept with its patch (<kept>, its first line, or - for none) and the mockup stored for #9 now (<stored>, or -).
+kepttestmockup() {
+  KM=$1 SM=$2 kepttestblock 'the changed tests failed again after their 3 fix rounds (exit 1); nothing landed.' 'Add (a).' '' "$GO" '' \
+    '[ "$KM" = - ] || echo "$KM" > "$K/c1-9.mockup.html"; mkdir -p "$ST/mockups"; [ "$SM" = - ] || echo "$SM" > "$ST/mockups/9.html"'
+}
+# Bug it catches: a card passed its review against mockup A and blocked in its Test step; mockup B was stored, and the
+# retry landed on the review of A, with no one holding the change to B. So did one whose review read no mockup.
+t_kepttestmockup() {
+  kepttestmockup '<p>A</p>' '<p>B</p>'
+  [ "$(jq -c '[.rc, .mode, .note]' <<<"$RESUMED")" = '[0,"review","reviewing the kept patch of card c1-9 against the approved mockup stored since its review: no build"]' ] \
+    || fail "a card blocked in its Test step after a review of mockup A, with mockup B stored since, was not reviewed again with no build: $RESUMED"
+}
+t_kepttestmockupnew() {
+  kepttestmockup - '<p>A</p>'
+  [ "$(jq -r .mode <<<"$RESUMED")" = review ] || fail "a card blocked in its Test step after a review with no mockup, with mockup A stored since, was not reviewed again: $RESUMED"
+}
+# Bug it catches: the mockup check sent to review a kept patch whose review read the mockup stored now.
+t_kepttestmockupsame() {
+  kepttestmockup '<p>A</p>' '<p>A</p>'
+  [ "$(jq -c '[.rc, .mode]' <<<"$RESUMED")" = '[0,"land"]' ] || fail "a card blocked in its Test step after a review of the mockup stored now did not start at its tests: $RESUMED"
+}
+# Bug it catches: the resume read the stored mockup (A, the one the kept review read), and the copy was made after it;
+# mockup B, stored between the two (here by worktree.setup, which runs once the retry has written its worktree step),
+# was the copy of a card that started at its tests on the review of A. The card's copy is made before the resume, so
+# the copy it holds as it lands with no review is the one that review read, and B reaches only the next card.
+t_kepttestmockuprace() {
+  local b=$T/$CASE/b.html
+  resumesetup 9
+  portkept 9 c1-9 'the changed tests failed again after their 3 fix rounds (exit 1); nothing landed.' 'echo two >> a.txt' "$GO"
+  jq -cn '{body: "Add (a)."}' > "$K/c1-9.body"; issue 9 2026-01-01 | jq -c '[.body = "Add (a)."]' > "$STUB/issues.json"
+  mkdir -p "$ST/mockups" && echo '<p>A</p>' > "$ST/mockups/9.html" && cp "$ST/mockups/9.html" "$K/c1-9.mockup.html" && echo '<p>B</p>' > "$b" || fail "the mockups could not be made"
+  tune --arg s "cp $b $ST/mockups/9.html" '.worktree.setup = $s'
+  echo 'cp "$PWD.mockup.html" "$STUB/copy-at-test"' >> "$STUB/test-cmd"
+  loop retry 9 > /dev/null || fail "the retry of #9 exited non-zero"
+  # loop: the store must come between the retry's worktree step and its brief, inside card(); only a real run puts it there.
+  loop run --only 9 > "$T/$CASE/run.out" 2>&1
+  cmp -s "$b" "$ST/mockups/9.html" || fail "worktree.setup did not store mockup B during the retried card: $(tail -n 5 "$T/$CASE/run.out")"
+  [ ! -s "$STUB/reviews" ] || fail "the retried card, its copy the mockup A its kept review read, was reviewed again"
+  [ "$(cat "$STUB/copy-at-test" 2>&1)" = '<p>A</p>' ] \
+    || fail "the retried card started at its tests on the review of mockup A with its copy: $(cat "$STUB/copy-at-test" 2>&1); its steps: $(steps 9)"
+}
 t_kepttestvoid() {
   kepttestblock 'the changed tests gave no result 3 times in a row (killed by a signal); nothing landed.' 'Add (a).'
   [ "$(jq -c '[.rc, .mode, .note]' <<<"$RESUMED")" = '[0,"land","starting at the tests from the kept patch of card c1-9: no build and no review"]' ] \
