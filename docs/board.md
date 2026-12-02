@@ -2292,7 +2292,8 @@ With no entry, the tab says what the list is for.
   the list, "Showing N of M" and **Dropped entries (M)**, which opens the M entries that left the list, each with its
   file and line, why it left (expired after the days unseen, dropped by you, or moved up to harm), the judge's reason
   and the proof.
-- **Detail panel**: click a row to show it beside the list. On a phone the panel is under the list. It shows the
+- **Detail panel**: click a row to show it beside the list. In a wide window, it stays in view while you scroll the
+  list, and a panel taller than the window scrolls in itself. On a phone the panel is under the list. It shows the
   level, the kind, the days left, the area, the review that found it, the file (a link to the line), how often it
   was seen again, the judge's reason (**Why it self-heals**), the guard for an Already guarded entry (**Guarded by**),
   the **Proof** and the entry's history.
@@ -2335,7 +2336,8 @@ the bar says to check the entries of one project only.
 - **The card**: its title, which you can edit. It starts as "Self-heals batch: <area> (N entries)", or "Docs sweep:
   <area> (N entries)", and follows the count until you edit it. **Priority** is P3 or P2. The card gets the area's
   label. A card of No area entries gets the area of the file that its first entry names, else the map's `other` area. **Files it touches** gives each file with the count of entries kept in it. **How this card is reviewed**
-  says when an entry is done, and a note says what happens when the card lands or you shut it.
+  says when an entry is done, and a note says what happens when the card lands or you shut it. In a wide window, the
+  card stays in view while you scroll the entries, and a card taller than the window scrolls in itself.
 
 **File and queue** files the card, or cards, with only the entries you keep, and the loop builds each in its turn,
 also when new issues start in Held. **File held**
