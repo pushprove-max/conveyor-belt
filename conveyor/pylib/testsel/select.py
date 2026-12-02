@@ -4,14 +4,17 @@
 
   coverage map (.conveyor/test-changed.sh covof, covlines): read_map, cov_units, cov_stale, changed_lines, lines_at,
     line_units
+  narrowing (.conveyor/test-changed.sh narrowpy: pickend, cnarrow, freshen): runner_cases, linked_whole,
+    case_narrow, fresh_cases
   readers: readers.py
   links (.conveyor/test-links.json: lib/testlist.sh linkslive(), jq/linkslive.jq, linksto(), changelinks(),
     changecases(), mainlinks()): links_live, links_to, change_links, change_cases, main_links
   caps (test.cardFiles: lib/testrun.sh testcap(), lib/cardlist.sh readcap(), lib/testlist.sh selfirst()): cap,
     read_cap, sel_first
 
-read_map refuses a line of a shape it does not know with Refused, which names the line. NotHeld is covof()'s
-failure: the map cannot stand for the change, and the rules after it pick.
+read_map refuses a line of a shape it does not know with Refused, which names the line; so does cov_units a line
+whose numbers cannot be trusted (a number named twice, or one the map does not name). NotHeld
+is covof()'s failure: the map lists no case for the change, and the rules after it pick.
 """
 import json
 import re
@@ -21,6 +24,7 @@ from .readers import Refused, eng, src, tst
 
 HUB = 50  # covlines: a changed line that more units ran is a hub line; the lines its condition guards stand for it
 CASE = re.compile(r"[A-Za-z0-9_-]+")
+RUNNER = "conveyor/conveyor.test.sh"  # the engine's runner: a unit of it is one engine case
 Rows = list[tuple[int, dict]]
 
 
@@ -53,44 +57,65 @@ def read_map(text: str, name: str) -> Rows:
 
 def _numbers(rows: Rows) -> dict[str, tuple[str | None, str]]:
     """The map's units by number: (its test file's path, None for a number the map does not name; its case, "" for a
-    whole file). NotHeld when a test file or unit number is named twice: two maps were merged."""
+    whole file). Refused, naming the line, when a test file or unit number is named twice: two maps were merged."""
     paths: dict[str, str] = {}
     units: dict[str, tuple[str | None, str]] = {}
     for n, r in rows:
         if "testfile" in r and "path" in r:
             if _key(r["testfile"]) in paths:
-                raise NotHeld(f"line {n}: test file number {_key(r['testfile'])} is named twice")
+                raise Refused(f"coverage.jsonl line {n}: test file number {_key(r['testfile'])} is named twice")
             paths[_key(r["testfile"])] = r["path"]
     for n, r in rows:
         if "unit" in r:
             if _key(r["unit"]) in units:
-                raise NotHeld(f"line {n}: unit number {_key(r['unit'])} is named twice")
+                raise Refused(f"coverage.jsonl line {n}: unit number {_key(r['unit'])} is named twice")
             c = r.get("case")
             units[_key(r["unit"])] = (paths.get(_key(r.get("testfile"))), "" if c in (None, False) else str(c))
     return units
 
 
+def _units(n: int, r: dict) -> list[int]:
+    """A row's units (none: []): a list of unit numbers, else Refused naming the line. Bug: a string's characters
+    were read as unit numbers, so "7" selected unit 7 alone where the bash selector held no map."""
+    u = r.get("units", [])
+    if not isinstance(u, list) or not all(isinstance(x, int) and not isinstance(x, bool) for x in u):
+        raise Refused(f"coverage.jsonl line {n}: the units of {r.get('fn')} are no list of unit numbers")
+    return u
+
+
+def _row_pairs(n: int, r: dict, us: Iterable, units: dict[str, tuple[str | None, str]]) -> list[tuple[str, str]]:
+    """cov_units' lookup of one row (line <n>): the (test file, case) pair of each unit of <us>, in order; Refused,
+    naming the line, when a unit is not in <units> (_numbers()) or names no test file of the map."""
+    out: list[tuple[str, str]] = []
+    for u in us:
+        t = units.get(_key(u))
+        if t is None or t[0] is None:
+            raise Refused(f"coverage.jsonl line {n}: unit {_key(u)} of {r['fn']} names no test file of the map")
+        out.append((t[0], t[1]))
+    return out
+
+
 def cov_units(rows: Rows, path: str, fns: Iterable[str], lov: dict | None = None) -> list[tuple[str, str]]:
     """covof's lookup: the (test file, case) pairs of the units the map lists for each function of <fns> in <path>,
     or of the units that ran its changed lines (<lov>: {fn: [unit]}), each once, in the map's order; case "" is a
-    whole test file. NotHeld when a number is named twice (_numbers()), a function has no row with a unit, or a row
-    names a unit, or a unit a test file, that the map does not name."""
+    whole test file. NotHeld when a function has no row with a unit, or none is selected; Refused, naming the line,
+    when a number is named twice (_numbers()), a row names a unit, or a unit a test file, that the map does not name
+    (_row_pairs()), or a row of <fns> has units of another shape (_units())."""
     fns, lov, units = list(fns), lov or {}, _numbers(rows)
     mine = [(n, r) for n, r in rows if r.get("file") == path and "sum" in r]
+    for n, r in mine:
+        if r.get("fn") in fns:
+            _units(n, r)
     for fn in fns:
         if not any(r.get("fn") == fn and r.get("units") for _, r in mine):
             raise NotHeld(f"{path}: the map lists no case for {fn}")
     out: list[tuple[str, str]] = []
     for n, r in mine:
-        if r.get("fn") not in fns:
-            continue
-        got = lov.get(r["fn"])
-        for u in (r.get("units") or []) if got is None else got:
-            t = units.get(_key(u))
-            if t is None or t[0] is None:
-                raise NotHeld(f"line {n}: unit {_key(u)} of {r['fn']} names no test file of the map")
-            if (t[0], t[1]) not in out:
-                out.append((t[0], t[1]))
+        if r.get("fn") in fns:
+            got = lov.get(r["fn"])
+            for pair in _row_pairs(n, r, (r.get("units") or []) if got is None else got, units):
+                if pair not in out:
+                    out.append(pair)
     if not out:
         raise NotHeld(f"{path}: the map lists no case for the change")
     return out
@@ -105,6 +130,47 @@ def cov_stale(rows: Rows, path: str, fns: Iterable[str], sums: dict[str, str], s
             first.setdefault(r.get("fn"), r["sum"])
     same = set(same)
     return [f for f in fns if f in sums and f not in same and str(sums[f]) != str(first.get(f, ""))]
+
+
+def runner_cases(rows: Rows) -> set[str]:
+    """mapcases' COVCASES: the cases the map holds as units of the engine's runner (RUNNER)."""
+    ns = {_key(r.get("testfile")) for _, r in rows if r.get("path") == RUNNER}
+    return {r["case"] for _, r in rows if "unit" in r and isinstance(r.get("case"), str) and r["case"]
+            and _key(r.get("testfile")) in ns}
+
+
+def linked_whole(linked: dict[str, dict], picked: Iterable[str], held: Callable[[], set[str]]) -> list[str]:
+    """pickend's linked engine case files ({file: {by: [the changed files that link it], cases: [its t_ cases], None
+    when it is not there}}): those that run whole (area), sorted. One runs by the map's cases alone when the map
+    picked the change of each file that links it (<picked>: covpick) and holds each of its cases (<held>(), read
+    once: runner_cases(); none held, none so)."""
+    p, got, out = set(picked), None, []
+    for t in sorted(linked):
+        v = linked[t]
+        if all(f in p for f in v["by"]) and v["cases"] is not None:
+            got = held() if got is None else got
+            if got and set(v["cases"]) <= got:
+                continue
+        out.append(t)
+    return out
+
+
+def case_narrow(covsel: bool, areawhole: bool, runner: bool, cases: list[str]) -> bool:
+    """cnarrow (issue 1723): a listed engine case file brings none of its cases, as the coverage map chose the tests
+    of a changed file (<covsel>), the selection holds no engine file's whole area (<areawhole>) and nothing chose the
+    runner whole (<runner> chosen with no <cases>)."""
+    return covsel and not areawhole and not (runner and not cases)
+
+
+def fresh_cases(cases: list[str], full: list[str]) -> list[str] | None:
+    """freshen's runner cases of a file main changed, within the change's selection (<full>: its runner cases, none:
+    the runner whole): <cases> (none: the runner whole) less those it does not hold, sorted; None, the file brings no
+    case, when none is left."""
+    if not full:
+        return cases
+    if not cases:
+        return full
+    return sorted(set(cases) & set(full)) or None
 
 
 def changed_lines(hunks: Iterable[tuple[int, int | None]], s: int, e: int) -> list[int]:
@@ -142,9 +208,15 @@ def lines_at(main: list[tuple[int, int, int, int, bool]], s: int, e: int, lines:
 def line_units(rows: Rows, path: str, q: dict, guards: dict[str, list[int]]) -> dict[str, dict]:
     """covlines: for each function of <q> ({fn: {lines, lo, hi}}, at the map's commit), the units that ran its changed
     lines, {fn: {u: [unit], b: bool}}: a line with no row stands as the rows on each side of it; a hub line (one more
-    than HUB units ran) whose condition <guards> ({line: [line]}) names, as the rows of the lines it guards (b)."""
+    than HUB units ran) whose condition <guards> ({line: [line]}) names, as the rows of the lines it guards (b).
+    Refused when a line row of <q> has no line number, or no units or units that are no list of numbers (_units())."""
     out = {}
     for fn, v in q.items():
+        for n, r in rows:
+            if r.get("file") == path and "line" in r and r.get("fn") == fn:
+                if not isinstance(r["line"], int) or isinstance(r["line"], bool) or "units" not in r:
+                    raise Refused(f"coverage.jsonl line {n}: a line row of {fn} with no line number or no units")
+                _units(n, r)
         lr = sorted((r for _, r in rows if r.get("file") == path and "line" in r and r.get("fn") == fn
                      and v["lo"] <= r["line"] <= v["hi"]), key=lambda r: r["line"])
         if not lr:

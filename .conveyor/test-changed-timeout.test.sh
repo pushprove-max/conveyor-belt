@@ -9,6 +9,8 @@
 # failed, not as timed out, and the case that passed before the limit was lost in that output.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
 . "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor; p_ncpu (portable.sh)
 # The runs this test starts (wk: the pids of this round's workers) are each in a process group of their own

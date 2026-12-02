@@ -7,6 +7,8 @@
 # (eend ran), as the default action of the signal gives the same status.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
 . "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 # On its end, the test kills the group of a run still going (p, set in sigrun), with its stub, and removes its folder.

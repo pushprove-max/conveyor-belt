@@ -10,6 +10,8 @@ AT=@
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t${AT}example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t${AT}example.com
 # The loop's test step sets these: left set, the scratch test-changed.sh runs below would select the card's files too.
 unset CONVEYOR_SHELL_TEST_CASE CONVEYOR_TEST_LOG CONVEYOR_TEST_FILELIST CONVEYOR_TEST_RERUN CONVEYOR_TEST_CASES
+# Each covof below also runs its bash twin (covsh), and a run whose pylib.testsel answer differs stops (#2193).
+export CONVEYOR_PY_VERIFY=1
 bad=0; n=0
 ok() { n=$((n + 1)); echo "ok $n - $1"; }
 no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
@@ -21,6 +23,8 @@ no() { n=$((n + 1)); echo "not ok $n - $1"; bad=1; }
 # parts that each run one; a hook with a function its whole test file runs and one no test runs.
 R=$T/r; mkdir -p "$R/.conveyor" "$R/conveyor/lib" "$R/conveyor/tests" "$R/.claude/scripts/__tests__" "$R/.claude/hooks/__tests__"
 cp "$HERE/coverage.sh" "$HERE/test-changed.sh" "$HERE/funcs.awk" "$HERE/test-share.sh" "$HERE/lint-shell.sh" "$R/.conveyor/"; cp "$ROOT/conveyor/lib/portable.sh" "$ROOT/conveyor/lib/loadfactor.sh" "$ROOT/conveyor/lib/code.awk" "$R/conveyor/lib/"
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=$ROOT/conveyor
 # portable.sh and loadfactor.sh (which coverage.sh sources) and code.awk (which test-changed.sh reads) outside the map, so the map check of a one-file run passes (issue 1723's checks of its exit, below).
 printf '%s\n' '{"outside": "conveyor/lib/portable.sh"}' '{"outside": "conveyor/lib/loadfactor.sh"}' '{"outside": "conveyor/lib/code.awk"}' '{"area": "a", "file": "conveyor/lib/f.sh"}' '{"area": "a", "test": "a.test.sh"}' > "$R/.conveyor/engine-areas.json"
 printf 'fone() {\n  echo one\n}\nftwo() {\n  echo two\n}\nfbare() {\n  echo bare\n}\nfthree() {\n  echo three\n}\n' > "$R/conveyor/lib/f.sh"
@@ -231,10 +235,13 @@ got=$(sel "$F/new")
 grep -qxF 'coverage map rule: conveyor/lib/f.sh fone(): covof' "$F/out" \
   && ok "the run says covof picked the tests of a function the map holds" \
   || no "conveyor/lib/f.sh fone() changed, the map holds it: no covof rule line: $(cat "$F/out")"
-# A map whose unit numbers are not each named once (two maps merged line by line) is not read: the change runs by area.
+# A map whose unit numbers are not each named once (two maps merged line by line) is not read: the change runs by area,
+# and the run names the line (E9, #2193: it was left out with no word of which line, so no one could mend it).
 { cat "$F/new"; jq -c 'select(has("unit")) | .case = "two"' "$F/new" | head -n 1; } > "$F/dup"
 [ "$(sel "$F/dup" | sed -n 's/^TESTRUN case	conveyor\/tests\/a.test.sh	//p' | paste -sd ' ' -)" = "bad evc evl evs one two" ] \
-  && ok "a map that names a unit number twice is not read, and the change runs its area's cases" || no "two rows of one unit number: $(cat "$F/out")"
+  && grep -qE "^test-changed: pylib.testsel cov of conveyor/lib/f.sh refused its input: testsel: coverage.jsonl line $(($(wc -l < "$F/new") + 1)): unit number [0-9]+ is named twice$" "$F/out" \
+  && ok "a map that names a unit number twice is not read, the change runs its area's cases, and the run names the line" \
+  || no "two rows of one unit number (the second on line $(($(wc -l < "$F/new") + 1))): $(cat "$F/out")"
 # Issue 1723. A card's Test step runs each file the engine lists (from the area map: a.test.sh for f.sh; b.test.sh, as
 # a file the engine can list for its own reasons) alone, through --file, with the list in CONVEYOR_TEST_FILELIST. Bug:
 # each listed case file ran all its cases, so a change to fone ran bad, one and two of a.test.sh and other of b.test.sh,

@@ -6,6 +6,8 @@
 # "# loop: <why>" fails it too, and so does a hand-written CLI stub it adds with no "# stub: <why>".
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 n=0; bad=0
 ok() { n=$((n + 1)); echo "ok $n - $1"; }

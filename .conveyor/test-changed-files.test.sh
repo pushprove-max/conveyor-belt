@@ -8,6 +8,8 @@
 # file; a list written before (naming the runner) or a flaky case kept off under its case file is no longer read.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 # shellcheck source=.conveyor/tests/loadlimit-helper.sh
 . "$HERE/tests/loadlimit-helper.sh" # loadlimit: a time limit scaled by the run's load factor
 # The stub runner's wait for the other file's run, worked out here: a runner that sourced test-share.sh itself would

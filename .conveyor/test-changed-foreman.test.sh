@@ -10,6 +10,8 @@
 # missing-price test, which the card's own selector, testsel(), must then select (below).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd -P); ROOT=$(dirname "$HERE")
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=${HERE%/*}/conveyor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # Bug: the state-dir call below (lib/paths.sh) and test-changed.sh read the build machine's host file and versions
 # folder, which can name another state folder or be unreadable: the scratch repo's own folders stand in for them.

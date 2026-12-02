@@ -6,6 +6,8 @@
 # line at a time, or splits a text that is not the records, is refused.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+# The scratch test-changed.sh runs the engine's pylib.testsel (tsel): the scratch checkout holds no pylib/.
+export CONVEYOR_TESTSEL_CODE=$ROOT/conveyor
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 chk() { bash "$ROOT/.conveyor/no-records-split.sh" "$@"; }
 # recs piped to jq -Rs and split with splits("\n").
