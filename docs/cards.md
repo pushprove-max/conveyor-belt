@@ -238,7 +238,9 @@ on main whose path ends in `/lib/a.sh` when main has no `lib/a.sh`. Each one sho
 The section stays under 2,000 characters: findings that do not fit are left out. The fix session of review findings
 gets the same section, with all the findings of its own review first: the limit of 5 counts only the older findings.
 The review, the judge and the other sessions do not get it. A card with no Done-when item and no such finding gets
-no section.
+no section. The card records stay locked only while the section reads them, not while it sorts the findings. The build
+or fix line shows `willcheckLockSec`, the seconds it waited for that lock, and `willcheckSec`, the seconds it read and
+sorted the records. Each one shows only when it is 1 second or more.
 
 When an issue has an approved mockup (`conveyor.sh mockup`, [Commands](commands.md)), its card gets a copy as it
 starts: `<worktree>.mockup.html`, beside the card's worktree, not in it, so the change never holds it. The build, fix

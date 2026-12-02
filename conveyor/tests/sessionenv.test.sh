@@ -444,7 +444,7 @@ DELTARUN='attempts() { [ -z "$1" ] || printf "%s\n" "$ATTHEAD" APPROACH-ONE JUDG
   fixrun() {
     local c=c7 n=7 br="" mode="" wt=$1 issue="{}" sprompt=${DSP:-brief} rline="{\"sameClass\":true}" ended="{}" res=NO-GO pass=1 rounds=0 rep=rep priv="" p1="" fixed=0 after="" go=""
     afterreview() { after=fix; }; reviewlines() { :; }; locked() { :; }; began() { :; }; numbered() { echo E1; }; fixlines() { echo "E1 a finding"; }; bugunlock() { :; }
-    willcheck() { echo "# What the review will check"; }; again() { :; }; fixattempt() { :; }; rounded() { :; }; mutsession() { echo "$7"; }; checked() { printf "%s\n" "$7"; }
+    willcheck() { [ "$4" != times ] || echo "{}"; echo "# What the review will check"; }; again() { :; }; fixattempt() { :; }; rounded() { :; }; mutsession() { echo "$7"; }; checked() { printf "%s\n" "$7"; }
     cardfix; [ "$go" = next ]; }; '
 # Fails when brief <file> is not the delta: the card prompt in it, or a part of the delta missing or out of order.
 deltaok() { # <file> <what it was told on>

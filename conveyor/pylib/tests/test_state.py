@@ -66,6 +66,8 @@ GOOD = [
     line("start", of="file", plan={"cards": True, "split": {"verdict": "split", "slices": []}}, replaces=[{"n": 1, "files": ["a"], "open": True}],
          slices=[{"files": ["a"]}], handed=[{"n": 1, "files": ["a"], "to": [2]}]),
     line("start", of="land", waitFor="turn", reloadSec=1.25),
+    line("build", willcheckLockSec=1.25, willcheckSec=2.5),
+    line("fix", willcheckSec=1),
     line("start", of="test", before="review"),
     line("test", "fail", reused=False, brokeMain="c0", skipped="owner", checks=True, ended="failed", before="review",
          refused="refused full run: x", wait=1, slotWait=None, run=2, slotsFree=0, carried=[], partial=[], ran=["a"],
@@ -97,6 +99,9 @@ GOOD = [
     line("rebase", port=True),
 ]
 ODD = {"x": [1]}
+# willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
+WILLBAD = [json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
+           json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
 
 
 def fixtures():
@@ -123,6 +128,7 @@ def fixtures():
                     # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
                     json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
                     json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
+                    *WILLBAD,
                     json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
                     json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
                     json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -203,6 +209,10 @@ class Check(Folder):
         # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by both checks).
         scope = texts.index(json.dumps(line("review", scope="partial"))) + 1
         self.assertIn(scope, refused, f"check.jq took a review line of scope partial: {texts[scope - 1]}")
+        # willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and a picked line (bug: a time
+        # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by either check).
+        will = {texts.index(t) + 1 for t in WILLBAD}
+        self.assertEqual(will - refused, set(), f"check.jq took a bad willcheck time fixture line: {[texts[i - 1] for i in sorted(will - refused)]}")
         # The last three fixture lines carry a lockSec of -1 and of "1" on a picked line, and one on a worktree line:
         # agreement alone passes when both checks take them, so each must be refused (bug: a lockSec off a picked line).
         lock = set(range(len(texts) - 2, len(texts) + 1))
