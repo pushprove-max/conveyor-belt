@@ -593,8 +593,15 @@ t_ocfixresume() {
 # Issue 2602. Bugs: the start check (startcheck()) runs OpenCode bare, not read-only as ocrun() does (1.x --pure; 2.x
 # --standalone --archived, the read-only agent, no project config), on another model, or loses OpenCode's exit.
 t_ocstartcheck() {
-  ocsetup; echo 'head -n 1 "$STUB/oc-run" >> "$STUB/runs"; exit "${OCRC:-0}"' > "$STUB/oc-cmd"
+  ocsetup; echo 'head -n 1 "$STUB/oc-run" >> "$STUB/runs"; printf "%s\n" "${OPENCODE_CONFIG_CONTENT:-none}" >> "$STUB/oc-perms"; exit "${OCRC:-0}"' > "$STUB/oc-cmd"
   fx_in 'c="{\"seat\": \"builder\", \"cli\": \"opencode\", \"model\": \"opencode:prov/mod-1\", \"account\": \"\"}"; startcheck "$c"; echo "rc=$?"; echo 2.3.0 > "$STUB/oc-version"; startcheck "$c"; echo "rc=$?"; OCRC=3 startcheck "$c"; echo "rc=$?"'
   [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'rc=0 rc=0 rc=3' ] && grep -qx OPENCODE_DISABLE_PROJECT_CONFIG=1 "$STUB/oc-env" && [ "$(cat "$STUB/runs")" = "$(printf '%s\n' 'run --pure --format json --agent conveyor-readonly -m prov/mod-1' 'run --standalone --archived --format json --agent conveyor-readonly -m prov/mod-1' 'run --standalone --archived --format json --agent conveyor-readonly -m prov/mod-1')" ] \
     || fail "startcheck on OpenCode 1.19.5, then 2.3.0, then 2.3.0 exiting 3, did not run read-only (ocrun()) on prov/mod-1 and keep its exit: $(cat "$T/$CASE/run.out" "$STUB/runs" "$STUB/oc-env" 2>&1)"
+  # Bug: the probe copies ocrun()'s flags but not its deny-all OPENCODE_CONFIG_CONTENT, so OpenCode may write and run
+  # shell tools. Each of the three runs must deny every tool but read, glob, grep and list, in its own agent too.
+  [ "$(wc -l < "$STUB/oc-perms")" = 3 ] && jq -se 'length == 3 and all(.[]; .permission as $p | .default_agent == "conveyor-readonly"
+      and .agent["conveyor-readonly"] == {mode: "primary", permission: $p}
+      and ($p | keys_unsorted) == ["*", "read", "glob", "grep", "list", "external_directory"] and ($p | del(.external_directory) | .["*"] == "deny" and ([.[]] - ["deny"] | all(. == "allow")))
+      and $p.external_directory["*"] == "deny")' "$STUB/oc-perms" >/dev/null \
+    || fail "startcheck on OpenCode did not run with every tool but reading denied (ocrun()'s OPENCODE_CONFIG_CONTENT): $(cat "$STUB/oc-perms" 2>&1)"
 }

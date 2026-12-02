@@ -197,6 +197,9 @@ t_agystartcheck() {
   fx_in 'startcheck "{\"seat\": \"builder\", \"cli\": \"antigravity\", \"model\": \"gem-2\", \"account\": \"\"}"; echo "rc=$?"'
   grep -qx 'rc=0' "$T/$CASE/run.out" && [ "$(paste -sd ' ' "$STUB/agy-args")" = "-p The task is in the message on stdin. --input-format stream-json --output-format stream-json --disable-slash-commands --settings $AGYSET --print-timeout 120s --model gem-2 --sandbox" ] \
     || fail "startcheck {cli: antigravity, model: gem-2} did not ask agy read-only (agyro()) on that model: $(cat "$T/$CASE/run.out" "$STUB/agy-args" 2>&1)"
+  # Bug: startcheck() sends agy an empty message; the stub still says OK, so only the one user message on stdin shows it.
+  jq -se 'length == 1 and .[0].event == "user" and .[0].message.content == "Reply with the one word OK."' "$STUB/agy-in" >/dev/null \
+    || fail "startcheck {cli: antigravity, model: gem-2} did not give agy the prompt as one stream-JSON message on stdin: $(cat "$STUB/agy-in" 2>&1)"
   [[ $(jq -r '.["conveyor-card-guard"].PreToolUse[0].hooks[0].command' "$STUB/agy-hooks") == *' --readonly '* ]] \
     || fail "startcheck's agy call ran without the read-only guard hook (agyready readonly): $(cat "$STUB/agy-hooks" 2>&1)"
   rm -f "$STUB/agy-args"
