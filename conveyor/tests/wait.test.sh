@@ -164,6 +164,22 @@ t_casessidelast() {
   [ "$rc" = 1 ] || fail "cases_side side_ 8 f returned $rc, not 1, when case f failed"
 }
 
+# Bug: lockwaits (wait.sh) takes a flock process that is not waiting at a lock for one that is, as under() does, so a
+# race case lets the lock holder go on before the other call waits for it, and passes with no contention. The flock
+# under a holds a free lock and runs cat (held on a FIFO): it is not waiting. The flock under b waits at the case's lock.
+t_lockwaits() {
+  local d=$T/$CASE h a b; mkdir -p "$d"; mkfifo "$d/fifo"
+  exec {h}>"$d/lock"; flock "$h" || fail "the case could not take its own lock"
+  # Each `; :` keeps the subshell from running flock in its own place: a and b are the shells that flock runs under.
+  # Each shuts the case's lock fd, which it would otherwise keep open, and the lock held, once the case shuts it.
+  ( exec {h}>&-; flock "$d/free" cat "$d/fifo" > /dev/null; : ) & a=$!
+  ( exec {h}>&-; flock "$d/lock" true; : ) & b=$!
+  wait_until "under $a cat" && under "$a" flock || fail "the flock under a did not take its free lock and run cat"
+  ! lockwaits "$a" || fail "lockwaits $a took a flock that holds a free lock and runs cat for one waiting at a lock"
+  wait_until "lockwaits $b" || fail "lockwaits $b did not see a flock waiting at the case's lock"
+  exec {h}>&-; echo > "$d/fifo"; wait "$a" "$b"
+}
+
 # Bugs (event barriers, lib.sh): ev_wait goes on before the background process calls ev_signal, or without reading the
 # signal; it does not wake when that process does; a signal sent while no ev_wait runs is lost, or taken by two of
 # them; a signal sent before the first ev_wait of its name is lost; once the ev folder is made anew, ev_wait reads the

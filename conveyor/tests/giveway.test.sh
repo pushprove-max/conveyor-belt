@@ -142,10 +142,14 @@ t_givewaysettle() {
   ! flock -n "$ST/cards.jsonl" true || gwstop "settle()'s give-way read the other claims with no lock on the card records, which claim() takes"
   # shellcheck disable=SC2329 # called by gweng: locked()'s flock tells the case that #8 is at the records lock, then takes it
   gw8() { flock() { unset -f flock; echo > "$STUB/at8"; command flock "$@"; }; locked claim c8-8 "$CARDS/c8-8" $$; }
-  # The FIFO's write end shut there: its read ends then. at8 is opened read and write once #8 ends, as above.
+  # The FIFO's write end shut there: its read ends then. at8 is opened read and write once #8 ends, as above. at8 comes
+  # before flock runs, and a flock that has started may not yet have asked for the lock, so the case lets the give-way
+  # go on only once the kernel has #8's flock waiting at the lock (lockwaits, tests/wait.sh): a give-way let go before
+  # that would end, and let the lock go, before #8 comes to it, with no wait.
   ( exec {fd}>&-; gweng gw8 > "$STUB/claim8" 2>&1; echo $? > "$STUB/claim8.rc"; [ ! -p "$STUB/at8" ] || exec {f}<>"$STUB/at8" ) & c=$!
   read -r _ < "$STUB/at8"
-  [ ! -e "$STUB/claim8.rc" ] || gwstop "#8's claim() ended before it came to the records lock: $(cat "$STUB/claim8")"
+  wait_until "lockwaits $c || [ -e '$STUB/claim8.rc' ]"
+  [ ! -e "$STUB/claim8.rc" ] && lockwaits "$c" || gwstop "#8's claim() did not wait at the records lock while the give-way held it: $(cat "$STUB/claim8")"
   printf '{}' >&"$fd"; exec {fd}>&-; fd=''
   wait "$c"; echo >&"$go"; wait "$s"; exec {go}>&-
   [ "$(jq -c '[.held, .away, .gave, .to]' "$STUB/claim7" 2>/dev/null)" = "[false,true,$g,8]" ] \
