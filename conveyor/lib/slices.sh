@@ -442,12 +442,6 @@ splitplan() { # <issue>
   # Kept at once: the first test replaces PIPESTATUS. Bug: the second read an unset item, and set -u failed the call.
   local s=("${PIPESTATUS[@]}"); [ "${s[0]}" = 0 ] && [ "${s[2]}" = 0 ]
 }
-# The lines of an issue's body (its input) that are its own text, each with its \r and trailing blanks cut: those not
-# in a fenced code block (``` or ~~~) and not quoted (>). splitmade() and growopen() find a slice's notes there, on any
-# line: an owner may write above them, and an issue that quotes a slice is not that slice. Bug: an open issue that
-# quoted a grown slice in a code block was taken for it, and closed.
-BODYLINES='def bodylines: . // "" | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; ""))
-  | reduce .[] as $l ({f: false, o: []}; if $l | test("^\\s*(```|~~~)") then .f |= not elif .f or ($l | test("^\\s*>")) then . else .o += [$l] end) | .o;'
 # The slices of <issue> that card <card> filed or made for its plan before it stopped (splitfile(), splitcards()): the
 # issues, open or closed, with the follow-up label or not, or the queue's cards with no GitHub issue, picked or not,
 # with a line of their own text (BODYLINES) that names <card> as the card that split <issue>. Prints a JSON list with
@@ -650,11 +644,10 @@ growopen() { # <issue>
   r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects | select(.issue == $n)] | {filed: ([.[] | select(.step == "grown" and (.grown.filed | type) == "array")
       | [.grown.filed, .grown.slices // []] | transpose[] | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries), plan: ([.[] | select(.step == "start" and (.replaces | type) == "array"
       and (.slices | type) == "array" and all(.slices[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string"))) | {key: .card, value: .slices}] | from_entries), started: ([.[] | select(.step == "start" and (.replaces | type) == "array") | .card] | unique)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
-  l=$(openissues number,body,authorAssociation) && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY"'[.[] | (.body | bodylines) as $b | ($b | index("## The files of that change this slice builds again")) as $i
-      | (first($b[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) ")?.c) // null) as $by | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
+  l=$(openissues number,body,authorAssociation) && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY$GROWSLICE"'[.[] | (.body | bodylines) as $b | ($b | slicefiles) as $i
+      | ($b | sliceby($n)) as $by | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
       | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at | (.number | tostring) as $k
-      | {n: .number, by: $by, own: (openedby($ow).role == "you"), at: $at, files: ((if $i == null then [] else $b[$i + 1:] | map(select(. != "")) | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e
-          | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end) | if . != [] then . elif $r.filed[$k] then $r.filed[$k]
+      | {n: .number, by: $by, own: (openedby($ow).role == "you"), at: $at, files: ($i // [] | if . != [] then . elif $r.filed[$k] then $r.filed[$k]
           elif $by != null and $at != null and $at[0] <= $at[1] and ($r.plan[$by] | length) == $at[1] then $r.plan[$by][$at[0] - 1].files else [] end)}]' <<<"$l" 2>/dev/null) && [ -n "$l" ] && printf '%s\n' "$l"
 }
 # The earlier slices <prior> (growprior()) of <issue> closed, before card <card> files the slices of its grown change

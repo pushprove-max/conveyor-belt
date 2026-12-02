@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The growth check's helpers (growcheck(), lib/slices.sh, which sources this file): the earlier slices of an issue's
 # grown change (growprior(), growgone()) and a split part's side of the check (growpart(), growparts(), SPLITGROWN;
-# lib/snapshot.sh sources this file for SPLITGROWN too); splitlost(), the slice a failed create may have filed; and the
+# lib/snapshot.sh sources this file for SPLITGROWN too, lib/testaction.sh for GROWTO); splitlost(), the slice a failed create may have filed; and the
 # withdrawal of a split's slices (splitbusy(), splitfence(), splitwithdraw(), splitback()); splitgone(), the parts of a
 # stopped split that are gone from the queue.
 # The slice cards of a split, in jq: splitgrown($ids; $grown; f) is the entry ids $ids (a split line's cards) with the
@@ -17,6 +17,35 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # split's slice whose listed card ended so no longer holds its umbrella open (#2040).
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
 PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
+# The lines of an issue's body (its input) that are its own text, each with its \r and trailing blanks cut: those not
+# in a fenced code block (``` or ~~~) and not quoted (>). splitmade() and growopen() find a slice's notes there, on any
+# line: an owner may write above them, and an issue that quotes a slice is not that slice. Bug: an open issue that
+# quoted a grown slice in a code block was taken for it, and closed. Here, not in lib/slices.sh: testpick()
+# (lib/testaction.sh, which sources this file) reads the notes too.
+BODYLINES='def bodylines: . // "" | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; ""))
+  | reduce .[] as $l ({f: false, o: []}; if $l | test("^\\s*(```|~~~)") then .f |= not elif .f or ($l | test("^\\s*>")) then . else .o += [$l] end) | .o;'
+# Two jq defs on an issue body's own lines (bodylines, BODYLINES), as splitfile() writes a grown slice of <issue> $n:
+# sliceby($n), the card its "slice <i> of <k>" note names (null when none), and slicefiles, the "- " lines under its
+# file heading (blank lines skipped; null with no heading). growopen() and growto() read a slice so.
+# shellcheck disable=SC2034 # used in lib/slices.sh (growopen()) and lib/testaction.sh (testpick())
+GROWSLICE='def sliceby($n): first(.[] | capture("^\\s*Follow-up of #\($n): slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) ")?.c) // null;
+  def slicefiles: index("## The files of that change this slice builds again") as $i | if $i == null then null else .[$i + 1:] | map(select(. != ""))
+    | (first(range(length) as $j | select(.[$j] | startswith("- ") | not) | $j) // length) as $e | .[:$e] | map(.[2:] | sub("^\\s+"; "") | ltrimstr("`") | rtrimstr("`")) end;'
+# A jq def, given BODYLINES, OPENEDBY (lib/paths.sh) and GROWSLICE: growto($al; $iss; $ow) is, for each handed item
+# with no to (a start line an engine wrote before growresume() recorded to), the open slices of $iss (the open issues,
+# with body and authorAssociation) that were filed in its place, each {p: the issue, n: the slice, f: the item's
+# files}, as testpick() reads a to. Such a slice is one you opened ($ow, the pack's owners list) whose note names
+# (sliceby) a card whose start line of <issue> p names the item's n as replaced with one of its files, and whose file
+# heading lists one of them, or lists none (its files unknown). Bug: a filing recovered before to was recorded named no
+# slice, and growgone() takes its files as handed, so no later card records one: a Foreman order with `Depends on:`
+# the replaced slice started once p landed, while the slice filed in its place was open.
+# shellcheck disable=SC2034 # used in lib/testaction.sh (testpick())
+GROWTO='def growto($al; $iss; $ow): [$al[] | objects | select(.step == "start") | .issue as $p | .handed // empty | arrays | .[] | objects
+    | select(has("to") | not) | (.files // [] | arrays | map(strings)) as $hf | (.n | numbers) as $k
+    | [$al[] | objects | select(.step == "start" and .issue == $p and any(.replaces // empty | arrays | .[] | objects;
+        .n == $k and any(.files // [] | arrays | .[]; IN($hf[])))) | .card | strings] as $by
+    | $iss[] | objects | select(openedby($ow).role == "you") | (.body | bodylines) as $b | select($b | sliceby($p) | IN($by[]))
+    | select($b | slicefiles // [] | . == [] or any(.[]; IN($hf[]))) | {p: $p, n: (.number | numbers), f: $hf}];'
 # Before card <card> files <slices> (the slices of its grown change, whose files are <files>), the slices that earlier
 # cards of <issue> filed for their grown changes and that are still open (growopen()), each with the files its body
 # lists now (the owner may have edited them), and only those you opened (own; bug: an issue someone else opened with a
