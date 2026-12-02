@@ -71,7 +71,8 @@ t_transcriptnone() {
 # init event, naming its session. With <transcript>, Claude Code's transcript of that session is in the default
 # login's projects folder ($HOME/.claude, here $T/$CASE/home) for the card's worktree. With <account>, the card's
 # worktree line names that account, the host file gives it the folder $T/$CASE/acct, and the transcript is there.
-stoprun() { # [transcript] [account]
+# With <answer ids> (space-separated), the output also names those answers, and the card settings set the cache time 5m.
+stoprun() { # [transcript] [account] [answer ids]
   local w=$T/$CASE/cards/c1-7 d=$T/$CASE/home/.claude
   setup '[]'; mkdir -p "$w" "$T/$CASE/home" || fail "the card's worktree"
   if [ -n "${2:-}" ]; then
@@ -80,8 +81,10 @@ stoprun() { # [transcript] [account]
   fi
   jq -cn '{card: "c1-7", issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: "", step: "start", result: "", of: "build"}' >> "$ST/cards.jsonl"
   echo "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"$TSID\",\"model\":\"m\"}" > "$w.out"
+  local i cs=''; for i in ${3:-}; do jq -cn --arg i "$i" '{type: "assistant", message: {id: $i}}' >> "$w.out"; done
+  [ -z "${3:-}" ] || { cs="CARD_SETTINGS=$T/$CASE/settings.json; "; jq -cn '{env: {CLAUDE_CODE_PROMPT_CACHE_TTL: "5m"}}' > "$T/$CASE/settings.json"; }
   if [ -n "${1:-}" ]; then d=$d/projects/$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$d" && printf '%s\n' "$1" > "$d/$TSID.jsonl" || fail "the transcript"; fi
-  HOME=$T/$CASE/home fx_in 'stopped c1-7 7'; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
+  HOME=$T/$CASE/home fx_in "${cs}stopped c1-7 7"; [ "$RC" = 0 ] || fail "stopped() exited $RC: $(cat "$T/$CASE/run.out")"
 }
 
 # R117. Bug it catches: a Claude build that `control stop` ended after its init event and before its first usage
@@ -188,6 +191,14 @@ EOF
   [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] && [ "$(cat "$STUB/tries")" = 3 ] || fail "the build did not run twice and succeed: $(cat "$T/$CASE/run.out")"
   [ "$(jq -cS .misses "$STUB/fields")" = "{\"prefix\":$MSNONE,\"tool\":{\"n\":1,\"tokens\":1200},\"wait\":{\"n\":1,\"tokens\":1300}}" ] \
     || fail "a build refused after a tool miss (a1) and resumed to a wait miss (a2), under 5m, gave: $(cat "$STUB/fields")"
+}
+# Bug it catches: a Claude build stopped by `control stop` after its second answer (a2) wrote its prompt again past
+# the 5m cache time after a 6-minute tool call had a stopped line with no misses, as stopped() never read them
+# (cachemisses()), though a build that ends on its own has them.
+t_missesstop() {
+  stoprun "$(msev 'a1 10:00:00 0 1000 tool' 'user 10:06:00 tool' 'a2 10:06:02 0 1200')" '' 'a1 a2'
+  [ "$(st 'select(.step == "build") | [.result, .misses.tool, .misses.wait]' | jq -c .)" = "[\"stopped\",{\"n\":1,\"tokens\":1200},$MSNONE]" ] \
+    || fail "a build stopped after a1 (tool call), its result 6 minutes later and a2 (cache write 1200), under 5m, gave: $(st 'select(.step == "build")')"
 }
 # Bug it catches: a stalled try's misses, or those of a session that asked the owner, were left off the step's line
 # when BOTHTRIES (lib/review.sh) folded that try into the next; or a fold of tries with no misses made one up.
