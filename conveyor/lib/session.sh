@@ -106,16 +106,11 @@ rollout() { # <a review's events file>; prints the session file of that review, 
   id=$(cxthread "$1") || return 0; cxroll "$id" # lib/claudelast.sh
 }
 liveusage() { { if [ $# = 0 ]; then printf '%s' "${WATCHED:-}"; else cat "$1"; fi; } 2>/dev/null | jq -c '.usage | objects | select((.input | type) == "number" and (.output | type) == "number") | {input_tokens: (.input + (.read // 0)), cached_input_tokens: (.read // 0), output_tokens: .output}' 2>/dev/null; } # [live file]: the running total watch() last gave a Codex review's live record from its session file (that live file's, else WATCHED: the last record of the live file watch() just removed), as that file writes it: what a review that ended before its turn did spent, when its session file then holds none; nothing when the record holds no usage
-# A build, fix, rebase or review that makes no progress for STUCK seconds is ended: no new output line (its live
-# record's `last`), no file of its worktree changed and no new commit there (holds(), asked only once the output has
-# been quiet that long, so a session's files cost nothing while it talks). Output is a whole new line, and of a Codex
-# review's session file a new token count read from it: bytes with no newline (a spinner, a line cut short) move the
-# file's size and are no progress. The output is read first each time, so a line that came since the last look counts; and the clock runs from when the files last changed, not from when that was
-# seen, so a change made while the session still talked gives it no second wait. Its exit is then the ended
-# process's, and <worktree>.stalled holds when its progress stopped; a step that begins with that file there is the
-# one run after such a stall, and its live record says so (stalled: that time). An agy session (6th argument antigravity) is never ended here: it runs to its step time limit, buildTimeout (agyrun(), lib/agy.sh).
-# A file's change time counts beside its modification time: a write that keeps the old modification time (`cp -p`,
-# a restore from an archive) moves neither that nor its folder's, and the change time is the one no write can set.
+# A build, fix, rebase or review that makes no progress for STUCK seconds is ended, on any CLI (an agy one too: in print mode it can stall with no output on a tool call that asks for a permission): no new output line (its live record's `last`), no file of its worktree changed and no new commit there (holds(), asked only once the output has been quiet that long, so a session's files cost nothing while it talks).
+# Output is a whole new line, and of a Codex review's session file a new token count read from it: bytes with no newline (a spinner, a line cut short) move the file's size and are no progress.
+# The output is read first each time, so a line that came since the last look counts; and the clock runs from when the files last changed, not from when that was seen, so a change made while the session still talked gives it no second wait.
+# Its exit is then the ended process's, and <worktree>.stalled holds when its progress stopped; a step that begins with that file there is the one run after such a stall, and its live record says so (stalled: that time).
+# A file's change time counts beside its modification time: a write that keeps the old modification time (`cp -p`, a restore from an archive) moves neither that nor its folder's, and the change time is the one no write can set.
 holds() { # <worktree>: when it last changed, epoch seconds: the newest of its files and folders, ignored ones too, and of its HEAD
   local g
   g=$(git -C "$1" rev-parse --path-format=absolute --git-dir 2>/dev/null) || g=''
@@ -123,8 +118,8 @@ holds() { # <worktree>: when it last changed, epoch seconds: the newest of its f
     | awk -v n="$EPOCHSECONDS" '{t = int($1)} t <= n && t > m {m = t} END {print m + 0}' # a time after now is a wrong clock, not progress
 }
 watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the program that runs it: codex for a Codex build, fix or rebase, antigravity for an agy one] [the effort it runs at]
-  local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false wn wb wk=0 gk='' cpu=0 cpt=0
-  [ "${6:-}" != codex ] || cx=true
+  local pid=$1 f=$2 out=$3 st='' new who rc=0 timer n have=0 size=0 now logs outs roll='' rsize=0 wt=${3%.live} was='' seen=$EPOCHSECONDS at lines=0 rhave=0 rn cs dn cx=false ag=false wn wb wk=0 gk='' cpu=0 cpt=0
+  [ "${6:-}" != codex ] || cx=true; [ "${6:-}" != antigravity ] || ag=true
   # rm only when there is a file to remove (#532: most steps have none).
   [ "$4" = test ] || { [ ! -e "$wt.stalled" ] && [ ! -L "$wt.stalled" ]; } || { [ ! -s "$wt.stalled" ] || was=$(<"$wt.stalled"); rm -f "$wt.stalled"; }; [ ! -e "$f.wait" ] || rm -f "$f.wait" # <output file>.wait: one an earlier watch left (a stop between its wait and its read) is not this step's
   while :; do
@@ -182,7 +177,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
     fi
     if now=$(p_stat "$f") && [ "${now% *}" != "$size" ]; then
       size=${now% *}; n=$(wc -l < "$f"); [ "$n" -le "$lines" ] || { lines=$n; seen=$EPOCHSECONDS; } # the new whole lines, read by one awk that stops at line n: a `tail | head` failed each look that found more after them (a line written since, or one half written), as the loop runs with SIGPIPE ignored (systemd's IgnoreSIGPIPE, kept by machineloop()): tail got EPIPE, pipefail failed the look and its lines were never read
-      new=$(awk -v a="$have" -v b="$n" 'NR > b {exit} NR > a' "$f" | jq -cRn --argjson st "$st" --argjson t "${now#* }" --argjson cx "$cx" --arg wt "$wt" '
+      new=$(awk -v a="$have" -v b="$n" 'NR > b {exit} NR > a' "$f" | jq -cRn --argjson st "$st" --argjson t "${now#* }" --argjson cx "$cx" --argjson ag "$ag" --arg wt "$wt" '
         def use: (.cache_creation.ephemeral_1h_input_tokens // 0) as $h | {input: (.input_tokens // 0), write: ((.cache_creation_input_tokens // 0) - $h),
           write1h: $h, read: (.cache_read_input_tokens // 0), output: (.output_tokens // 0)};
         def plus($b): with_entries(.value += ($b[.key] // 0)); def minus($b): with_entries(.value = ([.value - ($b[.key] // 0), 0] | max)); def u0: {input: 0, write: 0, write1h: 0, read: 0, output: 0};
@@ -217,6 +212,11 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
                   | if .ocost == false then . else .usage.cost = .ocost end
                 elif $e.type == "tool_use" and ($e.part | type) == "object" then .action = ($e.part | ocact)
                 elif $e.type == "text" then .action = "writing" elif $e.type == "reasoning" then .action = "thinking" else . end
+            # An agy session or review (6th argument antigravity; its events {event, <its name>: {...}}, as AGYREAD reads them): a step that ended (state DONE) is a turn, its usage added when it gives one; a tool step is the action, with the command or path its args name; an agent_response is "writing"; a result'"'"'s usage (agy sums it over the turns; input_tokens holds the cache reads) is the whole so far.
+            elif $ag then def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | {input: ([((.input_tokens | numbers) // 0) - $r, 0] | max), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)};
+                if $e.event == "step_update" and ($e.step_update | type) == "object" then $e.step_update as $s | (if $s.state == "DONE" then .turns += 1 | if ($s.usage | type) == "object" then .usage = ((.usage // u0) | plus($s.usage | agyuse)) else . end else . end)
+                  | if $s.step_type == "tool" then .action = (($s.tool_name // "a tool" | tostring) + ($s.args? // {} | objects | .CommandLine // .AbsolutePath // .Path // .TargetFile // .DirectoryPath // .SearchPath // .Query // .Pattern // null | if . == null then "" else ": " + short end)) elif $s.step_type == "agent_response" then .action = "writing" else . end
+                elif $e.event == "result" and ($e.result.usage | type) == "object" then .usage = ($e.result.usage | agyuse) else . end
             # A Claude turn'"'"'s result: its whole usage (rdone, the sum of the results so far), with the answers after the last result added (rbase: the answers'"'"' sum at it), is the reading when its
             # answers report less (a route whose stream gives every answer usage 0, #391). The last result'"'"'s modelUsage (mu), its usage readable or not, with each model'"'"'s answers after it (rbm), is the split by model the Board prices (stats.byModel, as sessionread.jq gives it).
               elif $e.type == "result" then (if ($e.usage | type) == "object" then .rdone = ((.rdone // u0) | plus($e.usage | use)) | .rbase = sofar else . end) | .rbm = bym | .mu =($e.modelUsage | if type == "object" then with_entries(.value |= {input: ((.inputTokens? | numbers) // 0), write: ((.cacheCreationInputTokens? | numbers) // 0), read: ((.cacheReadInputTokens? | numbers) // 0), output: ((.outputTokens? | numbers) // 0)}) else null end)
@@ -245,7 +245,7 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
           | .zero = (.id != null and (.usage // {} | [.[] | numbers] | add // 0) == 0)
           | if any($ls[]; test("\\S")) then .last = ([($t | todate), (.last // "")] | max) else . end' 2>/dev/null) && [ -n "$new" ] && st=$new && have=$n && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"
     fi; [ "$4" = review ] || [ $((EPOCHSECONDS - cpt)) -lt $((SESSION_STUCK / 10)) ] || { cpt=$EPOCHSECONDS; cpu=$(p_cpurose "$pid" "$cpu") && new=$(jq -c --argjson t "$cpt" '.cpuAt = ($t | todate)' <<<"$st") && [ -n "$new" ] && st=$new && printf '%s\n' "$st" > "$out.tmp" && mv -f "$out.tmp" "$out"; } # a session's CPU use, a sign of life beside its output (health): read from the first look on, each tenth of SESSION_STUCK, its last use is cpuAt, the look that read it (p_cpurose())
-    [ "${6:-}" != antigravity ] && [ $((EPOCHSECONDS - seen)) -ge "$STUCK" ] || continue
+    [ $((EPOCHSECONDS - seen)) -ge "$STUCK" ] || continue
     at=$(holds "$wt")
     if [ "$at" -gt "$seen" ]; then
       seen=$at

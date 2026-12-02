@@ -8,6 +8,7 @@
 # guard (agy/mcp.mjs) lets through only the search tools (SERENAREAD) of the server serena Conveyor wrote there.
 # An agy builder's hooks file has the Stop hook agy/stop.sh, the lint check before the session ends; a read-only one has none.
 # The review's agy judge (agyjudge()) answers in schema/judge.schema.json, read into the lines judged() reads.
+# watch() (lib/session.sh) reads an agy session's events into its live record and ends it when it stalls (STUCK).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -368,4 +369,51 @@ EOF
   want=$(tr -d '\n' < "$SRC/schema/judge.schema.json")
   [ "$(cat "$STUB/agy-schema")" = "$want"$'\n'"$want"$'\n'"$want"$'\n'none ] \
     || fail "agyjudge at the step review three times, then heals: agy not given --json-schema <schema/judge.schema.json> each review time and none at heals: $(cat "$STUB/agy-schema")"
+}
+
+# Runs stdin's shell, which prints agy's events (`agy -p --output-format stream-json`), under the engine's watch() as
+# an agy build (6th argument antigravity), with STUCK=1 and a look every 0.2 s, its output beside a fresh worktree
+# folder. Sets W (the worktree), RC (watch()'s exit) and REC (WATCHED: the last live record, which watch() removes).
+agywatched() {
+  local p o; p=$(cat); W=$T/$CASE/wt; mkdir -p "$W" || fail "the case's worktree folder could not be made"
+  printf '%s\n' "$p" > "$T/$CASE/step.sh"
+  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^rollout() {/,/^}/p; /^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout()'s cxthread() and cxroll()
+    # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
+    LIVE=0.2 STUCK=1 SESSION_STUCK=600; bash "$T/$CASE/step.sh" > "$W.out" 2> /dev/null < /dev/null &
+    watch $! "$W.out" "$W.live" build gem-1 antigravity > /dev/null 2>&1; echo "$?"; printf '%s\n' "$WATCHED" )
+  RC=${o%%$'\n'*} REC=${o#*$'\n'}
+}
+# Bug: watch() read none of agy's events, so the live record of an agy build kept turns 0, no action and no usage
+# while it ran (the Board showed it idle and unpriced). A step that ended is a turn, its usage added; agent_response
+# is "writing"; the result's usage (agy's sum: input_tokens holds the cache reads) is the whole. A line that is not
+# JSON, and a step_update whose body is no object, are passed over. The session is ended by its stall (the events'
+# end), which is when the case reads the record.
+t_agylive() {
+  agywatched <<'SH'
+echo '{"event":"init","conversation_id":"c1","init":{"cwd":".","model":"gem-1-0427"}}'
+echo '{"event":"step_update","step_update":{"step_index":1,"state":"RUNNING","step_type":"tool","tool_name":"run_command","args":{"CommandLine":"npm test"}}}'
+echo 'not json'; echo '{"event":"step_update","step_update":"cut"}'
+echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"run_command","usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}'
+echo '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response"}}'
+echo '{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":2,"usage":{"input_tokens":1000,"output_tokens":80,"cache_read_tokens":600}}}'
+exec sleep 20 # sleep: agy that hangs after its result, ended by watch()
+SH
+  [ "$(jq -c '[.turns, .action, .usage]' <<<"$REC" 2>/dev/null)" = '[2,"writing",{"input":400,"write":0,"write1h":0,"read":600,"output":80}]' ] \
+    || fail "watch() of agy events (a tool step, a non-JSON line, a step_update that is a string, an agent_response, a result): the live record is not 2 turns, writing and the result's usage: $REC"
+}
+# Bug: watch() never ended an agy session for no progress (it was left out of the STUCK check), so an agy build that
+# stalled on a tool call held its slot until buildTimeout. It is ended at STUCK, <worktree>.stalled says since when
+# (session1() runs the step once more on it), and its live record names the tool that hangs, with its command, and
+# the usage of the two steps that ended.
+t_agystall() {
+  agywatched <<'SH'
+echo '{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool","tool_name":"list_dir","args":{"DirectoryPath":"."},"usage":{"input_tokens":100,"cache_read_tokens":40,"output_tokens":5}}}'
+echo '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":50,"output_tokens":3}}}'
+echo '{"event":"step_update","step_update":{"step_index":3,"state":"RUNNING","step_type":"tool","tool_name":"run_command","args":{"CommandLine":"npm   test"}}}'
+exec sleep 20 # sleep: agy stalled on a tool call, with no output and no end
+SH
+  [ "$RC" != 0 ] && [[ $(cat "$W.stalled" 2>/dev/null) =~ ^20[0-9-]+T ]] \
+    || fail "watch() of an agy session silent after a run_command step began: not ended at STUCK (exit $RC, <worktree>.stalled: $(cat "$W.stalled" 2>/dev/null))"
+  [ "$(jq -c '[.turns, .action, .usage]' <<<"$REC" 2>/dev/null)" = '[2,"run_command: npm test",{"input":110,"write":0,"write1h":0,"read":40,"output":8}]' ] \
+    || fail "watch() of two agy steps that ended with usage, then a run_command (npm test) that began: the live record is not 2 turns, that command and the two steps' usage: $REC"
 }

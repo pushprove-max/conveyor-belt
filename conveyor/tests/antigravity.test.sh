@@ -125,10 +125,10 @@ agyhang() { # <jq filter of the pack>
 }
 
 # Bugs: an agy session that never answers hangs the card, or ends with a reason that does not say agy ran to its time
-# limit; with the stuck limit under the step's time limit (as the pack's defaults are), the stall check ends it twice
-# before that limit ("stalled twice"); a seat with no effort gives agy an --effort all the same.
+# limit; a seat with no effort gives agy an --effort all the same. The stuck limit is over the time limit here, so the
+# time limit ends the session, not the stall check (watch(): antigravity-opt.test.sh's agystall).
 t_agytimeout() {
-  start=$SECONDS; agyhang '.tunables.buildTimeout = 3 | .tunables.stuck = 1 | .tunables.reviewPause = 1'
+  start=$SECONDS; agyhang '.tunables.buildTimeout = 3 | .tunables.stuck = 60 | .tunables.reviewPause = 1'
   local lim; lim=$(loadlimit 25 30) # under the agy stub's 30 s hang
   [ $((SECONDS - start)) -lt "$lim" ] || fail "the agy session that never answers was not ended at its 3s time limit (it took $((SECONDS - start)) s; limit $lim s: 25 s times the load factor $CASE_LOAD)"
   grep -qx -- '--print-timeout' "$STUB/agy-args" && grep -qx 3s "$STUB/agy-args" || fail "agy was not given the step's time limit: $(cat "$STUB/agy-args")"
