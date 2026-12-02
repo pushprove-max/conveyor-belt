@@ -22,8 +22,8 @@
 # of `No observed`, nor `NNTP` of `No NNTP`, nor `measured` of `unmeasured`), and no word is added or taken out,
 # also not as the letters taken out of two written as one (`gone`: `nonproduction` is no fix of `No nonproduction`,
 # nor `measured` of `A measured`, but `again` is a fix of `a ggain`, as the word left is not the same), `fits`: two words
-# are not one when they lose letters and that one is either word alone or either with letters only taken out, so it
-# keeps no letter of the other, `joined`: `ddrescue` is no fix of `dd, ddrescue`, but `cached` is one of `cache dd`;
+# are not one only when that one is either word unchanged, so it keeps no letter of the other, `joined`: `ddrescue`
+# is no fix of `dd, ddrescue`, but `cached` is one of `cache dd` and `cache` one of `cachee e`;
 # `matched` pairs them). A group knows each of its lines by its place in the text: each later save's lines are
 # paired with the lines before it, the most of them kept in their order (`align`), so a line the save takes out comes
 # out of the group that has that line, also when other groups have copies of it (`drop`). Only when the same save also
@@ -79,9 +79,7 @@ benefityes() { # <open issues json>
     def two($p; $q; $t): if ($p + $q | length) != ($t | length) + 2 then two($p + $q; $t)
       else any(range([1, ($p | length) - 2] | max; ([($p | length), ($t | length) - 1] | min) + 1); . as $k | sub($p; $t[:$k]) and sub($q; $t[$k:])) end;
     def gone($p; $q; $t): $p == $t or $q == $t;
-    def joined($p; $q; $t): (($p + $q | length) <= ($t | length)
-        or all($p, $q; (. == $t or ((. | length) > ($t | length) and (one(.; $t) or two(.; $t)))) | not))
-      and (one($p + $q; $t) or two($p; $q; $t)) and (gone($p; $q; $t) | not);
+    def joined($p; $q; $t): (one($p + $q; $t) or two($p; $q; $t)) and (gone($p; $q; $t) | not);
     def fits($a; $b): reduce range($a | length + 1) as $i ([]; . as $m | . + [reduce range($b | length + 1) as $j ([];
         . + [($i == 0 and $j == 0) or ($i > 0 and $j > 0 and $m[$i - 1][$j - 1] and (one($a[$i - 1]; $b[$j - 1]) or two($a[$i - 1]; $b[$j - 1])))
           or ($i > 1 and $j > 0 and $m[$i - 2][$j - 1] and joined($a[$i - 2]; $a[$i - 1]; $b[$j - 1]))
