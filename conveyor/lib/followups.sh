@@ -510,7 +510,7 @@ healsfree() { # <card> <issue>
 # refused (exit 3, nothing changed): both cards would fix the same findings. A card holds the entries of one list
 # only. An entry of the self-heals list that expired (healsexpire(), lib/heals.sh) since the card gave it back comes back from
 # HEALSDROPPED first, so the card holds it and no review lists it again for a second batch card; its dropped mark becomes its
-# expired one, but a move up to harm there stays (healsharmkept, lib/healslist.sh). retry() calls it before it gives the card back. Fails when a list cannot be read or written.
+# expired one, but a move up to harm there stays, and the dropped mark waits in keptdrop (healskeep, lib/healslist.sh). retry() calls it before it gives the card back. Fails when a list cannot be read or written.
 healstake() { # <card> <issue>
   local ids f d
   for f in "$SELFHEALS" "$DOCSDRIFT"; do
@@ -521,7 +521,7 @@ healstake() { # <card> <issue>
       other=$(jq -rs --argjson ids "$ids" '[.[] | objects | select(any(.freed[]?; IN($ids[])) and .batched != null and (.batched | IN($ids[]) | not)) | .batched | tostring] | unique | join(", ")' "$f") || exit 1
       [ -z "$other" ] || { echo "conveyor: the findings of this card are held by the batch card $other now; nothing changed" >&2; exit 3; }
       if grep -qF '"freed":' "$d" 2>/dev/null; then
-        jq -c --argjson ids "$ids" "$HEALSBACK"'select(type == "object" and any(.freed[]?; IN($ids[]))) | .expired = (if healsharmkept then .expired else .dropped end) | del(.dropped)' "$d" >> "$f" \
+        jq -c --argjson ids "$ids" "$HEALSBACK"'select(type == "object" and any(.freed[]?; IN($ids[]))) | healskeep({})' "$d" >> "$f" \
           && jq -c --argjson ids "$ids" 'select(type != "object" or (any(.freed[]?; IN($ids[])) | not))' "$d" > "$d.new" && mv -f "$d.new" "$d" || { rm -f "$d.new"; exit 1; }
       fi
       jq -c --argjson ids "$ids" 'if type == "object" and .batched == null and any(.freed[]?; IN($ids[])) then .batched = first(.freed[] | select(IN($ids[]))) else . end' \
